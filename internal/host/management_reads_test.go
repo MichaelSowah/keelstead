@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -49,11 +50,7 @@ func TestManagementReusedDomain(t *testing.T) {
 	}
 	for i, scope := range []string{s.ID, "host", uuid.NewString()} {
 		r := Receipt{ID: uuid.NewString(), Scope: scope, ServerID: s.ServerID, Completed: time.Unix(100+int64(i), 0)}
-		dir := filepath.Join(l.backups(), r.ID)
-		must(t, os.MkdirAll(dir, 0700))
-		raw, err := json.Marshal(r)
-		must(t, err)
-		must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+		saveReceipt(t, l, r, nil)
 	}
 	// A site that was never deployed has no releases; other sites cannot be read.
 	releases, err := m.ManagementReleases(ctx, s.ID, 25)
@@ -85,6 +82,15 @@ func TestManagementReusedDomain(t *testing.T) {
 	must(t, err)
 	if len(list) != 1 || list[0].LastBackupAt == nil || *list[0].LastBackupAt != *env.LastBackupAt || list[0].State != "registered" || list[0].Workers != "none" {
 		t.Fatal(list)
+	}
+	// A whole-server backup counts for the sites it contains, and no others.
+	for i, sites := range [][]string{{s.ID}, {uuid.NewString()}} {
+		saveReceipt(t, l, Receipt{ID: uuid.NewString(), Scope: "host", ServerID: s.ServerID, Completed: time.Unix(200+int64(i), 0)}, sites)
+	}
+	env, err = m.ManagementEnvironment(ctx, s.ID)
+	must(t, err)
+	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:03:20Z" {
+		t.Fatal(env.LastBackupAt)
 	}
 	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
 	replacement, err := m.Create(spec)
@@ -204,6 +210,21 @@ func TestManagementInspectionBound(t *testing.T) {
 		if !errors.Is(<-result, context.DeadlineExceeded) {
 			t.Fatal("inspection not bounded")
 		}
+	}
+}
+
+// saveReceipt stands for a finished backup with a small archive.
+func saveReceipt(t *testing.T, l layout, r Receipt, sites []string) {
+	t.Helper()
+	r.Size = 1
+	dir := filepath.Join(l.backups(), r.ID)
+	must(t, os.MkdirAll(dir, 0700))
+	raw, err := json.Marshal(r)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "receipt.json"), raw, 0600))
+	must(t, os.WriteFile(filepath.Join(dir, backup.Archive), []byte("x"), 0600))
+	if sites != nil {
+		must(t, l.saveSiteList(r, sites))
 	}
 }
 
@@ -358,7 +379,7 @@ func TestManagementDatabases(t *testing.T) {
 	// Provisioning stopped: no size check and no size.
 	list, err = m.ManagementDatabases(ctx, s.ID)
 	must(t, err)
-	if len(list) != 1 || list[0] != (management.Database{Name: "app", Engine: "postgresql-16", Status: "incomplete"}) || sizes != 0 {
+	if len(list) != 1 || list[0].Name != "app" || list[0].Engine != "postgresql-16" || list[0].Status != "incomplete" || !list[0].Main || list[0].Access != "" || list[0].SizeBytes != nil || sizes != 0 {
 		t.Fatal(list)
 	}
 	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
@@ -486,7 +507,7 @@ func TestManagementSettings(t *testing.T) {
 	must(t, err)
 	got, err = m.ManagementSettings(ctx, app.ID)
 	must(t, err)
-	if !slices.Equal(got.Variables, []management.Variable{{Name: "APP_ENV"}, {Name: "APP_KEY", Secret: true}}) || !got.Pending {
+	if !reflect.DeepEqual(got.Variables, []management.Variable{{Name: "APP_ENV", Hidden: true, Pending: true}, {Name: "APP_KEY", Secret: true, Pending: true}}) || !got.Pending {
 		t.Fatal(got)
 	}
 	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "production") || strings.Contains(string(raw), "do-not-send") {
@@ -603,6 +624,13 @@ func TestMetricHistory(t *testing.T) {
 	oldNow := historyNow
 	t.Cleanup(func() { historyNow = oldNow })
 	historyNow = func() time.Time { return now }
+	// A new server has no file yet. Opening the charts must not create one.
+	if h, err := m.ManagementHistory(ctx, "1h"); err != nil || len(h.Points) != 60 || h.Points[59] != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatal("a read created the history")
+	}
 	end := now.Unix() / 60
 	// Ten minutes recorded, then a gap, then the last two minutes.
 	for i := int64(0); i < 60; i++ {
@@ -656,8 +684,14 @@ func TestMetricHistory(t *testing.T) {
 	if h, err = m.ManagementHistory(ctx, "24h"); err != nil || len(h.Points) != 60 || h.Points[59] != nil {
 		t.Fatal(err)
 	}
-	if info, _ := os.Stat(path); info.Size() != historySize {
-		t.Fatal(info.Size())
+	// Only the writer starts a fresh file. A reader that did it could wipe the
+	// minute being written.
+	if raw, _ := os.ReadFile(path); string(raw) != "not history" {
+		t.Fatal("a read changed the file")
+	}
+	must(t, writeSample(path, metricSample{Minute: end + historySlots, CPU: 4200, Memory: 1, Disk: 2, Load: 3}))
+	if h, err = m.ManagementHistory(ctx, "1h"); err != nil || h.Points[59] == nil || *h.Points[59].CPUPercent != 42 {
+		t.Fatal(err, h.Points[59])
 	}
 	if _, err = m.ManagementHistory(ctx, "2h"); err == nil {
 		t.Fatal("unknown range")

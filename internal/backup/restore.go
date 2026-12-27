@@ -78,6 +78,9 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 			}
 		default:
 			parts := strings.SplitN(name, "/", 4)
+			if len(parts) == 4 && parts[0] == "sites" && ValidID(parts[1]) && parts[2] == "databases" && furtherDump(parts[3]) && !entry.Directory {
+				break
+			}
 			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump" && parts[2] != "node.json")) {
 				return empty, "", errors.New("unexpected restore member")
 			}

@@ -13,9 +13,6 @@ import (
 
 const SetupSchemaVersion = 29
 
-// newestVersion is the last schema this build can read or write.
-const newestVersion = SetupSchemaVersion
-
 // A missing row keeps what earlier releases and sites have today. A plan
 // holds the approved stages of one setup or update. Its options are choices
 // such as a worker count or the name of a variable, never a value.

@@ -70,6 +70,11 @@ func TestPendingDoesNotHideFailure(t *testing.T) {
 		t.Fatal(warn.String())
 	}
 
+	var reload bytes.Buffer
+	if report(&reload, []host.Check{{Err: host.ErrReloadWarning}}) != 3 || !strings.Contains(reload.String(), "WARN") {
+		t.Fatal(reload.String())
+	}
+
 	pending := host.Check{Name: "Recovery", Err: host.ErrPending}
 	failed := host.Check{Name: "Docker", Err: io.ErrUnexpectedEOF}
 	for _, checks := range [][]host.Check{{pending, failed}, {failed, pending}} {

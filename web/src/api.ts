@@ -91,10 +91,25 @@ export const validDomain = (d: Domain) => typeof d.domain === 'string' && d.doma
   ['issued', 'expiring', 'invalid', 'none', 'unknown'].includes(d.status) &&
   ['', 'letsencrypt', 'zerossl', 'local', 'other'].includes(d.issuer) &&
   (d.expiresAt === null || typeof d.expiresAt === 'string' && !Number.isNaN(Date.parse(d.expiresAt)))
-// A site's managed database. Physical names, roles and credentials stay on the server.
+// A site's managed database, its users and the names of its connection
+// variables. Passwords stay on the server.
+export interface DatabaseUser {
+  name: string
+  permission: 'owner' | 'application' | 'read' | 'write' | 'migration'
+  system: boolean
+  status: 'ready' | 'incomplete'
+  pendingAction?: 'adding' | 'removing' | 'password'
+}
 export interface Database {
   name: string
-  engine: 'postgresql-16'
+  // The name on the database server.
+  connectionDatabase: string
+  engine: 'postgresql-16' | 'mysql-8.0'
+  main: boolean
+  owner: string
+  variables: string[]
+  users: DatabaseUser[]
+  removing?: boolean
   access?: 'unknown' | 'verified'
   applied?: boolean
   status: 'ready' | 'incomplete' | 'provisioning'
@@ -102,8 +117,22 @@ export interface Database {
   // Missing when the active image is no Laravel application.
   migrations?: 'ready' | 'own_connection' | 'unverified'
 }
+const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// Names made before v0.4.2 are longer than those a site can choose now.
+const accountName = /^[a-z][a-z0-9_]{0,62}$/
+const userFields = ['name', 'permission', 'system', 'status', 'pendingAction']
+const validUser = (u: DatabaseUser) => !!u && Object.keys(u).every((key) => userFields.includes(key)) &&
+  typeof u.name === 'string' && accountName.test(u.name) &&
+  ['owner', 'application', 'read', 'write', 'migration'].includes(u.permission) && typeof u.system === 'boolean' &&
+  ['ready', 'incomplete'].includes(u.status) &&
+  (u.pendingAction === undefined || ['adding', 'removing', 'password'].includes(u.pendingAction))
 export const validDatabase = (d: Database) => typeof d.name === 'string' && /^[a-z][a-z0-9_]{0,30}$/.test(d.name) &&
-  d.engine === 'postgresql-16' && ['ready', 'incomplete', 'provisioning'].includes(d.status) &&
+  typeof d.connectionDatabase === 'string' && accountName.test(d.connectionDatabase) &&
+  typeof d.owner === 'string' && accountName.test(d.owner) && typeof d.main === 'boolean' &&
+  (d.removing === undefined || typeof d.removing === 'boolean') &&
+  Array.isArray(d.variables) && d.variables.length <= 32 && d.variables.every((v) => typeof v === 'string' && settingName.test(v)) &&
+  Array.isArray(d.users) && d.users.length <= 32 && d.users.every(validUser) &&
+  ['postgresql-16', 'mysql-8.0'].includes(d.engine) && ['ready', 'incomplete', 'provisioning'].includes(d.status) &&
   (d.access === undefined || ['unknown','verified'].includes(d.access)) &&
   (d.applied === undefined || typeof d.applied === 'boolean') &&
   (d.migrations === undefined || ['ready','own_connection','unverified'].includes(d.migrations)) &&
@@ -156,7 +185,7 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
@@ -168,7 +197,7 @@ export function actionPath(action: string, id: string, key?: string) {
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
   return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open'].includes(action) ? '' : '/preview')
 }
-export const auditEvents = ['reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -186,16 +215,25 @@ export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x
     typeof r.retiredAt === 'string' && (r.retiredAt === '' || !Number.isNaN(Date.parse(r.retiredAt))) &&
     typeof r.purgePending === 'boolean')
 // The data disk by category; null where a category was not measured in time.
-export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'other'
+export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'mysql' | 'other'
 export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
-const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']
+// MySQL has its own part once it is installed.
+const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'mysql', 'other']
+const optional = <T extends { name: string }>(names: string[], items: T[]) => {
+  const expected = names.filter((name) => name !== 'mysql' || items.some((item) => item?.name === 'mysql'))
+  return items.length === expected.length && items.every((item, i) => !!item && item.name === expected[i])
+}
 export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.totalBytes) && x.totalBytes > 0 &&
   Number.isSafeInteger(x.usedBytes) && x.usedBytes >= 0 && x.usedBytes <= x.totalBytes &&
-  Array.isArray(x.categories) && x.categories.length === diskNames.length &&
-  x.categories.every((c, i) => !!c && c.name === diskNames[i] &&
+  Array.isArray(x.categories) && optional(diskNames, x.categories) &&
+  x.categories.every((c) =>
     (c.sizeBytes === null || Number.isSafeInteger(c.sizeBytes) && c.sizeBytes >= 0))
-// Settings Keelstead stores for a site: names of application settings only.
-export interface Variable { name: string; secret: boolean }
+// Settings Keelstead stores for a site. A secret has no value here. Hidden is a
+// setting saved before its value could be shown again.
+export interface Variable { name: string; secret: boolean; value: string | null; hidden: boolean; pending: boolean }
+const validVariable = (v: Variable) => !!v && typeof v.name === 'string' && settingName.test(v.name) &&
+  typeof v.secret === 'boolean' && typeof v.hidden === 'boolean' && typeof v.pending === 'boolean' &&
+  (v.secret || v.hidden ? v.value === null && !(v.secret && v.hidden) : typeof v.value === 'string')
 export interface SiteSettings {
   port: number
   healthPath: string
@@ -204,17 +242,22 @@ export interface SiteSettings {
   uploads: boolean
   spa: boolean
   variables: Variable[]
+  // All variables, however many this page holds.
+  savedConfig: number
+  total: number
+  // Names that only Keelstead sets, on a staging copy.
+  managed?: string[]
   pending: boolean
   folder: SiteFolder
 }
-const settingName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const validSettings = (x: SiteSettings) => Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 &&
   typeof x.healthPath === 'string' && (x.healthPath === '' || /^\/[A-Za-z0-9._~/-]{0,254}$/.test(x.healthPath)) &&
   Number.isSafeInteger(x.memoryMiB) && x.memoryMiB >= 0 &&
   (x.liveMemoryMiB === null || (x.memoryMiB > 0 && Number.isSafeInteger(x.liveMemoryMiB) && x.liveMemoryMiB > 0)) &&
   typeof x.uploads === 'boolean' &&
-  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && validSiteFolder(x.folder) && Array.isArray(x.variables) && x.variables.length <= 500 &&
-  x.variables.every((v) => typeof v.name === 'string' && settingName.test(v.name) && typeof v.secret === 'boolean')
+  typeof x.spa === 'boolean' && typeof x.pending === 'boolean' && validSiteFolder(x.folder) && Array.isArray(x.variables) && x.variables.length <= 100 && x.variables.every(validVariable) &&
+  Number.isSafeInteger(x.total) && x.total >= x.variables.length && Number.isSafeInteger(x.savedConfig) &&
+  (x.managed === undefined || Array.isArray(x.managed) && x.managed.every((name) => typeof name === 'string' && settingName.test(name)))
 // The host's facts and current readings; null when not taken.
 export interface Usage { usedBytes: number; totalBytes: number }
 export interface ServerFacts {
@@ -235,14 +278,30 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
   ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
   reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
 // The services Keelstead installs and the runtimes its sites use.
-export type ServiceName = 'caddy' | 'postgresql' | 'docker' | 'agent' | 'api' | 'network'
+export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'network'
 export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
 export interface RuntimeUse { runtime: 'php' | 'go' | 'node'; version: string; sites: number; template: boolean }
-export interface ServiceList { services: Service[]; runtimes: RuntimeUse[] }
-const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'docker', 'agent', 'api', 'network']
+// A server that a new database can be on. Name is what a form sends.
+export interface DatabaseEngine {
+  name: 'postgresql' | 'mysql'
+  engine: Database['engine']
+  version: string
+  available: boolean
+  reason?: 'not_installed' | 'stopped'
+  // What an administrator runs on the server to install it.
+  command?: string
+}
+export interface ServiceList { services: Service[]; runtimes: RuntimeUse[]; databaseEngines: DatabaseEngine[] }
+const engineNames = [['postgresql', 'postgresql-16'], ['mysql', 'mysql-8.0']]
+export const validEngines = (x: DatabaseEngine[]) => Array.isArray(x) && x.length === engineNames.length && x.every((e, i) => !!e &&
+  e.name === engineNames[i][0] && e.engine === engineNames[i][1] && typeof e.available === 'boolean' &&
+  (e.version === '' || typeof e.version === 'string' && shownVersion.test(e.version)) &&
+  (e.available ? e.reason === undefined : ['not_installed', 'stopped'].includes(e.reason!)) &&
+  (e.command === undefined || !e.available && typeof e.command === 'string' && /^keelstead [a-z ]{1,80}$/.test(e.command)))
+const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'mysql', 'docker', 'agent', 'api', 'network']
 const shownVersion = /^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.]{1,20})?$/
 export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services) && Array.isArray(x.runtimes) &&
-  x.services.length === serviceNames.length && x.services.every((v, i) => !!v && v.name === serviceNames[i] &&
+  validEngines(x.databaseEngines) && optional(serviceNames, x.services) && x.services.every((v) =>
     (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
     (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
     (v.name === 'network' ? ['active', 'missing'] : ['running', 'stopped', 'failed', 'unknown']).includes(v.state)) &&
@@ -366,7 +425,7 @@ export function delaySeconds(body: unknown, header: string | null, now = Date.no
 }
 
 export class Failure {
-  constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '') {}
+  constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '') {}
   get message() {
     switch (this.status) {
       case 400: return 'Invalid request. Check the address or reload this page.'
@@ -408,6 +467,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
   if ((path === 'logout' || path === 'reauth' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')),
-    /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(data?.variable) ? data.variable : '')
+    settingName.test(data?.variable) ? data.variable : '',
+    ['name', 'owner', 'databaseName'].includes(data?.field) ? data.field : '')
   return data
 }

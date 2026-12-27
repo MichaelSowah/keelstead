@@ -1,20 +1,19 @@
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
+import { nameProblem } from './database.js'
 import { upstreamError } from './serving.js'
 
 export const choices = [
-  ['Laravel', 0, 'PHP with queues and schedules', 'layers'],
-  ['PHP', 0, 'FrankenPHP or PHP-FPM'],
+  ['PHP', 0, 'Generic PHP, Laravel or WordPress'],
   ['Node.js', 5, 'JavaScript or TypeScript'],
   ['Go', 1, 'Compiled HTTP service'],
   ['Static', 2, 'HTML, CSS or a single-page app'],
   ['Docker', 3, 'A ready-to-run image'],
   ['Reverse proxy', 4, 'Forward to an existing service'],
-  ['Python', 6, 'ASGI or WSGI application'],
-  ['WordPress', 7, 'A site with MySQL']
+  ['Python', 6, 'ASGI or WSGI application']
 ]
 export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
-const databaseNames = [
+export const databaseNames = [
   'DATABASE_URL',
   'DB_URL',
   'DB_CONNECTION',
@@ -27,7 +26,16 @@ const databaseNames = [
 const laravelNames = ['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH']
 const bytes = (text) => new TextEncoder().encode(text).length
 export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
+export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset)
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
+
+// The engine and name belong to PHP sites whose database Keelstead creates.
+const choosesDatabase = (f) => f.type === 0 && f.database && !isWordPress(f)
+export function databaseNameProblem(f) {
+  const name = choosesDatabase(f) ? f.databaseName.trim() : ''
+  const problem = name && nameProblem(name, true)
+  return problem ? 'Database name: ' + problem : ''
+}
 
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
@@ -35,8 +43,9 @@ export function suppliedNames(f) {
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
-  if (f.database && !databaseNames.some((name) => names.has(name)))
-    result.push(...(f.type === 0 ? databaseNames : ['DATABASE_URL']))
+  const keys = f.type===0 && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
+  if (f.database && !keys.some((name) => names.has(name)))
+    result.push(...(f.type === 0 ? keys : ['DATABASE_URL']))
   return result.filter((name) => !names.has(name))
 }
 
@@ -51,7 +60,8 @@ export function keyError(value) {
 
 export function valueError(name, value) {
   if (/[\r\n]/.test(value)) return name + ' must be on one line.'
-  if (bytes(value) > 2048) return name + ' exceeds 2,048 bytes. Use the CLI for longer values.'
+  if (value.includes('\0')) return name + ' cannot contain a null character.'
+  if (bytes(value) > 16 * 1024) return name + ' exceeds 16 KiB. Use the CLI for longer values.'
   return ''
 }
 
@@ -71,6 +81,10 @@ export function setupRequest(f, digest) {
     folder: f.root,
     memoryMiB: Number(f.memory),
     database: f.database,
+    ...(choosesDatabase(f) && {
+      ...(f.databaseEngine === 'mysql' && { databaseEngine: 'mysql' }),
+      ...(f.databaseName.trim() && { databaseName: f.databaseName.trim() })
+    }),
     migrate: laravel && f.database && f.migrate,
     ...(laravel && {
       encryptionKey: { mode: f.keyMode, ...(f.keyMode === 'existing' && { value: f.keyValue }) }
@@ -104,6 +118,8 @@ export function siteDraft(previewAddress) {
     daily: true,
     private: false,
     database: false,
+    databaseEngine: 'postgresql',
+    databaseName: '',
     migrate: true,
     keyMode: 'generate',
     keyValue: '',
@@ -129,7 +145,6 @@ export function selectPreset(f, preset) {
     f.keyMode = 'generate'
     f.keyValue = ''
   }
-  if (f.type === 0) f.choice = preset === 'Laravel' ? 'Laravel' : 'PHP'
   if (!f.customHealth) f.health = preset === 'Laravel' ? '/up' : '/health'
 }
 
@@ -137,17 +152,16 @@ export function selectType(f, name, version) {
   const type = choices.find((c) => c[0] === name)?.[1]
   if (type == null) return false
   if (f.choice !== name) {
-    const laravel = name === 'Laravel'
     Object.assign(f, {
       choice: name,
       type,
       version: version || (type === 5 ? '26' : types[type][3]),
       source: type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
-      database: type === 7 || type === 0,
-      root: type === 0 || type === 7 ? 'public' : '.'
+      database: type === 0,
+      root: type === 0 ? 'public' : '.'
     })
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
-    selectPreset(f, laravel ? 'Laravel' : type === 7 ? 'WordPress' : 'Generic PHP')
+    selectPreset(f, 'Generic PHP')
   }
   return true
 }
@@ -176,6 +190,7 @@ export function validateDraft(f, checkDomain) {
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
     return 'Choose a folder inside the release.'
   if (f.type === 2) return ''
+  if (databaseNameProblem(f)) return databaseNameProblem(f)
   if (!f.health.startsWith('/')) return 'Start the health path with /.'
   if (f.vars.length > 100) return 'Add up to 100 variables when creating a site.'
   const names = new Set()

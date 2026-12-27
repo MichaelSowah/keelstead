@@ -36,7 +36,7 @@ func InspectRemoval(ctx context.Context, d site.Database) (out RetiredObjects, e
 		// Other sites legitimately replace the shared file by rename.
 		// retiredRules requires exactly one intact, exclusive block.
 		out.Block = fmt.Sprintf("%x", sha256.Sum256([]byte(rules(d))))
-	} else if strings.Contains(strings.ToLower(string(raw)), d.Physical()) || strings.Contains(string(raw), d.ID) {
+	} else if mentions(string(raw), d) {
 		return out, errors.New("unrecognized retired HBA block")
 	}
 	q := fmt.Sprintf(`BEGIN READ ONLY;
@@ -44,7 +44,7 @@ func InspectRemoval(ctx context.Context, d site.Database) (out RetiredObjects, e
  coalesce((SELECT oid FROM pg_roles WHERE rolname='%[2]s'),0),
  coalesce((SELECT oid FROM pg_roles WHERE rolname='%[3]s'),0)
  WHERE current_setting('hba_file')='%[4]s'
- AND NOT EXISTS(SELECT FROM pg_roles WHERE shobj_description(oid,'pg_authid')='Keelstead %[5]s' AND rolname NOT IN ('%[2]s','%[3]s'))
+ AND NOT EXISTS(SELECT FROM pg_roles WHERE starts_with(shobj_description(oid,'pg_authid'),'Keelstead %[5]s') AND rolname NOT IN ('%[2]s','%[3]s'))
  AND NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);
  ROLLBACK;`, d.Physical(), d.Role(false), d.Role(true), hba, d.ID)
 	value, err := sql(ctx, "postgres", "postgres", "", q)
@@ -100,13 +100,13 @@ func (o RetiredObjects) Apply(ctx context.Context, d site.Database) error {
 		// DROP DATABASE must run outside a transaction. Recheck the OID
 		// in the same psql session immediately before the standalone command.
 		_, err = sql(ctx, "postgres", "postgres", "", fmt.Sprintf(`SELECT 1 / count(*) FROM pg_database WHERE oid=%d AND datname='%s' AND datdba=%d;
-DROP DATABASE %s;`, o.Database, d.Physical(), o.DDL, d.Physical()))
+DROP DATABASE %s;`, o.Database, d.Physical(), o.DDL, quoted(d.Physical())))
 		want.Database = 0
 	case o.App != 0:
 		_, err = sql(ctx, "postgres", "postgres", "", fmt.Sprintf(`BEGIN;
  DO $$ BEGIN IF NOT (%s) THEN RAISE EXCEPTION 'role ownership changed'; END IF; END $$;
  DROP ROLE %s, %s;
- COMMIT;`, o.rolePredicate(d), d.Role(false), d.Role(true)))
+ COMMIT;`, o.rolePredicate(d), quoted(d.Role(false)), quoted(d.Role(true))))
 		want.App, want.DDL = 0, 0
 	case o.Block != "":
 		raw, e := inspect.Read(hba, 4<<20)
@@ -165,4 +165,48 @@ func ReloadAfterRemoval(ctx context.Context, d site.Database) error {
 			}
 		}
 	}
+}
+
+// Remove deletes one database with its logins and access rules. It ends open
+// connections first, and continues a removal that stopped after any step.
+func Remove(ctx context.Context, d site.Database) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	left, err := sql(ctx, "postgres", "postgres", "", "SELECT count(*) FROM pg_database WHERE datname='"+d.Physical()+"';")
+	if err != nil {
+		return err
+	}
+	if left != "0" {
+		if err = Disable(ctx, d); err != nil {
+			return err
+		}
+	}
+	for {
+		o, err := settledRemoval(ctx, d)
+		if err != nil {
+			return err
+		}
+		if o == (RetiredObjects{}) {
+			return ReloadAfterRemoval(ctx, d)
+		}
+		if err = o.Apply(ctx, d); err != nil {
+			return err
+		}
+	}
+}
+
+// PostgreSQL's own cleanup can be connected to the database for a moment.
+func settledRemoval(ctx context.Context, d site.Database) (o RetiredObjects, err error) {
+	for range 20 {
+		if o, err = InspectRemoval(ctx, d); err == nil {
+			return o, nil
+		}
+		select {
+		case <-ctx.Done():
+			return o, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return o, err
 }

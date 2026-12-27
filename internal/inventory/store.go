@@ -112,8 +112,8 @@ func (s *Store) readVersion() (int, error) {
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if version > newestVersion {
-		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, newestVersion)
+	if version > NewestVersion {
+		return 0, fmt.Errorf("unsupported inventory schema %d (this build supports up to %d)", version, NewestVersion)
 	}
 	return version, nil
 }

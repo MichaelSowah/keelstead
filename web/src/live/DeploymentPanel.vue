@@ -1,5 +1,6 @@
 <script setup>
 import { inject, ref, watch } from 'vue'
+import SiteResult from '../../dashboard/SiteResult.vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { readCandidate, readCI, readSources } from '../deployments'
 import { utc } from '../presentation'
@@ -115,6 +116,7 @@ function toggle(section) {
         </template>
       </div>
     </div>
+    <SiteResult v-if="!overview" place="Deployments" />
     <div v-if="panel" class="deploymentDetail">
       <template v-if="panel === 'candidate' && candidate">
         <h3>{{ kind[candidate.kind] }} · {{ candidate.step === 'ready' ? 'Private' : 'Requested' }}</h3>

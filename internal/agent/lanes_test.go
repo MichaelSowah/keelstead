@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 func (l *scopeLab) claim(a actionRow, want bool) {
@@ -393,7 +394,7 @@ func TestDataAdmission(t *testing.T) {
 							dest.Pair = &Pair{Version: 1, Production: target.Environment, Stage: stage, Baseline: uuid.NewString(), ProductionRevision: 3}
 						}
 						siteChange := change != "rollback" && change != "register"
-						conflict := siteChange && same && (op == "database-create" || op == "site-schedule" || op == "site-unschedule" || op == copyUploads)
+						conflict := siteChange && same && (management.DatabaseAction(op) || op == "site-schedule" || op == "site-unschedule" || op == copyUploads)
 						if l.delay(change, dest) != conflict {
 							t.Fatalf("wrong admission for %s same=%v", change, same)
 						}
@@ -408,7 +409,7 @@ func TestDataAdmission(t *testing.T) {
 							l.wait(next, map[string]string{}, "ready")
 						}
 						if want == "ready" {
-							got, e := l.s.next(nil)
+							got, e := l.s.next(blockers{})
 							must(t, e)
 							if got.ID != next.Job {
 								t.Fatal("wrong next job", got.Operation)

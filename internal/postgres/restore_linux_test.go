@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -49,17 +50,18 @@ func TestRestoreDeadline(t *testing.T) {
 	dest, role := target.Physical(), target.Role(true)
 	query("postgres", "CREATE DATABASE "+live.Physical())
 	defer query("postgres", "DROP DATABASE "+live.Physical()+" WITH (FORCE)")
-	query(live.Physical(), "CREATE TABLE a_first(i int); INSERT INTO a_first VALUES (42); CREATE TABLE z_last(j int);")
+	query(live.Physical(), "CREATE TABLE public.a_first(i int); INSERT INTO public.a_first VALUES (42); CREATE TABLE public.z_last(j int);")
 	dump, e := os.CreateTemp(t.TempDir(), "test.dump")
 	must(e)
 	defer dump.Close()
 	must(Dump(ctx, live, dump))
-	must(CheckRestore(ctx, target, dump.Name()))
+	e = CheckRestore(ctx, target, dump.Name(), database.Copy{})
+	must(e)
 	query("postgres", "CREATE ROLE "+role+" LOGIN")
 	defer query("postgres", "DROP ROLE "+role)
 	query("postgres", "CREATE DATABASE "+dest+" OWNER "+role)
 	defer query("postgres", "DROP DATABASE "+dest+" WITH (FORCE)")
-	query(dest, "CREATE TABLE original(i int);INSERT INTO original VALUES(7)")
+	query(dest, "CREATE TABLE public.original(i int);INSERT INTO public.original VALUES(7)")
 	// The uncommitted name collision blocks the second CREATE TABLE.
 	lock := exec.CommandContext(ctx, "/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-XqAtw", "-v", "ON_ERROR_STOP=1", "-d", dest)
 	in, e := lock.StdinPipe()
@@ -78,7 +80,7 @@ func TestRestoreDeadline(t *testing.T) {
 	short, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
 	done := make(chan error, 1)
-	go func() { done <- restoreDump(short, target, dump.Name(), "lab") }()
+	go func() { done <- restoreDump(short, target, dump.Name(), "lab", "") }()
 	sessions := "SELECT count(*) FROM pg_stat_activity WHERE datname='" + dest + "' AND usename='" + role + "'"
 	for query("postgres", sessions+" AND wait_event_type='Lock' AND query LIKE '%z_last%'") != "1" {
 		if short.Err() != nil {
@@ -125,16 +127,16 @@ func TestRestoreDeadline(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if query(dest, "SELECT i FROM original") != "7" || query(dest, "SELECT to_regclass('a_first') IS NULL AND to_regclass('z_last') IS NULL") != "t" || query(live.Physical(), "SELECT i FROM a_first") != "42" {
+	if query(dest, "SELECT i FROM public.original") != "7" || query(dest, "SELECT to_regclass('public.a_first') IS NULL AND to_regclass('public.z_last') IS NULL") != "t" || query(live.Physical(), "SELECT i FROM public.a_first") != "42" {
 		t.Fatal("restore changed original data or left partial tables")
 	}
-	must(restoreDump(ctx, target, dump.Name(), "lab"))
-	if query(dest, "SELECT i FROM a_first") != "42" {
+	must(restoreDump(ctx, target, dump.Name(), "lab", ""))
+	if query(dest, "SELECT i FROM public.a_first") != "42" {
 		t.Fatal("valid dump failed on retry")
 	}
 	bad := filepath.Join(t.TempDir(), "bad.dump")
 	must(os.WriteFile(bad, []byte("not a dump"), 0600))
-	if e = restoreDump(ctx, target, bad, ""); e == nil || !strings.Contains(e.Error(), "unreadable") || errors.Is(e, context.DeadlineExceeded) {
+	if e = restoreDump(ctx, target, bad, "", ""); e == nil || !strings.Contains(e.Error(), "unreadable") || errors.Is(e, context.DeadlineExceeded) {
 		t.Fatal(e)
 	}
 }

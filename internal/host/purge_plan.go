@@ -334,7 +334,11 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 		return out, err
 	}
 	out.actions = actions
-	if d := p.Database; d.ID != "" {
+	for _, d := range p.Databases() {
+		if d.MySQL() {
+			out.Preview.Resources = append(out.Preview.Resources, fmt.Sprintf("MySQL database %s with all its users", d.Physical()))
+			continue
+		}
 		out.Preview.Resources = append(out.Preview.Resources, fmt.Sprintf("Database %s, roles %s and %s, managed HBA block %s", d.Physical(), d.Role(true), d.Role(false), d.ID))
 	}
 	shown := map[string]bool{}

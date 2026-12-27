@@ -58,10 +58,13 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 			return env, errors.New("database provisioning incomplete; repeat database create")
 		}
 		if c.Config >= s.Database.Config {
-			if err = attachDatabase(db, key, s, &env, migration, c.Names && s.ConnectionNames(settings) != nil); err != nil {
+			if err = attachDatabase(db, key, s, &env, migration, supplied(s.Database, c.Names) && s.ConnectionNames(s.Database.Engine, settings) != nil); err != nil {
 				return env, err
 			}
 		}
+	}
+	if err = attachFurther(db, key, s, c.Config, settings, &env); err != nil {
+		return env, err
 	}
 	if s.Uploads {
 		env.UploadDir, err = m.host.uploadDir(s, false, 65532)
@@ -79,11 +82,11 @@ func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting
 			return errContainerOnly
 		}
 		if s.Database.ID != "" {
-			if s.Database.State != "complete" {
+			if s.Provisioning() {
 				return errors.New("database provisioning incomplete")
 			}
 			for k := range batch {
-				if site.Reserved(k) {
+				if s.Database.Reserves(k) {
 					return errors.New("managed database setting is reserved")
 				}
 			}

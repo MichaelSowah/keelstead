@@ -28,7 +28,7 @@ export default { components: { SectionTabs }, setup: useDashboard }
         <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
       </div>
     </div>
-    <slot name="actions">
+    <slot v-if="!unread" name="actions">
       <div class="row">
         <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
         <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">

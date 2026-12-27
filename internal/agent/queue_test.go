@@ -246,7 +246,7 @@ func TestRollbackPreemptionAndStop(t *testing.T) {
 			must(t, <-done)
 			state(t, q, first.ID, Success)
 			state(t, q, ordinary.ID, "queued")
-			next, e := q.store.next(nil)
+			next, e := q.store.next(blockers{})
 			must(t, e)
 			if next.ID != urgent.ID {
 				t.Fatal("priority")
@@ -258,6 +258,27 @@ func TestRollbackPreemptionAndStop(t *testing.T) {
 				t.Fatal("admitted during stop")
 			}
 		})
+	}
+}
+
+// systemd reports the agent as started a moment before its socket listens.
+func TestCallWaitsForTheSocket(t *testing.T) {
+	q := testQueue(t, &fake{})
+	dir, err := os.MkdirTemp("/tmp", "ks-")
+	must(t, err)
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "agent.sock")
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	time.AfterFunc(300*time.Millisecond, func() { done <- q.Serve(ctx, path) })
+	_, err = Call(path, Message{Version: Version, Action: "status"})
+	stop()
+	must(t, <-done)
+	must(t, err)
+	// A stopped agent still answers with an error, soon.
+	began := time.Now()
+	if _, err = Call(path, Message{Version: Version, Action: "status"}); err == nil || time.Since(began) > 5*time.Second {
+		t.Fatal(err, time.Since(began))
 	}
 }
 

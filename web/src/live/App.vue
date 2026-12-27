@@ -4,6 +4,7 @@ import LiveJobs from './LiveJobs.vue'
 import AddSite from './AddSite.vue'
 import UpdateSite from './UpdateSite.vue'
 import SiteBar from './SiteBar.vue'
+import SiteData from './SiteData.vue'
 import PrivateBanner from './PrivateBanner.vue'
 import LiveActivity from './LiveActivity.vue'
 // Release builds record the commit and where to get its source (AGPL-3.0-only).
@@ -13,6 +14,7 @@ const source = import.meta.env.VITE_SOURCE
 <template>
   <Dashboard>
     <template #walkthrough="{ area }">
+      <SiteData />
       <AddSite v-if="area === 'add-site'" />
       <UpdateSite v-else-if="area === 'update'" />
     </template>

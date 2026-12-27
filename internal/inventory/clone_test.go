@@ -141,7 +141,7 @@ func TestCloneBaseline(t *testing.T) {
 			}
 			retryStage, e := db.AllocateStaging(prod, target, b.ID)
 			must(e)
-			if retryStage != st {
+			if !retryStage.Equal(st) {
 				t.Fatal("non-idempotent allocation")
 			}
 			if _, e = db.CloneBaseline(prod, target, 0, b.ID); e != nil {

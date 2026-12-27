@@ -77,7 +77,7 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 	before = read(t, l.database())
 	got, err := m.Status("HELLO.Example.")
 	must(t, err)
-	if got != item {
+	if !got.Equal(item) {
 		t.Fatal("registration changed")
 	}
 	if _, err = m.Preview(spec.Domain, "ghcr.io/example/hello:main", nil); err == nil || probes != 0 {
@@ -90,7 +90,7 @@ func TestSiteLifecycleAndPreview(t *testing.T) {
 	failure = nil
 	plan, err := m.Preview(spec.Domain, image, nil)
 	must(t, err)
-	if probes != 2 || plan.Site != item || plan.Platform != "linux/"+runtime.GOARCH || plan.Image != image {
+	if probes != 2 || !plan.Site.Equal(item) || plan.Platform != "linux/"+runtime.GOARCH || plan.Image != image {
 		t.Fatal("unexpected preview")
 	}
 	must(t, l.inspect())
@@ -112,7 +112,7 @@ func TestApplicationPresets(t *testing.T) {
 		must(t, err)
 		got, err := m.Status(spec.Domain)
 		must(t, err)
-		if item != got || item.Spec != spec {
+		if !item.Equal(got) || item.Spec != spec {
 			t.Fatal(got)
 		}
 	}

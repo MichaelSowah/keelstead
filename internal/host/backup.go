@@ -18,6 +18,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -92,7 +93,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 		var e error
 		r, e = m.snapshotBackup(capture, db, h, domain, version)
-		if e != nil && r.ID == "" && !errors.Is(e, postgres.ErrDumpCleanup) && (errors.Is(e, errYield) || errors.Is(context.Cause(capture), errYield)) {
+		if e != nil && r.ID == "" && !errors.Is(e, database.ErrDumpCleanup) && (errors.Is(e, errYield) || errors.Is(context.Cause(capture), errYield)) {
 			return errYield
 		}
 		return e
@@ -102,9 +103,12 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 
 // backupLocked can capture a pre-migration recovery point without a lock gap.
 func (m SiteManager) backupLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
-	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version) })
+	return m.trackRequest(db.RequestID(), "promotion", domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, domain, version, "") })
 }
-func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version string) (Receipt, error) {
+
+// captureLocked takes the database whose removal needs this backup, if any. It
+// is complete as long as the backup is not recorded.
+func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h inventory.Server, domain, version, removing string) (Receipt, error) {
 	if err := m.host.captureSpace(ctx); err != nil {
 		return Receipt{}, err
 	}
@@ -123,7 +127,14 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err := db.BackupReady(item.ID); err != nil {
+		ready := db.BackupReady
+		for i := range item.Further {
+			if d := &item.Further[i]; d.ID == removing {
+				ready = func(string) error { return db.RemovalBackupReady(item, *d) }
+				d.State = "complete"
+			}
+		}
+		if err := ready(item.ID); err != nil {
 			return Receipt{}, err
 		}
 		manifest.Scope = item.ID
@@ -164,6 +175,17 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
+			}
+			if domain == "" && !env.Retired && s.Database.ID != "" {
+				key, err := os.ReadFile(m.host.key())
+				if err != nil {
+					return err
+				}
+				err = m.saveLogins(ctx, &manifest, &env, key)
+				clear(key)
+				if err != nil {
+					return fmt.Errorf("%s: %w", s.Domain, err)
+				}
 			}
 			if env.Retired && v >= inventory.PurgeSchemaVersion {
 				target, e := m.host.coverageTarget(ctx, db, env)
@@ -282,14 +304,26 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 			return err
 		}
 	}
-	dump := func() error {
-		d := s.Database
-		if d.ID == "" {
-			return nil
+	dump := func(d site.Database) error {
+		server, engine := m.tools.on(d.Engine), site.PostgreSQL
+		if d.MySQL() {
+			engine = site.MySQL
 		}
-		env.PostgreSQLMajor = 16
-		env.Database, env.AppRole, env.MigrationRole = d.Physical(), d.Role(false), d.Role(true)
-		f, err := os.CreateTemp(tmp, "postgres-*")
+		version, err := server.Version(ctx)
+		if err != nil {
+			return err
+		}
+		c := backup.DatabaseCopy{ID: d.ID, Name: d.Name, Engine: engine, Version: version, Database: d.Physical(), Owner: d.Role(true), App: d.Role(false)}
+		users, err := db.Users(d)
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			if u.Role != site.UserSecond && u.State != "removing" {
+				c.Users = append(c.Users, u.DatabaseUser)
+			}
+		}
+		f, err := os.CreateTemp(tmp, "database-*")
 		if err != nil {
 			return err
 		}
@@ -297,15 +331,25 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 		if err = os.Remove(f.Name()); err != nil {
 			return err
 		}
-		if err = m.tools.postgres().Dump(ctx, d, f, &env.DatabaseSnapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
+		if err = server.Dump(ctx, d, f, &c.Snapshot, backup.GuardWrites(ctx, tmp, f)); err != nil {
 			return err
 		}
-		return w.Dump(prefix+"postgres.dump", f)
+		if d.ID == s.Database.ID && !d.MySQL() {
+			env.PostgreSQLMajor = 16
+			env.Database, env.AppRole, env.MigrationRole, env.DatabaseSnapshot = c.Database, c.App, c.Owner, c.Snapshot
+		}
+		env.Databases = append(env.Databases, c)
+		return w.Dump(prefix+backup.DumpName(s, d), f)
 	}
-	// Capture the database first so append-only uploads that were committed
+	// Capture the databases first so append-only uploads that were committed
 	// before its snapshot are available when we enumerate their directories.
-	if err := dump(); err != nil || !s.Uploads {
-		return err
+	for _, d := range s.Databases() {
+		if err := dump(d); err != nil {
+			return err
+		}
+	}
+	if !s.Uploads {
+		return nil
 	}
 	path, err := l.uploadDir(s, false, 65532)
 	if err != nil {
@@ -411,6 +455,17 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	}
 	if err = parent.Sync(); err != nil {
 		return r, err
+	}
+	if m.Scope == "host" {
+		sites := []string{}
+		for _, env := range m.Environments {
+			if !env.Retired {
+				sites = append(sites, env.Site.ID)
+			}
+		}
+		// Without its list the backup is as good. Its sites then show an
+		// older backup until the next one.
+		_ = l.saveSiteList(r, sites)
 	}
 	return l.publishCoverage(ctx, m, published, r)
 }

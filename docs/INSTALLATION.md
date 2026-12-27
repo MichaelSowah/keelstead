@@ -22,6 +22,23 @@ Before moving to `v0.2.2-dev`, retain the previous binary, configuration, invent
 
 Allow one reload for the whole conversion, even if the host has multiple sites. Opening or idle connections on any site can reset. After an interrupted switch, run `keelstead site reconcile` and check each site's HTTPS response and revision. If it reports an interrupted deletion, preview and confirm that deletion again. Keep the upgraded binary with the new configuration. An older binary cannot manage the marker format for static and proxy sites.
 
+## Upgrading to v0.4.2
+
+Earlier versions left one Linux setting off, and a visitor who connected while Caddy reloaded its routes could be dropped. After installing the new programs, `keelstead doctor` warns about it and exits with **3**. Review the change, apply it and check again. Nothing restarts.
+
+```bash
+keelstead network protect
+keelstead network protect --apply
+keelstead doctor
+```
+
+This writes `/etc/sysctl.d/60-keelstead.conf` with [`net.ipv4.tcp_migrate_req`](https://docs.kernel.org/networking/ip-sysctl.html) on. Keelstead checks all its network files first and changes nothing if someone changed one of them. Returning to v0.4.1 needs no change here.
+
+Two limits to know:
+
+- **HTTP/1.1 is not fully covered.** Browsers use HTTP/2 or later on an HTTPS site, and those visitors are kept. A new HTTP/1.1 connection, for example from a webhook or a monitor, can still be dropped while Caddy reloads.
+- **It applies to every program on the server,** not only to Caddy. It matters where several listeners share one port. Linux then moves waiting connections from a listener that closes to another one, and its documentation warns that this may crash a program if the two have different settings. If the server runs other services that share a port, check that their listeners are set up alike before you apply it.
+
 ## Upgrading a v0.1.6 test host
 
 Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.
@@ -62,11 +79,11 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.2.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.4.1-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.4.2-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
@@ -108,7 +125,7 @@ Paste the public recipient, review the proposed changes and confirm. The install
 | Repositories | Check signing key downloads against pinned SHA-256 values and configure source-specific APT keyrings for [Docker](https://docs.docker.com/engine/install/ubuntu/) and [Caddy](https://caddyserver.com/docs/install). |
 | Configuration | Enable [Docker live restore](https://docs.docker.com/engine/daemon/live-restore/) and bind the initial Caddy response to `127.0.0.1:8080`. |
 | Packages | Install Docker Engine, the Docker CLI, containerd, Caddy and Ubuntu PostgreSQL 16. SQLite is embedded. |
-| Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. |
+| Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. Turn on [one Linux setting](#upgrading-to-v042) so visitors are not dropped when routes change. |
 | Initialization | Create the inventory, local encryption key and encrypted recovery export. |
 
 Keelstead leaves SSH and UFW configuration alone. The installer also installs `iproute2` and `nftables` and enables `keelstead-network.service` before Docker at boot. [Bridge policy](SECURITY.md#private-container-settings) applies to new application bridges. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
@@ -140,10 +157,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 29. Node.js sites, [release folders](CLI.md#release-folders) and the [one-form site setup](CLI.md#inventory-schema-29) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 30. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29) and [several databases for one site](CLI.md#inventory-schema-30) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.4.1.** Older programs refuse inventory 29. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the [upgrade guide](UPGRADE-v0.4.1.md).
+- **A new server cannot run a release older than v0.4.2.** Older programs refuse inventory 30. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md) and then [to v0.4.2](UPGRADE-v0.4.2.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup

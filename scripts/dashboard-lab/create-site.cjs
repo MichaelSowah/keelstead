@@ -17,7 +17,9 @@ function tools({ p, base, report }) {
   const form = async (domain, image) => {
     await p.goto(base + '/environments')
     await p.getByRole('button', { name: 'Add site', exact: true }).first().click()
-    await draft.getByText('Laravel', { exact: true }).click()
+    await draft.getByText('PHP', { exact: true }).click()
+    await draft.getByRole('combobox', { name: 'Build preset' }).click()
+    await p.getByRole('option', { name: 'Laravel', exact: true }).click()
     await click('Docker image')
     await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill(image)
     if (domain) await p.getByPlaceholder('shop.example.com').fill(domain)
@@ -38,7 +40,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   await form('new.example.test', 'registry.example.com/team/app:1.0')
   await draft.getByText('linux/amd64', { exact: false }).waitFor()
   assert.equal(await draft.getByText(/Local draft|test values/i).count(), 0)
-  for (const name of ['PHP version', 'Engine']) assert(await draft.getByRole('combobox', { name }).isDisabled(), name)
+  assert(await draft.getByRole('combobox', { name: 'PHP version' }).isDisabled())
   await sizes('create-form', async () => {})
   assert.deepEqual(sent().slice(from), ['images/lookup'])
 
@@ -84,6 +86,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   await click('Continue')
   await field('MAIL_TOKEN').waitFor()
   assert.equal(await field('MAIL_TOKEN').getAttribute('type'), 'password')
+  assert.equal(await draft.getByText('MySQL', { exact: false }).count(), 0)
   await sizes('create-continue', async () => {})
   await field('MAIL_TOKEN').fill('typed-again')
   await field('Operator password').fill('wrong password here')
@@ -122,6 +125,56 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   await p.locator('.siteItem, #auth-password').first().waitFor()
   if (await p.locator('#auth-password').count()) await signIn()
   await p.locator('.siteItem').first().waitFor()
+}
+
+// The engine and a name for the database are part of the one request.
+async function databaseSite({ p, base, report, check, sizes }) {
+  const { draft, field, sent, create, form, click } = tools({ p, base, report })
+  const previews = [], from = sent().length
+  p.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/environments/setup/preview')) previews.push(r.postData()) })
+  await form('mysql.example.test', 'registry.example.com/team/app:1.0')
+  await draft.getByText('linux/amd64', { exact: false }).waitFor()
+  const engine = async () => {
+    await draft.getByRole('combobox', { name: 'Database engine', exact: true }).click()
+    await p.getByRole('option', { name: 'MySQL 8.0', exact: true }).click()
+    await p.getByRole('listbox').waitFor({ state: 'detached' })
+  }
+  await engine()
+  await draft.getByText('Advanced settings', { exact: true }).click()
+  const name = field('Database name')
+  await name.fill('Shop-1')
+  await create.click()
+  await draft.getByRole('alert').filter({ hasText: 'Database name:' }).waitFor()
+  assert.equal(previews.length, 0)
+  // A name in use is refused by the server. The field opens to change it.
+  await name.fill('taken')
+  await draft.getByText('Advanced settings', { exact: true }).click()
+  await name.waitFor({ state: 'hidden' })
+  await create.click()
+  await draft.getByRole('alert').filter({ hasText: 'already used' }).waitFor()
+  await name.waitFor()
+  await sizes('create-mysql', async () => {})
+  await name.fill('shop')
+  await create.click()
+  await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
+  await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
+  assert.match(previews.at(-1), /"databaseEngine":"mysql"/)
+  assert.match(previews.at(-1), /"databaseName":"shop"/)
+  assert.equal(sent().slice(from).filter((path) => path === 'environments/setup').length, 1)
+  await p.getByRole('tab', { name: 'Database', exact: true }).click()
+  await p.locator('#databases tbody tr').filter({ hasText: /shop[\s\S]*Main · MySQL 8\.0/ }).waitFor()
+  await check('create-mysql-done')
+
+  // Continuing says again what MySQL cannot undo, before the password.
+  await form('stops.mysql.test', 'registry.example.com/team/app:1.0')
+  await draft.getByText('linux/amd64', { exact: false }).waitFor()
+  await engine()
+  await create.click()
+  await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
+  await click('Continue')
+  await field('Operator password').waitFor()
+  await draft.getByText('MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.', { exact: true }).waitFor()
+  await sizes('create-mysql-continue', async () => {})
 }
 
 // The whole browser is closed while the server works, not only the page. A new
@@ -437,4 +490,4 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   await p.locator('.workSpace').waitFor()
 }
 
-module.exports = { createSite, privateSite }
+module.exports = { createSite, databaseSite, privateSite, tools }

@@ -108,7 +108,7 @@ func preflight(current string) error {
 		paths = append(paths, production.config, production.data, production.sites)
 	}
 	if current == "" {
-		paths = append(paths, policyPath, unitPath)
+		paths = append(paths, policyPath, unitPath, reloadPath)
 		for _, r := range sources {
 			paths = append(paths, r.keyPath(), r.sourcePath())
 		}
@@ -123,5 +123,5 @@ func preflight(current string) error {
 	if len(conflicts) > 0 {
 		return fmt.Errorf("fresh server required; detected existing components: %s. No removal or adoption attempted", strings.Join(conflicts, ", "))
 	}
-	return nil
+	return productionNetwork.conflicts(current == "")
 }

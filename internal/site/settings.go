@@ -10,14 +10,18 @@ import (
 	"unicode/utf8"
 )
 
+// Setting is one variable. Visible says that its value may be read again. It
+// is never set for a secret, or for a value saved while the dashboard still
+// said that nobody can read it.
 type Setting struct {
-	Value         string
-	Secret, Unset bool
+	Value                  string
+	Secret, Unset, Visible bool
 }
 type Environment struct {
 	UploadDir    string
 	Values, Mask []string
-	Postgres     bool
+	// Whether the container gets the socket of each database server.
+	Postgres, MySQL bool
 }
 
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)

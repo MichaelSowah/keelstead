@@ -104,7 +104,7 @@ func (q *Queue) recover() error {
 			return err
 		}
 		var result Result
-		if job.State == background && job.Operation != "database-create" && job.Operation != copyUploads && claimPhase(job.Operation) != "update" {
+		if job.State == background && !management.DatabaseAction(job.Operation) && job.Operation != copyUploads && claimPhase(job.Operation) != "update" {
 			// No replay after the claim. Until a verb can prove an exact
 			// result from its evidence it must retain a review hold.
 			result = Result{Review, "interrupted background job"}
@@ -348,12 +348,62 @@ func (q *Queue) reservations() map[string]string {
 	return nil
 }
 
+// blockers is what only the host knows about the sites in the queue. Sample
+// it before taking q.mu.
+type blockers struct {
+	Reserved map[string]string `json:"reserved,omitempty"`
+	Open     map[string]bool   `json:"open,omitempty"`
+}
+
+func (b blockers) json() string {
+	data, _ := json.Marshal(b)
+	return string(data)
+}
+
+func (q *Queue) blockers() blockers {
+	return blockers{Reserved: q.reservations(), Open: q.openReleases()}
+}
+
+// openReleases reads the host only while a changed variable is queued.
+func (q *Queue) openReleases() map[string]bool {
+	h, ok := q.host.(interface {
+		OpenReleases([]string) (map[string]bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	rows, err := q.store.db.Query("SELECT DISTINCT json_extract(binding,'$.Environment') FROM requests WHERE state='queued' AND operation IN (" + variableOps + ")")
+	if err != nil {
+		return nil // The dispatcher reports an unreadable queue itself.
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) != nil {
+			return nil
+		}
+		ids = append(ids, id)
+	}
+	if rows.Err() != nil || len(ids) == 0 {
+		return nil
+	}
+	open, err := h.OpenReleases(ids)
+	if err != nil {
+		// Keep waiting until the host can tell.
+		open = map[string]bool{}
+		for _, id := range ids {
+			open[id] = true
+		}
+	}
+	return open
+}
+
 // Caller holds q.mu. A blank id returns the whole queue in request order.
-func (q *Queue) waits(reserved map[string]string, id string) ([]JobWait, error) {
-	busy, _ := json.Marshal(reserved)
-	rows, err := q.store.db.Query(dispatchSQL+`SELECT id,operation,env,
+func (q *Queue) waits(state blockers, id string) ([]JobWait, error) {
+	rows, err := q.store.db.Query(dispatchSQL+`SELECT id,operation,env,domain,held,
  coalesce(hold,''),coalesce(earlier,''),coalesce(reserved,''),coalesce(executor,'')
- FROM candidates WHERE ?='' OR id=? ORDER BY position`, string(busy), id, id)
+ FROM candidates WHERE ?='' OR id=? ORDER BY position`, state.json(), id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -361,8 +411,9 @@ func (q *Queue) waits(reserved map[string]string, id string) ([]JobWait, error) 
 	var waits []JobWait
 	for rows.Next() {
 		var w JobWait
-		var op, env, hold, earlier, domain, executor string
-		if err := rows.Scan(&w.ID, &op, &env, &hold, &earlier, &domain, &executor); err != nil {
+		var op, env, name, hold, earlier, domain, executor string
+		var held bool
+		if err := rows.Scan(&w.ID, &op, &env, &name, &held, &hold, &earlier, &domain, &executor); err != nil {
 			return nil, err
 		}
 		switch {
@@ -371,6 +422,8 @@ func (q *Queue) waits(reserved map[string]string, id string) ([]JobWait, error) 
 			if op == "backup" && env == "" {
 				w.WaitReason += ". Alternatively, cancel this full backup with keelstead job cancel " + w.ID
 			}
+		case held:
+			w.WaitReason = "waiting for the deployment of " + name + " to finish"
 		case earlier != "":
 			w.WaitReason = "waiting for earlier job " + earlier
 		case domain != "":
@@ -405,7 +458,7 @@ func (q *Queue) liveJob(active *Job) Job {
 }
 
 func (q *Queue) status() (Status, error) {
-	reserved := q.reservations()
+	seen := q.blockers()
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	s := Status{Paused: q.paused, Stopping: q.stopping, BlockedID: q.blockedID, BlockReason: q.reason}
@@ -422,7 +475,7 @@ func (q *Queue) status() (Status, error) {
 		}
 	}
 	var err error
-	s.Waits, err = q.waits(reserved, "")
+	s.Waits, err = q.waits(seen, "")
 	if err != nil {
 		return s, err
 	}
@@ -502,7 +555,7 @@ func (q *Queue) stop() {
 // The backup and change executors share selection. The mutex serializes admission with
 // pause, priority and cancellation, and is released for all host operations.
 func (q *Queue) runOne() (bool, error) {
-	reserved := q.reservations()
+	seen := q.blockers()
 	q.mu.Lock()
 	if q.reason != "" && q.blockedID != "" {
 		var cancelled bool
@@ -515,7 +568,7 @@ func (q *Queue) runOne() (bool, error) {
 		return false, nil
 	}
 	s := q.store
-	j, err := s.next(reserved)
+	j, err := s.next(seen)
 	if err == nil && ((q.capture != nil && j.Operation == "backup") || (q.active != nil && j.Operation != "backup")) {
 		q.mu.Unlock()
 		return false, nil
@@ -777,7 +830,7 @@ func (q *Queue) lookup(id string) (Job, error) {
 	if !backup.ValidID(id) {
 		return Job{}, errors.New("invalid request ID")
 	}
-	reserved := q.reservations()
+	seen := q.blockers()
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	j, err := q.store.lookup(id)
@@ -785,7 +838,7 @@ func (q *Queue) lookup(id string) (Job, error) {
 		return Job{}, err
 	}
 	if j.State == "queued" {
-		waits, e := q.waits(reserved, id)
+		waits, e := q.waits(seen, id)
 		if e != nil {
 			return Job{}, e
 		}

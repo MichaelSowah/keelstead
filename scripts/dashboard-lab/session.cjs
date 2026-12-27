@@ -100,18 +100,31 @@ module.exports = async function session({ctx,base,site,report}) {
     }
     const invalid = {csrfToken:'fixture',expiresAt:new Date(Date.now()+60000).toISOString()}
     let attempt = 0
-    for (const [status,body] of [[0],[503,{}],[401,{}],[429,{retryAfterSeconds:2}],
+    const answer = (status,body) => r => status ? r.fulfill({status,json:body}) : r.abort()
+    // One lost answer or a short pause: the page opens by itself.
+    for (const [status,body] of [[0],[503,{}],[429,{retryAfterSeconds:1}]]) {
+      await p.route(endpoint,answer(status,body),{times:1})
+      const target = base + site + '?attempt=' + (++attempt) + '#routing'
+      await p.goto(target)
+      await verified('.workSpace')
+      assert.equal(await p.locator('.sessionGate').count(),0)
+      assert.equal(p.url(), target)
+    }
+    // An outage that lasts, a longer pause and a wrong answer offer a retry.
+    for (const [status,body] of [[0],[503,{}],[401,{}],[429,{retryAfterSeconds:6}],
       [200,invalid],[200,{...invalid,authenticated:'false'}],[200,{...invalid,authenticated:false,csrfToken:''}]]) {
-      await p.route(endpoint,r=>status ? r.fulfill({status,json:body}) : r.abort(), {times:1})
+      const refuse = answer(status,body)
+      await p.route(endpoint,refuse,[401,429].includes(status)?{times:1}:{})
       // Changing only the fragment would keep the existing document.
       const target = base + site + '?attempt=' + (++attempt) + '#routing'
       await p.goto(target)
       const retry = p.locator('.sessionGate button')
-      await retry.waitFor()
+      await retry.waitFor({timeout:10000})
+      await p.unroute(endpoint,refuse)
       const seen = await p.evaluate(()=>window.startup)
       assert(!seen.auth && !seen.focus && !seen.shell, JSON.stringify(seen))
       if (status===429) assert(await retry.isDisabled())
-      await retry.click()
+      await retry.click({timeout:10000})
       await verified('.workSpace')
       assert.equal(p.url(), target)
     }

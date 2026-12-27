@@ -44,7 +44,7 @@ func (l layout) coverageTarget(ctx context.Context, db *inventory.Store, env bac
 			t.Timer, t.Service = p.timer, p.service
 		}
 	}
-	if d := s.Database; d.ID != "" {
+	if d := s.Database; d.ID != "" && !d.MySQL() {
 		if snap := captureSnapshot(ctx); snap != nil {
 			t.HBABlock = postgres.RetiredBlock(snap.hba, d)
 		}

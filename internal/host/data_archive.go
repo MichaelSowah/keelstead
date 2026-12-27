@@ -7,13 +7,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 type archiveReview struct {
@@ -72,6 +75,8 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 			return v, agent.Refusal("not_found")
 		}
 		v.receipt = r
+	} else if e := m.wholeScope(db, id); e != nil {
+		return v, e
 	} else if e := m.host.captureSpace(ctx); e != nil {
 		if storageError(e) {
 			return v, agent.Refusal("insufficient_storage")
@@ -86,6 +91,15 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 	}
 	v.plan.Plan = planHash("archive/v1", v.plan, v.binding, in, v.receipt, v.destination)
 	return v, nil
+}
+
+// wholeScope checks the databases of everything a new backup would hold.
+func (m SiteManager) wholeScope(db *inventory.Store, id string) error {
+	sites, err := db.Sites()
+	if err != nil {
+		return err
+	}
+	return wholeDatabases(slices.DeleteFunc(sites, func(s site.Site) bool { return id != "" && s.ID != id })...)
 }
 
 type archiveBatch struct {
@@ -118,7 +132,7 @@ func (x *archiveBatch) process(ctx context.Context, r Receipt, allow func() bool
 	}
 	_, err := x.host.trackRequest(x.request, kind, r.ID, func() (Receipt, error) {
 		receipt, e := x.host.readReceipt(r.ID)
-		if e != nil || receipt != r {
+		if e != nil || !reflect.DeepEqual(receipt, r) {
 			return r, errors.New("archive receipt changed")
 		}
 		if e = checkArchive(ctx, filepath.Join(x.host.host.backups(), r.ID, backup.Archive), r); e != nil {
@@ -215,7 +229,7 @@ func (m SiteManager) ArchiveAction(wait context.Context, j agent.Job, r agent.Re
 			if id == "" {
 				fresh = m.pendingBackupReceipt(ctx, db, receipt.ID)
 			}
-		case receipt.ID != "" || errors.Is(e, errAttemptHistory) || errors.Is(e, postgres.ErrDumpCleanup):
+		case receipt.ID != "" || errors.Is(e, errAttemptHistory) || errors.Is(e, database.ErrDumpCleanup):
 			local = interrupted
 		case errors.Is(e, errYield) || errors.Is(e, context.Canceled):
 			local = agent.Result{State: agent.Cancelled, Info: "backup stopped"}

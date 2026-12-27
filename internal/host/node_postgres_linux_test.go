@@ -51,7 +51,7 @@ func TestNodePostgresUpgrade(t *testing.T) {
 	m.connect = func() (candidateEngine, error) { return nodeSQL{d}, nil }
 	upgradeForNode(t, m, key)
 	registerNode(t, m, stageSource)
-	_, err := m.Database(ctx, stageSource, "orders", true)
+	_, err := m.CreateDatabase(ctx, stageSource, site.DatabaseChoice{Name: "orders"})
 	must(t, err)
 	must(t, m.EnableUploads(stageSource))
 	src := startNode(t, m, stageSource, "local")

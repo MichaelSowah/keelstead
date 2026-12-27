@@ -94,7 +94,7 @@ Build the selected PHP version into the image. Configure the app to read [Postgr
   })
   ```
 
-- **The image** needs `pdo_pgsql`, and `pcntl` for workers. It runs without root and can write only to `/tmp`.
+- **The image** needs the driver of its database, `pdo_pgsql` or `pdo_mysql`, and `pcntl` for workers. It runs without root and can write only to `/tmp`.
 - **Migrations** from the dashboard need three things: an `artisan` file in the image, a site created from **Add site**, and no `DB_*`, `DB_URL` or `DATABASE_URL` value of your own. Otherwise the migration could change a database that Keelstead did not check or back up. In that case run it with [`site run`](CLI.md#one-off-application-commands).
 - **Before a migration** Keelstead starts the new image and asks Laravel which database it would use. It refuses, with nothing migrated, if the configuration is cached, if a pending migration names a connection to another database, or if Laravel gives no clear answer. Write a connection name as plain text, `config('…')` or `$this->getConnection()`. A name from a variable or another expression is refused too. A connection that a migration only reaches while it runs, for example through a model, cannot be seen beforehand. Deployments without migrations skip this check.
 - **A passing health check is not a working site.** Laravel's `/up` page answers even when tables are missing and every other page fails. After a deployment, open a page that uses the database.

@@ -341,6 +341,11 @@ type SetupReader interface {
 	ManagementSetup(ctx context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, error)
 }
 
+// SaveReader reads the stages of a request that saves a variable and restarts.
+type SaveReader interface {
+	ManagementSave(ctx context.Context, id string, restart bool, state, code string) ([]management.Stage, int64, error)
+}
+
 // safetyBackup names the verified backup a request made before it changed a
 // database, or is empty.
 func safetyBackup(ctx context.Context, reader managementReader, id string) string {
@@ -395,7 +400,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if management.BackupAction(h.operation) && h.state == Success && backup.ValidID(result) {
 			out.Archive = result
 		}
-		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish") && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
+		if (h.operation == "stop" || h.operation == "activate" || h.operation == "restart" || h.operation == "update" || h.operation == "publish" || management.VariableAction(h.operation)) && (h.state == Review || h.state == Failed) && (result == "scheduler_drain_pending" || result == "scheduler_legacy") {
 			out.ResultCode = result
 		}
 		if h.state == Success && result == "drain_pending" {
@@ -408,7 +413,8 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			switch result {
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
-				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending":
+				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
+				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
 				out.ResultCode = result
 			}
 		}
@@ -443,6 +449,25 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if slices.ContainsFunc(out.Stages, func(v management.Stage) bool { return v.ID == "migrate" }) {
 			out.SafetyBackup = safetyBackup(ctx, reader, id)
+		}
+	}
+	if lookup, ok := reader.(SaveReader); ok && active && management.VariableAction(h.operation) {
+		restart := false
+		if h.finished == "" {
+			if j, e := q.store.lookup(id); e == nil {
+				r, e := q.store.decodeRequest(&j)
+				restart = e == nil && r.Selection != nil && r.Selection.Restart
+			}
+		}
+		code := out.ResultCode
+		if code == "failed" {
+			code = ""
+		}
+		if out.Stages, out.CommittedRevision, err = lookup.ManagementSave(ctx, id, restart, h.state, code); err != nil {
+			return nil, err
+		}
+		if h.state == Switched {
+			out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 		}
 	}
 	if lookup, ok := reader.(SetupReader); ok && setupAction(h.operation) {
@@ -518,22 +543,18 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 }
 
 func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Binding, out *management.JobStatus) error {
-	reserved := q.reservations()
-	busy, err := json.Marshal(reserved)
-	if err != nil {
-		return err
-	}
+	state := q.blockers()
 	var hold, holdName string
-	var earlier, siteBusy, executor, change bool
+	var held, earlier, siteBusy, executor, change bool
 	// The main administrator may see any hold on the same binding. It can be
 	// older than the public name of the site.
-	err = q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT coalesce(hold,''),
+	err := q.store.db.QueryRowContext(ctx, dispatchSQL+`SELECT held,coalesce(hold,''),
  coalesce((SELECT h.domain FROM requests h WHERE h.id=c.hold
  AND json_extract(h.binding,'$.Server')=? AND json_extract(h.binding,'$.Inventory')=?
  AND json_extract(h.binding,'$.Environment')=?),''),
  earlier IS NOT NULL,reserved IS NOT NULL,executor IS NOT NULL,
  EXISTS(SELECT 1 FROM requests e WHERE e.id=c.executor AND e.operation NOT IN ('backup',`+captureOps+`,`+ioOps+`))
- FROM candidates c WHERE id=?`, string(busy), b.Server, b.Inventory, b.Environment, out.ID).Scan(&hold, &holdName, &earlier, &siteBusy, &executor, &change)
+ FROM candidates c WHERE id=?`, state.json(), b.Server, b.Inventory, b.Environment, out.ID).Scan(&held, &hold, &holdName, &earlier, &siteBusy, &executor, &change)
 	if errors.Is(err, sql.ErrNoRows) {
 		out.WaitCode = "unknown"
 		return nil
@@ -552,6 +573,8 @@ func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Bindi
 		if own && backup.ValidID(hold) {
 			out.HoldID = hold
 		}
+	case held:
+		out.WaitCode, out.BlocksLaterChanges = "deployment", false
 	case earlier:
 		out.WaitCode = "older_job"
 	case siteBusy:

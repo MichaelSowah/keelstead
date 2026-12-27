@@ -9,10 +9,10 @@ export default { setup: useDashboard }
       <p>Registered at revision 0. Review your source, deploy privately, then activate the verified candidate.</p>
       <UButton v-if="s.live && !curr.staging && !curr.privateRecovery" variant="link" color="neutral" class="btn" @click="go('Deployments', curr)">Open Deployments</UButton>
       <UButton v-if="s.live && curr.container && curr.detailLoaded && !curr.staging && !curr.privateRecovery && !curr.db.length"
-        variant="link" color="neutral" class="btn" @click="newDB(curr)">Create a private PostgreSQL database</UButton>
+        variant="link" color="neutral" class="btn" @click="newDB(curr)">Create a database</UButton>
       <details><summary>{{ curr.type === 2 ? 'Prepare static files on the server' : 'Command-line alternative' }}</summary>
       <template v-if="curr.container">
-        <p>Authorize the repository and use a digest-pinned application image. To provision PostgreSQL first, run the optional database command.</p>
+        <p>Authorize the repository and use a digest-pinned application image. To create a database first, run the optional database command.</p>
         <code>keelstead database create {{ curr.name }} app</code>
         <code>keelstead site authorize {{ curr.name }} --repository="$REPOSITORY"</code>
         <code>keelstead site deploy {{ curr.name }} --image="$IMAGE" --private --expected-revision=0</code>

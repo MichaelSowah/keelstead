@@ -128,6 +128,7 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{1, "secrets", "SELECT * FROM secrets WHERE site=? ORDER BY name"},
 		{3, "releases", "SELECT DISTINCT r.* FROM releases r JOIN candidates c ON c.release_id=r.id WHERE c.site_id=? ORDER BY r.id"},
 		{7, "settings", "SELECT * FROM settings WHERE site_id=? ORDER BY revision,name"},
+		{DatabasesSchemaVersion, "visible_settings", "SELECT * FROM visible_settings WHERE site_id=? ORDER BY revision,name"},
 		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},
 		{1, "migration_jobs", "SELECT j.*,r.id AS review_id,r.step AS review,r.finished_at AS reviewed_at FROM jobs j LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id WHERE j.target=? AND j.operation='site.migrate' ORDER BY j.rowid"},
 		{15, "migrations", "SELECT m.*,j.step,j.started_at,j.finished_at FROM migrations m JOIN jobs j ON j.id=m.job_id WHERE environment_id=? ORDER BY job_id"},
@@ -183,12 +184,15 @@ func (s *Store) ScheduledDomain(id string) (string, error) {
 
 // An unrelated open job cannot invalidate a scoped export. Whole-host
 // restores require a snapshot without any unfinished inventory work.
-func (s *Store) BackupReady(id string) error {
+func (s *Store) BackupReady(id string) error { return s.backupReady(id, "NULL") }
+
+// backupReady leaves out the job that except finds.
+func (s *Store) backupReady(id, except string, args ...any) error {
 	if err := s.checkPurgeIdle(id); err != nil {
 		return err
 	}
 	var busy bool
-	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE finished_at IS NULL AND (?='' OR target=?))", id, id).Scan(&busy); err != nil {
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE finished_at IS NULL AND (?='' OR target=?) AND id IS NOT ("+except+"))", append([]any{id, id}, args...)...).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,16 +27,24 @@ func TestDashboardStageData(t *testing.T) {
 	requireBackupLab(t)
 	for _, op := range []string{"stage-create", "stage-seed"} {
 		t.Run(op, func(t *testing.T) {
-			m, d := deploymentLab(t)
+			m, d, _ := deploymentLabKey(t, 30)
+			// Every process of this test uses the same PostgreSQL server.
+			orders := fmt.Sprintf("orders_%s_%d", op[6:], os.Getpid())
+			billing := "billing" + orders[6:]
 			ctx := t.Context()
 			m.connect = func() (candidateEngine, error) { return &processDocker{stageDocker: &stageDocker{testDocker: d}}, nil }
 			s, err := m.Create(site.Spec{Domain: stageSource, Type: "docker", Health: "/", Port: 8080})
 			must(t, err)
 			must(t, m.EnableUploads(s.Domain))
-			s.Database, err = m.Database(ctx, s.Domain, "orders", true)
+			s.Database, err = m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: orders})
 			must(t, err)
 			_, err = probeSQL(ctx, s, "SET ROLE "+s.Database.Role(true)+";CREATE TABLE customers(email text);INSERT INTO customers VALUES('original')")
 			must(t, err)
+			if op == "stage-seed" {
+				d, e := m.CreateDatabase(ctx, s.Domain, site.DatabaseChoice{Name: billing})
+				must(t, e)
+				askDatabase(t, d, "SET ROLE "+d.Role(true)+";CREATE TABLE customers(email text);INSERT INTO customers VALUES('original')")
+			}
 			must(t, m.Authorize(s.Domain, stageRepo))
 			c, err := m.Launch(ctx, s.Domain, sourceImage, 0)
 			must(t, err)
@@ -54,7 +63,8 @@ func TestDashboardStageData(t *testing.T) {
 				root := m.host.config + "/staging-masks"
 				must(t, os.Mkdir(root, 0700))
 				path := root + "/" + s.ID + ".json"
-				policy := []byte(`[{"table":"customers","column":"email","action":"null"}]`)
+				rules := `[{"table":"customers","column":"email","action":"null"}]`
+				policy := []byte(`{"` + orders + `":` + rules + `,"` + billing + `":` + rules + `}`)
 				must(t, os.WriteFile(path, policy, 0600))
 				facts, e = m.ManagementStaging(ctx, s.ID)
 				must(t, e)
@@ -109,6 +119,9 @@ func TestDashboardStageData(t *testing.T) {
 				t.Fatal(value)
 			}
 			if op == "stage-seed" {
+				if len(st.Further) != 1 || askDatabase(t, st.Further[0], row) != "t" || askDatabase(t, s.Further[0], "SELECT email FROM customers") != "original" {
+					t.Fatal("wrong copy of the further database")
+				}
 				_, e = probeSQL(ctx, s, "SET ROLE "+s.Database.Role(true)+"; INSERT INTO customers VALUES ('new-write')")
 				must(t, e)
 				st = applyDeployment(t, m, st, "stage-approve-repository", management.Selection{Repository: stageRepo})
@@ -119,7 +132,7 @@ func TestDashboardStageData(t *testing.T) {
 				prod := applyDeployment(t, m, s, "stage-promote", management.Selection{})
 				value, e = probeSQL(ctx, prod, "SELECT string_agg(email,',' ORDER BY email) FROM customers")
 				must(t, e)
-				if prod.Database.ID != s.Database.ID || value != "new-write,original" {
+				if prod.Database.ID != s.Database.ID || len(prod.Further) != 1 || prod.Further[0] != s.Further[0] || askDatabase(t, prod.Further[0], "SELECT email FROM customers") != "original" || value != "new-write,original" {
 					t.Fatal("production rows changed", value)
 				}
 			}
@@ -175,7 +188,7 @@ func TestDashboardSeedPublication(t *testing.T) {
 			if m.Recover(crash.Job) != got {
 				t.Fatal("recovery changed outcome")
 			}
-			dumps, e := filepath.Glob(m.host.data + "/.seed-*/seed.dump")
+			dumps, e := filepath.Glob(m.host.data + "/.seed-*/*.dump")
 			must(t, e)
 			if len(dumps) != 0 {
 				t.Fatal("raw dump retained")
@@ -196,12 +209,19 @@ func TestDashboardSeedPublication(t *testing.T) {
 				db, e := sql.Open("sqlite", "file:"+m.host.database()+"?mode=ro")
 				must(t, e)
 				defer db.Close()
-				d := site.Database{Name: "orders"}
-				must(t, db.QueryRow("SELECT target FROM jobs WHERE request_id=? AND operation='site.seed' AND step='intent' AND target NOT IN (SELECT id FROM databases)", crash.Job.ID).Scan(&d.ID))
-				if d.ID == prod.Database.ID {
-					t.Fatal("unsafe quarantine")
+				rows, e := db.Query("SELECT target FROM jobs WHERE request_id=? AND operation='site.seed' AND step='intent' AND target NOT IN (SELECT id FROM databases UNION SELECT id FROM further_databases)", crash.Job.ID)
+				must(t, e)
+				defer rows.Close()
+				n := 0
+				for ; rows.Next(); n++ {
+					d := site.Database{Name: "copy"}
+					must(t, rows.Scan(&d.ID))
+					must(t, postgres.Disable(t.Context(), d))
 				}
-				must(t, postgres.Disable(t.Context(), d))
+				must(t, rows.Err())
+				if n != len(prod.Databases()) {
+					t.Fatal("unrecorded copies", n)
+				}
 				return
 			}
 			must(t, e)

@@ -12,7 +12,7 @@ after(() => vite.close())
 const { siteSetup } = await vite.ssrLoadModule('/src/live/setup.js')
 const { siteUpdates } = await vite.ssrLoadModule('/src/live/updates.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
-const { siteDraft, selectType, suppliedNames } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
+const { siteDraft, selectType, selectPreset, suppliedNames } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
 globalThis.document = { hidden: false }
 
 const uuid = (n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12)
@@ -28,7 +28,8 @@ const until = async (check, what) => {
 }
 function form() {
   const f = siteDraft('site-3f9a1c20.localhost:9443')
-  selectType(f, 'Laravel')
+  selectType(f, 'PHP')
+  selectPreset(f, 'Laravel')
   return Object.assign(f, { source: 'image', image: 'ghcr.io/team/shop:1.0', domain: 'shop.test',
     vars: [{ name: 'MAIL_PASSWORD', value: 'typed-value' }] })
 }
@@ -165,6 +166,16 @@ test('a lost reply repeats the same request, and an edit starts a new one', asyn
   assert.equal(x.hash(), '#add-site/progress/' + first)
 })
 
+test('a refused database name is pointed at its field', async (t) => {
+  const x = await openConsole(t)
+  x.server.fail = (action, body, key) => !key && new Failure(409, 'name_taken', 0, '', 'databaseName')
+  await x.setup.create(Object.assign(x.f, { databaseName: 'shop' }))
+  assert.match(x.setup.problem, /already used/)
+  assert.equal(x.setup.field, 'databaseName')
+  x.setup.edited()
+  assert.equal(x.setup.field, '')
+})
+
 test('schema 28 keeps the button locked and names the command', async (t) => {
   const x = await openConsole(t, { schema: 28 })
   assert.equal(x.setup.ready, false)
@@ -199,6 +210,16 @@ test('continue is one click when nothing is missing', async (t) => {
   assert.equal(x.hash(), '#add-site/progress/' + second)
 })
 
+test('continue says that MySQL can keep half a migration', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'failed', failed())
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.actions.includes('continue'), 'no way to continue')
+  x.server.plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64), requires: ['password'], migratesData: true, migrationCannotUndo: true }
+  await x.setup.choose('continue')
+  assert.deepEqual({ ...x.setup.needs }, { variables: [], key: false, password: true, partial: true })
+})
+
 test('continue asks for exactly what was never saved, and for the password', async (t) => {
   const x = await openConsole(t)
   x.job(first, 'failed', failed())
@@ -207,7 +228,7 @@ test('continue asks for exactly what was never saved, and for the password', asy
   const plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64) }
   x.server.plan = (body) => body.variables ? { ...plan, requires: ['password'] } : { ...plan, requires: ['password'], missing: ['MAIL_PASSWORD'], missingKey: true }
   await x.setup.choose('continue')
-  assert.deepEqual({ ...x.setup.needs }, { variables: ['MAIL_PASSWORD'], key: true, password: true })
+  assert.deepEqual({ ...x.setup.needs }, { variables: ['MAIL_PASSWORD'], key: true, password: true, partial: false })
   assert.equal(x.server.sent.length, 1)
 
   x.server.fail = (action) => action === 'reauth' && new Failure(403, 'reauth_denied')

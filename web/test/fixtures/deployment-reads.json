@@ -48,7 +48,7 @@
   "settings": {
     "savedConfig": 3, "activeConfig": 3, "mount": "mounted", "processMount": "", "total": 1,
     "port": 8080, "healthPath": "/up", "memoryMiB": 512, "liveMemoryMiB": 256,
-    "uploads": true, "spa": false, "variables": [{"name": "APP_KEY", "secret": true}], "pending": false,
+    "uploads": true, "spa": false, "variables": [{"name": "APP_KEY", "secret": true, "value": null, "hidden": false, "pending": false}], "pending": false,
     "folder": {"ready": true, "active": "public", "base": "/app", "files": null}
   }
 }

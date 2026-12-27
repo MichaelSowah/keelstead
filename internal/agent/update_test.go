@@ -30,7 +30,7 @@ func TestUpdateLane(t *testing.T) {
 	if ok, e := changed(l.s.db.Exec(claimWaiting, a.Job)); e != nil || ok {
 		t.Fatal("update entered the ordinary lane", e)
 	}
-	if j, e := l.s.next(nil); e == nil {
+	if j, e := l.s.next(blockers{}); e == nil {
 		t.Fatal("ordinary dispatcher selected the update", j.ID)
 	}
 	l.claim(a, true)

@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,23 @@ type Selection struct {
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
 	Setup *Setup `json:"setup,omitempty"`
+	// The login that owns a new database, and what kind of server holds it.
+	Owner  string `json:"owner,omitempty"`
+	Engine string `json:"engine,omitempty"`
+	// The database a login belongs to, and what a new login may do. Name is
+	// the login.
+	Database   string `json:"database,omitempty"`
+	Permission string `json:"permission,omitempty"`
+	// Password is made by the agent and sealed in the queue payload. It is
+	// never accepted in a preview or submission from the browser.
+	Password string `json:"password,omitempty"`
+	// Restart the site with a changed variable as soon as it is saved.
+	Restart bool `json:"restart,omitempty"`
+}
+
+// NewDatabase is the database a developer asks for.
+func (s Selection) NewDatabase() site.DatabaseChoice {
+	return site.DatabaseChoice{Name: s.Name, Owner: s.Owner, Engine: s.Engine}
 }
 
 // Body is the preview body for this selection.
@@ -118,6 +136,10 @@ type DeploymentPlan struct {
 	Baseline    string `json:"baselineId,omitempty"`
 	Database    string `json:"database,omitempty"`
 	Uploads     bool   `json:"uploads,omitempty"`
+	// The logins of a new database: its owner and the application's own.
+	DatabaseOwner string `json:"databaseOwner,omitempty"`
+	DatabaseUser  string `json:"databaseUser,omitempty"`
+	Permission    string `json:"permission,omitempty"`
 
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
@@ -142,6 +164,9 @@ type DeploymentPlan struct {
 
 	// A migration runs on a database that can already hold data.
 	Migrate bool `json:"migratesData,omitempty"`
+	// MySQL cannot undo a table change that fails halfway. Say it before the
+	// operator confirms, beside the backup that is made first.
+	NoUndo bool `json:"migrationCannotUndo,omitempty"`
 	// The public name a private site gets, and where it points today: "here",
 	// "elsewhere" or "missing". A proxy also counts as elsewhere.
 	NewDomain string `json:"newDomain,omitempty"`
@@ -185,6 +210,28 @@ func ProcessAction(op string) bool {
 func ConfigAction(op string) bool {
 	return op == "env-set" || op == "env-unset" || op == "uploads-enable"
 }
+
+// VariableAction reports a change of one variable. It may wait for a
+// deployment, so it depends on nothing a deployment changes.
+func VariableAction(op string) bool { return op == "env-set" || op == "env-unset" }
+
+// ApplicationPassword gives a site's own login a new password, which nobody
+// sees. The site restarts twice.
+const ApplicationPassword = "database-app-password"
+
+// DatabaseUserAction reports a change of one login of a database.
+func DatabaseUserAction(op string) bool {
+	return op == "database-user-add" || op == "database-user-password" || op == "database-user-remove"
+}
+
+// DatabaseAction reports work on the database server.
+func DatabaseAction(op string) bool { return op == "database-create" || DatabaseUserAction(op) }
+
+// MakesPassword reports an action whose answer shows a new password once.
+func MakesPassword(op string) bool {
+	return op == "database-user-add" || op == "database-user-password"
+}
+
 func BackupAction(op string) bool {
 	switch op {
 	case "host-backup", "site-backup-offsite", "site-verify", "host-verify", "site-push", "host-push":
@@ -217,7 +264,8 @@ func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
 	case "retire", "approve-origin", "stage-approve-origin":
-	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export":
+	case "env-set", "env-unset", "stage-seed", "stage-copy-uploads", "site-unschedule", "host-unschedule", "audit-export",
+		"database-user-add", "database-user-password":
 		domain = false
 	case "site-schedule", "host-schedule":
 		domain, password = false, p.EndsOffsite
@@ -228,7 +276,7 @@ func Requires(p DeploymentPlan) []string {
 	case "update", "setup-continue":
 		domain, password = false, p.Migrate
 	case "setup", "publish", "start", "stop", "restart", "memory", "launch", "discard",
-		"approve-repository", "database-create", "uploads-enable",
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
@@ -247,14 +295,14 @@ func Requires(p DeploymentPlan) []string {
 }
 
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || op == "database-create" || ConfigAction(op) || ProcessAction(op) {
+	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -321,8 +369,19 @@ func exactFields(raw []byte, limit int, value any, nullable ...string) map[strin
 	}
 	return fields
 }
+
+const (
+	// MaxSetting is the largest value the dashboard accepts.
+	MaxSetting = 16 << 10
+	// maxSettingBody fits that value with every byte escaped.
+	maxSettingBody = 6*MaxSetting + 1<<10
+)
+
+// settingAction reports whether a body may carry one value.
+func settingAction(action string) bool { return action == "env-set_preview" }
+
 func ValidSettingValue(value *string) bool {
-	return value != nil && utf8.ValidString(*value) && len(*value) <= 2048 && !strings.ContainsAny(*value, "\x00\r\n")
+	return value != nil && utf8.ValidString(*value) && len(*value) <= MaxSetting && !strings.ContainsAny(*value, "\x00\r\n")
 }
 
 func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
@@ -330,7 +389,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	if op == "setup" || op == "setup-continue" {
 		return parseSetupAction(action, raw)
 	}
-	f := exactObject(raw, &in, "folder")
+	limit := 4096
+	if settingAction(action) {
+		limit = maxSettingBody
+	}
+	f := exactFields(raw, limit, &in, "folder")
 	if f == nil || !DeploymentAction(op) {
 		return in, false
 	}
@@ -376,7 +439,16 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 	case "database-create":
-		ok = take("name") && site.DatabaseName(in.Name) == nil
+		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
+		_, err := in.NewDatabase().Complete()
+		ok = ok && !errors.Is(err, site.ErrName)
+	case "database-user-add", "database-user-password", "database-user-remove":
+		ok = take("database") && site.DatabaseName(in.Database) == nil && take("name") && site.LoginName(in.Name)
+		if op == "database-user-add" {
+			ok = ok && take("permission") && slices.Contains(site.Permissions, in.Permission) && !errors.Is(site.UserName(in.Name), site.ErrName)
+		}
+	case ApplicationPassword:
+		ok = take("database") && site.DatabaseName(in.Database) == nil
 	case "env-set", "env-unset":
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {
@@ -387,6 +459,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 				ok = ok && take("draftId") && backup.ValidID(in.Draft)
 			}
 		}
+		// Leaving it out saves the change for later.
+		ok = ok && (!take("restart") || in.Restart)
 	case "uploads-enable":
 		ok = true
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":

@@ -72,7 +72,7 @@ func (d *Docker) CheckDefinition(ctx context.Context, s site.Site, args []string
 
 func imageMount(c container.InspectResponse, file string) bool {
 	switch file {
-	case "/proc", "/sys", "/dev", "/tmp", "/uploads", site.Socket, "/etc/hosts", "/etc/hostname", "/etc/resolv.conf":
+	case "/proc", "/sys", "/dev", "/tmp", "/uploads", site.Socket, site.MySQLSocket, "/etc/hosts", "/etc/hostname", "/etc/resolv.conf":
 		return true
 	}
 	if _, ok := c.HostConfig.Tmpfs[file]; ok {

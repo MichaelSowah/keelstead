@@ -13,7 +13,6 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -343,17 +342,28 @@ func (m SiteManager) ManagementDomains(ctx context.Context, id string) ([]manage
 	return []management.Domain{d}, nil
 }
 
-// databaseSize reads a database's size; tests replace it.
-var databaseSize = postgres.Size
+func shownEngine(d site.Database) string {
+	if d.MySQL() {
+		return "mysql-8.0"
+	}
+	return "postgresql-16"
+}
 
-// Keep size checks few and short: PostgreSQL may be busy with a backup.
+// databaseSize reads a database's size; tests replace it.
+var databaseSize = func(ctx context.Context, d site.Database) (int64, error) { return serverOf(d).Size(ctx, d) }
+
+// Keep size checks few and short: a database server may be busy with a backup.
 var databaseSlots = make(chan struct{}, 2)
 
-// ManagementDatabases lists a site's managed database with its live size.
-// A size that cannot be read in time is left out; it never fails the read.
+// ManagementDatabases lists a site's managed databases with their live size,
+// the main one first. A size that cannot be read in time is left out; it never
+// fails the read.
 func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]management.Database, error) {
 	var s site.Site
 	var target error
+	var uses bool
+	var vars map[string]site.Setting
+	logins := map[string][]management.DatabaseUser{}
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		if s, e = db.ActiveEnvironment(ctx, id); e != nil {
@@ -363,43 +373,67 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 			return site.ErrMissing
 		}
 		target = migrationTarget(db, s, s.Active.Names)
-		return nil
+		if uses, e = db.UsesNames(s); e != nil {
+			return e
+		}
+		for _, d := range s.Databases() {
+			if logins[d.ID], e = databaseLogins(db, s, d); e != nil {
+				return e
+			}
+		}
+		vars, e = db.Settings(s, s.Config, nil)
+		return e
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := []management.Database{}
-	if s.Database.ID == "" {
-		return out, nil
-	}
-	d := management.Database{Name: s.Database.Name, Engine: "postgresql-16", Status: "incomplete"}
-	if s.Database.State == "complete" {
-		d.Status = "ready"
-		d.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= s.Database.Config
-		d.Access = "unknown"
-		select {
-		case databaseSlots <- struct{}{}:
-			defer func() { <-databaseSlots }()
-			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if postgres.InspectManaged(ctx, s.Database, true) == nil {
-				d.Access = "verified"
-			}
-			if size, e := databaseSize(ctx, s.Database); e == nil {
-				d.SizeBytes = &size
-			}
-			if s.Type == "php" && d.Applied {
-				d.Migrations = m.migrationsOffered(ctx, s, target)
-			}
-		default:
+	for _, d := range s.Databases() {
+		main := d.ID == s.Database.ID
+		v := management.Database{Name: d.Name, ConnectionDatabase: d.Physical(), Engine: shownEngine(d), Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID], Removing: d.State == site.DatabaseRemoving}
+		if main && !d.MySQL() {
+			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
 		}
+		if !main || supplied(d, uses) {
+			v.Variables = append(v.Variables, s.DatabaseVariables(d, vars)...)
+		}
+		if d.State == "complete" {
+			v.Status, v.Access = "ready", "unknown"
+			v.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= d.Config
+		}
+		out = append(out, v)
 	}
-	if d.Status == "incomplete" {
+	select {
+	case databaseSlots <- struct{}{}:
+		defer func() { <-databaseSlots }()
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		for i, d := range s.Databases() {
+			if d.State != "complete" {
+				continue
+			}
+			if m.tools.on(d.Engine).Managed(ctx, d) == nil {
+				out[i].Access = "verified"
+			}
+			if size, e := databaseSize(ctx, d); e == nil {
+				out[i].SizeBytes = &size
+			}
+			if out[i].Main && s.Type == "php" && out[i].Applied {
+				out[i].Migrations = m.migrationsOffered(ctx, s, target)
+			}
+		}
+	default:
+	}
+	if s.Provisioning() {
 		if busy, e := m.host.reservations(ctx); e == nil && busy.WorkRequest != "" && busy.has(s.Domain) {
-			d.Status = "provisioning"
+			for i := range out {
+				if out[i].Status == "incomplete" && !out[i].Removing {
+					out[i].Status = "provisioning"
+				}
+			}
 		}
 	}
-	return append(out, d), nil
+	return out, nil
 }
 
 func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target error) string {
@@ -542,9 +576,10 @@ func projectProcesses(ctx context.Context, ops processEngine, s site.Site, ps []
 	return workers, scheduler, nil
 }
 
-// Only a retained, completed single-environment receipt proves coverage
-// without decrypting a host archive. Attempt scopes can be reused domains.
-// environmentBackups maps server and environment to the newest such receipt.
+// Attempt scopes can be reused domains, so only receipts count, and only while
+// the archive itself is there.
+// environmentBackups maps server and environment to the newest receipt that
+// contains it: its own backup, or a whole-server one that lists it.
 func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time.Time, error) {
 	latest := map[[2]string]time.Time{}
 	root := m.host.backups()
@@ -570,9 +605,14 @@ func (m SiteManager) environmentBackups(ctx context.Context) (map[[2]string]time
 		if e != nil {
 			continue
 		}
-		key := [2]string{r.ServerID, r.Scope}
-		if r.Completed.After(latest[key]) {
-			latest[key] = r.Completed
+		if !m.host.archivePresent(r) {
+			continue
+		}
+		for _, scope := range append(m.host.includedSites(r), r.Scope) {
+			key := [2]string{r.ServerID, scope}
+			if r.Completed.After(latest[key]) {
+				latest[key] = r.Completed
+			}
 		}
 	}
 	return latest, nil
@@ -594,6 +634,9 @@ func (m SiteManager) ManagementBackup(ctx context.Context, id string, revision i
 		}
 		if s.Revision != revision {
 			return agent.ErrRevision
+		}
+		if e = wholeDatabases(s); e != nil {
+			return e
 		}
 		inv, e := db.InventoryID()
 		if e != nil {

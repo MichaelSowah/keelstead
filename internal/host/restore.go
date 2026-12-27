@@ -18,8 +18,8 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -194,6 +194,15 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 			if e = m.checkPayload(ctx, db, tmp, s, byID[s.ID], i < len(active)); e != nil {
 				return fmt.Errorf("%s: %w", s.Domain, e)
 			}
+			for _, d := range s.Databases() {
+				logins, e := readLogins(manifest, byID[s.ID], d, oldKey)
+				if e == nil {
+					e = adoptLogins(db, newKey, s, d, logins)
+				}
+				if e != nil {
+					return fmt.Errorf("%s: %w", s.Domain, e)
+				}
+			}
 		}
 		if confirm == "" {
 			return nil
@@ -234,7 +243,7 @@ func checkSource(db *inventory.Store, b backup.Manifest, key []byte) error {
 	}
 	for i, s := range append(active, retired...) {
 		env := b.Environments[i]
-		if env.Site != s || env.Retired != (i >= len(active)) || s.Candidate.Open() || s.ServerID != h.ID || !backup.ValidID(s.ApplicationID) {
+		if !env.Site.Equal(s) || env.Retired != (i >= len(active)) || s.Candidate.Open() || s.ServerID != h.ID || !backup.ValidID(s.ApplicationID) {
 			return errors.New("environment identity mismatch")
 		}
 		for _, rev := range env.Revisions {
@@ -262,12 +271,21 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			return errors.New("upload destination occupied")
 		}
 	}
-	if d := s.Database; d.ID != "" {
-		if env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true) {
-			return errors.New("database identity mismatch")
-		}
-		if err := postgres.CheckRestore(ctx, d, filepath.Join(root, "postgres.dump")); err != nil {
+	if d := s.Database; d.ID != "" && !d.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
+		return errors.New("database identity mismatch")
+	}
+	for _, d := range s.Databases() {
+		users, err := db.Users(d)
+		if err != nil {
 			return err
+		}
+		for _, u := range users {
+			if err = serverOf(d).FreeUser(ctx, d, u.DatabaseUser); err != nil {
+				return fmt.Errorf("database user %s: %w", u.Name, err)
+			}
+		}
+		if err = serverOf(d).CheckRestore(ctx, d, filepath.Join(root, backup.DumpName(s, d)), sameServer(d, users, env.Retired)); err != nil {
+			return fmt.Errorf("database %s for %s: %w", d.Name, s.Domain, err)
 		}
 	}
 	if !s.Direct() {
@@ -428,17 +446,17 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 				return err
 			}
 		}
-		if s.Database.ID != "" {
-			app, e := db.Password(key, s, false)
+		for _, d := range s.Databases() {
+			users, e := db.Users(d)
 			if e != nil {
 				return e
 			}
-			ddl, e := db.Password(key, s, true)
-			if e != nil {
-				return e
+			c := sameServer(d, users, env.Retired)
+			if !env.Retired {
+				c.Users = func() error { return restoreUsers(ctx, db, key, s, d) }
 			}
-			if e = postgres.Restore(ctx, s.Database, filepath.Join(sitePayload(tmp, s), "postgres.dump"), app, ddl, env.Retired); e != nil {
-				return fmt.Errorf("recover database for %s: %w", s.Domain, e)
+			if err = restoreDB(ctx, db, s, d, filepath.Join(sitePayload(tmp, s), backup.DumpName(s, d)), key, c); err != nil {
+				return fmt.Errorf("recover database %s for %s: %w", d.Name, s.Domain, err)
 			}
 		}
 	}
@@ -535,6 +553,47 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		return err
 	}
 	return dir.Sync()
+}
+
+// sameServer is for a new server in place of the old one, with its accounts.
+func sameServer(d site.Database, users []inventory.User, retired bool) database.Copy {
+	c := copyOf(d, d)
+	c.Keep, c.Retired = true, retired
+	for _, u := range users {
+		c.Names[u.Name] = ""
+		if !retired && !unfinished(u) {
+			c.Names[u.Name] = u.Name
+		}
+	}
+	return c
+}
+
+// unfinished says that a user is not fully here, so a restored server does not
+// get it.
+func unfinished(u inventory.User) bool { return u.State == "adding" || u.State == "removing" }
+
+// restoreUsers lets the added users of a database in again with the passwords
+// they had. One that was not finished, or whose removal had begun, stays out.
+// A second login that worked stays too: the change of the application's
+// password that needs it can then continue.
+func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.Site, d site.Database) error {
+	users, err := db.Users(d)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if unfinished(u) {
+			continue
+		}
+		verifier, err := db.UserVerifier(key, s, d, u.DatabaseUser)
+		if err != nil {
+			return err
+		}
+		if err = serverOf(d).AddUser(ctx, d, u.DatabaseUser, verifier); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Defer runtime probes for stopped copies until an operator starts them.

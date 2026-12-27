@@ -189,6 +189,12 @@ func TestPreviewAndConflictDoNotCreateJournal(t *testing.T) {
 	if !strings.Contains(preview.String(), "Docker Engine") || !strings.Contains(preview.String(), "PostgreSQL 16") {
 		t.Fatal("incomplete plan")
 	}
+	// The whole effect of the Linux setting, with its limits.
+	for _, part := range []string{"net.ipv4.tcp_migrate_req", "whole server", "HTTP/1.1 connection can still be dropped", "shares a port between several listeners"} {
+		if !strings.Contains(preview.String(), part) {
+			t.Error("the plan does not mention:", part)
+		}
+	}
 	err := installAt(dir, Options{}, false, io.Discard, abort, func(string) error { return conflict })
 	if !errors.Is(err, conflict) {
 		t.Fatal("conflict ignored")
@@ -207,6 +213,16 @@ func TestBridgePreview(t *testing.T) {
 	must(t, NetworkProtection(&out, false))
 	if !strings.Contains(out.String(), `iifname "ks-app-*" drop`) || strings.Contains(out.String(), "flush ruleset") || !strings.Contains(bridgeUnit, "Before=docker.service") {
 		t.Fatal("incorrect policy scope")
+	}
+	// The preview names the setting, and stays a file that nft accepts.
+	_, extra, _ := strings.Cut(out.String(), bridgeRules)
+	if !strings.Contains(extra, "net.ipv4.tcp_migrate_req = 1") || !strings.Contains(extra, reloadPath) {
+		t.Fatal("setting missing from the preview")
+	}
+	for line := range strings.Lines(extra) {
+		if !strings.HasPrefix(line, "#") {
+			t.Fatalf("preview is no longer a rules file: %q", line)
+		}
 	}
 }
 

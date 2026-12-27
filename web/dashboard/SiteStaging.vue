@@ -1,7 +1,8 @@
 <script>
+import { stagingOnly, databaseBlock } from './database.js'
 import StagingPolicies from './StagingPolicies.vue'
 import { useDashboard } from './context.js'
-export default { components: { StagingPolicies }, setup: useDashboard, data: () => ({ maskedFor: '' }) }
+export default { components: { StagingPolicies }, setup: useDashboard, methods: {stagingOnly, databaseBlock}, data: () => ({ maskedFor: '' }) }
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">
@@ -11,7 +12,7 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
         <span
           class="badge"
           :class="{
-            warn: a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+            warn: a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration' || !!databaseBlock(a)
           }"
         >
           <i class="dot"></i>
@@ -24,7 +25,7 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
                   ? 'Checks required'
                   : a.stage.migration === 'Incompatible migration'
                     ? 'Migration blocked'
-                    : 'Ready to promote'
+                    : databaseBlock(a) ? 'Database action required' : 'Ready to promote'
           }}
         </span>
       </div>
@@ -72,6 +73,18 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
           <strong>{{ v }}</strong>
         </div>
       </div>
+      <template v-if="a.stage.databases?.length">
+        <details class="copyDatabases">
+          <summary>Staging databases ({{a.stage.databases.length}})</summary>
+          <div v-for="name in a.stage.databases" :key="name" class="between">
+            <strong>{{name}}</strong><small>{{stagingOnly(a).includes(name)?'Only in staging':'Staging copy'}}</small>
+          </div>
+          <p>The copies have separate owner and application passwords. Users added to production have no access here.</p>
+        </details>
+        <div v-if="stagingOnly(a).length" class="banner">
+          Only in staging · {{stagingOnly(a).join(', ')}}. Promotion keeps production’s databases. Check that your release works without these.
+        </div>
+      </template>
       <div v-if="s.live" class="row wrap gap stageEvidence">
         <label>Migration evidence
           <USelect class="ksSelect" :items="[a.stage.migration]" :model-value="a.stage.migration" aria-label="Migration evidence" />
@@ -90,7 +103,7 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
       <div class="between wrap gap">
         <div class="row wrap">
           <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
-          <UButton variant="link" color="neutral" class="btn" @click="clone(a)">Refresh copy</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="!!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
           <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
             <Icon name="trash-2" />
           </UButton>
@@ -105,7 +118,7 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
             class="primary"
             @click="promote(a)"
             :disabled="
-              a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+              !!databaseBlock(a) || a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
             "
           >
             Review promotion
@@ -147,10 +160,18 @@ export default { components: { StagingPolicies }, setup: useDashboard, data: () 
           <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
         </div>
       </template>
-      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" @click="clone(curr)">
+      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" :disabled="!!databaseBlock(curr)" @click="clone(curr)">
         <Icon name="git-branch" />
         Clone to staging
       </UButton>
     </div>
   </div>
 </template>
+
+<style scoped>
+.copyDatabases {margin-block:18px;font-size:14px;overflow-wrap:anywhere}
+.copyDatabases summary {cursor:pointer;font-weight:560}
+.copyDatabases div {padding-block:10px;border-bottom:1px solid var(--line)}
+.copyDatabases p,.copyDatabases small {color:var(--sub)}
+.copyDatabases p {margin-top:10px}
+</style>

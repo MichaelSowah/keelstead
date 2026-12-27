@@ -17,8 +17,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -90,7 +90,7 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 		default:
 			a.Reason = "other"
 		}
-		if !errors.Is(err, postgres.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
+		if !errors.Is(err, database.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
 			a.State, a.Reason = "cancelled", "cancelled"
 		}
 		var p *PartialBackup
@@ -183,10 +183,10 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 				continue
 			}
 		}
-		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version) })
+		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version, "") })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
-			if storageError(err) || errors.Is(err, postgres.ErrDumpCleanup) || errors.Is(err, errYield) {
+			if storageError(err) || errors.Is(err, database.ErrDumpCleanup) || errors.Is(err, errYield) {
 				return errors.Join(p, err)
 			}
 			continue

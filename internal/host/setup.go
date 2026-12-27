@@ -6,57 +6,32 @@ package host
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
 // Caddy. The zero value is the real server.
 type siteTools struct {
-	database setupDatabase
+	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
-}
-
-type setupDatabase interface {
-	Provision(ctx context.Context, d site.Database, app, ddl string) error
-	// Empty reports that nothing was ever created in the database.
-	Empty(context.Context, site.Database) (bool, error)
-	Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error
-}
-
-type managedPostgres struct{}
-
-func (managedPostgres) Provision(ctx context.Context, d site.Database, app, ddl string) error {
-	return postgres.ProvisionManaged(ctx, d, app, ddl)
-}
-func (managedPostgres) Empty(ctx context.Context, d site.Database) (bool, error) {
-	return postgres.Empty(ctx, d)
-}
-
-func (managedPostgres) Dump(ctx context.Context, d site.Database, f *os.File, at *time.Time, to io.Writer) error {
-	return postgres.DumpSnapshotTo(ctx, d, f, at, to)
-}
-
-func (t siteTools) postgres() setupDatabase {
-	if t.database == nil {
-		return managedPostgres{}
-	}
-	return t.database
 }
 
 func (t siteTools) scheduler() scheduler {
@@ -135,10 +110,10 @@ func setupNames(f management.Setup) (supplied, left []string) {
 		}
 	}
 	if f.Database {
-		if names := f.Spec().ConnectionNames(set); names != nil {
+		if names := f.Spec().ConnectionNames(f.DatabaseEngine, set); names != nil {
 			supplied = append(supplied, names...)
 		} else {
-			left = append(left, f.Spec().ConnectionNames(nil)...)
+			left = append(left, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
 		}
 	}
 	return
@@ -157,7 +132,7 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 	}
 	for _, v := range f.Variables {
-		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret})
+		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret, Visible: !v.Secret})
 	}
 	if f.Preset == management.Laravel {
 		key := f.Key.Value
@@ -168,14 +143,14 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 			clear(raw)
 		}
 		add("APP_KEY", site.Setting{Value: key, Secret: true})
-		add("APP_ENV", site.Setting{Value: "production"})
+		add("APP_ENV", site.Setting{Value: "production", Visible: true})
 		address := "https://" + f.Domain
 		if f.Access == "private" {
 			address = site.PreviewURL(f.Domain)
 		}
-		add(site.AddressVariable, site.Setting{Value: address})
-		add("LOG_CHANNEL", site.Setting{Value: "stderr"})
-		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views"})
+		add(site.AddressVariable, site.Setting{Value: address, Visible: true})
+		add("LOG_CHANNEL", site.Setting{Value: "stderr", Visible: true})
+		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views", Visible: true})
 	}
 	return batch
 }
@@ -196,8 +171,7 @@ func setupStages(f management.Setup) (stages []string) {
 	return
 }
 
-// databaseName derives a readable name. The database itself is named after
-// the site ID, so two sites never collide.
+// databaseName derives a readable name from an address.
 func databaseName(domain string) string {
 	label, _, _ := strings.Cut(domain, ".")
 	name := strings.ReplaceAll(label, "-", "_")
@@ -205,6 +179,35 @@ func databaseName(domain string) string {
 		name = "app_" + name
 	}
 	return name[:min(len(name), 31)]
+}
+
+func reservedName(name string) error {
+	_, err := site.DatabaseChoice{Name: name}.Complete()
+	return err
+}
+
+// freeDatabaseName is for a database that nobody named. If another site or
+// somebody else has the name, it takes the next one: store, then store_2.
+func (m SiteManager) freeDatabaseName(ctx context.Context, db *inventory.Store, domain, engine string) (string, error) {
+	base := databaseName(domain)
+	for i := 1; i < 100; i++ {
+		name := base
+		if i > 1 || errors.Is(reservedName(base), site.ErrNameReserved) {
+			end := "_" + strconv.Itoa(max(i, 2))
+			name = base[:min(len(base), 31-len(end))] + end
+		}
+		c, err := site.DatabaseChoice{Name: name, Engine: engine}.Complete()
+		if err != nil {
+			return "", err
+		}
+		if err = db.NamesFree(c); err == nil {
+			err = m.tools.on(c.Engine).Free(ctx, c)
+		}
+		if !errors.Is(err, site.ErrNameTaken) {
+			return name, err
+		}
+	}
+	return "", site.ErrNameTaken
 }
 
 func setupMode(domain string) string {
@@ -220,10 +223,65 @@ func setupPlan(op string, f management.Setup, id string) management.DeploymentPl
 		Repository: image.Repository, Release: f.Digest, Memory: f.Memory, Visibility: setupMode(f.Domain),
 		Workers: f.Workers, Scheduler: f.Scheduler, Folder: f.Folder, Stages: setupStages(f)}
 	if f.Database {
-		p.Database = databaseName(f.Domain)
+		if p.Database = f.DatabaseName; p.Database == "" {
+			p.Database = databaseName(f.Domain)
+		}
 	}
 	p.Supplied, p.LeftAlone = setupNames(f)
 	return p
+}
+
+// planDatabaseName shows the name that the setup will use. A database server
+// that does not answer is no reason to refuse the review.
+func (m SiteManager) planDatabaseName(ctx context.Context, db *inventory.Store, f management.Setup, p *management.DeploymentPlan) error {
+	if p.Database == "" {
+		return nil
+	}
+	named, err := db.ChosenNames()
+	if err != nil {
+		return err
+	}
+	if !named {
+		if f.DatabaseName != "" || f.DatabaseEngine == site.MySQL {
+			return agent.Refusal("database_upgrade")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if f.DatabaseName != "" {
+		return m.chosenDatabase(ctx, db, f.NewDatabase())
+	}
+	name, err := m.freeDatabaseName(ctx, db, p.Domain, f.DatabaseEngine)
+	if errors.Is(err, errEngineMissing) {
+		return err
+	}
+	if name != "" {
+		p.Database = name
+		return nil
+	}
+	return err
+}
+
+// chosenDatabase says about a name in the form what the database page says
+// about it there.
+func (m SiteManager) chosenDatabase(ctx context.Context, db *inventory.Store, c site.DatabaseChoice) error {
+	c, err := c.Complete()
+	if err == nil {
+		err = db.NamesFree(c)
+	}
+	if err == nil {
+		err = m.tools.on(c.Engine).Free(ctx, c)
+	}
+	if err == nil {
+		return nil
+	}
+	err = nameRefusal(err)
+	var code agent.Refusal
+	if site.RefusedField(err) == "" || !errors.As(err, &code) {
+		return err
+	}
+	return site.InField(site.FieldDatabaseName, code)
 }
 
 // setupReview changes nothing. The digest covers every choice and the names,
@@ -255,6 +313,9 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 		return p, b, agent.Refusal("unavailable")
 	}
 	p = setupPlan("setup", *f, id)
+	if err = m.planDatabaseName(ctx, db, *f, &p); err != nil {
+		return p, b, err
+	}
 	p.Plan = planHash("setup/v1", b, p, f.WithoutValues())
 	return p, b, nil
 }
@@ -354,7 +415,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		p.Missing, p.MissingKey = nil, false
 	}
 	own := true
-	if s.Database.ID != "" {
+	if s.Database.ID == "" {
+		if e = m.planDatabaseName(ctx, db, f, &p); e != nil {
+			return p, e
+		}
+	} else {
 		p.Database = s.Database.Name
 		if own, e = db.SetupDatabase(s); e != nil {
 			return p, e
@@ -377,13 +442,24 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		if !p.Migrate && s.Database.State == "complete" {
 			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
-			empty, e := m.tools.postgres().Empty(probe, s.Database)
+			empty, e := m.tools.on(s.Database.Engine).Empty(probe, s.Database)
 			p.Migrate = e != nil || !empty
 		}
+		p.NoUndo = p.Migrate && s.Database.MySQL()
 	}
 	b.Action = ""
 	p.Plan = planHash("setup-continue/v1", b, p, c, s.Repository, s.Active, s.Candidate, s.Database)
 	return p, nil
+}
+
+// sameKinds takes the values that were asked for again. Whether one is secret
+// was decided in the form and does not change with the answer.
+func sameKinds(given, form []management.SetupVariable) []management.SetupVariable {
+	given = slices.Clone(given)
+	for i := range given {
+		given[i].Secret = !slices.ContainsFunc(form, func(v management.SetupVariable) bool { return v.Name == given[i].Name && !v.Secret })
+	}
+	return given
 }
 
 // setupRun is one request working through the stages of one setup.
@@ -469,7 +545,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		run.image = c.Image
 		if given := r.Selection.Setup; given != nil {
-			run.form.Variables = given.Variables
+			run.form.Variables = sameKinds(given.Variables, run.form.Variables)
 			if given.Key != nil {
 				run.form.Key = given.Key
 			}
@@ -479,7 +555,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		} else if e = guard.takeTurn(ctx, m.host.data); e == nil {
 			// Another change may have used the gap between two stages.
 			var now site.Site
-			if now, e = db.Site(r.Domain); e == nil && now != before {
+			if now, e = db.Site(r.Domain); e == nil && !now.Equal(before) {
 				e = agent.Refusal("stale_plan")
 			}
 		}
@@ -561,6 +637,8 @@ func stageCode(stage string, err error) string {
 		return "image_pull_failed"
 	case errors.Is(err, engine.ErrNoPostgres):
 		return "pdo_pgsql_missing"
+	case errors.Is(err, engine.ErrNoMySQL):
+		return "mysql_driver_missing"
 	case errors.Is(err, engine.ErrPHPVersion):
 		return "php_unsupported"
 	case errors.As(err, &bridge), errors.Is(err, engine.ErrBridgePool), errors.Is(err, engine.ErrNoAddress), errors.Is(err, engine.ErrOvercommit), errors.Is(err, engine.ErrInsufficientMemory):
@@ -648,30 +726,50 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	key, e := os.ReadFile(x.m.host.key())
+	named, e := x.db.ChosenNames()
 	if e != nil {
 		return e
 	}
-	defer clear(key)
-	name := s.Database.Name
-	if name == "" {
-		name = databaseName(s.Domain)
+	d := s.Database
+	if d.ID == "" {
+		c := x.form.NewDatabase()
+		if c.Engine == site.MySQL {
+			if e = x.driver(ctx, s); e != nil {
+				return e
+			}
+		}
+		switch {
+		case c.Name == "" && !named:
+			c.Name = databaseName(s.Domain)
+		case c.Name == "":
+			if c.Name, e = x.m.freeDatabaseName(ctx, x.db, s.Domain, c.Engine); e != nil {
+				return e
+			}
+		case named:
+			if e = x.m.chosenDatabase(ctx, x.db, c); e != nil {
+				return e
+			}
+		}
+		if d, e = x.m.reserve(x.db, s, c); e != nil {
+			return nameRefusal(e)
+		}
 	}
-	if s.Database, e = x.db.PlanDatabase(s, name, key); e != nil {
-		return e
+	_, e = x.m.provision(ctx, x.db, s, d)
+	return e
+}
+
+// driver looks for pdo_mysql in the image before there is any database. Only a
+// clear yes counts.
+func (x setupRun) driver(ctx context.Context, s site.Site) error {
+	token := uuid.NewString()
+	sum := sha256.Sum256([]byte(token))
+	out := reply{want: hex.EncodeToString(sum[:])}
+	code, e := x.m.runLocked(ctx, x.db, s, RunOptions{probe: true, Image: x.image,
+		Args: []string{"php", "-r", `echo PHP_EOL, extension_loaded("pdo_mysql") ? hash("sha256", $argv[1]) : "", PHP_EOL;`, "--", token}}, &out)
+	if e == nil && (code != 0 || !out.found) {
+		e = engine.ErrNoMySQL
 	}
-	app, e := x.db.Password(key, s, false)
-	if e != nil {
-		return e
-	}
-	ddl, e := x.db.Password(key, s, true)
-	if e != nil {
-		return e
-	}
-	if e = x.m.tools.postgres().Provision(ctx, s.Database, app, ddl); e != nil {
-		return e
-	}
-	return x.db.FinishDatabase(s)
+	return e
 }
 
 // release returns the private release of this setup, started and checked. A
@@ -697,7 +795,7 @@ func (x setupRun) migrate(ctx context.Context, s site.Site) error {
 		if !own {
 			return agent.Refusal("stale_plan")
 		}
-		empty, e := x.m.tools.postgres().Empty(ctx, s.Database)
+		empty, e := x.m.tools.on(s.Database.Engine).Empty(ctx, s.Database)
 		if e != nil {
 			return errors.Join(agent.Refusal("unavailable"), e)
 		}

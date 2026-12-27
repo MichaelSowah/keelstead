@@ -91,9 +91,21 @@ seed=(keelstead site seed orders.example.com stage.example.test --baseline="$BAS
 "${seed[@]}" --confirm="$TOKEN"
 ```
 
-Classify every stored column, including IDs, tokens and free text. `random` writes a UUID string. `null` requires a nullable column. `keep` deliberately retains the original value. Choose actions compatible with constraints and references. The command checks coverage on production and again on the unpublished copy. It accepts simple lowercase identifiers on ordinary public tables. Generated columns, inheritance, partitions, user triggers, row policies, materialized views, foreign tables and large objects are unsupported.
+**Several databases (v0.4.2).** Give the rules of each database under its name. Every database of the site must be listed. One without tables gets an empty list. The plain list above still works for a site with one database.
 
-Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
+```json
+{
+  "orders": [
+    {"table":"customers","column":"id","action":"keep"},
+    {"table":"customers","column":"email","action":"email"}
+  ],
+  "analytics": []
+}
+```
+
+Classify every stored column, including IDs, tokens and free text. `random` writes a UUID string. `null` requires a nullable column. `keep` deliberately retains the original value. Choose actions compatible with constraints and references. The command checks coverage on production and again on the unpublished copy. It also reads every database and checks that it can be copied, so the preview takes about as long as a backup. It accepts simple lowercase identifiers on ordinary public tables. Generated columns, inheritance, partitions, user triggers, row policies, materialized views, foreign tables and large objects are unsupported.
+
+Keelstead copies migration history, generates new database credentials, applies masks in a transaction and publishes staging only after success. Settings, deployment grants and uploads start empty. Review data and integrations before authorizing an image. A mask is specific to the application. Rights and row rules that are switched off follow [the rules for a restored copy](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production). Review stored functions, defaults and other metadata separately. Treat the copy and temporary storage as sensitive. Users you added to production are not copied. A failed or interrupted import can leave an unpublished database containing production rows. Inspect the reported database and restrict access until cleanup is complete.
 
 ### Preview a container site
 
@@ -370,7 +382,7 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
 | `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
 | `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
-| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy and PostgreSQL. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change. |
 | `keelstead version` | Print the build version on the workstation or server. |
 
 ### Exit codes
@@ -571,17 +583,90 @@ Log filtering masks common sensitive fields and oversized lines. Treat applicati
 
 ## Database commands
 
-Host setup installs PostgreSQL 16. Use `--database=postgresql` at registration to create a database called `app`, or add one later. If provisioning stops after registration, repeat `keelstead database create SITE app`. Each container site supports one database. A name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total. The physical name is generated independently.
+Host setup installs PostgreSQL 16. MySQL 8.0 is [added when you want it](#mysql). Use `--database=postgresql` or `--database=mysql` at registration to create a database, or add one later. If provisioning stops after registration, repeat the same `site create` command. A database name starts with a lowercase letter and accepts up to 31 lowercase letters, digits and underscores in total.
+
+**New in v0.4.2.** On [schema 30](#inventory-schema-30), a container site can have 10 databases, and each new one gets the name you choose.
+
+- **Names belong to the whole server.** Two sites cannot use the same name for a database, or for a login. Names that PostgreSQL or MySQL use themselves, and names starting with `ks_` or `pg_`, are refused.
+- **Two logins come with each database.** `analytics_owner` owns the tables and runs migrations. `analytics_app` is for the application. Choose another owner with `--owner=NAME`.
+- **`site create --database=postgresql`** takes the name from the address, such as `store` for `store.example.com`. If that is taken, it uses `store_2`.
+- **A database you already have keeps its generated `ks_…` names.** So does the database of a staging copy.
+
+Before schema 30, a site has one database, `--database=postgresql` calls it `app`, and its real names are generated.
 
 | Command | Behavior |
 |---|---|
-| `keelstead database create SITE NAME` | Provision an isolated PostgreSQL database and separate application and migration roles. Store connection settings securely. |
+| `keelstead database install mysql [--dry-run]` | Add MySQL 8.0 to this server, once. |
+| `keelstead database create SITE NAME [--owner=NAME] [--engine=postgresql\|mysql]` | Create an isolated database with its own two logins, on PostgreSQL unless you say otherwise. Store connection settings securely. Repeat the same command to finish one that was interrupted. |
 | `keelstead database list` | List managed databases for current sites. |
 | `keelstead database status SITE NAME` | Check availability and both roles' access. |
+| `keelstead database users SITE NAME` | List every login of a database with its permission. |
+| `keelstead database user-add SITE NAME USER --permission=read\|write\|migration` | Add a login and print its password once. |
+| `keelstead database user-password SITE NAME USER` | Give an added user or the owner a new password and print it once. |
+| `keelstead database app-password SITE NAME` | Give the application a new password and restart the site with it. |
+| `keelstead database user-remove SITE NAME USER` | End a user's access and connections. |
+| `keelstead database remove SITE NAME` | Delete a further database for good, after a verified backup and with its name typed. |
 
-Deployment or rolling restart applies the database settings. The app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
+**Database users, new in v0.4.2.** Give a colleague or a tool its own login instead of the application's. This needs [schema 30](#inventory-schema-30), except for changing the owner's password.
+
+- **Three permissions.** `read` sees all data. `write` also changes rows. `migration` acts as the owner, so it can change tables, and what it makes belongs to the owner.
+- **`read` and `write` have one limit.** They cover what the user does itself. A function that your application made with `SECURITY DEFINER` runs with the rights of the owner, and PostgreSQL lets everybody call a new function. A `read` user who calls such a function can therefore change data. Most applications have none. If yours does, run `REVOKE EXECUTE ON FUNCTION NAME FROM PUBLIC` for it, and `GRANT EXECUTE` to the application's login if the application calls it.
+- **A password is shown once.** Keelstead does not keep an added user's password. If you lose it, make a new one. A new password ends the connections that used the old one.
+- **A user belongs to one database** and cannot open another. A database can have 20 of them, with 5 connections each.
+- **The application's password is never shown.** `app-password` changes it without a break: a second login serves the site while the password changes. The site restarts twice, like an ordinary restart, so it must be running. If a restart fails, the site stays on the copy that was serving. Repeat the command to continue.
+- **Removing a user keeps the data.** Anything the user made goes to the owner. Removing a `migration` user also sets the owner's password again, because that user could have changed it.
+- **A user that shows `incomplete`** was interrupted. Repeat the same command, or remove the user. The site and its backups are not affected.
+
+**Remove a database, new in v0.4.2.** This works in the terminal only, because it cannot be undone.
+
+1. Run `keelstead database remove SITE NAME`. It shows the size, the users that lose access and the variables the site loses.
+2. Type the name of the database. Keelstead first closes the database, so nothing can be written after the backup. It then makes and checks a backup of the site and deletes the database. If the backup fails, the database opens again and nothing is removed.
+3. Restart the site, so that it stops using the old variables. Until then, the running version still has them and cannot connect.
+
+The main database of a site stays as long as its site. Other changes on the server wait during the backup. If a removal stops halfway, the database stays closed. Repeat the same command. It uses the backup it already made, or makes a new one if somebody was let in again. Until it finishes, the site cannot be retired, its variables cannot change, and neither the site nor the whole server can be backed up. To get the data back, [restore the backup next to the site](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production).
+
+### MySQL
+
+**New in v0.4.2.** A server has no MySQL until you add it, so it spends no memory on it. This needs [schema 30](#inventory-schema-30) for the databases.
+
+```bash
+keelstead database install mysql --dry-run
+keelstead database install mysql
+```
+
+- **It installs MySQL 8.0 from Ubuntu** and asks before it changes anything. No site restarts. It uses about 160 MB of memory while idle, and more when sites use it.
+- **No network port.** Only this server can reach MySQL, through `/var/run/mysqld/mysqld.sock`. A site gets that file only when it has a MySQL database.
+- **It can be repeated.** If it stops halfway, run it again. If it was cut off while MySQL created its first files, the next run moves them to `/var/lib/mysql-incomplete-TIME` and starts again. It deletes nothing, so look into that folder and delete it yourself. The files stay in place when MySQL has worked before, or when there could be a database. If a process still uses them, the command names it.
+- **It never takes over another MySQL or MariaDB,** not even the data or settings of a removed one. It looks again right before it installs the packages, also when an earlier run stopped before that.
+- **It keeps no binary log.** A backup holds the state at its time, and nothing between two backups. That is the same as for PostgreSQL.
+
+What is different from PostgreSQL:
+
+- **The image needs `pdo_mysql`.** Unless the image confirms it, a database is refused before anything is made.
+- **The application gets `DB_SOCKET`** beside the other names, and `DB_HOST` is `localhost`. The usual Laravel configuration needs no change. No `PG*` names are supplied.
+- **MySQL cannot undo a table change that fails halfway.** A failed migration can leave some tables changed. Take a backup first. **Deploy update** makes and checks one, and names it when a migration fails.
+- **MyISAM, ARCHIVE and CSV tables are refused.** They cannot be copied reliably while the site runs. Use InnoDB, which is the default.
+- **A staging copy has a database of its own, with another name.** MySQL keeps the name of the original inside procedures, triggers and views that mention it, such as `shop.orders`. Keelstead changes it in the copy. Nothing is copied when it cannot do that safely:
+  - the name could also mean a table or a column there;
+  - the name, whole or in parts such as `CONCAT('sh','op')`, is in a text that is run with `PREPARE` or compared with `information_schema`;
+  - such a text gets the name of a database or table from a variable, as in `CONCAT('SELECT * FROM ', db, '.orders')`.
+
+  This also counts when one procedure puts the text together and another one runs or compares it.
+
+  `keelstead site seed` then says which procedure, trigger or view it is. Leave out the name of the database there, or put `DATABASE()` in its place. Keelstead cannot see a name that your application or a row supplies as a whole, such as `shop.orders`, or one that a function such as `REVERSE` makes from another text.
+- **A removed `migration` user can stay as a locked login.** MySQL runs a view, trigger or routine with the rights of the user that made it. If one is left, the login stays for it, and nobody can sign in with it. Until the database is removed, its name can only be used again for a `migration` user of the same database.
+
+### Import and export
+
+Keelstead does not import or export databases. Use your own database tool through **Connect**.
+
+### Connection settings
+
+Deployment or rolling restart applies the database settings. With PostgreSQL, the app receives `PGHOST=/var/run/postgresql`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. Configure the application to use these variables. Keelstead also reserves `PGSERVICE` and `PGSERVICEFILE`. Remove conflicting settings before provisioning.
 
 **New in v0.4.1.** On [schema 29](#inventory-schema-29), a site created from **Add site** also receives `DATABASE_URL`, `DB_URL`, `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`. If you set any of these yourself, Keelstead supplies none of them. You can now set `DATABASE_URL` yourself on every site.
+
+**Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database, and the site can still reach its server. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
 ## Site creation and deployment
 
@@ -612,7 +697,7 @@ Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from 
 
 Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 
-Rollback refuses a previous release with a different configuration revision. Review the current settings and schema compatibility before deploying the earlier digest explicitly. Code rollback leaves database changes in place.
+Rollback starts the previous release with the variables the site is running with. A change saved for later stays saved. Review schema compatibility first: code rollback leaves database changes in place.
 
 ## One-off application commands
 
@@ -674,7 +759,7 @@ keelstead site purge "$ENVIRONMENT_UUID" --check
 
 A bare `keelstead site purge UUID` produces the same read-only preview. A plain preview accepts only one exact UUID and never issues a confirmation. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
 
-Use inventory 18–27 and the matching queue version (5 on v0.3.9, 4 on v0.3.8) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
+Use inventory 18 or later and queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
 
 The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
@@ -733,9 +818,27 @@ Check your sites and take a new full backup. Resume dispatch if it was running b
 
 **While a site's setup still has a migration to run,** `site activate`, the dashboard and CI cannot put a release online. Choose **Continue** on the site. It runs the migrations first. To give up instead, retire the site and create it again.
 
+## Inventory schema 30
+
+**New in v0.4.2.** Installing v0.4.2 changes no data. A server on schema 29 keeps every earlier feature and can still [return to v0.4.1](UPGRADE-v0.4.2.md#return-to-v041). Schema 30 adds several databases for one site and names you choose.
+
+**This upgrade is one-way. v0.4.1 cannot open schema 30.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 29 upgrade](#inventory-schema-29) first. The command refuses to skip a step.
+2. Let running work finish, settle private releases, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup with v0.4.2, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=30 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no database name or password. An interrupted upgrade leaves 29 or 30 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
-Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and use the matching reviewed v0.3.7 CLI as local root on the affected host. An already-current `inventory upgrade` can leave an inactive journal in place.
+Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
 
 A running agent rolls back an unfinished inventory write itself before its next read. To preserve such a journal as evidence, stop the agent first.
 
@@ -743,7 +846,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. It accepts the known inventory layouts 26 to 29 and the matching queue layout (5 on v0.3.9, 4 on v0.3.8). A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.2 accepts the inventory layouts 26 to 30 and queue layout 6. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -753,7 +856,7 @@ Recovery neither migrates the schema nor resumes jobs or removals. Recheck host 
 
 ## Permanently remove a retired environment
 
-**Use disposable targets for rehearsal.** Permanent removal needs inventory 27, a matching queue (5 on v0.3.9, 4 on v0.3.8), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
+**Use disposable targets for rehearsal.** Permanent removal needs inventory 27 or later, queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
 
 1. Run the [plain preview](#inspect-retired-environments). Match the archived domain, application, environment UUID and any replacement. Resolve every blocker. A domain may now belong to a different site.
 2. Take a **new full host backup** after retirement. [Verify both copies](BACKUP-RECOVERY.md#encrypted-backups), including the decrypted manifest on your workstation. Keep the recovery identity off the host. Check the retirement coverage digest, exact UUID, captured status and fingerprint. A site or fallback backup is insufficient.
@@ -819,7 +922,7 @@ Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-
 
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
-| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, database, uploads and migration history under a new identity. |
+| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. |
 | `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Background work remains disabled. |
 
 Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.

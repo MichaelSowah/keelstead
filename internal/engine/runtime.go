@@ -28,6 +28,7 @@ var (
 	errRuntime    = errors.New("could not verify application runtime")
 	ErrPHPVersion = errors.New("require FrankenPHP with PHP 8.4 or 8.5")
 	ErrNoPostgres = errors.New("managed PostgreSQL requires pdo_pgsql")
+	ErrNoMySQL    = errors.New("managed MySQL requires pdo_mysql")
 )
 var goVersion = regexp.MustCompile(`^go[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?$`)
 var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[45]\.[0-9]+)\b`)
@@ -98,12 +99,12 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return phpRuntime(info, cli, web, s.Database.ID != "" && s.Candidate.Config >= s.Database.Config)
+		return phpRuntime(info, cli, web, s)
 	}
 	return "", errRuntime
 }
 
-func phpRuntime(info, cli, web []byte, postgres bool) (string, error) {
+func phpRuntime(info, cli, web []byte, s site.Site) (string, error) {
 	match := frankenVersion.FindSubmatch(info)
 	if match == nil {
 		return "", ErrPHPVersion
@@ -132,11 +133,38 @@ func phpRuntime(info, cli, web []byte, postgres bool) (string, error) {
 			return "", errors.New("missing required PHP extension")
 		}
 	}
-	if postgres && !slices.Contains(common, "pdo_pgsql") {
-		return "", ErrNoPostgres
+	for _, d := range s.Databases() {
+		if s.Candidate.Config < d.Config || d.State == site.DatabaseRemoving {
+			continue
+		}
+		if err := HasDriver(common, d.Engine); err != nil {
+			return "", err
+		}
 	}
 	slices.Sort(common)
 	return fmt.Sprintf("FrankenPHP %s PHP %s extensions %s", match[1], match[2], strings.Join(common, ",")), nil
+}
+
+// HasDriver looks for the PHP extension that opens a database.
+func HasDriver(extensions []string, engine string) error {
+	if engine == site.MySQL {
+		if !slices.Contains(extensions, "pdo_mysql") {
+			return ErrNoMySQL
+		}
+	} else if !slices.Contains(extensions, "pdo_pgsql") {
+		return ErrNoPostgres
+	}
+	return nil
+}
+
+// RecordedExtensions reads the list that Runtime made. It is nil for anything
+// but PHP.
+func RecordedExtensions(runtime string) []string {
+	if !strings.HasPrefix(runtime, "FrankenPHP ") {
+		return nil
+	}
+	_, list, _ := strings.Cut(runtime, " extensions ")
+	return strings.Split(list, ",")
 }
 
 // Only fixed, read-only metadata probes run in a web container.

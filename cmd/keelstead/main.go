@@ -59,10 +59,17 @@ const usage = `Keelstead — single-server host management
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
-  keelstead database create DOMAIN NAME
+  keelstead database create DOMAIN NAME [--owner=NAME] [--engine=postgresql|mysql]
+  keelstead database install mysql [--dry-run]
   keelstead database list
   keelstead database status DOMAIN NAME
-  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql]
+  keelstead database users DOMAIN NAME
+  keelstead database user-add DOMAIN NAME USER --permission=read|write|migration
+  keelstead database user-password DOMAIN NAME USER
+  keelstead database app-password DOMAIN NAME
+  keelstead database user-remove DOMAIN NAME USER
+  keelstead database remove DOMAIN NAME
+  keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql|mysql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
   keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
@@ -347,7 +354,8 @@ func report(out io.Writer, checks []host.Check) int {
 	code := 0
 	for _, c := range checks {
 		switch {
-		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning):
+		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
+			errors.Is(c.Err, host.ErrReloadWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

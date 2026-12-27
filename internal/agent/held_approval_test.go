@@ -34,7 +34,7 @@ func TestDeploymentHeldApproval(t *testing.T) {
 			v.Password = []byte(testPassword)
 			l.check(v, "verified")
 			id := l.check(r, "accepted").Submission.JobID
-			first, e := l.s.next(nil)
+			first, e := l.s.next(blockers{})
 			must(t, e)
 			if first.ID != back.ID {
 				t.Fatal("backup did not precede approval")

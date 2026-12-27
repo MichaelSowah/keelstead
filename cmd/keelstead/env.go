@@ -83,7 +83,7 @@ func envCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMan
 			if !ok {
 				return invalid()
 			}
-			batch[k] = site.Setting{Value: v}
+			batch[k] = site.Setting{Value: v, Visible: true}
 		} else if len(args) == 4 && args[3] == "--secret" {
 			f, ok := in.(*os.File)
 			if !ok || !term.IsTerminal(int(f.Fd())) {

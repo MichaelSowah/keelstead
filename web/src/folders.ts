@@ -64,13 +64,14 @@ interface FolderSite {
   copy: boolean
   candidate: { folder: string } | null
   folder: SiteFolder | null
+  loading?: boolean
 }
 // What Domain settings may do now, and otherwise why not and where to go.
 export function folderControl(site: FolderSite) {
   const f = site.folder
   const locked = (note: string, next: '' | 'staging' | 'copy' = '', command = '') =>
     ({ editable: false, value: f?.active ?? '', note, next, command })
-  if (!f) return locked('Could not read the folder. Refresh to try again.')
+  if (!f) return locked(site.loading ? 'Reading the current folder…' : 'Could not read the folder. Refresh to try again.')
   if (site.private) return locked('This private recovery keeps its restored folder.')
   if (!f.ready) return locked('Upgrade the saved data on the server to choose a folder.', '', upgradeCommand)
   if (!site.revision) return locked(site.staging ? 'Deploy this staging copy before choosing another folder.'

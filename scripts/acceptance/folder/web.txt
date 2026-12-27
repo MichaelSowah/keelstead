@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"os"
@@ -66,6 +67,14 @@ func serve(root string) {
 		fmt.Fprint(w, host)
 	})
 	http.HandleFunc("/note", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, os.Getenv("LAB_NOTE")) })
+	// One line for every lab variable, without its value.
+	http.HandleFunc("/env", func(w http.ResponseWriter, _ *http.Request) {
+		for _, line := range os.Environ() {
+			if name, value, _ := strings.Cut(line, "="); strings.HasPrefix(name, "LAB_") {
+				fmt.Fprintf(w, "%s %d %x\n", name, len(value), sha256.Sum256([]byte(value)))
+			}
+		}
+	})
 	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		if os.Getenv("LAB_BROKEN") != "" {
 			w.WriteHeader(http.StatusServiceUnavailable)

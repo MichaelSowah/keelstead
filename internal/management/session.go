@@ -204,7 +204,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		res := call(&req)
 		// The agent has checked the session. Now name the missed limit.
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
-			res.Code, res.Variable = refused.Code, refused.Variable
+			res.Code, res.Variable, res.Field = refused.Code, refused.Variable, refused.Field
 		}
 		expiry := time.Unix(res.Expiry, 0).UTC().Format(time.RFC3339)
 		enc := json.NewEncoder(w)
@@ -308,7 +308,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
+				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
@@ -320,7 +320,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusBadRequest
 			case "setup_too_large":
 				status = http.StatusRequestEntityTooLarge
-			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "setup_pending", "dns_missing", "dns_unavailable":
+			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"
@@ -341,6 +341,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if res.Variable != "" {
 				body["variable"] = res.Variable
+			}
+			if res.Field != "" {
+				body["field"] = res.Field
 			}
 			w.WriteHeader(status)
 			_ = enc.Encode(body)

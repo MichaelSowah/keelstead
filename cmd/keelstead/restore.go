@@ -49,6 +49,12 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		if p.Image != "" {
 			fmt.Fprintln(out, "Image:", p.Image)
 		}
+		if len(p.Users) > 0 {
+			fmt.Fprintln(out, "Database users to add again on the copy, with new passwords:")
+			for _, u := range p.Users {
+				fmt.Fprintln(out, " ", u)
+			}
+		}
 		if *check {
 			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
 		} else if p.Stopped || p.Revision == 0 {

@@ -62,7 +62,8 @@ func Doctor() []Check {
 	if len(checks) == 3 && checks[2].Err == nil {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 	}
-	return append(checks, Services()...)
+	checks = append(checks, Services()...)
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)})
 }
 
 var ErrProcessWarning = errors.New("background process needs attention")
@@ -192,10 +193,14 @@ func probe(path string, args ...string) error {
 }
 
 func Services() []Check {
-	return []Check{
+	list := []Check{
 		{"Application bridge isolation", networkReady()},
 		{"Docker Engine", probe("/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ServerVersion}}")},
 		{"Caddy", probe("/usr/bin/systemctl", "is-active", "--quiet", "caddy.service")},
 		{"PostgreSQL", probe("/usr/bin/pg_isready", "-q", "-h", "/var/run/postgresql", "-t", "3")},
 	}
+	if mysqlInstalled() {
+		list = append(list, Check{"MySQL", mysqlReady()})
+	}
+	return list
 }

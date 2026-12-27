@@ -27,9 +27,11 @@ cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
-cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$g/lab/"
-# LAB_SCHEMA=29 repeats the same checks after the next upgrade.
-if [[ ${LAB_SCHEMA:-28} = 29 ]]; then touch "$g/lab/schema-29"; fi
+cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$src/../setup/changes.py" "$g/lab/"
+# LAB_SCHEMA=29 or 30 repeats the same checks after the next upgrades.
+for v in 29 30; do
+  if [[ ${LAB_SCHEMA:-28} -ge $v ]]; then touch "$g/lab/schema-$v"; fi
+done
 # Private sites need the Caddy of a real installation, newer than the image's.
 if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/lab/caddy"; fi
 if [[ -n ${LAB_EXTRA:-} ]]; then cp -R "$LAB_EXTRA" "$g/lab/extra"; fi
@@ -51,18 +53,18 @@ stuck(){ # container, where
 }
 
 # Stop and start the whole guest each time the script inside asks for it.
-reboots(){ # name, first write to stop at
+reboots(){ # name, script, first write to stop at
   local id limit log=$g/$1-turn.log
-  guest "$1" "reboot.py first $2"
+  guest "$1" "$2 first $3"
   id=$(cat "$g/$1.id")
   while :; do
     # Empty it first, or the loop below can still read the last turn's answer.
     : >"$log"
-    podman exec "$id" python3 -B /root/lab/reboot.py turn >"$log" 2>&1 &
+    podman exec "$id" python3 -B "/root/lab/$2" turn >"$log" 2>&1 &
     local turn=$!
     limit=$((SECONDS+${LAB_LIMIT:-240}))
     while kill -0 "$turn" 2>/dev/null && ! grep -q '^STOP-' "$log"; do
-      if ((SECONDS > limit)); then cat "$log"; stuck "$id" 'an update or the check after a start'; return; fi
+      if ((SECONDS > limit)); then cat "$log"; stuck "$id" 'a change or the check after a start'; return; fi
       sleep .1
     done
     case $(grep -m1 '^STOP-' "$log" || true) in
@@ -96,9 +98,10 @@ guest(){ # name, script and arguments
 
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
-  if [[ $1 = reboot.py* ]]; then reboots "$name" "${1#* }"; return; fi
+  if [[ $1 = reboot.py* ]]; then reboots "$name" reboot.py "${1#* }"; return; fi
+  if [[ $1 = 'changes.py stop '* ]]; then reboots "$name" changes.py "${1##* }"; return; fi
   guest "$name" "$1"
-  if [[ $1 = sites.py* || $1 = 'setup.py private' ]]; then
+  if [[ $1 = sites.py* || $1 = 'setup.py private' || $1 = extra/older.py ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
     podman rm -f -v "$(cat "$g/$name.id")" >/dev/null
     rm "$g/$name.id"

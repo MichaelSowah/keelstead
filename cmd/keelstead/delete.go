@@ -55,8 +55,8 @@ func deleteCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 	if s.Candidate.Open() {
 		fmt.Fprintln(out, "Discard candidate:", s.Candidate.ID)
 	}
-	if s.Database.ID != "" {
-		fmt.Fprintf(out, "Retain database %s (%s) and disable both roles.\n", s.Database.Name, s.Database.Physical())
+	for _, d := range s.Databases() {
+		fmt.Fprintf(out, "Retain database %s (%s) and disable every login, also of users you added.\n", d.Name, d.Physical())
 	}
 	fmt.Fprintf(out, "Retain encrypted settings, storage, backups, releases and history under the original ID.\nTo confirm, run:\nkeelstead site delete %s --confirm=%s\n", s.Domain, host.Confirmation(s))
 	return 0

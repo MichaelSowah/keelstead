@@ -1,10 +1,13 @@
 <script setup>
 // The approved site buttons, with the running change and its result below.
+import DatabaseNotice from '../../dashboard/DatabaseNotice.vue'
+import { unfinishedDatabase } from '../../dashboard/database.js'
+import SiteResult from '../../dashboard/SiteResult.vue'
 import { computed } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import '../../dashboard/styles/flow.css'
 
-const { curr, s, deploy, backup, rollback, off, openSite, publishSite, siteProgress } = useDashboard()
+const { curr, s, deploy, backup, rollback, off, openSite, publishSite } = useDashboard()
 const result = computed(() => s.update.results[curr.value.id])
 const working = computed(() => result.value?.kind === 'working')
 const reason = computed(() => (working.value ? 'Wait for the running change to finish.' : undefined))
@@ -30,15 +33,6 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
       </UButton>
     </template>
   </div>
-  <div v-if="result" class="reviewResults">
-    <div class="reviewResult" role="status">
-      <Icon :name="{ working: 'loader', done: 'circle-check' }[result.kind] || 'triangle-alert'" :class="{ spin: working }" :size="17" />
-      <span>{{ result.text }}</span>
-      <UButton v-if="result.retry" variant="link" class="link" @click="result.retry()">Retry same request</UButton>
-      <UButton v-else-if="result.job && (result.update || result.kind === 'review')" variant="link" class="link" @click="siteProgress(curr, result)">
-        {{ working ? 'View progress' : result.kind === 'review' ? 'View job' : 'View details' }}
-      </UButton>
-      <UButton v-if="!working" variant="link" class="ic" aria-label="Dismiss result" @click="delete s.update.results[curr.id]"><Icon name="x" :size="15" /></UButton>
-    </div>
-  </div>
+  <div v-if="unfinishedDatabase(curr)" class="reviewResults"><DatabaseNotice /></div>
+  <SiteResult />
 </template>

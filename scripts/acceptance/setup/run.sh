@@ -7,16 +7,29 @@
 #   APP_IMAGE   a local image with a Laravel application in /app
 #   APP_DIR     the new application of another Laravel version, instead of the
 #               one in APP_IMAGE
+#   ENGINE=mysql  the same with MySQL: PHP_IMAGE then needs pdo_mysql
 #   OUT         keep the finished images here and run nothing
 #   ARCH=amd64  needs a native host, as in folder/sites.sh
-# PHP's own web server stands in for FrankenPHP, as in folder/laravel.sh.
+#   REAL=1      PHP_IMAGE is FrankenPHP itself, from Containerfile.frankenphp.
+#               For setup.py whole and plain.
+# Otherwise PHP's own web server stands in for it, as in folder/laravel.sh.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 php=${PHP_IMAGE:?Supply a local PHP image with pdo_pgsql} app=${APP_IMAGE:-localhost/ks-php-pkg:latest}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 out=${OUT:-$tmp/out} name=localhost/ks-setup discover= cache=
+engine=${ENGINE:-postgresql} claimed=pdo_pgsql
+# Where another database of the same server is, as a developer would write it.
+other="DB_CONNECTION=pgsql DB_HOST=/var/run/postgresql"
+second="'driver' => 'pgsql', 'host' => '/var/run/postgresql', 'port' => 5432, 'charset' => 'utf8', 'search_path' => 'public'"
+if [[ $engine = mysql ]]; then
+  claimed=pdo_mysql name+=-mysql
+  other="DB_CONNECTION=mysql DB_HOST=localhost DB_SOCKET=/var/run/mysqld/mysqld.sock"
+  second="'driver' => 'mysql', 'unix_socket' => '/var/run/mysqld/mysqld.sock', 'charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci'"
+fi
 mkdir -p "$out"
+if [[ $engine = mysql ]]; then touch "$out/mysql"; fi
 if [[ -n ${APP_DIR:-} ]]; then
   cp -R "$APP_DIR" "$tmp/app"
   name+=-$(basename "$(dirname "$APP_DIR")")
@@ -45,7 +58,7 @@ Route::get('/ks', fn () => [
     'url' => config('app.url'),
     'key' => hash('sha256', config('app.key')),
     'mail' => hash('sha256', (string) getenv('MAIL_PASSWORD')),
-    'user' => DB::selectOne('select current_user as u, current_database() as d'),
+    'user' => DB::selectOne('select current_user as u, '.(DB::connection()->getDriverName() === 'mysql' ? 'database()' : 'current_database()').' as d'),
     'driver' => DB::connection()->getDriverName(),
     'extra' => Schema::hasColumn('notes', 'extra'),
     'migrations' => DB::table('migrations')->count(),
@@ -127,7 +140,12 @@ cp "$root/scripts/acceptance/update/front.txt" "$tmp/front.go"
 CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH:-arm64} go build -trimpath -o "$tmp/front" "$tmp/front.go"
 chmod 0755 "$tmp/frankenphp" "$tmp/docker-php-entrypoint"
 image(){ # name, base, more programs
-  cat >"$tmp/Dockerfile" <<D
+  if [[ -n ${REAL:-} ]]; then
+    # The other base has no FrankenPHP. Only setup.py stops needs it.
+    if [[ $2 != "$php" ]]; then return; fi
+    printf '%s\n' "FROM $php" 'WORKDIR /app' 'RUN rm -rf /app/*' 'COPY app/ /app/' "$discover" "$cache" 'USER 65532:65532' >"$tmp/Dockerfile"
+  else
+    cat >"$tmp/Dockerfile" <<D
 FROM $2
 RUN rm -rf /app
 COPY Caddyfile /etc/frankenphp/Caddyfile
@@ -141,6 +159,7 @@ USER 65532:65532
 ENTRYPOINT ["docker-php-entrypoint"]
 CMD ["--config","/etc/frankenphp/Caddyfile","--adapter","caddyfile"]
 D
+  fi
   podman build -q --pull=never --network=none -t "$name:$1" "$tmp" >/dev/null
   podman save -q --format oci-archive -o "$out/$1.tar" "$name:$1"
 }
@@ -150,15 +169,15 @@ image nopg "$app"
 echo 2 >"$tmp/app/release.txt"
 migration 2_000000_extra "Schema::table('notes', fn (Blueprint \$t) => \$t->string('extra')->nullable());"
 image two "$php"
-# Its configuration was cached during the build, for another PostgreSQL
-# database that already has tables. These values exist only in the guest.
+# Its configuration was cached during the build, for another database of the
+# same server, that already has tables. These values exist only in the guest.
 cache="RUN APP_KEY=base64:$(head -c32 /dev/urandom | base64) SESSION_DRIVER=cookie QUEUE_CONNECTION=sync CACHE_DRIVER=array CACHE_STORE=array VIEW_COMPILED_PATH=/tmp \\
-  DB_CONNECTION=pgsql DB_HOST=/var/run/postgresql DB_DATABASE=other DB_USERNAME=other DB_PASSWORD=other php artisan config:cache"
+  $other DB_DATABASE=other DB_USERNAME=other DB_PASSWORD=other php artisan config:cache"
 image cached "$php"
 cache=
 # One migration names a second connection, in its body or as a property.
 cp "$tmp/app/config/database.php" "$tmp/database.php"
-perl -pi -e "s|^    'connections' => \\[|\$&\n        'second' => ['driver' => 'pgsql', 'host' => '/var/run/postgresql', 'port' => 5432, 'database' => 'other', 'username' => 'other', 'password' => 'other', 'charset' => 'utf8', 'prefix' => '', 'search_path' => 'public'],|" "$tmp/app/config/database.php"
+perl -pi -e "s|^    'connections' => \\[|\$&\n        'second' => [$second, 'database' => 'other', 'username' => 'other', 'password' => 'other', 'prefix' => ''],|" "$tmp/app/config/database.php"
 grep -q "'second'" "$tmp/app/config/database.php"
 migration 4_000000_second "Schema::connection (name: 'second')->create('strays', fn (Blueprint \$t) => \$t->id());"
 image second "$php"
@@ -173,20 +192,23 @@ echo 3 >"$tmp/app/release.txt"
 migration 3_000000_broken "Schema::create('half', fn (Blueprint \$t) => \$t->id()); throw new RuntimeException('broken on purpose');"
 image broken "$php"
 # Its configuration names a database of its own, as a cached one can. Only the
-# base image without PostgreSQL has SQLite, so claim the driver there.
+# base image without PostgreSQL has SQLite, so claim the driver there, in both
+# answers.
 echo 4 >"$tmp/app/release.txt"
 rm "$tmp/app/database/migrations/2026_01_03_000000_broken.php"
 cat >"$tmp/app/config/database.php" <<'P'
 <?php
 return ['default' => 'own', 'migrations' => 'migrations', 'connections' => ['own' => ['driver' => 'sqlite', 'database' => '/tmp/own.sqlite']]];
 P
-cat >"$tmp/php" <<'S'
+cat >"$tmp/php" <<S
 #!/bin/sh
-case "$1 $2" in
+case "\$1 \$2" in
 "-r echo json_encode([PHP_VERSION,get_loaded_extensions()]);")
-  exec /usr/bin/php -r 'echo json_encode([PHP_VERSION, [...get_loaded_extensions(), "pdo_pgsql"]]);' ;;
+  exec /usr/bin/php -r 'echo json_encode([PHP_VERSION, [...get_loaded_extensions(), "$claimed"]]);' ;;
+"-r echo PHP_EOL, extension_loaded"*)
+  exec /usr/bin/php -r 'echo PHP_EOL, hash("sha256", \$argv[1]), PHP_EOL;' -- "\$4" ;;
 esac
-exec /usr/bin/php "$@"
+exec /usr/bin/php "\$@"
 S
 chmod 0755 "$tmp/php"
 image elsewhere "$app" php
@@ -198,11 +220,13 @@ cat >"$tmp/app/database.php" <<'P'
 <?php
 function database(): PDO
 {
-    $dsn = sprintf('pgsql:host=%s;port=%s;dbname=%s', getenv('DB_HOST'), getenv('DB_PORT'), getenv('DB_DATABASE'));
+    $dsn = getenv('DB_CONNECTION') === 'mysql'
+        ? sprintf('mysql:unix_socket=%s;dbname=%s', getenv('DB_SOCKET'), getenv('DB_DATABASE'))
+        : sprintf('pgsql:host=%s;port=%s;dbname=%s', getenv('DB_HOST'), getenv('DB_PORT'), getenv('DB_DATABASE'));
     return new PDO($dsn, getenv('DB_USERNAME'), getenv('DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 }
 P
-echo '<?php require "/app/database.php"; database()->exec("create table visits(id serial primary key)");' >"$tmp/app/migrate.php"
+echo '<?php require "/app/database.php"; database()->exec("create table visits(id '"$([[ $engine = mysql ]] && echo int auto_increment || echo serial)"' primary key)");' >"$tmp/app/migrate.php"
 cat >"$tmp/app/public/index.php" <<'P'
 <?php
 require __DIR__ . '/../database.php';
@@ -212,7 +236,7 @@ if ($path === '/health') {
 }
 $db = database();
 if ($path === '/visit') {
-    $db->exec('insert into visits default values');
+    $db->exec(getenv('DB_CONNECTION') === 'mysql' ? 'insert into visits values ()' : 'insert into visits default values');
 }
 $names = array_filter(['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL'], fn ($name) => getenv($name) !== false);
 echo json_encode([

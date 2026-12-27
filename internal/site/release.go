@@ -36,30 +36,77 @@ func ValidLabel(value string) bool {
 
 var connectionNames = []string{"DATABASE_URL", "DB_URL", "DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}
 
-// ConnectionNames lists the standard variables a site can get with its
-// managed database, beside PG*. One value set by hand turns them all off, so
-// that an application never reads half of each.
-func (s Spec) ConnectionNames(settings map[string]Setting) []string {
-	if s.Type != "php" {
-		return nil
-	}
-	for name := range settings {
-		if slices.Contains(connectionNames, name) {
-			return nil
-		}
+func namesOn(engine string) []string {
+	if engine == MySQL {
+		return append(slices.Clone(connectionNames), "DB_SOCKET")
 	}
 	return slices.Clone(connectionNames)
 }
 
+// ConnectionNames lists the standard variables a site can get with its
+// managed database, beside PG*. One value set by hand turns them all off, so
+// that an application never reads half of each. On MySQL every type of site gets
+// them, because it has nothing like PG*.
+func (s Spec) ConnectionNames(engine string, settings map[string]Setting) []string {
+	if s.Type != "php" && engine != MySQL {
+		return nil
+	}
+	names := namesOn(engine)
+	for name := range settings {
+		if slices.Contains(names, name) {
+			return nil
+		}
+	}
+	return names
+}
+
+// DatabaseVariables lists the variables a site gets for one of its databases.
+// Every one after the first has its own name in front, on any type of site.
+func (s Site) DatabaseVariables(d Database, settings map[string]Setting) []string {
+	if d.ID == s.Database.ID {
+		return s.ConnectionNames(d.Engine, settings)
+	}
+	names := d.prefixed(namesOn(d.Engine))
+	for _, name := range names {
+		if _, own := settings[name]; own {
+			return nil
+		}
+	}
+	return names
+}
+
+func (d Database) prefixed(list []string) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = strings.ToUpper(d.Name) + "_" + v
+	}
+	return out
+}
+
+// FurtherConnection returns the values of DatabaseVariables for the
+// application's own login, for a database after the first.
+func (d Database) FurtherConnection(role, password string) []string {
+	return d.prefixed(d.Connection(role, password))
+}
+
 // Connection returns the values of ConnectionNames in the same order. The
 // host in the address itself is ignored. An empty one is refused by Laravel.
-func (d Database) Connection(migration bool, password string) []string {
-	role := d.Role(migration)
+func (d Database) Connection(role, password string) []string {
 	u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: "localhost:5432", Path: "/" + d.Physical(), RawQuery: url.Values{"host": {Socket}}.Encode()}
-	values := []string{u.String(), u.String(), "pgsql", Socket, "5432", d.Physical(), role, password}
+	kind, host, port := "pgsql", Socket, "5432"
+	if d.MySQL() {
+		// Every client takes localhost for the socket, never for a port.
+		kind, host, port = MySQL, "localhost", "3306"
+		u.Scheme, u.Host, u.RawQuery = MySQL, host+":"+port, "unix_socket="+MySQLSocketFile
+	}
+	values := []string{u.String(), u.String(), kind, host, port, d.Physical(), role, password}
+	if d.MySQL() {
+		values = append(values, MySQLSocketFile)
+	}
+	names := namesOn(d.Engine)
 	out := make([]string, len(values))
 	for i, v := range values {
-		out[i] = connectionNames[i] + "=" + v
+		out[i] = names[i] + "=" + v
 	}
 	return out
 }

@@ -31,7 +31,7 @@ func nodeArchive(t *testing.T, scope string) (site.Site, string, string, []byte)
 	src, e := m.recorded(workerDomain)
 	must(t, e)
 	r, b, data := openBackup(t, m, key, scope)
-	if b.Format != 1 || b.Schema != 26 || b.Environments[0].Site != src || b.Environments[0].Revisions[0].Release.Runtime != node24 || b.Environments[0].Revisions[1].Release.Runtime != node26 {
+	if b.Format != 1 || b.Schema != 26 || !b.Environments[0].Site.Equal(src) || b.Environments[0].Revisions[0].Release.Runtime != node24 || b.Environments[0].Revisions[1].Release.Runtime != node26 {
 		t.Fatal("lost runtime history")
 	}
 	path := filepath.Join(t.TempDir(), "node.tar")
@@ -44,7 +44,7 @@ func TestNodeBackupMetadata(t *testing.T) {
 	plain := read(t, path)
 	for name, edit := range map[string]func(*backup.Manifest){
 		"older":  func(b *backup.Manifest) { b.Schema = 25 },
-		"future": func(b *backup.Manifest) { b.Schema = 30 },
+		"future": func(b *backup.Manifest) { b.Schema = 31 },
 		"disguised": func(b *backup.Manifest) {
 			e := &b.Environments[0]
 			e.Site.Type = "docker"

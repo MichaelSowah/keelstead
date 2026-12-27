@@ -18,7 +18,7 @@ import (
 )
 
 func settingChange(in management.Selection) map[string]site.Setting {
-	x := site.Setting{Secret: in.Kind == "secret", Unset: in.Value == nil}
+	x := site.Setting{Secret: in.Kind == "secret", Unset: in.Value == nil, Visible: in.Kind != "secret"}
 	if in.Value != nil {
 		x.Value = *in.Value
 	}
@@ -26,13 +26,30 @@ func settingChange(in management.Selection) map[string]site.Setting {
 }
 
 func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
-	if !s.Container() || s.Database.ID != "" && s.Database.State != "complete" {
+	if !s.Container() {
 		return p, agent.Refusal("unavailable")
 	}
-	if s.Candidate.Open() {
+	if e := wholeDatabases(s); e != nil {
+		return p, e
+	}
+	variable := management.VariableAction(p.Action)
+	// A variable waits for a deployment to end. See Execute.
+	if !variable && s.Candidate.Open() {
 		return p, stagingBlocker(s)
 	}
+	if in.Restart {
+		switch {
+		case s.Revision == 0:
+			return p, agent.Refusal("deployment_required")
+		case s.Stopped:
+			return p, agent.Refusal("site_stopped")
+		case s.Allows(s.Active.Image) != nil:
+			return p, agent.Refusal("stale_plan")
+		}
+	}
 	p.Scope, p.Uploads = s.EnvironmentName, s.Uploads
+	var old site.Setting
+	var exists bool
 	if p.Action == "uploads-enable" {
 		if s.Uploads {
 			return p, agent.Refusal("stale_plan")
@@ -52,7 +69,7 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		if e != nil {
 			return p, e
 		}
-		old, exists := current[in.Name]
+		old, exists = current[in.Name]
 		if p.Action == "env-set" {
 			if in.Value == nil || in.Draft == "" || (in.Mode == "replace") != exists || old.Secret && in.Kind != "secret" || !exists && len(current) >= 512 {
 				return p, agent.Refusal("setting_conflict")
@@ -64,11 +81,24 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 	}
 	in.Value = nil
 	b.Action = ""
+	if variable {
+		// Leave out what a deployment changes, or the saved review would be
+		// stale by the time that deployment ends. Other variables may change
+		// too, but this one has to be as it was.
+		last, e := db.SettingChange(s, in.Name)
+		if e != nil {
+			return p, e
+		}
+		p.Plan = planHash("variable/v2", b.Server, b.Inventory, p.Action, s.ID, s.Domain, s.EnvironmentName, in, last, exists, old.Secret, s.BaselineID, s.Database.ID)
+		return p, nil
+	}
 	p.Plan = planHash("configuration/v1", b, p, in, s.Spec, s.Active, s.Candidate, s.Uploads, s.Stopped, s.BaselineID, s.Database.ID)
 	return p, nil
 }
 
-func (m SiteManager) configRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+// configRequest returns an error only when a change was saved and the site
+// then did not restart with it.
+func (m SiteManager) configRequest(ctx context.Context, db *inventory.Store, r agent.Request) (agent.Result, error) {
 	err := m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
 		if r.Operation == "uploads-enable" {
 			if e := db.UploadIntent(s); e != nil {
@@ -80,18 +110,86 @@ func (m SiteManager) configRequest(ctx context.Context, db *inventory.Store, r a
 		if e != nil {
 			return e
 		}
+		defer clear(key)
+		if r.Selection.Restart {
+			return db.SaveForRestart(s, key, settingChange(*r.Selection))
+		}
 		_, e = db.ChangeSettings(s, key, settingChange(*r.Selection))
 		return e
 	})
 	if err == nil {
-		return agent.Result{State: agent.Success, Info: "complete"}
+		if r.Selection != nil && r.Selection.Restart {
+			// The change stays saved whatever happens now. The running copy
+			// keeps its values until the new one has passed its checks.
+			err = m.Lifecycle(ctx, r.Domain, "restart", 0)
+			if err != nil {
+				return agent.Result{}, errors.Join(err, m.dropRestart(ctx, db, r.Domain))
+			}
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}, nil
 	}
 	jobs, e := db.RequestJobs(r.ID)
 	var refused *allocationRefused
 	if e != nil || len(jobs) > 0 && !errors.As(err, &refused) {
-		return interrupted
+		return interrupted, nil
 	}
-	return agent.Result{State: agent.Failed, Info: settingFailure(err)}
+	return agent.Result{State: agent.Failed, Info: settingFailure(err)}, nil
+}
+
+// dropRestart removes the copy a failed restart made, once it is certain that
+// visitors were not switched to it. Otherwise it would hold up the next change.
+func (m SiteManager) dropRestart(ctx context.Context, db *inventory.Store, domain string) error {
+	s, err := db.Site(domain)
+	if err != nil || !s.Candidate.Open() || s.Candidate.Step != "ready" {
+		return err
+	}
+	if only, err := db.RestartOnly(s.Candidate.ID); err != nil || !only {
+		return err
+	}
+	return m.discard(context.WithoutCancel(ctx), domain, s.Candidate.ID)
+}
+
+// restarting reports whether an interrupted request was to restart as well.
+func (m SiteManager) restarting(id string) (restart bool) {
+	_ = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		v, err := db.SaveSteps(id)
+		restart = v.Restart
+		return err
+	})
+	return
+}
+
+// ManagementSave reads the stages of a request that saves a variable and
+// restarts, and the revision it put online. Restart comes from the sealed
+// request, which is erased when the job ends. The journal answers from then on.
+func (m SiteManager) ManagementSave(ctx context.Context, id string, restart bool, state, code string) ([]management.Stage, int64, error) {
+	var v inventory.SaveSteps
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		v, e = db.SaveSteps(id)
+		return
+	})
+	if err != nil || !restart && !v.Restart {
+		return nil, 0, err
+	}
+	stages := []management.Stage{{ID: "save"}, {ID: "restart"}}
+	stageStates(stages, []bool{v.Saved, v.Revision > 0}, state, code)
+	return stages, v.Revision, nil
+}
+
+// OpenReleases returns which of these sites have an unfinished private
+// release. Variable changes wait for it.
+func (m SiteManager) OpenReleases(ids []string) (map[string]bool, error) {
+	open := map[string]bool{}
+	err := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		items, err := db.Sites()
+		for _, s := range items {
+			if s.Candidate.Open() && slices.Contains(ids, s.ID) {
+				open[s.ID] = true
+			}
+		}
+		return err
+	})
+	return open, err
 }
 
 func settingFailure(err error) string {

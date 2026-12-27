@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 )
 
 var errPromotionCancelled = errors.New("cancelled, no production changes")
@@ -51,7 +51,7 @@ func (m SiteManager) safetyBackup(ctx context.Context, db *inventory.Store, h in
 		if err := agent.Waiting(ctx, "promotion backup verified"); err != nil {
 			return receipt, err
 		}
-	} else if receipt.ID != "" || errors.Is(backupErr, postgres.ErrDumpCleanup) ||
+	} else if receipt.ID != "" || errors.Is(backupErr, database.ErrDumpCleanup) ||
 		errors.Is(backupErr, errAttemptHistory) ||
 		!(errors.Is(backupErr, context.Canceled) || errors.Is(backupErr, errYield)) {
 		return receipt, fmt.Errorf("production backup: %w", backupErr)

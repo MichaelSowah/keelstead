@@ -47,18 +47,18 @@ func TestStageCompanion(t *testing.T) {
 	other := uuid.NewString()
 	backup := cli("backup", p.Stage)
 	change := cli("deploy", other)
-	j, e := s.next(map[string]string{p.Stage: "stage.test"})
+	j, e := s.next(blockers{Reserved: map[string]string{p.Stage: "stage.test"}})
 	must(t, e)
 	if j.ID != change {
 		t.Fatal("missed reservation or ordering", j)
 	}
 	must(t, s.finish(a.Job, Result{Review, "inspect"}))
-	w, e := q.waits(nil, backup)
+	w, e := q.waits(blockers{}, backup)
 	must(t, e)
 	if len(w) != 1 || w[0].WaitReason == "" || w[0].WaitReason == "ready for dispatch" {
 		t.Fatal(w)
 	}
-	j, e = s.next(nil)
+	j, e = s.next(blockers{})
 	must(t, e)
 	if j.ID != change {
 		t.Fatal("missed paired hold")

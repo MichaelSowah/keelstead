@@ -16,13 +16,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 const HBAPath = hba
-
-var ErrDumpCleanup = errors.New("could not confirm interrupted PostgreSQL dump cleanup")
 
 // A client killed while waiting for a table lock can leave the server
 // waiting until lock_timeout. Identify only this dump's peer session.
@@ -33,7 +32,7 @@ func finishCancelledDump(parent context.Context, d site.Database, name string) e
  FROM pg_stat_activity WHERE datname=current_database() AND usename='postgres'
  AND backend_type='client backend' AND application_name='`+name+`'`)
 	if err != nil || result != "t" {
-		return ErrDumpCleanup
+		return database.ErrDumpCleanup
 	}
 	return nil
 }
@@ -86,18 +85,6 @@ func DumpSnapshot(ctx context.Context, d site.Database, f *os.File, stamp *time.
 	return DumpSnapshotTo(ctx, d, f, stamp, f)
 }
 
-// Preserve the guard error even if pg_dump also exits on a broken pipe.
-type dumpSink struct {
-	dst io.Writer
-	err error
-}
-
-func (d *dumpSink) Write(p []byte) (int, error) {
-	n, err := d.dst.Write(p)
-	d.err = err
-	return n, err
-}
-
 // dst writes into f, optionally through the backup space guard.
 func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *time.Time, dst io.Writer) error {
 	if d.Validate() != nil || d.State != "complete" {
@@ -106,25 +93,25 @@ func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *tim
 	run := func(ctx context.Context, tool string, args ...string) *exec.Cmd {
 		cmd := helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/lib/postgresql/16/bin/" + tool}, args...)...)
 		cmd.Dir = "/"
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5"}
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=5", administrator}
 		return cmd
 	}
 	name := "keelstead-dump-" + uuid.NewString()
-	if err := timed(ctx, "dump", dataLimit, func(ctx context.Context) error {
+	if err := timed(ctx, "dump", database.DataLimit, func(ctx context.Context) error {
 		export := func(id string) error {
 			dump := run(ctx, "pg_dump", "-Fc", "-w", "-h", site.Socket, "-p", "5432", "--lock-wait-timeout=30s", "-d", d.Physical())
 			if id != "" {
 				dump.Args = append(dump.Args, "--snapshot="+id)
 			}
 			dump.Env = append(dump.Env, "PGAPPNAME="+name)
-			sink := &dumpSink{dst: dst}
+			sink := &database.Sink{To: dst}
 			dump.Stdout = sink
 			if dst == f {
 				dump.Stdout = f
 			}
 			err := dump.Run()
-			if sink.err != nil {
-				return sink.err
+			if sink.Err != nil {
+				return sink.Err
 			}
 			if err != nil {
 				return fmt.Errorf("PostgreSQL 16 export failed: %w", err)
@@ -146,7 +133,7 @@ func DumpSnapshotTo(ctx context.Context, d site.Database, f *os.File, stamp *tim
 	if _, err := f.Seek(0, 0); err != nil {
 		return err
 	}
-	if err := timed(ctx, "dump validation", dataLimit, func(ctx context.Context) error {
+	if err := timed(ctx, "dump validation", database.DataLimit, func(ctx context.Context) error {
 		check := run(ctx, "pg_restore", "--file=-")
 		check.Stdin = f
 		if err := check.Run(); err != nil {

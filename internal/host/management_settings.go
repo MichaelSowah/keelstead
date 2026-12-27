@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"maps"
+	"os"
 	"slices"
 	"time"
 
@@ -14,8 +15,8 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// ManagementSettings reads a current site's stored settings. Application
-// settings are listed by name without a key, so nothing is decrypted.
+// ManagementSettings reads a current site's stored settings. Only the values
+// that may be shown are decrypted.
 func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out management.SiteSettings, err error) {
 	var active, started site.Site
 	var ps []site.Process
@@ -52,12 +53,26 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 				out.ProcessMount = "unknown"
 			}
 		}
-		values, e := db.Settings(s, s.Config, nil)
+		key, e := os.ReadFile(m.host.key())
+		if e != nil {
+			return e
+		}
+		defer clear(key)
+		values, e := db.ShownSettings(s, s.Config, key)
+		if e != nil {
+			return e
+		}
+		waiting, e := db.ChangedSettings(s, s.Active.Config, s.Config)
 		if e != nil {
 			return e
 		}
 		for _, name := range slices.Sorted(maps.Keys(values)) {
-			out.Variables = append(out.Variables, management.Variable{Name: name, Secret: values[name].Secret})
+			x := values[name]
+			v := management.Variable{Name: name, Secret: x.Secret, Hidden: !x.Secret && !x.Visible, Pending: slices.Contains(waiting, name)}
+			if x.Visible && !x.Secret {
+				v.Value = &x.Value
+			}
+			out.Variables = append(out.Variables, v)
 		}
 		out.Pending = s.Config != s.Active.Config
 		if s.Revision > 0 {

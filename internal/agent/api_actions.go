@@ -62,14 +62,20 @@ func validSealed(r Request, actor string) bool {
 			}
 			sel.Timer = nil
 		}
+		if management.MakesPassword(r.Operation) {
+			if !databasePassword.MatchString(sel.Password) {
+				return false
+			}
+			sel.Password = ""
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
 			}
 			sel.Draft = ""
 			// The original wire body already met the HTTP limit. Validate
-			// metadata separately so HTML escaping can't expand a valid
-			// 2 KiB value past the 4 KiB request limit during replay.
+			// metadata separately so that a large value can't exceed the
+			// smaller limit of a submission during replay.
 			sel.Value = new(string)
 		}
 		if r.Operation == "setup" || r.Operation == "setup-continue" {
@@ -222,7 +228,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, requires, refusal)
+		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal)
 	}
 }
 
@@ -257,7 +263,7 @@ func (a *authenticator) retryAction(ctx context.Context, q retryReader, v action
 	return management.Response{Code: "replayed", Submission: &management.Submission{JobID: id, State: state, Environment: made}}, nil
 }
 
-func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, error) {
+func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding, open map[string]bool) (int, error) {
 	const busy = "state IN " + unfinishedStates
 	if v.Operation == "rollback" {
 		var held bool
@@ -274,18 +280,18 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding) (int, 
 		// Two independent budgets. A server action uses one host slot, with
 		// no customer environment. Only actual mutations conflict across
 		// budgets. Captures protect sites through their live reservations.
-		const admission = `WITH active AS (
+		admission := `WITH active AS (
  SELECT operation, operation IN (` + longOps + `) AS data, ` + serverSQL + ` AS whole,
  json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps
- FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND ` + busy + `
+ FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND ` + busy + ` AND NOT ` + heldSQL("?6,'$.open'") + `
 )
 SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
- (data=?3 AND NOT whole AND overlaps)
+ (data=?3 AND NOT whole AND overlaps AND NOT (?4 IN (` + variableOps + `) AND operation IN (` + deploymentOps + `)))
  OR (data<>?3 AND (
    ((operation IN (` + retireOps + `) OR ?4 IN (` + retireOps + `)) AND (whole OR ?5 OR overlaps))
    OR ((operation IN (` + mutationOps + `) OR ?4 IN (` + mutationOps + `)) AND overlaps)
  )))>0 FROM active`
-		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, serverAction(v.Operation)).Scan(&full)
+		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, serverAction(v.Operation), blockers{Open: open}.json()).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -310,7 +316,7 @@ SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
 
 // Called under the same admission mutex as terminal rollback. Only signal
 // preemption after durable acceptance, never for a replay or a refusal.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, requires []string, refusal string) (management.Response, error) {
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -370,11 +376,13 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			return a.deny(ctx, "review_hold"), nil
 		}
 		// Both changes were reviewed against the same state, so the second
-		// could only fail later. Work that changes no release may still wait.
+		// could only fail later. Work that changes no release may still wait. A
+		// changed variable waits for a deployment, and nothing waits for it then.
+		variable := management.VariableAction(input.Operation)
 		if claimPhase(input.Operation) == "update" || dataPhase(input.Operation) == "" && !management.ExpiryAction(input.Operation) {
 			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE state IN `+unfinishedStates+`
- AND operation NOT IN ('rollback','backup',`+longOps+`) AND actor<>'local-root' AND json_extract(binding,'$.Environment')=?
- AND operation NOT LIKE 'stage-expire-%')`, r.Target).Scan(&held); err != nil {
+ AND operation NOT IN ('rollback','backup',`+longOps+`) AND actor<>'local-root' AND json_extract(binding,'$.Environment')=?1
+ AND operation NOT LIKE 'stage-expire-%' AND NOT (?2 AND operation IN (`+deploymentOps+`)) AND (?2 OR NOT `+heldSQL("?3,'$.open'")+`))`, r.Target, variable, blockers{Open: open}.json()).Scan(&held); err != nil {
 				return empty, err
 			}
 			if held {
@@ -424,7 +432,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			}
 		}
 	}
-	if delay, e := actionDelay(ctx, tx, v, b); e != nil {
+	if delay, e := actionDelay(ctx, tx, v, b, open); e != nil {
 		return empty, e
 	} else if delay > 0 && v.Operation != "stage-expire-off" {
 		res := a.deny(ctx, "action_limit")

@@ -314,17 +314,21 @@ def promote(st, site, *extra, stdin=None, schema=()):
 
 
 def restored(site, target, checks, wrong=(), bid=None):
-    """Back up one site and open a private copy from the decrypted archive."""
+    """Back up one site and open a private copy from the decrypted archive.
+    Without a target, only see that the wrong ones are refused."""
     bid = bid or field(ks('site', 'backup', site.domain), 'Backup')
     ks('backup', 'verify', bid)
     [sealed] = [p for p in pathlib.Path('/var/lib/keelstead/backups', bid).iterdir() if p.suffix == '.age']
-    plain = LAB / (target + '.tar')
+    plain = LAB / ('%s.tar' % target)
     old = os.umask(0o077)
     run('age', '-d', '-i', str(LAB / 'identity'), '-o', str(plain), str(sealed))
     os.umask(old)
     for name, text in wrong:
         with open(KEY, 'rb') as key:
             refused(text, 'backup', 'restore', bid, '--to=' + name, '--archive=' + str(plain), '--check', stdin=key)
+    if not target:
+        plain.unlink()
+        return
     cmd = ['backup', 'restore', bid, '--to=' + target, '--archive=' + str(plain)]
     with open(KEY, 'rb') as key:
         token = re.search(r'(?:Confirmation:\s+|--confirm=)(\S+)', ks(*cmd, '--check', stdin=key))[1]
@@ -642,14 +646,22 @@ def upgrade():
         saved_data()
         expect('before.test', (200, 'before web'))
         ok('schema 29 keeps the sites')
+    if (LAB / 'schema-30').exists():
+        saved_data(30)
+        expect('before.test', (200, 'before web'))
+        ok('schema 30 keeps the sites')
     return site
 
 
-def saved_data():
+def saved_data(to=29):
     bid = field(ks('backup', 'create'), 'Backup')
     ks('backup', 'verify', bid)
-    out = confirm('inventory', 'upgrade', '--to=29', '--backup=' + bid)
-    assert 'schema 29' in out, out
+    out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
+    assert 'schema %d' % to in out, out
+
+
+# A new installation starts with it.
+NEWEST = 30
 
 
 def first_inventory(recipient):
@@ -706,7 +718,7 @@ def interrupted(recipient):
         r = run(*command, ok=False)
         assert r.returncode in (0, 3), r.stdout
         after = version()
-        assert after[0] == 29 and (before is None or before == after), (before, after)
+        assert after[0] == NEWEST and (before is None or before == after), (before, after)
     assert min(seen) > 0, seen
     clean()
     ok('init killed at 60 moments: %d times without an inventory, %d with a complete one' % tuple(seen))
@@ -734,7 +746,7 @@ def install(storage='vfs', new=False):
         first_inventory(recipient)
     r = run('keelstead', 'init', '--recipient', recipient, ok=False)
     assert r.returncode in (0, 3), r.stdout
-    assert version()[0] == (29 if new else 1)
+    assert version()[0] == (NEWEST if new else 1)
     with open(LAB / 'recovery.age', 'wb') as f:
         subprocess.run(['keelstead', 'recovery', 'export'], stdout=f, check=True)
     ks('recovery', 'confirm', '--sha256', hashlib.sha256((LAB / 'recovery.age').read_bytes()).hexdigest())

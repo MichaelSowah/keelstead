@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -17,12 +18,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -42,14 +45,20 @@ type setupDocker struct {
 	// What the image check answers, and whether migrations miss our database.
 	definition string
 	elsewhere  bool
+	runtime    string
 	// How often the image was asked for its database, and with what.
-	asked  int
-	target []string
-	say    func(token string) (string, int)
-	pg     *setupPostgres
+	asked   int
+	target  []string
+	say     func(token string) (string, int)
+	pg      *setupPostgres
+	lock    sync.Mutex
+	running map[string][]string
+	crash   func()
 }
 
-func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) { return frankenRuntime, nil }
+func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) {
+	return cmp.Or(d.runtime, frankenRuntime), nil
+}
 func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {
 	if d.pull != nil {
 		if err := d.pull(); err != nil {
@@ -60,6 +69,8 @@ func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {
 }
 func (d *setupDocker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
 	d.env = env
+	d.hit()
+	d.runs("web "+s.Candidate.ID, env.Values)
 	_, e := d.replicaDocker.Create(ctx, s, env)
 	return "container-" + s.Candidate.ID, e
 }
@@ -67,8 +78,39 @@ func (d *setupDocker) Remove(ctx context.Context, s site.Site) error {
 	if id := s.Candidate.ContainerID; id != "" && id != "container-"+s.Candidate.ID {
 		return errors.New("wrong cleanup target")
 	}
+	d.hit()
+	d.runs("web "+s.Candidate.ID, nil)
 	s.Candidate.ContainerID = ""
 	return d.replicaDocker.Remove(ctx, s)
+}
+
+// runs keeps the values of every copy of the site that is running.
+func (d *setupDocker) runs(name string, values []string) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	if d.running == nil {
+		d.running = map[string][]string{}
+	}
+	delete(d.running, name)
+	if values != nil {
+		d.running[name] = values
+	}
+}
+
+func (d *setupDocker) hit() {
+	if d.crash != nil {
+		d.crash()
+	}
+}
+
+func processName(p site.Process) string { return p.Role + " " + p.Group + " " + strconv.Itoa(p.Slot) }
+
+func (d *setupDocker) DrainProcess(ctx context.Context, s site.Site, p site.Process) error {
+	e := d.replicaDocker.DrainProcess(ctx, s, p)
+	if e == nil {
+		d.runs(processName(p), nil)
+	}
+	return e
 }
 func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
 	if len(args) > 2 && args[1] == "-r" {
@@ -117,6 +159,8 @@ func (d *setupDocker) StartProcess(ctx context.Context, s site.Site, p site.Proc
 			return err
 		}
 	}
+	d.hit()
+	d.runs(processName(p), env.Values)
 	return d.replicaDocker.StartProcess(ctx, s, p, env)
 }
 func (d *setupDocker) CheckDefinition(context.Context, site.Site, []string) string {
@@ -124,28 +168,190 @@ func (d *setupDocker) CheckDefinition(context.Context, site.Site, []string) stri
 }
 
 type setupPostgres struct {
+	managedPostgres
 	provisions int
+	removed    []string
 	fail, dump func() error
 	tables     bool
+	// Names of databases that somebody else made on this server.
+	taken []string
+	down  error
+	// Added users, and what each login's password is now.
+	users  map[string]site.DatabaseUser
+	logins map[string]string
+	// Called after a login changed.
+	did func()
+	// Databases that let nobody in, and what is in each of them.
+	closed  map[string]bool
+	content map[string]string
+	// Called right before every connection of a login ends.
+	ends func(login string)
 }
 
-func (p *setupPostgres) Dump(_ context.Context, _ site.Database, f *os.File, at *time.Time, out io.Writer) error {
+func (p *setupPostgres) login(name, secret string) {
+	if p.logins == nil {
+		p.users, p.logins = map[string]site.DatabaseUser{}, map[string]string{}
+	}
+	p.logins[name] = secret
+}
+
+func (p *setupPostgres) FreeUser(_ context.Context, _ site.Database, u site.DatabaseUser) error {
+	if p.down != nil {
+		return p.down
+	}
+	if known, ok := p.users[u.Name]; ok && known != u || slices.Contains(p.taken, u.Name) {
+		return site.ErrNameTaken
+	}
+	return nil
+}
+
+func (p *setupPostgres) work() error {
+	if p.fail != nil {
+		return p.fail()
+	}
+	return p.down
+}
+
+func (p *setupPostgres) AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
+	if e := errors.Join(p.work(), p.FreeUser(ctx, d, u)); e != nil {
+		return e
+	}
+	p.login(u.Name, verifier)
+	p.users[u.Name] = u
+	p.done()
+	return nil
+}
+
+func (p *setupPostgres) SetUserPassword(_ context.Context, _ site.Database, u site.DatabaseUser, verifier string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	p.login(u.Name, verifier)
+	return nil
+}
+
+func (p *setupPostgres) RemoveUser(_ context.Context, d site.Database, u site.DatabaseUser, owner string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	if p.ends != nil {
+		p.ends(u.Name)
+	}
+	delete(p.users, u.Name)
+	delete(p.logins, u.Name)
+	if u.Role == site.UserMigration {
+		p.login(d.Role(true), owner)
+	}
+	p.done()
+	return nil
+}
+
+func (p *setupPostgres) done() {
+	if p.did != nil {
+		p.did()
+	}
+}
+
+func (p *setupPostgres) SetApplicationPassword(_ context.Context, d site.Database, password string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	if p.ends != nil {
+		p.ends(d.Role(false))
+	}
+	p.login(d.Role(false), password)
+	p.done()
+	return nil
+}
+
+func (p *setupPostgres) SetOwnerPassword(_ context.Context, d site.Database, password string) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	p.login(d.Role(true), password)
+	return nil
+}
+
+func (p *setupPostgres) Free(_ context.Context, c site.DatabaseChoice) error {
+	if p.down != nil {
+		return p.down
+	}
+	c, e := c.Complete()
+	if e == nil {
+		e = c.Taken(slices.Contains(p.taken, c.Name), false, false)
+	}
+	return e
+}
+
+func (p *setupPostgres) Check(context.Context, site.Database, string, string) error { return nil }
+
+func (p *setupPostgres) Close(_ context.Context, d site.Database) (database.Access, error) {
+	if p.down != nil {
+		return database.Access{}, p.down
+	}
+	if slices.Contains(p.removed, d.Physical()) {
+		return database.Access{}, nil
+	}
+	a := database.Access{Exists: true, Open: !p.closed[d.Physical()], Limit: -1}
+	if p.closed == nil {
+		p.closed = map[string]bool{}
+	}
+	p.closed[d.Physical()] = true
+	return a, nil
+}
+
+func (p *setupPostgres) Reopen(_ context.Context, d site.Database, _ database.Access) error {
+	delete(p.closed, d.Physical())
+	return p.down
+}
+
+// write is what an application does. It reports whether it was let in.
+func (p *setupPostgres) write(d site.Database, row string) bool {
+	if p.closed[d.Physical()] || slices.Contains(p.removed, d.Physical()) {
+		return false
+	}
+	if p.content == nil {
+		p.content = map[string]string{}
+	}
+	p.content[d.Physical()] += row + ";"
+	return true
+}
+
+func (p *setupPostgres) Remove(_ context.Context, d site.Database) error {
+	if e := p.work(); e != nil {
+		return e
+	}
+	delete(p.closed, d.Physical())
+	p.removed = append(p.removed, d.Physical())
+	return nil
+}
+
+func (p *setupPostgres) Version(context.Context) (string, error) { return "16.10", nil }
+
+func (p *setupPostgres) Logins(context.Context, site.Database) (map[string]string, error) {
+	return maps.Clone(p.logins), p.down
+}
+func (p *setupPostgres) Dump(_ context.Context, d site.Database, f *os.File, at *time.Time, out io.Writer) error {
 	if p.dump != nil {
-		return p.dump()
+		if e := p.dump(); e != nil {
+			return e
+		}
 	}
 	*at = time.Now().UTC()
-	_, e := io.WriteString(out, "PGDMP lab")
+	_, e := io.WriteString(out, "PGDMP lab "+p.content[d.Physical()])
 	if e == nil {
 		_, e = f.Seek(0, io.SeekStart)
 	}
 	return e
 }
 
-func (p *setupPostgres) Provision(context.Context, site.Database, string, string) error {
+func (p *setupPostgres) Provision(_ context.Context, d site.Database, app, ddl string) error {
 	p.provisions++
 	if p.fail != nil {
 		return p.fail()
 	}
+	p.login(d.Role(false), app)
+	p.login(d.Role(true), ddl)
 	return nil
 }
 func (p *setupPostgres) Empty(context.Context, site.Database) (bool, error) { return !p.tables, nil }
@@ -604,11 +810,22 @@ func TestSetupContinueValues(t *testing.T) {
 			t.Error(name, e)
 		}
 	}
-	if _, out := h.run(t, id, "setup-continue", &management.Setup{Key: again, Variables: form.Variables}); out.State != agent.Success {
+	// A variable stays what the form made it, whatever the browser says now.
+	mixed := slices.Clone(form.Variables)
+	for i := range mixed {
+		mixed[i].Secret = !mixed[i].Secret
+	}
+	if _, out := h.run(t, id, "setup-continue", &management.Setup{Key: again, Variables: mixed}); out.State != agent.Success {
 		t.Fatal(out)
 	}
-	if got := h.settings(t); got["APP_KEY"].Value != key || !got["APP_KEY"].Secret {
+	got := h.settings(t)
+	if got["APP_KEY"].Value != key || !got["APP_KEY"].Secret {
 		t.Fatal("another key")
+	}
+	for _, v := range form.Variables {
+		if got[v.Name].Value != v.Value || got[v.Name].Secret != v.Secret {
+			t.Error("saved as another kind:", v.Name)
+		}
 	}
 	// Whatever was saved in the meantime is the developer's.
 	form.Domain = "store.test"
@@ -864,7 +1081,7 @@ func TestMigrationsAskTheImage(t *testing.T) {
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
 		t.Fatal(out)
 	}
-	if want := []string{s.Database.Physical(), s.Database.Role(true)}; !slices.Equal(h.docker.target[1:], want) || !slices.Contains(h.docker.command.Values, "DB_USERNAME="+want[1]) {
+	if want := []string{s.Database.Physical(), s.Database.Role(true), "postgresql"}; !slices.Equal(h.docker.target[1:], want) || !slices.Contains(h.docker.command.Values, "DB_USERNAME="+want[1]) {
 		t.Fatal(h.docker.target)
 	}
 }

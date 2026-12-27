@@ -326,7 +326,7 @@ func TestSafetyDecisionCrash(t *testing.T) {
 				}
 				after, e := m.recorded(stageSource)
 				must(t, e)
-				if before != after {
+				if !before.Equal(after) {
 					t.Fatal("unexpected production effect")
 				}
 				ev, e = m.JobJournal(r.ID)

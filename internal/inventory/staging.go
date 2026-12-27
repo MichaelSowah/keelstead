@@ -214,11 +214,13 @@ func (s *Store) RecordStageReady(stage site.Site) error {
 
 // The live copy retains the generated database UUID if seeding is
 // interrupted before publication. The scratch copy replaces it on success.
-func (s *Store) RecordSeedIntent(stage site.Site) error {
-	if s.request == "" || stage.Database.Validate() != nil {
+// RecordSeedIntent names a database before production rows go into it, so an
+// interrupted copy can be found.
+func (s *Store) RecordSeedIntent(d site.Database) error {
+	if s.request == "" || d.Validate() != nil {
 		return site.ErrConflict
 	}
-	_, e := s.db.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.seed',?,'intent',CURRENT_TIMESTAMP,?)", uuid.NewString(), stage.Database.ID, s.request)
+	_, e := s.db.Exec("INSERT INTO jobs(id,operation,target,step,finished_at,request_id) VALUES(?,'site.seed',?,'intent',CURRENT_TIMESTAMP,?)", uuid.NewString(), d.ID, s.request)
 	return e
 }
 

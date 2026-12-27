@@ -51,7 +51,7 @@ func isolated() error {
 		}
 	}
 	log.Print("isolation: IPv4 and IPv6 socket creation denied (Caddy admin 2019, PostgreSQL TCP 5432)")
-	for _, path := range []string{"/run/docker.sock", "/run/postgresql/.s.PGSQL.5432", "/run/keelstead/agent.sock", "/var/lib/keelstead/queue.db", "/var/lib/keelstead/keelstead.db", "/etc/keelstead/keelstead.yaml", "/etc/keelstead/key-v1", "/etc/keelstead/key-v2", "/var/lib/caddy/.local"} {
+	for _, path := range []string{"/run/docker.sock", "/run/postgresql/.s.PGSQL.5432", "/run/mysqld/mysqld.sock", "/run/keelstead/agent.sock", "/var/lib/keelstead/queue.db", "/var/lib/keelstead/keelstead.db", "/etc/keelstead/keelstead.yaml", "/etc/keelstead/key-v1", "/etc/keelstead/key-v2", "/var/lib/caddy/.local"} {
 		e := unix.Access(path, unix.F_OK)
 		if e != unix.EACCES && e != unix.ENOENT {
 			return errors.New("unexpected path visibility: " + path)

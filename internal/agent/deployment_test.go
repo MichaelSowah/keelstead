@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, Binding, error) {
@@ -337,7 +338,7 @@ func TestDeploymentReauthThrottle(t *testing.T) {
 func TestFirstActionSettingDraft(t *testing.T) {
 	l, h, r := actionLab(t)
 	r.Action = "env-set"
-	value := strings.Repeat("<&", 1024)
+	value := strings.Repeat("<&", 8192)
 	preview := r
 	preview.Action += "_preview"
 	preview.Key = ""
@@ -521,4 +522,29 @@ func TestDatabaseAdmission(t *testing.T) {
 		}
 		assertCount(t, l.s.db, 1, "audit WHERE event='database-create.accepted'")
 	}
+}
+
+// The page shows a refused name beside its field, in the review and also when
+// somebody took the name between the review and the confirmation.
+func TestRefusedField(t *testing.T) {
+	l, h, r := actionLab(t)
+	r.Action = "database-create"
+	r.Body = []byte(fmt.Sprintf(`{"name":"orders","typedDomain":"one.test","expectedRevision":3,"planDigest":"%s"}`, testDigest))
+	preview := r
+	preview.Action += "_preview"
+	preview.Key = ""
+	preview.Body = []byte(`{"name":"orders"}`)
+	h.failure = site.InField(site.FieldOwner, Refusal("name_taken"))
+	for _, r := range []management.Request{preview, r} {
+		if got := l.check(r, "name_taken"); got.Field != "owner" || got.Variable != "" {
+			t.Errorf("%s: %+v", r.Action, got)
+		}
+	}
+	h.failure = Refusal("database_incomplete")
+	if got := l.check(preview, "database_incomplete"); got.Field != "" {
+		t.Errorf("%+v", got)
+	}
+	r.Action, r.Revision = "backup", new(int64)
+	*r.Revision, r.Body = 3, nil
+	l.check(r, "database_incomplete")
 }

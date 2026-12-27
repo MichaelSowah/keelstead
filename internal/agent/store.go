@@ -233,9 +233,9 @@ func (s *store) fingerprint(actor, environment string, data []byte) []byte {
 // The envelope authenticates the complete input. The durable attribution
 // shared with inventory and offline exports binds only the draft and metadata.
 func (s *store) requestFingerprint(actor, environment string, r Request, data []byte) []byte {
-	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil) {
+	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil || r.Selection.Password != "") {
 		selection := *r.Selection
-		selection.Value = nil
+		selection.Value, selection.Password = nil, ""
 		if selection.Setup != nil {
 			setup := selection.Setup.WithoutValues()
 			selection.Setup = &setup
@@ -350,12 +350,14 @@ func (s *store) load(j *Job) (Request, error) {
 // An archive-only job never owns an environment. A live capture's
 // remaining sites come from reservations, not the original target.
 // Preserve full scope for retirement and review holds.
-const dispatchSQL = `WITH pending AS MATERIALIZED (
+// The first parameter is what blockers holds.
+var dispatchSQL = `WITH pending AS MATERIALIZED (
  SELECT rowid AS position,id,operation,domain,state,priority,` + wholeSQL + ` AS whole,
         operation IN (` + archiveOps + `) OR (state='background' AND operation IN (` + captureOps + `)) AS detached,
         operation IN ('host-schedule','host-unschedule') AS hostTimer,
         json_extract(binding,'$.Environment') AS env,
-        ` + peerSQL + ` AS stage, coalesce(json_extract(binding,'$.Pair.Claim'),domain) AS claim
+        ` + peerSQL + ` AS stage, coalesce(json_extract(binding,'$.Pair.Claim'),domain) AS claim,
+        ` + heldSQL("?1,'$.open'") + ` AS held
  FROM requests WHERE state IN ('queued','waiting','background') ORDER BY rowid
 ), candidates AS (
  SELECT r.*,
@@ -366,7 +368,7 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
   WHEN r.operation IN (` + updateOps + `) THEN a.state='background' AND a.step='update'
   ELSE a.state IN ` + indexedStates + ` AND a.operation<>'backup' END) AS executor,
  CASE WHEN r.operation!='rollback' THEN (
-  SELECT older.id FROM pending older WHERE older.position < r.position
+  SELECT older.id FROM pending older WHERE older.position < r.position AND NOT older.held
   AND CASE
    WHEN older.operation IN (` + retireOps + `) OR r.operation IN (` + retireOps + `) THEN
     older.whole OR r.whole OR older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) OR older.claim=r.claim
@@ -377,7 +379,7 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
    ELSE older.env IN (r.env,r.stage) OR older.stage IN (r.env,r.stage) END
   LIMIT 1) END AS earlier,
  CASE WHEN r.operation NOT IN ('rollback','backup') AND NOT r.detached AND NOT r.hostTimer THEN (
-  SELECT b.value FROM json_each(?) b WHERE r.whole OR b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
+  SELECT b.value FROM json_each(?1,'$.reserved') b WHERE r.whole OR b.key IN (r.env,r.stage) LIMIT 1) END AS reserved,
  CASE WHEN r.operation!='rollback' THEN (
   SELECT h.id FROM (` + holdsSQL + `) h
   WHERE r.whole OR h.whole OR CASE WHEN h.operation='register' THEN h.domain=r.claim
@@ -390,12 +392,11 @@ const dispatchSQL = `WITH pending AS MATERIALIZED (
 
 // The change/ordinary backup dispatcher cannot execute long data jobs.
 // They need a direct claim after writer admission, never a waiting row.
-func (s *store) next(reserved map[string]string) (Job, error) {
-	busy, _ := json.Marshal(reserved)
+func (s *store) next(state blockers) (Job, error) {
 	var id string
 	err := s.db.QueryRow(dispatchSQL+`SELECT id FROM candidates
- WHERE operation NOT IN (`+backgroundOps+`) AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
- ORDER BY priority DESC,position LIMIT 1`, string(busy)).Scan(&id)
+ WHERE operation NOT IN (`+backgroundOps+`) AND NOT held AND executor IS NULL AND earlier IS NULL AND reserved IS NULL AND hold IS NULL
+ ORDER BY priority DESC,position LIMIT 1`, state.json()).Scan(&id)
 	if err != nil {
 		return Job{}, err
 	}

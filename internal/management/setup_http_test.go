@@ -32,6 +32,30 @@ func setupPost(path, key string, body []byte, call func(*Request) Response) *htt
 	return w
 }
 
+func settingBody(value string) string {
+	b, _ := json.Marshal(map[string]string{"name": "CERT", "mode": "add", "kind": "secret", "value": value})
+	return string(b)
+}
+
+// A value that is too long names its limit and its variable.
+func TestSettingLimitReply(t *testing.T) {
+	const value = "do-not-repeat-"
+	for body, want := range map[string]string{
+		settingBody(value + strings.Repeat("x", MaxSetting)):   `"variable":"CERT"`,
+		settingBody(value + strings.Repeat("x", 7*MaxSetting)): `"code":"value_too_large"`,
+	} {
+		w := setupPost("environments/17d50b48-8983-429e-baeb-7ec122d43c75/env-set/preview", "", []byte(body), func(q *Request) Response {
+			if q.Action != "invalid_post" || q.Body != nil {
+				t.Error("forwarded a refused value", q.Action)
+			}
+			return Response{Code: "invalid", ID: "one"}
+		})
+		if got := w.Body.String(); w.Code != 400 || !strings.Contains(got, `"code":"value_too_large"`) || !strings.Contains(got, want) || strings.Contains(got, value) {
+			t.Error(w.Code, len(got))
+		}
+	}
+}
+
 func TestSetupPaths(t *testing.T) {
 	const site = "17d50b48-8983-429e-baeb-7ec122d43c75"
 	submit := `{"draftId":"` + setupKey + `","planDigest":"` + strings.Repeat("a", 64) + `"}`
@@ -52,6 +76,8 @@ func TestSetupPaths(t *testing.T) {
 		{"images/lookup", "", `{"image":"ghcr.io/team/shop:1.0"}`, "image_lookup", ""},
 		{"images/lookup", setupKey, `{"image":"ghcr.io/team/shop:1.0"}`, "invalid_post", ""},
 		{"images/lookup", "", `{"image":"shop"}`, "invalid_post", ""},
+		{"environments/" + site + "/env-set/preview", "", settingBody(strings.Repeat("<", MaxSetting)), "env-set_preview", site},
+		{"environments/" + site + "/env-set", setupKey, strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
 		// Every other action keeps 4 KiB.
 		{"environments/" + site + "/env-set/preview", "", large, "invalid_post", ""},
 		{"environments/" + site + "/launch/preview", "", strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
@@ -80,7 +106,7 @@ func TestSetupLimitReplies(t *testing.T) {
 		return setupForm(map[string]any{"variables": []map[string]any{{"name": name, "value": value, "secret": true}}})
 	}
 	const value = "do-not-repeat-"
-	long := value + strings.Repeat("x", 2048)
+	long := value + strings.Repeat("x", 16384)
 	for _, tc := range []struct {
 		body           []byte
 		status         int
@@ -186,12 +212,54 @@ func TestControlMessageLimit(t *testing.T) {
 			t.Error("limit", action)
 		}
 	}
-	for _, action := range []string{"setup", "setup-continue", "env-set_preview", "image_lookup", "login", "session", "backup", ""} {
+	if !send(&Request{Action: "env-set_preview", Host: strings.Repeat("h", 253), Body: []byte(settingBody(strings.Repeat("<", MaxSetting)))}, 0) {
+		t.Error("the largest value does not fit")
+	}
+	if !send(&Request{Action: "env-set_preview"}, MaxSettingFrame) || send(&Request{Action: "env-set_preview"}, MaxSettingFrame+1) {
+		t.Error("value limit")
+	}
+	for _, action := range []string{"setup", "setup-continue", "env-set", "env-unset_preview", "image_lookup", "login", "session", "backup", ""} {
 		if !send(&Request{Action: action}, MaxFrame) {
 			t.Error("refused a normal message", action)
 		}
 		if send(&Request{Action: action}, MaxFrame+1) {
 			t.Error("accepted a large message", action)
+		}
+	}
+}
+
+// A refused name of a new database comes back with its field, in the agent's
+// own refusal and in one that never gets that far.
+func TestDatabaseFieldReplies(t *testing.T) {
+	const path = "environments/11111111-1111-4111-8111-111111111111/database-create/preview"
+	for _, tc := range []struct {
+		body         string
+		answer       Response
+		status       int
+		code, field  string
+		reachesAgent bool
+	}{
+		{`{"name":"Shop"}`, Response{Code: "invalid"}, 400, "invalid", "name", false},
+		{`{"name":"shop","owner":"bad owner"}`, Response{Code: "invalid"}, 400, "invalid", "owner", false},
+		{`{"name":"shop","owner":"shop_app"}`, Response{Code: "invalid"}, 400, "invalid", "owner", false},
+		{`{"name":"shop","owner":"bad owner"}`, Response{Code: "session"}, 401, "session", "", false},
+		{`{"name":"shop","size":1}`, Response{Code: "invalid"}, 400, "invalid", "", false},
+		{`{"name":"shop"}`, Response{Code: "name_taken", Field: "name"}, 409, "name_taken", "name", true},
+		{`{"name":"shop","owner":"root"}`, Response{Code: "name_reserved", Field: "owner"}, 409, "name_reserved", "owner", true},
+	} {
+		w := setupPost(path, "", []byte(tc.body), func(q *Request) Response {
+			if tc.reachesAgent != (q.Action == "database-create_preview") {
+				t.Error(tc.body, q.Action)
+			}
+			return tc.answer
+		})
+		var got map[string]any
+		if e := json.Unmarshal(w.Body.Bytes(), &got); e != nil {
+			t.Fatal(e, w.Body)
+		}
+		field, _ := got["field"].(string)
+		if w.Code != tc.status || got["code"] != tc.code || field != tc.field {
+			t.Error(tc.body, w.Code, got)
 		}
 	}
 }

@@ -19,15 +19,21 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // The services Keelstead installs, in display order, with the systemd unit
-// that runs each and how to read its version.
-var serviceUnits = []struct {
+// that runs each and how to read its version. MySQL is there once it is
+// installed.
+type watchedUnit struct {
 	name, unit string
 	version    []string
 	pattern    *regexp.Regexp
-}{
+}
+
+var mysqlService = watchedUnit{"mysql", "mysql.service", []string{"/usr/sbin/mysqld", "--version"}, regexp.MustCompile(`Ver ([0-9]+\.[0-9]+\.[0-9]+)\b`)}
+
+var serviceUnits = []watchedUnit{
 	{"caddy", "caddy.service", []string{"/usr/bin/caddy", "version"}, regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)\b`)},
 	{"postgresql", "postgresql@16-main.service", []string{"/usr/lib/postgresql/16/bin/postgres", "--version"}, regexp.MustCompile(`\(PostgreSQL\) ([0-9]+\.[0-9]+)\b`)},
 	{"docker", "docker.service", []string{"/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "version", "--format", "{{.Server.Version}}"}, regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)\b`)},
@@ -68,6 +74,10 @@ var (
 // runtimes in the sites' live releases. Only codes and numbers leave here:
 // no unit files, command output or extension lists.
 func (m SiteManager) ManagementServices(ctx context.Context) (out management.ServiceList, err error) {
+	serviceUnits := serviceUnits
+	if mysqlInstalled() {
+		serviceUnits = slices.Insert(slices.Clone(serviceUnits), 2, mysqlService)
+	}
 	out.Services = make([]management.Service, len(serviceUnits))
 	units := make([]string, len(serviceUnits))
 	for i, s := range serviceUnits {
@@ -95,12 +105,12 @@ func (m SiteManager) ManagementServices(ctx context.Context) (out management.Ser
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	if v := strings.TrimPrefix(agent.Version, "v"); shownVersion.MatchString(v) {
-		out.Services[3].Version = v
-	}
 	states := unitStates(show)
 	for i, s := range serviceUnits {
 		u, ok := states[s.unit]
+		if v := strings.TrimPrefix(agent.Version, "v"); s.name == "agent" && shownVersion.MatchString(v) {
+			out.Services[i].Version = v
+		}
 		if s.name == "network" {
 			out.Services[i].State = "missing"
 			if ok && u.active == "active" && networkCheck() == nil {
@@ -119,8 +129,27 @@ func (m SiteManager) ManagementServices(ctx context.Context) (out management.Ser
 			out.Services[i].MemoryBytes = u.memory
 		}
 	}
+	out.DatabaseEngines = databaseEngines(out.Services)
 	out.Runtimes, err = m.runtimesInUse(ctx)
 	return
+}
+
+// databaseEngines says which servers a new database can be on.
+func databaseEngines(services []management.Service) []management.DatabaseEngine {
+	list := []management.DatabaseEngine{{Name: site.PostgreSQL, Engine: "postgresql-16"}, {Name: site.MySQL, Engine: "mysql-8.0"}}
+	for i := range list {
+		e := &list[i]
+		at := slices.IndexFunc(services, func(s management.Service) bool { return s.Name == e.Name })
+		switch {
+		case at < 0:
+			e.Reason, e.Command = "not_installed", installMySQL
+		case services[at].State == "running":
+			e.Available, e.Version = true, services[at].Version
+		default:
+			e.Reason, e.Version = "stopped", services[at].Version
+		}
+	}
+	return list
 }
 
 type unitState struct {

@@ -157,6 +157,9 @@ func (s *Store) CommitPublish(p Change, item site.Site, key []byte) (int64, erro
 		if _, err = tx.Exec("INSERT INTO settings(site_id,revision,name,secret,removed) VALUES(?,?,?,?,0)", item.ID, config, site.AddressVariable, saved.Secret); err != nil {
 			return err
 		}
+		if err = showSetting(tx, item, site.AddressVariable, config, saved); err != nil {
+			return err
+		}
 		if err = change(tx, "UPDATE sites SET config=? WHERE id=? AND config=?", config, item.ID, item.Config); err != nil {
 			return err
 		}

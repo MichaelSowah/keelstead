@@ -9,7 +9,9 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +50,25 @@ type Site struct {
 	Rooted bool `json:",omitzero"`
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
+	// Further are the databases after the first one, oldest first.
+	Further []Database `json:",omitempty"`
+}
+
+// Databases lists every managed database. The first one is the main one.
+func (s Site) Databases() []Database {
+	if s.Database.ID == "" {
+		return nil
+	}
+	return append([]Database{s.Database}, s.Further...)
+}
+
+// Equal compares every field, databases included.
+func (s Site) Equal(other Site) bool { return reflect.DeepEqual(s, other) }
+
+// Provisioning reports whether a database is reserved but not ready, or whether
+// its removal stopped halfway.
+func (s Site) Provisioning() bool {
+	return slices.ContainsFunc(s.Databases(), func(d Database) bool { return d.State == "provisioning" || d.State == DatabaseRemoving })
 }
 
 // HasFolders reports whether the route reads a folder for each release.

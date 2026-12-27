@@ -58,10 +58,18 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
   await p.locator('.siteItem').first().waitFor()
   await press(named('button','Add site'))
   const draft = p.locator('.addSiteDraft')
-  await press(draft.getByRole('button',{name:/^Laravel/}).first())
+  await press(draft.getByRole('button',{name:/^PHP/}).first())
   await press(draft.getByRole('button',{name:'Docker image',exact:true}),' ')
   await enter(p.getByPlaceholder('ghcr.io/team/shop:1.0'),'registry.example.com/team/app:1.0')
   await enter(p.getByPlaceholder('shop.example.com'),'keys.example.test')
+  await press(draft.getByRole('combobox',{name:'Build preset'}))
+  // The list appears before the combobox has handed focus to the current option.
+  const focused = p.locator('[role="option"]:focus')
+  await focused.filter({hasText:'Generic PHP'}).waitFor()
+  await p.keyboard.press('ArrowDown')
+  await focused.filter({hasText:'Laravel'}).waitFor()
+  await p.keyboard.press('Enter')
+  await draft.getByRole('checkbox',{name:'Run database migrations'}).waitFor()
   await draft.getByText(/^linux\/amd64/).waitFor()
   await press(draft.getByRole('button',{name:'Create site and put it online',exact:true}))
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/,{timeout:12000})
@@ -145,7 +153,9 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
   // A form that is too big says which limit, and keeps what was entered.
   await fresh('/environments')
   await named('button','Add site').click()
-  await draft.getByRole('button',{name:/^Laravel/}).first().click()
+  await draft.getByRole('button',{name:/^PHP/}).first().click()
+  await draft.getByRole('combobox',{name:'Build preset'}).click()
+  await named('option','Laravel').click()
   await draft.getByRole('button',{name:'Docker image',exact:true}).click()
   await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill('registry.example.com/team/app:1.0')
   await p.getByPlaceholder('shop.example.com').fill('big.example.test')
@@ -153,7 +163,7 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
   const create = draft.getByRole('button',{name:'Create site and put it online',exact:true})
   for (const [status,json,words] of [
     [413,{code:'setup_too_large'},/exceeds 64 KiB/],[400,{code:'too_many_variables'},/up to 100 variables/],
-    [400,{code:'value_too_large',variable:'MAIL_TOKEN'},/MAIL_TOKEN exceeds 2,048 bytes/],[409,{code:'draft_expired'},/no longer valid/],
+    [400,{code:'value_too_large',variable:'MAIL_TOKEN'},/MAIL_TOKEN exceeds 16 KiB/],[409,{code:'draft_expired'},/no longer valid/],
     [409,{code:'stale_plan'},/Nothing was created/],[503,{code:'registry_unreachable'},/registry did not answer/]
   ]) {
     await p.route('**/environments/setup/preview',r => r.fulfill({status,json}),{times:1})

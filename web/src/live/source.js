@@ -4,16 +4,20 @@
 import { reactive, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
-import { deploymentActions, Failure, historyRanges, request, validSummary } from '../api'
+import { Failure, historyRanges, request, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { openPreview } from '../preview'
-import { actionNames, human, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
+import { engines as engineLabels } from '../../dashboard/database.js'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
+import { changeView, isDatabase, isVariable } from '../changes'
+import { databaseFrom, variablesFrom } from './records.js'
+import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
@@ -67,7 +71,6 @@ const domainFrom = (d) => ({
   Expires: d.expiresAt ? calendarDay(d.expiresAt) : '—',
   Status: certificateNames[d.status]
 })
-// The Database tab: one managed PostgreSQL database and its two roles.
 const sizeLabel = (bytes) => {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   let n = bytes,
@@ -75,20 +78,6 @@ const sizeLabel = (bytes) => {
   for (; n >= 1024 && i < units.length - 1; i++) n /= 1024
   return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + units[i]
 }
-const databaseFrom = (d) => ({
-  Database: d.name,
-  Engine: 'PostgreSQL 16',
-  Size: d.sizeBytes !== null ? sizeLabel(d.sizeBytes) : d.status === 'ready' ? 'Unknown' : '—',
-  Status: d.status === 'ready' ? 'Ready' : d.status === 'provisioning' ? 'Provisioning' : 'Needs attention',
-  repair: d.status === 'incomplete',
-  access: d.access === 'verified' ? 'Verified' : 'Unknown',
-  applied: d.applied ? 'Serving' : 'Pending deployment or restart',
-  migrations: d.migrations || '',
-  roles: [
-    { Role: 'Application', Permission: 'Read and write data' },
-    { Role: 'Migration', Permission: 'Change tables during deploys' }
-  ]
-})
 // Backups: local encrypted sets; the check is the operator's last verify.
 const checkNames = { passed: 'Verified', failed: 'Check failed', unchecked: 'Not checked' }
 const recoveryFrom = (b, site) => ({
@@ -118,8 +107,8 @@ const scheduleFrom = (x, site) => ({
   Destination: x.offsite ? 'Local + off-site' : 'Local',
   Retention: 'Manual'
 })
-// Settings: only what Keelstead stores. Values of application settings,
-// images and proxy addresses stay on the server.
+// Settings: only what Keelstead stores. The value of a secret, images and
+// proxy addresses stay on the server.
 function settingsInto(site, x) {
   const onOff = (v) => (v ? 'Enabled' : 'Disabled')
   const pending = x.liveMemoryMiB !== null && x.liveMemoryMiB !== x.memoryMiB
@@ -136,12 +125,11 @@ function settingsInto(site, x) {
   }
   site.runtimeFields = site.type === 2 ? ['Index file', 'SPA fallback'] :
     site.type === 4 ? ['Pinned address', 'Health path'] : [
-      ...(site.type === 0 ? ['Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period',
+      ...(site.type === 0 ? ['Engine', 'PHP version', 'Build preset', 'Document root'] : []), 'HTTP port', 'Health path', 'Configured memory', 'Live limit', 'Uploads', 'Grace period', 'Source',
       ...(site.type === 0 ? ['PHP threads', 'Max execution time', 'Max input time',
         'Max input vars', 'Upload limit', 'POST limit', 'PHP directives', 'Page optimization'] : [])
     ]
-  const value = x.pending ? 'Hidden · not live yet' : 'Hidden'
-  site.vars = x.variables.map((v) => ({ Name: v.name, Value: value, Type: v.secret ? 'Secret' : 'Setting' }))
+  site.vars = variablesFrom(x)
 }
 const logNotes = {
   container_only: 'Logs are available for container sites only.',
@@ -150,50 +138,13 @@ const logNotes = {
 }
 
 // Audit trail: fixed codes become words; the operator's ID never arrives.
-const auditActions = {
-  'reauth.verified': 'Password confirmed',
-  'loopback.publish': 'Local service publication requested',
-  'preview.open': 'Private preview opened',
-  ...Object.fromEntries(deploymentActions.flatMap(op => [
-    [op + '.accepted', jobName({operation: op}) + ' requested'],
-    [op + '.transition', jobName({operation: op}) + ' status changed']
-  ])),
-  'session.login': 'Signed in',
-  'session.logout': 'Signed out',
-  'register.accepted': 'Registration requested',
-  'register.transition': 'Registration status changed',
-  'rollback.accepted': 'Rollback requested',
-  'rollback.transition': 'Rollback status changed',
-  'backup.accepted': 'Backup requested',
-  'operator.create': 'Operator created',
-  'operator.reset': 'Password reset',
-  'operator.revoke': 'Sessions revoked',
-  'sessions.revoke': 'Sessions revoked',
-  'api.enable': 'Management API turned on',
-  'api.disable': 'Management API turned off'
-}
-const refusals = {
-  login: 'Wrong password',
-  throttled: 'Too many attempts',
-  session: 'Session expired',
-  anonymous: 'Not signed in',
-  origin: 'Wrong origin',
-  csrf: 'Missing request token',
-  invalid: 'Invalid request',
-  not_found: 'Not found'
-}
 const auditActors = { operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
 const auditTime = (t) => {
   const d = new Date(t)
   return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
 }
 function auditFrom(e, domains) {
-  const action =
-    e.event === 'denial'
-      ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count > 1 ? ' (' + e.count + '×)' : '')
-      : e.event === 'backup.transition'
-        ? 'Backup ' + jobLabel(e.outcome).toLowerCase()
-        : auditActions[e.event]
+  const action = auditAction(e)
   const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : '—'
   const facts = [
     ['Event', action],
@@ -218,6 +169,7 @@ const diskLabels = {
   static: 'Static files',
   uploads: 'Uploads',
   postgresql: 'PostgreSQL',
+  mysql: 'MySQL',
   other: 'Other'
 }
 function diskFrom(x) {
@@ -231,10 +183,11 @@ function diskFrom(x) {
 }
 
 // System services and runtimes from the services read. Controls stay
-// dimmed: restarts arrive in v0.4.5 and runtimes come with each site's image.
+// dimmed until service restarts and runtime management are connected.
 const serviceLabels = {
   caddy: ['Caddy', 'Web server'],
   postgresql: ['PostgreSQL', 'Database'],
+  mysql: ['MySQL', 'Database'],
   docker: ['Docker Engine', 'Containers'],
   agent: ['Keelstead agent', 'Job processing'],
   api: ['Keelstead API', 'Management'],
@@ -246,9 +199,10 @@ function megabytes(n) {
   return n < 2 ** 30 ? Math.max(1, Math.round(n / 2 ** 20)) + ' MB' : (n / 2 ** 30).toFixed(2) + ' GB'
 }
 function servicesFrom(x) {
-  if (!x) return { services: [], engines: [] }
+  if (!x) return { services: [], engines: [], dbServers: [] }
   const states = { running: 'Running', stopped: 'Stopped', failed: 'Failed', unknown: 'Unknown', active: 'Active', missing: 'Not applied' }
   return {
+    dbServers: x.databaseEngines.map((e) => ({ Name: 'Local ' + serviceLabels[e.name][0], Engine: engineLabels[e.engine] })),
     services: x.services.map((v) => ({
       name: serviceLabels[v.name][0],
       desc: serviceLabels[v.name][1],
@@ -442,6 +396,7 @@ const s = reactive({
   jobBusy: false,
   now: Date.now(),
   loading: false,
+  siteProblem: '',
   canCreateAdmin: false,
   adminCreated: true,
   sites: [],
@@ -489,7 +444,7 @@ const s = reactive({
   partners: [],
   activity: [],
   // Sites reach the local PostgreSQL 16 over a mounted Unix socket.
-  dbServers: [{ Name: 'Local PostgreSQL', Engine: 'PostgreSQL 16', Host: 'Local socket', Port: '5432', TLS: 'Local' }],
+  dbServers: [],
   // The dashboard shows every time in UTC.
   // Panel access is fixed by how Keelstead runs: loopback only, reached
   // through an SSH tunnel, password sign-in, 30-minute idle and 12-hour
@@ -520,10 +475,6 @@ const s = reactive({
 })
 
 // The approved progress card styles Waiting, Running and Succeeded.
-const jobLabel = (state) =>
-  ({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' })[state] ||
-  human(state)
-
 // The live jobs view reaches the console's job views and pages here.
 export const jobControls = {}
 
@@ -544,6 +495,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
   const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action) => review(site, action),
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteSetup({ s, c, go: (...args) => go(...args) })
+  const data = siteData({ s, c, curr, act: updates.act })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
   const review = (site, verb, candidate, memoryMiB) => {
@@ -556,12 +508,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     })
   }
   provide('deploymentAction', deployment)
-  provide('settingLookup', async (site, key, signal) => {
-    const result = await c.applicationRequest('env-set/lookup',site.id,signal,{},key)
-    signal.throwIfAborted()
-    if (curr.value?.id !== site.id || !result?.jobId) throw new Error()
-    trackAction(result.jobId, site)
-  })
   function runtimeAction(site, action, runtime={}) {
     if (curr.value?.id !== site.id || site.privateRecovery) return
     if (action === 'force') return cli('Force worker removal', site.name, 'keelstead site worker --help')
@@ -606,6 +552,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       s.retrySeconds = c.cooldown.value
       s.authBusy = c.busy.value || c.cooldown.value > 0
       s.loading = c.busy.value && !c.page.value
+      s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
       s.authFailure = s.login ? c.notice.value : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       if (!s.login && c.notice.value) note(c.notice.value)
@@ -667,7 +614,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
-      ['Result', jobResult(job.state, job.resultCode) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ['Result', jobResult(job.state, job.resultCode, job.operation) + (job.acknowledged ? ' · Review acknowledged' : '')],
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -693,8 +640,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
     if (['drain_pending','start_failed'].includes(job.resultCode))
       return 'Check Workers & Cron for outstanding slots. You can reduce the worker count without acknowledging this job.'
     if (job.operation === 'stage-root' && job.state === 'succeeded') return 'The private candidate is ready. Close this and choose Test in staging to switch to the new folder.'
-    if (job.operation === 'database-create' && job.state === 'succeeded') return 'Private database ready. Deploy or restart to apply the connection settings.'
-    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Review the same reservation before continuing setup.'
+    if (job.state === 'succeeded' && (isDatabase(job.operation) || isVariable(job.operation) && job.stages?.some((x) => x.id === 'restart')))
+      return changeView(job).text
+    if (job.resultCode === 'database_incomplete') return 'Check the Database tab. Continue setup with the original database name, owner and engine.'
     if (job.operation === 'register' && job.state === 'succeeded' && job.siteActive) return 'Registered, not yet deployed.'
     if (job.state === 'review' && /^(worker|scheduler)-/.test(job.operation))
       return 'Check the saved target and outstanding drains in Workers & Cron. Draining slots can still hold memory and network addresses. Reconcile before acknowledging.'
@@ -908,7 +856,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       channel: x.version.includes('-') ? 'Preview' : 'Stable',
       inventory: String(x.inventorySchema),
       queue: String(x.queueSchema),
-      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades arrive in v0.5.'
+      note: 'Upgrade on the server with a verified full backup. Dashboard upgrades are not connected yet.'
     }
   })
   watch(c.services, (list) => Object.assign(s, servicesFrom(list || null)))
@@ -1365,10 +1313,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
         'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
       )
     },
-    newDB(site) {
-      if (!site?.container || site.staging || !site.detailLoaded || (site.db.length && !site.db[0].repair)) return
-      runtimeAction(site,'database-create',{reserved:site.db[0]?.Database})
-    },
+    ...data,
     setupDestination() {
       cli(
         'Off-site destination',
@@ -1423,7 +1368,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, form, 
       get control() {
         const a = curr.value
         return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
-          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null, folder: a.stored?.folder || null })
+          copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null,
+          folder: a.stored?.folder || null, loading: c.busy.value })
       },
       get locked() { return !this.control.editable },
       get note() { return this.control.note },

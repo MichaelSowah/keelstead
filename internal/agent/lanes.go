@@ -20,14 +20,19 @@ const (
 	indexedStates    = "('waiting','running')"
 	captureOps       = "'host-backup','site-backup-offsite'"
 	archiveOps       = "'site-verify','host-verify','site-push','host-push'"
-	mutationOps      = "'database-create','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
+	mutationOps      = "'database-create','database-user-add','database-user-password','database-user-remove','site-schedule','host-schedule','site-unschedule','host-unschedule','stage-copy-uploads'"
 	ioOps            = archiveOps + "," + mutationOps
 	retireOps        = "'retire','stage-retire'"
 	longOps          = captureOps + "," + ioOps
 	// A joined update holds its site between stages, not the executor, so a
 	// rollback of any other site never waits for all of it. So does a setup.
-	updateOps     = "'update','setup','setup-continue'"
-	newSiteOps    = "'register','setup'"
+	updateOps   = "'update','setup','setup-continue'"
+	newSiteOps  = "'register','setup'"
+	variableOps = "'env-set','env-unset'"
+	// Work that puts a version online or takes one away. A changed variable
+	// waits for it.
+	deploymentOps = "'deploy','launch','update','activate','discard','rollback','publish','setup-continue','promote'," +
+		"'stage-launch','stage-root','stage-activate','stage-discard','stage-promote'"
 	backgroundOps = longOps + "," + updateOps
 	captureBusy   = `EXISTS(SELECT 1 FROM requests WHERE
  (operation='backup' AND state IN ` + indexedStates + `) OR (state='background' AND step='capture'))`
@@ -122,4 +127,15 @@ func (s *store) backgroundIDs() ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// heldSQL selects the changed variables that wait for a deployment of their
+// site: an earlier request, or a private release that is still open. The
+// parameter holds the environments with an open release as a JSON object.
+// Nothing else ever waits for such a change, least of all what ends it.
+func heldSQL(open string) string {
+	return `(operation IN (` + variableOps + `) AND state='queued' AND (
+ EXISTS(SELECT 1 FROM json_each(` + open + `) o WHERE o.key=json_extract(requests.binding,'$.Environment'))
+ OR EXISTS(SELECT 1 FROM requests d WHERE d.rowid<requests.rowid AND d.state IN ` + unfinishedStates + ` AND d.operation IN (` + deploymentOps + `)
+ AND json_extract(d.binding,'$.Environment')=json_extract(requests.binding,'$.Environment'))))`
 }

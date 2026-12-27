@@ -134,3 +134,40 @@ func TestUpdateRequestShapes(t *testing.T) {
 		t.Error("server action")
 	}
 }
+
+func TestParseApplicationPassword(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"database":"shop"}`: true, `{}`: false, `{"database":"Shop"}`: false,
+		`{"database":"shop","name":"shop_app"}`: false, `{"database":"shop","password":"mine"}`: false,
+	} {
+		if _, ok := ParseDeployment("database-app-password_preview", []byte(body)); ok != want {
+			t.Error(body, ok)
+		}
+	}
+}
+
+func TestParseDatabaseUser(t *testing.T) {
+	for body, want := range map[string]map[string]bool{
+		`{"database":"shop","name":"anna","permission":"read"}`:                 {"database-user-add": true},
+		`{"database":"shop","name":"anna","permission":"migration"}`:            {"database-user-add": true},
+		`{"database":"shop","name":"postgres","permission":"read"}`:             {"database-user-add": true}, // The review says why not.
+		`{"database":"shop","name":"anna","permission":"second"}`:               {},
+		`{"database":"shop","name":"anna","permission":"owner"}`:                {},
+		`{"database":"shop","name":"Anna","permission":"read"}`:                 {},
+		`{"database":"shop","name":"a b","permission":"read"}`:                  {},
+		`{"database":"Shop","name":"anna","permission":"read"}`:                 {},
+		`{"name":"anna","permission":"read"}`:                                   {},
+		`{"database":"shop","permission":"read"}`:                               {},
+		`{"database":"shop","name":"anna"}`:                                     {"database-user-password": true, "database-user-remove": true},
+		`{"database":"shop","name":"anna'; DROP ROLE x"}`:                       {},
+		`{"database":"shop","name":""}`:                                         {},
+		`{"database":"shop","name":"anna","password":"mine"}`:                   {},
+		`{"database":"app","name":"ks_0123456789abcdef0123456789abcdef_owner"}`: {"database-user-password": true, "database-user-remove": true},
+	} {
+		for _, op := range []string{"database-user-add", "database-user-password", "database-user-remove"} {
+			if _, ok := ParseDeployment(op+"_preview", []byte(body)); ok != want[op] {
+				t.Errorf("%s %s: %t", op, body, ok)
+			}
+		}
+	}
+}

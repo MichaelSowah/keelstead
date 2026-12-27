@@ -73,7 +73,7 @@ func TestSiteMigrationAndRegistration(t *testing.T) {
 		t.Fatal(first, err)
 	}
 	again, err := s.Register(h.ID, spec)
-	if err != nil || again != first {
+	if err != nil || !again.Equal(first) {
 		t.Fatal("registration changed on repeat", err)
 	}
 	spec.Port++
@@ -92,7 +92,7 @@ func TestSiteMigrationAndRegistration(t *testing.T) {
 	}
 	defer view.Close()
 	sites, err := view.Sites()
-	if err != nil || len(sites) != 2 || sites[1] != first {
+	if err != nil || len(sites) != 2 || !sites[1].Equal(first) {
 		t.Fatal("unexpected ordering or modified site", err)
 	}
 	if server, err := view.Server(); err != nil || server.ID != h.ID || server.Job != h.Job {

@@ -112,7 +112,13 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, e
 	}
 	if op == "database-create" {
-		return databaseReview(db, s, b, p, in.Name)
+		return m.databaseReview(ctx, db, s, b, p, in)
+	}
+	if management.DatabaseUserAction(op) {
+		return m.databaseUserReview(ctx, db, s, b, p, in)
+	}
+	if op == management.ApplicationPassword {
+		return applicationPlan(db, s, b, p, in)
 	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)
@@ -259,6 +265,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := updateReview(s, in.Digest); e != nil {
 			return p, e
 		}
+		if in.Backup || in.Migrate {
+			if e := wholeDatabases(s); e != nil {
+				return p, e
+			}
+		}
 		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
@@ -278,6 +289,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if in.Migrate && !connected {
 			return p, invalid
 		}
+		p.NoUndo = in.Migrate && s.Database.MySQL()
 		if p.Migrate = in.Migrate; in.Migrate {
 			c, e := db.OpenChange(s.ID)
 			if e != nil {

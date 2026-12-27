@@ -126,6 +126,24 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if op == "database-create" && state == "failed" && result == "database_incomplete" {
 			return s.finishRequest(id, state, result)
 		}
+		if op == "database-user-add" || op == "database-user-password" || op == "database-user-remove" {
+			done, e := s.AccountComplete(id)
+			if e != nil {
+				return e
+			}
+			if done && state == "succeeded" && result == "complete" || !done && state == "failed" && result == "user_incomplete" {
+				return s.finishRequest(id, state, result)
+			}
+		}
+		if op == "database-app-password" {
+			done, e := s.ApplicationChanged(id)
+			if e != nil {
+				return e
+			}
+			if done && state == "succeeded" && result == "complete" || !done && state == "failed" && result == "user_incomplete" {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "retire" || op == "stage-retire" {
 			st, info := s.RetirementOutcome(id)
 			if st == state && info == result {
@@ -145,6 +163,18 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return e
 			}
 			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
+		if op == "env-set" || op == "env-unset" {
+			st, info, e := s.SaveOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st != "" {
+				if st != state || info != result {
+					return errors.New("invalid recovery outcome")
+				}
 				return s.finishRequest(id, state, result)
 			}
 		}

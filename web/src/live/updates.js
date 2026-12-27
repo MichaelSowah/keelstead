@@ -121,11 +121,11 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     try {
       end = await follow(id, site, signal, (view, job) => {
         const setup = job.operation.startsWith('setup')
-        flow.results[site.id] = { kind: view.kind, text: progress(view), job: id, update: setup || job.operation === 'update', setup }
+        flow.results[site.id] = { kind: view.kind, operation: job.operation, text: progress(view), job: id, update: setup || job.operation === 'update', setup }
       })
     } catch (e) {
       // Never keep the buttons disabled for a change this page cannot see.
-      flow.results[site.id] = { kind: 'review', text: unreadable, job: id }
+      flow.results[site.id] = { kind: 'review', operation: flow.results[site.id]?.operation, text: unreadable, job: id }
       return c.lookupFailure(e)
     }
     if (end && !signal.aborted) await c.refresh()
@@ -140,7 +140,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const here = () => s.area === 'site' && s.sid === site.id
     // Progress shown on a site must end there, even while it is closed.
     const say = (kind, text, more) => {
-      if (here() || flow.results[site.id]?.kind === 'working') flow.results[site.id] = { kind, text, ...more }
+      if (here() || flow.results[site.id]?.kind === 'working') flow.results[site.id] = { kind, operation: action, text, ...more }
       if (!here()) note(site.name + ' · ' + text)
     }
     let id = ''

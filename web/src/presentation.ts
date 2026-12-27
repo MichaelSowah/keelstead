@@ -1,4 +1,5 @@
-import type { Release } from './api.ts'
+import { dataMessages } from './dataMessages.ts'
+import { deploymentActions, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
 
@@ -43,7 +44,10 @@ export function nextDaily(daily: string, now = Date.now()) {
   const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
   return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
 }
-export function jobResult(state: string, result: string) {
+export function jobResult(state: string, result: string, operation = '') {
+  if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
+    return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
+  if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
   if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
   if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
   if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'
@@ -108,7 +112,11 @@ const operations: Record<string, string> = {
   'site-verify': 'Verify site archive',
   'host-push': 'Send server archive off-site',
   'site-push': 'Send site archive off-site',
-  'database-create': 'Create private database',
+  'database-create': 'Create database',
+  'database-user-add': 'Add database user',
+  'database-user-password': 'Change database password',
+  'database-user-remove': 'Remove database user',
+  'database-app-password': 'Change application password',
   'uploads-enable': 'Enable persistent uploads',
   'stage-approve-repository': 'Staging · Approve repository',
   'stage-approve-origin': 'Staging · Approve origin',
@@ -140,7 +148,8 @@ export const waitReasons: Record<string, string> = {
   another_site: 'Waiting for another site’s change to finish.',
   older_job: 'An earlier job must finish.', writer: 'Another change is in progress.',
   backup_slot: 'Another backup is running.', site_reserved: 'This site is reserved by a backup.',
-  review_hold: 'Operator review required. Check keelstead agent status.'
+  review_hold: 'Operator review required. Check keelstead agent status.',
+  deployment: 'Waiting for the deployment to finish.'
 }
 
 // How each release was published.
@@ -150,3 +159,45 @@ export function releaseTitle(r: Pick<Release, 'label' | 'action' | 'source'>) {
   const action = actionNames[r.action] + (r.source === 'ci' ? ' (CI)' : '')
   return !r.label ? action : plain ? r.label : r.label + ' · ' + action
 }
+export const jobLabel = (state: string) =>
+  (({ queued: 'Waiting', waiting: 'Waiting', running: 'Running', succeeded: 'Succeeded', review: 'Needs review' } as Record<string, string>)[state]) ||
+  human(state)
+
+// Audit trail: fixed codes become words; the operator's ID never arrives.
+const auditActions: Record<string, string> = {
+  'reauth.verified': 'Password confirmed',
+  'loopback.publish': 'Local service publication requested',
+  'preview.open': 'Private preview opened',
+  ...Object.fromEntries(deploymentActions.flatMap(op => [
+    [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
+    [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']
+  ])),
+  'stage-expiry.claimed': 'Automatic staging removal started',
+  'stage-expiry.blocked': 'Automatic staging removal blocked',
+  'session.login': 'Signed in',
+  'session.logout': 'Signed out',
+  'register.accepted': 'Registration requested',
+  'register.transition': 'Registration status changed',
+  'rollback.accepted': 'Rollback requested',
+  'rollback.transition': 'Rollback status changed',
+  'backup.accepted': 'Backup requested',
+  'operator.create': 'Operator created',
+  'operator.reset': 'Password reset',
+  'operator.revoke': 'Sessions revoked',
+  'sessions.revoke': 'Sessions revoked',
+  'api.enable': 'Management API turned on',
+  'api.disable': 'Management API turned off'
+}
+const refusals: Record<string, string> = {
+  login: 'Wrong password',
+  throttled: 'Too many attempts',
+  session: 'Session expired',
+  anonymous: 'Not signed in',
+  origin: 'Wrong origin',
+  csrf: 'Missing request token',
+  invalid: 'Invalid request',
+  not_found: 'Not found'
+}
+export const auditAction = (e: { event: string; outcome: string; count?: number }) =>
+  e.event === 'denial' ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count! > 1 ? ' (' + e.count + '×)' : '')
+    : e.event === 'backup.transition' ? 'Backup ' + jobLabel(e.outcome).toLowerCase() : auditActions[e.event]

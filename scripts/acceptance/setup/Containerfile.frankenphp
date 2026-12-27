@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# PHP_IMAGE for run.sh with REAL=1: the runtime of templates/ci/php.Dockerfile
+# with both database drivers, and pcntl for workers. PHP_BASE is a parent that
+# templates/ci/build.sh pins. Needs a network for the extensions.
+ARG PHP_BASE
+FROM ${PHP_BASE}
+RUN setcap -r /usr/local/bin/frankenphp && install-php-extensions pdo_pgsql pdo_mysql pcntl
+RUN echo "memory_limit=64M" > "$PHP_INI_DIR/conf.d/zz-keelstead.ini"
+ENV SERVER_NAME=:8080 XDG_DATA_HOME=/tmp/data XDG_CONFIG_HOME=/tmp/config HOME=/tmp FRANKENPHP_CONFIG="num_threads 2"
+EXPOSE 8080

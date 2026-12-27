@@ -26,6 +26,7 @@ type RetirementPreview struct {
 	RetiredSite
 	Schema               int
 	Database             site.Database
+	Further              []site.Database `json:",omitempty"`
 	Static               StaticIndexes
 	Blockers             []string
 	Payload, History     []string
@@ -246,6 +247,45 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
 	return nil
 }
 
+// Databases lists every database of the site, the main one first.
+func (p RetirementPreview) Databases() []site.Database {
+	return site.Site{Database: p.Database, Further: p.Further}.Databases()
+}
+
+func (p *RetirementPreview) databases(ctx context.Context, r inspect.Reader) error {
+	if p.Schema < DatabasesSchemaVersion {
+		return nil
+	}
+	rows, err := r.QueryContext(ctx, `SELECT d.id,d.name,j.step,coalesce(n.engine,''),coalesce(n.name,''),coalesce(o.name,''),coalesce(a.name,''),
+ j.target=?1 AND j.operation='database.create' AND j.finished_at IS NOT NULL
+ FROM (SELECT id,site_id,name,config FROM databases UNION ALL SELECT id,site_id,name,config FROM further_databases) d
+ JOIN jobs j ON j.id=d.id LEFT JOIN database_names n ON n.database_id=d.id
+ LEFT JOIN database_accounts o ON o.database_id=d.id AND o.role='owner'
+ LEFT JOIN database_accounts a ON a.database_id=d.id AND a.role='application'
+ WHERE d.site_id=?1 ORDER BY d.config,d.id`, p.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	p.Further = nil
+	for rows.Next() {
+		var d site.Database
+		var bound bool
+		if err = rows.Scan(&d.ID, &d.Name, &d.State, &d.Engine, &d.Real, &d.Owner, &d.App, &bound); err != nil {
+			return err
+		}
+		if !bound || d.State != "complete" || d.Validate() != nil {
+			return errors.New("unsettled managed database")
+		}
+		if d.ID == p.Database.ID {
+			p.Database = d
+		} else {
+			p.Further = append(p.Further, d)
+		}
+	}
+	return rows.Err()
+}
+
 func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) error {
 	d := &p.Database
 	err := r.QueryRowContext(ctx, `SELECT d.id,d.name,j.step FROM databases d JOIN jobs j ON j.id=d.id WHERE d.site_id=? AND j.target=d.site_id AND j.operation='database.create' AND j.finished_at IS NOT NULL`, p.ID).Scan(&d.ID, &d.Name, &d.State)
@@ -256,6 +296,9 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 		}
 	} else if err != nil || d.Validate() != nil || d.State != "complete" {
 		return errors.New("unsettled managed database")
+	}
+	if err = p.databases(ctx, r); err != nil {
+		return err
 	}
 	folder, join := "'',''", ""
 	if p.Schema >= FolderSchemaVersion {

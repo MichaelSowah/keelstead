@@ -31,7 +31,7 @@ type siteManager interface {
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
 	PrepareRelease(context.Context, string, host.DirectRelease) (host.Prepared, error)
-	Database(context.Context, string, string, bool) (site.Database, error)
+	SiteDatabase(context.Context, string, string) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
 	List() ([]site.Site, error)
 	Status(string) (site.Site, error)
@@ -262,7 +262,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(errs, err)
 			return 2
 		}
-		if *database != "" && *database != "postgresql" {
+		if *database != "" && *database != site.PostgreSQL && *database != site.MySQL {
 			return invalid()
 		}
 		item, err := manager.Create(spec)
@@ -270,10 +270,10 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			return failed(err)
 		}
 		fmt.Fprintf(out, "Registered %s (%s).\n", item.Domain, item.ID)
-		if *database == "postgresql" {
-			d, err := manager.Database(context.Background(), domain, "app", true)
+		if *database != "" {
+			d, err := manager.SiteDatabase(context.Background(), domain, *database)
 			if err != nil {
-				fmt.Fprintf(errs, "Site %s is registered. Retry database setup with keelstead database create %s app.\n", domain, domain)
+				fmt.Fprintf(errs, "Site %s is registered. Repeat the same command to finish its database.\n", domain)
 				return failed(err)
 			}
 			fmt.Fprintln(out, "Database:", d.Name, d.State)
@@ -311,8 +311,8 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			fmt.Fprintln(out, "Persistent uploads for new containers:", item.Uploads)
 			fmt.Fprintf(out, "Configuration: active %d, latest %d\n", item.Active.Config, item.Config)
 		}
-		if item.Database.ID != "" {
-			fmt.Fprintln(out, "Database:", item.Database.Name, item.Database.State)
+		for _, d := range item.Databases() {
+			fmt.Fprintln(out, "Database:", d.Name, d.State)
 		}
 		if item.Live.State != "" {
 			fmt.Fprintf(out, "Container state: %s\nReadiness: %s\n", item.Live.State, value(item.Live.Health))

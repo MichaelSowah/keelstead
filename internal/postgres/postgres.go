@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package postgres provisions only Keelstead-generated database and role names.
+// Package postgres manages the databases and logins that Keelstead created.
 package postgres
 
 import (
@@ -16,20 +16,30 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// A backup records the exact version, such as 16.10.
+var version = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+
 const hba = "/etc/postgresql/16/main/pg_hba.conf"
+
+// administrator are the options of every session with superuser rights. The
+// owner of a database can add functions to it and change its settings. These
+// win over them, so such a session runs only what PostgreSQL itself contains.
+const administrator = "PGOPTIONS=-c search_path=pg_catalog -c role=none -c default_transaction_read_only=off -c statement_timeout=0"
 
 func sql(ctx context.Context, db, user, password, query string) (string, error) {
 	var result string
-	err := timed(ctx, "administrative query", adminLimit, func(ctx context.Context) error {
+	err := timed(ctx, "administrative query", database.AdminLimit, func(ctx context.Context) error {
 		var e error
 		result, e = executeSQL(ctx, db, user, password, query)
 		return e
@@ -38,39 +48,59 @@ func sql(ctx context.Context, db, user, password, query string) (string, error) 
 }
 
 func executeSQL(ctx context.Context, db, user, password, query string) (string, error) {
+	out, _, err := executeWarned(ctx, db, user, password, query)
+	return out, err
+}
+
+// executeWarned also returns the warnings of the server.
+func executeWarned(ctx context.Context, db, user, password, query string) (out, warnings string, err error) {
 	args := []string{"-XqAtw", "-v", "ON_ERROR_STOP=1", "-h", site.Socket, "-p", "5432", "-d", db, "-U", user}
 	cmd := helper.Command(ctx, "/usr/bin/psql", args...)
 	if user == "postgres" {
 		cmd = helper.Command(ctx, "/usr/sbin/runuser", append([]string{"-u", "postgres", "--", "/usr/bin/psql"}, args...)...)
 	} else if password == "" {
-		return "", errors.New("database password required")
+		return "", "", errors.New("database password required")
 	}
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "PGCONNECT_TIMEOUT=4", "PGPASSWORD=" + password}
+	if user == "postgres" {
+		cmd.Env = append(cmd.Env, administrator)
+	}
 	cmd.Stdin = strings.NewReader(query)
+	var said strings.Builder
+	cmd.Stderr = &said
 	data, err := cmd.Output()
 	if err != nil {
-		return "", errors.New("PostgreSQL operation failed")
+		return "", "", errors.New("PostgreSQL operation failed")
 	}
-	return strings.TrimSpace(string(data)), nil
+	return strings.TrimSpace(string(data)), said.String(), nil
 }
 
 // Send only a SCRAM verifier in the administration statement.
 func verifier(password string) (string, error) {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	key, err := pbkdf2.Key(sha256.New, password, salt, 4096, 32)
+	return verifierOf(password, salt, 4096)
+}
+
+func verifierOf(password string, salt []byte, iterations int) (string, error) {
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
 	if err != nil {
 		return "", err
 	}
 	mac := func(label string) []byte { m := hmac.New(sha256.New, key); m.Write([]byte(label)); return m.Sum(nil) }
 	stored := sha256.Sum256(mac("Client Key"))
 	encode := base64.StdEncoding.EncodeToString
-	return "SCRAM-SHA-256$4096:" + encode(salt) + "$" + encode(stored[:]) + ":" + encode(mac("Server Key")), nil
+	return "SCRAM-SHA-256$" + strconv.Itoa(iterations) + ":" + encode(salt) + "$" + encode(stored[:]) + ":" + encode(mac("Server Key")), nil
 }
 
 func rules(d site.Database) string {
-	users := d.Role(false) + "," + d.Role(true)
-	return fmt.Sprintf("# Keelstead %s\nlocal %s %s scram-sha-256\nlocal all %s reject\nhost all %s all reject\n", d.ID, d.Physical(), users, users, users)
+	name, app, ddl := d.Physical(), d.Role(false), d.Role(true)
+	// Existing blocks are found by their exact bytes, so they stay unquoted.
+	if d.Real != "" {
+		name, app, ddl = quoted(name), quoted(app), quoted(ddl)
+	}
+	users := app + "," + ddl
+	return fmt.Sprintf("# Keelstead %s\nlocal %s %s scram-sha-256\nlocal all %s reject\nhost all %s all reject\n", d.ID, name, users, users, users)
 }
 
 func replaceHBA(before, after []byte) error {
@@ -132,7 +162,7 @@ func allowSocket(ctx context.Context, d site.Database) error {
 	rule := rules(d)
 	next := old
 	if !bytes.Contains(old, []byte(rule)) {
-		if bytes.Contains(old, []byte(d.Physical())) {
+		if mentions(string(old), d) {
 			return errors.New("conflicting managed role rules")
 		}
 		next = append([]byte(rule), old...)
@@ -140,14 +170,10 @@ func allowSocket(ctx context.Context, d site.Database) error {
 			return err
 		}
 	}
-	result, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_reload_conf() WHERE NOT EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL);")
-	if err != nil || result != "t" {
-		if !bytes.Equal(next, old) {
-			return errors.Join(errors.New("authentication reload failed"), err, replaceHBA(next, old))
-		}
-		return errors.Join(errors.New("authentication reload failed"), err)
+	if err = reloadRules(ctx); err != nil && !bytes.Equal(next, old) {
+		return errors.Join(err, replaceHBA(next, old))
 	}
-	return nil
+	return err
 }
 
 func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword string) error {
@@ -161,8 +187,8 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 	for _, role := range []string{app, ddl} {
 		q := fmt.Sprintf(`DO $$ BEGIN
  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='%[1]s') THEN
- CREATE ROLE %[1]s NOLOGIN;
- COMMENT ON ROLE %[1]s IS 'Keelstead %[2]s';
+ CREATE ROLE "%[1]s" NOLOGIN;
+ COMMENT ON ROLE "%[1]s" IS 'Keelstead %[2]s';
  ELSIF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='%[1]s' AND shobj_description(oid,'pg_authid')='Keelstead %[2]s' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls) THEN
  RAISE EXCEPTION 'foreign role';
  END IF; END $$;`, role, d.ID)
@@ -170,14 +196,14 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 			return errors.Join(errors.New("cannot prepare database roles"), err)
 		}
 	}
-	// CREATE DATABASE runs outside a transaction. The generated migration
+	// CREATE DATABASE runs outside a transaction. The migration
 	// role owns only this database and has no cluster-wide create privilege.
 	owner, err := sql(ctx, "postgres", "postgres", "", "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='"+name+"';")
 	if err != nil {
 		return err
 	}
 	if owner == "" {
-		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+name+" OWNER "+ddl+";"); err != nil {
+		if _, err = sql(ctx, "postgres", "postgres", "", "CREATE DATABASE "+quoted(name)+" OWNER "+quoted(ddl)+";"); err != nil {
 			return errors.Join(errors.New("cannot create site database"), err)
 		}
 	} else if owner != ddl {
@@ -200,7 +226,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
  ALTER DEFAULT PRIVILEGES FOR ROLE %[3]s IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO %[2]s;
  ALTER ROLE %[2]s LOGIN PASSWORD '%[4]s';
  ALTER ROLE %[3]s LOGIN PASSWORD '%[5]s';
- COMMIT;`, name, app, ddl, appHash, ddlHash)
+ COMMIT;`, quoted(name), quoted(app), quoted(ddl), appHash, ddlHash)
 	if _, err = sql(ctx, name, "postgres", "", q); err != nil {
 		return errors.Join(errors.New("cannot grant application access"), err)
 	}
@@ -214,7 +240,15 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 }
 
 // Size reads the database's size in bytes as the local administrator. The
-// caller bounds the time; the physical name is generated and validated.
+// caller bounds the time; the physical name is validated.
+func Version(ctx context.Context) (string, error) {
+	out, err := sql(ctx, "postgres", "postgres", "", "SELECT split_part(current_setting('server_version'),' ',1);")
+	if err == nil && !version.MatchString(out) {
+		err = errors.New("cannot read the PostgreSQL version")
+	}
+	return out, err
+}
+
 func Size(ctx context.Context, d site.Database) (int64, error) {
 	if err := d.Validate(); err != nil {
 		return 0, err
@@ -247,22 +281,44 @@ func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string
 	return nil
 }
 
-// Disable both identities and terminate remaining sessions. The retained
-// database, its owner and all application data remain in place.
+// Disable every login of a database and end its connections. Added users go
+// away entirely. The database, its owner and all application data remain.
 func Disable(ctx context.Context, d site.Database) error {
-	if err := d.Validate(); err != nil {
+	users, err := Users(ctx, d)
+	if err != nil {
 		return err
 	}
-	a, b := d.Role(false), d.Role(true)
-	query := fmt.Sprintf(`BEGIN;
- ALTER ROLE %[1]s NOLOGIN;
- ALTER ROLE %[2]s NOLOGIN;
- REVOKE CONNECT ON DATABASE %[3]s FROM %[1]s;
- COMMIT;
- SELECT pg_terminate_backend(pid,5000) FROM pg_stat_activity WHERE usename IN ('%[1]s','%[2]s');`, a, b, d.Physical())
-	result, err := sql(ctx, "postgres", "postgres", "", query)
-	if err != nil || strings.Contains(result, "f") {
+	names := []string{d.Role(false), d.Role(true)}
+	for _, u := range users {
+		names = append(names, u.Name)
+	}
+	var q strings.Builder
+	q.WriteString("BEGIN;\n")
+	for _, name := range names {
+		q.WriteString("ALTER ROLE " + quoted(name) + " NOLOGIN;\n")
+	}
+	q.WriteString("REVOKE CONNECT ON DATABASE " + quoted(d.Physical()) + " FROM " + quoted(d.Role(false)) + ";\nCOMMIT;")
+	if _, err = sql(ctx, "postgres", "postgres", "", q.String()); err == nil {
+		err = endSessions(ctx, names...)
+	}
+	for _, u := range users {
+		if err == nil {
+			err = dropUser(ctx, d, u)
+		}
+	}
+	if err != nil {
 		return errors.Join(errors.New("database access retirement incomplete"), err)
+	}
+	// One that stopped halfway can leave rules without a login.
+	raw, err := os.ReadFile(hba)
+	if err != nil {
+		return err
+	}
+	_, left := cutUsers(string(raw), d)
+	for _, name := range left {
+		if err = forgetUser(ctx, d, name); err != nil {
+			return err
+		}
 	}
 	return nil
 }

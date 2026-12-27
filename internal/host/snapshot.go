@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
@@ -169,8 +170,8 @@ func (m SiteManager) snapshotBackup(ctx context.Context, live *inventory.Store, 
 		}
 	}()
 	ctx = context.WithValue(ctx, snapshotKey{}, p)
-	r, err = m.captureLocked(ctx, db, h, domain, version)
-	if err != nil && !storageError(err) && domain == "" && ctx.Err() == nil && r.ID == "" && !errors.Is(err, errYield) && !errors.Is(err, postgres.ErrDumpCleanup) {
+	r, err = m.captureLocked(ctx, db, h, domain, version, "")
+	if err != nil && !storageError(err) && domain == "" && ctx.Err() == nil && r.ID == "" && !errors.Is(err, errYield) && !errors.Is(err, database.ErrDumpCleanup) {
 		err = m.fallback(ctx, db, h, version, err)
 	}
 	return

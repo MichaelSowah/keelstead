@@ -3,16 +3,17 @@ import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
 import CataloguePanel from '../src/live/CataloguePanel.vue'
+import SiteResult from './SiteResult.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
-      return this.s.live && !this.curr?.privateRecovery && ['Workers', 'Environment'].includes(p)
+      return this.s.live && !this.curr?.privateRecovery && p === 'Workers'
     }
   }
 }
@@ -41,6 +42,9 @@ export default {
         {{ recs.add.name }}
       </UButton>
     </template>
+    <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
+      {{ recs.add.attrs.title }}
+    </p>
     <p v-if="closed" class="empty">Not connected yet</p>
     <RuntimePanel v-else-if="liveRuntime(p)" :site="curr" :title="title" />
     <template v-else>
@@ -203,6 +207,7 @@ export default {
           <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
+      <SiteResult v-if="p === 'Settings' && curr" place="Settings" />
     </div>
     <RecordTable
       v-if="recs?.rows"

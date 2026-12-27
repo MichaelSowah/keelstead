@@ -91,7 +91,7 @@ var (
 )
 
 // ManagementStorage measures the data disk: release images from Docker,
-// and backups, static files, uploads and PostgreSQL by walking their
+// and backups, static files, uploads and the databases by walking their
 // folders. A category not finished within the budget is left null, and so
 // is other. Only sizes leave here, never paths or file names.
 func (m SiteManager) ManagementStorage(ctx context.Context) (out management.DiskUsage, err error) {
@@ -105,7 +105,6 @@ func (m SiteManager) ManagementStorage(ctx context.Context) (out management.Disk
 	ctx, cancel := context.WithTimeout(ctx, measureBudget)
 	defer cancel()
 	names := []string{"images", "backups", "static", "uploads", "postgresql"}
-	sizes := make([]*int64, len(names))
 	measure := []func(context.Context) (int64, error){
 		imageBytes,
 		func(ctx context.Context) (int64, error) { return treeBytes(ctx, m.host.backups()) },
@@ -113,6 +112,11 @@ func (m SiteManager) ManagementStorage(ctx context.Context) (out management.Disk
 		func(ctx context.Context) (int64, error) { return treeBytes(ctx, m.host.sites) },
 		func(ctx context.Context) (int64, error) { return treeBytes(ctx, postgresData) },
 	}
+	if mysqlInstalled() {
+		names = append(names, "mysql")
+		measure = append(measure, func(ctx context.Context) (int64, error) { return treeBytes(ctx, productionMySQL.data) })
+	}
+	sizes := make([]*int64, len(names))
 	var wg sync.WaitGroup
 	for i, f := range measure {
 		wg.Go(func() {

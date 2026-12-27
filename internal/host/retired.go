@@ -22,6 +22,7 @@ import (
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/mysql"
 	"github.com/keelstead/keelstead/internal/postgres"
 )
 
@@ -92,7 +93,23 @@ func (l layout) previewPurge(ctx context.Context, id string, r retirementReaders
 	if err = ctx.Err(); err != nil {
 		return p, err
 	}
-	if d := p.Database; d.ID != "" {
+	for _, d := range p.Databases() {
+		if d.MySQL() {
+			label := fmt.Sprintf("MySQL %s, users %s and %s", d.Physical(), d.Role(false), d.Role(true))
+			objects, e := mysql.InspectRemoval(ctx, d)
+			if e == nil && !objects.Schema {
+				e = errors.New("missing retired database")
+			}
+			var size int64
+			if e == nil {
+				size, e = mysql.Size(ctx, d)
+			}
+			if e == nil {
+				p.addSize(label, size)
+			}
+			p.check(label, e)
+			continue
+		}
 		label := fmt.Sprintf("PostgreSQL %s, roles %s and %s, block %s in %s", d.Physical(), d.Role(false), d.Role(true), d.ID, postgres.HBAPath)
 		info, e := postgres.InspectRetired(ctx, d)
 		if e == nil {

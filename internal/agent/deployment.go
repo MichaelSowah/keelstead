@@ -6,9 +6,11 @@ package agent
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -124,7 +126,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if e != nil {
 		return empty, e
 	}
-	refusal := ""
+	refusal, field := "", site.RefusedField(err)
 	switch {
 	case err != nil:
 		refusal = planError(err)
@@ -150,26 +152,58 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "invalid"
 	case !confirmed(p.Requires, in.Domain, p.Domain):
 		refusal = "invalid"
-	case in.Publish != p.Publish || in.Expected != p.Revision || in.Plan != p.Plan:
+	case in.Publish != p.Publish || in.Expected != p.Revision && !management.VariableAction(op) || in.Plan != p.Plan:
 		refusal = "stale_plan"
 	}
 	if preview {
-		return a.deny(ctx, refusal), nil
+		res := a.deny(ctx, refusal)
+		res.Field = field
+		return res, nil
 	}
 	if management.ScheduleAction(op) {
 		in.Selection.Timer = p.Timer
 	} else if op == copyUploads {
 		in.Selection.StageDomain = p.StageDomain
 	}
+	if management.MakesPassword(op) && refusal == "" {
+		in.Selection.Password = NewDatabasePassword()
+	}
 	input := Request{ID: uuid.NewString(), Operation: op, Domain: p.Domain, ExpectedRevision: p.Revision, Selection: &in.Selection, Publish: p.Publish, PlanDigest: p.Plan}
 	if serverAction(op) {
 		input.Domain = serverLabel(b.Server)
 	}
+	open := q.openReleases()
 	if !q.lockForRead(ctx) {
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	return a.acceptAction(ctx, r, d, stamp, input, b, p.Requires, refusal)
+	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
+	if err == nil && res.Code == "accepted" {
+		// This answer is the only one that ever has it.
+		res.Submission.Password = in.Selection.Password
+	}
+	if err == nil && refusal != "" && res.Code == refusal {
+		res.Field = field
+	}
+	return res, err
+}
+
+var databasePassword = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)
+
+// NewDatabasePassword needs no escaping in a command or a connection address.
+func NewDatabasePassword() string {
+	const from = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	out := make([]byte, 0, 32)
+	for buf := make([]byte, 64); len(out) < 32; {
+		rand.Read(buf)
+		for _, b := range buf {
+			// Leave out the few values that would favour some characters.
+			if int(b) < 256/len(from)*len(from) && len(out) < 32 {
+				out = append(out, from[int(b)%len(from)])
+			}
+		}
+	}
+	return string(out)
 }
 
 func setupAction(op string) bool { return op == "setup" || op == "setup-continue" }

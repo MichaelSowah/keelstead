@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -66,7 +66,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if err != nil && !errors.Is(err, site.ErrMissing) {
 		return b, fmt.Errorf("%w: %w", errInventory, err)
 	}
-	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision {
+	if err != nil || s.ServerID != h.ID || s.Revision != r.ExpectedRevision && !management.VariableAction(r.Operation) {
 		return b, errors.New("site or revision changed")
 	}
 	b.Environment, b.Config = s.ID, s.Config
@@ -190,6 +190,9 @@ func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r age
 	if r.Operation == copyAction {
 		b.Source = expected.Source
 	}
+	if management.VariableAction(r.Operation) {
+		b.Config = expected.Config // Its plan tells whether it still applies.
+	}
 	b.Action = expected.Action
 	if err != nil || b != *expected {
 		return b, errStaleBinding
@@ -263,7 +266,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if r.Operation == "stage-seed" {
 		ctx = asCaller(ctx, exclusive)
 	}
-	if r.Operation == "database-create" || r.Operation == copyAction {
+	if management.DatabaseAction(r.Operation) || r.Operation == copyAction {
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
 	} else if inStages(r.Operation) {
 		kind := agentWriter
@@ -300,6 +303,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			s, e := db.ActiveEnvironment(ctx, b.Environment)
 			if e != nil || (!retiringAction(r.Operation) && registrationReady(db) != nil) {
 				result = agent.Result{State: agent.Failed, Info: "unavailable"}
+				return nil
+			}
+			if management.VariableAction(r.Operation) && s.Candidate.Open() {
+				result = agent.Result{State: "waiting"}
 				return nil
 			}
 			selection := *r.Selection
@@ -385,10 +392,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			result = m.seedRequest(ctx, db, r)
 			return nil
 		}
-		if r.Operation == "database-create" {
-			outcome := m.databaseRequest(ctx, db, r)
-			if outcome.State == agent.Success {
-				result = outcome
+		if management.DatabaseAction(r.Operation) {
+			var outcome agent.Result
+			if management.DatabaseUserAction(r.Operation) {
+				outcome = m.databaseUserRequest(ctx, db, r)
+			} else if outcome = m.databaseRequest(ctx, db, r); outcome.State == agent.Success {
+				result = outcome // Recorded together with the database.
 				return nil
 			}
 			if ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
@@ -460,7 +469,7 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "candidate_pending", "site_stopped", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -469,14 +478,19 @@ func deploymentRefusal(err error) agent.Result {
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	var err error
-	if management.ConfigAction(r.Operation) {
-		return m.configRequest(ctx, db, r)
-	}
 	if management.ProcessAction(r.Operation) {
 		return m.processRequest(ctx, db, r)
 	}
 	info := "complete"
+	saving := management.VariableAction(r.Operation)
 	switch management.StageVerb(r.Operation) {
+	case "env-set", "env-unset", "uploads-enable":
+		var out agent.Result
+		if out, err = m.configRequest(ctx, db, r); err == nil {
+			return out
+		}
+	case management.ApplicationPassword:
+		return m.applicationRequest(ctx, db, r)
 	case "retire", "stage-retire":
 		s, e := db.Site(r.Domain)
 		if e != nil {
@@ -515,8 +529,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			info = receipt.ID
 		} else if receipt.ID != "" {
 			return agent.Result{State: agent.Review, Info: "verify archive and backup history"}
-		} else if errors.Is(err, postgres.ErrDumpCleanup) {
-			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+		} else if errors.Is(err, database.ErrDumpCleanup) {
+			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
 		} else if errors.Is(err, errYield) || errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			return agent.Result{State: agent.Cancelled, Info: "backup stopped, check history for any fallback archives"}
 		} else if storageError(err) {
@@ -602,8 +616,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
-		if r.Operation == "update" && errors.Is(err, postgres.ErrDumpCleanup) {
-			return agent.Result{State: agent.Review, Info: "check PostgreSQL dump cleanup and backup history"}
+		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
+			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
 		}
 		// Never return application output, command lines or service errors.
 		result := agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
@@ -631,7 +645,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			switch {
 			case errors.Is(err, engine.ErrImagePull):
 				result.Info = "image_pull_failed"
-			case errors.As(err, &code):
+			case errors.As(err, &code) && !(saving && code == "readiness_failed"):
 				result.Info = string(code)
 			case errors.As(err, &capacity) || errors.Is(err, engine.ErrBridgePool) || errors.Is(err, engine.ErrNoAddress):
 				result.Info = "capacity"
@@ -640,7 +654,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 		var process *processOutcome
-		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish"
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || saving
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
 		}
@@ -651,7 +665,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "scheduler_legacy"
 			}
 		}
-		var timeout *postgres.TimeoutError
+		var timeout *database.TimeoutError
 		if errors.As(err, &timeout) && r.Operation != "update" {
 			result.Info = timeout.Error() + ". " + result.Info
 		}
@@ -681,6 +695,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			outcome = db.PublishOutcome
 		}
 		if state, info, e := outcome(r.ID); e == nil {
+			return agent.Result{State: state, Info: info}
+		}
+		return review
+	}
+	if management.VariableAction(r.Operation) {
+		if state, info, e := db.SaveOutcome(r.ID); e == nil && state != "" {
 			return agent.Result{State: state, Info: info}
 		}
 		return review
@@ -818,6 +838,14 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		return agent.Result{State: state, Info: info}, e
 	}
+	if e == nil && op == management.ApplicationPassword {
+		// Whatever is online, only a finished change is a success. Repeating
+		// it continues it.
+		if done, e := db.ApplicationChanged(id); e != nil || !done {
+			return agent.Result{State: agent.Failed, Info: "user_incomplete"}, e
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}, nil
+	}
 	if rev > 0 {
 		return switched(rev), nil
 	}
@@ -827,6 +855,17 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if op == "update" {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
+	}
+	if management.VariableAction(op) {
+		if state, info, e := db.SaveOutcome(id); e != nil || state != "" {
+			return agent.Result{State: state, Info: info}, e
+		}
+	}
+	if management.DatabaseUserAction(op) {
+		if done, e := db.AccountComplete(id); e != nil || !done {
+			return agent.Result{State: agent.Failed, Info: "user_incomplete"}, e
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}, nil
 	}
 	if op == "database-create" {
 		// Completion and journal success commit together. No earlier
@@ -903,8 +942,11 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" {
+	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
+	}
+	if management.DatabaseUserAction(j.Operation) {
+		m.completeLogin(j)
 	}
 	res := interrupted
 	// A direct CLI writer may be busy when the agent restarts. In that case

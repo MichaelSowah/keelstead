@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -35,7 +35,7 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 }
 
 func (m SiteManager) seed(ctx context.Context, source, target, baseline string, raw []byte, confirm string, queued bool) (token string, err error) {
-	rules, err := postgres.ParseMask(raw)
+	rules, err := database.ParseMask(raw)
 	if err != nil {
 		return
 	}
@@ -48,14 +48,24 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if e != nil {
 			return e
 		}
-		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Candidate.Open() {
-			return errors.New("expected a settled production site with managed PostgreSQL")
+		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Provisioning() || prod.Candidate.Open() {
+			return errors.New("expected a settled production site with a managed database")
 		}
 		if _, e = live.Site(target); !errors.Is(e, site.ErrMissing) {
 			return errors.New("choose a new staging hostname")
 		}
 		if e = m.requireServices(); e != nil {
 			return e
+		}
+		// A hard stop can have left unmasked data. Only one copy runs at a time.
+		left, e := filepath.Glob(l.data + "/.seed-*")
+		if e != nil {
+			return e
+		}
+		for _, dir := range left {
+			if e = os.RemoveAll(dir); e != nil {
+				return e
+			}
 		}
 		tmp, e := os.MkdirTemp(l.data, ".seed-")
 		if e != nil {
@@ -81,15 +91,25 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			return e
 		}
 		defer clear(key)
-		sourceDDL, e := live.Password(key, prod, true)
-		if e != nil {
-			return e
+		var names []string
+		for _, d := range prod.Databases() {
+			names = append(names, d.Name)
 		}
-		if e = rules.Check(ctx, prod.Database, sourceDDL); e != nil {
-			return e
-		}
-		if e = planImportDB(db, &stage, prod.Database.Name, key); e != nil {
-			return e
+		for _, d := range prod.Databases() {
+			sourceDDL, e := live.DatabasePassword(key, prod, d, true)
+			if e != nil {
+				return e
+			}
+			mask, e := rules.For(d.Name, names)
+			if e != nil {
+				return e
+			}
+			if e = serverOf(d).CheckMask(ctx, mask, d, sourceDDL); e != nil {
+				return e
+			}
+			if e = planImportDB(db, &stage, d, key); e != nil {
+				return e
+			}
 		}
 		if e = db.CopyHistory(prod, stage); e != nil {
 			return e
@@ -105,44 +125,37 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		if e != nil {
 			return e
 		}
-		token = fmt.Sprintf("%x", sha256.Sum256(data))
-		if !queued && confirm == "" {
-			return nil
-		}
-		if !queued && confirm != token {
+		plan := fmt.Sprintf("%x", sha256.Sum256(data))
+		if !queued && confirm != "" && confirm != plan {
 			return errors.New("baseline, migration history or masking plan changed")
 		}
-		dump, e := os.OpenFile(filepath.Join(tmp, "seed.dump"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if e != nil {
-			return e
-		}
-		defer dump.Close()
-		if e = postgres.Dump(ctx, prod.Database, dump); e != nil {
-			return e
-		}
-		if e = postgres.CheckRestore(ctx, stage.Database, dump.Name()); e != nil {
-			return e
-		}
-		ddl, e := db.Password(key, stage, true)
-		if e != nil {
-			return e
-		}
-		if queued {
-			if e = live.RecordSeedIntent(stage); e != nil {
+		// Every database is read and checked before the first copy is made, and
+		// for the preview too.
+		dumps := make([]string, len(stage.Databases()))
+		for i, d := range stage.Databases() {
+			if dumps[i], e = dumpFor(ctx, prod.Databases()[i], d, tmp); e != nil {
 				return e
 			}
 		}
-		e = restoreDB(ctx, db, stage, dump.Name(), key)
-		// A successful restore no longer needs the unmasked archive. Remove
-		// it before masking or publication, even if the restore failed.
-		e = errors.Join(e, dump.Close(), os.Remove(dump.Name()))
-		if e == nil {
-			e = rules.Apply(ctx, stage.Database, ddl)
+		token = plan
+		if !queued && confirm == "" {
+			return nil
 		}
-		if e != nil {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			return errors.Join(fmt.Errorf("unpublished database %s requires cleanup: %w", stage.Database.Physical(), e), postgres.Disable(cleanup, stage.Database))
+		var begun []site.Database
+		for i, d := range stage.Databases() {
+			if queued {
+				if e = live.RecordSeedIntent(d); e != nil {
+					return closeDatabases(e, begun)
+				}
+			}
+			begun = append(begun, d)
+			mask, e := rules.For(d.Name, names)
+			if e == nil {
+				e = seedDatabase(ctx, db, prod.Databases()[i], stage, d, dumps[i], key, mask)
+			}
+			if e != nil {
+				return closeDatabases(e, begun)
+			}
 		}
 		if prod.Uploads {
 			if e = m.ensureUploads(db, &stage, 65532); e != nil {
@@ -163,4 +176,30 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		return l.publishInventory(ctx, live, db, path)
 	})
 	return
+}
+
+// dumpFor reads a database and checks that the copy can have the same access.
+func dumpFor(ctx context.Context, from, to site.Database, dir string) (string, error) {
+	f, err := os.CreateTemp(dir, "seed-*.dump")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if err = serverOf(from).Dump(ctx, from, f, new(time.Time), f); err != nil {
+		return "", err
+	}
+	return f.Name(), serverOf(to).CheckRestore(ctx, to, f.Name(), copyOf(from, to))
+}
+
+// seedDatabase makes one copy and masks it. The unmasked file is removed before
+// masking or publication, even if the restore failed.
+func seedDatabase(ctx context.Context, db *inventory.Store, from site.Database, stage site.Site, to site.Database, dump string, key []byte, mask database.MaskRules) error {
+	if err := errors.Join(restoreDB(ctx, db, stage, to, dump, key, copyOf(from, to)), os.Remove(dump)); err != nil {
+		return err
+	}
+	ddl, err := db.DatabasePassword(key, stage, to, true)
+	if err != nil {
+		return err
+	}
+	return serverOf(to).Mask(ctx, mask, to, ddl)
 }

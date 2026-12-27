@@ -455,7 +455,7 @@ func TestInventoryUpgradeRetiredSite(t *testing.T) {
 			must(t, err)
 			saved, err := m.VerifyBackup(r.ID)
 			must(t, err)
-			if mode != "queued" && saved != r {
+			if mode != "queued" && !reflect.DeepEqual(saved, r) {
 				t.Fatal("returned an outdated receipt", r, saved)
 			}
 			b, err := backup.Verify(bytes.NewReader(plaintext(t, m, key, saved)), r.ID)

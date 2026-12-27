@@ -92,7 +92,7 @@ func TestActivationRecoveryAndRollback(t *testing.T) {
 		}
 		list, err := m.List()
 		must(t, err)
-		if len(list) != 1 || list[0] != s {
+		if len(list) != 1 || !list[0].Equal(s) {
 			t.Fatal("status and list disagree")
 		}
 	}

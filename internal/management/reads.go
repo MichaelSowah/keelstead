@@ -128,21 +128,50 @@ type DomainList struct {
 	Items []Domain `json:"items"`
 }
 
-// Database is a site's managed database. Engine is "postgresql-16"; Status
-// is "ready" or "incomplete" (provisioning stopped). SizeBytes is null when
-// the size could not be read in time or the database is incomplete. Physical
-// names, roles and credentials never leave the agent.
+// Database is one managed database of a site. Engine is "postgresql-16";
+// Status is "ready" or "incomplete" (provisioning stopped). SizeBytes is null
+// when the size could not be read in time or the database is incomplete. A
+// password never leaves the agent.
 type Database struct {
-	Access    string `json:"access,omitempty"`
-	Applied   bool   `json:"applied,omitempty"`
-	Name      string `json:"name"`
-	Engine    string `json:"engine"`
+	Access  string `json:"access,omitempty"`
+	Applied bool   `json:"applied,omitempty"`
+	Name    string `json:"name"`
+	// ConnectionDatabase is the name on the database server. It differs from
+	// Name when it was made from an ID.
+	ConnectionDatabase string `json:"connectionDatabase"`
+	Engine             string `json:"engine"`
+	// Migrations run in the main database only.
+	Main  bool   `json:"main"`
+	Owner string `json:"owner"`
+	// The names of the variables the site gets, never their values.
+	Variables []string `json:"variables"`
+	// Every login, the owner and the application's own first.
+	Users []DatabaseUser `json:"users"`
+	// Status is ready, provisioning while a request makes it, or incomplete.
+	// Until it is ready, every action that needs a whole database is refused
+	// with database_incomplete. The same creation finishes an incomplete one.
 	Status    string `json:"status"`
 	SizeBytes *int64 `json:"sizeBytes"`
+	// Removing means that the operator began to remove it in the terminal and
+	// must finish it there. Status is then "incomplete".
+	Removing bool `json:"removing,omitempty"`
 	// Whether Deploy update can run Laravel migrations: empty when the active
 	// image is no Laravel application, "ready", "own_connection" when the
 	// site does not use the names Keelstead supplies, or "unverified".
 	Migrations string `json:"migrations,omitempty"`
+}
+
+// DatabaseUser is one login of a database, never with a password. Permission
+// is owner, application, read, write or migration. Keelstead itself uses the
+// first two. Status is ready, or incomplete when a change must be repeated.
+type DatabaseUser struct {
+	Name       string `json:"name"`
+	Permission string `json:"permission"`
+	System     bool   `json:"system"`
+	Status     string `json:"status"`
+	// PendingAction is the change to repeat: adding, removing or password. It
+	// is empty for a login that waits for its database.
+	PendingAction string `json:"pendingAction,omitempty"`
 }
 
 // DatabaseList holds a site's managed databases; empty when it has none.
@@ -215,10 +244,16 @@ type SiteFolder struct {
 	Files  *Served `json:"files"`
 }
 
-// Variable is an application setting's name and whether it is secret.
+// Variable is an application setting. Value is set only for one that is no
+// secret. Hidden means that it was saved before values could be shown again:
+// saving it once more shows it. Pending means that the running version does
+// not use it yet.
 type Variable struct {
-	Name   string `json:"name"`
-	Secret bool   `json:"secret"`
+	Name    string  `json:"name"`
+	Secret  bool    `json:"secret"`
+	Value   *string `json:"value"`
+	Hidden  bool    `json:"hidden"`
+	Pending bool    `json:"pending"`
 }
 
 // ServerFacts are the host's fixed facts and readings taken for this
@@ -340,6 +375,10 @@ var AuditEvents = map[string]bool{
 	"env-set.accepted": true, "env-set.transition": true,
 	"env-unset.accepted": true, "env-unset.transition": true,
 	"database-create.accepted": true, "database-create.transition": true,
+	"database-user-add.accepted": true, "database-user-add.transition": true,
+	"database-user-password.accepted": true, "database-user-password.transition": true,
+	"database-user-remove.accepted": true, "database-user-remove.transition": true,
+	"database-app-password.accepted": true, "database-app-password.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
@@ -403,7 +442,7 @@ type RetiredSite struct {
 }
 
 // DiskUsage splits the data disk into fixed categories: images, backups,
-// static, uploads, postgresql and other. SizeBytes is null when a category
+// static, uploads, postgresql, mysql once it is installed, and other. SizeBytes is null when a category
 // could not be measured in time; other is then null too.
 type DiskUsage struct {
 	UsedBytes  int64          `json:"usedBytes"`
@@ -416,12 +455,27 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs and the runtimes its sites
-// use. Name is caddy, postgresql, docker, agent, api or network. State is
+// use. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
-	Services []Service    `json:"services"`
-	Runtimes []RuntimeUse `json:"runtimes"`
+	Services        []Service        `json:"services"`
+	Runtimes        []RuntimeUse     `json:"runtimes"`
+	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
+}
+
+// DatabaseEngine is a server that a new database can be on. Name is what a
+// form sends, postgresql or mysql. Engine is what a database shows. When it is
+// not available, Reason is not_installed, with the command for the
+// administrator, or stopped.
+type DatabaseEngine struct {
+	Name      string `json:"name"`
+	Engine    string `json:"engine"`
+	Version   string `json:"version"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	Command   string `json:"command,omitempty"`
 }
 type Service struct {
 	Name        string `json:"name"`

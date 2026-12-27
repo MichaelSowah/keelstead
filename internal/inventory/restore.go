@@ -4,11 +4,8 @@
 package inventory
 
 import (
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/site"
@@ -87,7 +84,8 @@ func (s *Store) CheckSnapshot() error {
 }
 
 // Rebind runs only on an unpublished copy. Keep application and release IDs,
-// replace server trust and DB credentials, and suspend every process.
+// replace server trust, and suspend every process. The databases keep their
+// passwords, because the new server takes the place of the old one.
 // Old migrations retain their name reservations and opaque fingerprints.
 func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backupID string) error {
 	if err := s.CheckManagementNames(); err != nil {
@@ -172,12 +170,6 @@ func rekey(tx *sql.Tx, source, target string, version int, oldKey, newKey []byte
 			}
 			sc = Proof(target)
 			b = []byte(target)
-		} else if strings.HasPrefix(sc.Name, "postgres/") {
-			clear(b)
-			raw := make([]byte, 32)
-			rand.Read(raw)
-			b = []byte(hex.EncodeToString(raw))
-			clear(raw)
 		}
 		r, e = vault.SealVersion(newKey, sc, b, version)
 		clear(b)

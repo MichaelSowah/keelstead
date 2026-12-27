@@ -21,7 +21,7 @@ export function siteSetup({ s, c, go }) {
   const flow = reactive({
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
-    busy: false, problem: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
+    busy: false, problem: '', field: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
     create, edited, choose, proceed, reserve
   })
   s.setup = flow
@@ -50,7 +50,7 @@ export function siteSetup({ s, c, go }) {
   // Leaving the page never cancels an accepted request, only this view of it.
   async function submit(work) {
     if (flow.busy) return
-    Object.assign(flow, { busy: true, problem: '' })
+    Object.assign(flow, { busy: true, problem: '', field: '' })
     const flight = new AbortController()
     const stop = watch(() => [s.login, s.area], () => flight.abort(), { flush: 'sync' })
     try {
@@ -63,10 +63,11 @@ export function siteSetup({ s, c, go }) {
       if (flight.signal.aborted) return
       flow.retry = !!open?.uncertain
       if (e.plan) {
-        const { missing = [], missingKey = false, requires = [] } = e.plan
-        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password') }
+        const { missing = [], missingKey = false, requires = [], migrationCannotUndo = false } = e.plan
+        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password'), partial: migrationCannotUndo }
         return
       }
+      flow.field = e.field || ''
       flow.problem = reason({ ...e, message: e.message, uncertain: flow.retry })
     } finally {
       stop()
@@ -109,7 +110,7 @@ export function siteSetup({ s, c, go }) {
   }
   // An edited form is a new request, never a repeat of the last one.
   function edited() {
-    flow.problem = ''
+    flow.problem = flow.field = ''
     flow.retry = false
   }
 

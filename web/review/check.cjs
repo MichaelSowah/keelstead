@@ -48,7 +48,7 @@ const check = require('node:assert/strict')
       await tap('Grid view')
       await tap('Site type', 'combobox')
       await tap('PHP', 'option')
-      check.equal(await p.locator('.siteItem').count(), 1)
+      check.equal(await p.locator('.siteItem').count(), 2)
       await tap('Clear filters')
       await tap('Sort sites', 'combobox')
       await tap('Oldest backup', 'option')
@@ -111,6 +111,20 @@ const check = require('node:assert/strict')
       await tap('Dark mode')
       await p.locator('.root.dark').waitFor()
       await p.keyboard.press('Escape')
+      for (const width of [390, 1370]) {
+        await p.setViewportSize({ width, height: 810 })
+        for (const menu of ['switch', 'search']) {
+          if (menu === 'switch') await tap('Switch site')
+          else await p.keyboard.press('Control+k')
+          const labels = p.locator('.destinations [data-slot="itemLabelBase"]')
+          await labels.first().waitFor()
+          check(await labels.evaluateAll(items => items.every(i =>
+            getComputedStyle(i).color === getComputedStyle(i.closest('[role=option]')).color
+          )), menu + ' labels must use the dashboard theme')
+          await p.keyboard.press('Escape')
+          await labels.first().waitFor({ state: 'hidden' })
+        }
+      }
       await tap('Sites')
       await tap('Add site')
       await p.locator('.types button').first().click()
@@ -164,28 +178,44 @@ const check = require('node:assert/strict')
       await nav('sites')
       await tap('Add site')
       const cards = p.locator('.flowPick .types button')
-      check.equal(await cards.count(), 9)
-      for (let i = 0; i < 9; i++) {
-        await cards.nth(i).click()
+      check.equal(await cards.count(), 7)
+      for (const name of ['PHP', 'Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python']) {
+        await cards.getByText(name, { exact: true }).click()
         await p.getByText('Advanced settings', { exact: true }).click()
-        check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Phone width, type ' + i)
-        if (i === 0) {
+        check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Phone width, type ' + name)
+        if (name === 'PHP') {
           await p.getByPlaceholder('shop.example.com').fill('phone.example.test')
           await p.getByLabel('Container port').fill('8081')
           await p.getByLabel('Health path').fill('/ping')
+          for (const preset of ['WordPress', 'WooCommerce']) {
+            await tap('Build preset', 'combobox')
+            await tap(preset, 'option')
+            await role('Add ' + preset + ' site', 'heading').waitFor()
+            check(await role('Create a private MySQL database', 'checkbox').isEnabled())
+            check.equal(await p.getByRole('checkbox', { name: /PostgreSQL/ }).count(), 0)
+            const multi = role('Enable multisite', 'checkbox')
+            const wasChecked = await multi.isChecked()
+            await multi.click()
+            check.equal(await multi.isChecked(), !wasChecked)
+          }
+          await tap('Build preset', 'combobox')
+          await tap('Laravel', 'option')
+          check(await role('Create a private PostgreSQL database', 'checkbox').isEnabled())
+          await role('Run database migrations', 'checkbox').waitFor()
+          check.equal(await p.getByLabel('Health path').inputValue(), '/ping')
         }
-        if (i === 2) {
+        if (name === 'Go') {
           check.equal(await p.getByLabel('Container port').inputValue(), '8081')
           check.equal(await p.getByLabel('Health path').inputValue(), '/ping')
         }
-        if (i === 4) {
+        if (name === 'Static') {
           await tap('Upload files')
           await p.locator('input[type=file]').setInputFiles({ name: 'sample.zip', mimeType: 'application/zip', buffer: Buffer.from('example') })
           await assertText('sample.zip')
         }
         await tap('Change type')
       }
-      await cards.nth(6).click()
+      await cards.filter({hasText: 'Reverse proxy'}).click()
       check.equal(await p.getByPlaceholder('shop.example.com').inputValue(), 'phone.example.test')
       await p.getByPlaceholder('https://origin.example.com').fill('https://origin.example.com')
       await tap('Create site and put it online')
@@ -193,7 +223,7 @@ const check = require('node:assert/strict')
       await assertText('phone.example.test')
       await assertText('Recent activity')
       check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Phone overview width')
-      console.log('all nine phone forms, upload selection, preserved fields and proxy launch')
+      console.log('all seven phone forms, upload selection, preserved fields and proxy launch')
       await nav('sign-in')
       await tap('Create account')
       for (let [selector, val] of Object.entries({
