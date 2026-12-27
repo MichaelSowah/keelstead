@@ -123,6 +123,20 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await button('Install certificate',dialog()).click()
   await done('Certificate installed.')
   await row(domains,'www.northline.app').getByText(/Replace before/).waitFor()
+  // Needs attention knows it before anyone opens the site, and then by name, once for
+  // both names of the certificate.
+  await p.goto('about:blank')
+  await p.goto(base+'/server')
+  const ending = p.locator('.attentionList button').filter({hasText:'Replace certificate'})
+  await ending.waitFor()
+  assert.match((await ending.innerText()).replace(/\s+/g,' '),/northline\.app Replace certificate · \d{4}-\d\d-\d\d Domains/)
+  await sizes('ops-certificate-attention',async () => {})
+  await ending.click()
+  await row(domains,'www.northline.app').getByText(/Replace before/).waitFor()
+  await p.goBack()
+  await ending.filter({hasText:/· northline\.app ·/}).waitFor()
+  assert.equal(await ending.count(),1)
+  await p.goForward()
   // Its replacement goes the same way, with a new key.
   await button('Replace the certificate of www.northline.app',domains).click()
   await fill('lab certificate')

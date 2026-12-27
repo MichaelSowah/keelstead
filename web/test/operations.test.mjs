@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
-import { certificateIssue, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
+import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
@@ -115,12 +115,36 @@ test('needs attention names an imported certificate before and after its end', (
   assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02', source: 'automatic' })), '')
   assert.equal(certificateIssue(row({ status: 'invalid' })), '')
 })
+test('the list tells the end of a certificate of a site that was not opened', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z')
+  const listed = (end, more) => certificateIssues({ certificateExpiresAt: certificateEnd(end), listedAt: 1, ...more }, now)
+  assert.deepEqual(listed('2027-01-26T12:00:00Z'), ['Replace certificate · 2027-01-26'])
+  assert.deepEqual(listed('2027-01-26T12:00:01Z'), [])
+  assert.deepEqual(listed('2026-12-27T11:59:59Z'), ['Certificate expired · 2026-12-27'])
+  for (const wrong of [undefined, null, '', 'soon', 7, {}, '2026', '2026-13-40T00:00:00Z']) {
+    assert.deepEqual(listed(wrong), [])
+    assert(validSiteItem({ id, domain: 'a.test', state: 'public-active', lastBackupAt: null, workers: 'none', environment: 'production', certificateExpiresAt: wrong }))
+  }
+  const row = (name, more) => ({ name, source: 'imported', status: 'renew_by_hand', expiresAt: '2027-01-05', fingerprint: 'ab', ...more })
+  const page = (rows, more) => ({ ops: { domains: { loading: false, readAt: 2, rows, ...more } } })
+  // An opened site has the names, and says each certificate once.
+  const names = [row('a.test'), row('www.a.test'), row('b.test', { fingerprint: 'cd', expiresAt: '2027-01-09' })]
+  const said = ['Replace certificate · a.test · 2027-01-05', 'Replace certificate · b.test · 2027-01-09']
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', page(names)), said)
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', { ...page(names), listedAt: 3 }), said)
+  assert.deepEqual(listed('2027-01-05T00:00:00Z', page([], { loading: true })), ['Replace certificate · 2027-01-05'])
+  // It was replaced after the site was read.
+  assert.deepEqual(listed('2028-01-05T00:00:00Z', { ...page(names), listedAt: 3 }), [])
+  assert.deepEqual(listed(undefined, { ...page(names), listedAt: 3 }), [])
+  assert.deepEqual(listed('2027-01-07T00:00:00Z', page([row('a.test', { status: 'issued', expiresAt: '2028-01-05' })])), [])
+  assert.deepEqual(certificateIssues({}, now), [])
+})
 test('needs attention takes the fresher answer about failing jobs', () => {
   const cron = (more) => ({ loading: false, locked: '', readAt: 2, rows: [{ name: 'Page', failing: true, runs: [] }], ...more })
-  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1, ops: { cron: cron() } }), ['Page'])
-  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 3, ops: { cron: cron() } }), ['List'])
-  for (const more of [{ loading: true }, { locked: 'x' }]) assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1, ops: { cron: cron(more) } }), ['List'])
-  assert.deepEqual(failingJobs({ cronFailing: ['List'], cronFailingAt: 1 }), ['List'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1, ops: { cron: cron() } }), ['Page'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 3, ops: { cron: cron() } }), ['List'])
+  for (const more of [{ loading: true }, { locked: 'x' }]) assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1, ops: { cron: cron(more) } }), ['List'])
+  assert.deepEqual(failingJobs({ cronFailing: ['List'], listedAt: 1 }), ['List'])
   // The design preview has only the page.
   assert.deepEqual(failingJobs({ ops: { cron: cron() } }), ['Page'])
   assert.deepEqual(failingJobs({}), [])

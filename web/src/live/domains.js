@@ -125,6 +125,7 @@ export function siteDomains({ c, change, use, read }) {
     d.site = { name: site.name, rev: site.rev }
     d.rows = (c.domains.value || []).map((x) => domainRow(x, site)).sort((a, b) => Number(b.main) - Number(a.main))
     d.loading = false
+    d.readAt = Date.now()
   }
   // This read knows whether the inventory has room for names and certificates.
   async function load(site, d) {

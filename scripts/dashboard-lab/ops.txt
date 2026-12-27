@@ -481,6 +481,16 @@ func cronOf(id, job string) *labCron {
 	}
 	return nil
 }
+func certificateEnd(id string) (first string) {
+	ops.Lock()
+	defer ops.Unlock()
+	for _, d := range ops.names[id] {
+		if d.Source == "imported" && (first == "" || *d.ExpiresAt < first) {
+			first = *d.ExpiresAt
+		}
+	}
+	return
+}
 func cronFailing(id string) (out []string) {
 	ops.Lock()
 	defer ops.Unlock()

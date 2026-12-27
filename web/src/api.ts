@@ -21,6 +21,8 @@ export interface SiteItem extends Summary {
   workers: WorkerHealth
   // Cron jobs that are on and whose last three runs failed.
   cronFailing?: string[]
+  // The end of the first own certificate in use. A wrong value counts as none.
+  certificateExpiresAt?: string
 }
 export interface Page { items: SiteItem[]; nextCursor: string }
 const workerHealth = ['none', 'healthy', 'below-target', 'unknown']

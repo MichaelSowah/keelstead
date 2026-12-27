@@ -38,7 +38,7 @@ export const reasonText = (code) =>
 // each know them, and the answer that was read last counts.
 export function failingJobs(a) {
   const page = a.ops?.cron
-  if (a.cronFailing && (!page || page.loading || page.locked || a.cronFailingAt > page.readAt)) return a.cronFailing
+  if (a.cronFailing && (!page || page.loading || page.locked || a.listedAt > page.readAt)) return a.cronFailing
   return (page?.rows || [])
     .filter((j) => j.failing ?? (j.runs.length >= 3 && j.runs.slice(0, 3).every((r) => ['failed', 'timed_out', 'interrupted'].includes(r.state))))
     .map((j) => j.name)

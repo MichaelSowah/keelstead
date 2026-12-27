@@ -13,6 +13,7 @@ import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarge
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
 import { typeIndex, types } from '../../dashboard/data.js'
+import { certificateEnd } from '../../dashboard/domainReview.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
@@ -380,6 +381,7 @@ function siteFrom(x) {
     workerHealth: x.workers,
     expiryAlert: x.expiryAlert,
     cronFailing: x.cronFailing || [],
+    certificateExpiresAt: certificateEnd(x.certificateExpiresAt),
     ciSkipped: x.ci_skipped_commands === true,
     scheduler: false,
     schedulerLabel: 'Unknown',
@@ -912,7 +914,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(c.page, (page) => {
     s.moreSites = !!page?.nextCursor
     for (const x of page?.items || []) if (!listed.has(toRaw(x))) listed.set(toRaw(x), Date.now())
-    if (page) s.sites = page.items.map((x) => Object.assign(siteFrom(x), { cronFailingAt: listed.get(toRaw(x)) }))
+    if (page) s.sites = page.items.map((x) => Object.assign(siteFrom(x), { listedAt: listed.get(toRaw(x)) }))
   })
   // A site's detail read replaces the list's summary of its workers.
   watch(c.site, (detail) => {
@@ -938,9 +940,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
     site.capture = s.sites[at]?.capture
-    // Only the list knows which jobs keep failing.
+    // Only the list knows which jobs keep failing and when a certificate ends.
     site.cronFailing = s.sites[at]?.cronFailing || []
-    site.cronFailingAt = s.sites[at]?.cronFailingAt
+    site.certificateExpiresAt = s.sites[at]?.certificateExpiresAt || ''
+    site.listedAt = s.sites[at]?.listedAt
     if (at < 0) s.sites.push(site)
     else s.sites[at] = site
     ask()

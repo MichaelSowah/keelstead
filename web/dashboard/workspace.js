@@ -1,6 +1,6 @@
 import { computed, reactive, nextTick, watch } from 'vue'
 import { failingJobs } from './cron.js'
-import { certificateIssue } from './domainReview.js'
+import { certificateIssues } from './domainReview.js'
 
 const siteIcons = {
   Overview: 'layout-dashboard',
@@ -147,7 +147,7 @@ export function workspace({
   }
   const issues = computed(() =>
     active.value.flatMap((a) => [
-      ...(a.ops?.domains?.rows||[]).filter(certificateIssue).map(d=>({a,message:certificateIssue(d),page:'Domains & SSL',icon:'shield-check'})),
+      ...certificateIssues(a).map(message=>({a,message,page:'Domains & SSL',icon:'shield-check'})),
       ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
       ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),
       ...(markStatus(a) === 'Attention'
