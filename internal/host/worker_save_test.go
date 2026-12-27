@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -80,7 +81,15 @@ func TestOwnWorker(t *testing.T) {
 	if h.runningWorkers("mail") != "1:queue:work --slow 2:queue:work --slow" || h.docker.drains != nil {
 		t.Fatal(h.runningWorkers("mail"), h.docker.drains)
 	}
-	// To a template and back.
+	// Only the last command is one that the screens may show.
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		shown, e := db.ShownWorkers(s)
+		if len(shown) != 1 {
+			t.Error(shown)
+		}
+		return e
+	}))
+	// To a template.
 	template := management.Selection{Group: "mail", Definition: "laravel-queue-v1", Queues: "high,default", Replicas: 1, Drain: 30}
 	p, _, e = h.ManagementDeployment(t.Context(), s.ID, management.SaveWorker, template)
 	must(t, e)
@@ -140,10 +149,13 @@ func TestOwnWorkerRefusals(t *testing.T) {
 	h.docker.definition = ""
 	// A worker that does not finish keeps its command, and the others go on.
 	applyDeployment(t, h.SiteManager, s, management.SaveWorker, ownWorker("mail", "php glueful old", 2))
-	h.docker.stuck["mail/2"] = true
+	h.docker.stuck["mail/2"], h.docker.drains = true, nil
 	j, r := reviewDeployment(t, h.SiteManager, s, management.SaveWorker, ownWorker("mail", "php glueful new", 2))
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Failed, Info: "drain_pending"}) || h.Recover(j) != out {
 		t.Fatal(out)
+	}
+	if len(h.docker.drains) != 2 {
+		t.Fatal("waited twice for the same worker", h.docker.drains)
 	}
 	if g := h.group(t, s, "mail"); h.runningWorkers("mail") != "1:old 2:old" || g.Draining != 1 || g.Command[2] != "old" {
 		t.Fatalf("%s %+v", h.runningWorkers("mail"), g)
@@ -151,9 +163,24 @@ func TestOwnWorkerRefusals(t *testing.T) {
 	if e := review(ownWorker("mail", "php glueful new", 2)); !errors.Is(e, agent.Refusal("drain_pending")) {
 		t.Fatal(e)
 	}
+	// The same rule holds without the review.
+	if e := h.saveWorker(t.Context(), s.Domain, processSelection(management.SaveWorker, ownWorker("mail", "php glueful new", 2))); processCode(e) != "drain_pending" {
+		t.Fatal(e)
+	}
 	h.docker.stuck["mail/2"] = false
 	must(t, h.Reconcile(t.Context()))
 	applyDeployment(t, h.SiteManager, s, management.SaveWorker, ownWorker("mail", "php glueful new", 2))
+	if got := h.runningWorkers("mail"); got != "1:new 2:new" {
+		t.Fatal(got)
+	}
+	// Without room for more of them the old ones never stop.
+	open := h.connect
+	h.connect = func() (candidateEngine, error) { return fullBridge{h.docker}, nil }
+	h.docker.drains = nil
+	if e := h.saveWorker(t.Context(), s.Domain, processSelection(management.SaveWorker, ownWorker("mail", "php glueful more", 3))); !errors.Is(e, errFull) || h.docker.drains != nil {
+		t.Fatal(e, h.docker.drains)
+	}
+	h.connect = open
 	if got := h.runningWorkers("mail"); got != "1:new 2:new" {
 		t.Fatal(got)
 	}
@@ -244,3 +271,9 @@ func TestSaveWorkerOnOlderInventory(t *testing.T) {
 		t.Fatal(out, e)
 	}
 }
+
+var errFull = errors.New("no address left")
+
+type fullBridge struct{ *setupDocker }
+
+func (fullBridge) CheckBridge(context.Context, site.Site, []site.Process, int) error { return errFull }

@@ -262,3 +262,22 @@ func TestCronMinuteStaysOpen(t *testing.T) {
 	c.done(one)
 	saved(one)
 }
+
+// An emergency rollback has the host while a deployment waits. It must not
+// end the pause of that deployment.
+func TestEmergencyKeepsPause(t *testing.T) {
+	h := cronLab(t)
+	h.schedule(t, "Reports", "0 0 1 1 *")
+	labSQL(t, h.SiteManager, "INSERT INTO cron_pauses(site_id,source,holder) SELECT id,'change','"+uuid.NewString()+"' FROM sites")
+	write := func(ctx context.Context) {
+		must(t, h.inventoryContext(ctx, true, func(*inventory.Store, inventory.Server) error { return nil }))
+	}
+	write(asCaller(t.Context(), emergency))
+	if !h.paused(t) {
+		t.Fatal("ended the pause of another change")
+	}
+	write(t.Context())
+	if h.paused(t) {
+		t.Fatal("still paused")
+	}
+}

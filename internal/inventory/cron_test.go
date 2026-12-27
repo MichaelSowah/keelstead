@@ -231,3 +231,27 @@ func TestImportCron(t *testing.T) {
 		t.Fatal("lost the jobs of a backup", err)
 	}
 }
+
+// The command of a deployment outlives its agent. Nothing starts beside it.
+func TestCronWaitsForCommand(t *testing.T) {
+	s, _, old := setupFixture(t, 32)
+	item := approvedSite(t, s, old.ServerID, "shop.test")
+	set, err := s.SaveCommands(item, testSet("one"), 0)
+	workerCheck(t, err)
+	workerCheck(t, s.PauseCron(item.ID))
+	_, err = s.db.Exec("INSERT INTO command_steps(version,site_id,set_number,command,database_id,state) VALUES(?,?,?,1,'','planned')", uuid.NewString(), item.ID, set)
+	workerCheck(t, err)
+	state := func(to string) {
+		_, e := s.db.Exec(to)
+		workerCheck(t, e)
+	}
+	job := uuid.NewString()
+	state("INSERT INTO jobs(id,operation,target,step) VALUES('" + job + "','site.command','" + item.ID + "','started')")
+	state("UPDATE command_steps SET state='started',started_at='2026-12-27 10:00:00',job_id='" + job + "'")
+	for _, end := range []func() error{func() error { return s.ReleaseCron(true) }, func() error { return s.ResumeCron(item.ID) }} {
+		workerCheck(t, end())
+		if paused, e := s.CronPaused(item.ID); e != nil || !paused {
+			t.Fatal("jobs start beside a command", e)
+		}
+	}
+}
