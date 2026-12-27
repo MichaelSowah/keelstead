@@ -48,6 +48,7 @@ export function cronJobs(a) {
       const row = cron.rows.find((r) => r.id === id)
       const wrong = password === 'wrong'
       cron.close()
+      if (kind === 'runs') return
       if (kind === 'stop' && row?.running) {
         finish(a, row, 'stopped')
         return

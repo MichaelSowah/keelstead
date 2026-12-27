@@ -33,6 +33,7 @@ defineEmits(['backup'])
         </p>
         <details v-if="r.output">
           <summary>Output</summary>
+          <small v-if="r.outputCut">Only the last part is kept.</small>
           <CopyCommand :command="tail(r.output)" />
         </details>
       </div>

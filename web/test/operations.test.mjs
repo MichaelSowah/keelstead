@@ -1,0 +1,107 @@
+// What the console and the server must read the same way: a command line, a
+// schedule, the answers of the site operations and their refusals.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { lineError, line, words } from '../dashboard/commands.js'
+import { nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
+import { domainErrors, certificateStatus } from '../dashboard/domainReview.js'
+import { routeMessage } from '../dashboard/rules.js'
+import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
+import { validCI } from '../src/deployments.ts'
+import { auditAction, jobName, jobResult } from '../src/presentation.ts'
+
+const id = '11111111-1111-4111-8111-111111111111'
+const key = '22222222-2222-4222-8222-222222222222'
+
+test('a command line splits as the server splits it', () => {
+  for (const [text, want] of [
+    ['php artisan  migrate\t--force', ['php', 'artisan', 'migrate', '--force']],
+    ['sh -c "echo \\"a\\" \\$HOME \\` \\\\ \\n"', ['sh', '-c', 'echo "a" $HOME ` \\ \\n']],
+    ["a '\\n' \\'b", ['a', '\\n', "'b"]],
+    ['a\\ b c""d \'\'', ['a b', 'cd', '']],
+    ['echo überall 日本', ['echo', 'überall', '日本']]
+  ]) assert.deepEqual(words(text), want, text)
+  // Separators that look like a space, line ends, invisible and
+  // direction-changing characters are no part of a command.
+  for (const bad of ['a\u00a0b', 'a\nb', 'a\u200bb', 'a\u202eb', 'a\u0000b', 'a\u2003b', 'a\ud800b', '"open', 'end\\', "'x"])
+    assert.equal(words(bad), null, JSON.stringify(bad))
+  assert.equal(words('a '.repeat(128)).length, 128)
+  assert.equal(words('a '.repeat(129)), null)
+})
+test('a refused line says what to change', () => {
+  assert.match(lineError(line('php\u00a0artisan'), 30), /special spaces/)
+  assert.match(lineError(line('a '.repeat(129)), 30), /128 words/)
+  assert.match(lineError(line("php 'x"), 30), /quote/)
+  assert.match(lineError(line("' ' x"), 30), /program/)
+  assert.match(lineError(line('a\nb'), 30), /one line/)
+  assert.equal(lineError(line('php -v'), 30), '')
+})
+test('a step needs a star or a range, as on the server', () => {
+  assert.equal(nextRuns('5/15 * * * *').field, 0)
+  assert.equal(nextRuns('0 0 * jan/2 *').field, 3)
+  assert(nextRuns('5-59/15 * * * *').times)
+  assert(nextRuns('0 0 * jan-dec/2 *').times)
+  assert(nextRuns('00005 * * * *').error)
+})
+test('every state and reason of a run has a sentence, also an unknown one', () => {
+  for (const state of ['running', 'waiting', 'ok', 'failed', 'timed_out', 'stopped', 'interrupted', 'skipped']) assert(runLabel[state], state)
+  const known = ['overlap', 'busy', 'offline', 'deployment', 'operator', 'rollback', 'start_failed', 'program_missing'].map(reasonText)
+  assert.equal(new Set(known).size, 8)
+  for (const text of known) assert.match(text, /^[A-Z].*\.$/)
+  assert.match(reasonText('clock_back'), /clock/)
+  assert.equal(reasonText('something_new'), 'The server gave no known reason. Check the Keelstead logs.')
+  assert.equal(reasonText(''), '')
+})
+test('names, certificates and rules each have one sentence', () => {
+  for (const code of ['name_taken', 'domain_taken', 'invalid', 'not_found', 'dns_missing', 'dns_unavailable', 'certificate_waiting', 'not_covered', 'still_listed',
+    'domain_limit', 'draft_expired', 'domain_failed', 'https_failed', 'needs_32', 'stale_plan', 'value_too_large',
+    'key_mismatch', 'expired', 'chain_broken', 'key_protected', 'covers_other_site']) assert.match(domainErrors[code] || '', /^[A-Z].*(\.|--to=32)$/, code)
+  for (const code of ['draft_changed', 'rule_health', 'rule_overlap', 'rule_loop', 'route_failed', 'not_connected', 'needs_32', 'stale_plan', 'routing_too_large', 'invalid'])
+    assert.match(routeMessage({ code }, '/up'), /^[A-Z].*(\.|--to=32)$/, code)
+  assert.equal(routeMessage({ code: 'new_code' }), 'The server refused this change. Nothing was applied.')
+  assert.equal(certificateStatus({ status: 'invalid', source: 'imported', expiresAt: '2020-01-02T00:00:00Z' }), 'Expired 2 January')
+})
+test('requests go only to paths the server has', () => {
+  for (const action of ['domain-add', 'domain-edit', 'domain-remove', 'domain-main', 'certificate-install', 'certificate-automatic', 'routing-apply',
+    'commands-save', 'cron-save', 'cron-remove', 'cron-pause', 'cron-resume', 'worker-save']) {
+    assert.equal(actionPath(action, id), 'environments/' + id + '/' + action + '/preview')
+    assert.equal(actionPath(action, id, key), 'environments/' + id + '/' + action)
+    assert.notEqual(jobName({ operation: action, scope: 'site' }), 'Other job')
+    assert(auditEvents.includes(action + '.accepted'))
+  }
+  assert.equal(actionPath('routing/draft', id), 'environments/' + id + '/routing/draft')
+  assert.equal(actionPath('cron/stop', id), 'environments/' + id + '/cron/stop')
+  assert.equal(actionPath('cron/run', id, key), 'environments/' + id + '/cron/run')
+  assert.equal(actionPath('cron/run', id), '', 'never without a key')
+  assert.equal(auditAction({ event: 'cron.run', outcome: 'ok' }), 'Cron job started by hand')
+  assert.equal(auditAction({ event: 'cron.stop', outcome: 'ok' }), 'Cron job stopped')
+})
+test('the reads accept what v0.4.4 adds and nothing malformed', () => {
+  const row = { domain: 'a.test', status: 'issued', issuer: 'letsencrypt', expiresAt: '2027-01-01T00:00:00Z' }
+  assert(validDomain(row))
+  assert(validDomain({ ...row, name: 'a.test', main: true, mode: 'serve', source: 'imported', issuer: 'My own CA', status: 'renew_by_hand', dns: 'elsewhere', fingerprint: 'ab'.repeat(32) }))
+  assert(validDomain({ ...row, status: 'waiting', issuer: '', expiresAt: null, mode: 'redirect', source: 'automatic', dns: 'unknown' }))
+  for (const bad of [{ mode: 'x' }, { source: 'x' }, { status: 'x' }, { dns: 'x' }, { issuer: 'a\nb' }, { fingerprint: '<b>' }, { main: 1 }]) assert(!validDomain({ ...row, ...bad }), JSON.stringify(bad))
+  const site = { id, domain: 'a.test', state: 'public-active', lastBackupAt: null, workers: 'none', environment: 'production' }
+  assert(validSiteItem({ ...site, cronFailing: ['Report'] }))
+  assert(!validSiteItem({ ...site, cronFailing: 'Report' }))
+  const page = { status: 'ok', lines: [{ time: '2027-01-01T00:00:00Z', stream: 'cron', text: '[Report] done' }], nextCursor: '', truncated: false }
+  assert(validLogPage(page, 100))
+  const ci = { startedAt: '2027-01-01T00:00:00Z', visibility: 'local', expectedRevision: 1, committedRevision: 2, candidateStep: 'ready', routeStep: 'complete', digest: 'sha256:' + 'a'.repeat(64) }
+  assert(validCI({ environmentId: id, items: [{ ...ci, code: 'ci_skipped_commands' }, ci] }, id))
+  assert(!validCI({ environmentId: id, items: [{ ...ci, code: 'x' }] }, id))
+})
+test('a refusal can point at a row, and keeps nothing else', () => {
+  assert.deepEqual(refusalDetails({ area: 'rules', row: 2, field: 'path', other: 'x' }), { area: 'rules', row: 2 })
+  assert.deepEqual(refusalDetails({ area: '<b>', row: -1 }), {})
+})
+test('the result of a job names what happened', () => {
+  for (const code of ['command_failed', 'command_timeout', 'command_unknown', 'program_missing', 'commands_unapproved', 'migration_untested', 'migration_needs_deployment', 'job_running',
+    'cron_unapproved', 'cron_limit', 'domain_failed', 'needs_32', 'domain_limit', 'certificate_waiting', 'key_mismatch', 'not_covered', 'expired', 'chain_broken', 'key_protected',
+    'covers_other_site', 'still_listed', 'draft_changed', 'route_failed', 'rule_health', 'rule_overlap', 'rule_loop', 'not_connected', 'routing_too_large', 'definition_missing', 'not_online', 'not_running'])
+    assert.match(jobResult('failed', code, 'update'), /^[A-Z`].* .*\.$|--to=32$/, code)
+  // The same code means another thing on another screen.
+  assert.match(jobResult('failed', 'name_taken', 'domain-add'), /domain/)
+  assert.match(jobResult('failed', 'name_taken', 'cron-save'), /job/)
+  assert.match(jobResult('failed', 'name_taken', 'database-create'), /database/)
+})

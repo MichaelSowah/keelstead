@@ -103,7 +103,10 @@ function stage() {
        <p v-if="plan.migrate && a.db.some(d=>d.main && d.engine==='mysql-8.0')">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
       </template>
       <template v-else>
-      <UButton v-if="a.container" variant="link" class="btn" disabled title="Not connected yet">Commands · Not connected yet</UButton>
+      <div v-if="a.container" class="taskRow">
+        <UButton type="button" variant="link" class="btn" :disabled="!plan.canSave" :title="plan.commandNote || 'Not connected yet'" @click="go('Deployments', a, 'Commands')">Commands{{ plan.commandNote ? '' : ' · Not connected yet' }}</UButton>
+        <small v-if="plan.commandNote">{{ plan.commandNote }}</small>
+      </div>
       <template v-if="plan.migration">
         <h3>Database change</h3>
         <p>
@@ -135,12 +138,12 @@ function stage() {
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
       <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
-      <template v-if="plan.commands && plan.migrate && a.retryMigration">
+      <template v-if="plan.commands && plan.migrate && (a.retryMigration || plan.retryMigration)">
        <p class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
-       <OperatorFields :sample="!s.live"/>
+       <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
         >
         <UButton v-if="['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="s.live || !!databaseIssue || servingInvalid" :title="s.live ? 'Not connected yet' : databaseIssue || undefined" @click="stage">

@@ -143,10 +143,17 @@ export function workspace({
     const running = a.workers.reduce((n, g) => n + Number(g.Running), 0)
     return running + ' of ' + total + ' workers'
   }
+  // The server names the jobs whose last three runs failed.
+  const failingJobs = (a) =>
+    a.cronFailing && (!a.ops?.cron || a.ops.cron.loading || a.ops.cron.locked)
+      ? a.cronFailing
+      : (a.ops?.cron?.rows || [])
+          .filter((j) => j.failing ?? (j.runs.length >= 3 && j.runs.slice(0, 3).every((r) => ['failed', 'timed_out', 'interrupted'].includes(r.state))))
+          .map((j) => j.name)
   const issues = computed(() =>
     active.value.flatMap((a) => [
       ...(a.ops?.domains?.rows||[]).filter(d=>d.status==='renew_by_hand').map(d=>({a,message:'Replace certificate · '+d.name+' · '+d.expiresAt,page:'Domains & SSL',icon:'shield-check'})),
-      ...(a.ops?.cron?.rows||[]).filter(j=>j.runs.length>=3 && j.runs.slice(0,3).every(r=>['failed','timed_out','interrupted'].includes(r.state))).map(j=>({a,message:j.name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
+      ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
       ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),
       ...(markStatus(a) === 'Attention'
         ? [{ a, message: statusText(a) + (a.workerHealth ? '' : ' running'), page: 'Workers & Cron', icon: 'cpu' }]

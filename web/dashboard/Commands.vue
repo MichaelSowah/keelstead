@@ -36,7 +36,8 @@ function save(e) {
       <p v-if="!model.approved" class="banner">
         Confirm these commands with your password before they run again.
       </p>
-      <fieldset :disabled="model.busy">
+      <p v-if="model.locked" class="banner" role="status">{{ model.locked }}</p>
+      <fieldset :disabled="model.busy || !!model.locked">
         <CommandFields v-model="draft" :no-database="noDatabase" :inspect="model.inspect" />
         <OperatorFields :sample="sample" />
       </fieldset>
@@ -47,7 +48,7 @@ function save(e) {
         class="primary taskGap"
         type="submit"
         :loading="model.busy"
-        :disabled="model.busy || !!setError(draft)"
+        :disabled="model.busy || !!model.locked || !!setError(draft)"
         >Save commands</UButton
       >
     </form>

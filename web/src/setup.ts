@@ -8,6 +8,7 @@ import { privateName } from './preview.ts'
 
 export const setupUpgrade = 'keelstead inventory upgrade --to=29'
 export const setupsReady = (inventorySchema: number) => inventorySchema >= 29
+export const commandsReady = (inventorySchema: number) => inventorySchema >= 32
 
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
@@ -48,6 +49,7 @@ export function setupProblem(e: Failure) {
   if (e.variable && e.code === 'migration_target') return e.variable + ' connects the site to another database. Remove it, or turn off Run database migrations.'
   if (e.variable && e.code === 'managed_setting') return e.variable + ' is set by Keelstead. Remove it.'
   if (e.variable && e.code === 'setting_conflict') return e.variable + ' is set twice. Keep one.'
+  if (e.field === 'commandSet') return e.code === 'migration_target' ? 'A migration needs the database that Keelstead creates. Add it, or leave the migration out.' : 'Check each command and its time limit.'
   if (e.variable && e.code === 'invalid') return 'Check the value of ' + e.variable + '. It must be on one line.'
   return imageProblem(e.code) || (Object.hasOwn(problems, e.code) ? problems[e.code] : '')
 }

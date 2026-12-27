@@ -1,4 +1,5 @@
 import { dataMessages } from './dataMessages.ts'
+import { sharedMessages, siteMessages } from './siteMessages.ts'
 import { deploymentActions, type JobFailure, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
@@ -46,6 +47,7 @@ export function nextDaily(daily: string, now = Date.now()) {
 }
 const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
 export function jobResult(state: string, result: string, operation = '', { failure, registry }: { failure?: JobFailure; registry?: string } = {}) {
+  if (Object.hasOwn(siteMessages(operation), result)) return siteMessages(operation)[result]
   if (operation === 'credential-remove' && result === 'not_found') return 'This credential was already removed.'
   if (operation === 'credential-replace' && result === 'not_found') return 'This credential no longer exists. Nothing was saved. Add it again.'
   if (operation === 'database-app-password' && (result === 'restart_failed' || result === 'user_incomplete'))
@@ -89,6 +91,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Check free space and run keelstead doctor.'
   if (Object.hasOwn(folderRefusals, result)) return folderRefusals[result]
+  if (Object.hasOwn(sharedMessages, result)) return sharedMessages[result]
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
 }
@@ -111,6 +114,19 @@ const operations: Record<string, string> = {
   'credential-remove': 'Remove registry credential',
   runtime: 'Change runtime settings',
   'stage-runtime': 'Staging · Change runtime settings',
+  'domain-add': 'Add domains',
+  'domain-edit': 'Edit domain',
+  'domain-remove': 'Remove domain',
+  'domain-main': 'Change main domain',
+  'certificate-install': 'Install certificate',
+  'certificate-automatic': 'Return to automatic HTTPS',
+  'routing-apply': 'Apply routing',
+  'commands-save': 'Save commands',
+  'cron-save': 'Save cron job',
+  'cron-remove': 'Remove cron job',
+  'cron-pause': 'Turn off cron job',
+  'cron-resume': 'Turn on cron job',
+  'worker-save': 'Save worker group',
   'worker-scale': 'Scale workers',
   'worker-disable': 'Disable worker group',
   'worker-enable': 'Enable worker group',
@@ -184,6 +200,8 @@ const auditActions: Record<string, string> = {
   'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
   'preview.open': 'Private preview opened',
+  'cron.run': 'Cron job started by hand',
+  'cron.stop': 'Cron job stopped',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']

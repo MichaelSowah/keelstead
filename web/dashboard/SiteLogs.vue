@@ -21,7 +21,7 @@ export default { setup: useDashboard }
       </label>
       <USelect
         v-model="s.log"
-        :items="s.logSources ?? ['All', 'Application', 'Access', 'Caddy', 'Worker', ...(curr.ops?.cron?['Cron jobs']:[])]"
+        :items="[...(s.logSources ?? ['All', 'Application', 'Access', 'Caddy', 'Worker']), ...(curr.ops?.cron?[{label:'Cron jobs',value:'Cron jobs',disabled:!!curr.ops.cron.locked}]:[])]"
         class="ksSelect"
         :selected-icon="checkmark"
         :ui="{ content: 'ksChoices' }"
@@ -54,6 +54,7 @@ export default { setup: useDashboard }
         <b>{{ status }}</b>
         <span class="logMessage">{{ msg }}</span>
       </div>
+      <p v-if="s.live && s.log === 'All' && curr.ops?.cron && !curr.ops.cron.locked">Cron jobs have their own source.</p>
       <p v-if="s.logNote">{{ s.logNote }}</p>
       <p v-else-if="!logs(curr).length">No matching logs.</p>
     </div>

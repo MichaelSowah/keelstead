@@ -1,8 +1,17 @@
 // Why the server refused a review or a submission.
 import { dataMessages } from '../dataMessages'
 import { folderRefusals } from '../folders'
+import { sharedMessages, siteMessages } from '../siteMessages'
 
+// The sentence of the screen that asked, then the one for every screen, then
+// the general one of the answer.
+export const refusal = (e, action) => {
+  const own = siteMessages(action)
+  return Object.hasOwn(own, e.code) ? own[e.code] : Object.hasOwn(errors, e.code) ? errors[e.code]
+    : e.status === 429 && e.delay ? 'Please wait ' + e.delay + (e.delay === 1 ? ' second' : ' seconds') + ' before trying again.' : e.message
+}
 export const errors = {
+  ...sharedMessages,
   ...folderRefusals,
   ...dataMessages,
   database_exists:'This database already exists or its setup details have changed. Refresh the Database tab.',

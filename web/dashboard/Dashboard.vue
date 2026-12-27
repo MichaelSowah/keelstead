@@ -121,10 +121,14 @@ export default {
 
             <FileManager />
 
+            <div v-if="s.page === 'Routing' && curr.ops?.routing?.loading" class="card empty" role="status">
+              {{ curr.ops.routing.unread || 'Reading the routing settings…' }}
+              <UButton v-if="curr.ops.routing.unread" class="link" variant="link" @click="curr.ops.routing.load()">Try again</UButton>
+            </div>
             <Routing
-              v-if="s.page === 'Routing' && curr.ops?.routing"
+              v-else-if="s.page === 'Routing' && curr.ops?.routing"
               :model="curr.ops.routing"
-              @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply"
+              @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply" @version="curr.ops.routing.version"
               :key="curr.id"
               :site="curr"
               @change="record"

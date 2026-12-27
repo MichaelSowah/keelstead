@@ -16,13 +16,24 @@ export const runLabel = {
   timed_out: 'Time limit reached',
   stopped: 'Stopped',
   interrupted: 'Interrupted',
-  skipped: 'Skipped'
+  skipped: 'Skipped',
+  running: 'Running',
+  waiting: 'Waiting'
 }
 export const reasons = {
   overlap: 'The previous run was still going.',
   busy: 'The server was busy.',
-  offline: 'Keelstead was not running.'
+  offline: 'Keelstead was not running.',
+  clock_back: 'The clock of the server went back.',
+  deployment: 'The site was being deployed.',
+  operator: 'It was stopped by hand.',
+  rollback: 'A rollback stopped it.',
+  start_failed: 'The command could not start.',
+  program_missing: 'The program is not in this version.'
 }
+// A newer server can have more reasons than this page knows.
+export const reasonText = (code) =>
+  !code ? '' : Object.hasOwn(reasons, code) ? reasons[code] : 'The server gave no known reason. Check the Keelstead logs.'
 function parse(part, i) {
   const min = i === 2 || i === 3 ? 1 : 0,
     max = [59, 23, 31, 12, 7][i]
@@ -30,14 +41,16 @@ function parse(part, i) {
   function num(x) {
     const index = names[i].split(' ').indexOf(x)
     if (names[i] && index >= 0) return min + index
-    if (!/^\d+$/.test(x)) return NaN
+    if (!/^\d{1,4}$/.test(x)) return NaN
     return Number(x)
   }
   for (const item of part.toLowerCase().split(',')) {
     const pair = item.split('/')
-    if (pair.length > 2 || (pair.length === 2 && !/^\d+$/.test(pair[1]))) return
+    if (pair.length > 2 || (pair.length === 2 && !/^\d{1,4}$/.test(pair[1]))) return
     const step = Number(pair[1] ?? 1)
     const range = pair[0].split('-')
+    // Programs disagree about what 5/15 means, so the server refuses it.
+    if (pair.length === 2 && pair[0] !== '*' && range.length === 1) return
     const first = pair[0] === '*' ? min : num(range[0])
     const last = pair[0] === '*' ? max : range.length === 1 ? first : num(range[1])
     if (

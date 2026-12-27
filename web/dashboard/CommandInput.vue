@@ -16,6 +16,10 @@ function update(change) {
   next.missing = !!props.inspect?.(next.words[0])
   emit('update:modelValue', next)
 }
+// The answer of a server can come after the last key.
+const missing = computed(() =>
+  props.inspect ? !!props.inspect(words(props.modelValue.text)?.[0] || '') : !!props.modelValue.missing
+)
 </script>
 <template>
   <div class="taskLine">
@@ -49,7 +53,7 @@ function update(change) {
       <div class="taskRow taskGap taskHint">
         Words <code v-for="word in modelValue.words" class="word">{{ word || "''" }}</code>
       </div>
-      <p v-if="modelValue.missing" class="banner">{{ modelValue.words[0] }} is not in the current version.</p>
+      <p v-if="missing" class="banner">{{ modelValue.words[0] }} is not in the current version.</p>
     </template>
   </div>
 </template>

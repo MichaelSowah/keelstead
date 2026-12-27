@@ -64,11 +64,11 @@ export default {
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
     <Commands v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
       @edit="curr.ops.commands.edit()" @save="curr.ops.commands.save($event)"/>
-    <CronJobs v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.scheduler" :paused="s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
+    <CronJobs v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.ops?.cron?.scheduler ?? curr.scheduler" :paused="curr.ops?.cron?.paused ?? s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
     <p v-else-if="closed" class="empty">Not connected yet</p>
     <template v-else-if="liveRuntime(p)">
      <RuntimePanel :site="curr" :title="title"/>
-     <UButton v-if="title==='Worker groups'" disabled variant="link" class="btn" title="Not connected yet">Own command · Not connected yet</UButton>
+     <UButton v-if="title==='Worker groups' && !curr.ops?.worker" disabled variant="link" class="btn" title="Not connected yet">Own command · Not connected yet</UButton>
     </template>
     <template v-else>
     <div class="taskRow pad" v-if="title==='Domains' && !curr.ops">

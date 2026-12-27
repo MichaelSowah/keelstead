@@ -45,6 +45,7 @@ func item(v management.Summary, i int) management.SiteItem {
 	if i == 6 {
 		out.Environment = "staging"
 	}
+	out.CronFailing = cronFailing(v.ID)
 	switch i {
 	case 3:
 		out.State = "stopped"
@@ -286,7 +287,9 @@ func (h demoHost) ManagementDomains(_ context.Context, id string) ([]management.
 			case "node":
 				d = management.Domain{Domain: v.Domain, Status: "none"}
 			}
-			return []management.Domain{d}, nil
+			ops.Lock()
+			defer ops.Unlock()
+			return labNames(id, d), nil
 		}
 	}
 	return nil, site.ErrMissing
@@ -568,7 +571,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 31, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 32, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -735,7 +738,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 31, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 32, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -985,6 +988,9 @@ func TestLocalDashboard(t *testing.T) {
 					out = Result{State: Failed, Info: "image_private"}
 				}
 			}
+			if out.State == Success && result.Job.EnvironmentID != "" {
+				out = host.opsFinish(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
 			}
@@ -1029,6 +1035,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if f.Database {
 			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
 		}
+		opsSetup(f, &p)
 		return p, b, nil
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
@@ -1166,6 +1173,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			p.Visibility = "local"
 		}
 	}
+	if err == nil {
+		err = h.opsPlan(&p, id, op, in)
+	}
 	return p, b, err
 }
 
@@ -1205,7 +1215,7 @@ func stagesOf(f management.Setup) (out []string) {
 		out = append(out, "database")
 	}
 	out = append(out, "variables", "check")
-	if f.Migrate {
+	if f.Migrate || f.Commands != nil {
 		out = append(out, "migrate")
 	}
 	return append(out, "online")
@@ -1292,6 +1302,9 @@ func (h demoHost) ManagementProcesses(ctx context.Context, id string, page, size
 	}
 	if id == sample(12).ID {
 		out.Groups = append(out.Groups, management.ProcessGroup{Group: "mail", Saved: 3, Drain: 60, State: "suspended"})
+	}
+	if group == "" && len(e.Workers) > 0 {
+		h.opsWorkers(id, &out)
 	}
 	out.Total = len(out.Groups)
 	return out, err
