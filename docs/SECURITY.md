@@ -20,7 +20,7 @@ Only containers using a managed database receive a read-only mount of `/var/run/
 
 ## Private container settings
 
-The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures and private registry credentials are outside this build.
+The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures are outside this build. Private images need a [saved credential](#private-images).
 
 Each candidate uses a dedicated bridge and one [loopback-only port mapping](https://docs.docker.com/engine/network/port-publishing/). Local processes can reach the endpoint. Production bridges permit ordinary outbound traffic. Keelstead assigns each new release a `/26` from `10.246.0.0/16`. The pool has at most 1,024 such networks. Docker networks, including existing `/29` releases, and host IPv4 routes exclude any overlapping block. During a switch the old and new releases need separate networks. Keelstead refuses a launch if no block is available.
 
@@ -105,6 +105,45 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
+### Two-factor login
+
+**New in v0.4.3.** With two-factor login on, signing in needs the operator password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
+
+- **Turning it on** needs the password, then one code from the app. Nothing is active before that code. The key is shown once, for ten minutes at most, and only to that session. Every other session ends. There are no printed recovery codes: the way back in is the terminal.
+- **The codes** follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), with a new one every 30 seconds. One step early or late is accepted.
+- **Each code works once,** for signing in and for confirming an action together. The step of the last code is stored in the same transaction as the session. A code from an earlier step no longer works either.
+- **A wrong password and a wrong code give the same answer.** A missing code is refused before the password is checked.
+- **Wrong codes have their own wait,** which counts only when the password was right. The fifth wrong code in a row means 15 minutes, the sixth 30, and each one after that an hour. Restarting the agent, waiting or resetting the password does not end the count. A right code does. The next sign-in warns that someone used the password with a wrong code. **Reset the password if that was not you.**
+- **Turning it off** needs the password and a code. Keelstead refuses it while a credential for private images is stored.
+- **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. If you are locked out by a wait and did not enter wrong codes yourself, run `keelstead operator reset` first. The removal ends every session and is written to the audit. If wrong codes were entered with the right password, it says how many and when the last one was. The next sign-in cannot warn any more. **If that was not you, run `keelstead operator reset` before you sign in again:** until then the password alone is enough. `keelstead operator reset` changes the password only and keeps the second factor.
+- **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
+
+**While two-factor login is off, the dashboard cannot save or use a [credential for private images](#private-images).** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
+
+**What it does not protect against:**
+
+- Someone with root on the server, or a compromised agent. A compromised API can still use the session of an operator who is signed in, or pass on a code the moment it is typed.
+- A false sign-in page that passes the password and the code on at once. The code works once, but that is enough for a session.
+- The long wait tells an attacker that the password was right. It can also make the operator wait, and removing two-factor login at the terminal is what that attacker hopes for. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first and remove two-factor login after it. The reset keeps the count of wrong codes.
+- Someone who sees a code you just used can test guessed passwords with it for up to about 90 seconds. A right guess answers `code_used`, not `login`, and raises no warning. Wrong guesses still run into the ordinary delay. It gives no session.
+- A wrong server clock. The codes depend on it. If the server's clock was set back, or is far off when you turn this on, the answer says so and shows the server's time. `keelstead doctor` warns when the clock is not synchronised. If right codes still answer `clock_wrong` after the clock was corrected, the last code was used while it was ahead. Run `keelstead operator two-factor --remove` and turn it on again.
+
+### Private images
+
+**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31) and two-factor login.
+
+- **Use a token that can only read.** For GitHub that is a classic token with `read:packages`. Whoever controls the registry account decides which code your sites run.
+- **Give an owner or path** on a registry that many people share, such as Docker Hub. A credential for all of `docker.io` covers every public image there too. If its token expires, new deployments of those images fail as well.
+- **Which one is used:** the one with the longest path that matches whole parts of the image name. `ghcr.io/team` covers `ghcr.io/team/shop`, and never `ghcr.io/team-other/shop`. The registry must match exactly, with its port.
+- **Saving** needs the password and a code, and checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
+- **Storage.** The token is encrypted in the inventory with the host key and is never shown again. It is in no job, audit, log, error or process argument, and in no Docker configuration file.
+- **Where it goes.** Keelstead passes it to the local Docker service with each request, only for images of its own registry. Docker sends it to that registry and to the login service the registry names. It does not follow a redirect to another host name. A registry that redirects to another port of its own name can receive it there.
+- **What uses it:** Add site, Deploy update, staging, CI and migrations. A command in a site that is online also works after the credential is gone, because its image is already on the server.
+- **While two-factor login is off,** the dashboard refuses every lookup or deployment of an image that a saved credential covers, also when that image is public. The list and **Remove** keep working. Restart, rollback and the repair of a site that already exists also keep working. They can use the credential to download the image that the site already runs.
+- **Removing it** needs one confirmation. The sites keep running and can be restarted. A version that is no longer on the server cannot be downloaded again.
+- **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
+- **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
+
 ### Private previews
 
 **New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
@@ -125,7 +164,7 @@ Two detail reads at most can inspect Docker at once. They have a two-second insp
 
 ### Shared login limits
 
-The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds.
+The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
 
 The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
 
@@ -133,7 +172,7 @@ The agent buffers anonymous and denial counters by minute and reason, flushing o
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
-- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. Two-factor login is planned for v0.4.3.
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open.
 - Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
 - Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
 - A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.

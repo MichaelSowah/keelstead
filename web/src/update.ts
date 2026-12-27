@@ -5,9 +5,10 @@ import { jobResult, waitReasons } from './presentation.ts'
 import { Failure, validID, type Job } from './api.ts'
 import { privateName } from './preview.ts'
 
-export function needs(requires: unknown) {
-  if (!Array.isArray(requires) || !['', 'domain', 'password', 'domain,password'].includes(requires.join())) return null
-  return { domain: requires.includes('domain'), password: requires.includes('password') }
+// Only a form with a field for the code may accept a plan that needs one.
+export function needs(requires: unknown, code = false) {
+  if (!Array.isArray(requires) || !['', 'domain', 'password', 'domain,password', ...(code ? ['password,code'] : [])].includes(requires.join())) return null
+  return { domain: requires.includes('domain'), password: requires.includes('password'), ...(code ? { code: requires.includes('code') } : {}) }
 }
 
 const hash = /^sha256:[a-f0-9]{64}$/
@@ -54,11 +55,14 @@ export function updateView(job: UpdateJob, name: string) {
     ? 'The database migrations finished and stay in place. ' + safety : ''
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
+    if (op === 'runtime') return view('working', 'Applying the runtime settings', wait || 'The current container stays in place until the new one is healthy.')
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
     if (putting) return view('working', 'Putting ' + (own ? 'the site' : name) + ' online', wait || 'It stays private until HTTPS works.')
     return view('working', op === 'discard' ? 'Keeping the current version' : doing + name,
       wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
   }
+  if (op === 'runtime' && job.state === 'succeeded')
+    return view('done', 'Ready ' + name, job.committedRevision ? 'Runtime settings applied. ' + online : 'Runtime settings saved. They apply at the next restart.')
   if (job.state === 'succeeded')
     return view('done', 'Ready ' + name, putting ? site + ' is online over HTTPS.' : op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
       : op === 'start' ? own ? 'Your private preview is running again.' : name + ' is online again.' : online)
@@ -68,6 +72,7 @@ export function updateView(job: UpdateJob, name: string) {
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
   if (putting) return view('stopped', 'The site didn’t go online', 'The site is still private. ' +
     (job.state === 'cancelled' ? 'Nothing was changed.' : jobResult(job.state, job.resultCode)), ['overview'])
+  if (op === 'runtime') return view('stopped', 'The runtime settings were not applied', job.state === 'cancelled' ? 'Cancelled. Nothing was changed.' : jobResult(job.state, job.resultCode, op, job), ['overview'])
   if (op === 'start') return view('stopped', name + ' didn’t start', jobResult(job.state, job.resultCode), ['overview'])
   // Failure pages can be reopened after another deployment. Describe this
   // attempt without treating its starting revision as the current one.
@@ -85,8 +90,8 @@ export function updateView(job: UpdateJob, name: string) {
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
   if (job.resultCode === 'migration_failed') return view('stopped', 'The database update failed',
     'The migrations did not finish, so some tables may have changed. ' + safety + 'Check the site.', again)
-  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', migrated + (own ? 'The preview was not changed.' : 'No traffic was switched.'), again)
-  return view('stopped', failed, migrated + jobResult(job.state, job.resultCode), again)
+  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', migrated + (job.failure?.healthPath ? jobResult(job.state, job.resultCode, op, job) + ' ' : '') + (own ? 'The preview was not changed.' : 'No traffic was switched.'), again)
+  return view('stopped', failed, migrated + jobResult(job.state, job.resultCode, op, job), again)
 }
 
 // Why the active release cannot run Laravel migrations, or ''.
@@ -106,6 +111,9 @@ interface Ask {
   selection: object
   operation?: string
   password?: string
+  code?: string
+  // What a password confirmation names when the plan is not for a site.
+  target?(plan: any): string
   accept(plan: any): boolean
   elsewhere?: boolean
   body(plan: any): object
@@ -120,16 +128,17 @@ export function reviewed(send: Send, ask: Ask) {
       if (!saved) {
         const plan = await send(ask.action, ask.id, signal, ask.selection)
         signal.throwIfAborted()
-        const asks = needs(plan?.requires)
+        const asks = needs(plan?.requires, true)
         if (!plan || !ask.accept(plan) || !/^[a-f0-9]{64}$/.test(plan.planDigest)) throw new Failure(409, 'stale_plan')
         // Only a plan for a domain says where it points.
         if (plan.dns === 'missing') throw new Failure(409, 'dns_missing')
         if (plan.dns === 'elsewhere' && !ask.elsewhere) throw new Failure(409, 'dns_elsewhere')
-        if (!asks || asks.domain || asks.password && !ask.password || plan.publish !== false || plan.missing?.length || plan.missingKey)
+        if (!asks || asks.domain || asks.password && !ask.password || asks.code && !ask.code || plan.publish !== false || plan.missing?.length || plan.missingKey)
           throw new ReviewRequired(plan)
         const next = { key: crypto.randomUUID(), body: ask.body(plan) }
+        const target = ask.target?.(plan) ?? ask.id
         if (asks.password)
-          await send('reauth', ask.id, signal, { environmentId: ask.id, operation: ask.operation || ask.action, planDigest: plan.planDigest, password: ask.password }, next.key)
+          await send('reauth', target, signal, { environmentId: target, operation: ask.operation || ask.action, planDigest: plan.planDigest, password: ask.password, ...(asks.code ? { code: ask.code } : {}) }, next.key)
         signal.throwIfAborted()
         saved = next
       }

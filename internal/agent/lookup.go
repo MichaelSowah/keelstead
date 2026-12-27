@@ -17,6 +17,14 @@ type imageHost interface {
 	ManagementImage(context.Context, string) (management.ImageLookup, error)
 }
 
+// loginHost knows the saved logins, never a token. ImageCredential and
+// SiteCredential always name the registry, and the login only if one is saved.
+type loginHost interface {
+	ManagementCredentials(context.Context) (management.CredentialList, error)
+	ImageCredential(ctx context.Context, image string) (management.CredentialUse, error)
+	SiteCredential(ctx context.Context, environment string) (management.CredentialUse, error)
+}
+
 // lookupImage asks a registry what a tag means. It ends before the reply
 // deadline of the control socket, and leaves connections free for the rest
 // of the dashboard while a registry is slow.
@@ -49,9 +57,31 @@ func (a *authenticator) lookupImage(ctx context.Context, r management.Request) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
+	logins, private := a.queue.host.(loginHost)
+	if private {
+		use, err := logins.ImageCredential(ctx, image)
+		if err != nil {
+			return empty, err
+		}
+		if use.ID != "" {
+			// Nothing leaves the server before this answer.
+			if res, err := a.credentialRefusal(ctx, a.s.db); err != nil || res.Code != "" {
+				return res, err
+			}
+		}
+	}
 	found, err := host.ManagementImage(ctx, image)
 	if err != nil {
-		return a.deny(ctx, planError(err)), nil
+		res := a.deny(ctx, planError(err))
+		if private && (res.Code == "image_private" || res.Code == "credential_refused") {
+			if use, e := logins.ImageCredential(ctx, image); e == nil {
+				res.Registry = use.Registry
+				if use.ID != "" {
+					res.Credential = &use
+				}
+			}
+		}
+		return res, nil
 	}
 	return management.Response{Code: "image_lookup", Image: &found}, nil
 }

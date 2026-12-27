@@ -68,7 +68,12 @@ func (m SiteManager) ManagementImage(ctx context.Context, image string) (out man
 	out.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	switch {
 	case err == nil:
+		if use, e := m.ImageCredential(ctx, image); e == nil && use.ID != "" {
+			out.Credential = &use
+		}
 		return out, nil
+	case errors.Is(err, engine.ErrCredential):
+		err = agent.Refusal("credential_refused")
 	case errors.Is(err, engine.ErrImageMissing):
 		err = agent.Refusal("image_not_found")
 	case errors.Is(err, engine.ErrImagePrivate):
@@ -633,6 +638,8 @@ func stageCode(stage string, err error) string {
 	switch {
 	case errors.As(err, &code):
 		return string(code)
+	case pullRefusal(err) != "":
+		return pullRefusal(err)
 	case errors.Is(err, engine.ErrImagePull):
 		return "image_pull_failed"
 	case errors.Is(err, engine.ErrNoPostgres):

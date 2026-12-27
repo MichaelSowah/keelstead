@@ -147,7 +147,7 @@ func newFolderDocker(t *testing.T) (*folderDocker, *Docker) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, &Docker{api}
+	return f, &Docker{api: api}
 }
 
 func folderSite(kind, folder string) site.Site {

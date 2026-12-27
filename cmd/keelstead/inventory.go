@@ -21,7 +21,7 @@ import (
 )
 
 const recoverUsage = "keelstead inventory recover"
-const inventoryUsage = "keelstead inventory upgrade --to=26|27|28|29|30 [--backup=UUID]\n  " + recoverUsage
+const inventoryUsage = "keelstead inventory upgrade --to=26|27|28|29|30|31 [--backup=UUID]\n  " + recoverUsage
 
 type inventoryUpgrader interface {
 	RecoverInventory(context.Context, io.Writer) error
@@ -48,8 +48,8 @@ func inventoryCommand(args []string, out, errs io.Writer, m inventoryUpgrader, o
 	var target, id string
 	// Never silently replace an earlier backup ID or target.
 	flags.Func("to", "target schema", func(v string) error {
-		if target != "" || !slices.Contains([]string{"26", "27", "28", "29", "30"}, v) {
-			return errors.New("expected --to=26, --to=27, --to=28, --to=29 or --to=30")
+		if target != "" || !slices.Contains([]string{"26", "27", "28", "29", "30", "31"}, v) {
+			return errors.New("expected --to=26, --to=27, --to=28, --to=29, --to=30 or --to=31")
 		}
 		target = v
 		return nil

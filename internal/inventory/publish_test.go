@@ -97,7 +97,7 @@ func TestPublishRecords(t *testing.T) {
 		var err error
 		item.Candidate, err = s.BeginPublish(item, public)
 		workerCheck(t, err)
-		if single, err := s.OneSwitch(item.Candidate.ID); err != nil || !single {
+		if single, renamed, err := s.OneSwitch(item.Candidate.ID); err != nil || !single || !renamed {
 			t.Fatal(single, err)
 		}
 		item = readied(t, s, item)

@@ -124,6 +124,8 @@ type Request struct {
 	Target, Cursor, Key, View                       string        `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
+	// Code is the second factor.
+	Code []byte `json:",omitempty"`
 }
 type Submission struct {
 	JobID string `json:"jobId"`
@@ -180,7 +182,23 @@ type Response struct {
 	// The variable a refusal is about. Never its value.
 	Variable string `json:",omitempty"`
 	// The field of a form a refusal is about.
-	Field                       string `json:",omitempty"`
+	Field string `json:",omitempty"`
+	// TwoFactor says that signing in needs a code. Anyone may know it.
+	TwoFactor bool         `json:",omitempty"`
+	Warning   *CodeWarning `json:",omitempty"`
+	// Factor is a new key for two-factor login. Only one answer has it.
+	Factor *FactorKey `json:",omitempty"`
+	// ServerTime tells the operator what the codes are compared with.
+	ServerTime int64 `json:",omitempty"`
+	// Credentials names what has to be removed first, never a user name.
+	Credentials []string `json:",omitempty"`
+	// Registry is where a refused image is, and Credential the login that was
+	// used for it. Registries lists all saved logins.
+	Registry   string          `json:",omitempty"`
+	Credential *CredentialUse  `json:",omitempty"`
+	Registries *CredentialList `json:",omitempty"`
+	// Command is what root has to run on the server first.
+	Command                     string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
 	Expiry                      int64  `json:",omitempty"`
 	Retry                       int    `json:",omitempty"`
@@ -208,6 +226,8 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 		limit = MaxSetupFrame
 	} else if h.Request != nil && settingAction(h.Action) {
 		limit = MaxSettingFrame
+	} else if h.Request != nil && tokenAction(h.Action) {
+		limit = maxTokenFrame
 	}
 	if len(data) > limit {
 		return
@@ -218,6 +238,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 		} else if handle != nil {
 			defer clear(h.Password)
 			defer clear(h.Body)
+			defer clear(h.Code)
 			result = handle(ctx, *h.Request)
 		}
 	}

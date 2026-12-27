@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -75,26 +76,50 @@ func serve(root string) {
 			}
 		}
 	})
-	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+	// Where this request arrived, and which image answered.
+	http.HandleFunc("/port", func(w http.ResponseWriter, r *http.Request) {
+		_, port, _ := net.SplitHostPort(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String())
+		fmt.Fprintf(w, "%s|%s|%s", port, os.Getenv("KS_REV"), host)
+	})
+	// LAB_HEALTH names the only path that is healthy, instead of all.
+	health := os.Getenv("LAB_HEALTH")
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if health != "" && r.URL.Path != health && r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
 		if os.Getenv("LAB_BROKEN") != "" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		page, _ := os.ReadFile(filepath.Join(root, "page.html"))
 		fmt.Fprintf(w, "%s|%s|%s", os.Getenv("KS_REV"), where(), strings.TrimSpace(string(page)))
 	})
+	// LAB_PORT is one port or several, with a comma between them.
+	ports := os.Getenv("LAB_PORT")
+	if ports == "" {
+		ports = "8080"
+	}
 	// Like FrankenPHP, finish the open requests before stopping.
-	server := &http.Server{Addr: ":8080"}
-	stop := make(chan os.Signal, 1)
+	stop, done := make(chan os.Signal, 1), make(chan struct{})
 	signal.Notify(stop, syscall.SIGTERM)
-	done := make(chan struct{})
+	var servers []*http.Server
+	for port := range strings.SplitSeq(ports, ",") {
+		servers = append(servers, &http.Server{Addr: ":" + port})
+	}
 	go func() {
 		<-stop
-		fmt.Println(server.Shutdown(context.Background()))
+		for _, server := range servers {
+			fmt.Println(server.Shutdown(context.Background()))
+		}
 		close(done)
 	}()
-	if err := server.ListenAndServe(); err != http.ErrServerClosed {
-		fmt.Println(err)
-		os.Exit(1)
+	for _, server := range servers {
+		go func() {
+			if err := server.ListenAndServe(); err != http.ErrServerClosed {
+				fmt.Println(err)
+				os.Exit(1)
+			}
+		}()
 	}
 	<-done
 }

@@ -50,7 +50,9 @@ type verificationGrant struct {
 	management.Verification
 	generation int64
 	key        string
-	until      time.Time
+	// code says that a code was given with the password.
+	code  bool
+	until time.Time
 }
 
 func (a *authenticator) reauth(ctx context.Context, r management.Request, id string) (management.Response, error) {
@@ -79,10 +81,9 @@ func (a *authenticator) reauth(ctx context.Context, r management.Request, id str
 
 // The hash finishes outside a transaction. Verify the same session still exists
 // inside the transaction that resets the login throttle and records success.
-func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.Request, generation int64, actor, id string, now time.Time) (management.Response, error) {
+func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.Request, generation int64, coded bool, actor, id string, now time.Time) (management.Response, error) {
 	d := digest(r.Session)
-	var issued int64
-	err := tx.QueryRowContext(ctx, "SELECT issued FROM sessions WHERE digest=? AND issued>? AND seen>?", d[:], now.Add(-maxLife).Unix(), now.Add(-idleLife).Unix()).Scan(&issued)
+	issued, err := liveSession(ctx, tx, d, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.deny(ctx, "session"), nil
 	}
@@ -119,7 +120,7 @@ func (a *authenticator) authorize(ctx context.Context, tx *sql.Tx, r management.
 	if limit := time.Unix(issued, 0).Add(maxLife); limit.Before(until) {
 		until = limit
 	}
-	a.grants[d] = verificationGrant{*r.Verification, generation, r.Key, until}
+	a.grants[d] = verificationGrant{*r.Verification, generation, r.Key, coded, until}
 	return management.Response{Code: "verified"}, nil
 }
 func (a *authenticator) forgetGrantLocked(d [32]byte, now time.Time) {
@@ -129,11 +130,13 @@ func (a *authenticator) forgetGrantLocked(d [32]byte, now time.Time) {
 	delete(a.grants, d)
 }
 
-func (a *authenticator) validGrantLocked(d [32]byte, generation int64, key, op, target, plan string) bool {
+// validGrantLocked checks what the operator confirmed. An action that asks for
+// a code is refused with a grant for the password alone.
+func (a *authenticator) validGrantLocked(d [32]byte, generation int64, code bool, key, op, target, plan string) bool {
 	g, ok := a.grants[d]
 	if now := a.now(); ok && !now.Before(g.until) {
 		a.forgetGrantLocked(d, now)
 		return false
 	}
-	return ok && g.generation == generation && g.key == key && g.Operation == op && g.Environment == target && g.Plan == plan
+	return ok && (g.code || !code) && g.generation == generation && g.key == key && g.Operation == op && g.Environment == target && g.Plan == plan
 }

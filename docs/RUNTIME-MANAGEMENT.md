@@ -70,6 +70,8 @@ The first catalog should display compatible versions, installed images, dependen
 
 The [memory command](CLI.md#persistent-uploads-and-memory) sets equal Docker memory and memory-plus-swap limits for new containers. The PHP template sets two FrankenPHP threads and a 64 MiB PHP request limit in its final image. At the default 256 MiB, this leaves 128 MiB for runtime overhead and temporary data if both requests reach their limits. Review custom images separately. Changing a container limit does not rewrite its PHP configuration.
 
+From schema 31 on, each version records the limit it ran with. [Change memory and restart in one step](CLI.md#port-health-path-and-grace-period) to check the new limit before anything is saved.
+
 Before creating a container, Keelstead requires enough available memory for the new limit plus a 256 MiB host reserve. Total physical memory must also fit the active and new limits plus the reserve. This check uses a point-in-time reading. Measure neighboring workloads and PostgreSQL under load.
 
 The [Step B memory check](milestones/v0.3.3.md#step-b-review) budgets each replica separately, plus the single scheduler. At 256 MiB each, six workers and one scheduler have combined limits of 1,792 MiB (1.75 GiB). Add the web process, deployment overlap, other workloads and host reserve when increasing desired capacity. Deployments, promotions, rollbacks, starts and reconciliation retain per-site checks and available-memory checks. Host-wide overcommit is a warning during emergency rollback. Configured limits differ from measured usage.

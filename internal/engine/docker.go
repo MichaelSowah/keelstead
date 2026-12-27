@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/distribution/reference"
@@ -27,14 +28,20 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-type Docker struct{ api *client.Client }
+type Docker struct {
+	api    *client.Client
+	logins Logins
+}
 
-func Local() (*Docker, error) {
-	api, err := client.New(client.WithHost("unix:///var/run/docker.sock"))
+func Local() (*Docker, error) { return Open("unix:///var/run/docker.sock") }
+
+// Open uses the Docker service at another address, for tests.
+func Open(address string) (*Docker, error) {
+	api, err := client.New(client.WithHost(address))
 	if err != nil {
 		return nil, err
 	}
-	return &Docker{api}, nil
+	return &Docker{api: api}, nil
 }
 
 func (d *Docker) Close() error { return d.api.Close() }
@@ -58,17 +65,36 @@ func (d *Docker) Pull(ctx context.Context, image string) (string, error) {
 	if err := site.Image(image); err != nil {
 		return "", err
 	}
-	response, err := d.api.ImagePull(ctx, image, client.ImagePullOptions{Platforms: []ocispec.Platform{target}})
+	repository, _, _ := strings.Cut(image, "@")
+	login, header, err := d.login(ctx, repository)
 	if err != nil {
-		return "", ErrImagePull
+		return "", fmt.Errorf("%w: %w", ErrImagePull, err)
+	}
+	response, err := d.api.ImagePull(ctx, image, client.ImagePullOptions{Platforms: []ocispec.Platform{target}, RegistryAuth: header})
+	if err != nil {
+		return "", d.pullFailure(ctx, image, header, login, ErrImagePull)
 	}
 	defer response.Close()
 	if err = response.Wait(ctx); err != nil {
-		return "", fmt.Errorf("Docker image transfer failed: %w", ErrImagePull)
+		return "", d.pullFailure(ctx, image, header, login, fmt.Errorf("Docker image transfer failed: %w", ErrImagePull))
 	}
+	d.used(ctx, login, false)
 	// Docker 29.10.2 can resolve a platform-filtered inspection to a
 	// sibling in the same repository. Select the platform on pull only.
 	return d.verifiedID(ctx, image)
+}
+
+// pullFailure asks once more without downloading, because Docker does not say
+// in every case that the registry refused.
+func (d *Docker) pullFailure(ctx context.Context, image, header string, l Login, failure error) error {
+	check, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := d.api.DistributionInspect(check, image, client.DistributionInspectOptions{EncodedRegistryAuth: header})
+	if !refused(err) {
+		return failure
+	}
+	d.used(ctx, l, true)
+	return fmt.Errorf("%w: %w", failure, l.denial())
 }
 
 // LocalImage succeeds only if the image is already on this server, passes
@@ -153,8 +179,13 @@ func owned(s site.Site, actual map[string]string) bool {
 	return true
 }
 
-func name(s site.Site) string          { return "keelstead-" + s.Candidate.ID }
-func backend(s site.Site) network.Port { return network.MustParsePort(fmt.Sprintf("%d/tcp", s.Port)) }
+func name(s site.Site) string { return "keelstead-" + s.Candidate.ID }
+
+// backend is the port of the version in Candidate, not of the site. A version
+// that waits, or that a rollback returns to, can listen on another one.
+func backend(s site.Site) network.Port {
+	return network.MustParsePort(fmt.Sprintf("%d/tcp", s.As(s.Candidate).Port))
+}
 
 func createOptions(s site.Site, networkID, hostPort string) client.ContainerCreateOptions {
 	port := backend(s)
@@ -184,6 +215,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 }
 
 func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) (string, error) {
+	s = s.As(s.Candidate)
 	if err := s.Spec.Validate(); err != nil {
 		return "", err
 	}
@@ -281,7 +313,7 @@ func (d *Docker) Start(ctx context.Context, s site.Site) error {
 			return err
 		}
 	}
-	if err := checkAvailable(s); err != nil {
+	if err := checkAvailable(s.As(s.Candidate)); err != nil {
 		return err
 	}
 
@@ -387,7 +419,7 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 			return errors.New("candidate ownership mismatch")
 		}
 		if s.Candidate.Step == "draining" && c.State != nil && c.State.Running {
-			timeout := 15
+			timeout := s.Candidate.Grace()
 			if _, err = d.api.ContainerStop(ctx, c.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !errdefs.IsNotFound(err) {
 				return errors.New("old container did not stop cleanly")
 			}

@@ -163,6 +163,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 			orders = append(orders, "further_databases ORDER BY id", "database_names ORDER BY database_id", "database_accounts ORDER BY name",
 				"visible_settings ORDER BY site_id,name,revision")
 		}
+		if version >= inventory.ServingSchemaVersion {
+			orders = append(orders, "credentials ORDER BY id", "release_serving ORDER BY job_id", "site_limits ORDER BY site_id")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

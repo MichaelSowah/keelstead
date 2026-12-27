@@ -21,7 +21,7 @@ export default { setup: useDashboard }
       </label>
       <USelect
         v-model="s.log"
-        :items="s.logSources ?? ['All', 'Application', 'Access', 'Caddy', 'Worker']"
+        :items="s.logSources ?? ['All', 'Application', 'Access', 'Caddy', 'Worker', ...(curr.ops?.cron?['Cron jobs']:[])]"
         class="ksSelect"
         :selected-icon="checkmark"
         :ui="{ content: 'ksChoices' }"

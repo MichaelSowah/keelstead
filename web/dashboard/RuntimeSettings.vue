@@ -1,0 +1,173 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
+const props = defineProps({
+  rows: Object,
+  php: Boolean,
+  workers: Array,
+  scheduler: Boolean,
+  variables: Boolean,
+  free: Number,
+  loading: Boolean,
+  busy: Boolean,
+  error: [Object, String],
+  done: String,
+  blocked: String,
+  extra: Array
+})
+const emit = defineEmits(['save', 'edit'])
+const draft = ref(null)
+watch(
+  () => props.done,
+  (done) => {
+    if (done) draft.value = null
+  }
+)
+function edit() {
+  emit('edit')
+  draft.value = Object.fromEntries(Object.entries(props.rows).map(([k, r]) => [k, r.saved ?? r.active]))
+}
+const changed = computed(() =>
+  Object.entries(props.rows)
+    .filter(([k, r]) => draft.value && r.editable && String(draft.value[k]) !== String(r.saved ?? r.active))
+    .map(([k]) => k)
+)
+// A restart also applies previously saved limits. Only send the edits made here.
+const review = computed(() =>
+  Object.keys(props.rows).filter((k) => changed.value.includes(k) || pending(props.rows[k]))
+)
+function pending(row) {
+  return row.saved != null && String(row.saved) !== String(row.active)
+}
+const immediate = computed(() => changed.value.some((k) => ['port', 'healthPath'].includes(k)))
+const invalid = computed(
+  () => !changed.value.length || changed.value.some((k) => runtimeProblem(k, draft.value[k], props.php))
+)
+const instances = computed(
+  () => 1 + Number(!!props.scheduler) + (props.workers || []).reduce((n, x) => n + Number(x.Replicas), 0)
+)
+function save(restart) {
+  if (props.busy || props.blocked || invalid.value || (!restart && immediate.value)) return
+  emit('save', {
+    restart,
+    ...Object.fromEntries(
+      changed.value.map((k) => [k, k === 'healthPath' ? draft.value[k] : +draft.value[k]])
+    )
+  })
+}
+</script>
+<template>
+  <div class="runtimeForm">
+    <p v-if="loading" role="status">Reading runtime settings…</p>
+    <p v-else-if="!rows">Runtime settings unavailable.</p>
+    <form v-else @submit.prevent="save(true)">
+      <div class="between">
+        <h2>Runtime settings</h2>
+        <UButton
+          v-if="!draft"
+          variant="link"
+          class="btn"
+          :disabled="!Object.values(rows).some((r) => r.editable)"
+          @click="edit"
+          ><Icon name="pencil" :size="16" />Edit</UButton
+        >
+      </div>
+      <dl>
+        <div v-if="php">
+          <dt>Engine</dt>
+          <dd>FrankenPHP</dd>
+        </div>
+        <div v-for="(row, k) in rows" :key="k">
+          <dt>
+            {{ runtimeLabels[k]
+            }}<small>{{
+              !row.editable
+                ? row.reason === 'set_by_image'
+                  ? 'Set by the image'
+                  : row.hint || 'Fixed'
+                : runtimeHelp[k]
+            }}</small>
+          </dt>
+          <dd>
+            <template v-if="draft && row.editable">
+              <input
+                :type="k === 'healthPath' ? 'text' : 'number'"
+                class="taskInput"
+                :aria-label="runtimeLabels[k]"
+                v-model="draft[k]"
+                :disabled="busy"
+              />
+              <span v-if="runtimeProblem(k, draft[k], php)" class="red" role="alert">{{
+                runtimeProblem(k, draft[k], php)
+              }}</span>
+            </template>
+            <template v-else>
+              {{ row.active == null ? '—' : showValue(k, row.active) }}
+              <small v-if="pending(row)"
+                >{{ showValue(k, row.saved) }} · Saved · applies at the next restart</small
+              >
+            </template>
+          </dd>
+        </div>
+        <div v-for="[label, value] in extra" :key="label">
+          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
+          <dd>{{ value || '—' }}</dd>
+        </div>
+      </dl>
+      <template v-if="draft">
+        <div v-if="changed.length && !invalid" class="taskReview">
+          <strong>Review changes</strong>
+          <p v-for="key in review" :key="key">
+            {{ runtimeLabels[key] }} ·
+            <template v-if="String(draft[key]) === String(rows[key].active)">
+              The saved change to {{ showValue(key, rows[key].saved) }} will be cancelled.
+              {{ showValue(key, rows[key].active) }} stays in use.
+            </template>
+            <template v-else>
+              {{ showValue(key, rows[key].active) }} → {{ showValue(key, draft[key]) }}
+              <span v-if="!changed.includes(key)"> · Saved for the next restart</span>
+            </template>
+          </p>
+          <p v-if="rows.port.editable">
+            The site restarts. Visitors stay on the old container until the new one is healthy.
+          </p>
+          <p v-else>The upstream must answer the new health check before the switch.</p>
+          <p v-if="variables">A restart also applies your saved variables.</p>
+          <p v-if="workers?.length || scheduler">
+            Restarting ·
+            {{
+              [...workers.map((w) => w.Group + ' × ' + w.Replicas), ...(scheduler ? ['Scheduler'] : [])].join(
+                ', '
+              )
+            }}
+          </p>
+          <p v-if="rows.memory.editable">
+            Total {{ instances * draft.memory }} MiB across {{ instances }} containers<template v-if="free != null"> · {{ free }} MiB free</template>
+          </p>
+        </div>
+        <p v-if="immediate" class="taskHint taskGap">A new port or health path needs a restart.</p>
+        <p v-if="blocked" class="banner">{{ blocked }}</p>
+        <p v-if="error" role="alert" class="red">{{ runtimeError(error) }}</p>
+        <div class="taskRow taskGap">
+          <UButton
+            variant="link"
+            type="submit"
+            class="primary"
+            :disabled="invalid || !!blocked || busy"
+            :loading="busy"
+            >Save and restart</UButton
+          >
+          <UButton
+            variant="link"
+            class="btn"
+            :disabled="invalid || immediate || !!blocked || busy"
+            @click="save(false)"
+            >Save for later</UButton
+          >
+          <UButton variant="link" class="link" :disabled="busy" @click="draft = null">Cancel</UButton>
+        </div>
+      </template>
+      <p v-if="done" class="taskReview" role="status">{{ done }}</p>
+    </form>
+  </div>
+</template>

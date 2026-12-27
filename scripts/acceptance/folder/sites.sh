@@ -5,6 +5,7 @@
 # agent, API, Docker, Caddy, PostgreSQL and systemd. No network, no host files.
 # Arguments choose the parts, each in a guest of its own. ARCH=amd64 needs a
 # native host and a GUEST_IMAGE that already contains nftables.
+# PKG and PKG_SHA256 choose a release package. Otherwise the source is built.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 src=$PWD/scripts/acceptance/folder
@@ -22,14 +23,26 @@ if [[ $arch = arm64 ]]; then
   echo "4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69  $g/lab/nft.deb" | shasum -a 256 -c - >/dev/null
 fi
 export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
-for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
+if [[ -n ${PKG:-} ]]; then
+  echo "${PKG_SHA256:?Supply the checksum of the package}  $PKG" | shasum -a 256 -c - >/dev/null
+  mkdir "$g/pkg"
+  tar xzf "$PKG" -C "$g/pkg"
+  (cd "$g/pkg" && shasum -a 256 -c SHA256SUMS >/dev/null)
+  echo "package $(head -1 "$g/pkg/REVISION")"
+  for name in keelstead keelstead-agent keelstead-api; do cp "$g/pkg/$name" "$g/lab/$name"; done
+  # The units come from packaging/, so they must be those of the package.
+  for f in "$g"/pkg/*.service "$g"/pkg/*.socket; do cmp "$f" "packaging/systemd/${f##*/}"; done
+  for kind in sysusers tmpfiles; do cmp "$g/pkg/keelstead-api.$kind" "packaging/$kind.d/keelstead-api.conf"; done
+else
+  for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
+fi
 cp "$src/web.txt" "$g/web.go"
 go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
 cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$src/../setup/changes.py" "$g/lab/"
-# LAB_SCHEMA=29 or 30 repeats the same checks after the next upgrades.
-for v in 29 30; do
+# LAB_SCHEMA=29, 30 or 31 repeats the same checks after the next upgrades.
+for v in 29 30 31; do
   if [[ ${LAB_SCHEMA:-28} -ge $v ]]; then touch "$g/lab/schema-$v"; fi
 done
 # Private sites need the Caddy of a real installation, newer than the image's.
@@ -52,6 +65,19 @@ stuck(){ # container, where
   return 1
 }
 
+# What a check leaves behind when it fails.
+evidence(){
+  echo '-- the server after the failure'
+  timeout -k 10 90 podman exec "$1" bash -c '
+    systemctl --failed --no-pager --plain
+    docker ps -a --format "{{.Names}} {{.Image}} {{.Status}}"
+    df -h / /var/lib/docker; free -m
+    keelstead agent status; keelstead site list; keelstead job list | tail -20
+    # Caddy says so much that the others would be lost between it.
+    journalctl -n 40 --no-pager -o short-precise -u caddy | cut -c1-500
+    journalctl -n 120 --no-pager -o short-precise -u keelstead-agent -u keelstead-api -u docker | cut -c1-500' 2>&1 || true
+}
+
 # Stop and start the whole guest each time the script inside asks for it.
 reboots(){ # name, script, first write to stop at
   local id limit log=$g/$1-turn.log
@@ -70,7 +96,7 @@ reboots(){ # name, script, first write to stop at
     case $(grep -m1 '^STOP-' "$log" || true) in
     STOP-HARD) timeout -k 10 60 podman kill "$id" >/dev/null || { stuck "$id" 'the hard stop'; return; } ;;
     STOP-CLEAN) timeout -k 10 150 podman stop -t 90 "$id" >/dev/null || { stuck "$id" 'the clean stop'; return; } ;;
-    *) local result=0; wait "$turn" || result=$?; cat "$log"; return "$result" ;;
+    *) local result=0; wait "$turn" || result=$?; cat "$log"; [[ $result = 0 ]] || evidence "$id"; return "$result" ;;
     esac
     limit=$((SECONDS+60))
     while kill -0 "$turn" 2>/dev/null; do
@@ -93,15 +119,16 @@ guest(){ # name, script and arguments
   podman cp "$g/lab" "$id:/root/lab"
   if [[ -f $g/$name.tar ]]; then podman exec -i "$id" tar xf - -C /root <"$g/$name.tar"; fi
   # shellcheck disable=SC2086
-  podman exec "$id" python3 -B "/root/lab/"$2
+  podman exec "$id" python3 -B "/root/lab/"$2 || { local result=$?; evidence "$id"; return "$result"; }
 }
 
 part(){ # Then restore the full backup of the sites on a replacement host.
   local name=${1//[^a-z0-9]/-}
   if [[ $1 = reboot.py* ]]; then reboots "$name" reboot.py "${1#* }"; return; fi
+  if [[ $1 = 'extra/stops.py '* ]]; then reboots "$name" extra/stops.py "${1##* }"; return; fi
   if [[ $1 = 'changes.py stop '* ]]; then reboots "$name" changes.py "${1##* }"; return; fi
   guest "$name" "$1"
-  if [[ $1 = sites.py* || $1 = 'setup.py private' || $1 = extra/older.py ]]; then
+  if [[ $1 = sites.py* || $1 = 'setup.py private' || $1 = extra/older.py || $1 = extra/moving.py ]]; then
     podman exec "$(cat "$g/$name.id")" tar cf - -C /root out >"$g/$name-new.tar"
     podman rm -f -v "$(cat "$g/$name.id")" >/dev/null
     rm "$g/$name.id"

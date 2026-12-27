@@ -24,7 +24,7 @@ diff = 'sha256:' + hashlib.sha256(tar.getvalue()).hexdigest()
 base = 'application/vnd.docker.'
 layer = item(base + 'image.rootfs.diff.tar.gzip', gzip.compress(tar.getvalue(), mtime=0))
 for v in [1, 2]:
-    config = item(base + 'container.image.v1+json', {'architecture': 'arm64', 'os': 'linux', 'rootfs': {'type': 'layers', 'diff_ids': [diff]}, 'config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'KS_REV=' + str(v)], 'Entrypoint': ['/service'], 'User': '65532:65532'}})
+    config = item(base + 'container.image.v1+json', {'architecture': {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.uname().machine], 'os': 'linux', 'rootfs': {'type': 'layers', 'diff_ids': [diff]}, 'config': {'Env': ['PATH=/usr/local/bin:/usr/bin:/bin', 'KS_REV=' + str(v)], 'Entrypoint': ['/service'], 'User': '65532:65532'}})
     typ = base + 'distribution.manifest.v2+json'
     key = item(typ, {'schemaVersion': 2, 'mediaType': typ, 'config': config, 'layers': [layer]})['digest']
     open('/tmp/digest' + str(v), 'w').write(key)

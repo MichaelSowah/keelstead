@@ -1,0 +1,243 @@
+.taskField,
+.taskGrid label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-weight: 550;
+  margin: 14px 0 0;
+}
+.taskField small,
+.taskGrid small,
+.taskHint {
+  font-size: 13px;
+  color: var(--sub);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.taskInput {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+  line-height: 1.45;
+}
+.taskInput:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.taskInput:disabled {
+  color: var(--sub);
+  background: var(--hover);
+}
+.taskInput[aria-invalid='true'] {
+  border-color: var(--red);
+}
+textarea.taskInput {
+  resize: vertical;
+  min-height: 84px;
+}
+.taskGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.taskBody p,
+.taskBody .banner,
+.taskGap {
+  margin-top: 12px;
+}
+.taskBody p:first-child {
+  margin-top: 0;
+}
+.taskRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.taskRow > strong:first-child {
+  margin-right: auto;
+}
+.taskRow label {
+  margin: 0;
+}
+.taskLine {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.taskLine:first-child {
+  border-top: none;
+}
+.taskReview {
+  background: var(--hover);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.taskReview p + p {
+  margin-top: 6px;
+}
+.taskTable {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.taskTable table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+.taskTable td,
+.taskTable th {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.taskTable th {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 550;
+}
+.taskTable small {
+  display: block;
+  color: var(--sub);
+}
+.taskBody button.link,
+.taskReview button.link {
+  white-space: normal;
+}
+@media (max-width: 760px) {
+  .taskGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .taskTable :is(table, tbody, tr, td) {
+    display: block;
+    width: 100%;
+  }
+  .taskTable thead {
+    display: none;
+  }
+  .taskTable tr {
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .taskTable td {
+    display: grid;
+    grid-template-columns: 32% minmax(0, 1fr);
+    gap: 8px;
+    padding: 5px 0;
+    border: none;
+    white-space: normal;
+  }
+  .taskTable td:before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--sub);
+  }
+  .taskTable td:last-child {
+    display: block;
+    margin-top: 6px;
+  }
+  .taskTable td:last-child:before {
+    display: none;
+  }
+}
+.dialog .taskRow input:is([type='radio'], [type='checkbox']),
+.taskRow input:is([type='radio'], [type='checkbox']) {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--blue);
+  appearance: auto;
+  flex: none;
+}
+.taskBody label.taskRow {
+  margin-top: 12px;
+}
+.taskTable td button.link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.taskTable td {
+  white-space: normal;
+}
+.taskLine code,
+.taskReview code,
+.taskBody code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.taskTable code,
+.taskHint code,
+.taskBody code,
+.taskReview code,
+.taskLine code {
+  display: inline;
+  background: transparent;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+  font:
+    12px/1.55 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.taskTable {
+  margin-top: 14px;
+}
+.taskTable td:last-child .taskRow {
+  justify-content: flex-end;
+}
+.taskRow .word {
+  margin-top: 0;
+  background: var(--hover);
+  color: var(--ink);
+  padding: 4px 7px;
+}
+.taskTable td:last-child {
+  max-width: 310px;
+}
+.taskBody .command code,
+.taskLine .command code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .taskTable td[data-label] {
+    text-align: right;
+  }
+  .taskTable td[data-label]::before {
+    text-align: left;
+  }
+  .taskTable td[data-label] > small {
+    grid-column: 2;
+  }
+  .taskTable td[data-label] > button.link {
+    justify-self: end;
+  }
+  .taskTable td:last-child {
+    max-width: none;
+  }
+  .taskTable td:last-child .taskRow {
+    justify-content: flex-start;
+  }
+  .taskTable td:last-child button {
+    min-height: 34px;
+  }
+  .taskTable td[data-label='Command'] code {
+    text-align: right;
+  }
+}

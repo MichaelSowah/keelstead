@@ -86,7 +86,7 @@ func TestDatabasesUpgradeRefusals(t *testing.T) {
 	for mode, q := range map[string]string{
 		"wrong layout": "ALTER TABLE private_sites ADD COLUMN experimental TEXT",
 		"foreign keys": "PRAGMA foreign_keys=OFF",
-		"newer":        "PRAGMA user_version=31",
+		"newer":        "PRAGMA user_version=32",
 		"unfinished":   "UPDATE jobs SET finished_at=NULL",
 		"old":          "",
 		"no archive":   "",

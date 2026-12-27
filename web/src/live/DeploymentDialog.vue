@@ -11,6 +11,11 @@ import { typeIndex } from '../../dashboard/data.js'
 import { nextDaily } from '../presentation'
 import { needs } from '../update'
 import { errors } from './refusals.js'
+import { refusedAccess } from './image.js'
+import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
+import { servingChanges } from '../../dashboard/runtime.js'
+import ServingFields from '../../dashboard/ServingFields.vue'
+import ImageAccess from '../../dashboard/ImageAccess.vue'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
@@ -48,7 +53,7 @@ const approved = ref('')
 const sourcesReady = ref(false)
 const different = computed(() => action === 'approve-repository' && approved.value &&
   value.value.trim() && value.value.trim() !== approved.value)
-const value = ref(action === 'memory' ? model.memoryMiB ?? site.memoryMiB : '')
+const value = ref(action === 'memory' ? site.memoryMiB : '')
 const visibility = ref(stage || site.privatePreview ? 'local' : site.rev ? site.visibility : '')
 const truncated = ref(false)
 // A container release can choose its folder at launch, except where the
@@ -61,6 +66,13 @@ const folderLock = computed(() => !saved.value ? 'Could not read the folder. Thi
   : !saved.value.ready ? 'Upgrade the saved data on the server to choose a folder: ' + upgradeCommand
     : !stage && site.rev ? 'Production keeps this folder. Change it on staging, then promote it.' : '')
 const folderError = computed(() => places && !folderLock.value ? folderProblem(folder.value) : '')
+// The same goes for the port and health path. A proxy has only the path.
+const serves = action === 'launch'
+const serving = ref({})
+const servingError = computed(() => servingChoice(serving.value).error)
+const now = ref({ note: 'Reading the current settings…' })
+// A private image that a saved login or two-factor login would open.
+const locked = ref(null)
 const choices = [{ label: 'Local only', value: 'local' }, { label: 'Public internet', value: 'public' }]
 const controller = new AbortController()
 const signal = controller.signal
@@ -129,7 +141,8 @@ const input = computed(() => {
     case 'discard': return { candidateId: candidate.id }
     case 'root': return { folder: model.folder || null }
     case 'launch': return site.container ? { digest: value.value.trim(),
-      ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }) } : { origin: value.value }
+      ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }), ...servingChoice(serving.value).values }
+      : { origin: value.value, ...servingChoice(serving.value).values }
     case 'approve-origin': return { origin: value.value.trim() }
     case 'approve-repository': return { repository: value.value.trim() }
     case 'memory': return { memoryMiB: Number(value.value) }
@@ -166,7 +179,7 @@ const facts = computed(() => {
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ['Release',p.release],
-    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,['Schema','No pending migrations'],
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema','No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
@@ -180,14 +193,14 @@ const facts = computed(() => {
     ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
-    ['Pinned address', p.address], ['Digest', p.release], ...placed.value.facts, ['Health path', p.healthPath],
+    ['Pinned address', p.address], ['Digest', p.release], ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']
   ].filter(([,v]) => v)
 })
 const ready = computed(() => {
-  if (busy.value || invalidRuntime.value || !review.value && folderError.value) return false
+  if (busy.value || invalidRuntime.value || !review.value && (folderError.value || servingError.value)) return false
   const p = review.value
   if (promotion && !p && chooseOrigin && !value.value) return false
   if (promotion && p && !uncertain.value && (expired.value || (!checking.value && site.container && !schema.value))) return false
@@ -212,6 +225,7 @@ async function submit() {
   if (!ready.value) return
   busy.value = true
   problem.value = ''
+  locked.value = null
   let sent = false
   let p = review.value
   try {
@@ -287,22 +301,24 @@ async function submit() {
     if (e.code === 'reauth_required') uncertain.value = false
     if (uncertain.value) review.value = p
     else if (!review.value) key = submission = undefined
+    if (model.access && action === 'launch') locked.value = refusedAccess(e, approved.value)
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
-      : errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
+      : servingRefusal(e) || errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
   } finally {
     busy.value = model.sending = false
   }
 }
 onMounted(async () => {
   if (model.promoting && chooseOrigin) { value.value = site.stage.upstream; return submit() }
-  if (!editable || model.memoryMiB !== undefined) return submit()
+  if (!editable) return submit()
   if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
   busy.value = true
   try {
     const [sources, settings] = await Promise.all([readSources(site.id, signal),
-      places ? readSettings(site.id, signal).catch(() => null) : null])
+      serves ? readSettings(site.id, signal).catch(() => null) : null])
     signal.throwIfAborted()
     saved.value = settings?.folder || null
+    now.value = stage && !site.rev ? { note: 'The first staging release repeats production, including its port and health path.' } : servingNow(settings)
     folder.value = saved.value?.active || ''
     approved.value = sources.repository
     truncated.value = sources.truncated
@@ -377,6 +393,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>
+      <ServingFields v-if="serves" :disabled="busy || !now.active" :note="now.note" :proxy="!site.container" :active="now.active || {}" :changes="serving" @change="serving = $event" />
       <label v-if="action === 'activate'">Visibility
         <USelect v-model="visibility" :disabled="stage || site.privatePreview || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
         <small>{{ site.privatePreview ? 'Only you can open this private site.' : site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
@@ -415,6 +432,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <label v-if="review.uploads">Uploads<USelect class="ksSelect" aria-label="Uploads after creation" :disabled="busy || uncertain" v-model="files" :items="['Empty directory','Private copy']" /></label>
       <label>Expiry<USelect class="ksSelect" aria-label="Expiry after creation" :disabled="busy || uncertain" v-model="lifetime" :items="['Manual','7 days','14 days','30 days']" /></label>
     </div>
+    <ImageAccess v-if="locked" connected :info="locked" @action="(...args) => model.access.open(...args)" />
     <p v-if="problem" role="alert" :class="uncertain ? 'caution' : 'red'">{{ problem }}</p>
     </div>
     <div class="end">

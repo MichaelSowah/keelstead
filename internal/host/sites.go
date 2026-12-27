@@ -28,7 +28,15 @@ type SiteManager struct {
 }
 
 func Sites() SiteManager {
-	return SiteManager{production, Services, Supported, func() (candidateEngine, error) { return engine.Local() }, routing.System(), false, siteTools{}}
+	m := SiteManager{production, Services, Supported, nil, routing.System(), false, siteTools{}}
+	m.connect = func() (candidateEngine, error) {
+		d, err := engine.Local()
+		if err != nil {
+			return nil, err
+		}
+		return m.withSaved(d), nil
+	}
+	return m
 }
 
 func (m SiteManager) withInventory(write bool, fn func(*inventory.Store, inventory.Server) error) error {

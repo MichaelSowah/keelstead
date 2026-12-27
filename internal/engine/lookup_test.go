@@ -52,7 +52,7 @@ func TestLookup(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"Descriptor": map[string]string{"digest": tc.digest}, "Platforms": tc.platforms})
 			}))
 			defer srv.Close()
-			d := &Docker{lookupClient(t, srv)}
+			d := &Docker{api: lookupClient(t, srv)}
 			defer d.Close()
 			got, platform, err := d.Lookup(t.Context(), "ghcr.io/team/shop:1.0")
 			if !errors.Is(err, tc.want) || tc.want == nil && (got != digest || platform != map[bool]string{true: "", false: "linux/" + target.Architecture}[tc.platforms == nil]) {
@@ -79,7 +79,7 @@ func TestLookupTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer srv.Close()
 	defer close(release)
-	d := &Docker{lookupClient(t, srv)}
+	d := &Docker{api: lookupClient(t, srv)}
 	defer d.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()

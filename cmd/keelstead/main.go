@@ -28,6 +28,7 @@ const usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator create|reset|revoke
+  keelstead operator two-factor --remove
   keelstead audit export [--purge]
   keelstead queue export --to=5 --output=NEW_DIRECTORY
   keelstead agent status|pause|resume
@@ -82,6 +83,7 @@ const usage = `Keelstead — single-server host management
   keelstead site env unset DOMAIN KEY
   keelstead site env import DOMAIN --stdin
   keelstead site memory DOMAIN MIB
+  keelstead site runtime DOMAIN [--memory=MIB] [--grace=SECONDS] [--port=PORT] [--health=PATH] [--restart] [--expected-revision=N]
   keelstead site uploads DOMAIN --enable
   keelstead site seed SOURCE TARGET --baseline=ID --mask=/absolute/mask.json (--check | --confirm=TOKEN)
   keelstead site clone SOURCE TARGET (--prepare --expected-revision=N | --check=BASELINE_ID | --allocate=BASELINE_ID | --launch=BASELINE_ID)
@@ -240,6 +242,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			fmt.Fprintln(out, "Memory limit for new containers (MiB):", n)
 			return 0
 		}
+		if len(args) > 1 && args[1] == "runtime" {
+			return runtimeCommand(args[2:], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "uploads" {
 			if len(args) != 4 || args[3] != "--enable" {
 				fmt.Fprintln(errs, usage)
@@ -355,7 +360,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrReloadWarning):
+			errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

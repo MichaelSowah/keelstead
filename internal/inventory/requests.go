@@ -150,13 +150,19 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if strings.HasPrefix(op, "credential-") && state == "failed" && result == "refused before changes" {
+			return s.finishRequest(id, state, result)
+		}
 		if op == "setup" || op == "setup-continue" {
 			return s.finishSetup(id, state, result)
 		}
-		if op == "update" || op == "publish" {
+		if op == "update" || op == "publish" || op == "runtime" || op == "stage-runtime" {
 			outcome := s.UpdateOutcome
-			if op == "publish" {
+			switch op {
+			case "publish":
 				outcome = s.PublishOutcome
+			case "runtime", "stage-runtime":
+				outcome = s.RuntimeOutcome
 			}
 			st, info, e := outcome(id)
 			if e != nil {

@@ -15,9 +15,18 @@ export const creates = (f: { type: number; preset: string; source: string }) =>
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
-  image_private: 'This image does not exist or is private. Only public images work today.',
+  image_private: 'This image does not exist or is private.',
+  credential_refused: 'The registry did not accept the saved user name and token.',
+  two_factor_required: 'Private images need two-factor login.',
   wrong_platform: 'This image was not built for this server’s processor. Build it for the right platform.',
   registry_unreachable: 'The registry did not answer. Nothing was changed. Try again.'
+}
+// Where an image is, and the first part of its path. Docker Hub has no host.
+export function registryOf(image: string) {
+  const [first, ...rest] = image.trim().split('@')[0].split('/')
+  const host = rest.length > 0 && (/[.:]/.test(first) || first === 'localhost')
+  const path = host ? rest : [first, ...rest]
+  return { registry: host ? first.toLowerCase() : 'docker.io', owner: path.length > 1 ? path[0].toLowerCase() : '' }
 }
 export const imageProblem = (code: string) => Object.hasOwn(imageProblems, code) ? imageProblems[code] : ''
 
@@ -89,7 +98,7 @@ export function setupView(job: SetupJob, name: string) {
   if (job.state === 'succeeded') return view('done', 'Ready ' + name, own ? 'Your private preview is ready.' : 'Your site is online.')
   if (!['failed', 'cancelled'].includes(job.state))
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
-  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : (own && job.resultCode === 'switch_failed' ? 'The site passed its checks but the private preview could not be opened.' : setupResult(job.resultCode)) || jobResult(job.state, job.resultCode)) +
+  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : (own && job.resultCode === 'switch_failed' ? 'The site passed its checks but the private preview could not be opened.' : (job.failure?.healthPath ? '' : setupResult(job.resultCode))) || jobResult(job.state, job.resultCode, job.operation, job)) +
     (job.resultCode === 'migration_failed' && validID(job.safetyBackup!) ? ' The backup made before it is ' + job.safetyBackup + '.' : '')
   if (!job.siteActive) return view('stopped', 'The site wasn’t created', cause + ' Nothing was created.', ['change'])
   const actions = job.next === 'continue' ? ['continue', 'overview'] : ['overview']

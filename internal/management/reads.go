@@ -94,7 +94,7 @@ type SuspendedGroup struct {
 }
 
 // Release is one published revision of a site. Action is "deploy",
-// "rollback", "promote", "cutover", "publish", "restart" or "other"; Visibility is
+// "rollback", "promote", "cutover", "publish", "restart", "runtime" or "other"; Visibility is
 // "public" or "local"; Source is "ci" or "operator". Image references and
 // actor IDs never leave the agent.
 type Release struct {
@@ -232,6 +232,8 @@ type SiteSettings struct {
 	Variables     []Variable `json:"variables"`
 	Pending       bool       `json:"pending"`
 	Folder        SiteFolder `json:"folder"`
+	// Port, health path, memory and grace period, running and saved.
+	Runtime *RuntimeSettings `json:"runtime,omitempty"`
 }
 
 // SiteFolder is what the active release serves from or starts in. Active is
@@ -379,12 +381,17 @@ var AuditEvents = map[string]bool{
 	"database-user-password.accepted": true, "database-user-password.transition": true,
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
+	"credential-add.accepted": true, "credential-add.transition": true,
+	"credential-replace.accepted": true, "credential-replace.transition": true,
+	"credential-remove.accepted": true, "credential-remove.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
 	"stage-approve-origin.accepted": true, "stage-approve-origin.transition": true,
 	"stage-memory.accepted": true, "stage-memory.transition": true,
+	"runtime.accepted": true, "runtime.transition": true,
+	"stage-runtime.accepted": true, "stage-runtime.transition": true,
 	"stage-launch.accepted": true, "stage-launch.transition": true,
 	"stage-root.accepted": true, "stage-root.transition": true,
 	"stage-discard.accepted": true, "stage-discard.transition": true,
@@ -415,6 +422,7 @@ var AuditEvents = map[string]bool{
 	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "preview.open": true, "backup.accepted": true, "backup.transition": true,
+	"two_factor.on": true, "two_factor.off": true, "two_factor.remove": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
 }
@@ -593,6 +601,8 @@ type JobStatus struct {
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
+	// Registry is where the image is that a job could not download.
+	Registry           string `json:"registry,omitempty"`
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
@@ -600,6 +610,8 @@ type JobStatus struct {
 	// after it ended without switching: "continue" or "deploy".
 	Stages []Stage `json:"stages,omitempty"`
 	Next   string  `json:"next,omitempty"`
+	// Failure is set if a new version did not answer or did not fit.
+	Failure *Failure `json:"failure,omitempty"`
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`
@@ -707,6 +719,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/storage" {
 		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/credentials" {
+		req.Action = "credentials"
 		return
 	}
 	if r.URL.Path == "/api/v1/server/settings" {

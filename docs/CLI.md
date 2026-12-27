@@ -11,7 +11,8 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | Local root command | Effect |
 |---|---|
 | `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
-| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. |
+| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Stored credentials for private images stay, and stay locked until two-factor login is on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
 | `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
@@ -382,7 +383,7 @@ Read the [installation guide](INSTALLATION.md) before running the CLI as root on
 | `keelstead recovery status` | Show pending download, confirmed download or mounted export status. |
 | `keelstead recovery export` | Stream only the pending age ciphertext to redirected output. Run from a workstation over SSH without a pseudo-terminal. |
 | `keelstead recovery confirm --sha256 CHECKSUM` | Compare the downloaded file's digest and clear the pending download on a match. |
-| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change. |
+| `keelstead doctor` | Check host paths and permissions, inventory, local key, recovery state, Docker Engine, Caddy, PostgreSQL and MySQL if it is installed. Warn if visitors can be dropped when routes change, or if the server clock is not synchronised. |
 | `keelstead version` | Print the build version on the workstation or server. |
 
 ### Exit codes
@@ -419,7 +420,7 @@ All site commands require completed recovery. Container preview and private laun
 
 ## Private candidates
 
-Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. The host must be able to pull the image anonymously. See [restricted CI deployment](#restricted-ci-deployment) for delegation.
+Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. The image must be public, or covered by a [credential for private images](SECURITY.md#private-images) saved in the dashboard. See [restricted CI deployment](#restricted-ci-deployment) for delegation.
 
 | Command | Result |
 |---|---|
@@ -531,6 +532,30 @@ Resolve any open candidate first. These policies apply to newly created PHP, Go,
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
+### Port, health path and grace period
+
+**New in v0.4.3.** This needs [schema 31](#inventory-schema-31).
+
+```bash
+# Save for the next restart or deployment
+keelstead site runtime orders.example.com --memory=512 --grace=30
+# Save and restart now, in one step
+keelstead site runtime orders.example.com --port=3000 --health=/up --restart
+```
+
+| Option | Value |
+|---|---|
+| `--port` | Where the application listens in its container, 1 to 65535 without 10000 to 19999 |
+| `--health` | The path that answers HTTP 200 |
+| `--memory` | 128 to 65536 MiB, at least 256 for PHP |
+| `--grace` | 1 to 60 seconds to finish requests when a container is replaced or stopped. The default is 15. |
+
+- **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
+- **A restart also applies what was saved earlier**, such as memory, grace period and variables.
+- **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
+- **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
+- **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
+
 ### Interrupted upload allocation
 
 A failed first directory creation leaves uploads disabled. Correct the
@@ -573,7 +598,7 @@ These commands work with all three container types. Status and list observe the 
 | Command | Behavior |
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
-| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container with a 15-second grace period. The container, revision and release remain recorded. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. |
 | `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 
@@ -759,7 +784,7 @@ keelstead site purge "$ENVIRONMENT_UUID" --check
 
 A bare `keelstead site purge UUID` produces the same read-only preview. A plain preview accepts only one exact UUID and never issues a confirmation. It prints referenced inventory rows, deployments, release IDs, managed paths, logical sizes, database and role identities, retained history, local receipts and blockers. An exit status of 0 means the inspection completed without detected blockers. Status 1 means blocked or unavailable, and 2 means invalid arguments. No result authorizes removal.
 
-Use inventory 18 or later and queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
+Use inventory 18 or later and queue layout 6 or 7 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4) for the preview. A missing queue, unsafe path, unknown dependency or unavailable service prevents a complete result. Settle other activity and investigate any reported conflict separately. Listing reads only the inventory and also works on older inventories. The figures estimate logical data size. They exclude unknown resources, SQLite page reuse, images and retained copies. Receipts cannot prove that an archive contains the target. See the [recovery design](milestones/v0.3.7-recovery.md).
 
 The [preview](milestones/v0.3.7.md#step-d--read-only-preview) leaves the site retired. Only retired **leaf environments** can qualify for [permanent removal](BACKUP-RECOVERY.md#planned-retired-data-removal). No other environment, including another retired one, may depend on the target's history or share its release ID.
 
@@ -836,6 +861,26 @@ keelstead doctor
 
 Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no database name or password. An interrupted upgrade leaves 29 or 30 complete. Repeat the command to see which.
 
+## Inventory schema 31
+
+**New in v0.4.3.** Installing v0.4.3 changes no data. A server on schema 30 keeps every feature of v0.4.2 and can still [return to v0.4.2](UPGRADE-v0.4.3.md#return-to-v042). Schema 31 adds [two-factor login](SECURITY.md#two-factor-login), credentials for private images, and a port, health path and grace period you can change. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.2 cannot open schema 31.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 30 upgrade](#inventory-schema-30) first. The command refuses to skip a step.
+2. Let running work finish, settle private releases, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup with v0.4.3, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=31 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no port, health path or limit. An interrupted upgrade leaves 30 or 31 complete. Repeat the command to see which.
+
+The agent then moves its [queue to schema 7](JOBS.md#queue-7-on-v043) by itself, at its next start or when you first turn on two-factor login.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -846,7 +891,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.2 accepts the inventory layouts 26 to 30 and queue layout 6. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layouts 6 and 7. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -856,7 +901,7 @@ Recovery neither migrates the schema nor resumes jobs or removals. Recheck host 
 
 ## Permanently remove a retired environment
 
-**Use disposable targets for rehearsal.** Permanent removal needs inventory 27 or later, queue layout 6 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
+**Use disposable targets for rehearsal.** Permanent removal needs inventory 27 or later, queue layout 6 or 7 (v0.3.9 needs 5, v0.3.7 and v0.3.8 need 4), local root and a controlling terminal. Keep all other administrators and automation away from the target, including direct changes to PostgreSQL, systemd, Docker or the filesystem. Settle pending jobs and review holds. Stop any active target backup timer. Do not remove its unit files by hand.
 
 1. Run the [plain preview](#inspect-retired-environments). Match the archived domain, application, environment UUID and any replacement. Resolve every blocker. A domain may now belong to a different site.
 2. Take a **new full host backup** after retirement. [Verify both copies](BACKUP-RECOVERY.md#encrypted-backups), including the decrypted manifest on your workstation. Keep the recovery identity off the host. Check the retirement coverage digest, exact UUID, captured status and fingerprint. A site or fallback backup is insufficient.

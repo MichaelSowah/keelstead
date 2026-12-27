@@ -1,0 +1,34 @@
+<script setup>
+defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: Object })
+defineEmits(['include', 'backup', 'review'])
+</script>
+<template>
+  <section class="taskGap">
+    <h3>Commands</h3>
+    <p v-if="database">
+      Database · <strong>{{ database.name }}</strong>
+    </p>
+    <p v-if="!approved" class="banner">
+      Confirm these commands with your password before they run again.
+      <UButton type="button" variant="link" class="link" @click="$emit('review')">Open Deployments → Commands</UButton>
+    </p>
+    <p v-if="!commands.length">No commands saved.</p>
+    <UCheckbox
+      v-for="(cmd, i) in commands"
+      :key="i"
+      :disabled="!approved"
+      :model-value="cmd.include"
+      :label="(cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
+      @update:model-value="$emit('include', i, $event)"
+    />
+    <UCheckbox
+      label="Back up first"
+      :disabled="commands.some((c) => c.migration && c.include)"
+      :model-value="backup"
+      @update:model-value="$emit('backup', $event)"
+    />
+    <small v-if="commands.some((c) => c.migration && c.include)"
+      >Required for migrations. Changes to the database stay after a rollback.</small
+    >
+  </section>
+</template>

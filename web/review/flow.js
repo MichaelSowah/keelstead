@@ -1,7 +1,11 @@
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
+import {setupOperations,domains} from './operations.js'
+import {execution,inspect,commandSteps,runCommand} from './commands.js'
 import { dataMessages } from '../src/dataMessages.ts'
 import { databaseBlock, databaseProblem, nameProblem, driverMessage } from '../dashboard/database.js'
+import {current,stampRelease,applyRuntime,pendingLimits} from './runtime.js'
+import {runtimeError} from '../dashboard/runtime.js'
 import { sampleDatabase, applySaved } from './databases.js'
 import { reactive, watch } from 'vue'
 import {
@@ -63,6 +67,7 @@ function buildSite(f) {
   }
   if (a.container) {
     a.settings['HTTP port'] = String(f.port)
+    a.settings['Grace period'] = '15 seconds'
     a.settings['Health path'] = f.health
     a.settings['Memory limit'] = f.memory + ' MB'
     if (f.database) {
@@ -87,6 +92,7 @@ function buildSite(f) {
         })
     }
   }
+  stampRelease(a)
   return a
 }
 const secret = (name) => ({ name, value: null, secret: true, hidden: false, pending: false })
@@ -144,10 +150,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       (name) => exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
     )
   }
-  function submit() {
+  function submit({password}={}) {
+    if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
+    if(f.source==='image' && !s.access.allowed(f.image))return
     const a = buildSite(f)
     const db = a.db[0]
     if (db) {
@@ -177,7 +185,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         (a.db[0].engine === 'mysql-8.0' ? 'MySQL 8.0' : 'PostgreSQL 16') + ' · ' + db.name
       ])
     steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
-    if (isLaravel(f) && f.database && f.migrate) steps.push(['Running database migrations', 'Create tables'])
+    const commands=execution(a.container?f.commandSet:null)
+    if(a.container){
+      a.initialCommands=f.commandSet
+      a.deployedSet=1
+    }
+    commandSteps(steps,commands)
     steps.push([
       f.private ? 'Opening your private preview' : 'Putting the site online',
       f.private ? a.name : 'HTTPS · ' + f.domain
@@ -186,7 +199,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     function start() {
       flow.form = defaults()
       flow.expanded = {}
-      run({ a, steps, daily, creating: true })
+      run({ a, steps, commands, daily, creating: true })
     }
     if (!a.privatePreview && localService(a)) expose(a, a.settings.Upstream, start)
     else start()
@@ -206,6 +219,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
 
   function update(a) {
+    setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
     const kind = a.sourceKind || (a.type === 4 ? 'proxy' : a.type === 2 ? 'files' : 'image')
@@ -213,6 +227,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.plan = {
       a,
       kind,
+      active:current(a),serving:{},
       revision: a.rev,
       stopped: a.stopped,
       origin: s.page,
@@ -226,18 +241,28 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
             : a.settings.Source,
       changes: git ? changes(a) : [],
       title: git ? changes(a)[0] : 'Release r' + (a.rev + 1),
-      migrate: false,
+      ...a.container&&a.ops?{
+        approved:a.ops.commands.approved,
+        set:a.ops.commands.set,
+        commands:execution(a.ops.commands).map(c=>({...c,include:a.ops.commands.approved}))
+      }:{},
+      migrate: !!(a.container&&a.ops?.commands.approved&&a.ops.commands.migration?.text),
       migration: git && !!a.db.length && !a.updated,
-      backup: !!a.db.length,
+      backup: a.container||!!a.db.length,
       scenario: 'success',
       error: ''
     }
     show('update', a.id)
   }
 
-  function deploy() {
+  function deploy({password}={}) {
     const p = flow.plan
+    if(p.migrate&&p.a.retryMigration&&!password)return p.error='Confirm your password before retrying the migration.'
+    if(password==='wrong')return p.error='The password is not correct.'
+    if(p.commands&&p.set!==p.a.ops.commands.set)return p.error='The commands changed. Open a fresh deployment review.'
     const { a, source, kind, migrate } = p
+    if(kind==='image' && !s.access.allowed(source))return
+    if(p.serving.healthPath==='/missing')return p.error=runtimeError({code:'checks_failed',...p.active,...p.serving})
     const backup = migrate || p.backup
     if (backup && databaseBlock(a)) return (p.error = databaseBlock(a))
     if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
@@ -251,8 +276,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const steps = []
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
     steps.push(['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source])
-    steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
-    if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
+    steps.push(['Testing the update privately', 'GET ' + (p.serving.healthPath || a.settings['Health path'] || '/')])
+    commandSteps(steps,p.commands||[])
     steps.push([
       a.privatePreview ? 'Updating the preview' : 'Switching visitors to the update',
       'Activate r' + (a.rev + 1)
@@ -280,8 +305,16 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.runs = flow.runs.filter((r) => r.a.id !== a.id)
     flow.runs.unshift({ ...spec, step: 0, status: 'running', task })
     const r = flow.runs[0]
+    task.commandResult={commands:r.commands,creating}
+    a.lastCommands=task.commandResult
     progress(r)
+    const missing=r.commands?.find(c=>c.include&&c.missing)
+    if(missing){
+      for(const c of r.commands)c.state=c===missing?'program_missing':'skipped'
+      return fail('commands')
+    }
     function fail(status) {
+      for(const c of r.commands||[])if(['running','waiting'].includes(c.state))c.state='skipped'
       r.status = status
       task.state = 'Failed'
     }
@@ -291,9 +324,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (r.backup && r.step === 0) {
         const backup = makeBackup(a)
         backup.verified = true
-        r.backupID = backup.id
+        task.commandResult.backupID=r.backupID = backup.id
       }
-      if (r.scenario === 'migration' && r.migrate && r.step === 3) {
+      const failed=runCommand(r)
+      if(failed==='commands')return fail('commands')
+      if (failed==='migration') {
         r.message = 'MySQL migration stopped. Check the database and verified backup #' + r.backupID + '.'
         return fail('migration')
       }
@@ -305,7 +340,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         ])
         return fail(r.scenario)
       }
+      const next=r.commands?.find(c=>c.index===r.step+1)
+      if(next)next.state='running'
       if (++r.step < steps.length) return setTimeout(tick, 1050)
+      if(r.set)a.deployedSet=r.set
       if (creating) {
         if (exists(a.name)) return fail('changed')
         s.sites.unshift(a)
@@ -322,10 +360,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
+        applyRuntime(a,r.serving)
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
         if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
         a.updated = true
       }
+      if(a.sourceKind==='image'||r.kind==='image')s.access.use(a.settings.Source,a)
       task.state = 'Succeeded'
       r.status = 'done'
       r.message = creating
@@ -375,19 +415,15 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       for (const schedule of s.schedules) {
         if (schedule.Scope === temporary) schedule.Scope = domain
       }
-      if (a.routing) {
-        for (const config of [a.routing.draft, a.routing.history[0].data]) {
-          if (config.primary === temporary) config.primary = domain
-          delete config['alias:' + temporary]
-        }
-      }
       a.privatePreview = false
+      if(a.ops)a.ops.domains=domains(a,s,exists)
       job('Site published', a.name)
       result(a, a.name + ' is online over HTTPS.')
     }
     confirm(
       'Put site online?',
-      'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS.',
+      'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. Put online runs no commands.'+
+      (a.ops?.commands&&a.deployedSet!==a.ops.commands.set?' The new commands run with the next deployment.':''),
       local ? 'Review public access' : 'Put online',
       ({ Domain }) => {
         if (local) expose(a, a.settings.Upstream, () => putOnline(Domain), Domain)
@@ -460,6 +496,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function restart(a, combined = false) {
     if (!a.container || a.stopped || a.retired || deploying(a)) return
+    pendingLimits(a)
     const applying = a.restartRequired
     applySaved(a)
     a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''
@@ -480,7 +517,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       return { available: true }
     },
     page: '',
-    form: defaults(),
+    commands:{inspect},form: defaults(),
     expanded: {},
     runs: [],
     run: null,

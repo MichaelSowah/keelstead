@@ -41,15 +41,28 @@ func (d *Docker) checkMemory(ctx context.Context, s site.Site) error {
 
 var ErrInsufficientMemory = errors.New("insufficient host memory")
 
+// MemoryError says how much memory had to be free on this server, and how
+// much was. Both include nothing of what already runs.
+type MemoryError struct{ Needed, Free int64 }
+
+func (e *MemoryError) Error() string {
+	return fmt.Sprintf("%v: %d MiB needed with 256 MiB reserve, %d MiB free", ErrInsufficientMemory, e.Needed, e.Free)
+}
+func (e *MemoryError) Unwrap() error { return ErrInsufficientMemory }
+
 // MemAvailable already accounts for the live application's resident pages.
 // Also require room in physical RAM for both limits and host overhead.
 func capacity(info string, active, next int64) error {
 	total, avail := memoryMiB(info)
 	if total < active+next+reserve || avail < next+reserve {
-		return fmt.Errorf("%w for overlapping containers and 256 MiB reserve", ErrInsufficientMemory)
+		// Never call memory free that the limit of the running container covers.
+		return &MemoryError{next + reserve, max(0, min(avail, total-active))}
 	}
 	return nil
 }
+
+// MemoryReserve stays free for the server itself, in MiB.
+const MemoryReserve = reserve
 
 const reserve int64 = 256
 
@@ -81,7 +94,7 @@ func checkAvailableWithPending(s site.Site, pending int64) error {
 
 func availableForStart(available, limit, pending int64) error {
 	if available < limit+pending+reserve {
-		return fmt.Errorf("%w to start container and retain 256 MiB reserve", ErrInsufficientMemory)
+		return &MemoryError{limit + pending + reserve, available}
 	}
 	return nil
 }

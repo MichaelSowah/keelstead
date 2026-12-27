@@ -48,7 +48,7 @@ func DisableAccess(ctx context.Context, path string) error {
 		}
 		return nil
 	}
-	if v != 3 && v != 4 && v != 5 && v != queueSchemaVersion {
+	if v != 3 && v != 4 && v != 5 && !knownQueue(v) {
 		return errors.New("unsupported queue version")
 	}
 	return (&Admin{db}).Control(ctx, "api.disable")
@@ -60,7 +60,7 @@ func OpenAdmin(path string) (*Admin, error) {
 		return nil, e
 	}
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != queueSchemaVersion {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || !knownQueue(version) {
 		db.Close()
 		return nil, errors.New("start the matching agent to upgrade queue.db before managing the operator")
 	}

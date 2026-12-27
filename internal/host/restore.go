@@ -400,7 +400,16 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 			if images[image] != "" {
 				continue
 			}
-			id, err := d.Pull(ctx, image)
+			id, err := d.Pull(withLogins(ctx, db, key), image)
+			if err != nil {
+				// The login in an old backup may have expired. An image that
+				// someone put on this server by hand is as good.
+				_, digest, _ := strings.Cut(image, "@")
+				id, err = recordedImage(ctx, d, image, err, rev.Release.ImageID, digest)
+			}
+			if code := pullRefusal(err); code != "" {
+				return fmt.Errorf("retrieve retained image for %s: %w (%s). Download it with docker login and docker pull %s, then repeat the restore", s.Domain, err, code, image)
+			}
 			if err != nil {
 				return fmt.Errorf("retrieve retained image for %s: %w", s.Domain, err)
 			}

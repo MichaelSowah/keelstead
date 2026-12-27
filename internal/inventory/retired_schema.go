@@ -24,6 +24,9 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"credentials":         {31, "keep", "", ""},
+		"release_serving":     {31, "delete", "job_id=candidates.job_id", candidate},
+		"site_limits":         {31, "delete", "site_id=sites.id", site},
 		"visible_settings":    {30, "delete", "site_id+name+revision=settings.site_id+name+revision", site},
 		"database_accounts":   {30, "delete", "database_id=jobs.id site_id=sites.id job_id=jobs.id", site},
 		"database_names":      {30, "delete", "database_id=jobs.id site_id=sites.id", site},

@@ -24,6 +24,9 @@ func (s Site) CheckHTTP(ctx context.Context, port uint16) error {
 }
 
 func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
+	// A waiting version answers where it was told to, not where the one that
+	// is online does.
+	s = s.As(s.Candidate)
 	if err := s.Validate(); err != nil {
 		return err
 	}

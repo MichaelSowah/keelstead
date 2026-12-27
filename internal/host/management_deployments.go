@@ -37,6 +37,10 @@ var (
 func (m SiteManager) artifact(s site.Site, c site.Candidate) (management.Artifact, error) {
 	a, err := deploymentArtifact(s, c)
 	a.Folder, a.Files = c.Folder, m.served(s, c)
+	if s.Type != "static" {
+		at := s.As(c)
+		a.Port, a.Health, a.RanWith = at.Port, at.Health, ranWith(s, c)
+	}
 	return a, err
 }
 

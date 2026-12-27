@@ -37,6 +37,9 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		if out.Folder.Ready, e = db.FoldersReady(); e != nil {
 			return e
 		}
+		if out.Runtime, e = runtimeSettings(db, s); e != nil {
+			return e
+		}
 		if s.Direct() {
 			return nil
 		}
@@ -88,6 +91,9 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		defer cancel()
 		out.LiveMemoryMiB = m.liveMemory(probe, active)
+		if v := out.Runtime.Memory; v.Active == nil && out.LiveMemoryMiB != nil {
+			v.Active = *out.LiveMemoryMiB
+		}
 		if active.Uploads {
 			out.Mount, out.ProcessMount = m.uploadMounts(probe, active, ps)
 		}
