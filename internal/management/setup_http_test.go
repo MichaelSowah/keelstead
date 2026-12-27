@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 const setupKey = "ac676ae9-313d-4ee6-be44-277d3cc23054"
@@ -266,6 +268,38 @@ func TestDatabaseFieldReplies(t *testing.T) {
 		field, _ := got["field"].(string)
 		if w.Code != tc.status || got["code"] != tc.code || field != tc.field {
 			t.Error(tc.body, w.Code, got)
+		}
+	}
+}
+
+// Ten long commands with quotes are larger as JSON than a body may be. Each
+// command alone is fine, so the answer has to name the size.
+func TestLargeCommandSetReplies(t *testing.T) {
+	set := site.CommandSet{Migration: &site.Command{Text: "sh -c '" + strings.Repeat(`"`, 4000) + "'", Limit: 1}}
+	for range site.MaxDeployCommands {
+		set.Commands = append(set.Commands, *set.Migration)
+	}
+	if err := set.Valid(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(set)
+	if err != nil || len(raw) <= MaxSetup {
+		t.Fatal(len(raw), err)
+	}
+	const id = "11111111-1111-4111-8111-111111111111"
+	save := []byte(`{"commandSet":` + string(raw) + `}`)
+	for path, body := range map[string][]byte{
+		"environments/setup/preview":                    setupForm(map[string]any{"commandSet": json.RawMessage(raw)}),
+		"environments/" + id + "/commands-save/preview": save,
+	} {
+		w := setupPost(path, "", body, func(q *Request) Response {
+			if q.Action != "invalid_post" || q.Body != nil {
+				t.Error("forwarded a refused form", q.Action)
+			}
+			return Response{Code: "invalid", ID: "one"}
+		})
+		if w.Code != 413 || !strings.Contains(w.Body.String(), `"setup_too_large"`) {
+			t.Error(path, w.Code, w.Body.String())
 		}
 	}
 }

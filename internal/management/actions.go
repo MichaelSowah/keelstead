@@ -336,6 +336,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused.Variable = in.Name
 				}
 			}
+			if commandsAction(op) && int64(len(data)) > limit {
+				refused.Code = "setup_too_large"
+			}
 			if certificateAction(op) && certificateTooLarge(data) {
 				refused.Code = "value_too_large"
 			}
