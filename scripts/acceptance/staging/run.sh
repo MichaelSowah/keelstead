@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Only in a disposable ARM64 Podman VM. No host volumes or host networking.
+# Only in a disposable guest. No host volumes or host networking. ARCH=amd64
+# needs a native host and a GUEST_IMAGE that already contains nftables.
+# LAB_CADDY replaces the Caddy of the image.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 src=$PWD/scripts/acceptance/staging
@@ -11,17 +13,28 @@ cleanup(){
   rm -rf "$g"
 }
 trap cleanup EXIT
-cp "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "$g/nft.deb"
-echo "4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69  $g/nft.deb" | shasum -a 256 -c -
+arch=${ARCH:-arm64}
+add=()
+if [[ $arch = arm64 ]]; then
+  cp "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "$g/nft.deb"
+  echo "4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69  $g/nft.deb" | shasum -a 256 -c -
+  add+=(nft.deb)
+fi
+if [[ -n ${LAB_CADDY:-} ]]; then cp "$LAB_CADDY" "$g/caddy"; add+=(caddy); fi
 cp "$src/service.txt" "$g/service.go"
 cp "$src/registry.py" "$g/"
-export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
+export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 go build -o "$g/service" "$g/service.go"
 printf '{"Replace":{"%s/internal/host/lab_real_test.go":"%s/real.txt"}}\n' "$PWD" "$src" >"$g/overlay.json"
 go test -c -overlay="$g/overlay.json" ./internal/host -o "$g/real.test"
-podman run -d --rm --network=none --systemd=always --privileged --pull=never localhost/keelstead-step-a:lab >"$g/cid"
+podman run -d --rm --network=none --systemd=always --privileged --pull=never "${GUEST_IMAGE:-localhost/keelstead-step-a:lab}" >"$g/cid"
 id=$(cat "$g/cid")
-for file in nft.deb service registry.py real.test;do podman cp "$g/$file" "$id:/tmp/$file";done
+# systemd mounts and cleans /tmp while it starts.
+for _ in {1..60}; do
+  case $(podman exec "$id" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
+  sleep 1
+done
+for file in ${add[@]+"${add[@]}"} service registry.py real.test;do podman cp "$g/$file" "$id:/tmp/$file";done
 testname=TestDashboardLiveLab
 if [[ ${LARAVEL_LIFECYCLE:-0} = 1 ]]; then
   base=$src/../processes
@@ -41,7 +54,10 @@ fi
 podman exec -i -e TESTNAME="$testname" "$id" bash -se <<'END'
 test -f /run/.containerenv
 test "$(ls /sys/class/net)" = lo
-dpkg-deb -x /tmp/nft.deb /
+if [ -f /tmp/nft.deb ]; then dpkg-deb -x /tmp/nft.deb /; fi
+# An image can start its own with other settings.
+systemctl stop docker.socket docker caddy 2>/dev/null || true
+if [ -f /tmp/caddy ]; then install -m 0755 /tmp/caddy /usr/bin/caddy; fi
 mkdir -p /etc/docker
 echo '{"storage-driver":"vfs","features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
 systemd-run --unit=registry.service /usr/bin/python3 /tmp/registry.py
