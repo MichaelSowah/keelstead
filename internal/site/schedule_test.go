@@ -77,6 +77,9 @@ func TestScheduleRefusals(t *testing.T) {
 		"*/0 * * * *": "minute", "5/15 * * * *": "minute", "1-5-7 * * * *": "minute", "1, * * * *": "minute",
 		"*/2/2 * * * *": "minute", "mon * * * *": "minute", "20-10 * * * *": "minute", "+5 * * * *": "minute",
 		"-5 * * * *": "minute", "*-5 * * * *": "minute", "99999999999999999999 * * * *": "minute", "*/99999999999999999999 * * * *": "minute",
+		// A step past the end of its range would run once, which nobody means.
+		"*/61 * * * *": "minute", "0-59/90 * * * *": "minute", "10-20/12 * * * *": "minute", "* */25 * * *": "hour",
+		"* * */32 * *": "day of month", "* * * */13 *": "month", "* * * * */8": "day of week", "* * * * 0-7/8": "day of week", "* * * * mon-fri/6": "day of week",
 	} {
 		var wrong *ScheduleError
 		if _, err := ParseSchedule(line); !errors.As(err, &wrong) || wrong.Field != field {
@@ -87,6 +90,15 @@ func TestScheduleRefusals(t *testing.T) {
 		var wrong *ScheduleError
 		if _, err := ParseSchedule(line); !errors.As(err, &wrong) || wrong.Field != "" {
 			t.Errorf("%q: %v", line, err)
+		}
+	}
+}
+
+// The largest step still says something true: every 60 minutes, every 24 hours.
+func TestLargestStep(t *testing.T) {
+	for _, line := range []string{"*/60 * * * *", "10-20/11 * * * *", "0 */24 * * *", "0 0 */31 * *", "0 0 1 */12 *", "0 0 * * */7", "0 0 * * mon-fri/5"} {
+		if _, err := ParseSchedule(line); err != nil {
+			t.Error(line, err)
 		}
 	}
 }

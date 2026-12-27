@@ -62,7 +62,8 @@ type Schedule struct {
 const horizon = 16 * 366
 
 // ParseSchedule reads five fields with lists, ranges, steps and names. A step
-// needs a star or a range: programs disagree about what 5/15 means.
+// needs a star or a range: programs disagree about what 5/15 means. It cannot be
+// larger than its range, because the line would then run less than it says.
 func ParseSchedule(line string) (Schedule, error) {
 	var s Schedule
 	parts := strings.Fields(strings.ToLower(line))
@@ -108,6 +109,13 @@ func (f scheduleField) parse(item string) (set uint64, ok bool) {
 				return 0, false
 			}
 		}
+	}
+	width := last - first + 1
+	if f.max == 7 {
+		width = min(width, 7) // Sunday is 0 and 7.
+	}
+	if step > width {
+		return 0, false
 	}
 	for n := first; n <= last; n += step {
 		set |= 1 << n
