@@ -36,7 +36,7 @@ func TestGracePeriod(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	d := &Docker{lookupClient(t, srv)}
+	d := &Docker{api: lookupClient(t, srv)}
 	defer d.Close()
 	for _, grace := range []int{0, 1, 60} {
 		s.Candidate.Serving.GraceSeconds = grace
