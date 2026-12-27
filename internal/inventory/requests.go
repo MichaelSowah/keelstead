@@ -178,6 +178,14 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if state == "failed" && (op == "activate" || op == "stage-activate" || op == "stage-promote") {
+			// Its commands stopped it, and nothing of it is open.
+			if code, e := s.CommandsStopped(id); e != nil {
+				return e
+			} else if code != "" && code == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		switch strings.TrimPrefix(op, "stage-") {
 		case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)

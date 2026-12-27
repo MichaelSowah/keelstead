@@ -871,7 +871,7 @@ func (x setupRun) schedule(s site.Site) error {
 	return t.install(s.ID, x.server, s.ID, x.form.Daily)
 }
 
-// resumeStageCommand settles the migration of a killed agent. One that is
+// resumeStageCommand settles the command of a killed agent. One that is
 // still running stays open and needs a review.
 func (m SiteManager) resumeStageCommand(db *inventory.Store, domain string) {
 	p, e := db.PendingCommand()
@@ -880,6 +880,10 @@ func (m SiteManager) resumeStageCommand(db *inventory.Store, domain string) {
 	}
 	s, e := db.Site(domain)
 	if e != nil || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
+		return
+	}
+	if p.Deploy {
+		_ = m.settleStep(context.Background(), db, s, p.ID, false)
 		return
 	}
 	d, e := m.connect()

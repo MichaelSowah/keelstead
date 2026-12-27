@@ -831,6 +831,11 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, err
 	}
 	op, e := db.RequestOperation(id)
+	if e == nil && rev == 0 && op != "update" {
+		if code, e := db.CommandsStopped(id); e != nil || code != "" {
+			return agent.Result{State: agent.Failed, Info: code}, e
+		}
+	}
 	if e == nil && op == "publish" {
 		state, info, e := db.PublishOutcome(id)
 		if state == "" && e == nil {
@@ -943,6 +948,9 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 		return interrupted
 	}
 	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+		return m.recoverUpdate(j, 30*time.Second)
+	}
+	if m.stoppedInCommands(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

@@ -285,6 +285,30 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if !ready && (in.Label != "" || in.Migrate) {
 			return p, agent.Refusal("setup_upgrade")
 		}
+		set, e := reviewCommands(db, s, &p, in.Omit)
+		if e != nil {
+			return p, e
+		}
+		if set.Number > 0 {
+			// The saved commands are all that runs, also if there are none.
+			if in.Migrate {
+				return p, stale
+			}
+			if migrates(p) && !in.Backup {
+				return p, invalid
+			}
+			p.Migrate = p.RetryMigration
+			if !set.Empty() {
+				c, e := db.OpenChange(s.ID)
+				if e != nil {
+					return p, e
+				}
+				if c.ID != "" {
+					return p, agent.Refusal("setup_pending")
+				}
+			}
+			break
+		}
 		connected := s.Type == "php" && s.Database.State == "complete" && s.Config >= s.Database.Config
 		if in.Migrate && !connected {
 			return p, invalid

@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -430,6 +431,10 @@ func TestRequestVersion(t *testing.T) {
 		if code, err := s.CommandOutcome(request); err != nil || code != want {
 			t.Error(state, code, err)
 		}
+		stopped := cmp.Or(want, UpdateNotSwitched)
+		if code, err := s.CommandsStopped(request); err != nil || code != stopped {
+			t.Error(state, code, err)
+		}
 		v, err := s.RequestVersion(request)
 		if err != nil || v.ID != version || v.Set != 1 || len(v.Steps) != 2 || v.Steps[0].State != state || v.Steps[1].State != StepSkipped {
 			t.Error(state, v, err)
@@ -442,6 +447,37 @@ func TestRequestVersion(t *testing.T) {
 	if v, err := s.RequestVersion(other); err != nil || v.ID != "" {
 		t.Fatal(v, err)
 	}
+}
+
+// A program that is not there is found before the first command runs.
+func TestMissingStep(t *testing.T) {
+	s, _, old := setupFixture(t, 32)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	_, err := s.SaveCommands(shop, testSet("one", "two", "three"), 0)
+	workerCheck(t, err)
+	request := setupRequest(t, s, "activate", shop.ID)
+	_, version := deployed(t, s, "shop.test", "a", 1)
+	if s.MissingStep(version, 1) == nil || s.MissingStep(version, 9) == nil {
+		t.Fatal("recorded a command that would not run")
+	}
+	workerCheck(t, s.MissingStep(version, 2))
+	if got := states(t, s, version); got != "skipped skipped program_missing skipped" {
+		t.Fatal(got)
+	}
+	if s.MissingStep(version, 2) == nil {
+		t.Fatal("recorded twice")
+	}
+	if code, err := s.CommandsStopped(request); err != nil || code != StepMissing {
+		t.Fatal(code, err)
+	}
+	if doubt, err := s.MigrationDoubt(shop.ID); err != nil || doubt {
+		t.Fatal("nothing ran", doubt, err)
+	}
+	s.request = ""
+	if s.FinishInterrupted(request, "failed", "command_failed") == nil {
+		t.Fatal("accepted another result")
+	}
+	workerCheck(t, s.FinishInterrupted(request, "failed", StepMissing))
 }
 
 func TestCISkipsCommands(t *testing.T) {

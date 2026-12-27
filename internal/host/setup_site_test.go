@@ -54,6 +54,7 @@ type setupDocker struct {
 	lock    sync.Mutex
 	running map[string][]string
 	crash   func()
+	deploy  commandLab
 }
 
 func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) {

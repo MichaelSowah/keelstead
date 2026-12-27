@@ -33,6 +33,7 @@ type Queue struct {
 	paused, stopping  bool
 	blockedID, reason string
 	wake              chan struct{}
+	late              []Job
 }
 
 // The caller holds the singleton agent lock until Close.
@@ -90,9 +91,9 @@ func (q *Queue) recover() error {
 		return err
 	}
 
-	for {
+	for after := 0; ; {
 		var id string
-		err := s.db.QueryRow("SELECT id FROM requests WHERE state IN " + claimedStates + " ORDER BY rowid LIMIT 1").Scan(&id)
+		err := s.db.QueryRow("SELECT id,rowid FROM requests WHERE state IN "+claimedStates+" AND rowid>? ORDER BY rowid LIMIT 1", after).Scan(&id, &after)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -123,6 +124,8 @@ func (q *Queue) recover() error {
 					result = h.RecoverArchive(job, r)
 				}
 			}
+		} else if q.leave(job) {
+			continue
 		} else {
 			result = q.host.Recover(job)
 		}
@@ -761,7 +764,8 @@ func (q *Queue) runOne() (bool, error) {
 func (q *Queue) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 6)
+	done := make(chan error, 7)
+	go func() { done <- q.finishLate(ctx) }()
 	go func() { done <- q.expiryLoop(ctx) }()
 	for _, lane := range []string{"capture", "io", "update"} {
 		go func() { done <- q.dataLoop(ctx, lane) }()
@@ -772,7 +776,7 @@ func (q *Queue) run(ctx context.Context) error {
 	first := <-done
 	cancel()
 	q.stop()
-	err := errors.Join(first, <-done, <-done, <-done, <-done, <-done)
+	err := errors.Join(first, <-done, <-done, <-done, <-done, <-done, <-done)
 	for _, t := range q.transfers {
 		t.work.Close()
 	}

@@ -420,6 +420,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			if s.ServerID != h.ID || p.ID == s.Active.ID || p.ID == s.Candidate.ID {
 				return errors.New("invalid interrupted job")
 			}
+			if p.Deploy {
+				return errors.Join(m.settleStep(ctx, db, s, p.ID, false), m.reconcileCandidates(db, h, busy))
+			}
 			d, err := m.connect()
 			if err != nil {
 				return err

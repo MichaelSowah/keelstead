@@ -58,6 +58,9 @@ type Selection struct {
 	Label string `json:"label,omitempty"`
 	// Update the database with the new version before it goes online.
 	Migrate bool `json:"migrate,omitempty"`
+	// Saved commands to leave out of this deployment, by their number. The
+	// migration is 0.
+	Omit []int `json:"omit,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -180,6 +183,8 @@ type DeploymentPlan struct {
 	// Values that were never saved, so Continue needs them again.
 	Missing    []string `json:"missing,omitempty"`
 	MissingKey bool     `json:"missingKey,omitempty"`
+
+	CommandReview
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`

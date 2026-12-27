@@ -1,0 +1,638 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/activity"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// commandLab is a container engine that runs commands. Its containers stay
+// when the agent is killed.
+type commandLab struct {
+	runs    map[string]*labRun
+	started []string // The lines that really started, in order.
+	missing string   // A program that the image does not have.
+	lost    error    // Docker does not answer.
+	// did decides how a command ends. at is called before each step of the
+	// engine, so a test can stop the agent between any two records.
+	did func(line string) engine.CommandResult
+	at  func(step, line string)
+}
+type labRun struct {
+	engine.CommandRun
+	env    site.Environment
+	image  string
+	result engine.CommandResult
+}
+
+func (r *labRun) line() string { return strings.Join(r.Args, " ") }
+
+func (d *commandLab) step(step, line string) {
+	if d.at != nil {
+		d.at(step, line)
+	}
+}
+
+func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string) string {
+	d.deploy.step("look", strings.Join(args, " "))
+	if s.Candidate.ID == "" || s.Active.ID != s.Candidate.ID {
+		return "image_unverified"
+	}
+	if args[0] == d.deploy.missing {
+		return "program_missing"
+	}
+	return ""
+}
+
+func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
+	l := &d.deploy
+	r := &labRun{CommandRun: run, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
+	l.step("create", r.line())
+	if l.runs == nil {
+		l.runs = map[string]*labRun{}
+	}
+	if l.runs[run.ID] != nil {
+		return errors.New("container exists")
+	}
+	l.runs[run.ID] = r
+	l.step("start", r.line())
+	r.result.State, r.result.Started = engine.CommandRunning, time.Now()
+	l.started = append(l.started, r.line())
+	return nil
+}
+
+func (d *setupDocker) InspectCommand(_ context.Context, _ site.Site, run engine.CommandRun) (engine.CommandResult, error) {
+	r := d.deploy.runs[run.ID]
+	if r == nil {
+		return engine.CommandResult{State: engine.CommandMissing, Code: -1}, d.deploy.lost
+	}
+	return r.result, d.deploy.lost
+}
+
+func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
+	l := &d.deploy
+	r := l.runs[run.ID]
+	if r == nil || l.lost != nil {
+		return d.InspectCommand(ctx, s, run)
+	}
+	l.step("wait", r.line())
+	if ctx.Err() != nil {
+		return r.result, ctx.Err()
+	}
+	if r.result.State == engine.CommandRunning {
+		end := ended(0)
+		if l.did != nil {
+			end = l.did(r.line())
+		}
+		r.result = end
+	}
+	if r.result.Code == 0 && strings.Contains(r.line(), "migrate") {
+		d.pg.tables = d.pg.tables || !d.elsewhere
+	}
+	l.step("ended", r.line())
+	return r.result, nil
+}
+
+func (d *setupDocker) StopCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
+	return d.InspectCommand(ctx, s, run)
+}
+
+// The engine masks. The lab shows what it was asked to hide, line by line.
+func (d *setupDocker) CommandOutput(_ context.Context, _ site.Site, run engine.CommandRun, mask []string) (string, bool, error) {
+	r := d.deploy.runs[run.ID]
+	if r == nil {
+		return "", false, nil
+	}
+	d.deploy.step("output", r.line())
+	text := "ran " + r.line() + "\n" + strings.Join(r.env.Values, "\n")
+	for _, secret := range mask {
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+	}
+	return text, false, nil
+}
+
+func (d *setupDocker) RemoveCommand(_ context.Context, _ site.Site, run engine.CommandRun) error {
+	if r := d.deploy.runs[run.ID]; r != nil {
+		d.deploy.step("remove", r.line())
+		if r.result.State == engine.CommandRunning {
+			return errors.New("still runs")
+		}
+	}
+	delete(d.deploy.runs, run.ID)
+	return nil
+}
+
+func (d *setupDocker) LeftCommands(context.Context, string) (left []engine.LeftCommand, err error) {
+	for id := range d.deploy.runs {
+		left = append(left, engine.LeftCommand{ID: id, Container: id, Use: deployUse})
+	}
+	return left, d.deploy.lost
+}
+
+func (d *setupDocker) EndCommand(_ context.Context, l engine.LeftCommand) error {
+	delete(d.deploy.runs, l.ID)
+	return nil
+}
+
+func ended(code int) engine.CommandResult {
+	return engine.CommandResult{State: engine.CommandDone, Code: code}
+}
+
+func fails(line string, r engine.CommandResult) func(string) engine.CommandResult {
+	return func(l string) engine.CommandResult {
+		if l == line {
+			return r
+		}
+		return ended(0)
+	}
+}
+
+const (
+	migrateLine = "php glueful migrate:run --force"
+	clearLine   = "php glueful cache:clear"
+	syncLine    = "php glueful mail:sync-templates"
+)
+
+func projectSet() site.CommandSet {
+	return site.CommandSet{Migration: &site.Command{Text: migrateLine, Limit: 15},
+		Commands: []site.Command{{Text: clearLine, Limit: 5}, {Text: syncLine, Limit: 5}}}
+}
+
+func (h *setupHost) save(t *testing.T, domain string, set site.CommandSet) int64 {
+	t.Helper()
+	var n int64
+	must(t, h.writeSite(domain, func(db *inventory.Store, s site.Site) error {
+		saved, e := db.Commands(s.ID)
+		must(t, e)
+		n, e = db.SaveCommands(s, set, saved.Number)
+		return e
+	}))
+	return n
+}
+
+// commandsLab has an online site with data and a saved set.
+func commandsLab(t *testing.T) (*setupHost, site.Site) {
+	t.Helper()
+	h := setupHostLab(t, 32)
+	id := uuid.NewString()
+	if _, out := h.run(t, id, "setup", laravelForm()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	h.pg.tables, h.docker.migrations, h.docker.asked = true, 0, 0
+	h.save(t, "store.test", projectSet())
+	return h, h.online(t, id)
+}
+
+func deploying(omit ...int) management.Selection {
+	return management.Selection{Digest: secondDigest, Label: "2.0", Backup: true, Omit: omit}
+}
+
+// results reads the commands of a job in the words of the inventory.
+func (h *setupHost) results(t *testing.T, request string) string {
+	t.Helper()
+	var out []string
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		v, e := db.RequestVersion(request)
+		for _, c := range v.Steps {
+			text := fmt.Sprint(c.Number, " ", c.State)
+			if c.Exit != nil {
+				text += fmt.Sprint(" ", *c.Exit)
+			}
+			out = append(out, text)
+		}
+		return e
+	}))
+	return strings.Join(out, ", ")
+}
+
+func TestUpdateRunsCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	p, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", deploying())
+	must(t, e)
+	if len(management.Requires(p)) != 0 || p.Set != 1 || !p.Approved || !p.BackupRequired || p.Database != s.Database.Name || len(p.Commands) != 3 ||
+		!p.Commands[0].Migration || !p.Commands[2].Include || !slices.Equal(p.Commands[1].Words, []string{"php", "glueful", "cache:clear"}) {
+		t.Fatalf("%+v", p)
+	}
+	j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+	h.docker.deploy.did = func(line string) engine.CommandResult {
+		now, e := h.recorded(s.Domain)
+		must(t, e)
+		if list := attemptsOf(t, h.SiteManager, j.ID); len(list) != 1 || list[0].State != "complete" || now.Revision != 1 || now.Candidate.Step != "ready" {
+			t.Fatal("before the backup or the private check", list, now.Revision, now.Candidate)
+		}
+		if got := h.page(t, j.ID, "background", ""); got != "backup done, download done, test done, migrate running, switch pending > " {
+			t.Fatal(got)
+		}
+		for _, run := range h.docker.deploy.runs {
+			if run.line() != line {
+				t.Fatal("two commands at once", run.line())
+			}
+			migration := line == migrateLine
+			limit := 5 * time.Minute
+			if migration {
+				limit = 15 * time.Minute
+			}
+			// Only the migration owns the tables, and only it has no network.
+			if run.Network == migration || run.Limit != limit || run.Use != "deploy" || !strings.HasSuffix(run.image, secondDigest) ||
+				envValue(t, run.env, "DB_USERNAME") != s.Database.Role(migration) || envValue(t, run.env, "MAIL_PASSWORD") != setupPassword {
+				t.Fatalf("%+v", run)
+			}
+		}
+		return ended(0)
+	}
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || h.Recover(j) != out {
+		t.Fatal(out)
+	}
+	s = h.closed(t, 2)
+	if got := strings.Join(h.docker.deploy.started, "|"); got != migrateLine+"|"+clearLine+"|"+syncLine || len(h.docker.deploy.runs) != 0 || h.docker.migrations != 0 || h.docker.asked != 0 {
+		t.Fatal(got, len(h.docker.deploy.runs), h.docker.migrations)
+	}
+	if got := h.page(t, j.ID, agent.Success, ""); got != "backup done, download done, test done, migrate done, switch done > " {
+		t.Fatal(got)
+	}
+	if got := h.results(t, j.ID); got != "0 ok 0, 1 ok 0, 2 ok 0" {
+		t.Fatal(got)
+	}
+	// The output is kept, and none of it shows a secret.
+	var v inventory.Version
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) { v, e = db.RequestVersion(j.ID); return }))
+	must(t, h.host.withActivity(func(a *activity.Store) error {
+		for _, c := range v.Steps {
+			o, found, e := a.Output(c.Job, s.ID, time.Now())
+			must(t, e)
+			if !found || !strings.HasPrefix(string(o.Body), "ran php glueful ") || strings.Contains(string(o.Body), setupPassword) || !strings.Contains(string(o.Body), "DB_PASSWORD=[redacted]") {
+				t.Fatal(found, string(o.Body))
+			}
+		}
+		return nil
+	}))
+	for _, file := range []string{h.host.database()} {
+		if raw := read(t, file); strings.Contains(string(raw), "ran php glueful") {
+			t.Fatal("output in", file)
+		}
+	}
+	// The next version runs them again, except the ones left out.
+	h.docker.deploy.started, h.docker.deploy.did = nil, nil
+	j, out := h.update(t, s, management.Selection{Digest: updateDigest, Omit: []int{0, 2}})
+	if out.State != agent.Success || h.results(t, j.ID) != "0 skipped, 1 ok 0, 2 skipped" || strings.Join(h.docker.deploy.started, "|") != clearLine {
+		t.Fatal(out, h.results(t, j.ID), h.docker.deploy.started)
+	}
+	h.closed(t, 3)
+}
+
+func TestUpdateCommandRefusals(t *testing.T) {
+	h, s := commandsLab(t)
+	refused := func(in management.Selection, code agent.Refusal) {
+		t.Helper()
+		if _, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", in); !errors.Is(e, code) {
+			t.Fatal(in, e)
+		}
+	}
+	in := deploying()
+	in.Backup = false
+	refused(in, "invalid")
+	refused(deploying(3), "stale_plan")
+	refused(deploying(1, 1), "stale_plan")
+	in = deploying()
+	in.Migrate = true
+	refused(in, "stale_plan")
+	// A set that is saved between the review and the click runs nothing.
+	j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+	h.save(t, s.Domain, site.CommandSet{Migration: &site.Command{Text: "php other", Limit: 15}})
+	if out := h.Execute(t.Context(), j, r, func() bool { t.Fatal("started"); return true }); out.Info != "stale_plan" {
+		t.Fatal(out)
+	}
+	// Restored commands wait for the password. Leaving out all of them works.
+	h.save(t, s.Domain, projectSet())
+	labSQL(t, h.SiteManager, "UPDATE command_sets SET approved=0")
+	refused(deploying(), "commands_unapproved")
+	if _, out := h.update(t, s, deploying(0, 1, 2)); out.State != agent.Success || h.docker.deploy.started != nil {
+		t.Fatal(out, h.docker.deploy.started)
+	}
+	// An empty set runs nothing, not even the old choice for Laravel.
+	s = h.closed(t, 2)
+	h.save(t, s.Domain, site.CommandSet{})
+	refused(migrating(), "stale_plan")
+	j, out := h.update(t, s, management.Selection{Digest: updateDigest})
+	if out.State != agent.Success || h.results(t, j.ID) != "" {
+		t.Fatal(out)
+	}
+	// A migration never follows a connection of the developer.
+	s = h.closed(t, 3)
+	h.save(t, s.Domain, projectSet())
+	_, e := h.ChangeSettings(s.Domain, map[string]site.Setting{"DB_HOST": {Value: "db.other.example"}})
+	must(t, e)
+	refused(deploying(), "migration_target")
+	if _, _, e = h.ManagementDeployment(t.Context(), s.ID, "update", deploying(0)); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// Every way in which a command can end badly stops the deployment, keeps the
+// old version online and removes the new one.
+func TestUpdateCommandFails(t *testing.T) {
+	h, s := commandsLab(t)
+	slow := ended(143)
+	slow.TimedOut = true
+	polite := ended(0)
+	polite.TimedOut = true
+	for _, tc := range []struct {
+		name, line string
+		end        engine.CommandResult
+		code, want string
+	}{
+		{"migration", migrateLine, ended(1), "command_failed", "0 failed 1, 1 skipped, 2 skipped"},
+		{"first", clearLine, ended(255), "command_failed", "0 ok 0, 1 failed 255, 2 skipped"},
+		{"last", syncLine, ended(2), "command_failed", "0 ok 0, 1 ok 0, 2 failed 2"},
+		{"limit", clearLine, slow, "command_timeout", "0 ok 0, 1 timed_out 143, 2 skipped"},
+		{"polite limit", syncLine, polite, "command_timeout", "0 ok 0, 1 ok 0, 2 timed_out 124"},
+	} {
+		h.docker.deploy.did = fails(tc.line, tc.end)
+		j, out := h.update(t, s, deploying())
+		if out != (agent.Result{State: agent.Failed, Info: tc.code}) || h.results(t, j.ID) != tc.want {
+			t.Fatal(tc.name, out, h.results(t, j.ID))
+		}
+		if got := h.page(t, j.ID, out.State, out.Info); got != "backup done, download done, test done, migrate failed "+tc.code+", switch skipped > deploy" {
+			t.Fatal(tc.name, got)
+		}
+		s = h.closed(t, 1)
+		p, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", deploying())
+		must(t, e)
+		// A migration that failed is the one reason for the password.
+		if failed := tc.line == migrateLine; p.RetryMigration != failed || slices.Contains(management.Requires(p), "password") != failed {
+			t.Fatalf("%s %+v", tc.name, p)
+		}
+	}
+	h.docker.deploy.did, h.docker.deploy.started = nil, nil
+	if _, out := h.update(t, s, deploying()); out.State != agent.Success || len(h.docker.deploy.started) != 3 {
+		t.Fatal(out, h.docker.deploy.started)
+	}
+	h.closed(t, 2)
+}
+
+func TestUpdateProgramMissing(t *testing.T) {
+	h, s := commandsLab(t)
+	h.save(t, s.Domain, site.CommandSet{Migration: &site.Command{Text: migrateLine, Limit: 15},
+		Commands: []site.Command{{Text: clearLine, Limit: 5}, {Text: "bin/console warm", Limit: 5}}})
+	h.docker.deploy.missing = "bin/console"
+	j, out := h.update(t, s, deploying())
+	if out != (agent.Result{State: agent.Failed, Info: "program_missing"}) || h.docker.deploy.started != nil || h.results(t, j.ID) != "0 skipped, 1 skipped, 2 program_missing" {
+		t.Fatal(out, h.docker.deploy.started, h.results(t, j.ID))
+	}
+	h.closed(t, 1)
+	if _, out = h.update(t, s, deploying(2)); out.State != agent.Success {
+		t.Fatal(out)
+	}
+}
+
+// Laravel keeps the check of its database, and a migration that left our
+// database empty did not end well.
+func TestUpdateLaravelCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	h.save(t, s.Domain, site.CommandSet{Migration: &site.Command{Text: site.LaravelMigration, Limit: 15}})
+	h.docker.elsewhere = true
+	j, out := h.update(t, s, deploying())
+	if out.Info != "migration_target" || h.docker.deploy.started != nil || h.docker.asked != 1 || h.results(t, j.ID) != "0 skipped" {
+		t.Fatal(out, h.docker.asked, h.results(t, j.ID))
+	}
+	h.closed(t, 1)
+	h.docker.elsewhere, h.docker.definition = false, "artisan_missing"
+	if _, out = h.update(t, s, deploying()); out.Info != "artisan_missing" || h.docker.deploy.started != nil {
+		t.Fatal(out)
+	}
+	h.docker.definition, h.pg.tables = "", false
+	h.docker.deploy.did = func(string) engine.CommandResult { h.docker.elsewhere = true; return ended(0) }
+	if j, out = h.update(t, s, deploying()); out.Info != "command_failed" || h.results(t, j.ID) != "0 failed 0" {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	h.docker.elsewhere, h.docker.deploy.did = false, nil
+	if _, out = h.update(t, s, deploying()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+}
+
+// killed stops the agent in the middle of a request.
+func (h *setupHost) killed(t *testing.T, j agent.Job, r agent.Request) {
+	t.Helper()
+	defer func() {
+		t.Helper()
+		if got := recover(); got != "killed" {
+			t.Fatal("not killed", got)
+		}
+	}()
+	h.Execute(t.Context(), j, r, func() bool { return true })
+}
+
+// The agent is killed between any two records. No command ever starts twice,
+// none starts after the kill, and the next deployment begins with the first.
+func TestUpdateCommandCrash(t *testing.T) {
+	h, s := commandsLab(t)
+	lines := []string{migrateLine, clearLine, syncLine}
+	for i, line := range lines {
+		for step, want := range map[string]string{
+			"look": "skipped", "create": "unknown", "start": "interrupted", "wait": "running",
+			"ended": "ok 0", "output": "ok 0", "remove": "ok 0",
+		} {
+			name := fmt.Sprint(step, " ", i)
+			h.docker.deploy = commandLab{at: func(at, l string) {
+				if at == step && l == line {
+					panic("killed")
+				}
+			}}
+			j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+			h.killed(t, j, r)
+			h.docker.deploy.at = nil
+			started := len(h.docker.deploy.started)
+			if late := h.StillRuns(j); late != (step == "wait") {
+				t.Fatal(name, "still runs", late)
+			}
+			var out agent.Result
+			if step == "wait" {
+				// This agent stops as well while it waits.
+				ctx, cancel := context.WithCancel(t.Context())
+				h.docker.deploy.at = func(string, string) { cancel() }
+				if got, done := h.WaitLate(ctx, j); done {
+					t.Fatal(name, got)
+				}
+				h.docker.deploy.at = nil
+				if out, _ = h.WaitLate(t.Context(), j); out.State == "" {
+					t.Fatal(name, "no result")
+				}
+				want = "ok 0"
+			} else {
+				out = h.Recover(j)
+			}
+			code := "nothing switched"
+			if want == "unknown" || want == "interrupted" {
+				code = "command_unknown"
+			}
+			if out != (agent.Result{State: agent.Failed, Info: code}) || h.Recover(j) != out {
+				t.Fatal(name, out)
+			}
+			// What ran is known, and what comes after never started.
+			var all []string
+			for n := range lines {
+				state := "skipped"
+				if n < i && step != "look" {
+					state = "ok 0"
+				} else if n == i {
+					state = want
+				}
+				all = append(all, fmt.Sprint(n, " ", state))
+			}
+			if got := h.results(t, j.ID); got != strings.Join(all, ", ") {
+				t.Fatal(name, got)
+			}
+			if len(h.docker.deploy.started) != started || len(h.docker.deploy.runs) != 0 {
+				t.Fatal(name, "started or left something", h.docker.deploy.started, len(h.docker.deploy.runs))
+			}
+			for _, l := range lines {
+				if n := strings.Count(strings.Join(h.docker.deploy.started, "|"), l); n > 1 {
+					t.Fatal(name, "ran twice", l)
+				}
+			}
+			if got := h.page(t, j.ID, out.State, out.Info); !strings.HasSuffix(got, "migrate failed "+code+", switch skipped > deploy") {
+				t.Fatal(name, got)
+			}
+			s = h.closed(t, 1)
+		}
+	}
+	h.docker.deploy = commandLab{}
+	if _, out := h.update(t, s, deploying()); out.State != agent.Success || len(h.docker.deploy.started) != 3 {
+		t.Fatal(out)
+	}
+	h.closed(t, 2)
+}
+
+// After a server failure Docker may report 255, a stop signal or nothing.
+func TestCommandAfterServerStop(t *testing.T) {
+	h, s := commandsLab(t)
+	for name, tc := range map[string]struct {
+		end  func(*commandLab, string)
+		want string
+	}{
+		"lost":     {func(l *commandLab, id string) { l.runs[id].result = ended(255) }, "unknown 255"},
+		"signal":   {func(l *commandLab, id string) { l.runs[id].result = ended(143) }, "interrupted 143"},
+		"gone":     {func(l *commandLab, id string) { delete(l.runs, id) }, "unknown"},
+		"failed":   {func(l *commandLab, id string) { l.runs[id].result = ended(1) }, "failed 1"},
+		"finished": {func(l *commandLab, id string) { l.runs[id].result = ended(0) }, "ok 0"},
+	} {
+		h.docker.deploy = commandLab{at: func(at, l string) {
+			if at == "wait" && l == migrateLine {
+				panic("killed")
+			}
+		}}
+		j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+		h.killed(t, j, r)
+		h.docker.deploy.at = nil
+		for id := range h.docker.deploy.runs {
+			tc.end(&h.docker.deploy, id)
+		}
+		out := h.Recover(j)
+		if got := h.results(t, j.ID); out.State != agent.Failed || got != "0 "+tc.want+", 1 skipped, 2 skipped" {
+			t.Fatal(name, out, got)
+		}
+		s = h.closed(t, 1)
+		p, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", deploying())
+		must(t, e)
+		if p.RetryMigration != (name != "finished") {
+			t.Fatal(name, "asks for the password", p.RetryMigration)
+		}
+	}
+}
+
+// Docker does not answer. The end stays open until somebody can read it.
+func TestCommandWithoutDocker(t *testing.T) {
+	h, s := commandsLab(t)
+	j, r := reviewDeployment(t, h.SiteManager, s, "update", deploying())
+	h.docker.deploy.at = func(at, l string) {
+		if at == "wait" {
+			h.docker.deploy.lost = errors.New("no answer")
+		}
+	}
+	h.docker.deploy.did = func(string) engine.CommandResult { panic("killed") }
+	h.killed(t, j, r)
+	if !h.StillRuns(j) {
+		t.Fatal("no answer is not an end")
+	}
+	out, done := h.WaitLate(t.Context(), j)
+	if !done || out.State != agent.Review || h.CanAcknowledge(j) == nil {
+		t.Fatal(out, done)
+	}
+	if _, _, e := h.ManagementDeployment(t.Context(), s.ID, "update", deploying()); e != nil {
+		t.Fatal(e)
+	}
+	// Site reconcile waits as long as the command may still run.
+	h.docker.deploy = commandLab{runs: h.docker.deploy.runs}
+	if e := h.Reconcile(t.Context()); !errors.Is(e, errStillRuns) {
+		t.Fatal(e)
+	}
+	for _, run := range h.docker.deploy.runs {
+		run.result = ended(0)
+	}
+	must(t, h.Reconcile(t.Context()))
+	if got := h.results(t, j.ID); got != "0 ok 0, 1 skipped, 2 skipped" {
+		t.Fatal(got)
+	}
+	must(t, h.CanAcknowledge(j))
+	h.closed(t, 1)
+}
+
+// A rollback of the same site that waits gets its turn between two commands.
+func TestCommandsYield(t *testing.T) {
+	h, s := commandsLab(t)
+	h.docker.deploy.did = func(line string) engine.CommandResult {
+		if line == clearLine {
+			live, e := filepath.Glob(filepath.Join(h.host.data, ".admission", "*.active"))
+			if e != nil || len(live) != 1 {
+				t.Fatal(live, e)
+			}
+			f, e := os.OpenFile(live[0], os.O_WRONLY, 0)
+			must(t, e)
+			_, e = f.WriteAt([]byte{1}, 0)
+			must(t, errors.Join(e, f.Close()))
+		}
+		return ended(0)
+	}
+	j, out := h.update(t, s, deploying())
+	if out.State != agent.Cancelled || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 skipped" {
+		t.Fatal(out, h.results(t, j.ID))
+	}
+	h.closed(t, 1)
+}
+
+// A switch that failed is continued without running anything again.
+func TestContinueRunsNoCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	routes := &brokenRoutes{testRoutes: h.router.(*testRoutes), broken: true}
+	h.router = routes
+	j, out := h.update(t, s, deploying())
+	if out.Info != "ready_to_continue" || h.results(t, j.ID) != "0 ok 0, 1 ok 0, 2 ok 0" {
+		t.Fatal(out)
+	}
+	routes.broken = false
+	s, e := h.recorded(s.Domain)
+	must(t, e)
+	applyDeployment(t, h.SiteManager, s, "activate", management.Selection{Candidate: s.Candidate.ID, Visibility: s.Mode})
+	if h.closed(t, 2); len(h.docker.deploy.started) != 3 {
+		t.Fatal(h.docker.deploy.started)
+	}
+}

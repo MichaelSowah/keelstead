@@ -420,6 +420,31 @@ func (s *Store) FinishStep(job, state string, exit int) error {
 	return tx.Commit()
 }
 
+// MissingStep records in one write that a program is not in the version, found
+// before any command started. The others are skipped.
+func (s *Store) MissingStep(version string, number int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	id := uuid.NewString()
+	if err = change(tx, `INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ?,?,site_id,?,CURRENT_TIMESTAMP FROM command_steps c WHERE version=? AND command=? AND state='planned'
+ AND NOT EXISTS(SELECT 1 FROM command_steps o WHERE o.version=c.version AND o.state NOT IN ('planned','skipped'))`, id, commandOp, StepMissing, version, number); err != nil {
+		return errStepOrder
+	}
+	if err = s.linkJob(tx, id); err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE command_steps SET state='failed',job_id=?,started_at=CURRENT_TIMESTAMP,finished_at=CURRENT_TIMESTAMP WHERE version=? AND command=?", id, version, number); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE command_steps SET state='skipped' WHERE version=? AND state='planned'", version); err != nil {
+		return err
+	}
+	return s.commitOperation(tx, id)
+}
+
 // SkipRest closes the commands that will not run any more.
 func (s *Store) SkipRest(version string) error {
 	_, err := s.db.Exec("UPDATE command_steps SET state='skipped' WHERE version=? AND state='planned'", version)
@@ -505,6 +530,28 @@ func (s *Store) CommandOutcome(request string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// CommandsStopped is the result of a request that ended among its commands: a
+// code, or UpdateNotSwitched when none of them did wrong. It is empty for a
+// request that ran none or finished them all, and while something is open.
+func (s *Store) CommandsStopped(request string) (string, error) {
+	v, err := s.RequestVersion(request)
+	if err != nil || v.ID == "" {
+		return "", err
+	}
+	var open, done bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND finished_at IS NULL),
+ NOT EXISTS(SELECT 1 FROM command_steps c WHERE c.version=?2 AND c.state<>'ok' AND NOT (c.state='skipped'
+ AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command)))`, request, v.ID).Scan(&open, &done)
+	if err != nil || open || done {
+		return "", err
+	}
+	code, err := s.CommandOutcome(request)
+	if err == nil && code == "" {
+		code = UpdateNotSwitched
+	}
+	return code, err
 }
 
 // StepCode is the reason a deployment shows for the end of a command. After a
