@@ -863,7 +863,7 @@ Check your sites and take a new full backup. Resume dispatch if it was running b
 
 ## Inventory schema 31
 
-**New in v0.4.3.** Installing v0.4.3 changes no data. A server on schema 30 keeps every feature of v0.4.2, and v0.4.2 can be installed again. Schema 31 adds [two-factor login](SECURITY.md#two-factor-login), credentials for private images, and a port, health path and grace period you can change. Until then the dashboard shows this command instead.
+**New in v0.4.3.** Installing v0.4.3 changes no data. A server on schema 30 keeps every feature of v0.4.2 and can still [return to v0.4.2](UPGRADE-v0.4.3.md#return-to-v042). Schema 31 adds [two-factor login](SECURITY.md#two-factor-login), credentials for private images, and a port, health path and grace period you can change. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.4.2 cannot open schema 31.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 
