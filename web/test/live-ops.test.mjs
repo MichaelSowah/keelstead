@@ -240,7 +240,8 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   api.job = { state: 'succeeded', resultCode: 'complete' }
   await r.apply(9)
   assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
-  assert.equal(api.reads.length, 2)
+  // Once at the start, once after the lines were out of date, once at the end.
+  assert.equal(api.reads.length, 3)
   // The page saves the document it was given again, and reads the site again.
   r.save(JSON.parse(JSON.stringify(r.draft)))
   curr.value = { ...curr.value, detailLoaded: false }
@@ -298,6 +299,29 @@ test('loading the newer draft gives up the refused one', async (t) => {
   api.answers.routing = routing({ draft: { number: 8, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } })
   await r.load()
   assert.deepEqual([r.draft.limit, r.number, r.error, r.unsaved], [3, 8, null, false])
+})
+test('a review that is out of date reads again and keeps the draft', async (t) => {
+  const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three', 'new alias'] })
+  api.answers.routing = routing({ draft: { ...mine, lines: ['three', 'new alias'] } })
+  await r.apply(9)
+  assert.deepEqual([r.error.code, r.draft.limit, r.number, r.savedLines], ['stale_plan', 3, 9, ['three', 'new alias']])
+  await r.apply(9)
+  assert.deepEqual([r.done, r.error], ['Routing changes applied.', null])
+})
+test('a newer draft of another window is offered, never taken', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
+  api.answers.routing = routing({ draft: { number: 10, document: doc({ limit: 4 }), lines: ['four'], changes: ['limit'] } })
+  await r.apply(9)
+  assert.deepEqual([r.error.code, r.draft.limit, r.number], ['draft_changed', 3, 9])
+  await r.load()
+  assert.deepEqual([r.error, r.draft.limit, r.number], [null, 4, 10])
 })
 
 test('saving commands asks for the password, sends plain lines and runs nothing', async (t) => {

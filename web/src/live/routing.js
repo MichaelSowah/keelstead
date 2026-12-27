@@ -52,7 +52,8 @@ export function siteRouting({ s, c, change, read }) {
       r.done = ''
       return reload()
     }
-    async function reload() {
+    // With mine, the draft on screen stays, also if another window saved one.
+    async function reload(mine = false) {
       const began = turn
       try {
         const x = await read(site, 'routing', 'routing')
@@ -60,9 +61,14 @@ export function siteRouting({ s, c, change, read }) {
         if (!x.document || !Array.isArray(x.history)) throw new Failure()
         // Read once more when the save has ended.
         if (r.unsaved) { again = true; return }
-        if (began !== turn) return reload()
+        if (began !== turn) return reload(mine)
+        if (mine && !equal(x.draft?.document || x.document, JSON.parse(known))) {
+          r.error = { code: 'draft_changed', message: routeMessages.draft_changed }
+          return
+        }
         show(x)
       } catch {
+        if (mine) return
         const text = 'Could not read the routing settings. Try again.'
         if (r.loading) r.unread = text
         else r.error = { message: text }
@@ -122,7 +128,12 @@ export function siteRouting({ s, c, change, read }) {
         accept: (plan) => plan.draft === number && JSON.stringify(plan.lines || []) === lines,
         failed: (code, text) => ({ code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text })
       })
-      if (ok) await reload()
+      if (ok) return reload()
+      if (r.error?.code !== 'stale_plan') return
+      // The next review needs what the server has now.
+      const said = r.error
+      await reload(true)
+      r.error ||= said
     }
     // An older version becomes the draft, which the page then saves as usual.
     async function version(id) {

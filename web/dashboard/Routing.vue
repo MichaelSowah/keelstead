@@ -283,7 +283,7 @@ function replace(doc) {
         >{{ state.error.area }} · row {{ state.error.row + 1 }} · {{ state.error.field }}</span
       >
       <UButton
-        v-if="['route_failed', 'other'].includes(state.error.code)"
+        v-if="['route_failed', 'other', 'stale_plan'].includes(state.error.code)"
         class="link"
         variant="link"
         @click="modal = 'Review changes'"
