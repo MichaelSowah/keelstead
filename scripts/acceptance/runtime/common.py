@@ -162,6 +162,8 @@ def add_site(web, domain, tag, home=IMAGES, **change):
     """The Add site form, with an image of the private registry."""
     form = {'type': 'php', 'preset': 'generic php', 'access': 'public', 'domain': domain, 'image': home + ':' + tag, 'digest': tags[tag], 'port': 8080, 'healthPath': '/', 'folder': 'public',
             'memoryMiB': 256, 'database': False, 'migrate': False, 'variables': [{'name': 'LAB_BEAT', 'value': '1', 'secret': False}], 'workers': 0, 'scheduler': False, 'dailyBackup': '', **change}
+    # A private preview has an address and no domain.
+    form = {k: v for k, v in form.items() if v is not None}
     status, plan = web.call('POST', 'environments/setup/preview', form)
     if status != 200:
         return status, plan

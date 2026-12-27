@@ -26,8 +26,8 @@ for needle,call in [('if t.control(ctx, "daemon-reload") != nil ||', 'removing')
     str(root/'internal/agent/data_lab.go'):str(base/'bridge.txt'),
     str(root/'internal/host/timers_linux_test.go'):str(base/'timers.txt')}}))
 PYTHON
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go test -overlay="$tmp/files.json" -c ./internal/host -o "$tmp/lab"
-guest=$(podman run -d --rm --network=none --systemd=always --pull=never localhost/keelstead-step-a:lab)
+CGO_ENABLED=0 GOOS=linux GOARCH=${ARCH:-arm64} go test -overlay="$tmp/files.json" -c ./internal/host -o "$tmp/lab"
+guest=$(podman run -d --rm --network=none --systemd=always --pull=never "${GUEST_IMAGE:-localhost/keelstead-step-a:lab}")
 # systemd mounts and cleans /tmp while it starts.
 for _ in {1..60}; do
   state=$(podman exec "$guest" systemctl is-system-running 2>/dev/null || true)

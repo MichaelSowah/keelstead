@@ -63,6 +63,11 @@ def turn():
     threading.Thread(target=stop_at, args=(at,), daemon=True).start()
     try:
         web.submit('runtime', env, choice_for('runtime', wanted, 1), {}, 0)
+        # The change needed fewer writes than that. Stop right after it.
+        last['how'] += ', after its end'
+        SAVED.write_bytes(pickle.dumps(last))
+        os.sync()
+        print('STOP-HARD', flush=True)
     except OSError:
         pass
     time.sleep(60)

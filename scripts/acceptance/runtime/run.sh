@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # What v0.4.3 adds and the return to it, in disposable offline guests with real
 # Docker, Caddy, systemd and PostgreSQL, and with a private registry in each.
-#   V042        the released ARM64 package of v0.4.2, for upgrade.py
-#   V043        the ARM64 package of v0.4.3 with V043_SHA256, for back.py. A
+#   V042        the released package of v0.4.2 for ARCH, for upgrade.py
+#   V043        the package of v0.4.3 for ARCH with V043_SHA256, for back.py. A
 #               release has to use the released one
 #   LAB_CADDY   the Caddy of a real installation
 #   NFT_DEB     as in ../folder/sites.sh
+#   REHEARSAL   a folder with rehearsal-1.tar and rehearsal-2.tar, the images
+#               of the v0.4.3 rehearsal guide, for rehearsal.py
 #   GUESTS      how many guests may run at a time, 3 unless set
 # Arguments choose the parts, each in a guest of its own.
 set -euo pipefail
@@ -34,7 +36,11 @@ if [[ " $* " = *' back.py '* ]]; then
   for p in "$@"; do shift; if [[ $p != back.py ]]; then set -- "$@" "$p"; fi; done
 fi
 if [[ " $* " = *' upgrade.py '* ]]; then
-  earlier "${V042:-$PWD/bin/v0.4.2/keelstead-v0.4.2-linux-arm64.tar.gz}" d795461783902304bc822f1025b441a24d9c69f4944817cf7bf159944f76df6a
+  archive=$(bash scripts/acceptance/variables/released.sh)
+  earlier "$archive" "$(shasum -a 256 "$archive" | cut -d' ' -f1)"
+fi
+if [[ " $* " = *' rehearsal.py '* ]]; then
+  cp "${REHEARSAL:?Supply the folder with the two images}"/rehearsal-[12].tar "$tmp/out/"
 fi
 while [[ $# -gt 0 ]]; do
   parts=()

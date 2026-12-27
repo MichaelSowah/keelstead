@@ -159,9 +159,8 @@ def limits():
     ok('a limit that does not fit, for the website or for its worker and scheduler: the numbers are named and nothing changes')
 
     # An open request lives as long as the grace period lets it.
-    for grace, wait, answered in [(12, 9, True), (2, 15, False)]:
-        if grace != 12:
-            web.act('runtime', env, {'graceSeconds': grace, 'restart': True})
+    for grace, wait, answered in [(25, 20, True), (2, 20, False)]:
+        web.act('runtime', env, {'graceSeconds': grace, 'restart': True})
         old, got = through(web, env, wait)
         assert (got == (200, old)) == answered, (grace, wait, got)
     ok('a slow request finishes during the stop within the grace period, and is cut off after a shorter one')

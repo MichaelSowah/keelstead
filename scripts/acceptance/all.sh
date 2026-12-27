@@ -1,13 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Every lab of a release, with its packaged programs, in disposable offline
-# ARM64 guests. Nothing is downloaded. The three labs named source build their
+# guests. Nothing is downloaded. The three labs named source build their
 # programs from this folder, so check out the commit of the package first.
-#   PKG, PKG_SHA256  the ARM64 package and its checksum
-#   V042             the released ARM64 package of v0.4.2
-#   V043             the ARM64 package of v0.4.3, for the return on inventory 31
+#   ARCH             arm64 unless set. amd64 needs a native host and a
+#                    GUEST_IMAGE that already contains nftables
+#   PKG, PKG_SHA256  the package and its checksum
+#   V042             the released package of v0.4.2
+#   V043             the package of v0.4.3, for the return on inventory 31
 #   V043_SHA256      its checksum
-#   NFT_DEB          as in folder/sites.sh
+#   NFT_DEB          as in folder/sites.sh, for arm64 only
 #   LAB_CADDY        the Caddy of a real installation
 #   IMAGES           what setup/run.sh left in OUT
 #   MYSQL_IMAGES     the same with ENGINE=mysql
@@ -17,8 +19,9 @@
 # Arguments choose labs by their number. Without any, all of them run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${NFT_DEB:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
-export PKG PKG_SHA256 V042 V043 V043_SHA256 NFT_DEB LAB_CADDY MYSQL_DEBS
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
