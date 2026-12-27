@@ -344,6 +344,13 @@ func TestCommandOutput(t *testing.T) {
 	if err != nil || cut || text != "an error\n[redacted]\n[redacted]\nplain\n" {
 		t.Fatalf("%q %v %v", text, cut, err)
 	}
+	// What a terminal would obey is gone before anything keeps or prints it, by
+	// the same filter as for keelstead site logs and keelstead site run.
+	f.output = frame(1, "\x1b]0;title\x07a\x1b[2Jb\rc\u009b1m\td\x9b\n")
+	want := "]0;titlea[2Jbc1m\td\uFFFD\n"
+	if text, _, err = d.CommandOutput(t.Context(), s, run, nil); err != nil || text != want {
+		t.Fatalf("%q %v", text, err)
+	}
 	f.output = nil
 	for range 40 {
 		f.output = append(f.output, frame(1, strings.Repeat(strings.Repeat("x", 99)+"\n", 200))...)
@@ -361,7 +368,7 @@ func TestCommandOutput(t *testing.T) {
 // Command keeps what keelstead site run and the migrations expect.
 func TestCommandForSiteRun(t *testing.T) {
 	f, d, s := newCommandDocker(t)
-	f.run, f.code, f.output = time.Millisecond, 9, frame(1, "hello\n")
+	f.run, f.code, f.output = time.Millisecond, 9, frame(1, "hel\x1blo\a\n")
 	s.Candidate.ID = uuid.NewString()
 	var out strings.Builder
 	if code, err := d.Command(t.Context(), s, pathOnly, []string{"php"}, &out); code != 9 || err != nil || out.String() != "hello\n" {
