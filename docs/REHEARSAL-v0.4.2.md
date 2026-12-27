@@ -6,13 +6,6 @@
 [stop rules](#stop-and-recovery-rules) before starting. The
 [lab check](#lab-check-of-this-guide) lists what was tried locally and what was not.
 
-**Fill in before the baseline.** Block 11 holds this word in place of a value that does
-not exist yet. Replace it and have the result reviewed. With the word left, block 11 stops.
-
-| Word | Value |
-| --- | --- |
-| `PHP_IMAGE_DIGEST` | The AMD64 PHP image described in [block 11](#11-mac--reviewer-builds-the-three-images). It must be built first, with its own approval |
-
 The reviewer is the sole executor on the host. The owner gives
 [three approvals](#three-approvals), enters every password and typed confirmation
 and verifies each off-host set. No other session uses the host. No
@@ -756,9 +749,9 @@ images. No public publication, registry installation on the host, daemon changes
 additional hosting charge. The owner may approve blocks 11 and 12 in
 advance. Start the registry listener only in A.
 
-**Prerequisite, approved and built separately:** one AMD64 image from the
-[PHP template](../templates/ci/php.Dockerfile) with the extensions `pdo_pgsql`, `pdo_mysql` and
-`pcntl`, user `65532:65532` and folder `/app`. The Mac cannot build it. The earlier test image has
+**Prerequisite, built on 27 December 2026** ([record](milestones/v0.4.2.md#native-amd64)): one AMD64 image from the
+[PHP template](../templates/ci/php.Dockerfile)'s runtime with the extensions `pdo_pgsql`, `pdo_mysql` and
+`pcntl`, user `65532:65532` and folder `/app`. The Mac cannot build it. If the Mac has lost it, load `~/ks042-release/php84-amd64.tar` and tag it again. The earlier test image has
 no MySQL driver and no `pcntl`, which a queue worker needs.
 
 All three images only add files to that one. Nothing is
@@ -792,7 +785,7 @@ test ! -e laravel/.env
 test -f laravel/bootstrap/cache/packages.php
 phpBase=127.0.0.1:5015/keelstead/php84:full
 test "$(podman image inspect --format '{{.Digest}} {{.Architecture}}' "$phpBase")" = \
-  'PHP_IMAGE_DIGEST amd64'
+  'sha256:c29b692ddf8d10d2d75b0cdba11f0a7dfb9781721939f076b9a138db03954ffa amd64'
 ```
 
 Paste each of the next blocks after the one before it has ended.
