@@ -48,6 +48,7 @@ type siteRecords struct {
 		ID     string `json:"job_id"`
 		Folder string
 	} `json:"migration_folders"`
+	savedRouting
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -55,6 +56,9 @@ type siteRecords struct {
 func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte) error {
 	var records siteRecords
 	if err := json.Unmarshal(raw, &records); err != nil {
+		return err
+	}
+	if err := s.importRouting(item, source, records.savedRouting); err != nil {
 		return err
 	}
 	values := map[string]string{}

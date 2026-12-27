@@ -257,7 +257,10 @@ func commitRouteEdit(tx *sql.Tx, e RouteEdit) error {
 	}
 	code := r.Code
 	if code == 0 {
-		code = site.DefaultRedirect
+		// Without further names a route has no code. The saved one waits.
+		if code, err = savedCode(tx, e.SiteID); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(`INSERT INTO site_routing(site_id,active,redirect_code) VALUES(?,?,?)
  ON CONFLICT(site_id) DO UPDATE SET active=excluded.active,redirect_code=excluded.redirect_code`, e.SiteID, active, code); err != nil {

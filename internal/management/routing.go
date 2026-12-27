@@ -64,14 +64,7 @@ type RoutingHeader struct {
 const (
 	bothCompressions = "Zstandard + gzip"
 	noCompression    = "Off"
-	defaultLogDays   = 14
 )
-
-// NewRouting is what a new site starts with. An existing one keeps answering
-// as before until someone applies a change.
-func NewRouting() *site.Routing {
-	return &site.Routing{Format: site.RoutingFormat, Compression: "zstd", Logs: &site.AccessLog{Format: "json", Days: defaultLogDays}}
-}
 
 // RoutingOf shows saved settings. None are the behaviour of a site before
 // v0.4.4.
@@ -85,7 +78,7 @@ func RoutingOf(r *site.Routing, code int, kind string) RoutingDocument {
 	d := RoutingDocument{
 		HTTPS: !r.HTTP, Redirect: strconv.Itoa(code), Index: "index.html", Rules: []RoutingRule{}, Headers: []RoutingHeader{},
 		Version: "Automatic", Connect: 3, Stream: "Automatic", Buffer: "Automatic", Preserve: kind != "proxy", Cache: "Application default",
-		RealIP: r.RealIP, Forward: r.ForwardedServer, Compression: noCompression, Format: "JSON", Keep: defaultLogDays,
+		RealIP: r.RealIP, Forward: r.ForwardedServer, Compression: noCompression, Format: "JSON", Keep: site.DefaultLogDays,
 	}
 	for _, x := range r.Redirects {
 		d.Rules = append(d.Rules, RoutingRule{"Redirect", x.From, x.To, strconv.Itoa(x.Code)})
@@ -212,7 +205,7 @@ func (d RoutingDocument) Settings(kind, health string) (*site.Routing, int, erro
 	}
 	// The format and the days are kept in the draft with the log turned off,
 	// and must be right then too.
-	logs := site.Routing{Format: site.RoutingFormat, Logs: &site.AccessLog{Format: strings.ToLower(d.Format), Days: defaultLogDays}}
+	logs := site.Routing{Format: site.RoutingFormat, Logs: &site.AccessLog{Format: strings.ToLower(d.Format), Days: site.DefaultLogDays}}
 	if d.Format != "JSON" && d.Format != "Console" {
 		return nil, 0, wrongField("invalid", "format")
 	}

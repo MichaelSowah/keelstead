@@ -36,7 +36,7 @@ func (r rows) load(domain string) site.Site {
 func TestRouteEdit(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	r := rows{t, s}
-	shop := approvedSite(t, s, old.ServerID, "shop.example.com")
+	shop := earlierSite(t, s, old.ServerID, "shop.example.com")
 	if shop.Route != nil {
 		t.Fatal("a new site has a route of its own")
 	}
@@ -118,7 +118,7 @@ func TestRouteEdit(t *testing.T) {
 func TestRouteEditRefusals(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	r := rows{t, s}
-	shop, near := approvedSite(t, s, old.ServerID, "shop.test"), approvedSite(t, s, old.ServerID, "near.test")
+	shop, near := earlierSite(t, s, old.ServerID, "shop.test"), earlierSite(t, s, old.ServerID, "near.test")
 	near = r.edit(near, &site.Route{Names: []site.Name{{Name: "www.near.test"}}, Code: 301})
 	names := func(name string) *site.Route { return &site.Route{Names: []site.Name{{Name: name}}, Code: 301} }
 	for _, name := range []string{"near.test", "www.near.test"} {
@@ -154,7 +154,7 @@ func TestRouteEditRefusals(t *testing.T) {
 func TestRouteEditMovesMainName(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	r := rows{t, s}
-	shop := r.edit(approvedSite(t, s, old.ServerID, "shop.test"), &site.Route{Names: []site.Name{{Name: "new.test"}}, Code: 301})
+	shop := r.edit(earlierSite(t, s, old.ServerID, "shop.test"), &site.Route{Names: []site.Name{{Name: "new.test"}}, Code: 301})
 	job := r.job(shop.ID, true)
 	tx, err := s.db.Begin()
 	workerCheck(t, err)
@@ -177,7 +177,7 @@ func TestRestoredRoute(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	key := hostKey(t, s)
 	r := rows{t, s}
-	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	shop := earlierSite(t, s, old.ServerID, "shop.test")
 	cert := uuid.NewString()
 	r.must(strings.Replace(addCert, "'active'", "'new'", 1), cert, shop.ID, r.job(shop.ID, false), strings.Repeat("a", 64))
 	r.must(`UPDATE certificates SET covers='["shop.test","www.shop.test"]'`)

@@ -34,7 +34,7 @@ func before32(t *testing.T) (*Store, string, site.Site) {
 
 func TestRoutingUpgrade(t *testing.T) {
 	s, path, old := before32(t)
-	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	shop := earlierSite(t, s, old.ServerID, "shop.test")
 	before := inventoryRows(t, s.db)
 	archive := uuid.NewString()
 	workerCheck(t, s.UpgradeRoutingSchema(t.Context(), archive))
@@ -191,7 +191,7 @@ const (
 // the code can hand it to two.
 func TestNamesBelongToOneSite(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	a, b := approvedSite(t, s, old.ServerID, "a.test"), approvedSite(t, s, old.ServerID, "b.test")
+	a, b := earlierSite(t, s, old.ServerID, "a.test"), earlierSite(t, s, old.ServerID, "b.test")
 	r := rows{t, s}
 	r.must(addName, a.ID, "www.a.test")
 	r.must("INSERT INTO site_names(site_id,name,serves,enabled) VALUES(?,'waiting.test',0,0)", a.ID)
@@ -235,7 +235,7 @@ func TestNamesBelongToOneSite(t *testing.T) {
 // One change of the routes is open on the server, of either kind.
 func TestOneRouteChange(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	a, b := approvedSite(t, s, old.ServerID, "a.test"), approvedSite(t, s, old.ServerID, "b.test")
+	a, b := earlierSite(t, s, old.ServerID, "a.test"), earlierSite(t, s, old.ServerID, "b.test")
 	r := rows{t, s}
 	candidate := func(id string) string {
 		job := r.job(id, false)
@@ -265,7 +265,7 @@ func TestOneRouteChange(t *testing.T) {
 
 func TestCommandTablesRefuse(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	a := approvedSite(t, s, old.ServerID, "a.test")
+	a := earlierSite(t, s, old.ServerID, "a.test")
 	r := rows{t, s}
 	r.must(addSet, a.ID, 1, r.job(a.ID, false))
 	version, database := uuid.NewString(), uuid.NewString()
@@ -339,7 +339,7 @@ func countRouting(t *testing.T, db rowReader, table, id string) (n int) {
 // A permanent removal takes every row of its own site and none of another.
 func TestRoutingTablesPurge(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	other := approvedSite(t, s, old.ServerID, "other.test")
+	other := earlierSite(t, s, old.ServerID, "other.test")
 	fillRouting(t, s, old, "gone.test")
 	fillRouting(t, s, other, "kept.test")
 	tx, err := s.db.Begin()
@@ -356,7 +356,7 @@ func TestRoutingTablesPurge(t *testing.T) {
 // Deleting a site frees its names at once, while its records remain.
 func TestDeletedSiteFreesNames(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	shop := earlierSite(t, s, old.ServerID, "shop.test")
 	fillRouting(t, s, shop, "www.shop.test")
 	p, err := s.BeginRetirement(shop)
 	workerCheck(t, err)
@@ -364,7 +364,7 @@ func TestDeletedSiteFreesNames(t *testing.T) {
 	if taken, err := s.DomainTaken(t.Context(), "www.shop.test"); err != nil || taken {
 		t.Fatal("a deleted site keeps its name", err)
 	}
-	next := approvedSite(t, s, old.ServerID, "www.shop.test")
+	next := earlierSite(t, s, old.ServerID, "www.shop.test")
 	if next.ID == shop.ID || countRouting(t, s.db, "site_names", shop.ID) != 1 {
 		t.Fatal("lost the record of the old name")
 	}
@@ -379,7 +379,7 @@ func TestDeletedSiteFreesNames(t *testing.T) {
 func TestRestoreSuspendsRouting(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	key := hostKey(t, s)
-	shop := approvedSite(t, s, old.ServerID, "shop.example.com")
+	shop := earlierSite(t, s, old.ServerID, "shop.example.com")
 	fillRouting(t, s, shop, "www.example.com")
 	sc := vault.Scope{Site: shop.ID, Environment: "production", Name: "certificate/test"}
 	record, err := vault.SealVersion(key, sc, []byte("private key"), 1)
@@ -408,7 +408,7 @@ func TestRestoreSuspendsRouting(t *testing.T) {
 		t.Fatal("the certificate key did not move to the new key", err)
 	}
 	// Meanwhile another site may take the public name in any form.
-	other := approvedSite(t, s, target.ID, "other.example.com")
+	other := earlierSite(t, s, target.ID, "other.example.com")
 	workerCheck(t, rows{t, s}.add(addName, other.ID, "shop.example.com"))
 	if name, taken, err := s.RestoredName(shop.ID); err != nil || name != "shop.example.com" || !taken {
 		t.Fatal(name, taken, err)
@@ -417,7 +417,7 @@ func TestRestoreSuspendsRouting(t *testing.T) {
 
 func TestRoutingRecords(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
-	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	shop := earlierSite(t, s, old.ServerID, "shop.test")
 	before, err := s.BackupRecords(t.Context(), shop)
 	workerCheck(t, err)
 	for _, name := range routingTables {

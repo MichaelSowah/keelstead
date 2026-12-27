@@ -343,6 +343,11 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
 		return empty, err
 	}
+	if version >= RoutingSchemaVersion && parent == "" {
+		if err = startRouting(tx, id, site.NewRouting(), site.DefaultRedirect); err != nil {
+			return empty, err
+		}
+	}
 	return lookup()
 }
 
