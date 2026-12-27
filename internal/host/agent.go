@@ -328,6 +328,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 				result = agent.Result{State: agent.Failed, Info: "dns_missing"}
 				return nil
 			}
+			if code := management.Refused(p); code != "" {
+				result = agent.Result{State: agent.Failed, Info: code}
+				return nil
+			}
 			if r.Operation == "setup-continue" {
 				// The password was asked for exactly when the review said so.
 				selection.Migrate = p.Migrate
@@ -469,7 +473,8 @@ func deploymentRefusal(err error) agent.Result {
 		switch code {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
+		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
+			"needs_32", "domain_limit", "key_mismatch", "expired", "chain_broken", "key_protected", "covers_other_site":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -538,6 +543,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 	case "stop", "start", "restart":
 		err = m.Lifecycle(ctx, r.Domain, r.Operation, r.ExpectedRevision)
+	case management.AddNames, management.EditNames, management.RemoveNames, management.ChangeMainName, management.InstallCertificate, management.AutomaticCertificate:
+		err = m.changeNames(ctx, r)
 	case "publish":
 		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "memory":
@@ -654,7 +661,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 		var process *processOutcome
-		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || saving
+		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || r.Operation == management.ChangeMainName || saving
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
 		}
@@ -695,6 +702,12 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 			outcome = db.PublishOutcome
 		}
 		if state, info, e := outcome(r.ID); e == nil {
+			return agent.Result{State: state, Info: info}
+		}
+		return review
+	}
+	if management.NameAction(r.Operation) {
+		if state, info, e := db.DomainOutcome(r.Operation, r.ID); e == nil && state != "" {
 			return agent.Result{State: state, Info: info}
 		}
 		return review
@@ -838,6 +851,13 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		}
 		return agent.Result{State: state, Info: info}, e
 	}
+	if e == nil && management.NameAction(op) {
+		state, info, e := db.DomainOutcome(op, id)
+		if state == "" && e == nil {
+			return switched(rev), nil
+		}
+		return agent.Result{State: state, Info: info}, e
+	}
 	if e == nil && op == management.ApplicationPassword {
 		// Whatever is online, only a finished change is a success. Repeating
 		// it continues it.
@@ -942,7 +962,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "publish" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

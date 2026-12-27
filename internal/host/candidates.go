@@ -355,6 +355,9 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 // With the writer lock held and no route change pending, any incomplete
 // launch is abandoned. Only ordinary ready candidates are operator checkpoints.
 func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if err := m.sweepCertificates(db); err != nil {
+		return err
+	}
 	items, err := db.Sites()
 	if err != nil {
 		return err

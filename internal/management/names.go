@@ -60,6 +60,19 @@ type CertificateReview struct {
 	Trusted bool     `json:"trusted"`
 }
 
+// Refused is the reason why nobody can send this reviewed change, or empty.
+func Refused(p DeploymentPlan) string {
+	for _, n := range p.Names {
+		if n.Refused != "" {
+			return n.Refused
+		}
+	}
+	if p.Certificate != nil && len(p.Certificate.Missing) > 0 {
+		return "not_covered"
+	}
+	return ""
+}
+
 // maxCertificateBody fits certificate.MaxInput with escaped line ends, and
 // itself fits MaxSettingFrame.
 const maxCertificateBody = 96 << 10

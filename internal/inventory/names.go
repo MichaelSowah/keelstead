@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -171,6 +172,19 @@ func (s *Store) MainNameOutcome(id string) (state, result string, err error) {
 		result = MainNameFailed
 	}
 	return
+}
+
+// nameOperation reports a request of the screen Domains.
+func nameOperation(op string) bool {
+	return strings.HasPrefix(op, "domain-") || strings.HasPrefix(op, "certificate-")
+}
+
+// DomainOutcome reads how a request of the screen Domains ended.
+func (s *Store) DomainOutcome(op, id string) (state, result string, err error) {
+	if op == "domain-main" {
+		return s.MainNameOutcome(id)
+	}
+	return s.NamesOutcome(id)
 }
 
 // NamesOutcome reads how a change of names or certificates ended. It is one

@@ -31,6 +31,12 @@ type routeEdit struct {
 	// with its key. commit runs after the tables hold the new route.
 	begin  func(tx *sql.Tx, job string) error
 	commit func(*sql.Tx) error
+	// files writes what only the new route needs. It runs when the journal
+	// knows about the change, so a repair can find and delete them.
+	files func() error
+	// certified are names that must have their certificate at the end. Without
+	// it the old route returns.
+	certified []string
 }
 
 // applyRoute changes the route of a site with one reload and checks every name.
@@ -38,8 +44,7 @@ type routeEdit struct {
 // those, because that would be a second reload. After any other failure the old
 // routes return, and nothing is saved.
 //
-// Files that the new route needs, such as a certificate, must exist before, and
-// those of the old route until this returns.
+// The files of certificates that nobody uses afterwards are deleted here.
 func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site.Site, edit routeEdit) (waiting []string, err error) {
 	names, ok := m.router.(nameRouter)
 	if !ok {
@@ -55,11 +60,23 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 	if err != nil {
 		return nil, err
 	}
+	// A key that cannot be deleted now goes at the next repair.
+	defer func() { _ = m.sweepCertificates(db) }()
+	if edit.files != nil {
+		if err = edit.files(); err != nil {
+			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+		}
+	}
 	if err = m.router.Install(ctx, before, after, false); errors.Is(err, routing.ErrUntouched) {
 		return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
 	}
 	if err == nil {
 		waiting, err = m.verifyRoute(ctx, names, s, next)
+	}
+	for _, name := range waiting {
+		if slices.Contains(edit.certified, name) {
+			err = fmt.Errorf("%s did not get its certificate: %w", name, routing.ErrCertificate)
+		}
 	}
 	if err != nil {
 		return nil, errors.Join(err, m.undoRouteEdit(db, e, s, before, after))
@@ -118,7 +135,8 @@ func nameTimeout(old, s site.Site, name string) time.Duration {
 	before, _ := old.Route.Certificate(name)
 	after, _ := s.Route.Certificate(name)
 	had := slices.Contains(append(old.Route.Serving(old.Domain), old.Route.Redirecting()...), name) && before.ID == after.ID
-	if s.Mode == "public" && !had {
+	// An imported certificate is there from the start.
+	if s.Mode == "public" && !had && after.ID == "" {
 		return certificateWait
 	}
 	return nameWait
@@ -140,7 +158,11 @@ func (m SiteManager) undoRouteEdit(db *inventory.Store, e inventory.RouteEdit, s
 
 // editedSite is the site of an open change as visitors last had it.
 func editedSite(db *inventory.Store, e inventory.RouteEdit) (site.Site, error) {
-	s, err := db.Site(e.Before.Domain)
+	now := e.Before
+	if e.Committed {
+		now = e.After
+	}
+	s, err := db.Site(now.Domain)
 	if err == nil && s.ID != e.SiteID {
 		err = errors.New("inconsistent route journal")
 	}
@@ -148,8 +170,16 @@ func editedSite(db *inventory.Store, e inventory.RouteEdit) (site.Site, error) {
 }
 
 // repairRouteEdit undoes a change that was cut off. The tables get the new
-// route only at its end, so an open one was never committed.
+// route only at its end, so an open one was never committed. Only a new main
+// name can also be committed with cleanup left.
 func (m SiteManager) repairRouteEdit(ctx context.Context, db *inventory.Store, h inventory.Server, e inventory.RouteEdit, busy ticketScope) error {
+	if err := m.repairEdit(ctx, db, h, e, busy); err != nil {
+		return err
+	}
+	return m.sweepCertificates(db)
+}
+
+func (m SiteManager) repairEdit(ctx context.Context, db *inventory.Store, h inventory.Server, e inventory.RouteEdit, busy ticketScope) error {
 	s, err := editedSite(db, e)
 	if err != nil {
 		return err
@@ -161,7 +191,7 @@ func (m SiteManager) repairRouteEdit(ctx context.Context, db *inventory.Store, h
 		return errors.New("route reserved for capture")
 	}
 	if e.Before.Domain != e.After.Domain {
-		return errors.New("a new main name was cut off; this version cannot repair it")
+		return m.repairMainName(ctx, db, e)
 	}
 	next := s
 	next.Route = e.After.Route

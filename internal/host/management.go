@@ -154,6 +154,14 @@ func pendingManagementRoute(db *inventory.Store) ([]routing.Config, error) {
 	if e, err := db.PendingRouteEdit(); err != nil {
 		return nil, err
 	} else if e.ID != "" {
+		if e.Before.Domain != e.After.Domain {
+			p, err := db.PendingRoute()
+			if err != nil {
+				return nil, err
+			}
+			_, _, kept, _, err := moveRoutes(db, e, p)
+			return []routing.Config{kept}, err
+		}
 		s, err := editedSite(db, e)
 		if err != nil {
 			return nil, err
