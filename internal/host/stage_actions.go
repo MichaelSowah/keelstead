@@ -259,7 +259,14 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
+		if errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) {
+			return p, e
+		}
 		return p, agent.Refusal("stale_plan")
+	}
+	p.CommandReview, p.Migrate = plan.Commands, plan.Commands.RetryMigration
+	if migrates(p) {
+		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()
 	}
 	if len(plan.Migrations.Pending) > 0 {
 		return p, agent.Refusal("ledger_pending")

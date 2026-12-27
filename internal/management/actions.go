@@ -280,6 +280,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = maxCertificateBody
 	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
 		limit = 8192
+	} else if commandsAction(op) {
+		limit = MaxSetup
 	}
 	read := io.ReadAll
 	if certificateAction(op) {

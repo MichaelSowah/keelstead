@@ -16,6 +16,8 @@ type PlannedChange struct {
 	ID, SiteID, Kind, Image, Options, Digest string
 	Open                                     bool
 	Stages                                   []PlannedStage
+	// Commands are saved together with a new site.
+	Commands *site.CommandSet
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -100,6 +102,15 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	}
 	if err = s.insertPlan(tx, c, "register"); err != nil {
 		return err
+	}
+	if c.Commands != nil {
+		if v < RoutingSchemaVersion {
+			return site.CommandsUpgrade
+		}
+		item := site.Site{ID: c.SiteID, Spec: spec}
+		if _, err = s.insertCommands(tx, item, *c.Commands, 0, true); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -293,6 +304,9 @@ func (s *Store) SetupOutcome(request string) (state, result string, err error) {
 		return "review", "interrupted request: inspect journal and site state", nil
 	case c.ID != "" && !c.Open:
 		return "succeeded", "complete", nil
+	}
+	if code, err := s.CommandOutcome(request); err != nil || code != "" {
+		return "failed", code, err
 	}
 	return "failed", SetupInterrupted, nil
 }

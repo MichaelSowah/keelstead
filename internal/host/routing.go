@@ -221,15 +221,6 @@ func routingHistory(versions []inventory.RoutingVersion, r siteRouting) []manage
 	return out
 }
 
-// utc turns a time of SQLite into the form of the API.
-func utc(stamp string) string {
-	at, err := time.Parse(time.DateTime, stamp)
-	if err != nil {
-		return stamp
-	}
-	return at.Format(time.RFC3339)
-}
-
 // ManagementRoutingVersion reads one version, to look at or to load as the
 // draft. Loading is a normal save of its document. It has no names and no
 // certificates, so those never come back with it.

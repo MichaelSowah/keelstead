@@ -103,6 +103,37 @@ Build the selected PHP version into the image. Configure the app to read [Postgr
 
 Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
 
+## Saved commands
+
+**New in v0.4.4.** A PHP, Go, Node.js or Docker site can save one migration and up to ten deploy commands. Keelstead runs them with every new version, so nobody has to remember them. They need [inventory schema 32](CLI.md#saved-commands).
+
+- **Saving asks for your password and runs nothing.** The password approves the text of the commands. A later deployment does not ask again, except after a migration that failed or whose result is unknown.
+- **One line is one program with its arguments.** Keelstead splits it into words and shows them. No shell reads the line, so `&&`, `|`, `$NAME` and `*` have no meaning. For a pipe write `sh -c '…'`, or put the work into a script in the image.
+- **Never write a password or a key into a command.** The text is stored and shown as it is. Use a [variable](CLI.md#environment-settings-and-secrets) instead.
+- **Use them for work in the database and with other services.** Each command runs in a container of its own, made from the image of the new version. A file that it writes is gone afterwards, except in `/uploads`. Commands that write files into the application, such as a cache, belong into the build of the image.
+- **Limits.** A migration may take 1 to 60 minutes, at first 15. A deploy command may take 1 to 30 minutes, at first 5. At its limit a command gets a stop signal and ends 10 seconds later.
+
+A deployment with commands does this:
+
+1. It makes and checks a backup. With a migration you cannot leave the backup out.
+2. It starts the new version privately and checks its health. The old version stays online.
+3. It checks that the image has every program. If one is missing, nothing runs.
+4. It runs the migration as the owner of the tables, with no network.
+5. It runs the deploy commands in their order, as the user of the application and with its network.
+6. It checks the health again and puts the new version online.
+
+**If a command fails,** later commands do not run, the new version is removed and the old one stays online. The result shows the output and names the backup. A finished migration stays applied, so write migrations that the old version can live with. The next deployment starts again with the first command.
+
+**If the agent stops,** a running command goes on. Keelstead waits for it after the restart and records its result. No later command runs. **If the server stops,** the result of a running command is unknown. Keelstead never repeats it by itself. Look at the database before you deploy again.
+
+**Each command runs once for each version.** Restarting, changing variables, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
+
+**Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image.
+
+**CI runs no commands.** It deploys the image, and the site and its CI history show that the commands did not run.
+
+For Laravel the migration is `php artisan migrate --force`, and the checks above stay as they are. A Laravel site from before v0.4.4 keeps the choice **Run database migrations** until you save commands.
+
 ### Go HTTP service
 
 ```bash

@@ -43,6 +43,8 @@ type CIRequest struct {
 	CandidateStep     string `json:"candidateStep"`
 	RouteStep         string `json:"routeStep"`
 	Digest            string `json:"digest"`
+	// Code is CISkipped if the site had saved commands.
+	Code string `json:"code,omitempty"`
 }
 
 type CIHistory struct {

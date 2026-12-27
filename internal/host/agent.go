@@ -478,7 +478,7 @@ func deploymentRefusal(err error) agent.Result {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
-			"draft_changed", "route_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+			"draft_changed", "route_failed", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -498,6 +498,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if out, err = m.configRequest(ctx, db, r); err == nil {
 			return out
 		}
+	case management.SaveCommands:
+		err = m.saveCommands(ctx, r)
 	case management.ApplicationPassword:
 		return m.applicationRequest(ctx, db, r)
 	case management.RoutingApply:
@@ -594,7 +596,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		// Only admission was bounded. A started update runs to its end.
 		err = m.updateStages(context.WithoutCancel(ctx), db, r)
 	case "activate":
-		err = m.Activate(ctx, r.Domain, r.Selection.Candidate, r.Selection.Visibility, r.ExpectedRevision)
+		err = m.activateVersion(ctx, db, r)
 	case "discard":
 		id := r.CandidateID
 		if r.Selection != nil {
@@ -724,6 +726,15 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 		}
 		return review
 	}
+	if code, e := db.CommandsStopped(r.ID); e != nil {
+		return review
+	} else if code != "" {
+		s, e := db.Site(r.Domain)
+		if e != nil || s.Candidate.Open() != (code == inventory.UpdateReady) || requireSettled(db) != nil {
+			return review
+		}
+		return agent.Result{State: agent.Failed, Info: code}
+	}
 	jobs, err := db.RequestJobs(r.ID)
 	if err != nil {
 		return review
@@ -850,6 +861,11 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		return interrupted, err
 	}
 	op, e := db.RequestOperation(id)
+	if e == nil && rev == 0 && op != "update" {
+		if code, e := db.CommandsStopped(id); e != nil || code != "" {
+			return agent.Result{State: agent.Failed, Info: code}, e
+		}
+	}
 	if e == nil && op == "publish" {
 		state, info, e := db.PublishOutcome(id)
 		if state == "" && e == nil {
@@ -935,7 +951,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
@@ -957,6 +973,9 @@ func reconcileRequests(db *inventory.Store, active ...string) error {
 		if slices.Contains(active, id) {
 			continue
 		}
+		if err = db.SkipRequest(id); err != nil {
+			return err
+		}
 		result, err := interruptedOutcome(db, id)
 		if err != nil {
 			return err
@@ -973,6 +992,9 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 		return interrupted
 	}
 	if inStages(j.Operation) || j.Operation == "publish" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+		return m.recoverUpdate(j, 30*time.Second)
+	}
+	if m.stoppedInCommands(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {

@@ -378,7 +378,12 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if single {
 			s.Recovery = false
 		}
-		if c.Step == "ready" && !single {
+		// Its commands did not all finish, so it can never go online.
+		done, known, err := db.VersionDone(c.ID)
+		if err != nil {
+			return err
+		}
+		if c.Step == "ready" && !single && (done || !known) {
 			isPromotion, err := db.IsPromotion(c.ID)
 			if err != nil {
 				return err
@@ -407,10 +412,13 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 			}
 			defer docker.Close()
 		}
-		if c.Failure == "" {
+		final := "failed"
+		if c.Step == "ready" && known && !done {
+			final = "discarded" // It passed its checks.
+		} else if c.Failure == "" {
 			c.Failure = "interrupted deployment"
 		}
-		if err = removeCandidate(db, docker, s, "failed"); err != nil {
+		if err = removeCandidate(db, docker, s, final); err != nil {
 			return err
 		}
 	}

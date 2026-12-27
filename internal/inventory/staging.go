@@ -108,6 +108,9 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 	if err = copyRouting(tx, version, prod.ID, stage.ID); err != nil {
 		return err
 	}
+	if err = s.copyCommands(tx, version, prod, stage); err != nil {
+		return err
+	}
 	return change(tx, `UPDATE environments SET baseline_id=? WHERE id=? AND application_id=? AND name='staging' AND baseline_id IS NULL`, b.ID, stage.ID, prod.ID)
 }
 

@@ -58,6 +58,8 @@ type Environment struct {
 	LastBackupAt   *string   `json:"lastBackupAt"`
 	Workers        []Worker  `json:"workers"`
 	Recovery       *Recovery `json:"recovery"`
+	// The version online came from CI, which did not run the saved commands.
+	CISkipped bool `json:"ci_skipped_commands,omitempty"`
 }
 
 // Recovery is what a restore left for an operator to do. It is nil for a
@@ -391,6 +393,7 @@ var AuditEvents = map[string]bool{
 	"database-user-password.accepted": true, "database-user-password.transition": true,
 	"database-user-remove.accepted": true, "database-user-remove.transition": true,
 	"database-app-password.accepted": true, "database-app-password.transition": true,
+	"commands-save.accepted": true, "commands-save.transition": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
@@ -616,6 +619,8 @@ type JobStatus struct {
 	// CandidateID is the private release "continue" is about. A dashboard
 	// must act on this one, never on whichever release waits now.
 	CandidateID string `json:"candidateId,omitempty"`
+	// The saved commands of the version, in the order in which they run.
+	Commands []CommandResult `json:"commands,omitempty"`
 }
 
 // Stage is one recorded part of a joined request: pending, running, done,
@@ -745,7 +750,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

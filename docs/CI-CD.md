@@ -47,7 +47,7 @@ Create a dedicated Ed25519 key pair for this site. Transfer **only the public ke
 
 **New in v0.4.1.** A site created from **Add site** already has its approved repository, so skip `site create` and `site authorize`. Create only its key with `ci key`.
 
-CI never runs migrations. Use **Deploy update** in the dashboard for a release that needs them, and enter the digest from the release artifact. While the first migration of a new site is unfinished, CI cannot put a release online. Choose **Continue** on the site first.
+CI never runs migrations or [saved commands](DEPLOYMENT.md#saved-commands). If the site has saved some, the answer contains `"commands":"ci_skipped_commands"`, and the dashboard shows the same. Use **Deploy update** in the dashboard for a release that needs them, and enter the digest from the release artifact. While the first migration of a new site is unfinished, CI cannot put a release online. Choose **Continue** on the site first.
 
 ## Configure GitHub Actions
 

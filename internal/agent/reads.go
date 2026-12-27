@@ -193,6 +193,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.RecoveryPoint{}
 		}
 		res.Backups = &list
+	case "commands":
+		res.Commands, err = commandState(ctx, reader, r.Target)
 	case "databases":
 		var list management.DatabaseList
 		list.Items, err = reader.ManagementDatabases(ctx, r.Target)
@@ -420,6 +422,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
+				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment",
 				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
 				out.ResultCode = result
 			}
@@ -500,6 +503,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if h.revision == 0 && slices.ContainsFunc(out.Stages, func(v management.Stage) bool { return v.ID == "online" && v.State == "done" }) {
 			out.CommittedRevision = 1
+		}
+	}
+	if active {
+		if out.Commands, err = commandResults(ctx, reader, id, h.operation); err != nil {
+			return nil, err
 		}
 	}
 	state := h.state

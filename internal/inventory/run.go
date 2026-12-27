@@ -13,7 +13,11 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-type CommandJob struct{ ID, Domain, Step string }
+type CommandJob struct {
+	ID, Domain, Step string
+	// Deploy is a command of a version, which has its own record. See BeginStep.
+	Deploy bool
+}
 
 func (s *Store) PendingCommand() (CommandJob, error) {
 	var p CommandJob
@@ -21,7 +25,7 @@ func (s *Store) PendingCommand() (CommandJob, error) {
 	if err != nil || v < 2 {
 		return p, err
 	}
-	err = s.db.QueryRow(`SELECT j.id,s.domain,j.step FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.Step)
+	err = s.db.QueryRow(`SELECT j.id,s.domain,j.step,j.operation='site.command' FROM jobs j JOIN sites s ON j.target=s.id WHERE j.operation IN ('site.run','site.migrate','site.command') AND j.finished_at IS NULL LIMIT 1`).Scan(&p.ID, &p.Domain, &p.Step, &p.Deploy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CommandJob{}, nil
 	}

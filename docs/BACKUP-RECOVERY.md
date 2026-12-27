@@ -338,6 +338,8 @@ age -d -i recovery.identity export.age |
 
 The importer creates a new site ID, new PostgreSQL identities for every database, with new passwords, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery. Users you added to the original databases are not copied. Both steps list them, so you can [add them to the copy](CLI.md#database-commands) with new passwords.
 
+**From v0.4.4** the newest [saved commands](DEPLOYMENT.md#saved-commands) come back too. They run only after you save them again, also when a whole server was restored. Their earlier results and output are not part of a backup.
+
 **Row rules and rights in PostgreSQL, changed in v0.4.2.** The application and the owner of the copy get the rights and the row rules (`CREATE POLICY`) that they had in the original. A rule comes along only if Keelstead can tell that it decides the same there. Its condition may use:
 
 - columns of the table and fixed values

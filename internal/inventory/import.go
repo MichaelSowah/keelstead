@@ -49,6 +49,7 @@ type siteRecords struct {
 		Folder string
 	} `json:"migration_folders"`
 	savedRouting
+	Commands []commandRecord `json:"command_sets"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -114,6 +115,9 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 			return e
 		}
 		item.Config = rev
+	}
+	if err := s.importCommands(item, source, records.Commands); err != nil {
+		return err
 	}
 	details := map[string]Migration{}
 	for _, m := range records.Migrations {

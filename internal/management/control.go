@@ -29,7 +29,8 @@ const (
 	account    = "keelstead-api"
 	MaxFrame   = 16 << 10
 	// MaxSetupFrame fits the largest creation form in its base64 envelope.
-	// Only the two reviews that carry a form and a routing draft may use it.
+	// Only the two reviews that carry a form, a routing draft and saved commands
+	// may use it.
 	MaxSetupFrame = 96 << 10
 	// MaxSettingFrame does the same for the review of one variable.
 	MaxSettingFrame = 136 << 10
@@ -176,6 +177,7 @@ type Response struct {
 	ServerSettings *ServerSettings   `json:",omitempty"`
 	Logs           *LogPage          `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
+	Commands       *CommandState     `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`
@@ -211,7 +213,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	result := Response{Code: "incompatible"}
 	err = dec.Decode(&h)
 	limit := MaxFrame
-	if h.Request != nil && (setupAction(h.Action) || h.Action == RoutingSaveAction) {
+	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
 	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action)) {
 		limit = MaxSettingFrame

@@ -229,6 +229,9 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if ps, e = db.Processes(s); e != nil {
 			return e
 		}
+		if out.CISkipped, e = db.CISkipped(s.Active.ID); e != nil {
+			return e
+		}
 		out.Recovery, e = recoveryState(ctx, db, s)
 		return e
 	})

@@ -101,6 +101,9 @@ var usage = `Keelstead — single-server host management
   keelstead site run DOMAIN [--image=IMAGE [--root=FOLDER | --default-root]] [--migration --migration-id=NAME --backup-confirmed [--history-reviewed]] -- COMMAND [ARG...]
   keelstead site routing (show | history) DOMAIN
   keelstead site routing revert DOMAIN --version=N [--confirm=TOKEN]
+  keelstead site commands show DOMAIN
+  keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
+  keelstead site commands set DOMAIN --none [--confirm=TOKEN]
   keelstead site delete DOMAIN [--confirm=TOKEN]
   keelstead site retired
   keelstead site purge UUID [--check [--backup=UUID | --waive-backup] | --status | --abandon | --confirm=TOKEN]
@@ -265,6 +268,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		}
 		if len(args) > 1 && args[1] == "run" {
 			return runCommand(args[2:], out, errs, host.Sites())
+		}
+		if len(args) > 1 && args[1] == "commands" {
+			return commandsCommand(args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "env" {
 			return envCommand(args[2:], os.Stdin, out, errs, host.Sites())
