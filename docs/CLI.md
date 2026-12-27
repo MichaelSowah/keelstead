@@ -420,7 +420,7 @@ All site commands require completed recovery. Container preview and private laun
 
 ## Private candidates
 
-Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. The host must be able to pull the image anonymously. See [restricted CI deployment](#restricted-ci-deployment) for delegation.
+Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a trusted public image that supports the [current container restrictions](SECURITY.md#private-container-settings). The development CLI connects to the local Docker socket. The image must be public, or covered by a [credential for private images](SECURITY.md#private-images) saved in the dashboard. See [restricted CI deployment](#restricted-ci-deployment) for delegation.
 
 | Command | Result |
 |---|---|

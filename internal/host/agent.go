@@ -54,6 +54,10 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Domain == "" {
 		return b, nil
 	}
+	if management.CredentialAction(r.Operation) {
+		b.Environment = h.ID
+		return b, nil
+	}
 	if r.Operation == "setup" {
 		// The review and the write itself refuse a name taken meanwhile.
 		if r.Selection == nil || r.Selection.Setup == nil || r.Selection.Setup.Domain != r.Domain {
@@ -293,7 +297,13 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
-		if r.Operation == "setup" {
+		if management.CredentialAction(r.Operation) {
+			p, _, e := m.credentialReview(ctx, db, h, h.ID, r.Operation, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = deploymentRefusal(e)
+				return nil
+			}
+		} else if r.Operation == "setup" {
 			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
 			if e != nil || p.Plan != r.PlanDigest {
 				result = deploymentRefusal(e)
@@ -384,6 +394,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return err
 		}
 		ctx = context.WithValue(ctx, writerKey{}, queuedWriter{db, h})
+		if management.CredentialAction(r.Operation) {
+			result = m.credentialRequest(ctx, db, r)
+			return nil
+		}
 		if r.Operation == copyAction {
 			result = m.uploadRequest(ctx, db, j, r)
 			return nil
@@ -467,6 +481,8 @@ func deploymentRefusal(err error) agent.Result {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 		switch code {
+		case "credential_exists":
+			return agent.Result{State: agent.Failed, Info: string(code)}
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable":
@@ -643,6 +659,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if r.PlanDigest != "" && result.State == agent.Failed && result.Info != inventory.UpdateReady {
 			var code agent.Refusal
 			switch {
+			case pullRefusal(err) != "":
+				result.Info = pullRefusal(err)
 			case errors.Is(err, engine.ErrImagePull):
 				result.Info = "image_pull_failed"
 			case errors.As(err, &code) && !(saving && code == "readiness_failed"):

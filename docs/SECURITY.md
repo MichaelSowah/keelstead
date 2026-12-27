@@ -20,7 +20,7 @@ Only containers using a managed database receive a read-only mount of `/var/run/
 
 ## Private container settings
 
-The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures and private registry credentials are outside this build.
+The root operator approves one repository for a site. Launch requires the approved repository, a pinned SHA-256 digest and the host Linux architecture. The adapter checks Docker's reported repository digest and image ID. Choose a trusted publisher and review the digest independently. Image signatures are outside this build. Private images need a [saved credential](#private-images).
 
 Each candidate uses a dedicated bridge and one [loopback-only port mapping](https://docs.docker.com/engine/network/port-publishing/). Local processes can reach the endpoint. Production bridges permit ordinary outbound traffic. Keelstead assigns each new release a `/26` from `10.246.0.0/16`. The pool has at most 1,024 such networks. Docker networks, including existing `/29` releases, and host IPv4 routes exclude any overlapping block. During a switch the old and new releases need separate networks. Keelstead refuses a launch if no block is available.
 
@@ -118,7 +118,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. If you are locked out by a wait and did not enter wrong codes yourself, run `keelstead operator reset` first. The removal ends every session and is written to the audit. If wrong codes were entered with the right password, it says how many and when the last one was. The next sign-in cannot warn any more. **If that was not you, run `keelstead operator reset` before you sign in again:** until then the password alone is enough. `keelstead operator reset` changes the password only and keeps the second factor.
 - **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
 
-**While two-factor login is off, the dashboard cannot save or use a credential for private images.** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
+**While two-factor login is off, the dashboard cannot save or use a [credential for private images](#private-images).** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
 
 **What it does not protect against:**
 
@@ -127,6 +127,21 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - The long wait tells an attacker that the password was right. It can also make the operator wait, and removing two-factor login at the terminal is what that attacker hopes for. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first and remove two-factor login after it. The reset keeps the count of wrong codes.
 - Someone who sees a code you just used can test guessed passwords with it for up to about 90 seconds. A right guess answers `code_used`, not `login`, and raises no warning. Wrong guesses still run into the ordinary delay. It gives no session.
 - A wrong server clock. The codes depend on it. If the server's clock was set back, or is far off when you turn this on, the answer says so and shows the server's time. `keelstead doctor` warns when the clock is not synchronised. If right codes still answer `clock_wrong` after the clock was corrected, the last code was used while it was ahead. Run `keelstead operator two-factor --remove` and turn it on again.
+
+### Private images
+
+**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31) and two-factor login.
+
+- **Use a token that can only read.** For GitHub that is a classic token with `read:packages`. Whoever controls the registry account decides which code your sites run.
+- **Which one is used:** the one with the longest path that matches whole parts of the image name. `ghcr.io/team` covers `ghcr.io/team/shop`, and never `ghcr.io/team-other/shop`. The registry must match exactly, with its port.
+- **Saving** needs the password and a code, and checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
+- **Storage.** The token is encrypted in the inventory with the host key and is never shown again. It is in no job, audit, log, error or process argument, and in no Docker configuration file.
+- **Where it goes.** Keelstead passes it to the local Docker service with each request, only for images of its own registry. Docker sends it to that registry and to the login service the registry names. It does not follow a redirect to another host name. A registry that redirects to another port of its own name can receive it there.
+- **What uses it:** Add site, Deploy update, staging, CI and migrations. A command in a site that is online also works after the credential is gone, because its image is already on the server.
+- **While two-factor login is off,** the dashboard refuses every lookup or deployment of an image that a saved credential covers, also when that image is public. The list and **Remove** keep working.
+- **Removing it** needs one confirmation. The sites keep running and can be restarted. A version that is no longer on the server cannot be downloaded again.
+- **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
+- **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
 
 ### Private previews
 

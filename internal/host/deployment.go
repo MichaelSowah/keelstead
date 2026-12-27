@@ -27,9 +27,16 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			p, b = review.plan, review.binding
 			return e
 		}
+		if management.CredentialAction(op) {
+			var e error
+			p, b, e = m.credentialReview(ctx, db, h, id, op, in)
+			return e
+		}
 		if op == "setup" {
 			var e error
-			p, b, e = m.setupReview(ctx, db, h, id, in)
+			if p, b, e = m.setupReview(ctx, db, h, id, in); e == nil {
+				e = needsLogin(ctx, db, &p)
+			}
 			return e
 		}
 		s, e := db.ActiveEnvironment(ctx, id)
@@ -64,7 +71,9 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 				return e
 			}
 		}
-		p, e = m.deploymentPlan(ctx, db, s, b, op, in)
+		if p, e = m.deploymentPlan(ctx, db, s, b, op, in); e == nil {
+			e = needsLogin(ctx, db, &p)
+		}
 		return e
 	})
 	return

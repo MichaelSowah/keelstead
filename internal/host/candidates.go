@@ -246,7 +246,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	id, err := c.ImageID, error(nil)
 	c.ImageID = ""
 	if id == "" || docker.LocalImage(ctx, c.Image, id) != nil {
-		id, err = docker.Pull(ctx, c.Image)
+		id, err = docker.Pull(withLogins(ctx, db, nil), c.Image)
 	}
 	if err != nil {
 		return failed("image verification failed", err)
