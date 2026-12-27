@@ -143,6 +143,16 @@ def login():
     ok('doctor warns of a clock that nothing corrects, and is silent otherwise')
 
 
+def waiting(found):
+    """Look at the job with the token while the agent waits for the registry."""
+    with sqlite3.connect('file:/var/lib/keelstead/queue.db?mode=ro', uri=True) as db:
+        [(state, payload)] = db.execute("select state,payload from requests where operation='credential-add' and payload is not null").fetchall()
+    files = {str(f): f.read_bytes() for f in pathlib.Path('/var/lib/keelstead').glob('*.db*')}
+    for path, data in files.items():
+        absent(passwords, path, data)
+    found += [state, any(payload[:200] in data for data in files.values())]
+
+
 def images():
     begin()
     web = Console()
@@ -159,12 +169,11 @@ def images():
     assert (job['state'], job['resultCode']) == ('failed', 'credential_refused') and web.credentials() == [], job
     ok('no credential without two-factor login, a private image is named, and a refused token is not saved')
 
-    # The job waits in the queue with the token sealed.
-    ks('agent', 'pause')
-    holder = threading.Thread(target=lambda: time.sleep(3) or absent(passwords, 'the queue', b''.join(f.read_bytes() for f in pathlib.Path('/var/lib/keelstead').glob('*.db*'))) or ks('agent', 'resume'))
-    holder.start()
+    # The queue keeps the job with the token sealed until the job has ended.
+    found = []
+    during.append(lambda: waiting(found))
     saved = web.share()
-    holder.join()
+    assert found == ['running', True], found
     [row] = web.credentials()
     assert (row['registry'], row['owner'], row['username'], row['lastCheck'], row['sites']) == (HOME, 'team', account['name'], 'ok', []), row
     status, body = find()

@@ -17,6 +17,8 @@ HOME = '127.0.0.1:5016'
 IMAGES = HOME + '/team/app'
 account = {'name': 'robot', 'token': 'Lab-Token-' + secrets.token_urlsafe(24)}
 passwords = [account['token']]
+# What the registry does before it answers the next login.
+during = []
 
 
 def renew():
@@ -45,6 +47,8 @@ class Private(Tagged):
         if self.path.startswith('/token'):
             if given and given != login:
                 return self.refuse()
+            if given and during:
+                during.pop()()
             data = json.dumps({'token': pull[7:] if given else 'anonymous', 'expires_in': 300}).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
