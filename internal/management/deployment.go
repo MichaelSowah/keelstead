@@ -258,8 +258,9 @@ func ExpiryAction(op string) bool {
 }
 
 // Requires lists what the operator must supply for this plan: "domain" for
-// the typed site name and "password". It is the only copy of the approved
-// table, docs/milestones/v0.4.1-plan.md. An unknown action asks for both.
+// the typed site name, "password", and "code" for the second factor. It is
+// the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
+// unknown action asks for the domain and the password.
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
@@ -292,6 +293,12 @@ func Requires(p DeploymentPlan) []string {
 		out = append(out, "password")
 	}
 	return out
+}
+
+// NeedsCode says that an action asks for a code besides the password. Such an
+// action is refused while two-factor login is off.
+func NeedsCode(op string) bool {
+	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
 }
 
 func DeploymentAction(op string) bool {

@@ -442,7 +442,8 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !validSealed(input, v.Actor) || !backup.ValidID(b.Server) || !backup.ValidID(b.Inventory) || b.StageID != "" || b.Action != "" || input.Operation == "register" && b.Environment != "" {
 		return empty, errAction
 	}
-	protected := slices.Contains(requires, "password")
+	coded := slices.Contains(requires, "code")
+	protected := coded || slices.Contains(requires, "password")
 	drafted := input.Selection != nil && input.Selection.Draft != ""
 	if protected || drafted {
 		// Keep the review stable until the job is durable. As in authorize,
@@ -455,7 +456,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 				return a.deny(ctx, "draft_expired"), nil
 			}
 		}
-		if protected && !a.validGrantLocked(d, v.Generation, r.Key, input.Operation, r.Target, input.PlanDigest) {
+		if protected && !a.validGrantLocked(d, v.Generation, coded, r.Key, input.Operation, r.Target, input.PlanDigest) {
 			return a.deny(ctx, "reauth_required"), nil
 		}
 	}

@@ -30,7 +30,7 @@ func TestSessionContract(t *testing.T) {
 		method, path, body string
 		status, keys       int
 	}{
-		{"GET", "session", "", 200, 3}, {"POST", "login", `{"password":"example"}`, 200, 2}, {"POST", "logout", "", 204, 0},
+		{"GET", "session", "", 200, 4}, {"POST", "login", `{"password":"example"}`, 200, 2}, {"POST", "logout", "", 204, 0},
 		{"POST", "login", `{"password":"a","password":"b"}`, 400, 2},
 		{"POST", "login", `{"username":"x","password":"a"}`, 400, 2},
 		{"POST", "login", `{"password":"a"}{}`, 400, 2},
@@ -71,12 +71,17 @@ func TestSessionHTTPReauth(t *testing.T) {
 		if r.Key != key || r.Session != "session" || r.Proof != "proof" || r.Verification.Operation != "rollback" || string(r.Password) != "example" {
 			t.Fatal("reauth fields")
 		}
+		if len(r.Code) != 0 && string(r.Code) != "012345" {
+			t.Fatal("reauth code")
+		}
 		return Response{Code: "verified"}
 	})
 	for _, tc := range []struct {
 		body         string
 		keys, status int
-	}{{body, 1, 204}, {body, 0, 400}, {body, 2, 400}, {body + "{}", 1, 400}, {strings.Replace(body, "password", "other", 1), 1, 400}} {
+	}{{body, 1, 204}, {body, 0, 400}, {body, 2, 400}, {body + "{}", 1, 400}, {strings.Replace(body, "password", "other", 1), 1, 400},
+		{strings.Replace(body, "}", `,"code":"012345"}`, 1), 1, 204}, {strings.Replace(body, "}", `,"code":"12345"}`, 1), 1, 400},
+		{strings.Replace(body, "}", `,"code":null}`, 1), 1, 400}, {strings.Replace(body, "}", `,"code":""}`, 1), 1, 400}, {strings.Replace(body, "}", `,"other":"012345"}`, 1), 1, 400}} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "https://host:9443/api/v1/reauth", strings.NewReader(tc.body))
 		r.Header.Set("Content-Type", "application/json")

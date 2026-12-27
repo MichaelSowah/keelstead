@@ -43,6 +43,8 @@ type authenticator struct {
 	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
 	previews   previews
+	// enrollments holds the keys for two-factor login nobody confirmed yet.
+	enrollments map[[32]byte]enrollment
 	// logReads admits one log read at a time across all sessions.
 	logReads       sync.Mutex
 	watchingDrafts bool
@@ -121,6 +123,9 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
+	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" {
+		r.Action = "invalid"
+	}
 	if deploy {
 		res, err = a.handleDeployment(ctx, r)
 	} else {
@@ -153,6 +158,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.reauth(ctx, r, id)
 		case "login":
 			res, err = a.login(ctx, r, id)
+		case "two_factor_enroll", "two_factor_confirm", "two_factor_off":
+			res, err = a.twoFactor(ctx, r, id)
 		case "logout":
 			res, err = a.session(ctx, r, true, id)
 		default:
@@ -166,12 +173,20 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	return res
 }
 
+// asksCode says whether this request needs a code while two-factor login is
+// on. Confirming an action asks for one only if the action does.
+func asksCode(r management.Request) bool {
+	return r.Action == "login" || r.Action == "two_factor_off" || r.Action == "reauth" && (len(r.Code) != 0 || management.NeedsCode(r.Verification.Operation))
+}
+
+// login checks the password, and the code where one is needed, for signing in
+// and for everything that asks for them again in a session.
 func (a *authenticator) login(ctx context.Context, r management.Request, id string) (management.Response, error) {
 	var empty management.Response
-	if r.Action != "reauth" && !a.consume(r.Challenge, r.Proof) {
+	if r.Action == "login" && !a.consume(r.Challenge, r.Proof) {
 		return a.deny(ctx, "csrf"), nil
 	}
-	if len(r.Password) == 0 || len(r.Password) > MaxPassword {
+	if len(r.Password) == 0 || len(r.Password) > MaxPassword || len(r.Code) != 0 && !validCode(r.Code) {
 		return a.deny(ctx, "invalid"), nil
 	}
 	if !a.hashing.TryLock() {
@@ -188,6 +203,34 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, err
 	}
 	defer clear(verifier)
+	f, err := a.s.factor(ctx, a.s.db)
+	if err != nil {
+		return empty, err
+	}
+	switch {
+	case f.on && r.Action == "two_factor_enroll":
+		return a.deny(ctx, "two_factor_on"), nil
+	case !f.on && r.Action == "two_factor_off":
+		return a.deny(ctx, "two_factor_off"), nil
+	case !f.on && r.Action == "reauth" && management.NeedsCode(r.Verification.Operation):
+		return a.credentialRefusal(ctx, a.s.db)
+	}
+	// A code that arrives while two-factor login is off is ignored.
+	coded := f.on && asksCode(r)
+	if coded {
+		if len(r.Code) == 0 {
+			return a.deny(ctx, "code_required"), nil
+		}
+		wait, e := a.factorWait(ctx, f)
+		if e != nil {
+			return empty, e
+		}
+		if wait > 0 {
+			res := a.deny(ctx, "two_factor_throttled")
+			res.Code, res.Retry = "throttled", wait
+			return res, nil
+		}
+	}
 	stamp := a.now().UnixMilli()
 	if retry > stamp+30000 {
 		// Persist the shortened deadline exactly once across restarts.
@@ -198,7 +241,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	}
 	if wait := retry - stamp; wait > 0 {
 		reason := "throttled"
-		if r.Action == "reauth" {
+		if r.Action != "login" {
 			reason = "reauth_throttled"
 		}
 		res := a.deny(ctx, reason)
@@ -217,6 +260,44 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	}
 	now := a.now()
 	correct := hmac.Equal(got, verifier)
+	tx, err := a.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	// Take the write lock before reading the second factor. Two requests with
+	// the same code then follow each other, and the second one sees the first.
+	changed, err := tx.ExecContext(ctx, "UPDATE operator SET retry=retry WHERE enabled=1 AND generation=?", generation)
+	if err != nil {
+		return empty, err
+	}
+	if n, e := changed.RowsAffected(); e != nil || n != 1 {
+		return empty, errors.New("credentials changed")
+	}
+	before := f.on
+	if f, err = a.s.factor(ctx, tx); err != nil {
+		return empty, err
+	}
+	if f.on != before {
+		return empty, errors.New("second factor changed")
+	}
+	reason, blocked := "login", int64(0)
+	if r.Action != "login" {
+		reason = "reauth_denied"
+	}
+	denial := reason
+	if coded {
+		var verdict codeVerdict
+		if verdict, blocked, err = a.checkCode(ctx, tx, f, actor, r, correct, now); err != nil {
+			return empty, err
+		}
+		if correct && (verdict == codeSpent || verdict == codeAhead) {
+			return a.spentCode(ctx, verdict, f.step, now), nil
+		}
+		if correct && verdict != codeFresh {
+			correct, denial = false, "two_factor_denied"
+		}
+	}
 	if correct {
 		failures, last, retry = 0, 0, 0
 	} else {
@@ -227,11 +308,6 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		last = now.UnixMilli()
 		retry = last + min(int64(30), int64(1)<<(failures-1))*1000
 	}
-	tx, err := a.s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return empty, err
-	}
-	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, "UPDATE operator SET failures=?,last_failure=?,retry=? WHERE enabled=1 AND generation=?", failures, last, retry, generation)
 	if err != nil {
 		return empty, err
@@ -240,17 +316,20 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, errors.New("credentials changed")
 	}
 	if !correct {
-		code := "login"
-		if r.Action == "reauth" {
-			code = "reauth_denied"
-		}
-		if err = denialAt(ctx, tx, code, now); err != nil {
+		// A wrong password and a wrong code give the same answer. Only the
+		// longer wait after several codes differs, and the operator needs it.
+		if err = denialAt(ctx, tx, denial, now); err != nil {
 			return empty, err
 		}
-		return management.Response{Code: code, Retry: int((retry - last) / 1000)}, tx.Commit()
+		return management.Response{Code: reason, Retry: int(max(retry-last, blocked) / 1000)}, tx.Commit()
 	}
-	if r.Action == "reauth" {
-		return a.authorize(ctx, tx, r, generation, actor, id, now)
+	switch r.Action {
+	case "reauth":
+		return a.authorize(ctx, tx, r, generation, coded, actor, id, now)
+	case "two_factor_enroll":
+		return a.enroll(ctx, tx, r, generation, now)
+	case "two_factor_off":
+		return a.dropFactor(ctx, tx, r, actor, id, now)
 	}
 	value := token()
 	d := digest(value)
@@ -269,22 +348,36 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	if err = record(ctx, tx, actor, "session.login", id); err != nil {
 		return empty, err
 	}
-	return management.Response{Code: "login_ok", Token: value, Proof: a.proof("session", value), Expiry: now.Add(idleLife).Unix()}, tx.Commit()
+	out := management.Response{Code: "login_ok", Token: value, Proof: a.proof("session", value), Expiry: now.Add(idleLife).Unix()}
+	if f.on {
+		// What checkCode just moved from wrong to shown.
+		f.shown, f.shownAt = f.wrong, f.wrongAt
+		out.Warning = f.warning()
+	}
+	return out, tx.Commit()
 }
 
 func (a *authenticator) session(ctx context.Context, r management.Request, logout bool, id string) (management.Response, error) {
 	var empty management.Response
 	d := digest(r.Session)
 	actor, expiry, err := a.authenticated(ctx, d, !logout)
-	if errors.Is(err, sql.ErrNoRows) {
-		if logout {
-			return a.deny(ctx, "session"), nil
-		}
-		a.s.denied.addAt("anonymous", a.now())
-		return a.issue(), nil
+	anonymous := errors.Is(err, sql.ErrNoRows)
+	if anonymous && logout {
+		return a.deny(ctx, "session"), nil
 	}
+	if err != nil && !anonymous {
+		return empty, err
+	}
+	f, err := a.s.factor(ctx, a.s.db)
 	if err != nil {
 		return empty, err
+	}
+	if anonymous {
+		a.s.denied.addAt("anonymous", a.now())
+		res := a.issue()
+		// The page has to show the field for the code before anyone signs in.
+		res.TwoFactor = f.on
+		return res, nil
 	}
 	proof := a.proof("session", r.Session)
 	if logout {
@@ -310,10 +403,11 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		a.forgetGrantLocked(d, a.now())
 		delete(a.reviews, d)
 		a.closePreviewsLocked(d)
+		a.forgetEnrollmentLocked(d)
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}
-	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry}, nil
+	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry, TwoFactor: f.on, Warning: f.warning()}, nil
 }
 
 func (a *authenticator) authenticated(ctx context.Context, d [32]byte, touch bool) (string, int64, error) {
