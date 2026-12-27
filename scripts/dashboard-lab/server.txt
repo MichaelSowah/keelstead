@@ -207,6 +207,16 @@ func (h demoHost) ManagementRelease(ctx context.Context, id string, rev int64) (
 		if e.Type == "static" || e.Type == "proxy" {
 			d.Kind = e.Type
 		}
+		// The previous version answered elsewhere and had other limits.
+		if e.Type != "static" {
+			d.Port, d.Health, d.RanWith = 8080, "/health", management.Limits{Grace: 10}
+			if !r.Live {
+				d.Port, d.Health, d.RanWith = 3000, "/up", management.Limits{Memory: 384, Grace: 15}
+			}
+		}
+		if e.Type == "proxy" {
+			d.Port, d.RanWith = 0, management.Limits{}
+		}
 		return d, nil
 	}
 	return management.ReleaseDetail{}, site.ErrMissing
@@ -558,7 +568,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 29, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 31, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -604,6 +614,201 @@ func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size
 	return management.Staging{}, site.ErrMissing
 }
 
+// The port, health path and limits the browser saved, by site. Active is what
+// the last version got. Tried is why a job did not put a new one online.
+var serving = struct {
+	sync.Mutex
+	active, saved map[string]site.Serving
+	tried         map[string]management.Failure
+	revision      map[string]int64
+}{active: map[string]site.Serving{}, saved: map[string]site.Serving{}, tried: map[string]management.Failure{}, revision: map[string]int64{}}
+
+func choice(key string) management.Selection {
+	data.Lock()
+	defer data.Unlock()
+	return data.chosen[key]
+}
+func kindOf(id string) string {
+	for i := 0; i <= 26; i++ {
+		if v := sample(i); v.ID == id {
+			return v.Type
+		}
+	}
+	return ""
+}
+
+func (h demoHost) ManagementRuntime(_ context.Context, job string) (int64, management.Failure, error) {
+	serving.Lock()
+	defer serving.Unlock()
+	return serving.revision[job], serving.tried[job], nil
+}
+
+// Nobody wrote down the memory of the sites that never changed it.
+func servingOf(id, kind string) (active, saved site.Serving) {
+	first := site.Serving{Port: 8080, Health: "/health", MemoryMiB: 512, GraceSeconds: 10}
+	if kind == "proxy" {
+		first = site.Serving{Health: "/health"}
+	}
+	active, ok := serving.active[id]
+	if !ok {
+		active = first
+		if kind == "php" {
+			active.MemoryMiB = 256
+		}
+	}
+	if saved, ok = serving.saved[id]; !ok {
+		saved = first
+	}
+	return active, saved
+}
+
+func merged(v, in site.Serving) site.Serving {
+	if in.Port != 0 {
+		v.Port = in.Port
+	}
+	if in.Health != "" {
+		v.Health = in.Health
+	}
+	if in.MemoryMiB != 0 {
+		v.MemoryMiB = in.MemoryMiB
+	}
+	if in.GraceSeconds != 0 {
+		v.GraceSeconds = in.GraceSeconds
+	}
+	return v
+}
+
+// The health path /missing never answers, and 65536 MiB are never free.
+func serve(job, id, op string, revision int64) (out Result) {
+	in := choice(id + op)
+	serving.Lock()
+	defer serving.Unlock()
+	active, saved := servingOf(id, kindOf(id))
+	next := merged(saved, in.Serving())
+	if in.Health == "/missing" {
+		serving.tried[job] = management.Failure{Port: next.Port, Health: next.Health}
+		return Result{State: Failed, Info: map[bool]string{true: "checks_failed", false: "readiness_failed"}[strings.HasSuffix(op, "runtime")]}
+	}
+	if in.Restart && in.Memory == 65536 {
+		return Result{State: Failed, Info: management.CapacityResult(65536, 900)}
+	}
+	if op == "update" || in.Restart {
+		active = next
+		serving.revision[job] = revision + 1
+	}
+	serving.active[id], serving.saved[id] = active, next
+	return Result{State: Success}
+}
+
+func (h demoHost) runtimeSettings(id, kind string, revision int64) *management.RuntimeSettings {
+	serving.Lock()
+	defer serving.Unlock()
+	active, saved := servingOf(id, kind)
+	limit := func(active, saved any) *management.Limit {
+		v := &management.Limit{Active: active, Saved: saved, Editable: true}
+		if revision == 0 {
+			v.Active = nil
+		}
+		// The server of site 3 still has the older saved data.
+		if id == sample(3).ID {
+			v.Editable, v.Reason = false, "upgrade_required"
+		}
+		return v
+	}
+	out := &management.RuntimeSettings{Free: new(int64(900))}
+	if kind == "static" {
+		out.Health = &management.Limit{Active: "", Saved: "", Reason: "fixed"}
+		return out
+	}
+	out.Health = limit(active.Health, saved.Health)
+	if kind != "proxy" {
+		out.Port, out.Memory, out.Grace = limit(active.Port, saved.Port), limit(active.MemoryMiB, saved.MemoryMiB), limit(active.GraceSeconds, saved.GraceSeconds)
+		out.Workers, out.Scheduler = 3, true
+	}
+	return out
+}
+
+// Registry logins. The registry knows every token but that of the user
+// "refused", and it does not answer at down.example.com.
+var logins = struct {
+	sync.Mutex
+	rows []management.SavedCredential
+}{rows: []management.SavedCredential{}}
+
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 31, nil }
+func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
+	logins.Lock()
+	defer logins.Unlock()
+	return management.CredentialList{Items: slices.Clone(logins.rows)}, nil
+}
+func (h demoHost) CredentialNames(context.Context) (out []string, err error) {
+	logins.Lock()
+	defer logins.Unlock()
+	for _, r := range logins.rows {
+		out = append(out, strings.TrimSuffix(r.Registry+"/"+r.Owner, "/"))
+	}
+	return
+}
+func (h demoHost) ImageCredential(_ context.Context, image string) (management.CredentialUse, error) {
+	logins.Lock()
+	defer logins.Unlock()
+	repository, _, _ := strings.Cut(strings.Split(image, "@")[0], ":")
+	use := management.CredentialUse{Registry: strings.Split(repository, "/")[0]}
+	for _, r := range logins.rows {
+		if site.RegistryCovers(r.Registry, r.Owner, repository) {
+			use = management.CredentialUse{ID: r.ID, Registry: r.Registry, Owner: r.Owner, LastCheck: r.LastCheck}
+		}
+	}
+	return use, nil
+}
+func (h demoHost) SiteCredential(ctx context.Context, _ string) (management.CredentialUse, error) {
+	return h.ImageCredential(ctx, "registry.example.com/team/app")
+}
+
+func credentialPlan(p *management.DeploymentPlan, op string, in management.Selection) error {
+	logins.Lock()
+	defer logins.Unlock()
+	p.Credential, p.Draft = &management.CredentialUse{Registry: in.Registry, Owner: in.Owner}, in.Draft
+	at := slices.IndexFunc(logins.rows, func(r management.SavedCredential) bool {
+		return r.ID == in.Credential || op == "credential-add" && r.Registry == in.Registry && r.Owner == in.Owner
+	})
+	if op == "credential-add" && at >= 0 {
+		return Refusal("credential_exists")
+	}
+	if op != "credential-add" {
+		if at < 0 {
+			return Refusal("not_found")
+		}
+		p.Credential = &management.CredentialUse{ID: in.Credential, Registry: logins.rows[at].Registry, Owner: logins.rows[at].Owner}
+		p.Sites = logins.rows[at].Sites
+	}
+	return nil
+}
+
+func saveCredential(op string) Result {
+	in := choice(op)
+	logins.Lock()
+	defer logins.Unlock()
+	if in.Username == "refused" {
+		return Result{State: Failed, Info: "credential_refused"}
+	}
+	if in.Registry == "down.example.com" {
+		return Result{State: Failed, Info: "registry_unreachable"}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	at := slices.IndexFunc(logins.rows, func(r management.SavedCredential) bool { return r.ID == in.Credential })
+	switch op {
+	case "credential-add":
+		logins.rows = append(logins.rows, management.SavedCredential{ID: uuid.NewString(), Registry: in.Registry, Owner: in.Owner, Username: in.Username,
+			CreatedAt: now, ChangedAt: now, CheckedAt: now, LastCheck: "ok", Sites: []string{sample(0).Domain}})
+	case "credential-replace":
+		logins.rows[at].Username, logins.rows[at].ChangedAt = in.Username, now
+	case "credential-remove":
+		logins.rows = slices.Delete(logins.rows, at, at+1)
+	}
+	return Result{State: Success}
+}
+
 // Stored settings. A secret has no value here.
 func (h demoHost) ManagementSettings(_ context.Context, id string) (management.SiteSettings, error) {
 	data.Lock()
@@ -627,12 +832,20 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 				if v.Type == "php" {
 					out.LiveMemoryMiB = new(int64(256))
 				}
+				serving.Lock()
+				active, saved := servingOf(own, v.Type)
+				serving.Unlock()
+				out.Port, out.HealthPath, out.MemoryMiB = active.Port, active.Health, saved.MemoryMiB
+				if v.Type == "php" {
+					out.LiveMemoryMiB = &active.MemoryMiB
+				}
 				out.Variables, out.Pending = variablesOf(own), data.pending[own]
 				out.SavedConfig, out.ActiveConfig = 3, 3
 				if out.Pending {
 					out.SavedConfig++
 				}
 			}
+			out.Runtime = h.runtimeSettings(own, v.Type, v.Revision)
 			return out, nil
 		}
 	}
@@ -643,7 +856,13 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	b := h.binding
 	b.Environment = id
 	from := folders[id]
-	return management.RollbackPlan{CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+	running, next, then := &management.Serving{Port: 8080, Health: "/health", Memory: 256, Grace: 10}, &management.Serving{Port: 3000, Health: "/up", Memory: 512, Grace: 10}, &management.Limits{Memory: 384, Grace: 15}
+	if e.Type == "proxy" {
+		running, next, then = &management.Serving{Health: "/health"}, &management.Serving{Health: "/up"}, nil
+	} else if e.Type == "static" {
+		running, next, then = nil, nil, nil
+	}
+	return management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
 	b := h.binding
@@ -758,6 +977,14 @@ func TestLocalDashboard(t *testing.T) {
 					created[id] = f
 				}
 			}
+			if op := result.Job.Operation; management.CredentialAction(op) {
+				out = saveCredential(op)
+			} else if op == "update" || management.StageVerb(op) == "runtime" {
+				out = serve(result.Job.ID, result.Job.EnvironmentID, op, result.Job.Revision)
+				if choice(result.Job.EnvironmentID+op).Digest == "sha256:"+strings.Repeat("9", 64) {
+					out = Result{State: Failed, Info: "image_private"}
+				}
+			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
 			}
@@ -775,6 +1002,14 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Plan: strings.Repeat("c", 64)}
 		if management.ScheduleAction(op) {
 			p.PriorDaily, p.PriorOffsite = "02:15", true
+		}
+		if management.CredentialAction(op) {
+			if in.ReviewedPlan != "" {
+				data.Lock()
+				data.chosen[op] = in
+				data.Unlock()
+			}
+			return p, b, credentialPlan(&p, op, in)
 		}
 		return p, b, nil
 	}
@@ -852,6 +1087,28 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	if management.ScheduleAction(op) {
 		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
+	}
+	switch op {
+	case "runtime", "stage-runtime", "update", "launch", "stage-launch":
+		serving.Lock()
+		active, saved := servingOf(id, e.Type)
+		serving.Unlock()
+		next := merged(saved, in.Serving())
+		if management.StageVerb(op) == "runtime" {
+			if in.Restart && strings.HasSuffix(e.State, "stopped") {
+				return p, b, Refusal("site_stopped")
+			}
+			if strings.Contains(in.Health, "?") {
+				return p, b, site.InField("healthPath", Refusal("invalid"))
+			}
+			p.Running, p.Next, p.Restarts = management.ServingOf(active), management.ServingOf(next), in.Restart
+		} else if in.Answers() != (site.Serving{}) {
+			p.Running, p.Next = &management.Serving{Port: active.Port, Health: active.Health}, &management.Serving{Port: next.Port, Health: next.Health}
+		}
+	case "stage-promote":
+		if e.Type != "proxy" && e.Type != "static" {
+			p.Running, p.Next, p.RanWith = &management.Serving{Port: 8080, Health: "/health", Memory: 256, Grace: 10}, &management.Serving{Port: 3000, Health: "/up", Memory: 256, Grace: 10}, &management.Limits{Memory: 384, Grace: 10}
+		}
 	}
 	p.Draft = in.Draft
 	if in.ReviewedPlan != "" {
@@ -966,8 +1223,18 @@ func (h demoHost) ManagementPreview(ctx context.Context, id string) (string, err
 }
 func (h demoHost) ManagementImage(_ context.Context, image string) (management.ImageLookup, error) {
 	repository, tag, _ := strings.Cut(image, ":")
-	if tag == "private" {
+	use, err := h.ImageCredential(context.Background(), image)
+	if err != nil {
+		return management.ImageLookup{}, err
+	}
+	if tag == "private" && use.ID == "" {
 		return management.ImageLookup{}, Refusal("image_private")
+	}
+	if tag == "refused" && use.ID != "" {
+		return management.ImageLookup{}, Refusal("credential_refused")
+	}
+	if use.ID != "" {
+		return management.ImageLookup{Repository: repository, Digest: "sha256:" + strings.Repeat("e", 64), Platform: "linux/amd64", CheckedAt: time.Now().UTC().Format(time.RFC3339), Credential: &use}, nil
 	}
 	return management.ImageLookup{Repository: repository, Digest: "sha256:" + strings.Repeat("e", 64), Platform: "linux/amd64", CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
@@ -993,6 +1260,9 @@ func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management
 // A stand-in with another shape would be ignored without a word.
 var _ interface {
 	imageHost
+	loginHost
+	credentialHost
+	RuntimeReader
 	UpdateReader
 	SetupReader
 } = demoHost{}
