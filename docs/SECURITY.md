@@ -122,9 +122,10 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 **New in v0.4.4.** An [imported certificate](DEPLOYMENT.md#names-and-certificates) comes with a private key. Whoever has it can pretend to be your site.
 
 - **Importing needs the password.** Between the review and the submission the key is in the memory of the agent, for at most two minutes. An accepted job finds it there too. It is never written to the queue, not even encrypted. If the agent restarts before the job starts, the job fails with `draft_expired` and changes nothing. Enter the certificate again.
-- **On this server** the key is in the inventory, encrypted for its site, and in [one file for Caddy](CONVENTIONS.md) that only root and the group `caddy` can read. It can never become a variable of the application.
+- **In memory** the agent overwrites the key when its review ends in any way, and after each request and job. The API process does so too. Go makes copies while it reads a request. Those cannot be overwritten and stay until their memory is used again.
+- **On this server** the key is in the inventory, encrypted for its site, and in [one file for Caddy](CONVENTIONS.md) that only root and the group `caddy` can read. `keelstead site reconcile` writes a lost file again. It can never become a variable of the application.
 - **Answers, jobs, the audit and errors** hold only names, issuer, dates and the SHA-256 fingerprint.
-- **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
+- **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. The first two do so only after the new certificate answers. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
 - **The API process** sees the key while it passes it on, as it does with passwords.
 
 ### Routing settings and access logs

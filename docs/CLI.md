@@ -535,8 +535,8 @@ keelstead site certificate shop.example.com --all --key=key.pem --certificate=ce
 | `site domain DOMAIN --remove=NAME,...` | Take names away. |
 | `site domain DOMAIN --main=NAME` | Make a further name the main one. |
 | `site domain DOMAIN --return` | Turn on the names and certificates of a restored site, if that failed after the cutover. |
-| `site certificate DOMAIN --names=NAME,...` or `--all`, `--key=FILE --certificate=FILE [--chain=FILE]` | Import or replace a certificate. |
-| `site certificate DOMAIN --names=NAME,...` or `--all`, `--automatic` | Return to automatic HTTPS and delete the imported key. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--key=FILE --certificate=FILE [--chain=FILE]` | Import or replace a certificate. Names of the site that it lists are added, and the review shows them. |
+| `site certificate DOMAIN --names=NAME,...` or `--all`, `--automatic` | Return to automatic HTTPS and delete the imported key. Visitors keep the imported certificate until the automatic one is there. |
 
 One of the files can be `-` for standard input, so the key need not be written to a disk. **Never put the key itself in the command.** Other users could read it there, and your shell saves it.
 

@@ -266,7 +266,10 @@ func showNames(out, errs io.Writer, p management.DeploymentPlan) int {
 	if p.KeyInBackups {
 		fmt.Fprintln(out, "The imported key is deleted here. Older backups still hold it, encrypted.")
 	}
-	if p.Reload {
+	if p.Reload && p.Reloads == 2 {
+		fmt.Fprintln(out, "Visitors keep the imported certificate until the automatic one is there. That can take up to 90 seconds.")
+		fmt.Fprintln(out, "The web server loads its settings twice. Requests at those moments can fail, also on other sites.")
+	} else if p.Reload {
 		fmt.Fprintln(out, "The web server loads its settings once. Requests at that moment can fail, also on other sites.")
 	}
 	if code := management.Refused(p); code != "" {

@@ -114,6 +114,18 @@ func TestNamesCommand(t *testing.T) {
 	if code, text := run(&m, "", "domain", "one.test", "--add=a.one.test", "--serve", "--check"); code != 1 || strings.Contains(text, "token") || !strings.Contains(text, "another site") {
 		t.Error(code, text)
 	}
+	m.review = management.DeploymentPlan{Domain: "one.test", Plan: "token", Reload: true, Names: []management.NameReview{{Name: "one.test"}}}
+	if code, text := run(&m, "", "certificate", "one.test", "--all", "--automatic", "--check"); code != 0 || !strings.Contains(text, "loads its settings once") {
+		t.Error(code, text)
+	}
+	m.review.Reloads = 2
+	if code, text := run(&m, "", "certificate", "one.test", "--all", "--automatic", "--check"); code != 0 || !strings.Contains(text, "loads its settings twice") || !strings.Contains(text, "imported certificate until") || strings.Contains(text, "once") {
+		t.Error(code, text)
+	}
+	m.review.Names[0].Refused, m.review.Together = "still_listed", []string{"www.one.test"}
+	if code, text := run(&m, "", "certificate", "one.test", "--names=one.test", "--automatic", "--check"); code != 1 || !strings.Contains(text, "Choose these names too: www.one.test") || strings.Contains(text, "token") {
+		t.Error(code, text)
+	}
 	m.err = agent.Refusal("key_mismatch")
 	if code, text := run(&m, "", "certificate", "one.test", "--all", "--key="+key, "--certificate="+leaf, "--check"); code != 1 || !strings.Contains(text, "does not fit") {
 		t.Error(code, text)
