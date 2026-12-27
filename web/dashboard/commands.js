@@ -1,3 +1,4 @@
+import { copy } from './rules.js'
 // What the deploy form says when the server names no database for the commands.
 // With a database of Keelstead the site has its own connection, or it does not
 // use the new database yet. The server does not say which.
@@ -73,6 +74,25 @@ export function lineError({ text, limit }, max, optional = false) {
 }
 export const line = (text = '', limit = 5) => ({ text, limit, words: words(text) })
 export const blankSet = () => ({ migration: line('', 15), commands: [] })
+// The same commands and limits, whatever the spaces between the words.
+const content = (set) =>
+  JSON.stringify([set.migration?.text.trim() ? set.migration : null, ...(set.commands || [])].map((c) => c && [words(c.text) ?? c.text, c.limit]))
+// The form after the saved commands were read again. What was typed since the
+// last look stays. `sent` holds what this form saved, so that its own change,
+// which can end minutes later, is not taken for one of somebody else.
+export function commandForm(saved, form) {
+  const base = content(saved)
+  const fresh = {
+    draft: { set: saved.set, commands: copy(saved.commands || []), migration: copy(saved.migration || blankSet().migration) },
+    base, sent: [], newer: false
+  }
+  if (!form) return fresh
+  const typed = content(form.draft)
+  if (typed === base || (typed === form.base && !form.sent.length)) return fresh
+  const sent = form.sent.filter((set) => content(set) !== base)
+  if (base !== form.base && sent.length === form.sent.length) return { ...form, newer: true }
+  return { draft: { ...form.draft, set: saved.set }, base, sent, newer: false }
+}
 export function setError(set) {
   if (!set) return ''
   return lineError(set.migration, 60, true) || set.commands.map((c) => lineError(c, 30)).find(Boolean) || ''

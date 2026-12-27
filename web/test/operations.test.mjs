@@ -2,7 +2,7 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { databaseNote, lineError, line, words } from '../dashboard/commands.js'
+import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateIssue, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
@@ -128,4 +128,38 @@ test('needs attention takes the fresher answer about failing jobs', () => {
 test('the update names the database only when the commands get it', () => {
   assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
   assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
+})
+
+test('commands that are saved while someone types never replace the typing', () => {
+  const saved = (set, ...texts) => ({ set, migration: null, commands: texts.map((t) => line(t)) })
+  const texts = (form) => form.draft.commands.map((c) => c.text)
+  const type = (form, ...now) => ({ ...form, draft: { ...form.draft, commands: now.map((t) => line(t)) } })
+  const send = (form) => ({ ...form, sent: [...form.sent, form.draft] })
+  const look = (form) => [form.draft.set, texts(form), form.newer]
+  const first = commandForm(saved(3, 'php a'))
+  assert.deepEqual(look(first), [3, ['php a'], false])
+  // Nothing was typed, so the form shows what is saved.
+  assert.deepEqual(look(commandForm(saved(4, 'php x'), first)), [4, ['php x'], false])
+  // This page saved b, and c was typed while that waited.
+  const waiting = send(type(first, 'php b'))
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), waiting)), [4, ['php b'], false])
+  const typed = commandForm(saved(4, 'php  b'), type(waiting, 'php c'))
+  assert.deepEqual(look(typed), [4, ['php c'], false])
+  // Going back to the commands of before is typing too.
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), type(waiting, 'php a'))), [4, ['php a'], false])
+  // Two of its own changes end one after the other.
+  const twice = commandForm(saved(4, 'php b'), type(send(type(waiting, 'php c')), 'php d'))
+  assert.deepEqual(look(twice), [4, ['php d'], false])
+  assert.deepEqual(look(commandForm(saved(5, 'php c'), twice)), [5, ['php d'], false])
+  // Somebody else saved other commands. The page says so, and keeps the number
+  // that the server refuses, until the person loads them.
+  const other = commandForm(saved(6, 'php other'), typed)
+  assert.deepEqual(look(other), [4, ['php c'], true])
+  assert.deepEqual(look(commandForm(saved(6, 'php other'))), [6, ['php other'], false])
+  // A line that is not finished yet is typing as well.
+  assert.deepEqual(look(commandForm(saved(4, 'php b'), type(waiting, 'php "c'))), [4, ['php "c'], false])
+  // The migration and the limits count too.
+  const limit = type(waiting, 'php b')
+  limit.draft.commands[0].limit = 9
+  assert.equal(commandForm(saved(4, 'php b'), limit).draft.commands[0].limit, 9)
 })
