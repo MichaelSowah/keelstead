@@ -397,6 +397,9 @@ func reviewActivation(db *inventory.Store, s site.Site, p *management.Deployment
 		if _, err = reviewCommands(db, s, p, in.Omit); err != nil {
 			return err
 		}
+		// A first migration of a copy asks for nothing. RetryMigration tells the
+		// two apart, here and in the review of an update.
+		p.Migrate = p.RetryMigration
 	}
 	if p.Set == 0 && len(in.Omit) > 0 {
 		return agent.Refusal("stale_plan")

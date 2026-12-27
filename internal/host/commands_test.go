@@ -1422,3 +1422,41 @@ func TestCommandsStopAfterAnotherChange(t *testing.T) {
 		t.Fatal(out, h.results(t, j.ID))
 	}
 }
+
+// Staging works on copies, but a migration that failed or that nobody saw end
+// may have changed them halfway. Only the password repeats it.
+func TestStagingRepeatsMigrationWithPassword(t *testing.T) {
+	for name, end := range map[string]engine.CommandResult{"failed": ended(1), "unknown": {State: engine.CommandMissing, Code: -1}} {
+		h, _, st := stagedLab(t)
+		st = h.stageLaunch(t, st, secondDigest)
+		plan := func() management.DeploymentPlan {
+			p, _, e := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st))
+			must(t, e)
+			return p
+		}
+		if p := plan(); p.RetryMigration || p.Migrate || len(management.Requires(p)) != 0 {
+			t.Fatal(name, "a first migration", p.RetryMigration, p.Migrate, management.Requires(p))
+		}
+		h.docker.deploy.did = fails(migrateLine, end)
+		j, r := reviewDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+		if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed {
+			t.Fatal(name, out)
+		}
+		h.docker.deploy.did = nil
+		st, _ = h.recorded(st.Domain)
+		st = h.stageLaunch(t, st, secondDigest)
+		p := plan()
+		if !p.RetryMigration || !p.Migrate || !slices.Equal(management.Requires(p), []string{"password"}) {
+			t.Fatal(name, p.RetryMigration, p.Migrate, management.Requires(p))
+		}
+		if !(management.Verification{Environment: st.ID, Operation: "stage-activate", Plan: p.Plan}).Valid() {
+			t.Fatal("nobody can enter the password for it")
+		}
+		// Without the migration there is nothing to repeat.
+		p, _, e := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st, 0))
+		must(t, e)
+		if p.Migrate || len(management.Requires(p)) != 0 {
+			t.Fatal(name, p.Migrate, management.Requires(p))
+		}
+	}
+}

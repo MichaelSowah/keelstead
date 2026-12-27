@@ -311,7 +311,7 @@ func Requires(p DeploymentPlan) []string {
 		password = p.Publish || p.Migrate
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish || p.Migrate
-	case "update", "setup-continue":
+	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
 	case SaveCommands:
 		domain = false
@@ -322,7 +322,7 @@ func Requires(p DeploymentPlan) []string {
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-launch", "stage-activate", "stage-discard", "stage-memory", "stage-root",
+		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-root",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false

@@ -46,7 +46,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate"}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -63,7 +63,7 @@ func TestApprovedRequirements(t *testing.T) {
 		}
 	}
 	// A migration on a database that already holds something.
-	for _, op := range []string{"update", "setup-continue"} {
+	for _, op := range []string{"update", "setup-continue", "stage-activate"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, Migrate: true}), " "); got != "password" {
 			t.Errorf("%s with migrations asks for %q", op, got)
 		}
