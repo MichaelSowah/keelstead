@@ -57,7 +57,7 @@ func literalBlock(s site.Site, address, options string) (string, error) {
 
 // The first file matcher selects one immutable release per request. Freeze
 // both values before SPA rewrites or pin lookups replace file_match.relative.
-func (cfg *Config) directBlock(s site.Site, address, options, root string) (string, error) {
+func (cfg *Config) directApplication(s site.Site, root, more string) (string, error) {
 	id, err := uuid.Parse(s.ID)
 	if err != nil || id.String() != s.ID {
 		return "", errors.New("invalid route identity")
@@ -65,9 +65,7 @@ func (cfg *Config) directBlock(s site.Site, address, options, root string) (stri
 	if !s.Stopped {
 		cfg.Targets[s.Domain] = fmt.Sprintf("%s-%d.live", s.Active.Digest, s.Revision)
 	}
-	head := fmt.Sprintf(`
-https://%s {
-%s    @live file {
+	head := fmt.Sprintf(`    @live file {
         root "%s"
         try_files *.live *.live *.live
     }
@@ -78,11 +76,10 @@ https://%s {
             }
             vars ks_digest {release}
             vars ks_revision {revision}
-`, address, options, filepath.Join(root, s.Domain))
+`, filepath.Join(root, s.Domain))
 	const tail = `        }
     }
     respond 503
-}
 `
 	if s.Type == "static" {
 		folder := ""
@@ -132,7 +129,7 @@ https://%s {
                 reverse_proxy {dial} {
                     header_up Host {authority}
                     header_down X-Keelstead-Revision {vars.ks_revision}
-`, scheme, filepath.Join(root, ".pins", s.ID))
+%[3]s`, scheme, filepath.Join(root, ".pins", s.ID), proxyLine(5, more))
 		if scheme == "https" {
 			// Never reuse TLS connections across names sharing an IP.
 			forward += `                    transport http {

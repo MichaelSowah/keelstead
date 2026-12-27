@@ -6,6 +6,7 @@ package routing
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,5 +61,129 @@ func TestRouteBytes(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Errorf("%s changed:\n%s", name, got)
 		}
+	}
+}
+
+const importedID = "00000000-0000-4000-8000-0000000000aa"
+
+// settings gives a site everything that the route can hold.
+func settings(s site.Site) site.Site {
+	www, old, zone := "www."+s.Domain, "old."+s.Domain, "*."+s.Domain
+	s.Route = &site.Route{Names: []site.Name{{Name: old}, {Name: www, Serves: true}}, Code: 301,
+		Certificates: []site.Certificate{{ID: importedID, Fingerprint: strings.Repeat("a", 64), Names: []string{www}, Covers: []string{zone}}},
+		Rules: &site.Routing{Format: 1, Redirects: []site.Redirect{{From: "/home", To: "/start", Code: 308}, {From: "/blog/*", To: "/articles", Code: 302}},
+			Rewrites: []site.Rewrite{{From: "/help", To: "/support"}, {From: "/support", To: "/lost"}},
+			Headers:  []site.Header{{On: "response", Name: "X-Frame-Options", Value: "DENY"}, {On: "request", Name: "X-Region", Value: "eu"}, {On: "response", Name: "Referrer-Policy", Value: "unsafe-url"}},
+			RealIP:   true, ForwardedServer: true, Compression: "zstd", MaxBody: 1, Logs: &site.AccessLog{Format: "json", Days: 14}}}
+	return s
+}
+
+// The complete rendering of a site with settings, for every type of site.
+func TestRouteSettings(t *testing.T) {
+	sites := everySite()
+	for i := range sites {
+		id := sites[i].ID
+		sites[i] = settings(sites[i])
+		sites[i].Route.Certificates[0].ID = id
+	}
+	sites[2].Route.Rules.HTTP = true
+	cfg, err := Render(sites)
+	require(t, err)
+	want, err := os.ReadFile("testdata/settings.caddy")
+	require(t, err)
+	if !bytes.Equal(cfg.File, want) {
+		t.Fatalf("changed:\n%s", cfg.File)
+	}
+	if cfg.legacy != nil || cfg.previous != nil {
+		t.Fatal("recognizes a file that no version wrote")
+	}
+}
+
+// Only the sites that an imported certificate touches change with it.
+func TestImportedCertificateBesideOtherSites(t *testing.T) {
+	plain, near, local := route("other.org", 1), route("shop.example.com", 2), route("app.example.test", 3)
+	plain.Mode, near.Mode = "public", "public"
+	owner := route("example.com", 4)
+	owner.Mode, owner.ID = "public", importedID
+	block := func(cfg Config, start string) string {
+		_, rest, _ := strings.Cut(string(cfg.File), "\nhttps://"+start)
+		text, _, _ := strings.Cut(rest, "\n}\n")
+		return text
+	}
+	before, err := Render([]site.Site{plain, near, local, owner})
+	require(t, err)
+	owner.Route = &site.Route{Certificates: []site.Certificate{{ID: importedID, Fingerprint: strings.Repeat("a", 64), Names: []string{"example.com"}, Covers: []string{"example.com", "*.example.com", "*.example.test"}}}}
+	after, err := Render([]site.Site{plain, near, local, owner})
+	require(t, err)
+	if block(before, "other.org") != block(after, "other.org") {
+		t.Error("changed a site that the certificate does not fit")
+	}
+	if got := block(after, "shop.example.com"); strings.Replace(got, "    tls force_automate\n", "", 1) != block(before, "shop.example.com") || strings.Contains(string(before.File), "force_automate") {
+		t.Error("the wildcard can take over another site:\n" + got)
+	}
+	if got := block(after, "app.example.test:8443"); !strings.Contains(got, "    tls force_automate {\n        issuer internal\n    }\n") || strings.Contains(got, "tls internal") {
+		t.Error("the wildcard can take over a local site:\n" + got)
+	}
+	// force_automate does not help here.
+	owner.Route.Certificates[0].Covers = []string{"example.com", "Shop.example.com"}
+	if _, err = Render([]site.Site{plain, near, local, owner}); err == nil {
+		t.Error("rendered a certificate that also has the name of another site")
+	}
+	near.Domain, near.Route = "elsewhere.org", &site.Route{Names: []site.Name{{Name: "shop.example.com"}}, Code: 301}
+	near.ID = privateID
+	if _, err = Render([]site.Site{plain, near, local, owner}); err == nil {
+		t.Error("missed the further name of another site")
+	}
+	owner.Revision = 0
+	if _, err = Render([]site.Site{plain, near, local, owner}); err != nil {
+		t.Error("a site that is not online loads no certificate", err)
+	}
+}
+
+func TestRouteRefusals(t *testing.T) {
+	for name, fn := range map[string]func(*site.Site){
+		"health path":    func(s *site.Site) { s.Health = "/BLOG/up" },
+		"settings":       func(s *site.Site) { s.Route.Rules.Headers[0].Value = "{env.HOME}" },
+		"public name":    func(s *site.Site) { s.Mode = "local" },
+		"certificate ID": func(s *site.Site) { s.Route.Certificates[0].ID = "../../key" },
+		"site ID":        func(s *site.Site) { s.ID = "../x" },
+	} {
+		s := settings(everySite()[0])
+		if _, err := Render([]site.Site{s}); err != nil {
+			t.Fatal(err)
+		}
+		fn(&s)
+		if _, err := Render([]site.Site{s}); err == nil {
+			t.Error("rendered: " + name)
+		}
+	}
+}
+
+// While a site moves to another name, the old configuration keeps its marker
+// until the reload.
+func TestKeeping(t *testing.T) {
+	l := newFolderLab(t)
+	s := route("old.test", 20001)
+	s.ID = importedID
+	before := l.config(s)
+	require(t, l.Install(t.Context(), l.config(), before, false))
+	s.Domain, s.Revision, s.Route = "new.test", 2, &site.Route{Names: []site.Name{{Name: "old.test"}}, Code: 301}
+	after := l.config(s)
+	moving := after.Keeping(before, "old.test")
+	require(t, l.Install(t.Context(), before, moving, false))
+	marker := func(name string) int {
+		files, err := os.ReadDir(filepath.Join(l.dir, "keelstead", name))
+		require(t, err)
+		return len(files)
+	}
+	if marker("old.test") != 1 || marker("new.test") != 1 || l.loads != 2 {
+		t.Fatal("no moment with both markers", l.loads)
+	}
+	require(t, l.Install(t.Context(), moving, after, false))
+	if marker("old.test") != 0 || marker("new.test") != 1 || l.loads != 2 {
+		t.Fatal("the end of the move needs no reload", l.loads)
+	}
+	if len(after.Targets) != 1 {
+		t.Fatal("changed the configuration it was made from")
 	}
 }
