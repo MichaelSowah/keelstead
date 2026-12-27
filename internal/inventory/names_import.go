@@ -17,7 +17,7 @@ import (
 )
 
 // ErrNamesSchema refuses to lose the names or certificates of a backup.
-var ErrNamesSchema = errors.New("this backup has further names or certificates; run keelstead inventory upgrade --to=32 first")
+var ErrNamesSchema = errors.New("this backup has further names or certificates, which need inventory schema 32")
 
 // nameRecords are the further names and imported certificates in a backup.
 type nameRecords struct {
@@ -63,7 +63,7 @@ func (s *Store) ImportNames(item, source site.Site, raw, oldKey, newKey []byte) 
 		return err
 	}
 	if v < RoutingSchemaVersion {
-		return ErrNamesSchema
+		return tooOld(v, ErrNamesSchema)
 	}
 	if len(records.Names) > site.MaxNames {
 		return errors.New("too many names in the backup")

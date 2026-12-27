@@ -121,7 +121,7 @@ func (s *Store) SaveCommands(item site.Site, set site.CommandSet, expected int64
 	if ready, err := s.CommandsReady(); err != nil {
 		return 0, err
 	} else if !ready {
-		return 0, site.CommandsUpgrade
+		return 0, s.TooOld(site.CommandsUpgrade)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -201,7 +201,7 @@ func (s *Store) importCommands(item, source site.Site, records []commandRecord) 
 		return nil
 	}
 	if ready, err := s.CommandsReady(); err != nil || !ready {
-		return errors.Join(err, site.CommandsUpgrade)
+		return errors.Join(err, s.TooOld(site.CommandsUpgrade))
 	}
 	var set site.CommandSet
 	if err := json.Unmarshal([]byte(newest.Commands), &set); err != nil {

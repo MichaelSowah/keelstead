@@ -30,7 +30,7 @@ func (m SiteManager) CronJobs(ctx context.Context, domain string) (management.Cr
 	}
 	out, err := m.ManagementCron(ctx, s.ID)
 	if err == nil && out.Upgrade != "" {
-		err = site.CommandsUpgrade
+		err = fmt.Errorf("%w; run %s first", site.CommandsUpgrade, out.Upgrade)
 	}
 	return out, err
 }

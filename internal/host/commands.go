@@ -34,6 +34,21 @@ const (
 	errMigrates   = agent.Refusal("migration_target")
 )
 
+// olderInventory is errNeeds32 with what to do for whoever reads it in the
+// terminal. The dashboard gets the code.
+type olderInventory struct{ step string }
+
+func (e olderInventory) Error() string { return "run " + e.step + " first" }
+func (olderInventory) Unwrap() error   { return errNeeds32 }
+
+func needs32(db *inventory.Store) error {
+	step, err := db.NextStep()
+	if err != nil {
+		return err
+	}
+	return olderInventory{step}
+}
+
 // versionRun runs the saved commands of one version, each of them once. The
 // inventory decides what may start: a command that has a record of its start is
 // never started again, whatever happened to it.

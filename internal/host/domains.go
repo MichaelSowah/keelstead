@@ -35,7 +35,7 @@ func (m SiteManager) namesReview(ctx context.Context, db *inventory.Store, s sit
 	if v, err := db.BackupSchema(); err != nil {
 		return p, err
 	} else if v < inventory.RoutingSchemaVersion {
-		return p, agent.Refusal("needs_32")
+		return p, needs32(db)
 	}
 	if s.Private || s.Recovery || s.EnvironmentName != "production" || !management.ValidNames(op, in) {
 		return p, invalid

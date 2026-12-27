@@ -147,7 +147,7 @@ func TestCronNeedsSchema(t *testing.T) {
 	if _, _, e := h.ManagementDeployment(t.Context(), id, management.SaveCron, cronForm("", "New", "* * * * *", reportLine)); !errors.Is(e, errNeeds32) {
 		t.Fatal(e)
 	}
-	if state, e := h.ManagementCron(t.Context(), id); e != nil || state.Upgrade != "keelstead inventory upgrade --to=32" || state.Jobs == nil {
+	if state, e := h.ManagementCron(t.Context(), id); e != nil || state.Upgrade != "keelstead inventory upgrade --to=31" || state.Jobs == nil {
 		t.Fatal(state, e)
 	}
 	if _, e := h.ManagementCronRun(t.Context(), id, uuid.NewString(), uuid.NewString()); !errors.Is(e, errNeeds32) {

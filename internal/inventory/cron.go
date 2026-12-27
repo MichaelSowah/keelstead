@@ -166,7 +166,7 @@ func (s *Store) changeCron(item site.Site, fn func(*sql.Tx) error) error {
 	if ready, err := s.CommandsReady(); err != nil {
 		return err
 	} else if !ready {
-		return site.CommandsUpgrade
+		return s.TooOld(site.CommandsUpgrade)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -213,7 +213,7 @@ func (s *Store) importCron(item, source site.Site, records []cronRecord) error {
 		return nil
 	}
 	if ready, err := s.CommandsReady(); err != nil || !ready {
-		return errors.Join(err, site.CommandsUpgrade)
+		return errors.Join(err, s.TooOld(site.CommandsUpgrade))
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

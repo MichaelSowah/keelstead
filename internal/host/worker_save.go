@@ -26,7 +26,7 @@ func checkWorker(db *inventory.Store, s site.Site, in management.Selection, req 
 	if ready, err := db.CommandsReady(); err != nil {
 		return err
 	} else if !ready {
-		return errNeeds32
+		return needs32(db)
 	}
 	if req.Validate() != nil {
 		return site.InField(management.FieldCommand, agent.Refusal("invalid"))

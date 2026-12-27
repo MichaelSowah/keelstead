@@ -291,7 +291,7 @@ func TestSaveWorkerOnOlderInventory(t *testing.T) {
 		t.Fatal(h.runningWorkers("default"))
 	}
 	out, e := h.ManagementProcesses(t.Context(), id, 1, 25, "")
-	if e != nil || out.Upgrade != commandsUpgrade || !out.Groups[0].Hidden {
+	if e != nil || out.Upgrade != "keelstead inventory upgrade --to=31" || !out.Groups[0].Hidden {
 		t.Fatal(out, e)
 	}
 }

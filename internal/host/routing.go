@@ -21,11 +21,8 @@ import (
 )
 
 const (
-	routingUpgrade = "keelstead inventory upgrade --to=32"
-
-	needsRoutingSchema = agent.Refusal("needs_32")
-	draftChanged       = agent.Refusal("draft_changed")
-	routeFailed        = agent.Refusal("route_failed")
+	draftChanged = agent.Refusal("draft_changed")
+	routeFailed  = agent.Refusal("route_failed")
 
 	// checkWait leaves time for the answer. See management.Deadline.
 	checkWait = 3500 * time.Millisecond
@@ -182,8 +179,9 @@ func (m SiteManager) ManagementRouting(ctx context.Context, id string) (out mana
 			return e
 		}
 		if !r.ready {
-			out.Refusal, out.Upgrade = string(needsRoutingSchema), routingUpgrade
-			return nil
+			out.Refusal = string(errNeeds32)
+			out.Upgrade, e = db.NextStep()
+			return e
 		}
 		versions, e := db.RoutingVersions(id)
 		if e != nil {
@@ -251,7 +249,7 @@ func (m SiteManager) ManagementRoutingVersion(ctx context.Context, id string, nu
 func (m SiteManager) ManagementRoutingDraft(ctx context.Context, id string, in management.RoutingSave) (out management.RoutingDraft, err error) {
 	err = m.readSite(ctx, id, func(db *inventory.Store, r siteRouting) error {
 		if !r.ready {
-			return needsRoutingSchema
+			return needs32(db)
 		}
 		if r.site.Recovery {
 			return agent.Refusal("invalid") // As every other change before it goes online.
@@ -355,7 +353,7 @@ func (m SiteManager) draftChange(db *inventory.Store, s site.Site, number int64)
 		return c, err
 	}
 	if !c.ready {
-		return c, needsRoutingSchema
+		return c, needs32(db)
 	}
 	saved, err := m.savedDraft(s.ID)
 	if err != nil {

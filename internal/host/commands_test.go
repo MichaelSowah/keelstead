@@ -1178,7 +1178,7 @@ func TestCommandsNeedSchema(t *testing.T) {
 		t.Fatal(e)
 	}
 	state, e := h.ManagementCommands(t.Context(), id)
-	if e != nil || state.Upgrade != "keelstead inventory upgrade --to=32" || state.Commands == nil || state.Set != 0 {
+	if e != nil || state.Upgrade != "keelstead inventory upgrade --to=31" || state.Commands == nil || state.Set != 0 {
 		t.Fatal(state, e)
 	}
 }
