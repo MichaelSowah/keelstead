@@ -1121,6 +1121,11 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepAccessLogsShort(cleaning, tick.C)
 		}()
 		defer func() { stopCleaning(); <-cleaned }()
+		// Cron jobs of the sites.
+		starting, stopStarting := context.WithCancel(ctx)
+		started := make(chan struct{})
+		go func() { defer close(started); m.serveCron(starting) }()
+		defer func() { stopStarting(); <-started }()
 	}
 
 	return q.Serve(ctx, filepath.Join(l.run, "agent.sock"))

@@ -436,6 +436,18 @@ func (m SiteManager) followCron(ctx context.Context, r activity.Run) error {
 	}
 	run := engine.CommandRun{ID: r.ID, Use: cronUse}
 	got, err := runner.InspectCommand(ctx, s, run)
+	if err == nil && (got.State == engine.CommandMissing || got.State == engine.CommandCreated) {
+		// Its starter may be at work. Whoever has the lock knows.
+		lock, e := m.host.lockRuns(ctx, true)
+		if e != nil {
+			return e
+		}
+		if got, err = runner.InspectCommand(ctx, s, run); err != nil || got.State != engine.CommandRunning {
+			defer lock.Close()
+		} else {
+			lock.Close()
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -443,17 +455,6 @@ func (m SiteManager) followCron(ctx context.Context, r activity.Run) error {
 	if watched {
 		if got, err = runner.WaitCommand(ctx, s, run); err != nil {
 			return err
-		}
-	}
-	if got.State == engine.CommandMissing || got.State == engine.CommandCreated {
-		// Its starter may be at work. The next one with the lock decides.
-		lock, err := m.host.lockRuns(ctx, true)
-		if err != nil {
-			return err
-		}
-		defer lock.Close()
-		if got, err = runner.InspectCommand(ctx, s, run); err != nil || got.State == engine.CommandRunning {
-			return errors.Join(err, ctx.Err())
 		}
 	}
 	return m.endRun(ctx, runner, s, run, got, watched)
