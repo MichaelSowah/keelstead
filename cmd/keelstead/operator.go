@@ -105,6 +105,8 @@ func reportRemoval(out io.Writer, r agent.RemovedFactor) {
 		}
 		fmt.Fprintf(out, "WARN  %d %s entered, the last at %s. Whoever entered them knew the password.\n", n, codes, r.Last.Format("2006-01-02 15:04:05 MST"))
 		fmt.Fprintln(out, "If that was not you, run keelstead operator reset now, before you sign in again.")
+		// Someone who waits for the removal can turn on a key of their own.
+		fmt.Fprintln(out, "Then run this command once more, in case someone signed in before the reset.")
 	}
 	fmt.Fprintln(out, "Sign in with the password and turn it on again.")
 	fmt.Fprintln(out, "Stored credentials for private images stay, and stay locked until then.")
