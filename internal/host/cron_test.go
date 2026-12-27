@@ -38,6 +38,8 @@ type cronEngine struct {
 	lie     error    // The answer to a start that worked.
 	at      func(step string)
 	seen    func(site.Site, engine.CommandRun, site.Environment)
+	// The container is made and never starts.
+	unborn error
 }
 
 type cronBox struct {
@@ -70,6 +72,9 @@ func (d *cronEngine) StartCommand(ctx context.Context, s site.Site, env site.Env
 	b := &cronBox{CommandRun: run, site: s.ID, out: strings.Join(env.Values, "\n"), over: make(chan struct{}), res: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
 	d.jobs[run.ID] = b
 	d.mu.Unlock()
+	if d.unborn != nil {
+		return d.unborn
+	}
 	d.step("start")
 	if d.seen != nil {
 		d.seen(s, run, env)
@@ -364,8 +369,14 @@ func TestCronRefusals(t *testing.T) {
 		h.history(t, job) != "skipped busy, failed start_failed, failed program_missing" {
 		t.Fatal(r, r2, r3, h.history(t, job))
 	}
+	h.engine.refuse, h.engine.unborn = nil, errors.New("no address left")
+	r, e = h.start(t, job, minute0, true)
+	must(t, e)
+	if b, _ := h.engine.box(r.ID); r.Reason != "start_failed" || b != nil {
+		t.Fatal(r, "left its container")
+	}
 	// The answer to a start can be lost. The container knows better.
-	h.engine.refuse, h.engine.lie = nil, errors.New("lost")
+	h.engine.unborn, h.engine.lie = nil, errors.New("lost")
 	r, e = h.start(t, job, minute0, true)
 	must(t, e)
 	if r.State != "running" || len(h.engine.running()) != 1 {

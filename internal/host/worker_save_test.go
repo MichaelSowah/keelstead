@@ -111,6 +111,17 @@ func TestHiddenWorker(t *testing.T) {
 	if g := h.group(t, s, "mail"); g.Hidden || len(g.Command) != 4 || h.docker.drains != nil {
 		t.Fatalf("%+v %v", g, h.docker.drains)
 	}
+	// A group that the terminal makes again is a new one, and a review of the
+	// old one no longer counts.
+	j, r := reviewDeployment(t, h.SiteManager, s, management.SaveWorker, ownWorker("mail", "php glueful work other", 1))
+	applyDeployment(t, h.SiteManager, s, "worker-disable", management.Selection{Group: "mail"})
+	must(t, h.SetProcess(t.Context(), s.Domain, site.Process{Role: "worker", Group: "mail", Args: []string{"php", "glueful", "work", "token"}, GraceSeconds: 20, Enabled: true}))
+	if g := h.group(t, s, "mail"); !g.Hidden || g.Command != nil {
+		t.Fatalf("%+v", g)
+	}
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || h.runningWorkers("mail") != "1:work token" {
+		t.Fatal(out, h.runningWorkers("mail"))
+	}
 }
 
 func TestOwnWorkerRefusals(t *testing.T) {
