@@ -414,6 +414,37 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await button('Run now Report',cron).click()
   await row(cron,'Report').getByText('Stopped').waitFor({timeout:15000})
   await button('Run now Report',cron).click()
+  await button('Stop Report',cron).waitFor({timeout:15000})
+  // Nobody follows the run in a hidden tab, or a minute after the last use.
+  // Seeing the tab again and pressing a button both read at once.
+  let reads = 0
+  const isRead = r => r.method()==='GET' && r.url().endsWith('/cron')
+  const counted = r => { if (isRead(r)) reads++ }
+  const quiet = async () => {
+    await p.waitForTimeout(500)
+    reads = 0
+    p.on('request',counted)
+    await p.waitForTimeout(5000)
+    p.off('request',counted)
+    assert.equal(reads,0)
+  }
+  await p.evaluate(() => { Object.defineProperty(document,'hidden',{value:true,configurable:true}); document.dispatchEvent(new Event('visibilitychange')) })
+  await quiet()
+  let due = p.waitForRequest(isRead,{timeout:1000})
+  await p.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+    const now = Date.now
+    window.realNow = now
+    Date.now = () => now()+61000
+  })
+  await due
+  await quiet()
+  due = p.waitForRequest(isRead,{timeout:1000})
+  await button('Add cron job',cron).click()
+  await due
+  await button('Cancel',dialog()).click()
+  await p.evaluate(() => { Date.now = window.realNow })
   await row(cron,'Report').getByText('OK · Exit 0').waitFor({timeout:20000})
   used.stop()
   assert.deepEqual([used.list.length,new Set(used.list).size],[3,2])

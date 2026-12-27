@@ -44,7 +44,7 @@ Follow [Inventory schema 31](CLI.md#inventory-schema-31), with v0.4.4 as the ins
 keelstead inventory upgrade --to=31 --backup="${ID:?Set the fresh full backup UUID}"
 ```
 
-Then check the server as after step 3. You can stay on 31 as long as you like. [Two-factor login](UPGRADE-v0.4.3.md#3-turn-on-two-factor-login) and the other [new parts of v0.4.3](UPGRADE-v0.4.3.md#4-try-the-new-parts) work from here.
+Afterwards run `keelstead doctor` and compare sites, routes and job history with your record from step 1. Take a new full backup. Resume dispatch if it was running before. You can stay on 31 as long as you like. [Two-factor login](UPGRADE-v0.4.3.md#3-turn-on-two-factor-login) and the other [new parts of v0.4.3](UPGRADE-v0.4.3.md#4-try-the-new-parts) work from here.
 
 ## 3. Upgrade the inventory to 32
 

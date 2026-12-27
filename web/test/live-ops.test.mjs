@@ -38,7 +38,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
   const curr = ref(record())
   const s = reactive({ login: false, sid: shop, area: 'site', page })
   const c = {
-    site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
+    used: ref(0), site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
     async refresh() { this.refreshed++; curr.value = record() },
     async applicationRequest(action, id, signal, body, key) {
       api.sent.push([action + (key ? '!' : ''), structuredClone(JSON.parse(JSON.stringify(body))), id])
@@ -295,6 +295,44 @@ test('a read that began before an edit never replaces the edit', async (t) => {
     assert.deepEqual([api.sent.at(-1)[1].number, r.error], [5, null])
   })
 })
+test('an edit that is undone during a read asks for that read again', async (t) => {
+  const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three'] })
+  api.answers.routing = routing({ active: 4, document: doc({ limit: 3 }), lines: ['three'], draft: undefined,
+    history: [{ number: 4, appliedAt: '2026-12-03T10:00:00Z', label: 'Changed limit', active: true }, { number: 2, appliedAt: '2026-12-01T10:00:00Z', label: 'First settings', active: false }] })
+  slow(100)
+  const reads = api.reads.length
+  const applied = r.apply(9)
+  await settled(() => api.reads.length > reads)
+  r.save(doc({ limit: 5 }))
+  await applied
+  r.save(doc({ limit: 3 }))
+  await settled(() => r.history[0].id === 4, 100)
+  assert.deepEqual([api.reads.length - reads, r.history.length, r.draft.limit, r.unsaved], [2, 2, 3, false])
+  assert(!api.sent.some(([a]) => a === 'routing/draft'))
+  r.save(doc({ limit: 3 }))
+  await wait(150)
+  assert.equal(api.reads.length - reads, 2)
+})
+test('an undone edit never takes the draft of another window', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
+  api.answers.routing = routing({ draft: { number: 10, document: doc({ limit: 4 }), lines: ['four'], changes: ['limit'] } })
+  slow(100)
+  const reads = api.reads.length
+  const applied = r.apply(9)
+  await settled(() => api.reads.length > reads)
+  r.save(doc({ limit: 5 }))
+  await applied
+  r.save(doc({ limit: 3 }))
+  await settled(() => r.error?.code === 'draft_changed', 100)
+  assert.deepEqual([r.draft.limit, r.number], [3, 9])
+})
 test('loading the newer draft gives up the refused one', async (t) => {
   const { api, ops } = await openConsole(t, 'Routing')
   const r = ops.routing
@@ -520,6 +558,34 @@ test('the open list is read again now and then, but not for an absent person', a
   await real(20)
   const left = reads()
   for (let i = 0; i < 4; i++) await quiet(15100)
+  assert.equal(reads(), left)
+})
+test('a running cron job is not followed for an absent person, and at once for one who returns', async (t) => {
+  const running = cronJob({ running: true, last: { id: runB, start: '2026-12-27T10:00:00Z', state: 'running', exitCode: null, duration: null } })
+  const { c, s, api, ops } = await openConsole(t, 'Workers & Cron', { cron: crons([running]) })
+  const reads = () => api.reads.filter((x) => x === 'cron').length
+  await settled(() => reads() === 2, 300)
+  let away = c.idle = () => true
+  await wait(4300)
+  assert.equal(reads(), 2)
+  api.answers.cron = crons([cronJob()])
+  c.idle = () => false
+  c.used.value++
+  await settled(() => reads() === 3 && !ops.cron.rows[0].running, 20)
+  // A click while nothing was missed asks for nothing.
+  c.used.value++
+  await wait(50)
+  assert.equal(reads(), 3)
+  // Nor does one on another page, or after signing out.
+  api.answers.cron = crons([running])
+  await ops.cron.action('stop', { id: cronId })
+  c.idle = away
+  await wait(2300)
+  const left = reads()
+  s.page = 'Overview'
+  c.idle = () => false
+  c.used.value++
+  await wait(50)
   assert.equal(reads(), left)
 })
 test('cron jobs of an older inventory stay closed', async (t) => {
