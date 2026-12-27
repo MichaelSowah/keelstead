@@ -13,6 +13,8 @@ function tools({ p, base, report }) {
   const field = (name) => draft.getByLabel(name, { exact: true })
   const sent = () => report.writes.filter((path) => /setup|images/.test(path)).map((path) => path.replace(/[a-f0-9-]{36}/, 'ID').slice(8))
   const create = draft.getByRole('button', { name: 'Create site and put it online', exact: true })
+  // Laravel's migration is a saved command, so the password approves it once.
+  const approve = () => field('Operator password').fill('fixture long password')
   const steps = async () => (await draft.locator('.flowSteps li').allInnerTexts()).map(squash)
   const form = async (domain, image) => {
     await p.goto(base + '/environments')
@@ -29,11 +31,11 @@ function tools({ p, base, report }) {
     await field('Variable name').fill('MAIL_TOKEN')
     await field('Variable value').fill('only-for-test')
   }
-  return { draft, click, field, sent, create, steps, form }
+  return { draft, click, field, sent, create, steps, form, approve }
 }
 
 async function createSite({ p, base, report, check, sizes, signIn, launch }) {
-  const { draft, click, field, sent, create, steps, form } = tools({ p, base, report })
+  const { draft, click, field, sent, create, steps, form, approve } = tools({ p, base, report })
 
   // The form shows what the tag means before anything is created.
   let from = sent().length
@@ -45,12 +47,16 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   assert.deepEqual(sent().slice(from), ['images/lookup'])
 
   // One press: a review and one submission. The page then follows the job.
+  const saved = p.waitForRequest((r) => r.url().endsWith('/setup/preview'))
   writeFileSync('/tmp/hold', '')
+  await approve()
   await create.evaluate((b) => { b.click(); b.click() })
   await draft.getByRole('heading', { name: 'Creating new.example.test' }).waitFor()
   assert.match(p.url(), /#add-site\/progress\/[a-f0-9-]{36}$/)
   assert.deepEqual(sent().slice(from), ['images/lookup', 'environments/setup/preview', 'environments/setup'])
   assert.equal((await steps()).length, 7)
+  const commandSet = (await saved).postDataJSON()
+  assert.deepEqual([commandSet.commandSet, commandSet.migrate], [{ migration: { text: 'php artisan migrate --force', limit: 15 }, commands: [] }, false])
   assert(!(await p.evaluate(() => JSON.stringify([history.state, { ...localStorage }, { ...sessionStorage }]))).includes('only-for-test'))
   await sizes('create-running', async () => {})
   // Reloading finds the same job. Nothing is sent again.
@@ -65,6 +71,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   // A private image stops at the form.
   from = sent().length
   await form('other.example.test', 'registry.example.com/team/app:private')
+  await approve()
   await create.click()
   await draft.getByRole('alert').filter({ hasText: 'does not exist or is private' }).waitFor()
   assert(!sent().slice(from).some((path) => path.includes('setup')))
@@ -73,6 +80,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
 
   // A setup that stopped. Continue asks only for what was never saved.
   await form('stops.example.test', 'registry.example.com/team/app:1.0')
+  await approve()
   await create.click()
   await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
   await sizes('create-stopped', async () => {})
@@ -129,7 +137,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
 
 // The engine and a name for the database are part of the one request.
 async function databaseSite({ p, base, report, check, sizes }) {
-  const { draft, field, sent, create, form, click } = tools({ p, base, report })
+  const { draft, field, sent, create, form, click, approve } = tools({ p, base, report })
   const previews = [], from = sent().length
   p.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/environments/setup/preview')) previews.push(r.postData()) })
   await form('mysql.example.test', 'registry.example.com/team/app:1.0')
@@ -143,6 +151,7 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await draft.getByText('Advanced settings', { exact: true }).click()
   const name = field('Database name')
   await name.fill('Shop-1')
+  await approve()
   await create.click()
   await draft.getByRole('alert').filter({ hasText: 'Database name:' }).waitFor()
   assert.equal(previews.length, 0)
@@ -150,11 +159,13 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await name.fill('taken')
   await draft.getByText('Advanced settings', { exact: true }).click()
   await name.waitFor({ state: 'hidden' })
+  await approve()
   await create.click()
   await draft.getByRole('alert').filter({ hasText: 'already used' }).waitFor()
   await name.waitFor()
   await sizes('create-mysql', async () => {})
   await name.fill('shop')
+  await approve()
   await create.click()
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
   await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
@@ -169,6 +180,7 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await form('stops.mysql.test', 'registry.example.com/team/app:1.0')
   await draft.getByText('linux/amd64', { exact: false }).waitFor()
   await engine()
+  await approve()
   await create.click()
   await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
   await click('Continue')
@@ -202,6 +214,7 @@ async function reopened({ base, report, launch }) {
   await first.form(domain, 'registry.example.com/team/app:1.0')
   await first.draft.getByText('linux/amd64', { exact: false }).waitFor()
   writeFileSync('/tmp/hold', '')
+  await first.approve()
   await first.create.click()
   await first.draft.getByRole('heading', { name: 'Creating ' + domain }).waitFor()
   const job = first.p.url().match(/#add-site\/progress\/([a-f0-9-]{36})$/)[1]

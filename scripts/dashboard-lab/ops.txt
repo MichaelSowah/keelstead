@@ -192,6 +192,24 @@ func planCommands(id string, p *management.DeploymentPlan, set site.CommandSet, 
 	}
 	ops.planned[id] = p.Commands
 }
+
+// opsSetup saves the commands that came with a new site as its first set.
+func opsSetup(f management.Setup, p *management.DeploymentPlan) {
+	if f.Commands == nil {
+		return
+	}
+	ops.Lock()
+	defer ops.Unlock()
+	v := &management.CommandState{Set: 1, Approved: true, Saved: labTime(0), Database: "app", Commands: []management.CommandLine{}}
+	if m := f.Commands.Migration; m != nil {
+		v.Migration = new(labCommand(m.Text, m.Limit))
+	}
+	for _, c := range f.Commands.Commands {
+		v.Commands = append(v.Commands, labCommand(c.Text, c.Limit))
+	}
+	ops.commands[f.Environment] = v
+	planCommands(f.Environment, p, *f.Commands, 1, true, nil)
+}
 func labSet(v *management.CommandState) (out site.CommandSet) {
 	if v.Migration != nil {
 		out.Migration = &site.Command{Text: v.Migration.Text, Limit: v.Migration.Limit}

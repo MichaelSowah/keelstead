@@ -571,7 +571,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 31, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 32, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -1035,6 +1035,7 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if f.Database {
 			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
 		}
+		opsSetup(f, &p)
 		return p, b, nil
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
@@ -1214,7 +1215,7 @@ func stagesOf(f management.Setup) (out []string) {
 		out = append(out, "database")
 	}
 	out = append(out, "variables", "check")
-	if f.Migrate {
+	if f.Migrate || f.Commands != nil {
 		out = append(out, "migrate")
 	}
 	return append(out, "online")

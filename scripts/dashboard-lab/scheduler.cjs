@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const { tools } = require('./create-site.cjs')
 
 module.exports = async function scheduler({ p, base, report, check }) {
-  const { draft, create, form } = tools({ p, base, report })
+  const { draft, create, form, approve } = tools({ p, base, report })
   for (const on of [true, false]) {
     await form((on ? 'cron' : 'plain') + '.example.test', 'registry.example.com/team/app:1.0')
     await draft.getByText('linux/amd64', { exact: false }).waitFor()
@@ -18,6 +18,7 @@ module.exports = async function scheduler({ p, base, report, check }) {
 
     // The review carries the form. The setup that follows names only that review.
     const sent = p.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/environments/setup/preview'))
+    await approve()
     await create.click()
     assert.equal(/"scheduler":true/.test((await sent).postData()), on)
     await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
