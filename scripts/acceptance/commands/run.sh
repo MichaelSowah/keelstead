@@ -8,7 +8,7 @@
 #   LAB_CADDY    the Caddy of a real installation, for Put online
 #   NFT_DEB      as in sites.sh
 # Arguments: 'commands.py plain', 'commands.py laravel', 'commands.py kill N',
-# 'commands.py stops', 'commands.py cron'.
+# 'commands.py stops', 'commands.py cron', 'commands.py registry'.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 engine=${ENGINE:-postgresql} images=${IMAGES:-localhost/ks-setup}
@@ -19,7 +19,7 @@ if [[ $engine = mysql ]]; then
   touch "$tmp/extra/mysql"
   cp -R "${DEBS:?Supply the MySQL packages}" "$tmp/extra/debs"
 fi
-cp "$here/commands.py" "$tmp/extra/"
+cp "$here/commands.py" "$here/../runtime/common.py" "$tmp/extra/"
 cp "$here/tool.php" "$tmp/build/"
 plain(){ # name, release, more
   printf '%s\n' "FROM $images:plain-1" 'USER 0' 'COPY tool.php /app/tool.php' "RUN echo $2 >/app/release.txt $3" 'USER 65532:65532' >"$tmp/build/Dockerfile"

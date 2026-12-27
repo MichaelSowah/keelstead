@@ -8,6 +8,8 @@
 #                        agent and of Docker
 #   commands.py cron     a job every minute and a worker with its own command,
 #                        through a deployment, a rollback and a stop of the agent
+#   commands.py registry the same project with images that only a login may
+#                        pull: setup, update, promotion and an ended token
 #   commands.py kill N   kill the agent at every 4th write, starting at N
 import pathlib
 import sys
@@ -491,6 +493,81 @@ def cron(web):
     ok('the site is gone and the other one is exactly as before')
 
 
+def registry(web):
+    import common
+    watch = common.Watch()
+    status, body = web.call('POST', 'images/lookup', {'image': REPOSITORY + ':tool-1'})
+    assert (status, body['code'], body['registry']) == (409, 'image_private', common.HOME), (status, body)
+    web.protect()
+    login = web.share()
+
+    def fetched(tag):
+        """The registry gave the login what only this version has. The lookup
+        of a tag reads no layer, so this was Docker."""
+        return json.loads(setup.files[setup.tags[tag]][1])['layers'][-1]['digest'] in common.pulled
+    assert not fetched('tool-1')
+    env, job = make(web, 'private.test', 'tool-1', chosen(FIRST, SECOND))
+    assert job['state'] == 'succeeded' and states(job) == ['done'] * 3 and fetched('tool-1'), job
+    assert lines(runs(env)) == ['migrate', 'note first', 'note second word'] and page('private.test') == '1', runs(env)
+    owners(runs(env))
+    tidy('private.test')
+    ok('one form with a private image: the migration and both commands ran in the image that the login pulled')
+
+    # The token ends while a command of the new version runs.
+    save(web, env, {'migration': line(MIGRATE), 'commands': [line('php /app/tool.php sleep 15'), line(FIRST)]})
+    count = len(runs(env))
+    lookup(web, 'tool-2')
+    assert not fetched('tool-2')
+    job = begin(web, env, 'tool-2')
+    until(web, job, ['done', 'running', 'waiting'])
+    common.renew()
+    job = ended(web, job)
+    assert job['state'] == 'succeeded' and states(job) == ['done'] * 3 and page('private.test') == '2', job
+    assert fetched('tool-2'), common.pulled
+    rows = runs(env)[count:]
+    assert lines(rows) == ['migrate', 'sleep 15', 'note first'] and {r[1] for r in rows} == {'2'}, rows
+    ok('an update pulls through the login, and its commands go on when the token ends meanwhile')
+
+    def fails(op, choice, code, more={}):
+        count, shown = len(runs(env)), page('private.test')
+        _, job = web.submit(op, env, choice, more, 0)
+        assert (job['state'], job['resultCode'], job['registry']) == ('failed', code, common.HOME), job
+        assert not {'done', 'running'} & set(states(job)) and len(runs(env)) == count and page('private.test') == shown, (job, runs(env))
+        tidy('private.test')
+        return job
+    save(web, env, chosen(SECOND))
+    fails('update', {'digest': setup.tags['tool-broken'], 'label': 'tool-broken', 'backup': True}, 'credential_refused')
+    assert web.credentials()[0]['lastCheck'] == 'refused'
+    ok('with the ended token an update names the registry, and neither the migration nor a command runs')
+
+    _, job = web.credential('replace', common.account['token'], credentialId=login, username=common.account['name'])
+    assert job['state'] == 'succeeded', job
+    rev = record(Site('private.test'))[1]
+    base = field(ks('site', 'clone', 'private.test', 'stage.test', '--prepare', '--expected-revision=%d' % rev), 'Baseline')
+    ks('site', 'clone', 'private.test', 'stage.test', '--allocate=' + base)
+    ks('site', 'authorize', 'stage.test', '--repository=' + REPOSITORY)
+    sid = Site('stage.test').id()
+    before = runs(env)
+    assert not fetched('tool-3')
+    # The first version of a staging copy is always that of production.
+    for tag in ['tool-2', 'tool-3']:
+        _, job = web.submit('stage-launch', sid, {'digest': lookup(web, tag)}, {}, 0)
+        assert job['state'] == 'succeeded', (tag, job)
+        _, job = web.submit('stage-activate', sid, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'}, {}, 0)
+        assert job['state'] == 'succeeded' and states(job) == ['done'] * 2, (tag, job)
+    assert fetched('tool-3') and lines(runs(sid)) == ['migrate', 'note second word'] * 2 and runs(env) == before, (runs(sid), runs(env))
+    _, job = web.submit('stage-promote', env, {}, {'schemaUnchanged': True}, 0)
+    assert job['state'] == 'succeeded' and states(job) == ['done'] * 2 and page('private.test') == '3', job
+    rows = runs(env)[len(before):]
+    assert lines(rows) == ['migrate', 'note second word'] and {r[1] for r in rows} == {'3'}, rows
+    owners(runs(env))
+    tidy('private.test')
+    ok('a new token: staging pulls the next version, and the promotion runs the migration and the command of production')
+    ks('doctor')
+    print('     looked at %d processes and %d files' % (watch.close(common.passwords), common.nowhere(common.passwords)), flush=True)
+    ok('no token is in a file, a log, a job, the audit, a container or a process')
+
+
 def killed(web, first):
     env, job = make(web, 'kill.test', 'tool-1', chosen(FIRST, SECOND))
     assert job['state'] == 'succeeded', job
@@ -534,15 +611,22 @@ def killed(web, first):
 
 def main():
     mode = sys.argv[1]
+    if mode == 'registry':
+        import common
+        # The other parts stop the first start at every moment.
+        sites.interrupted = lambda _: None
     install('overlay2', True)
     listen(5015, Tagged)
+    if mode == 'registry':
+        listen(5016, common.Private)
+        setup.REPOSITORY = globals()['REPOSITORY'] = common.IMAGES
     if setup.MYSQL:
         packages()
         confirm('database', 'install', 'mysql')
     for tag in ['one', 'two', 'broken'] if mode == 'laravel' else ['tool-1', 'tool-2', 'tool-3', 'tool-broken']:
         setup.tags[tag] = load(tag).split('@')[1]
-    web = setup.operator = Browser()
-    {'plain': plain, 'laravel': laravel, 'stops': stops, 'cron': cron}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    web = setup.operator = common.Console() if mode == 'registry' else Browser()
+    {'plain': plain, 'laravel': laravel, 'stops': stops, 'cron': cron, 'registry': registry}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('COMMANDS-OK')

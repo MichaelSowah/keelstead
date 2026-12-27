@@ -19,6 +19,8 @@ account = {'name': 'robot', 'token': 'Lab-Token-' + secrets.token_urlsafe(24)}
 passwords = [account['token']]
 # What the registry does before it answers the next login.
 during = []
+# What it gave out to that login: tags, digests of versions and layers.
+pulled = []
 
 
 def renew():
@@ -57,6 +59,7 @@ class Private(Tagged):
             return self.wfile.write(data)
         if given != pull:
             return self.refuse(('WWW-Authenticate', 'Bearer realm="http://%s/token",service="lab",scope="repository:team/app:pull"' % HOME))
+        pulled.append(self.path.split('/')[-1])
         super().do_GET()
     do_HEAD = do_GET
 

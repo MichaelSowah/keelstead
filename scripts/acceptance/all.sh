@@ -31,6 +31,7 @@ labs=(
   'runtime serving.py kill update 1' 'runtime serving.py kill update 2'
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
   'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
+  'commands commands.py registry'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab
