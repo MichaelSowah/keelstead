@@ -64,7 +64,7 @@ No site restarts and Caddy does not reload. Every site keeps its name, certifica
 
 Use an unimportant site first.
 
-- **Names and certificates.** Open **Domains** on the site. Create the DNS record before you add a name. Every change reloads Caddy once, which can end open connections of any site. Read [what each change does](DEPLOYMENT.md#names-and-certificates).
+- **Names and certificates.** Open **Domains & SSL** on the site. Create the DNS record before you add a name. Every change reloads Caddy once, which can end open connections of any site. Read [what each change does](DEPLOYMENT.md#names-and-certificates).
 - **Routing.** Open **Routing**, change something and review it. An older site keeps its behavior until you press **Apply** for the first time. See [Routing settings](CLI.md#routing-settings).
 - **Saved commands.** Save a migration and commands with your password, then deploy an update. See [Saved commands](DEPLOYMENT.md#saved-commands). A Laravel site keeps its choice **Run database migrations** until you save commands. Deployments by CI run none.
 - **Cron jobs and workers.** Times are in UTC. If the application's own scheduler is on, do not add a cron job with `schedule:run`. See [Cron jobs and own workers](DEPLOYMENT.md#cron-jobs-and-own-workers).

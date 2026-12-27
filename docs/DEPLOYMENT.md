@@ -291,7 +291,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 
 ## Names and certificates
 
-**New in v0.4.4.** This needs [inventory schema 32](CLI.md#inventory-schema-32). A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains** on the site or [the command line](CLI.md#names-and-certificates).
+**New in v0.4.4.** This needs [inventory schema 32](CLI.md#inventory-schema-32). A production site has one main name and up to 20 further names. A name belongs to one site. Wildcard names are not possible, but an imported wildcard certificate works for the names you add. A `.test` site can have `.test` names. Use **Domains & SSL** on the site or [the command line](CLI.md#names-and-certificates).
 
 - **Add a name.** It redirects to the main name or shows the site. Create its DNS record first. A name without one is refused. If DNS points somewhere else you get a warning, because a proxy such as Cloudflare looks the same. A name that has no certificate after 90 seconds stays and shows `waiting`. If the main name stops answering, the change is undone.
 - **Remove a name.** Its visitors lose the site at once, and another site can take it.
