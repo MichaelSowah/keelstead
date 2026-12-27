@@ -726,7 +726,14 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		if id, raw, ok := strings.Cut(rest, "/routing/versions/"); ok {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if len(id) == 36 && !strings.Contains(id, "/") && err == nil && ValidRevision(n) && strconv.FormatInt(n, 10) == raw {
+				req.Action, req.Target, req.Revision = "routing_version", id, &n
+			}
+			return
+		}
+		for suffix, action := range map[string]string{"/routing": "routing", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

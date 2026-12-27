@@ -233,6 +233,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if name == "open" {
 			verb = "preview_open"
+		} else if name == "routing/draft" {
+			verb = RoutingSaveAction
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -256,7 +258,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == RoutingSaveAction || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -272,6 +274,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = MaxSetup
 	} else if settingAction(op) {
 		limit = maxSettingBody
+	} else if op == RoutingSaveAction {
+		limit = maxRoutingBody
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	defer func() {
@@ -299,6 +303,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	if op == "image_lookup" {
 		if _, ok := LookupBody(data); !ok {
+			return
+		}
+	} else if op == RoutingSaveAction {
+		if _, code := ParseRoutingSave(data); code != "" {
+			refused.Code = code
 			return
 		}
 	} else if setupAction(op) {

@@ -6,6 +6,7 @@ package management
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -17,6 +18,12 @@ import (
 
 // RoutingApply puts the saved draft of a site into use.
 const RoutingApply = "routing-apply"
+
+// RoutingSaveAction saves the draft. It is not a job.
+const RoutingSaveAction = "routing_draft"
+
+// RoutingRead reports whether an action only reads the Routing tab.
+func RoutingRead(action string) bool { return action == "routing" || action == "routing_version" }
 
 // RoutingDocument is what the Routing tab edits, whole and in its own words.
 // The server keeps site.Routing. A field that this release does not connect
@@ -444,6 +451,31 @@ type RoutingProblem struct {
 
 func (e *RoutingError) Problem() *RoutingProblem {
 	return &RoutingProblem{e.Code, e.Area, e.Row, e.Field}
+}
+
+// describe adds the place to the answer that refuses a draft.
+func (p *RoutingProblem) describe(body map[string]any) {
+	if p == nil {
+		return
+	}
+	if p.Area != "" {
+		body["area"] = p.Area
+	}
+	if p.Row != nil {
+		body["row"] = *p.Row
+	}
+	if p.Field != "" {
+		body["field"] = p.Field
+	}
+}
+
+// ProblemOf returns the place to correct, or nil for any other error.
+func ProblemOf(err error) *RoutingProblem {
+	var wrong *RoutingError
+	if !errors.As(err, &wrong) {
+		return nil
+	}
+	return wrong.Problem()
 }
 
 type RoutingName struct {

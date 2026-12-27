@@ -276,6 +276,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Settings)
 		case "staging":
 			_ = enc.Encode(res.Staging)
+		case "routing":
+			_ = enc.Encode(res.Routing)
+		case RoutingSaveAction:
+			_ = enc.Encode(res.RoutingDraft)
+		case "routing_version":
+			_ = enc.Encode(res.RoutingVersion)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -318,7 +324,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "setup_too_large":
+			case "draft_changed", "needs_32", "route_failed":
+				status = http.StatusConflict
+			case "rule_health", "rule_overlap", "rule_loop", "not_connected":
+				status = http.StatusBadRequest
+			case "setup_too_large", "routing_too_large":
 				status = http.StatusRequestEntityTooLarge
 			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable":
 				status = http.StatusConflict
@@ -335,7 +345,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if refused.Code != "" && res.Code == refused.Code {
 				status = http.StatusBadRequest
-				if res.Code == "setup_too_large" {
+				if res.Code == "setup_too_large" || res.Code == "routing_too_large" {
 					status = http.StatusRequestEntityTooLarge
 				}
 			}
@@ -345,6 +355,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if res.Field != "" {
 				body["field"] = res.Field
 			}
+			res.Problem.describe(body)
 			w.WriteHeader(status)
 			_ = enc.Encode(body)
 		}

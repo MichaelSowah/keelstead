@@ -29,7 +29,7 @@ const (
 	account    = "keelstead-api"
 	MaxFrame   = 16 << 10
 	// MaxSetupFrame fits the largest creation form in its base64 envelope.
-	// Only the two reviews that carry a form may use it.
+	// Only the two reviews that carry a form and a routing draft may use it.
 	MaxSetupFrame = 96 << 10
 	// MaxSettingFrame does the same for the review of one variable.
 	MaxSettingFrame = 136 << 10
@@ -148,35 +148,40 @@ type Response struct {
 	Deployment     *DeploymentPlan `json:",omitempty"`
 	Image          *ImageLookup    `json:",omitempty"`
 	// Address is the temporary address of a private site.
-	Address        string            `json:",omitempty"`
-	Rollback       *RollbackPlan     `json:",omitempty"`
-	Registration   *RegistrationPlan `json:",omitempty"`
-	Submission     *Submission       `json:",omitempty"`
-	Page           *Page             `json:",omitempty"`
-	Jobs           *JobPage          `json:",omitempty"`
-	Environment    *Environment      `json:",omitempty"`
-	Sources        *ApprovedSources  `json:",omitempty"`
-	Release        *ReleaseDetail    `json:",omitempty"`
-	Candidate      *CandidateStatus  `json:",omitempty"`
-	CI             *CIHistory        `json:",omitempty"`
-	Releases       *ReleaseList      `json:",omitempty"`
-	Recent         *RecentReleases   `json:",omitempty"`
-	Domains        *DomainList       `json:",omitempty"`
-	Databases      *DatabaseList     `json:",omitempty"`
-	Backups        *BackupList       `json:",omitempty"`
-	Processes      *Processes        `json:",omitempty"`
-	Settings       *SiteSettings     `json:",omitempty"`
-	Staging        *Staging          `json:",omitempty"`
-	Server         *ServerFacts      `json:",omitempty"`
-	History        *MetricHistory    `json:",omitempty"`
-	Services       *ServiceList      `json:",omitempty"`
-	ServerBackups  *ServerBackups    `json:",omitempty"`
-	Storage        *DiskUsage        `json:",omitempty"`
-	Audit          *AuditList        `json:",omitempty"`
-	ServerSettings *ServerSettings   `json:",omitempty"`
-	Logs           *LogPage          `json:",omitempty"`
-	Job            *JobStatus        `json:",omitempty"`
-	Code           string
+	Address        string                `json:",omitempty"`
+	Rollback       *RollbackPlan         `json:",omitempty"`
+	Registration   *RegistrationPlan     `json:",omitempty"`
+	Submission     *Submission           `json:",omitempty"`
+	Page           *Page                 `json:",omitempty"`
+	Jobs           *JobPage              `json:",omitempty"`
+	Environment    *Environment          `json:",omitempty"`
+	Sources        *ApprovedSources      `json:",omitempty"`
+	Release        *ReleaseDetail        `json:",omitempty"`
+	Candidate      *CandidateStatus      `json:",omitempty"`
+	CI             *CIHistory            `json:",omitempty"`
+	Releases       *ReleaseList          `json:",omitempty"`
+	Recent         *RecentReleases       `json:",omitempty"`
+	Domains        *DomainList           `json:",omitempty"`
+	Databases      *DatabaseList         `json:",omitempty"`
+	Backups        *BackupList           `json:",omitempty"`
+	Processes      *Processes            `json:",omitempty"`
+	Settings       *SiteSettings         `json:",omitempty"`
+	Staging        *Staging              `json:",omitempty"`
+	Server         *ServerFacts          `json:",omitempty"`
+	History        *MetricHistory        `json:",omitempty"`
+	Services       *ServiceList          `json:",omitempty"`
+	ServerBackups  *ServerBackups        `json:",omitempty"`
+	Storage        *DiskUsage            `json:",omitempty"`
+	Audit          *AuditList            `json:",omitempty"`
+	ServerSettings *ServerSettings       `json:",omitempty"`
+	Logs           *LogPage              `json:",omitempty"`
+	Job            *JobStatus            `json:",omitempty"`
+	Routing        *RoutingState         `json:",omitempty"`
+	RoutingDraft   *RoutingDraft         `json:",omitempty"`
+	RoutingVersion *RoutingVersionDetail `json:",omitempty"`
+	// Problem is the row or field of a routing draft that a refusal is about.
+	Problem *RoutingProblem `json:",omitempty"`
+	Code    string
 	// The variable a refusal is about. Never its value.
 	Variable string `json:",omitempty"`
 	// The field of a form a refusal is about.
@@ -204,7 +209,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	result := Response{Code: "incompatible"}
 	err = dec.Decode(&h)
 	limit := MaxFrame
-	if h.Request != nil && setupAction(h.Action) {
+	if h.Request != nil && (setupAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
 	} else if h.Request != nil && settingAction(h.Action) {
 		limit = MaxSettingFrame

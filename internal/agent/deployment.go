@@ -28,6 +28,9 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 func planError(err error) string {
+	if wrong := management.ProblemOf(err); wrong != nil {
+		return wrong.Code
+	}
 	var code Refusal
 	if errors.As(err, &code) {
 		return string(code)
@@ -157,7 +160,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	if preview {
 		res := a.deny(ctx, refusal)
-		res.Field = field
+		res.Field, res.Problem = field, management.ProblemOf(err)
 		return res, nil
 	}
 	if management.ScheduleAction(op) {

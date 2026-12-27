@@ -131,6 +131,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		res, err = deploymentResponse(ctx, reader, r)
+	case "routing", "routing_version":
+		if (r.Action == "routing_version") != (r.Revision != nil) || r.Revision != nil && !management.ValidRevision(*r.Revision) {
+			return a.deny(ctx, "invalid"), nil
+		}
+		res, err = a.routingRead(ctx, r)
 	case "releases":
 		var list management.ReleaseList
 		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
@@ -414,6 +419,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
+				"draft_changed", "route_failed", "needs_32", "rule_health",
 				"restart_failed", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing":
 				out.ResultCode = result
 			}
