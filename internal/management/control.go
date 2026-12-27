@@ -213,7 +213,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	limit := MaxFrame
 	if h.Request != nil && (setupAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
-	} else if h.Request != nil && settingAction(h.Action) {
+	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action)) {
 		limit = MaxSettingFrame
 	}
 	if len(data) > limit {

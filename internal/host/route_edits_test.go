@@ -4,14 +4,17 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/certificate"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -22,18 +25,29 @@ import (
 // of a process does.
 type routeLab struct {
 	*testRoutes
-	stop    string
-	names   map[string]error
-	rules   error
-	checked []string
+	stop string
+	// stopSecond lets the first of two such steps pass.
+	stopSecond bool
+	names      map[string]error
+	rules      error
+	checked    []string
+	// Files of imported certificates, and what Caddy presents for a name when it
+	// is not a good certificate.
+	files     map[string]string
+	presented map[string]string
 }
 
 type stopped struct{}
 
 func (r *routeLab) at(step string) {
-	if r.stop == step {
-		panic(stopped{})
+	if r.stop != step {
+		return
 	}
+	if r.stopSecond {
+		r.stopSecond = false
+		return
+	}
+	panic(stopped{})
 }
 
 func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recovering bool) error {
@@ -56,6 +70,30 @@ func (r *routeLab) VerifyName(_ context.Context, _ site.Site, name string) error
 }
 
 func (r *routeLab) VerifyRules(context.Context, site.Site) error { return r.rules }
+
+func (r *routeLab) WriteCertificate(id string, p *certificate.Pair) error {
+	r.at("before key")
+	if r.files == nil {
+		r.files = map[string]string{}
+	}
+	r.files[id] = p.Fingerprint
+	r.at("after key")
+	return nil
+}
+
+func (r *routeLab) SweepCertificates(used map[string]bool) error {
+	r.at("before sweep")
+	maps.DeleteFunc(r.files, func(id, _ string) bool { return !used[id] })
+	return nil
+}
+
+func (r *routeLab) NameCertificate(_ context.Context, s site.Site, name string) routing.Certificate {
+	c := routing.Certificate{Status: cmp.Or(r.presented[name], "issued"), Issuer: "local", NotAfter: time.Date(2027, 3, 14, 0, 0, 0, 0, time.UTC)}
+	if imported, ok := s.Route.Certificate(name); ok {
+		c.Issuer, c.Fingerprint = "other", imported.Fingerprint
+	}
+	return c
+}
 
 func liveSite(t *testing.T, m SiteManager, domain string) site.Site {
 	t.Helper()

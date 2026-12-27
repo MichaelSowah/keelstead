@@ -94,6 +94,7 @@ var usage = `Keelstead — single-server host management
   keelstead site worker DOMAIN [--group=NAME] --enable [--replicas=N] [--drain-timeout=30] -- COMMAND [ARG...]
   keelstead site worker DOMAIN [--group=NAME] (--status | --scale=N | --disable | --resume)
   keelstead site worker DOMAIN [--group=NAME] --force (--check | --confirm=TOKEN)
+  ` + namesUsage + `
   keelstead site migrations DOMAIN
   keelstead site migrations STAGE --compare=PRODUCTION
   keelstead site migrations DOMAIN --review=JOB --outcome=applied|not-applied|historical --history-reviewed
@@ -206,6 +207,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 				return 1
 			}
 			return retiredCommand(args[1:], out, errs, host.Sites())
+		}
+		if len(args) > 1 && (args[1] == "domain" || args[1] == "certificate") {
+			return namesCommand(args[1:], os.Stdin, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "seed" {
 			return seedCommand(args[2:], out, errs, host.Sites())

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/certificate"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -76,6 +77,12 @@ type Selection struct {
 	Restart bool `json:"restart,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
+	// The names of a site that a change is about. Mode says how they answer.
+	Names []string `json:"names,omitempty"`
+	All   bool     `json:"all,omitempty"`
+	// Certificate is an entered certificate with its private key. It stays in
+	// the memory of the agent and is never written, not even in a sealed job.
+	Certificate *certificate.Input `json:"-"`
 }
 
 // NewDatabase is the database a developer asks for.
@@ -199,6 +206,16 @@ type DeploymentPlan struct {
 	Changes      []string `json:"changes,omitempty"`
 	CurrentLines []string `json:"currentLines,omitempty"`
 	Lines        []string `json:"lines,omitempty"`
+	// The names of a change on the screen Domains, and an entered certificate.
+	Names       []NameReview       `json:"names,omitempty"`
+	Certificate *CertificateReview `json:"certificate,omitempty"`
+	// A new main name restarts the site. MovesAddress says that APP_URL
+	// follows, and Staging that a staging copy becomes out of date.
+	Restarts     bool `json:"restarts,omitempty"`
+	MovesAddress bool `json:"movesAddress,omitempty"`
+	Staging      bool `json:"stagingOutdated,omitempty"`
+	// Older backups still hold the imported key that this change deletes.
+	KeyInBackups bool `json:"keyInBackups,omitempty"`
 }
 
 // StageVerb maps only explicitly permitted staging operations.
@@ -292,6 +309,10 @@ func Requires(p DeploymentPlan) []string {
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
+	case AddNames, EditNames, RemoveNames, AutomaticCertificate:
+		domain, password = false, false
+	case ChangeMainName, InstallCertificate:
+		domain = false
 	}
 	out := []string{}
 	if domain {
@@ -304,7 +325,7 @@ func Requires(p DeploymentPlan) []string {
 }
 
 func DeploymentAction(op string) bool {
-	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) {
+	if ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -397,6 +418,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op, preview := strings.CutSuffix(action, "_preview")
 	if op == "setup" || op == "setup-continue" {
 		return parseSetupAction(action, raw)
+	}
+	if NameAction(op) {
+		return parseNames(op, preview, raw)
 	}
 	limit := 4096
 	if settingAction(action) {

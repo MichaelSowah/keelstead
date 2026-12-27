@@ -80,7 +80,7 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	if v < SetupSchemaVersion {
 		return site.SetupUpgrade
 	}
-	taken, err := domainTaken(tx, spec.Domain)
+	taken, err := domainTaken(tx, spec.Domain, "")
 	if err != nil {
 		return err
 	}

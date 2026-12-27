@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/certificate"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -74,7 +75,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			return old, e
 		}
 	}
-	if op == "env-set" || setup {
+	entered := op == "env-set" || setup || op == management.InstallCertificate
+	if entered {
 		if preview {
 			in.Draft = uuid.NewString()
 			if op == "setup" {
@@ -100,7 +102,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
-			in.Value, in.Setup = review.draft.value, review.draft.setup
+			in.Value, in.Setup, in.Certificate = review.draft.value, review.draft.setup, review.draft.certificate
 		}
 	}
 	q := a.queue
@@ -121,6 +123,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		in.Expected = p.Revision
 		p.Draft = in.Draft
 	}
+	if op == management.InstallCertificate {
+		p.Draft = in.Draft
+	}
 	p.Requires = management.Requires(p)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
@@ -139,12 +144,14 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = "invalid"
 	case !preview && p.DNS == "missing":
 		refusal = "dns_missing"
+	case !preview && management.Refused(p) != "":
+		refusal = management.Refused(p)
 	case preview:
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
-		if op == "env-set" || setup {
-			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup}) {
+		if entered {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Certificate}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
 		} else if slices.Contains(p.Requires, "password") {
@@ -184,6 +191,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password
+		// The dispatcher waits for q.mu, so it cannot start without the key.
+		q.keys.keep(input.ID, in.Certificate)
 	}
 	if err == nil && refusal != "" && res.Code == refusal {
 		res.Field = field
@@ -223,6 +232,8 @@ type reviewDraft struct {
 	id, actor string
 	value     *string
 	setup     *management.Setup
+	// certificate comes with its private key.
+	certificate *certificate.Input
 }
 
 func (a *authenticator) saveDraft(d [32]byte, target string, p management.DeploymentPlan, draft reviewDraft) bool {

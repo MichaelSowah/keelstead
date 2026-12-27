@@ -1,0 +1,125 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/certificate"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// certificateRouter also gives Caddy the files of imported certificates.
+type certificateRouter interface {
+	nameRouter
+	WriteCertificate(id string, p *certificate.Pair) error
+	SweepCertificates(used map[string]bool) error
+	NameCertificate(context.Context, site.Site, string) routing.Certificate
+}
+
+var errNoCertificates = errors.New("this router cannot load certificates")
+
+// enteredCertificate checks what the operator entered against this server. The
+// caller clears the result.
+func (m SiteManager) enteredCertificate(db *inventory.Store, s site.Site, in *certificate.Input) (*certificate.Pair, error) {
+	if in == nil {
+		// The agent started again after the review, and nobody saved the key.
+		return nil, agent.Refusal("draft_expired")
+	}
+	pair, err := certificate.Read(*in, time.Now(), nil)
+	if err != nil {
+		var known certificate.Error
+		if errors.As(err, &known) {
+			return nil, site.InField(known.Field, agent.Refusal(known.Code))
+		}
+		return nil, agent.Refusal("invalid")
+	}
+	other, err := db.CoversOther(s, pair.Covers)
+	if err == nil && (other || routing.ReservedCovers(pair.Covers)) {
+		err = site.InField(certificate.FieldCertificate, agent.Refusal("covers_other_site"))
+	}
+	if err != nil {
+		pair.Clear()
+		return nil, err
+	}
+	return pair, nil
+}
+
+func certificateReview(p *certificate.Pair, names []string) *management.CertificateReview {
+	out := management.CertificateReview{Issuer: p.Issuer, ValidFrom: p.NotBefore.UTC().Format(time.RFC3339), ExpiresAt: p.NotAfter.UTC().Format(time.RFC3339),
+		Fingerprint: p.Fingerprint, Covered: []string{}, Missing: []string{}, Trusted: p.Trusted}
+	for _, name := range names {
+		if p.Fits(name) {
+			out.Covered = append(out.Covered, name)
+		} else {
+			out.Missing = append(out.Missing, name)
+		}
+	}
+	return &out
+}
+
+// installCertificate puts an imported certificate in use for some names of a
+// site. The one they had before stays until the new one answers.
+func (m SiteManager) installCertificate(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection) error {
+	pair, err := m.enteredCertificate(db, s, in.Certificate)
+	if err != nil {
+		return err
+	}
+	defer pair.Clear()
+	if len(certificateReview(pair, in.Names).Missing) > 0 {
+		return agent.Refusal("not_covered")
+	}
+	key, err := os.ReadFile(m.host.key())
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	id := newCertificateID()
+	route := changedRoute(s, management.AutomaticCertificate, in)
+	route.Certificates = append(route.Certificates, site.Certificate{ID: id, Fingerprint: pair.Fingerprint, Names: slices.Clone(in.Names), Covers: pair.Covers})
+	_, err = m.applyRoute(ctx, db, s, routeEdit{operation: certificateOp, route: &route, certified: in.Names,
+		begin:  func(tx *sql.Tx, job string) error { return inventory.AddCertificate(tx, job, s, id, key, pair) },
+		files:  func() error { return m.writeCertificates(map[string]*certificate.Pair{id: pair}) },
+		commit: dropRetired(s)})
+	return err
+}
+
+func (m SiteManager) writeCertificates(files map[string]*certificate.Pair) error {
+	if len(files) == 0 {
+		return nil
+	}
+	router, ok := m.router.(certificateRouter)
+	if !ok {
+		return errNoCertificates
+	}
+	for id, pair := range files {
+		if err := router.WriteCertificate(id, pair); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sweepCertificates deletes the files of keys that no site uses any more, and
+// those of a change that was cut off.
+func (m SiteManager) sweepCertificates(db *inventory.Store) error {
+	router, ok := m.router.(certificateRouter)
+	if !ok {
+		return nil
+	}
+	used, err := db.LoadedCertificates()
+	if err != nil {
+		return err
+	}
+	return router.SweepCertificates(used)
+}

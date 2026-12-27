@@ -175,6 +175,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if nameOperation(op) {
+			st, info, e := s.DomainOutcome(op, id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "env-set" || op == "env-unset" {
 			st, info, e := s.SaveOutcome(id)
 			if e != nil {

@@ -28,10 +28,13 @@ type RouteState struct {
 // RouteEdit is a change of names, certificates or settings without a new
 // release. The tables hold Before until the change is committed. Then they hold
 // After, in the same transaction that ends the change. So an open one is always
-// undone.
+// undone, apart from a Committed one.
 type RouteEdit struct {
 	ID, SiteID, Operation string
 	Before, After         RouteState
+	// Committed is true only for a new main name whose old release still has to
+	// stop. That change can only be finished.
+	Committed bool
 }
 
 // loadRoute reads what is in use. A name or certificate that waits after a
@@ -49,25 +52,12 @@ func (s *Store) loadRoute(item *site.Site, version int) error {
 	}); err != nil {
 		return err
 	}
-	if err := s.each(`SELECT c.id,c.fingerprint,c.covers,n.name FROM certificates c JOIN certificate_names n ON n.certificate_id=c.id AND n.site_id=c.site_id
- WHERE c.site_id=? AND c.state='active' ORDER BY c.id,n.name`, item.ID, func(rows *sql.Rows) error {
-		var c site.Certificate
-		var covers, name string
-		if err := rows.Scan(&c.ID, &c.Fingerprint, &covers, &name); err != nil {
-			return err
-		}
-		if last := len(r.Certificates) - 1; last >= 0 && r.Certificates[last].ID == c.ID {
-			r.Certificates[last].Names = append(r.Certificates[last].Names, name)
-			return nil
-		}
-		c.Names = []string{name}
-		r.Certificates = append(r.Certificates, c)
-		return json.Unmarshal([]byte(covers), &r.Certificates[len(r.Certificates)-1].Covers)
-	}); err != nil {
+	var err error
+	if r.Certificates, err = s.certificatesIn(item.ID, "active"); err != nil {
 		return err
 	}
 	var document sql.NullString
-	err := s.db.QueryRow(`SELECT r.redirect_code,v.document FROM site_routing r
+	err = s.db.QueryRow(`SELECT r.redirect_code,v.document FROM site_routing r
  LEFT JOIN routing_versions v ON v.site_id=r.site_id AND v.number=r.active WHERE r.site_id=?`, item.ID).Scan(&r.Code, &document)
 	if errors.Is(err, sql.ErrNoRows) {
 		r.Code = site.DefaultRedirect
@@ -84,7 +74,11 @@ func (s *Store) loadRoute(item *site.Site, version int) error {
 }
 
 func (s *Store) each(query, id string, fn func(*sql.Rows) error) error {
-	rows, err := s.db.Query(query, id)
+	return s.eachOf(query, []any{id}, fn)
+}
+
+func (s *Store) eachOf(query string, args []any, fn func(*sql.Rows) error) error {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return err
 	}
@@ -104,8 +98,8 @@ func (s *Store) PendingRouteEdit() (e RouteEdit, err error) {
 		return e, err
 	}
 	var before, after string
-	err = s.db.QueryRow("SELECT e.job_id,e.site_id,j.operation,e.before,e.after FROM route_edits e JOIN jobs j ON j.id=e.job_id WHERE e.finished=0").
-		Scan(&e.ID, &e.SiteID, &e.Operation, &before, &after)
+	err = s.db.QueryRow("SELECT e.job_id,e.site_id,j.operation,e.before,e.after,e.finished FROM route_edits e JOIN jobs j ON j.id=e.job_id WHERE e.finished=0 OR j.finished_at IS NULL").
+		Scan(&e.ID, &e.SiteID, &e.Operation, &before, &after, &e.Committed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RouteEdit{}, nil
 	}
@@ -177,7 +171,7 @@ func beginRouteEdit(tx *sql.Tx, job string, item site.Site, after RouteState) (e
 		if own[name] {
 			continue
 		}
-		taken, err := domainTaken(tx, name)
+		taken, err := domainTaken(tx, name, item.ID)
 		if err != nil {
 			return e, err
 		}
@@ -316,7 +310,8 @@ func commitRules(tx *sql.Tx, job, id string, rules *site.Routing) (any, error) {
 	return number, err
 }
 
-// AbortRouteEdit ends a change after the old routes are back.
+// AbortRouteEdit ends a change after the old routes are back. A certificate
+// that came with it was never in use, so its key goes too.
 func (s *Store) AbortRouteEdit(id string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -324,6 +319,9 @@ func (s *Store) AbortRouteEdit(id string) error {
 	}
 	defer tx.Rollback()
 	if err = change(tx, "UPDATE route_edits SET finished=1 WHERE job_id=? AND finished=0", id); err != nil {
+		return err
+	}
+	if err = dropCertificates(tx, "job_id=? AND state='new'", id); err != nil {
 		return err
 	}
 	if err = change(tx, "UPDATE jobs SET step='failed',finished_at=CURRENT_TIMESTAMP WHERE id=? AND step='switching' AND finished_at IS NULL", id); err != nil {

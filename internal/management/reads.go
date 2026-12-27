@@ -116,14 +116,26 @@ type ReleaseList struct {
 // Domain is one address of a site and the certificate local Caddy presents
 // for it. Status is "issued", "expiring", "invalid", "none" (never published)
 // or "unknown"; Issuer is "letsencrypt", "zerossl", "local", "other" or empty.
+// A name can also be "waiting" for its first certificate. For an imported one
+// Issuer is the name in it, and 30 days before its end it is "renew_by_hand".
 type Domain struct {
 	Domain    string  `json:"domain"`
 	Status    string  `json:"status"`
 	Issuer    string  `json:"issuer"`
 	ExpiresAt *string `json:"expiresAt"`
+
+	// Name is Domain again, as in the requests. Mode is "serve" or "redirect",
+	// Source "automatic" or "imported", and DNS "here", "elsewhere", "missing"
+	// or "unknown". Fingerprint is the SHA-256 of the certificate.
+	Name        string `json:"name,omitempty"`
+	Main        bool   `json:"main,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	DNS         string `json:"dns,omitempty"`
 }
 
-// DomainList holds a site's addresses, its own domain first.
+// DomainList holds a site's names, the main one first.
 type DomainList struct {
 	Items []Domain `json:"items"`
 }

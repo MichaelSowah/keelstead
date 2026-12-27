@@ -97,6 +97,10 @@ func (s *Store) Archive(p Retirement) error {
 		if _, err = tx.Exec("UPDATE site_names SET enabled=0 WHERE site_id=?1; UPDATE cron_jobs SET enabled=0 WHERE site_id=?1", p.SiteID); err != nil {
 			return err
 		}
+		// Nobody can use its keys again. The backup from before still has them.
+		if err = dropCertificates(tx, "site_id=?", p.SiteID); err != nil {
+			return err
+		}
 	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err

@@ -324,13 +324,14 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "draft_changed", "needs_32", "route_failed":
+			case "draft_changed", "route_failed":
 				status = http.StatusConflict
 			case "rule_health", "rule_overlap", "rule_loop", "not_connected":
 				status = http.StatusBadRequest
 			case "setup_too_large", "routing_too_large":
 				status = http.StatusRequestEntityTooLarge
-			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable":
+			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable",
+				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"

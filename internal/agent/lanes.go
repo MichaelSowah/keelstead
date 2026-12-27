@@ -31,7 +31,7 @@ const (
 	variableOps = "'env-set','env-unset'"
 	// Work that puts a version online or takes one away. A changed variable
 	// waits for it.
-	deploymentOps = "'deploy','launch','update','activate','discard','rollback','publish','setup-continue','promote'," +
+	deploymentOps = "'deploy','launch','update','activate','discard','rollback','publish','setup-continue','promote','domain-main'," +
 		"'stage-launch','stage-root','stage-activate','stage-discard','stage-promote'"
 	backgroundOps = longOps + "," + updateOps
 	captureBusy   = `EXISTS(SELECT 1 FROM requests WHERE

@@ -67,7 +67,7 @@ func TestManagementReusedDomain(t *testing.T) {
 	// Never published: no certificate to check.
 	domains, err := m.ManagementDomains(ctx, s.ID)
 	must(t, err)
-	if len(domains) != 1 || domains[0] != (management.Domain{Domain: s.Domain, Status: "none"}) {
+	if len(domains) != 1 || domains[0] != (management.Domain{Domain: s.Domain, Status: "none", Name: s.Domain, Main: true, Mode: "serve", Source: "automatic"}) {
 		t.Fatal(domains)
 	}
 	if _, err = m.ManagementDomains(ctx, uuid.NewString()); !errors.Is(err, site.ErrMissing) {

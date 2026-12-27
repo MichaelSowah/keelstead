@@ -172,10 +172,10 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 // A snapshot or probe completes before any route is touched. Publish the
 // candidate and its verified artifact atomically under the host writer lock.
 func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate, error) {
-	return s.stageArtifact(item, c, nil)
+	return s.stageArtifact(item, c, "site.private", nil)
 }
 
-func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promotion) (site.Candidate, error) {
+func (s *Store) stageArtifact(item site.Site, c site.Candidate, op string, promotion *Promotion) (site.Candidate, error) {
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
@@ -203,7 +203,7 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, promotion *Promo
 	}
 	defer tx.Rollback()
 	c.ID, c.Step, c.ReleaseID = uuid.NewString(), "ready", c.Digest
-	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.private',?,'ready',CURRENT_TIMESTAMP)`, c.ID, item.ID); err != nil {
+	if _, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'ready',CURRENT_TIMESTAMP)`, c.ID, op, item.ID); err != nil {
 		return c, err
 	}
 	if err = s.linkJob(tx, c.ID); err != nil {

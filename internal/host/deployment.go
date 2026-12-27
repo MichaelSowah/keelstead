@@ -123,6 +123,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	if op == management.RoutingApply {
 		return m.routingPlan(ctx, db, s, b, p, in)
 	}
+	if management.NameAction(op) {
+		return m.namesReview(ctx, db, s, b, p, op, in)
+	}
 	if management.ConfigAction(op) {
 		return m.configPlan(db, s, b, p, in)
 	}

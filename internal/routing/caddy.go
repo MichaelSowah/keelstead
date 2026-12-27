@@ -278,6 +278,8 @@ type Caddy struct {
 	reload           func(context.Context) error
 	// certAddress replaces local Caddy's HTTPS listener in tests.
 	certAddress string
+	// group replaces Caddy's group in tests.
+	group func() (int, error)
 	// previewDial replaces its private listener in tests.
 	previewDial func(*tls.Config) (net.Conn, error)
 }

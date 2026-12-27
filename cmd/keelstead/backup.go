@@ -39,6 +39,7 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 			fmt.Fprintln(out, "Confirmation:", plan.Confirmation)
 		} else {
 			fmt.Fprintln(out, "Verified public route. Workers and schedulers remain suspended.")
+			showReturned(out, plan.Returned)
 		}
 		return 0
 	}
