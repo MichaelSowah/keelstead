@@ -4,10 +4,13 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -396,5 +399,56 @@ func TestRevertRouting(t *testing.T) {
 	}
 	if err = m.RevertRouting(t.Context(), s.Domain, 1, p.Token); err == nil {
 		t.Fatal("a confirmation works twice")
+	}
+}
+
+// A staging copy and a site restored on its own answer as their source did.
+func TestRoutingOfCopies(t *testing.T) {
+	m, d, key := deploymentLabKey(t, 32)
+	process := &processDocker{stageDocker: &stageDocker{testDocker: d}, owners: map[string]string{}}
+	m.connect = func() (candidateEngine, error) { return process, nil }
+	lab := &draftLab{routeLab: &routeLab{testRoutes: m.router.(*testRoutes)}}
+	m.router = lab
+	s := liveSite(t, m, stageSource)
+	want := fullDocument(lab.state(t, m, s.ID).Document)
+	draft, err := save(t, m, s.ID, 0, want)
+	must(t, err)
+	s = applyDeployment(t, m, s, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
+
+	b, err := m.CloneBaseline(s.Domain, stageTarget, 1, "")
+	must(t, err)
+	stage, err := m.AllocateStaging(t.Context(), s.Domain, stageTarget, b.ID)
+	must(t, err)
+	copied := lab.state(t, m, stage.ID)
+	if !copied.Document.Same(want) || copied.Active != 1 || len(copied.Names) != 0 || copied.Draft.Document != nil {
+		t.Fatalf("staging: %+v", copied)
+	}
+	other := want
+	other.Keep = 7
+	draft, err = save(t, m, stage.ID, 0, other)
+	must(t, err)
+	applyDeployment(t, m, stage, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
+	if now := lab.state(t, m, stage.ID); !now.Document.Same(other) || !lab.state(t, m, s.ID).Document.Same(want) {
+		t.Fatalf("staging settings: %+v", now)
+	}
+
+	r, _, data := openBackup(t, m, key, s.Domain)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	restore := func(token string) (ImportPlan, error) {
+		return m.RestoreSite(t.Context(), r.ID, path, "copy.test", token, bytes.NewReader(read(t, m.host.key())))
+	}
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	restored, err := m.recorded("copy.test")
+	must(t, err)
+	back := lab.state(t, m, restored.ID)
+	if !back.Document.Same(want) || !restored.Recovery {
+		t.Fatalf("restored: %+v", back)
+	}
+	if _, err = save(t, m, restored.ID, back.Draft.Number, other); !errors.Is(err, agent.Refusal("invalid")) {
+		t.Fatal("changed before it is online", err)
 	}
 }
