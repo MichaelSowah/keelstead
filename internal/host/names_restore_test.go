@@ -77,6 +77,9 @@ func cutover(t *testing.T, m SiteManager, domain string) (CutoverPlan, error) {
 func TestRestoreNamesOnNewServer(t *testing.T) {
 	src, s, identity := certifiedShop(t)
 	r, _, data := openBackup(t, src, identity, "")
+	if bytes.Contains(data, []byte("PRIVATE KEY")) {
+		t.Fatal("the backup shows the key")
+	}
 	target, run := restoreFixture(t, src, r.ID, data)
 	lab := &routeLab{testRoutes: target.router.(*testRoutes)}
 	target.router = lab

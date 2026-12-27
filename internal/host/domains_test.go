@@ -423,3 +423,51 @@ func TestManagementDomainNames(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// Two sites want one name at the same moment. Both saw a good review.
+func TestTwoSitesWantOneName(t *testing.T) {
+	m, lab, s := newNamesLab(t)
+	near := liveSite(t, m, "near.test")
+	in := named("serve", "www.shop.test")
+	results := make(chan agent.Result, 2)
+	for _, owner := range []site.Site{s, near} {
+		j, r := reviewDeployment(t, m, owner, management.AddNames, in)
+		go func() { results <- m.Execute(context.Background(), j, r, func() bool { return true }) }()
+	}
+	first, second := <-results, <-results
+	if first.State != agent.Success {
+		first, second = second, first
+	}
+	if first.State != agent.Success || second != (agent.Result{State: agent.Failed, Info: "domain_taken"}) {
+		t.Fatal(first, second)
+	}
+	if a, b := byID(t, m, s.ID), byID(t, m, near.ID); (a.Route == nil) == (b.Route == nil) || lab.file.Targets["www.shop.test"] != "" && lab.reloads == 0 {
+		t.Fatal(a.Route, b.Route)
+	}
+}
+
+// A wildcard also fits the site next door. That one must keep its automatic
+// certificate, now and when it comes later.
+func TestWildcardBesideAnotherSite(t *testing.T) {
+	m, lab, s := newNamesLab(t)
+	liveSite(t, m, "blog.shop.test")
+	own := func(name string) bool {
+		_, block, _ := strings.Cut(string(lab.file.File), "\nhttps://"+name+":8443 {")
+		block, _, _ = strings.Cut(block, "\n}")
+		return strings.Contains(block, "force_automate")
+	}
+	if own("blog.shop.test") {
+		t.Fatal("wrong test")
+	}
+	s = lab.done(t, m, s, management.InstallCertificate, entered(t, "shop.test", "*.shop.test"))
+	liveSite(t, m, "later.shop.test")
+	for _, name := range []string{"blog.shop.test", "later.shop.test"} {
+		if !own(name) {
+			t.Errorf("%s can get the certificate of another site:\n%s", name, lab.file.File)
+		}
+	}
+	lab.done(t, m, s, management.AutomaticCertificate, management.Selection{All: true})
+	if bytes.Contains(lab.file.File, []byte("force_automate")) {
+		t.Error("kept without need")
+	}
+}
