@@ -95,5 +95,7 @@ export const sharedMessages: Record<string, string> = {
   definition_missing: workerMessages.definition_missing,
   ...Object.fromEntries(['draft_changed', 'rule_health', 'rule_overlap', 'rule_loop', 'route_failed', 'not_connected', 'routing_too_large'].map(code => [code, routeMessages[code]])),
   ...Object.fromEntries(['certificate_waiting', 'key_mismatch', 'expired', 'chain_broken', 'key_protected', 'covers_other_site', 'not_covered', 'still_listed', 'domain_limit', 'domain_failed'].map(code => [code, domainMessages[code]])),
-  ...Object.fromEntries(['cron_limit', 'cron_unapproved', 'job_running', 'not_online', 'not_running'].map(code => [code, cronMessages[code]]))
+  ...Object.fromEntries(['cron_limit', 'cron_unapproved', 'not_online', 'not_running'].map(code => [code, cronMessages[code]])),
+  // Every other change waits a while for the cron jobs of the site.
+  job_running: 'A cron job of this site was still running, so this change did not go through. Stop the job or wait until it ends, then try again.'
 }

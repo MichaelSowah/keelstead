@@ -324,6 +324,38 @@ test('continue shows commands that were saved after the version was prepared', a
   await x.update.choose('continue')
   assert.deepEqual([x.server.sent, x.opened], [[], [['activate', a]]])
 })
+test('continue is offered again while the release that did not go online waits', async (t) => {
+  const x = await openConsole(t)
+  x.server.candidate = a
+  x.job(update, 'update', 'failed', interrupted)
+  await x.router.push({ hash: '#deploy-update/' + update })
+  await x.visit('update')
+  await until(() => x.update.view?.actions.includes('continue'), 'no choice offered')
+  await x.update.choose('continue')
+  await until(() => x.update.view?.kind === 'working', 'not followed')
+  // A cron job still ran, so the server kept the release.
+  x.job(restart, 'activate', 'failed', { resultCode: 'job_running' })
+  await until(() => x.update.view?.kind === 'stopped' && x.update.view.actions.length, 'no end')
+  assert.deepEqual(x.update.view.actions, ['continue', 'keep'])
+  assert.equal(x.update.view.candidate, a)
+  assert.match(x.update.view.text, /cron job of this site was still running.*private release was kept/)
+  await x.update.choose('continue')
+  assert.deepEqual(x.server.sent, [['activate', a], ['activate', a]])
+  // Also after a reload, for as long as the server says that it waits.
+  const page = x.router.currentRoute.value.hash
+  await x.visit('site')
+  await x.router.push({ hash: '' })
+  x.job(restart, 'activate', 'failed', { resultCode: 'job_running' })
+  await x.router.push({ hash: page })
+  await x.visit('update')
+  await until(() => x.update.view?.actions.includes('continue'), 'not offered after a reload')
+  x.job(update, 'update', 'failed', { ...interrupted, next: '', candidateId: undefined })
+  await x.visit('site')
+  await x.router.push({ hash: '' })
+  await x.router.push({ hash: page })
+  await x.visit('update')
+  await until(() => x.update.view?.actions.join() === 'overview', 'still offers it')
+})
 test('put online says when the saved commands are newer', async (t) => {
   const x = await openConsole(t)
   x.server.plan = (action, body) => action === 'publish' ? { newDomain: body.domain, dns: 'here', commandsChanged: true } : {}

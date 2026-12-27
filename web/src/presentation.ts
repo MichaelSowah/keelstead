@@ -66,6 +66,9 @@ const migratedNotSwitched = (cause: unknown, failure?: JobFailure) =>
   'A verified backup was made before the migration. Find it under Backups.'
 export function jobResult(state: string, result: string, operation = '', { failure, registry, cause }: { failure?: JobFailure; registry?: string; cause?: unknown } = {}) {
   if (result === 'migrated_not_switched') return migratedNotSwitched(cause, failure)
+  // The server keeps the release when none of its commands began.
+  if (result === 'job_running' && /^(stage-)?activate$/.test(operation))
+    return 'A cron job of this site was still running, so nothing was switched. The private release was kept. Stop the job or wait until it ends, then try again.'
   if (Object.hasOwn(siteMessages(operation), result)) return siteMessages(operation)[result]
   if (operation === 'credential-remove' && result === 'not_found') return 'This credential was already removed.'
   if (operation === 'credential-replace' && result === 'not_found') return 'This credential no longer exists. Nothing was saved. Add it again.'

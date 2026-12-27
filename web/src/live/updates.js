@@ -3,7 +3,7 @@
 // where the action started, and a reload finds a running job again.
 import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validSummary } from '../api'
+import { Failure, request, validID, validSummary } from '../api'
 import { finished } from '../backups'
 import { readSources } from '../deployments'
 import { pending } from '../presentation'
@@ -66,7 +66,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   const { send, unanswered } = requests
   const acting = new Set()
   const flow = reactive({
-    plan: null, view: null, job: '', problem: '', retry: '', busy: false, origin: 'Overview',
+    plan: null, view: null, job: '', from: '', problem: '', retry: '', busy: false, origin: 'Overview',
     deploy, choose, migrationNote, image: imageLookup(c), command: setupUpgrade,
     // Labels and migrations need the newer saved data on the server.
     get full() { return s.setup?.ready === true }, results: {}, recent: { site: '', items: [] }
@@ -199,8 +199,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const site = curr.value
     if (s.area !== 'update' || s.login) return (flow.plan = null)
     if (!site?.detailLoaded) return
-    const job = route.hash.split('/')[1]
-    if (flow.job !== job) Object.assign(flow, { job, view: null, problem: '', retry: '' })
+    const [, job, from] = route.hash.split('/')
+    if (flow.job !== job) Object.assign(flow, { job, from: validID(from) ? from : '', view: null, problem: '', retry: '' })
     const flight = new AbortController()
     cleanup(() => flight.abort())
     if (job) return progressPage(job, site, flight.signal)
@@ -305,11 +305,16 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   }
   async function progressPage(id, site, signal) {
     try {
-      let committed = 0
+      let committed = 0, stopped = false
       const view = await follow(id, site, signal, (v, job) => {
         committed = job.committedRevision || 0
-        flow.view = { ...v, job: id, candidate: job.candidateId, code: job.resultCode, revision: job.revision }
+        stopped = job.operation === 'activate' && v.kind === 'stopped' && !!flow.from
+        flow.view = { ...v, job: id, candidate: job.candidateId, code: job.resultCode, revision: job.revision, ...(stopped && { actions: [] }) }
       })
+      if (stopped && !signal.aborted) {
+        const waiting = await prepared(site, signal)
+        if (!signal.aborted) flow.view = { ...flow.view, actions: ['overview'], ...waiting }
+      }
       if (!view || signal.aborted || view.kind !== 'done') return
       // An old link must not announce a revision that has been replaced.
       if (committed && committed < site.rev) return go(flow.origin, site)
@@ -319,6 +324,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       flow.problem = e.status === 404 ? 'This update does not belong to this site.' : 'Could not read this update. The job keeps running. Refresh to try again.'
       c.lookupFailure(e)
     }
+  }
+  // The release that did not go online can still wait. Only the update that
+  // prepared it knows which one it is, and only the server knows if it waits.
+  async function prepared(site, signal) {
+    try {
+      const job = await request('jobs/' + flow.from, signal)
+      if (validSummary(job) && job.environmentId === site.id && job.operation === 'update' && job.next === 'continue' && validID(job.candidateId))
+        return { candidate: job.candidateId, actions: ['continue', 'keep'] }
+    } catch (e) { if (!signal.aborted) c.lookupFailure(e) }
   }
   // The site changed. Show what this update can still do, if anything.
   async function reread(site, signal) {
@@ -347,7 +361,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       const id = await send(site, op, { candidateId: flow.view.candidate, ...(op === 'activate' && { visibility: site.visibility }) }, flight.signal, retry, '',
         { check(plan) { if (plan.commands?.length) throw new Failure(409, 'commands_listed'); return true } })
       stop()
-      await router.replace({ hash: '#deploy-update/' + id })
+      await router.replace({ hash: '#deploy-update/' + id + (op === 'activate' ? '/' + (flow.from || flow.job) : '') })
     } catch (e) {
       if (flight.signal.aborted) return
       if (unanswered(site, op)) flow.retry = op

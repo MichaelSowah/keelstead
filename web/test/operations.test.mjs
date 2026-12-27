@@ -124,6 +124,13 @@ test('a promotion that stopped after its migration says what stays and why', () 
   }
   assert.equal(said({ cause: 'newer_code' }), said())
 })
+test('a change that waited in vain for a cron job says so on its own screen', () => {
+  for (const op of ['', 'update', 'restart', 'stop', 'publish', 'worker-save']) {
+    assert.match(jobResult('failed', 'job_running', op), /^A cron job of this site was still running, so this change did not go through\. Stop the job or wait until it ends, then try again\.$/, op)
+  }
+  for (const op of ['activate', 'stage-activate']) assert.match(jobResult('failed', 'job_running', op), /cron job of this site was still running.*private release was kept.*try again/, op)
+  assert.match(jobResult('failed', 'job_running', 'cron-remove'), /^This job is running/)
+})
 test('needs attention names an imported certificate before and after its end', () => {
   const row = (more) => ({ name: 'a.test', source: 'imported', status: 'issued', expiresAt: '2099-01-01', ...more })
   assert.equal(certificateIssue(row()), '')
