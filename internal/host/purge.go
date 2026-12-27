@@ -149,6 +149,11 @@ func (x purgeRunner) batch(ctx context.Context, db *inventory.Store, p *purgePla
 			if len(left) != 1 || left[0].step != a.step {
 				return errPurgeChanged
 			}
+			// Drafts and output go first. After the last step nothing would come
+			// back for them.
+			if e = x.manager.host.forgetActivity(s.Target); e != nil {
+				return e
+			}
 		}
 		if !s.Started {
 			if err = db.PurgeProgress(ctx, s, "started"); err != nil {
