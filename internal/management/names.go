@@ -45,6 +45,9 @@ type NameReview struct {
 	// action does not depend on it.
 	DNS     string `json:"dns,omitempty"`
 	Refused string `json:"refused,omitempty"`
+	// Source is "imported" for a new name that a certificate in use lists. It
+	// uses that certificate from the start.
+	Source string `json:"source,omitempty"`
 }
 
 // CertificateReview describes a checked certificate. It never holds the key.

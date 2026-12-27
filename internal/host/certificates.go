@@ -55,6 +55,45 @@ func (m SiteManager) enteredCertificate(db *inventory.Store, s site.Site, in *ce
 	return pair, nil
 }
 
+// withListed adds the other names of the site that a certificate lists. Caddy
+// offers it for them whatever their block says, so they count as chosen.
+func withListed(s site.Site, covers, names []string) []string {
+	c := site.Certificate{Covers: covers}
+	return slices.DeleteFunc(ownNames(s), func(name string) bool { return !slices.Contains(names, name) && !c.Lists(name) })
+}
+
+// coverListed gives the names that a certificate of the route lists to that
+// certificate. It returns them.
+func coverListed(main string, route *site.Route) []string {
+	names := route.Listed(main)
+	if len(names) > 0 {
+		route.Certificates = slices.Clone(route.Certificates)
+	}
+	for _, name := range names {
+		i := slices.IndexFunc(route.Certificates, func(c site.Certificate) bool { return c.Lists(name) })
+		c := &route.Certificates[i]
+		c.Names = append(slices.Clone(c.Names), name)
+	}
+	return names
+}
+
+// together returns the names that must go back to automatic HTTPS along with
+// the chosen ones, because the certificate that they keep lists a chosen one.
+func together(s site.Site, chosen []string) []string {
+	names := slices.Clone(chosen)
+	for again := true; again; {
+		again = false
+		for _, c := range withoutNames(s.Route.Certificates, names) {
+			if slices.ContainsFunc(names, c.Lists) {
+				names, again = append(names, c.Names...), true
+			}
+		}
+	}
+	names = names[len(chosen):]
+	slices.Sort(names)
+	return names
+}
+
 func certificateReview(p *certificate.Pair, names []string) *management.CertificateReview {
 	out := management.CertificateReview{Issuer: p.Issuer, ValidFrom: p.NotBefore.UTC().Format(time.RFC3339), ExpiresAt: p.NotAfter.UTC().Format(time.RFC3339),
 		Fingerprint: p.Fingerprint, Covered: []string{}, Missing: []string{}, Trusted: p.Trusted}
@@ -76,6 +115,7 @@ func (m SiteManager) installCertificate(ctx context.Context, db *inventory.Store
 		return err
 	}
 	defer pair.Clear()
+	in.Names = withListed(s, pair.Covers, in.Names)
 	if len(certificateReview(pair, in.Names).Missing) > 0 {
 		return agent.Refusal("not_covered")
 	}

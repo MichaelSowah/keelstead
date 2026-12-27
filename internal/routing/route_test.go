@@ -134,6 +134,17 @@ func TestImportedCertificateBesideOtherSites(t *testing.T) {
 	if _, err = Render([]site.Site{plain, near, local, owner}); err == nil {
 		t.Error("missed the further name of another site")
 	}
+	// The site itself cannot leave out a name either.
+	owner.Route.Names, owner.Route.Code = []site.Name{{Name: "www.example.com"}}, 301
+	owner.Route.Certificates[0].Covers = []string{"example.com", "www.example.com"}
+	if _, err = Render([]site.Site{owner}); err == nil {
+		t.Error("rendered a name that gets a certificate it does not use")
+	}
+	owner.Route.Certificates[0].Names = []string{"example.com", "www.example.com"}
+	if _, err = Render([]site.Site{owner}); err != nil {
+		t.Error(err)
+	}
+	owner.Route.Certificates[0].Covers = []string{"example.com", "www.example.com", "shop.example.com"}
 	owner.Revision = 0
 	if _, err = Render([]site.Site{plain, near, local, owner}); err != nil {
 		t.Error("a site that is not online loads no certificate", err)

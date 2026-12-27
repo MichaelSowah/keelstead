@@ -54,6 +54,7 @@ var refusedNames = map[string]string{
 	"chain_broken":        "the chain is incomplete or in the wrong order",
 	"key_protected":       "the private key has a password. Remove it first",
 	"covers_other_site":   "the certificate lists a name of another site, or one that Keelstead needs itself",
+	"still_listed":        "the certificate that another name keeps also lists this name. Change them together",
 	"deployment_required": "the site must be online first",
 	"site_stopped":        "start the site first",
 	"candidate_pending":   "finish or discard the new version first",
@@ -233,10 +234,16 @@ func showNames(out, errs io.Writer, p management.DeploymentPlan) int {
 		if n.DNS == "elsewhere" {
 			text += "  Warning: DNS points to another address. That is right behind a proxy such as Cloudflare."
 		}
+		if n.Source == "imported" {
+			text += "  Uses the imported certificate that already lists it."
+		}
 		if n.Refused != "" {
 			text += "  Refused: " + refusedNames[n.Refused]
 		}
 		fmt.Fprintln(out, text)
+	}
+	if len(p.Together) > 0 {
+		fmt.Fprintln(out, "Choose these names too:", strings.Join(p.Together, ", "))
 	}
 	if c := p.Certificate; c != nil {
 		fmt.Fprintf(out, "Issuer: %s\nValid: %s to %s\nSHA-256: %s\n", c.Issuer, c.ValidFrom, c.ExpiresAt, c.Fingerprint)

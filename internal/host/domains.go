@@ -56,12 +56,18 @@ func (m SiteManager) namesReview(ctx context.Context, db *inventory.Store, s sit
 	fingerprint := ""
 	switch op {
 	case management.AddNames:
+		if err := m.listedNames(db, s, in, p.Names); err != nil {
+			return p, err
+		}
 		if s.Route != nil && len(s.Route.Names)+len(names) > site.MaxNames {
 			return p, agent.Refusal("domain_limit")
 		}
 		m.lookUp(ctx, p.Names)
 	case management.AutomaticCertificate:
 		p.KeyInBackups = true
+		if management.Refused(p) == "" {
+			stillListed(s, &p, names)
+		}
 		m.lookUp(ctx, p.Names)
 	case management.InstallCertificate:
 		if management.Refused(p) != "" {
@@ -72,6 +78,13 @@ func (m SiteManager) namesReview(ctx context.Context, db *inventory.Store, s sit
 			return p, err
 		}
 		defer pair.Clear()
+		// The review shows the names that nobody chose but that Caddy would
+		// serve this certificate for.
+		names = withListed(s, pair.Covers, names)
+		p.Names = nil
+		for _, name := range names {
+			p.Names = append(p.Names, management.NameReview{Name: name})
+		}
 		p.Certificate, fingerprint = certificateReview(pair, names), pair.Fingerprint
 	case management.ChangeMainName:
 		if err := m.mainNameReview(ctx, db, s, &p); err != nil {
@@ -124,11 +137,58 @@ func unfitName(db *inventory.Store, s site.Site, op, name string) (string, error
 			return "invalid", err
 		}
 	}
-	taken, err := db.DomainTaken(context.Background(), name)
+	taken, err := db.NameTaken(s, name)
 	if err != nil || !taken {
 		return "", err
 	}
 	return "domain_taken", nil
+}
+
+// listedNames marks the new names that a certificate of the site already lists.
+// They use it from the start.
+func (m SiteManager) listedNames(db *inventory.Store, s site.Site, in management.Selection, names []management.NameReview) error {
+	route := changedRoute(s, management.AddNames, in)
+	var key []byte
+	defer func() { clear(key) }()
+	for i := range names {
+		n := &names[i]
+		c, ok := route.Certificate(n.Name)
+		if !ok || n.Refused != "" {
+			continue
+		}
+		n.Source = "imported"
+		if key == nil {
+			var err error
+			if key, err = os.ReadFile(m.host.key()); err != nil {
+				return err
+			}
+		}
+		pair, err := db.OpenCertificate(s, c, key)
+		if err != nil {
+			return err
+		}
+		// Caddy also reads the common name, which browsers ignore.
+		if !pair.Fits(n.Name) {
+			n.Refused = "not_covered"
+		}
+		pair.Clear()
+	}
+	return nil
+}
+
+// stillListed refuses the names that the certificate of another name lists. It
+// stays loaded, and Caddy would go on serving it for them.
+func stillListed(s site.Site, p *management.DeploymentPlan, names []string) {
+	if p.Together = together(s, names); len(p.Together) == 0 {
+		return
+	}
+	for _, c := range withoutNames(s.Route.Certificates, names) {
+		for i := range p.Names {
+			if c.Lists(p.Names[i].Name) {
+				p.Names[i].Refused = "still_listed"
+			}
+		}
+	}
 }
 
 // lookUp asks DNS for all names at once, as a visitor would.
@@ -245,6 +305,11 @@ func (m SiteManager) changeNames(ctx context.Context, r agent.Request) error {
 			// The imported key is deleted, so the automatic certificate must work.
 			edit.operation, edit.certified = certificateOp, in.Names
 		}
+		for _, name := range in.Names {
+			if _, ok := route.Certificate(name); ok && r.Operation == management.AddNames {
+				edit.certified = append(edit.certified, name)
+			}
+		}
 		_, err := m.applyRoute(ctx, db, s, edit)
 		return err
 	})
@@ -270,6 +335,7 @@ func changedRoute(s site.Site, op string, in management.Selection) (route site.R
 		for _, name := range in.Names {
 			route.Names = append(route.Names, site.Name{Name: name, Serves: in.Mode == management.NameServes})
 		}
+		coverListed(s.Domain, &route)
 	case management.EditNames:
 		route.Names = slices.Clone(route.Names)
 		for i, n := range route.Names {
@@ -387,6 +453,20 @@ func (m SiteManager) returnNames(ctx context.Context, db *inventory.Store, s sit
 		}
 		files[c.ID] = pair
 		route.Certificates = append(slices.Clip(route.Certificates), c)
+	}
+	// A certificate also takes the names that the site got since.
+	for _, name := range coverListed(s.Domain, &route) {
+		c, _ := route.Certificate(name)
+		pair := files[c.ID]
+		if pair == nil {
+			if pair, err = db.OpenCertificate(s, c, key); err != nil {
+				return ReturnedNames{}, err
+			}
+			defer pair.Clear()
+		}
+		if !pair.Fits(name) {
+			return ReturnedNames{}, agent.Refusal("not_covered")
+		}
 	}
 	_, err = m.applyRoute(ctx, db, s, routeEdit{operation: namesOp, route: &route,
 		files: func() error { return m.writeCertificates(files) },

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -79,6 +80,56 @@ func TestCaddyImports(t *testing.T) {
 		require(t, l.SweepCertificates(map[string]bool{next.Route.Certificates[0].ID: true}))
 		now = next
 	}
+
+	// Why a name that a certificate lists cannot stay automatic: Caddy offers it
+	// the imported one, also with force_automate. Render refuses such a route, so
+	// the block of www is changed by hand here.
+	alone := *now.Route
+	alone.Certificates = slices.Clone(alone.Certificates)
+	listed, print := now, ""
+	{
+		leaf := certtest.Leaf(t, nil, "shop.test", "www.shop.test")
+		pair, err := certificate.Read(certificate.Input{Key: leaf.Key(t), Certificate: leaf.PEM()}, time.Now(), nil)
+		require(t, err)
+		defer pair.Clear()
+		id := uuid.NewString()
+		require(t, l.WriteCertificate(id, pair))
+		print = pair.Fingerprint
+		alone.Certificates = []site.Certificate{{ID: id, Fingerprint: print, Covers: pair.Covers, Names: []string{"shop.test"}}}
+		listed.Route = &alone
+	}
+	if _, err := Render([]site.Site{listed, near}); err == nil {
+		t.Fatal("rendered a name that gets the wrong certificate")
+	}
+	both := alone
+	both.Certificates = slices.Clone(alone.Certificates)
+	both.Certificates[0].Names = []string{"shop.test", "www.shop.test"}
+	good := now
+	good.Route = &both
+	from, err := Render([]site.Site{now, near})
+	require(t, err)
+	byHand, err := Render([]site.Site{good, near})
+	require(t, err)
+	chain, private := CertificateFiles(both.Certificates[0].ID)
+	head := "https://shop.test:8443, https://www.shop.test:8443 {\n"
+	at := strings.Index(string(byHand.File), head)
+	if at < 0 {
+		t.Fatalf("%s", byHand.File)
+	}
+	block, _, _ := strings.Cut(string(byHand.File)[at+len(head):], "\n}\n")
+	split := "https://shop.test:8443 {\n" + block + "\n}\nhttps://www.shop.test:8443 {\n" +
+		strings.Replace(block, fmt.Sprintf("    tls %q %q\n", chain, private), "    tls force_automate {\n        issuer internal\n    }\n", 1) + "\n}\n"
+	edited := byHand
+	edited.File = []byte(strings.Replace(string(byHand.File), head+block+"\n}\n", split, 1))
+	require(t, l.Install(ctx, from, edited, false))
+	for range 10 {
+		if got := l.NameCertificate(ctx, shop, "www.shop.test"); got.Fingerprint != print {
+			t.Fatalf("Caddy keeps the automatic certificate of a listed name: %+v", got)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	require(t, l.Install(ctx, edited, byHand, false))
+	require(t, l.Install(ctx, byHand, from, false))
 
 	// Only Caddy's group can read the key.
 	_, key := CertificateFiles(now.Route.Certificates[0].ID)

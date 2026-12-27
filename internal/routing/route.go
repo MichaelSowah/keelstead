@@ -56,6 +56,12 @@ func loadedCertificates(sites []site.Site) (certificates, error) {
 			loaded = append(loaded, loadedCertificate{s.ID, c})
 		}
 	}
+	// Nothing protects a name of the site itself from a certificate that lists it.
+	for _, s := range sites {
+		if s.Revision > 0 && !s.Private && len(s.Route.Listed(s.Domain)) > 0 {
+			return nil, fmt.Errorf("the certificate of this site also has its name %s, which does not use it", s.Route.Listed(s.Domain)[0])
+		}
+	}
 	// force_automate protects a name from a wildcard of another site, and not
 	// from a certificate that lists the name itself.
 	for _, c := range loaded {

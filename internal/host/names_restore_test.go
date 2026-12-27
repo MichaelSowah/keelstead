@@ -224,3 +224,33 @@ func TestDeleteSiteWithCertificate(t *testing.T) {
 		return nil
 	}))
 }
+
+// While the names of a restored site wait, somebody adds one that its
+// certificate lists too. It goes along when the certificate returns.
+func TestReturnedCertificateTakesItsNames(t *testing.T) {
+	src, s, identity := certifiedShop(t)
+	s = src.router.(*routeLab).done(t, src, s, management.InstallCertificate, entered(t, savedMain, "www.example.org", "old.example.org", "extra.example.org"))
+	r, _, data := openBackup(t, src, identity, "")
+	target, run := restoreFixture(t, src, r.ID, data)
+	lab := &routeLab{testRoutes: target.router.(*testRoutes), rules: errors.New("wrong answer")}
+	target.router = lab
+	plan, err := run("")
+	must(t, err)
+	_, err = run(plan.Confirmation)
+	must(t, err)
+	if _, err = cutover(t, target, byID(t, target, s.ID).Domain); err == nil {
+		t.Fatal("hid the failure")
+	}
+	lab.rules = nil
+	must(t, target.writeSite(savedMain, func(db *inventory.Store, s site.Site) error {
+		route := changedRoute(s, management.AddNames, named("serve", "extra.example.org"))
+		_, err := target.applyRoute(t.Context(), db, s, routeEdit{operation: namesOp, route: &route})
+		return err
+	}))
+	_, err = target.ReturnNames(t.Context(), savedMain)
+	must(t, err)
+	want := []string{"extra.example.org", "old.example.org", savedMain, "www.example.org"}
+	if c := byID(t, target, s.ID).Route.Certificates; len(c) != 1 || !slices.Equal(c[0].Names, want) {
+		t.Fatalf("%+v", c)
+	}
+}

@@ -41,6 +41,12 @@ func (s *Store) DomainTaken(ctx context.Context, domain string) (bool, error) {
 	return domainTaken(s.db, domain, "")
 }
 
+// NameTaken is DomainTaken for a further name of a site. The site's own
+// certificates may list it.
+func (s *Store) NameTaken(item site.Site, name string) (bool, error) {
+	return domainTaken(s.db, name, item.ID)
+}
+
 // domainTaken knows main names, other names of a site, staging origins and the
 // names in the certificates of others. own is the site that asks, if there is one.
 func domainTaken(q rowReader, domain, own string) (taken bool, err error) {

@@ -209,6 +209,9 @@ type DeploymentPlan struct {
 	// The names of a change on the screen Domains, and an entered certificate.
 	Names       []NameReview       `json:"names,omitempty"`
 	Certificate *CertificateReview `json:"certificate,omitempty"`
+	// Together are the names that must return to automatic HTTPS in the same
+	// change. A name with the reason "still_listed" needs them.
+	Together []string `json:"together,omitempty"`
 	// A new main name restarts the site. MovesAddress says that APP_URL
 	// follows, and Staging that a staging copy becomes out of date.
 	Restarts     bool `json:"restarts,omitempty"`
