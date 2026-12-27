@@ -117,6 +117,17 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 The [security review](milestones/v0.4.1-plan.md#security-review) lists what was tested and which limits were accepted.
 
+### Saved commands
+
+**New in v0.4.4.** Saved commands run on production data without a password each time, so these rules hold.
+
+- **The password approves the text of a command,** for the dashboard. It does not approve what the image does with it, as for every deployment. Root in a terminal needs no password.
+- **A deployment cannot bring a command.** Its review shows the saved set, and the deployment is refused if that set changed since.
+- **Only the migration gets the owner of the tables, and it has no network.** Deploy commands have the rights and the network of the application. Both run without root, with a read-only image and the limits of the site.
+- **Command lines are not secret.** They are stored as plain text and copied with a backup. Never write a password into one. Audit entries, jobs and logs hold only a fingerprint.
+- **Output is kept for 30 days,** at most the last 64 KiB for each command, and is never part of a backup. Keelstead removes the values of secret variables from it. It cannot recognize a secret that a program prints in another form.
+- **After a restore** no saved command runs until somebody confirms it.
+
 ### Operator backup authority
 
 The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.

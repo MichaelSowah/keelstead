@@ -668,6 +668,27 @@ Deployment or rolling restart applies the database settings. With PostgreSQL, th
 
 **Further databases.** A database after the first gives the same eight variables, and `DB_SOCKET` for MySQL, with its own name in front, on every type of container site: `ANALYTICS_DATABASE_URL`, `ANALYTICS_DB_HOST` and so on. If you set any of them yourself, Keelstead supplies none of them for that database, and the site can still reach its server. The first database stays the main one, and **Run database migrations** works on that one only. A restart applies a new database's variables.
 
+## Saved commands
+
+**New in v0.4.4.** A site can save one migration and up to ten commands that run with each new version. [Saved commands](DEPLOYMENT.md#saved-commands) explains when they run. They need inventory schema 32: run `keelstead inventory upgrade --to=32` first.
+
+```bash
+keelstead site commands show orders.example.com
+keelstead site commands set orders.example.com --migration='php artisan migrate --force' --limit=20 --command='php artisan cache:clear'
+```
+
+| Command | Behavior |
+|---|---|
+| `keelstead site commands show DOMAIN` | Print the saved commands as the words that run. |
+| `keelstead site commands set DOMAIN [--migration=LINE] [--command=LINE]...` | Show the new set and print a token. Nothing is saved yet. |
+| `keelstead site commands set DOMAIN ... --confirm=TOKEN` | Save exactly the set of that preview. Nothing runs. |
+| `keelstead site commands set DOMAIN --none` | Run no commands from now on. |
+
+- **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
+- **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
+- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
+- **After a restore** the commands wait until you save them again.
+
 ## Site creation and deployment
 
 For PHP, Go, Node.js and Docker Image, register the domain, authorize a repository, deploy privately and then activate the specific candidate. See the [examples](DEPLOYMENT.md#common-container-behavior). Static sites and proxies use [their own deployment inputs](#static-and-proxy-candidates) with the same activation command.
