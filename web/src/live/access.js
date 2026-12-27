@@ -83,18 +83,26 @@ export function siteAccess({ s, c, changePassword }) {
     }
   }
 
+  let shown = 0
   function show(kind, row) {
     if (kind === 'password') return changePassword()
     forget()
+    const turn = ++shown
+    // An image names its login by id only. The form needs the whole row.
+    if (kind === 'replace' && !flow.rows.some((r) => r.id === row?.id))
+      return void load().then(() => { if (turn === shown && !s.login) begin(kind, row) })
+    begin(kind, row)
+  }
+  function begin(kind, row) {
     const known = row?.id && flow.rows.find((r) => r.id === row.id)
     flow.dialog = { kind, row: known || (row ? { sites: [], ...row } : row), error: '', busy: false, done: '', seconds: 0, serverTime: '' }
     if (['add', 'replace'].includes(kind) && !flow.enabled) flow.dialog.error = 'two_factor_required'
-    if (kind === 'registry' || kind === 'replace' && !known) void load().then(() => {
-      const found = flow.dialog?.kind === kind && row?.id && flow.rows.find((r) => r.id === row.id)
-      if (found) flow.dialog.row = found
-    })
+    if (kind === 'registry') void load()
   }
-  function close() { forget() }
+  function close() {
+    shown++
+    forget()
+  }
 
   // Times count on while a dialog is open.
   let offset = 0, until = 0

@@ -213,3 +213,26 @@ test('a dismissed warning comes back only for new wrong codes', (t) => {
   a.open('password')
   assert.deepEqual([commands, a.dialog], [['cli'], null])
 })
+
+test('a refused login opens its whole row, and a closed window stays closed', async (t) => {
+  const { a, api } = openConsole(t, true)
+  api.rows = [row]
+  a.open('replace', { id: login, registry: 'ghcr.io', owner: '' })
+  await until(() => a.dialog, 'no dialog')
+  assert.equal(a.dialog.row.username, 'robot')
+  a.close()
+  a.rows = []
+  a.open('replace', { id: login, registry: 'ghcr.io', owner: '' })
+  a.close()
+  await until(() => a.rows.length, 'the list was not read')
+  await new Promise((done) => setTimeout(done, 20))
+  assert.equal(a.dialog, null)
+})
+
+test('what the image line already says is not said twice', async (t) => {
+  const { a, api, s } = openConsole(t, true)
+  api.refuse.image = new Failure(409, 'credential_refused', 0, '', '', { credential: row })
+  s.setup.image.type('ghcr.io/acme/app:1')
+  await until(() => a.image('ghcr.io/acme/app:1'), 'no answer')
+  assert.deepEqual([s.setup.image.text, s.setup.image.problem], ['', true])
+})

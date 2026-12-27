@@ -44,7 +44,9 @@ export function imageLookup(c) {
       Object.assign(state, { about: text, access: used ? { status: 'ok', registry: used.registry, owner: used.owner, row: used } : null, problem: false, found: x, text: (x.platform || 'Found') + ' · ' + x.digest.slice(0, 19) + '…' })
       return x
     } catch (e) {
-      if (!control.signal.aborted && typed === text) Object.assign(state, { about: text, access: refusedAccess(e, text), problem: true, text: imageProblem(e.code) || 'Could not check this image. It is checked again when you continue.' })
+      // Next to the image, the login says these two itself.
+      const said = ['credential_refused', 'two_factor_required'].includes(e.code)
+      if (!control.signal.aborted && typed === text) Object.assign(state, { about: text, access: refusedAccess(e, text), problem: true, text: said ? '' : imageProblem(e.code) || 'Could not check this image. It is checked again when you continue.' })
       throw e
     }
   }

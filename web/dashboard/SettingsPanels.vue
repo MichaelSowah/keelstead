@@ -227,7 +227,7 @@ export default {
         <UButton variant="link" color="neutral" v-if="p === 'Cache'" class="btn" @click="purge(curr)">
           Purge cache
         </UButton>
-        <div class="row wrap" v-if="p === 'Settings' && curr">
+        <div class="row wrap taskGap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
             :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
           <UButton v-if="s.live && curr.container && !curr.staging && !curr.stopped" variant="link" color="neutral" class="btn"
