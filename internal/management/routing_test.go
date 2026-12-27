@@ -59,6 +59,44 @@ func TestRoutingDocument(t *testing.T) {
 	}
 }
 
+// The longest list that is allowed takes little work to check, and a list with
+// a wrong row names the first one, wherever it stands and whatever follows.
+func TestRoutingLongLists(t *testing.T) {
+	// Capital letters, so that each comparison of two paths leaves a trace.
+	long := strings.Repeat("A", 150)
+	chain := RoutingOf(nil, 0, "docker")
+	for i := range site.MaxRules {
+		chain.Rules = append(chain.Rules, RoutingRule{Type: "Rewrite", Path: fmt.Sprintf("/%s%d", long, i), Dest: fmt.Sprintf("/%s%d", long, i+1)})
+	}
+	check := func() error { _, _, err := chain.Settings("docker", "/up"); return err }
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	if work := testing.AllocsPerRun(1, func() { _ = check() }); work > 100*site.MaxRules {
+		t.Error("too much work for a list of the largest size:", work)
+	}
+	wrong := func(row int, change func(*RoutingRule)) { change(&chain.Rules[row]) }
+	for _, c := range []struct {
+		row    int
+		code   string
+		change func(*RoutingRule)
+	}{
+		{99, "rule_loop dest", func(r *RoutingRule) { r.Dest = chain.Rules[40].Path }},
+		{98, "rule_overlap path", func(r *RoutingRule) { r.Path = chain.Rules[3].Path }},
+		{70, "rule_loop dest", func(r *RoutingRule) { r.Dest = chain.Rules[70].Path }},
+		{69, "rule_health path", func(r *RoutingRule) { r.Path = "/UP" }},
+		{50, "invalid dest", func(r *RoutingRule) { r.Dest = "//x" }},
+		{20, "rule_loop dest", func(r *RoutingRule) { r.Dest = chain.Rules[0].Path }},
+		{0, "invalid type", func(r *RoutingRule) { r.Type = "" }},
+	} {
+		wrong(c.row, c.change)
+		var e *RoutingError
+		if err := check(); !errors.As(err, &e) || e.Row == nil || *e.Row != c.row || e.Code+" "+e.Field != c.code {
+			t.Errorf("row %d: %+v, want %s", c.row, e, c.code)
+		}
+	}
+}
+
 // A refusal points at the row and the field, and never repeats the value.
 func TestRoutingRefusals(t *testing.T) {
 	rules := func(rows ...string) func(*RoutingDocument) {
