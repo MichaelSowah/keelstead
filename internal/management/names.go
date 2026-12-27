@@ -5,6 +5,7 @@ package management
 
 import (
 	"bytes"
+	"io"
 	"slices"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -79,6 +80,17 @@ func Refused(p DeploymentPlan) string {
 // maxCertificateBody fits certificate.MaxInput with escaped line ends, and
 // itself fits MaxSettingFrame.
 const maxCertificateBody = 96 << 10
+
+// readOnce reads a body with a private key into one buffer. io.ReadAll moves to
+// a larger one several times and leaves the old ones behind.
+func readOnce(r io.Reader) ([]byte, error) {
+	data := make([]byte, maxCertificateBody+1)
+	n, err := io.ReadFull(r, data)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		err = nil
+	}
+	return data[:n], err
+}
 
 // certificateAction reports whether a body may carry a private key.
 func certificateAction(action string) bool { return action == InstallCertificate+"_preview" }

@@ -24,7 +24,14 @@ func (k *enteredKeys) keep(job string, in *certificate.Input) {
 	if *k == nil {
 		*k = enteredKeys{}
 	}
-	(*k)[job] = &certificate.Input{Key: slices.Clone(in.Key), Certificate: slices.Clone(in.Certificate), Chain: slices.Clone(in.Chain)}
+	(*k)[job] = copyEntered(in)
+}
+
+func copyEntered(in *certificate.Input) *certificate.Input {
+	if in == nil {
+		return nil
+	}
+	return &certificate.Input{Key: slices.Clone(in.Key), Certificate: slices.Clone(in.Certificate), Chain: slices.Clone(in.Chain)}
 }
 
 func (k enteredKeys) drop(job string) {

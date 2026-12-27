@@ -59,6 +59,13 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	op, preview := strings.CutSuffix(r.Action, "_preview")
 	in, ok := management.ParseDeployment(r.Action, r.Body)
+	// This program only holds a key in a draft or for a job. Everything else
+	// ends with the request.
+	draft := reviewDraft{certificate: in.Certificate}
+	defer func() { draft.clear() }()
+	if in.Certificate != nil {
+		clear(r.Body)
+	}
 	setup := setupAction(op)
 	untargeted := serverAction(op) || op == "setup"
 	if !ok || untargeted && r.Target != "" || !untargeted && !backup.ValidID(r.Target) || !backup.ValidID(actor) || len(r.Password) != 0 || r.Cursor != "" || r.Revision != nil || preview && r.Key != "" || !preview && !backup.ValidID(r.Key) {
@@ -90,6 +97,10 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		} else {
 			a.mu.Lock()
 			review := a.reviews[d]
+			// A copy, because the review can end at any moment.
+			if review.draft != nil {
+				draft.certificate = copyEntered(review.draft.certificate)
+			}
 			a.mu.Unlock()
 			if op == "setup" {
 				r.Target = review.Environment
@@ -102,7 +113,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
-			in.Value, in.Setup, in.Certificate = review.draft.value, review.draft.setup, review.draft.certificate
+			in.Value, in.Setup, in.Certificate = review.draft.value, review.draft.setup, draft.certificate
 		}
 	}
 	q := a.queue
@@ -154,6 +165,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Certificate}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
+			draft.certificate = nil // It belongs to the review now.
 		} else if slices.Contains(p.Requires, "password") {
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
@@ -236,6 +248,20 @@ type reviewDraft struct {
 	certificate *certificate.Input
 }
 
+func (r reviewDraft) clear() {
+	if r.certificate != nil {
+		r.certificate.Clear()
+	}
+}
+
+// dropReviewLocked ends a review and clears an entered key.
+func (a *authenticator) dropReviewLocked(d [32]byte) {
+	if r := a.reviews[d]; r.draft != nil {
+		r.draft.clear()
+	}
+	delete(a.reviews, d)
+}
+
 func (a *authenticator) saveDraft(d [32]byte, target string, p management.DeploymentPlan, draft reviewDraft) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -246,7 +272,7 @@ func (a *authenticator) saveDraft(d [32]byte, target string, p management.Deploy
 	count := 0
 	for k, r := range a.reviews {
 		if !now.Before(r.until) {
-			delete(a.reviews, k)
+			a.dropReviewLocked(k)
 		} else if k != d && r.draft != nil {
 			count++
 		}
@@ -256,20 +282,23 @@ func (a *authenticator) saveDraft(d [32]byte, target string, p management.Deploy
 	}
 	a.forgetGrantLocked(d, now)
 	life := 120 * time.Second
+	a.dropReviewLocked(d)
 	a.reviews[d] = reviewedAction{draft: &draft, Verification: management.Verification{Environment: target, Operation: p.Action, Plan: p.Plan}, until: now.Add(life)}
 	if !a.watchingDrafts {
 		a.watchingDrafts = true
 		time.AfterFunc(time.Second, a.sweepDrafts)
 	}
 	id := p.Draft
-	time.AfterFunc(life, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if r := a.reviews[d]; r.draft != nil && r.draft.id == id {
-			delete(a.reviews, d)
-		}
-	})
+	time.AfterFunc(life, func() { a.endDraft(d, id) })
 	return true
+}
+
+func (a *authenticator) endDraft(d [32]byte, id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if r := a.reviews[d]; r.draft != nil && r.draft.id == id {
+		a.dropReviewLocked(d)
+	}
 }
 
 // The CLI revokes sessions in a separate process. While drafts exist,
@@ -307,7 +336,7 @@ func (a *authenticator) sweepDrafts() {
 	defer a.mu.Unlock()
 	for d, r := range a.reviews {
 		if r.draft != nil && (!ok || ids[d] == r.draft.id) {
-			delete(a.reviews, d)
+			a.dropReviewLocked(d)
 			delete(a.grants, d)
 		}
 	}
@@ -324,7 +353,7 @@ func (a *authenticator) draftRequest(ctx context.Context, d [32]byte, actor stri
 		defer a.mu.Unlock()
 		if old := a.reviews[d]; old.Environment == r.Target && old.draft != nil && old.draft.id == id {
 			a.forgetGrantLocked(d, a.now())
-			delete(a.reviews, d)
+			a.dropReviewLocked(d)
 		}
 		return management.Response{Code: "verified"}, nil
 	}

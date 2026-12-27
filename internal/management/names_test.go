@@ -4,8 +4,10 @@
 package management
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -132,6 +134,41 @@ func TestNameConfirmations(t *testing.T) {
 		got := Requires(DeploymentPlan{Action: op, Type: "docker", Revision: 1})
 		if !slices.Equal(got, want) {
 			t.Error(op, got)
+		}
+	}
+}
+
+// kept remembers every buffer that a body was read into.
+type kept struct {
+	from  io.Reader
+	parts [][]byte
+}
+
+func (k *kept) Read(p []byte) (int, error) {
+	n, err := k.from.Read(p[:min(len(p), 700)])
+	k.parts = append(k.parts, p[:n])
+	return n, err
+}
+
+// The web server forwards the key and keeps no piece of the body.
+func TestCertificateBodyIsCleared(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000000"
+	good := string(body(t, "all", true, "key", pemKey, "certificate", strings.Repeat("c", 4000)))
+	for name, text := range map[string]string{"forwarded": good, "refused": good[:len(good)-1]} {
+		from := &kept{from: strings.NewReader(text)}
+		r := httptest.NewRequest("POST", "http://keelstead.localhost/api/v1/environments/"+id+"/certificate-install/preview", from)
+		r.Header.Set("Content-Type", "application/json")
+		var q Request
+		parseAction(r, &q)
+		if (q.Action != "") != (name == "forwarded") || q.Action != "" && string(q.Body) != text {
+			t.Fatal(name, q.Action)
+		}
+		clear(q.Body) // As Session does after the answer.
+		for _, p := range from.parts {
+			if len(bytes.Trim(p, "\x00")) > 0 {
+				t.Errorf("%s: a piece of the body stays: %.20q", name, p)
+				break
+			}
 		}
 	}
 }

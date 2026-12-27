@@ -32,7 +32,7 @@ func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
 	now := a.now()
 	for k, v := range a.reviews {
 		if !now.Before(v.until) {
-			delete(a.reviews, k)
+			a.dropReviewLocked(k)
 		}
 	}
 	v := management.Verification{Environment: target, Operation: op, Plan: plan}
@@ -43,6 +43,7 @@ func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
 	if op == "stage-promote" {
 		life = 2 * time.Minute
 	}
+	a.dropReviewLocked(d)
 	a.reviews[d] = reviewedAction{Verification: v, until: now.Add(life)}
 }
 

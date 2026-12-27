@@ -64,14 +64,33 @@ func newKeyLab(t *testing.T) *keyLab {
 	return &keyLab{l, f, r, key}
 }
 
+// review is a new request with its own body, because the agent clears that.
+func (l *keyLab) review() management.Request {
+	r := l.preview
+	r.Body = bytes.Clone(r.Body)
+	return r
+}
+
+// draft is the entered certificate that waits in the memory of the agent.
+func (l *keyLab) draft(t *testing.T) *certificate.Input {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	d := l.reviews[digest(l.preview.Session)].draft
+	if d == nil || !bytes.Contains(d.certificate.Key, []byte("PRIVATE")) {
+		t.Fatal("no draft")
+	}
+	return d.certificate
+}
+
 // submission reviews once more and answers the password question.
 func (l *keyLab) submission(t *testing.T) management.Request {
 	t.Helper()
-	p := l.check(l.preview, "deployment_preview").Deployment
+	p := l.check(l.review(), "deployment_preview").Deployment
 	if p.Draft == "" || len(p.Requires) != 1 || p.Requires[0] != "password" {
 		t.Fatalf("%+v", p)
 	}
-	r := l.preview
+	r := l.review()
 	r.Action, r.Key = management.InstallCertificate, uuid.NewString()
 	r.Body = fmt.Appendf(nil, `{"names":["one.test"],"draftId":"%s","planDigest":"%s","expectedRevision":3}`, p.Draft, testDigest)
 	v := r
@@ -203,7 +222,7 @@ func TestKeyDraftEnds(t *testing.T) {
 	l.at = l.at.Add(2 * time.Minute)
 	l.check(r, "draft_expired")
 	old := l.submission(t)
-	l.check(l.preview, "deployment_preview")
+	l.check(l.review(), "deployment_preview")
 	l.check(old, "draft_expired")
 	assertCount(t, l.s.db, 0, "requests")
 	if l.waiting() != 0 {
@@ -242,4 +261,94 @@ func TestRefusedNames(t *testing.T) {
 	k.host.missing = []string{"www.one.test"}
 	k.check(k.submission(t), "not_covered")
 	assertCount(t, k.s.db, 0, "requests")
+}
+
+// However a review ends, its key does not stay readable in memory.
+func TestKeyOfEveryEndedReview(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *keyLab, management.Request){
+		"accepted": func(t *testing.T, l *keyLab, r management.Request) {
+			id := l.check(r, "accepted").Submission.JobID
+			if string(l.queue.keys[id].Key) != l.key {
+				t.Error("the job lost its key")
+			}
+		},
+		"replaced": func(t *testing.T, l *keyLab, _ management.Request) { l.check(l.review(), "deployment_preview") },
+		"replaced by another action": func(t *testing.T, l *keyLab, r management.Request) {
+			r.Action, r.Key, r.Body = "stage-promote_preview", "", nil
+			l.reviewed(digest(r.Session), r.Target, "stage-promote", testDigest)
+		},
+		"cancelled": func(t *testing.T, l *keyLab, r management.Request) {
+			id := l.reviews[digest(r.Session)].draft.id
+			r.Action, r.Key, r.Body = "env-set_cancel", "", fmt.Appendf(nil, `{"draftId":"%s"}`, id)
+			l.check(r, "verified")
+		},
+		"two minutes": func(t *testing.T, l *keyLab, r management.Request) {
+			l.endDraft(digest(r.Session), l.reviews[digest(r.Session)].draft.id)
+		},
+		"found too old": func(t *testing.T, l *keyLab, _ management.Request) {
+			l.at = l.at.Add(3 * time.Minute)
+			l.reviewed([32]byte{1}, "", "other", testDigest)
+		},
+		"found too old by the next form": func(t *testing.T, l *keyLab, _ management.Request) {
+			l.at = l.at.Add(3 * time.Minute)
+			l.saveDraft([32]byte{1}, "", management.DeploymentPlan{Draft: uuid.NewString()}, reviewDraft{})
+		},
+		"session revoked": func(t *testing.T, l *keyLab, _ management.Request) {
+			_, err := l.s.db.Exec("DELETE FROM sessions")
+			must(t, err)
+			l.sweepDrafts()
+		},
+		"logout": func(t *testing.T, l *keyLab, r management.Request) {
+			r.Action, r.Key, r.Target, r.Body = "logout", "", "", nil
+			l.check(r, "logout_ok")
+		},
+		"another state": func(t *testing.T, l *keyLab, r management.Request) {
+			r.Body = bytes.Replace(r.Body, []byte(`"expectedRevision":3`), []byte(`"expectedRevision":4`), 1)
+			l.check(r, "stale_plan")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newKeyLab(t)
+			r := l.submission(t)
+			held := l.draft(t)
+			key, leaf := held.Key, held.Certificate
+			end(t, l, r)
+			if bytes.Contains(key, []byte("PRIVATE")) || bytes.Contains(leaf, []byte("CERTIFICATE")) {
+				t.Error("the key is still in memory")
+			}
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if now := l.reviews[digest(r.Session)].draft; now != nil && now.certificate == held {
+				t.Error("the review is still there")
+			}
+		})
+	}
+}
+
+// The request and a refused review leave nothing either.
+func TestKeyOfARequestIsCleared(t *testing.T) {
+	l := newKeyLab(t)
+	r := l.review()
+	l.check(r, "deployment_preview")
+	if bytes.Contains(r.Body, []byte("PRIVATE")) {
+		t.Error("the body still holds the key")
+	}
+	l.host.failure = Refusal("key_mismatch")
+	r = l.review()
+	l.check(r, "key_mismatch")
+	if bytes.Contains(r.Body, []byte("PRIVATE")) || bytes.Contains(l.host.seen.Key, []byte("PRIVATE")) {
+		t.Error("a refused review keeps the key")
+	}
+	// A submission works on a copy, so the end of its review cannot take the key
+	// away in the middle.
+	l.host.failure = nil
+	s := l.submission(t)
+	held := l.draft(t)
+	l.check(s, "accepted")
+	if l.host.seen == held {
+		t.Error("the host reads the draft itself")
+	}
+	if bytes.Contains(l.host.seen.Key, []byte("PRIVATE")) {
+		t.Error("the copy of the submission stays")
+	}
 }

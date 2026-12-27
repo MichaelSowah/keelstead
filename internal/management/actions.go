@@ -281,7 +281,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
 		limit = 8192
 	}
-	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	read := io.ReadAll
+	if certificateAction(op) {
+		read = readOnce
+	}
+	data, e := read(io.LimitReader(r.Body, limit+1))
 	defer func() {
 		if q.Body == nil {
 			clear(data)

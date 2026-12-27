@@ -310,7 +310,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		}
 		a.mu.Lock()
 		a.forgetGrantLocked(d, a.now())
-		delete(a.reviews, d)
+		a.dropReviewLocked(d)
 		a.closePreviewsLocked(d)
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()

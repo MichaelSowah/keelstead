@@ -363,7 +363,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			a.mu.Lock()
 			if a.reviews[d].Environment == r.Target {
 				a.forgetGrantLocked(d, a.now())
-				delete(a.reviews, d)
+				a.dropReviewLocked(d)
 			}
 			a.mu.Unlock()
 		}
@@ -522,7 +522,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if protected || drafted {
 		delete(a.grants, d)
-		delete(a.reviews, d)
+		a.dropReviewLocked(d)
 	}
 	if rollback {
 		q.signalRollback()
