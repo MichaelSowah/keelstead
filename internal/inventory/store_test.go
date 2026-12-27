@@ -66,12 +66,12 @@ func TestRefuseNewerInventoryOnOpen(t *testing.T) {
 	s, err := Open(path, false)
 	workerCheck(t, err)
 	workerCheck(t, createFirst(s, "ubuntu", "recipient", ""))
-	_, err = s.db.Exec("PRAGMA user_version=31")
+	_, err = s.db.Exec("PRAGMA user_version=32")
 	workerCheck(t, err)
 	workerCheck(t, s.Close())
 	for _, readOnly := range []bool{true, false} {
 		db, err := Open(path, readOnly)
-		if db != nil || err == nil || err.Error() != "unsupported inventory schema 31 (this build supports up to 30)" {
+		if db != nil || err == nil || err.Error() != "unsupported inventory schema 32 (this build supports up to 31)" {
 			t.Fatal(readOnly, db, err)
 		}
 	}

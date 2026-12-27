@@ -48,6 +48,10 @@ type siteRecords struct {
 		ID     string `json:"job_id"`
 		Folder string
 	} `json:"migration_folders"`
+	Limits []struct {
+		Site  string `json:"site_id"`
+		Grace int    `json:"grace_seconds"`
+	} `json:"site_limits"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -111,6 +115,9 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		}
 		item.Config = rev
 	}
+	if err := s.importLimits(item, source, records); err != nil {
+		return err
+	}
 	details := map[string]Migration{}
 	for _, m := range records.Migrations {
 		if m.Environment != source.ID || m.Database != source.Database.ID || m.Database == "" {
@@ -149,6 +156,27 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		return errors.New("missing migration job")
 	}
 	return s.importHistory(item, history)
+}
+
+// The grace period belongs to the site, as its memory does. An inventory
+// without the table gives the site the usual one.
+func (s *Store) importLimits(item, source site.Site, records siteRecords) error {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	for _, l := range records.Limits {
+		if l.Site != source.ID {
+			return errors.New("foreign site limits")
+		}
+		if v < ServingSchemaVersion {
+			continue
+		}
+		if _, err = s.db.Exec("INSERT INTO site_limits(site_id,grace_seconds) VALUES(?,?)", item.ID, l.Grace); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) CopyHistory(source, target site.Site) error {

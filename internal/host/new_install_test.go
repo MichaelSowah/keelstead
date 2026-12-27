@@ -108,7 +108,7 @@ func upgradeTo(t *testing.T, version int) (SiteManager, age.Identity) {
 }
 
 func TestInitKeepsAnExistingServer(t *testing.T) {
-	for _, version := range []int{1, 25, 26, 27, 28, 29, 30} {
+	for _, version := range []int{1, 25, 26, 27, 28, 29, 30, 31} {
 		m, _ := upgradeTo(t, version)
 		before := read(t, m.host.database())
 		result, err := m.host.initialize(Options{}, testMount)
@@ -162,6 +162,7 @@ func TestRestoreTargets(t *testing.T) {
 		"version 28":     {target: func() (SiteManager, age.Identity) { return upgradeTo(t, 28) }, reason: "newly initialized"},
 		"upgraded to 29": {target: func() (SiteManager, age.Identity) { return upgradeTo(t, 29) }, reason: "newly initialized"},
 		"upgraded to 30": {target: func() (SiteManager, age.Identity) { return upgradeTo(t, 30) }, reason: "newly initialized"},
+		"upgraded to 31": {target: func() (SiteManager, age.Identity) { return upgradeTo(t, 31) }, reason: "newly initialized"},
 		"agent, no jobs": {change: func(m SiteManager) { _, stop := labAgent(t, m); stop() }},
 		"site": {change: func(m SiteManager) {
 			_, e := m.Create(site.Spec{Type: "static", Domain: "a.test", Health: "/"})
@@ -220,7 +221,7 @@ func TestRestoreTargets(t *testing.T) {
 
 // The restored server has the version of the backup, not of the new server.
 func TestRestoreVersions(t *testing.T) {
-	for _, version := range []int{25, 26, 27, 28, 29, 30} {
+	for _, version := range []int{25, 26, 27, 28, 29, 30, 31} {
 		src, identity := upgradeTo(t, version)
 		_, err := src.Create(site.Spec{Type: "static", Domain: "saved.test", Health: "/"})
 		must(t, err)

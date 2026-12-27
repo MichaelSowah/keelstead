@@ -836,6 +836,24 @@ keelstead doctor
 
 Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no database name or password. An interrupted upgrade leaves 29 or 30 complete. Repeat the command to see which.
 
+## Inventory schema 31
+
+**New in v0.4.3.** Installing v0.4.3 changes no data. A server on schema 30 keeps every feature of v0.4.2, and v0.4.2 can be installed again. Schema 31 adds [two-factor login](SECURITY.md#two-factor-login), credentials for private images, and a port, health path and grace period you can change. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.2 cannot open schema 31.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 30 upgrade](#inventory-schema-30) first. The command refuses to skip a step.
+2. Let running work finish, settle private releases, resolve holds and pause agent dispatch. An existing queue must be idle and paused.
+3. Take a full host backup with v0.4.3, [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive) and save the matching programs, inventory, queue and settings. The backup must be less than 24 hours old, and nothing may change the inventory after it.
+4. Run the upgrade with the UUID of that backup. Read the server, backup and date at the terminal, then type `yes`.
+
+```bash
+keelstead inventory upgrade --to=31 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. Resume dispatch if it was running before. The upgrade restarts no site and changes no port, health path or limit. An interrupted upgrade leaves 30 or 31 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -846,7 +864,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.2 accepts the inventory layouts 26 to 30 and queue layout 6. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.3 accepts the inventory layouts 26 to 31 and queue layout 6. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
