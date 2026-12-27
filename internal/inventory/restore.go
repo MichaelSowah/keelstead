@@ -161,7 +161,16 @@ func suspendRouting(tx *sql.Tx, version int) error {
 	if version < RoutingSchemaVersion {
 		return nil
 	}
-	_, err := tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
+	jobs, err := cronRows(tx, "")
+	for _, j := range jobs {
+		if _, _, e := j.Valid(); e != nil {
+			err = errors.Join(errCronBackup, e)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
  UPDATE command_sets SET approved=0;
  UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
 	return err

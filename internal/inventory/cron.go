@@ -31,7 +31,8 @@ var (
 	// ErrCronUnapproved protects a server from the commands of a backup.
 	ErrCronUnapproved = errors.New("save this cron job with your password once before you turn it on")
 
-	errCronJob = errors.New("a cron job needs a name of 1 to 64 characters, a valid schedule, a command and a time limit of 1 minute to 24 hours")
+	errCronBackup = errors.New("invalid cron job in the backup")
+	errCronJob    = errors.New("a cron job needs a name of 1 to 64 visible characters, a valid schedule, a command and a time limit of 1 minute to 24 hours")
 )
 
 // CronJob is one scheduled command of a site. Approved is false after a
@@ -48,8 +49,10 @@ func (j CronJob) Valid() (site.Schedule, []string, error) {
 	if err != nil {
 		return schedule, nil, err
 	}
+	// The name follows the rule of a command: a character that is invisible or
+	// turns the text around is refused.
 	if j.Name == "" || j.Name != strings.TrimSpace(j.Name) || !utf8.ValidString(j.Name) || utf8.RuneCountInString(j.Name) > 64 ||
-		strings.ContainsFunc(j.Name, unicode.IsControl) || j.Limit < 1 || j.Limit > MaxCronMinutes {
+		strings.ContainsFunc(j.Name, func(r rune) bool { return !unicode.IsPrint(r) }) || j.Limit < 1 || j.Limit > MaxCronMinutes {
 		return schedule, nil, errCronJob
 	}
 	words, err := site.CommandWords(j.Text)
@@ -64,7 +67,13 @@ func (s *Store) CronJobs(siteID string) ([]CronJob, error) {
 	if ready, err := s.CommandsReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.Query(cronColumns+" WHERE ?1='' OR site_id=?1 ORDER BY site_id,name", siteID)
+	return cronRows(s.db, siteID)
+}
+
+func cronRows(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, siteID string) ([]CronJob, error) {
+	rows, err := q.Query(cronColumns+" WHERE ?1='' OR site_id=?1 ORDER BY site_id,name", siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +226,7 @@ func (s *Store) importCron(item, source site.Site, records []cronRecord) error {
 		}
 		j := CronJob{ID: uuid.NewString(), Name: r.Name, Schedule: r.Schedule, Command: site.Command{Text: r.Command, Limit: (r.Seconds + 59) / 60}}
 		if err = putCron(tx, item, j, true); err != nil {
-			return errors.Join(errors.New("invalid cron job in the backup"), err)
+			return errors.Join(errCronBackup, err)
 		}
 	}
 	return tx.Commit()

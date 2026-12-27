@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
 )
 
 func cronJob(name string, on bool) CronJob {
@@ -106,6 +107,9 @@ func TestCronRefusals(t *testing.T) {
 		"space":         func(j *CronJob) { j.Name = " x" },
 		"long name":     func(j *CronJob) { j.Name = strings.Repeat("ä", 65) },
 		"control":       func(j *CronJob) { j.Name = "a\nb" },
+		"turned around": func(j *CronJob) { j.Name = "a\u202eb" },
+		"invisible":     func(j *CronJob) { j.Name = "a\u200bb" },
+		"other space":   func(j *CronJob) { j.Name = "a\u00a0b" },
 		"schedule":      func(j *CronJob) { j.Schedule = "61 * * * *" },
 		"no command":    func(j *CronJob) { j.Text = " " },
 		"open quote":    func(j *CronJob) { j.Text = "php 'x" },
@@ -218,6 +222,7 @@ func TestImportCron(t *testing.T) {
 	third := approvedSite(t, s, old.ServerID, "third.test")
 	for name, change := range map[string]func(map[string]any){
 		"another site": func(r map[string]any) { r["site_id"] = target.ID },
+		"name":         func(r map[string]any) { r["name"] = "a\u202eb" },
 		"schedule":     func(r map[string]any) { r["schedule"] = "* * * * 9" },
 		"command":      func(r map[string]any) { r["command"] = "'" },
 		"no limit":     func(r map[string]any) { r["seconds"] = 0 },
@@ -230,6 +235,27 @@ func TestImportCron(t *testing.T) {
 	if err := older.ImportRecords(approvedSite(t, older, o.ServerID, "shop.test"), shop, export(func(map[string]any) {}), hostKey(t, older), hostKey(t, older)); !errors.Is(err, site.CommandsUpgrade) && !errors.Is(err, ErrRoutingSchema) {
 		t.Fatal("lost the jobs of a backup", err)
 	}
+}
+
+// A backup of the whole server can come from somebody else's server too.
+func TestRestoreChecksCron(t *testing.T) {
+	s, _, old := setupFixture(t, 32)
+	key := hostKey(t, s)
+	item := approvedSite(t, s, old.ServerID, "shop.test")
+	id, err := s.SaveCron(item, cronJob("report", true))
+	workerCheck(t, err)
+	target, err := s.Server()
+	workerCheck(t, err)
+	target.ID, target.Job = uuid.NewString(), uuid.NewString()
+	restore := func(name string) error {
+		_, e := s.db.Exec("UPDATE cron_jobs SET name=? WHERE id=?", name, id)
+		workerCheck(t, e)
+		return s.Rebind(target, 1, key, vault.Generate(), uuid.NewString())
+	}
+	if err = restore("a\u202eb"); err == nil || !strings.Contains(err.Error(), "invalid cron job in the backup") {
+		t.Fatal("restored a name that nobody can read", err)
+	}
+	workerCheck(t, restore("report"))
 }
 
 // The command of a deployment outlives its agent. Nothing starts beside it.
