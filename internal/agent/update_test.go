@@ -266,6 +266,11 @@ func TestStoppedPromotionRead(t *testing.T) {
 		if j.ResultCode != c.code || j.Cause != c.cause || j.SafetyBackup != c.backup || j.CommittedRevision != 0 {
 			t.Errorf("%+v: %+v", c, j)
 		}
+		// Its commands tell what ran. The stages are those of an update, in
+		// another order, and would say that the migration is still to come.
+		if j.Stages != nil || h.asked != nil {
+			t.Error("a promotion has the stages of an update", j.Stages)
+		}
 	}
 }
 
