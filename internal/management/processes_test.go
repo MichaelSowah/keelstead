@@ -39,3 +39,30 @@ func TestSettingBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSaveWorker(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"group":"mail","replicas":2,"definitionId":"own","command":"php glueful queue:work","drainSeconds":15}`:   true,
+		`{"group":"mail","replicas":2,"definitionId":"own","command":"php 'open","drainSeconds":15}`:                true, // The review says why.
+		`{"group":"mail","replicas":2,"definitionId":"app-worker-v1","drainSeconds":15}`:                            true,
+		`{"group":"mail","replicas":2,"definitionId":"laravel-queue-v1","queues":"high,default","drainSeconds":15}`: true,
+		`{"group":"mail","replicas":2,"definitionId":"laravel-queue-v1","queues":"high default","drainSeconds":15}`: false,
+		`{"group":"mail","replicas":2,"definitionId":"own","drainSeconds":15}`:                                      false,
+		`{"group":"mail","replicas":2,"definitionId":"own","command":"","drainSeconds":15}`:                         false,
+		`{"group":"mail","replicas":2,"definitionId":"own","command":"php a","queues":"high","drainSeconds":15}`:    false,
+		`{"group":"mail","replicas":2,"definitionId":"app-worker-v1","command":"php a","drainSeconds":15}`:          false,
+		`{"group":"mail","replicas":2,"definitionId":"laravel-scheduler-v1","drainSeconds":15}`:                     false,
+		`{"group":"Mail","replicas":2,"definitionId":"app-worker-v1","drainSeconds":15}`:                            false,
+		`{"group":"mail","replicas":33,"definitionId":"app-worker-v1","drainSeconds":15}`:                           false,
+		`{"group":"mail","replicas":2,"definitionId":"app-worker-v1","drainSeconds":61}`:                            false,
+		`{"group":"mail","replicas":2,"definitionId":"app-worker-v1"}`:                                              false,
+	} {
+		if _, ok := ParseDeployment(SaveWorker+"_preview", []byte(body)); ok != want {
+			t.Error(ok, body)
+		}
+	}
+	// The other actions stay without commands.
+	if _, ok := ParseDeployment("worker-enable_preview", []byte(`{"group":"mail","replicas":2,"definitionId":"own","command":"php a","drainSeconds":15}`)); ok {
+		t.Error("enable took a command")
+	}
+}

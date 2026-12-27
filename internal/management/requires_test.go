@@ -24,6 +24,8 @@ var approvedRequirements = map[string]string{
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	"env-set": "password", "env-unset": "password",
+	// It asks for the password when the command is your own.
+	"worker-save":   "",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",
 	"site-schedule": "", "host-schedule": "", "site-unschedule": "password", "host-unschedule": "password",
 	"host-backup": "", "site-backup-offsite": "", "site-push": "", "host-push": "", "site-verify": "", "host-verify": "",
@@ -48,7 +50,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save"}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}

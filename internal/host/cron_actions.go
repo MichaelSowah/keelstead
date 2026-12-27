@@ -66,7 +66,7 @@ func cronInput(s site.Site, in management.CronInput) (j inventory.CronJob, sched
 		return j, schedule, nil, site.InField(management.FieldCronSchedule, invalid)
 	}
 	if words, err = site.CommandWords(in.Command.Text); err != nil || in.Command.Limit < 1 || in.Command.Limit > inventory.MaxCronMinutes {
-		return j, schedule, nil, site.InField(management.FieldCronCommand, invalid)
+		return j, schedule, nil, site.InField(management.FieldCommand, invalid)
 	}
 	if _, _, err = j.Valid(); err != nil {
 		return j, schedule, nil, site.InField(management.FieldCronName, invalid)

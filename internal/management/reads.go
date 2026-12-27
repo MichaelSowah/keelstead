@@ -391,6 +391,7 @@ var AuditEvents = map[string]bool{
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
 	"scheduler-disable.accepted": true, "scheduler-disable.transition": true,
+	"worker-save.accepted": true, "worker-save.transition": true,
 	"worker-enable.accepted": true, "worker-enable.transition": true,
 	"scheduler-enable.accepted": true, "scheduler-enable.transition": true,
 	"env-set.accepted": true, "env-set.transition": true,

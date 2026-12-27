@@ -38,6 +38,7 @@ type Selection struct {
 	Replicas    int          `json:"replicas,omitempty"`
 	Drain       int          `json:"drainSeconds,omitempty"`
 	Queues      string       `json:"queues,omitempty"`
+	Command     string       `json:"command,omitempty"`
 	StageDomain string       `json:"stageDomain,omitempty"`
 	Baseline    string       `json:"baselineId,omitempty"`
 	Policy      string       `json:"policyId,omitempty"`
@@ -244,7 +245,7 @@ func StageVerb(op string) string {
 }
 func ProcessAction(op string) bool {
 	switch op {
-	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
+	case SaveWorker, "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		return true
 	}
 	return false
@@ -319,6 +320,9 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, p.Migrate
 	case SaveCommands, SaveCron:
 		domain = false
+	case SaveWorker:
+		// Only a command that a person wrote needs an approval.
+		domain, password = false, p.Definition == OwnWorker
 	case RemoveCron, PauseCron, ResumeCron:
 		domain, password = false, false
 	case "setup":
@@ -532,6 +536,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case RoutingApply:
 		ok = take("draft") && in.RoutingDraft > 0
+	case SaveWorker:
+		ok = take("group") && site.ValidGroup(in.Group) && take("replicas") && in.Replicas >= 1 && in.Replicas <= site.MaxReplicas &&
+			take("definitionId") && take("drainSeconds") && in.Drain >= 1 && in.Drain <= 60
+		if in.Definition == OwnWorker {
+			// The review says what is wrong with the command.
+			ok = ok && take("command") && in.Command != ""
+		} else {
+			if in.Definition == "laravel-queue-v1" {
+				take("queues")
+			}
+			ok = ok && ResolveDefinition("worker", in.Definition, in.Group, in.Queues) != nil
+		}
 	case "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable":
 		ok = true
 		role, _, _ := strings.Cut(op, "-")
@@ -618,7 +634,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

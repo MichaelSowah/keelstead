@@ -48,6 +48,8 @@ func TestActionRequirements(t *testing.T) {
 		{op: "database-app-password", body: M{"database": "orders"}},
 		{op: "env-unset", body: M{"name": "VALUE"}, want: []string{"password"}},
 		{op: "worker-enable", body: M{"group": "default", "replicas": 1, "definitionId": "laravel-queue-v1", "drainSeconds": 30}},
+		{op: "worker-save", body: M{"group": "default", "replicas": 1, "definitionId": "laravel-queue-v1", "queues": "high,default", "drainSeconds": 30}},
+		{op: "worker-save", body: M{"group": "default", "replicas": 1, "definitionId": "own", "command": "php glueful queue:work", "drainSeconds": 30}, want: []string{"password"}},
 		{op: "worker-disable", body: M{"group": "default"}},
 		{op: "worker-scale", body: M{"group": "default", "replicas": 2}},
 		{op: "scheduler-enable", body: M{"definitionId": "laravel-scheduler-v1", "drainSeconds": 30}},

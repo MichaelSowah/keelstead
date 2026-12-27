@@ -76,21 +76,37 @@ func DefinitionID(p site.Process) string {
 	return ""
 }
 
+// SaveWorker creates a worker group or changes all of it in one job. The old
+// workers finish their work before the new ones start.
+const SaveWorker = "worker-save"
+
+// OwnWorker is the definition of a worker that runs a command of its own.
+const OwnWorker = "own"
+
+// FieldCommand is the command of a form that a refusal is about.
+const FieldCommand = "command"
+
 type ProcessSlot struct {
 	Slot  int    `json:"slot"`
 	State string `json:"state"`
 }
 type ProcessGroup struct {
-	Group      string        `json:"group"`
-	Definition string        `json:"definitionId"`
-	Drain      int           `json:"drainSeconds"`
-	Saved      int           `json:"savedReplicas,omitempty"`
-	Desired    int           `json:"desired"`
-	Running    int           `json:"running"`
-	Unknown    int           `json:"unknown"`
-	Draining   int           `json:"draining"`
-	State      string        `json:"state"`
-	Slots      []ProcessSlot `json:"slots,omitempty"`
+	Group      string `json:"group"`
+	Definition string `json:"definitionId"`
+	Drain      int    `json:"drainSeconds"`
+	Saved      int    `json:"savedReplicas,omitempty"`
+	Desired    int    `json:"desired"`
+	Running    int    `json:"running"`
+	Unknown    int    `json:"unknown"`
+	Draining   int    `json:"draining"`
+	State      string `json:"state"`
+	// Command and Queues are what the group runs. Hidden says that it was saved
+	// in the terminal, where a command may hold something private. The next save
+	// on the screen shows it.
+	Command []string      `json:"command,omitempty"`
+	Queues  string        `json:"queues,omitempty"`
+	Hidden  bool          `json:"hidden,omitempty"`
+	Slots   []ProcessSlot `json:"slots,omitempty"`
 }
 type Processes struct {
 	Definitions []Definition   `json:"definitions"`
@@ -101,4 +117,6 @@ type Processes struct {
 	Blocker     string         `json:"blocker,omitempty"`
 	Eligible    bool           `json:"eligible"`
 	Stopped     bool           `json:"stopped"`
+	// Upgrade is the command that makes room for workers with an own command.
+	Upgrade string `json:"upgrade,omitempty"`
 }

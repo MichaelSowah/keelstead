@@ -21,7 +21,7 @@ const SaveCommands = "commands-save"
 // commandsAction reports a body that can hold commands.
 func commandsAction(action string) bool {
 	action = strings.TrimSuffix(action, "_preview")
-	return action == SaveCommands || action == SaveCron
+	return action == SaveCommands || action == SaveCron || action == SaveWorker
 }
 
 // CommandState is the newest set of a site. Approved is false after a restore,

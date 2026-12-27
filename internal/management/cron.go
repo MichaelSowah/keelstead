@@ -42,7 +42,6 @@ func CronRead(action string) bool { return action == "cron" || action == "cron_r
 const (
 	FieldCronName     = "name"
 	FieldCronSchedule = "schedule"
-	FieldCronCommand  = "command"
 )
 
 // CronInput is a job as a person enters it. A new one has no ID.

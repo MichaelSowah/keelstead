@@ -44,6 +44,7 @@ func (m SiteManager) ManagementProcesses(ctx context.Context, id string, page, s
 	var s site.Site
 	var ps []site.Process
 	groups := map[string]management.ProcessGroup{}
+	var shown map[string]bool
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		s, e = db.ActiveEnvironment(ctx, id)
@@ -72,6 +73,14 @@ func (m SiteManager) ManagementProcesses(ctx context.Context, id string, page, s
 			} else if owner != "" {
 				out.Owner = "active"
 			}
+		}
+		if shown, e = db.ShownWorkers(s); e != nil {
+			return e
+		}
+		if ready, e := db.CommandsReady(); e != nil {
+			return e
+		} else if !ready {
+			out.Upgrade = commandsUpgrade
 		}
 		saved, e := db.SuspendedProcesses(ctx, s)
 		if e != nil {
@@ -126,7 +135,9 @@ func (m SiteManager) ManagementProcesses(ctx context.Context, id string, page, s
 			}
 			r = groups[p.Group]
 		}
-		r.Definition = management.DefinitionID(p)
+		if r.Definition = management.DefinitionID(p); p.Role == "worker" {
+			describeWorker(&r, p, shown[p.Generation])
+		}
 		r.Drain = p.GraceSeconds
 		state := "stopped"
 		if !s.Stopped {
