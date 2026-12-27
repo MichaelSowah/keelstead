@@ -4,11 +4,14 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -160,6 +163,42 @@ func (m SiteManager) filled(t *testing.T, id string) (inv, act map[string][]stri
 	return inv, act
 }
 
+// filledCopy restores a filled site under another name. It has everything, but
+// nothing of it works before somebody approves it.
+func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path string, original site.Site) {
+	t.Helper()
+	before := siteRows(t, m.host.database(), original.ID)
+	var plan ImportPlan
+	var err error
+	for range 2 {
+		plan, err = m.RestoreSite(t.Context(), receipt, path, "copy.test", plan.Confirmation, bytes.NewReader(read(t, from.host.key())))
+		must(t, err)
+	}
+	s, err := m.recorded("copy.test")
+	must(t, err)
+	if s.ID == original.ID || s.Route == nil || len(s.Route.Names)+len(s.Route.Certificates) != 0 || !reflect.DeepEqual(s.Route.Rules, original.Route.Rules) {
+		t.Fatalf("%+v", s.Route)
+	}
+	if w := m.waitingNames(t, s); len(w.Names) != 1 || len(w.Certificates) != 1 {
+		t.Fatalf("%+v", w)
+	}
+	commands, err := m.ManagementCommands(t.Context(), s.ID)
+	must(t, err)
+	if commands.Approved || len(commands.Commands) != 1 {
+		t.Fatalf("%+v", commands)
+	}
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		jobs, err := db.CronJobs(s.ID)
+		if len(jobs) != 1 || jobs[0].Enabled || jobs[0].Approved {
+			t.Fatalf("%+v", jobs)
+		}
+		return err
+	}))
+	if after := siteRows(t, m.host.database(), original.ID); !reflect.DeepEqual(after, before) {
+		t.Errorf("the original changed:\n%v\n%v", before, after)
+	}
+}
+
 // A server with sites from v0.4.2 takes both upgrades and loses nothing. With
 // everything that v0.4.4 adds, a backup of it opens on another server. A site
 // that is removed for good leaves nothing behind, and its neighbor stays as it is.
@@ -225,6 +264,16 @@ func TestFilledServer(t *testing.T) {
 		pair.Clear()
 		return err
 	}))
+
+	// The same site alone, beside the restored one and on an empty server.
+	one, _, data := openBackup(t, m, key, shop.Domain)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	empty, _, _ := deploymentLabKey(t, 32)
+	empty.connect = m.connect
+	for _, server := range []SiteManager{target, empty} {
+		server.filledCopy(t, m, one.ID, path, shop)
+	}
 
 	must(t, m.Delete(t.Context(), shop.Domain, Confirmation(shop)))
 	x := crashPurger(m)
