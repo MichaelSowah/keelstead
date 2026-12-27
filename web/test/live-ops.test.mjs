@@ -67,6 +67,12 @@ test('the parts exist at once, survive a refresh and are gone after sign-out', a
   s.login = true
   assert.equal(curr.value.ops, undefined)
 })
+test('the server says which name is the main one', async (t) => {
+  const { c, ops } = await openConsole(t, 'Domains & SSL')
+  c.domains.value = [{ ...name('shop.test'), main: undefined, mode: 'redirect' }, { ...name('www.shop.test'), main: true }]
+  await c.refresh()
+  assert.deepEqual(ops.domains.rows.map((r) => [r.name, r.main]), [['www.shop.test', true], ['shop.test', false]])
+})
 test('adding looks up DNS first and sends once, also after a lost answer', async (t) => {
   const { api, ops } = await openConsole(t, 'Domains & SSL')
   const d = ops.domains

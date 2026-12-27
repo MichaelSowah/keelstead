@@ -12,7 +12,8 @@ const saved = { add: 'Domains added.', edit: 'Domain saved.', remove: 'Domain re
 const day = (time) => time ? time.slice(0, 10) : ''
 
 export const domainRow = (d, site) => ({
-  name: d.domain, main: d.main ?? d.domain === site.name, mode: d.mode || 'serve', source: d.source || 'automatic',
+  // The server leaves main out when it is false. An older one has no name.
+  name: d.domain, main: d.name ? !!d.main : d.domain === site.name, mode: d.mode || 'serve', source: d.source || 'automatic',
   issuer: d.source === 'imported' ? d.issuer : issuers[d.issuer], expiresAt: day(d.expiresAt), status: d.status, fingerprint: d.fingerprint || '', dns: d.dns || ''
 })
 // What a review says that the person must know before confirming.
