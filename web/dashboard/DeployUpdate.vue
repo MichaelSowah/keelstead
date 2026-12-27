@@ -3,6 +3,9 @@ import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { versions } from './data.js'
+import ImageAccess from './ImageAccess.vue'
+import ServingFields from './ServingFields.vue'
+import {runtimeProblem} from './runtime.js'
 import FlowSelect from './FlowSelect.vue'
 const { s, go, clone } = useDashboard()
 // The console passes its own flow. Fields it cannot send yet stay disabled.
@@ -18,8 +21,10 @@ const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || p
 // its migrations cannot run.
 const laravel = computed(() => s.live ? plan.a.db.find((d) => d.main)?.migrations : a.settings['Build preset'] === 'Laravel')
 const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
+const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function stage() {
-  clone(a, null, plan.source + ' · ' + plan.title, plan.migration)
+  if(plan.kind==='image' && !s.access.allowed(plan.source))return
+  clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'')
 }
 </script>
 <template>
@@ -67,6 +72,7 @@ function stage() {
           <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
             :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
+        <ImageAccess v-if="plan.kind==='image'" :connected="!!s.access" :info="s.access?.image(plan.source)" @action="(...args)=>s.access.open(...args)"/>
         <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
@@ -77,6 +83,7 @@ function stage() {
           :items="a.type === 5 ? ['26', '24'] : versions[a.kind]"
         />
       </template>
+      <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
       <template v-if="plan.migration">
         <h3>Database change</h3>
         <p>
@@ -108,10 +115,10 @@ function stage() {
       <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.kind === 'git'" class="btn" variant="link" :disabled="!!databaseIssue" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="!s.live && ['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>

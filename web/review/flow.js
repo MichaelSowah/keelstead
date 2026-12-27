@@ -2,6 +2,8 @@
 // upload a file, retain a secret value or navigate to an operator-entered URL.
 import { dataMessages } from '../src/dataMessages.ts'
 import { databaseBlock, databaseProblem, nameProblem, driverMessage } from '../dashboard/database.js'
+import {current,stampRelease,applyRuntime,pendingLimits} from './runtime.js'
+import {runtimeError} from '../dashboard/runtime.js'
 import { sampleDatabase, applySaved } from './databases.js'
 import { reactive, watch } from 'vue'
 import {
@@ -63,6 +65,7 @@ function buildSite(f) {
   }
   if (a.container) {
     a.settings['HTTP port'] = String(f.port)
+    a.settings['Grace period'] = '15 seconds'
     a.settings['Health path'] = f.health
     a.settings['Memory limit'] = f.memory + ' MB'
     if (f.database) {
@@ -87,6 +90,7 @@ function buildSite(f) {
         })
     }
   }
+  stampRelease(a)
   return a
 }
 const secret = (name) => ({ name, value: null, secret: true, hidden: false, pending: false })
@@ -148,6 +152,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const f = flow.form
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
+    if(f.source==='image' && !s.access.allowed(f.image))return
     const a = buildSite(f)
     const db = a.db[0]
     if (db) {
@@ -213,6 +218,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.plan = {
       a,
       kind,
+      active:current(a),serving:{},
       revision: a.rev,
       stopped: a.stopped,
       origin: s.page,
@@ -238,6 +244,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function deploy() {
     const p = flow.plan
     const { a, source, kind, migrate } = p
+    if(kind==='image' && !s.access.allowed(source))return
+    if(p.serving.healthPath==='/missing')return p.error=runtimeError({code:'checks_failed',...p.active,...p.serving})
     const backup = migrate || p.backup
     if (backup && databaseBlock(a)) return (p.error = databaseBlock(a))
     if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
@@ -251,7 +259,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const steps = []
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
     steps.push(['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source])
-    steps.push(['Testing the update privately', 'GET ' + (a.container ? a.settings['Health path'] : '/')])
+    steps.push(['Testing the update privately', 'GET ' + (p.serving.healthPath || a.settings['Health path'] || '/')])
     if (migrate) steps.push(['Running database migrations', 'Verified backup · r' + a.rev])
     steps.push([
       a.privatePreview ? 'Updating the preview' : 'Switching visitors to the update',
@@ -322,10 +330,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
+        applyRuntime(a,r.serving)
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
         if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
         a.updated = true
       }
+      if(a.sourceKind==='image'||r.kind==='image')s.access.use(a.settings.Source,a)
       task.state = 'Succeeded'
       r.status = 'done'
       r.message = creating
@@ -460,6 +470,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function restart(a, combined = false) {
     if (!a.container || a.stopped || a.retired || deploying(a)) return
+    pendingLimits(a)
     const applying = a.restartRequired
     applySaved(a)
     a.environmentMessage = applying ? 'Restart complete. All saved variables are in use.' : ''

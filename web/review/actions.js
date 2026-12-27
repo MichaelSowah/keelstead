@@ -1,4 +1,7 @@
 // Simulated actions for the design review. The installed console never imports this file.
+import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
+import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
+import {sampleAccess} from './access.js'
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from '../dashboard/serving.js'
 import { versions } from '../dashboard/data.js'
@@ -13,6 +16,8 @@ export function reviewActions(ctx) {
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
+  s.access=sampleAccess(s)
+  s.runtime=reviewRuntime(s,activate)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
   function route() {
@@ -135,13 +140,15 @@ export function reviewActions(ctx) {
   }
   function leaveAuth() {
     const target = history.state?.returnTo || '#/sites'
+    s.access.close()
     s.login = false
     s.register = false
     s.expired = false
     s.scenario = ''
     history.replaceState(null, '', target)
   }
-  function login({ name, email }) {
+  function login({ name, email, code }) {
+    if(!name && !s.access.login(code))return
     if (name) {
       readAdminSetup()
       if (!s.register || !s.canCreateAdmin) return route()
@@ -372,7 +379,7 @@ export function reviewActions(ctx) {
       [0.68, 0.82, 0.76, 0.73]
     ][i][s.range]
   }
-  function clone(a, candidate = null, update = '', migration = false) {
+  function clone(a, candidate = null, update = '', migration = false,serving={},image='') {
     if (databaseBlock(a)) return note(databaseBlock(a))
     const existing = a.stage
     const fields = [
@@ -397,6 +404,7 @@ export function reviewActions(ctx) {
       (v) => {
         const stage = makeStage(a, v['Staging domain'], v['Runtime version'], v.Database)
         Object.assign(stage, {
+          serving:{...current(a),...v.serving},image,
           uploads: v.Uploads,
           expires: v.Expiry,
           checks: false,
@@ -428,6 +436,10 @@ export function reviewActions(ctx) {
           ? upstreamError(v['Separate upstream']) ||
             (new URL(v['Separate upstream']).origin === a.settings.Upstream ? 'Choose a separate upstream.' : '')
           : ''
+    const validate=modal.value.validate
+    stageFields(a,current(a),serving)
+    const validateStage=modal.value.validate
+    modal.value.validate=v=>validate(v)||validateStage(v)
   }
   function testStage(a) {
     const st = a.stage
@@ -441,18 +453,29 @@ export function reviewActions(ctx) {
       if (a.stage === st) flow.result(a, 'Staging checks passed.', 'Staging')
     }, 1400)
   }
+  function stageFields(a,base,changes,image=false){
+    if(!a.container && a.type!==4)return
+    Object.assign(modal.value,{active:base,image,validate(v){
+      if(image&&!s.access.allowed(v['Release image']))return 'Check access to the private image.'
+      if(v.serving?.healthPath==='/missing')return runtimeError({code:'checks_failed',...base,...v.serving})
+      return Object.entries(v.serving||{}).map(([k,x])=>runtimeProblem(k,x)).find(Boolean)
+    }})
+    modal.value.values.serving={...changes}
+  }
   function changeStage(a) {
     const st = a.stage
     form(
       'Staging release',
       [
         ...(versions[a.kind] ? [['Runtime version', versions[a.kind]]] : []),
+        ...(a.container && a.sourceKind!=='git'?['Release image']:[]),
         'Release label',
         ['Migration', ['No migration', 'Additive migration', 'Incompatible migration']],
         ['Outbound traffic', ['Blocked', 'Test services only']]
       ],
       {
         'Runtime version': st.version,
+        'Release image':st.image||a.settings.Source,
         'Release label': st.source,
         Migration: st.migration,
         'Outbound traffic': st.egress
@@ -460,7 +483,8 @@ export function reviewActions(ctx) {
       (v) => {
         Object.assign(st, {
           version: v['Runtime version'],
-          source: v['Release label'],
+          source: v['Release label'],image:v['Release image'],
+          serving:{...current(a),...st.serving,...v.serving},
           migration: v.Migration,
           checks: false,
           revision: st.revision + 1,
@@ -471,6 +495,7 @@ export function reviewActions(ctx) {
       'Update staging',
       'Settings apply only to the private environment. Rerun checks after changing the release.'
     )
+    stageFields(a,st.serving||current(a),{},a.container && a.sourceKind!=='git')
   }
   function makeBackup(a) {
     const copy = {
@@ -497,10 +522,12 @@ export function reviewActions(ctx) {
       a.environmentMessage = 'The new release is using all saved variables.'
       applySaved(a)
     }
+    if(variablesCurrent)pendingLimits(a)
     a.rev++
     a.version = version
     a.stopped = false
     a.releases.unshift({ rev: a.rev, title, age: 0, version, by: source })
+    stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
     if (!task) job(title, a.name)
   }
@@ -517,6 +544,8 @@ export function reviewActions(ctx) {
         makeBackup(a)
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
+        applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
+        if(st.image)a.settings.Source=st.image
         activate(a, 'Promoted from staging', st.version)
         if (st.reviewUpdate) a.updated = true
         a.stage = null
@@ -525,6 +554,7 @@ export function reviewActions(ctx) {
       {
         facts: [
           ['Production', a.name],
+          ...servingChanges(current(a),st.serving),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
           ['Database', st.migration],
@@ -545,6 +575,7 @@ export function reviewActions(ctx) {
       () => {
         if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
         if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+        applyRuntime(a,r)
         activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
         flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
       },
@@ -552,6 +583,7 @@ export function reviewActions(ctx) {
         facts: [
           ['Current', 'r' + a.rev],
           ['Target', 'r' + r.rev + ' · ' + r.title],
+          ...servingChanges(current(a),r,true),
           ...(r.changedVariables?.length ? [['Variables changed since then', r.changedVariables.join(', ')]] : [])
         ]
       }
@@ -867,8 +899,7 @@ export function reviewActions(ctx) {
   function accountEdit() {
     edit('Operator profile', s.settings, [
       'Display name',
-      ['Time zone', ['Africa/Accra', 'UTC', 'Europe/London']],
-      ['Two-factor login', enabled]
+      ['Time zone', ['Africa/Accra', 'UTC', 'Europe/London']]
     ])
   }
   function serverReload() {

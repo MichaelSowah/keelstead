@@ -14,6 +14,7 @@ import FileManager from './FileManager.vue'
 import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
+import AccessDialog from './AccessDialog.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
 import NotConnected from './NotConnected.vue'
@@ -35,7 +36,7 @@ export default {
     SettingsPanels,
     DashboardDialogs,
     KeelsteadLogo,
-    AuthPage
+    AccessDialog, AuthPage
   },
   setup: provideDashboard
 }
@@ -79,12 +80,17 @@ export default {
         :email="s.previewEmail"
         :live="s.live"
         :failure="s.authFailure"
-        :busy="s.authBusy"
+        :busy="s.authBusy" :two-factor="s.access?.enabled" :retry-after="s.access?.retryAfter"
         @submit="login"
         @switch="switchAuth"
       />
       <div v-else class="workSpace" :inert="s.mobile">
         <main class="frame">
+          <div class="banner taskRow bottom" v-if="s.access?.warning" role="status">
+            Someone entered your password with a wrong code.
+            <UButton class="link" variant="link" @click="s.access.open('password')">Change password</UButton>
+            <UButton class="ic" variant="link" aria-label="Dismiss warning" @click="s.access.warning=false"><Icon name="x"/></UButton>
+          </div>
           <slot name="walkthrough" :area="s.area" />
           <SitesView />
           <template v-if="curr && s.area === 'site'">
@@ -140,6 +146,10 @@ export default {
         </main>
       </div>
       <DashboardDialogs v-if="!s.live || !s.login" />
+      <AccessDialog v-if="!s.login && s.access?.dialog" :key="s.access.dialog.kind" :model="s.access" :sample="!s.live"
+        @action="s.access.open" @submit="s.access.submit" @close="s.access.close">
+        <template v-if="$slots.qr" #qr="info"><slot name="qr" v-bind="info"/></template>
+      </AccessDialog>
       <div id="notice" v-if="s.notice && !modal && !s.login" role="status">
         <Icon name="circle-check" />
         {{ s.notice }}

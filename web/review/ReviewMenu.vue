@@ -5,7 +5,16 @@ const flow = s.flow
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
-    <details v-if="flow.page === 'update'" class="reviewScenarios">
+    <details v-if="s.area==='server' && ['Panel access','Integrations'].includes(s.tab)" class="reviewScenarios">
+      <summary>Design review</summary>
+      <fieldset>
+        <legend>Registry access</legend>
+        <label><input type="checkbox" v-model="s.access.enabled"/> Two-factor login on</label>
+        <label><input type="checkbox" v-model="s.access.upgrade"/> Upgrade required</label>
+        <label v-for="row in s.access.rows"><input type="checkbox" v-model="row.lastCheck" true-value="refused" false-value="ok"/> Refuse {{row.registry}}/{{row.owner}}</label>
+      </fieldset>
+    </details>
+    <details v-else-if="flow.page === 'update'" class="reviewScenarios">
       <summary>
         <Icon name="flask-conical" :size="15" />Design review
         <span v-if="flow.plan.scenario !== 'success'">· Failure selected</span>

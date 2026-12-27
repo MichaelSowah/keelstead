@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
+import ImageAccess from './ImageAccess.vue'
 import DatabaseEngine from './DatabaseEngine.vue'
 import FlowSelect from './FlowSelect.vue'
 import './styles/siteDraft.css'
@@ -151,6 +152,7 @@ async function submit() {
             />
             <small>Requests to this site will go to this service.</small>
           </label>
+          <ImageAccess v-if="f.source==='image'" :connected="!!s.access" :info="s.access?.image(f.image)" @action="(...args)=>s.access.open(...args)"/>
         </section>
 
         <section class="card">
@@ -201,13 +203,7 @@ async function submit() {
               :items="f.type === 5 ? ['26', '24'] : versions[kind]"
               v-bind="byImage"
             />
-            <FlowSelect
-              v-if="f.type === 0"
-              label="Engine"
-              v-model="f.engine"
-              :items="['FrankenPHP', 'PHP-FPM']"
-              v-bind="byImage"
-            />
+            <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
             <FlowSelect
               v-if="f.type === 0"
               label="Build preset"

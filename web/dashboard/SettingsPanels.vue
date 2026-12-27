@@ -6,10 +6,12 @@ import CataloguePanel from '../src/live/CataloguePanel.vue'
 import SiteResult from './SiteResult.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
+import RuntimeSettings from './RuntimeSettings.vue'
+import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -19,6 +21,14 @@ export default {
 }
 </script>
 <template>
+  <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow">
+    <strong>Two-factor login</strong>
+    <span v-if="s.access" class="badge">{{s.access.enabled?'On':'Off'}}</span>
+    <small v-if="s.access?.since">Since {{s.access.since.slice(0,10)}} UTC</small>
+    <UButton class="btn smallbtn" variant="link" :disabled="!s.access" :title="!s.access?'Not connected yet':undefined" @click="s.access.open(s.access.enabled?'disable':'enable')">Turn {{s.access?.enabled?'off':'on'}}</UButton>
+  </section>
+  <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card"
+    :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
   <DashboardPanel
     v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
@@ -111,7 +121,12 @@ export default {
       </dl>
     </div>
     <div class="pad config" v-if="recs?.config">
-      <div class="between">
+      <RuntimeSettings v-if="title==='Runtime' && s.runtime" :key="curr.id"
+        :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :php="curr.php"
+        :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
+        :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
+        v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)"/>
+      <div v-else class="between">
         <h2>{{ recs.config }}</h2>
         <UButton
           variant="link"
@@ -180,12 +195,13 @@ export default {
         </form>
       </template>
       <template v-else>
-        <p v-if="recs.tip">{{ recs.tip }}</p>
-        <dl>
+        <p v-if="recs.tip && !(title==='Runtime' && s.runtime)">{{ recs.tip }}</p>
+        <dl v-if="!(title==='Runtime' && s.runtime)">
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
-              <small v-if="recs.locked?.includes(k)">Not connected yet</small>
+              <small v-if="k==='Engine' && curr?.php">Set by the image</small>
+              <small v-else-if="recs.locked?.includes(k)">Not connected yet</small>
               <small v-else-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
             </dt>
             <dd>{{ v }}</dd>
@@ -207,6 +223,11 @@ export default {
           <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
+      <div v-if="s.live && title==='Runtime' && !s.runtime" class="taskRow taskGap">
+        <UButton class="primary" variant="link" disabled title="Not connected yet">Save and restart</UButton>
+        <UButton class="btn" variant="link" disabled title="Not connected yet">Save for later</UButton>
+        <small>Not connected yet</small>
+      </div>
       <SiteResult v-if="p === 'Settings' && curr" place="Settings" />
     </div>
     <RecordTable

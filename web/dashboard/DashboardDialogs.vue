@@ -6,8 +6,10 @@ import { useDashboard } from './context.js'
 import AuditExport from '../src/live/AuditExport.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
+import ImageAccess from './ImageAccess.vue'
+import ServingFields from './ServingFields.vue'
 import ReviewPassword from './ReviewPassword.vue'
-export default { components: { AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
+export default { components: { ImageAccess, ServingFields, AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
     permissions() { return permissions },
     longReview() {
@@ -179,6 +181,8 @@ export default { components: { AuditExport, ApplicationDialog, DeploymentDialog,
                 required
               />
             </label>
+            <ImageAccess v-if="modal.image" connected :info="s.access.image(f['Release image'])" @action="(...args)=>s.access.open(...args)"/>
+            <ServingFields v-if="modal.active" :active="modal.active" :changes="f.serving" :proxy="curr?.type===4" @change="f.serving=$event"/>
             <p v-if="f.Type === 'Secret'">Use a fictional value. The saved preview shows a mask.</p>
             <label v-if="f.Schedule === 'Custom'">
               Cron expression

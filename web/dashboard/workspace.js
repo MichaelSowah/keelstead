@@ -32,7 +32,7 @@ const sectionInfo = {
 const fieldHelp = {
   Engine: 'The process that serves PHP requests.',
   'PHP version': 'Test runtime changes in staging before promotion.',
-  'Memory limit': 'Maximum memory available to each PHP script.',
+  'Memory limit': 'Memory for the whole site container.',
   'PHP threads': 'Number of threads available to handle requests.',
   'Max execution time': 'Time limit for a script to run, in seconds.',
   'Max input time': 'Time limit for parsing request data, in seconds.',

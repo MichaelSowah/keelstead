@@ -348,6 +348,8 @@ export function createModel(source) {
                           : site.settings.Source
                     ],
                     ['Build', site.container ? 'Pinned digest · ' + site.id + '-' + r.rev : 'Revision ' + r.rev],
+                    ...(r.port?[['HTTP port',r.port]]:[]),
+                    ...(r.healthPath?[['Health path',r.healthPath]]:[]),
                     ['Actor', r.by],
                     ['Revision', r.rev],
                     ['Version', r.version],
@@ -597,10 +599,9 @@ export function createModel(source) {
           'Panel domain',
           ['Basic authentication', enabled],
           ['Tunnel only', ['Enabled']],
-          ['Two-factor login', enabled],
           ['Session timeout', ['15 minutes', '30 minutes', '60 minutes']]
         ],
-        'Private SSH tunnel only. Two-factor login is a future control. No public listener is opened.'
+        'Private SSH tunnel only. No public listener is opened.'
       )
     // A source with one built-in account gives its own Edit; adding and
     // removing users stay off until it provides them.
@@ -749,7 +750,7 @@ export function createModel(source) {
       const fields = a.runtimeFields ?? [
         ...(a.php
           ? [
-              ['Engine', ['FrankenPHP', 'PHP-FPM']],
+              'Engine',
               ['PHP version', versions.PHP],
               ['Build preset', presets],
               'Memory limit',
@@ -770,25 +771,11 @@ export function createModel(source) {
         ...(a.php ? ['HTTP port'] : []),
         ...(a.container ? ['Health path', 'Source'] : [])
       ]
-      const current = { ...a.settings, Engine: s.live ? undefined : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
+      const current = { ...a.settings, Engine: a.php ? 'FrankenPHP' : a.runtime, 'PHP version': a.version || undefined, ...a.pending }
       const keys = fields.map((f) => (Array.isArray(f) ? f[0] : f))
       const values = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const spec = conf('Runtime settings', values, fields, 'Test runtime changes in staging before promoting them.')
-      // Only the sample adapter may create simulated candidates.
       if (source.connected) return provided.runtimeSettings(a, spec)
-      spec.edit = () =>
-        form(
-          'Runtime settings',
-          fields,
-          values,
-          (v) => {
-            a.pending = { ...a.pending, ...v }
-            record('Candidate settings saved', a.name)
-          },
-          'Save candidate',
-          'Production stays unchanged until a tested release is promoted.'
-        )
-      spec.attrs = off('record')
       return spec
     }
     if (p === 'Environment') {

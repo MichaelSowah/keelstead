@@ -73,14 +73,14 @@ export default { setup: useDashboard }
           class="controlField"
           id="sitePort"
           v-model="directory.port"
-          :readonly="directory.portLocked"
+          :readonly="directory.portLocked || !!s.runtime"
           inputmode="numeric"
           :aria-invalid="!!directory.portError"
           aria-describedby="portHint"
           @keydown.esc="directory.reset()"
         />
         <div class="rootHint" :class="{ red: directory.portError }" id="portHint" aria-live="polite">
-          {{ directory.portLocked ? 'Read-only here' : directory.portError }}
+          {{ s.runtime?'Edit in Runtime':directory.portLocked ? 'Read-only here' : directory.portError }}
         </div>
       </div>
     </div>
