@@ -208,7 +208,8 @@ func commandTarget(db *inventory.Store, s site.Site) error {
 // that does not end well.
 func (x versionRun) run(ctx context.Context, want func(site.NumberedCommand) bool) error {
 	// An agent that stops leaves the command running. Nothing else may end it
-	// but its own limit.
+	// but its own limit, and above all not the request of an activation or a
+	// promotion, which can be cancelled. See TestActivationSurvivesCancel.
 	ctx = context.WithoutCancel(ctx)
 	d, runner, err := x.m.runner()
 	if err != nil {
@@ -556,6 +557,8 @@ func (m SiteManager) settleStep(ctx context.Context, db *inventory.Store, s site
 	if err = m.endStep(ctx, db, runner, s, run, r, state, m.stepSecrets(db, s)); err != nil {
 		return err
 	}
+	// Nothing resumes a version today, so its other commands could not start
+	// anyway. If one is ever resumed from the inventory, this is the only guard.
 	if err = db.SkipRest(v.ID); err != nil || state == inventory.StepOK {
 		return err
 	}
