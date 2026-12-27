@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -322,5 +323,40 @@ func TestCronRunsTwice(t *testing.T) {
 	applyDeployment(t, h.SiteManager, h.site, "scheduler-disable", management.Selection{})
 	if s := h.jobs(t); s.Scheduler || s.Jobs[0].RunsTwice {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func TestCronTerminal(t *testing.T) {
+	h := cronLab(t)
+	job := h.job(t, "Reports", true)
+	ctx := t.Context()
+	go func() {
+		for len(h.engine.running()) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		h.engine.end(h.engine.running()[0], 4)
+	}()
+	r, e := h.RunCron(ctx, h.site.Domain, "Reports")
+	must(t, e)
+	if r.State != "failed" || *r.ExitCode != 4 || !strings.HasPrefix(CronSummary(r), "failed with exit code 4 after") {
+		t.Fatalf("%+v", r)
+	}
+	must(t, h.SwitchCron(ctx, h.site.Domain, job, false))
+	if h.jobs(t).Jobs[0].On {
+		t.Fatal("still on")
+	}
+	if e = h.SwitchCron(ctx, h.site.Domain, "Other", true); e == nil || !strings.Contains(e.Error(), "Other") {
+		t.Fatal(e)
+	}
+	labSQL(t, h.SiteManager, "UPDATE cron_jobs SET approved=0")
+	if e = h.SwitchCron(ctx, h.site.Domain, "Reports", true); e == nil || !strings.Contains(e.Error(), "came from a backup") {
+		t.Fatal(e)
+	}
+	// Nobody waits for it any more, and it goes on.
+	labSQL(t, h.SiteManager, "UPDATE cron_jobs SET approved=1")
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if r, e = h.RunCron(short, h.site.Domain, "Reports"); e != nil || r.State != "running" || len(h.engine.running()) != 1 {
+		t.Fatal(r, e)
 	}
 }
