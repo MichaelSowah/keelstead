@@ -65,6 +65,19 @@ stuck(){ # container, where
   return 1
 }
 
+# What a check leaves behind when it fails.
+evidence(){
+  echo '-- the server after the failure'
+  timeout -k 10 90 podman exec "$1" bash -c '
+    systemctl --failed --no-pager --plain
+    docker ps -a --format "{{.Names}} {{.Image}} {{.Status}}"
+    df -h / /var/lib/docker; free -m
+    keelstead agent status; keelstead site list; keelstead job list | tail -20
+    # Caddy says so much that the others would be lost between it.
+    journalctl -n 40 --no-pager -o short-precise -u caddy | cut -c1-500
+    journalctl -n 120 --no-pager -o short-precise -u keelstead-agent -u keelstead-api -u docker | cut -c1-500' 2>&1 || true
+}
+
 # Stop and start the whole guest each time the script inside asks for it.
 reboots(){ # name, script, first write to stop at
   local id limit log=$g/$1-turn.log
@@ -83,7 +96,7 @@ reboots(){ # name, script, first write to stop at
     case $(grep -m1 '^STOP-' "$log" || true) in
     STOP-HARD) timeout -k 10 60 podman kill "$id" >/dev/null || { stuck "$id" 'the hard stop'; return; } ;;
     STOP-CLEAN) timeout -k 10 150 podman stop -t 90 "$id" >/dev/null || { stuck "$id" 'the clean stop'; return; } ;;
-    *) local result=0; wait "$turn" || result=$?; cat "$log"; return "$result" ;;
+    *) local result=0; wait "$turn" || result=$?; cat "$log"; [[ $result = 0 ]] || evidence "$id"; return "$result" ;;
     esac
     limit=$((SECONDS+60))
     while kill -0 "$turn" 2>/dev/null; do
@@ -106,7 +119,7 @@ guest(){ # name, script and arguments
   podman cp "$g/lab" "$id:/root/lab"
   if [[ -f $g/$name.tar ]]; then podman exec -i "$id" tar xf - -C /root <"$g/$name.tar"; fi
   # shellcheck disable=SC2086
-  podman exec "$id" python3 -B "/root/lab/"$2
+  podman exec "$id" python3 -B "/root/lab/"$2 || { local result=$?; evidence "$id"; return "$result"; }
 }
 
 part(){ # Then restore the full backup of the sites on a replacement host.
