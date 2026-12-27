@@ -258,6 +258,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = db.MarkRecovered(s, src, id); e != nil {
 			return e
 		}
+		if e = db.ImportNames(s, src, raw, old, key); e != nil {
+			return e
+		}
 		s, e = db.Site(domain)
 		if e != nil {
 			return e

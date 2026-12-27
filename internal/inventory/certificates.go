@@ -41,6 +41,10 @@ func AddCertificate(tx *sql.Tx, job string, item site.Site, id string, key []byt
 	} else if other {
 		return site.ErrConflict
 	}
+	return saveCertificate(tx, job, item, id, key, p)
+}
+
+func saveCertificate(tx *sql.Tx, job string, item site.Site, id string, key []byte, p *certificate.Pair) error {
 	covers, err := json.Marshal(p.Covers)
 	if err != nil {
 		return err

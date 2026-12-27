@@ -299,15 +299,32 @@ func withoutNames(list []site.Certificate, names []string) (out []site.Certifica
 }
 
 // ReturnNames turns the further names and the certificates of a restored site on
-// again, in one change. It leaves out what another site took meanwhile and
-// returns those names. Before the site has its real name, they wait.
-func (m SiteManager) ReturnNames(ctx context.Context, db *inventory.Store, s site.Site) (dropped []string, err error) {
+// again, in one change. Before the site has its real name, they wait.
+func (m SiteManager) ReturnNames(ctx context.Context, domain string) (out ReturnedNames, err error) {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		out, err = m.returnNames(ctx, db, s)
+		return err
+	})
+	return out, err
+}
+
+// ReturnedNames says what came back after a restore.
+type ReturnedNames struct {
+	Names []string
+	// Dropped are names that another site took meanwhile.
+	Dropped []string
+	// Automatic are names whose imported certificate is expired or would now
+	// answer for another site. They get an automatic one.
+	Automatic []string
+}
+
+func (m SiteManager) returnNames(ctx context.Context, db *inventory.Store, s site.Site) (out ReturnedNames, err error) {
 	w, err := db.WaitingNames(s)
 	if err != nil || len(w.Names)+len(w.Certificates) == 0 {
-		return nil, err
+		return out, err
 	}
 	if s.Private || s.Recovery {
-		return nil, site.ErrPrivate
+		return out, site.ErrPrivate
 	}
 	route := site.Route{}
 	if s.Route != nil {
@@ -320,19 +337,20 @@ func (m SiteManager) ReturnNames(ctx context.Context, db *inventory.Store, s sit
 	for _, n := range w.Names {
 		reason, err := unfitName(db, s, management.AddNames, n.Name)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		switch {
 		case reason == "name_taken": // Someone added it again already.
 		case reason != "" || len(route.Names) >= site.MaxNames:
-			dropped = append(dropped, n.Name)
+			out.Dropped = append(out.Dropped, n.Name)
 		default:
 			route.Names = append(route.Names, n)
+			out.Names = append(out.Names, n.Name)
 		}
 	}
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer clear(key)
 	back := s
@@ -355,15 +373,16 @@ func (m SiteManager) ReturnNames(ctx context.Context, db *inventory.Store, s sit
 		}
 		pair, err := db.OpenCertificate(s, c, key)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		other, err := db.CoversOther(back, c.Covers)
 		if err != nil {
 			pair.Clear()
-			return nil, err
+			return out, err
 		}
 		if now := time.Now(); other || routing.ReservedCovers(c.Covers) || now.After(pair.NotAfter) || now.Before(pair.NotBefore) {
 			pair.Clear()
+			out.Automatic = append(out.Automatic, c.Names...)
 			continue
 		}
 		files[c.ID] = pair
@@ -375,9 +394,9 @@ func (m SiteManager) ReturnNames(ctx context.Context, db *inventory.Store, s sit
 			return errors.Join(inventory.DropWaitingIn(tx, s.ID), inventory.DropRetired(tx, s.ID))
 		}})
 	if err != nil {
-		return nil, err
+		return ReturnedNames{}, err
 	}
-	return dropped, nil
+	return out, nil
 }
 
 func newCertificateID() string { return uuid.NewString() }
