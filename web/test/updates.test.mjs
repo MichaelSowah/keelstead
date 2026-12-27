@@ -279,6 +279,10 @@ test('the saved commands are listed, and what is left out is named', async (t) =
   assert.deepEqual(server.updates[1], { digest: 'sha256:' + 'a'.repeat(64), label: 'Release r8', backup: true, omit: [2], expectedRevision: 7, planDigest: 'd'.repeat(64) })
   assert.equal(server.reauth.length, 0)
 })
+test('the database is the one that the server names, or none', async (t) => {
+  assert.equal((await openCommands(t, { database: 'app' })).plan.database, 'app')
+  assert.equal((await openCommands(t, { database: undefined })).plan.database, '')
+})
 test('commands that nobody approved after a restore run only when confirmed', async (t) => {
   const { server, plan, update } = await openCommands(t, { approved: false })
   assert(plan.commands.every((x) => !x.include))

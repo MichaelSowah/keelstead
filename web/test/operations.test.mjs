@@ -2,7 +2,7 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lineError, line, words } from '../dashboard/commands.js'
+import { databaseNote, lineError, line, words } from '../dashboard/commands.js'
 import { nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateIssue, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
@@ -114,4 +114,8 @@ test('needs attention names an imported certificate before and after its end', (
   // Keelstead renews these itself, and this end may have another reason.
   assert.equal(certificateIssue(row({ status: 'invalid', expiresAt: '2026-01-02', source: 'automatic' })), '')
   assert.equal(certificateIssue(row({ status: 'invalid' })), '')
+})
+test('the update names the database only when the commands get it', () => {
+  assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
+  assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
 })

@@ -23,6 +23,10 @@ const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || p
 // its migrations cannot run.
 const laravel = computed(() => s.live ? plan.a.db.find((d) => d.main)?.migrations : a.settings['Build preset'] === 'Laravel')
 const blocked = computed(() => s.live && !locked.value ? flow.migrationNote(laravel.value) : '')
+// The server names the database that the commands get. It can be another one
+// than the site has here, or none.
+const main = computed(() => a.db.find((d) => d.main))
+const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
   if(!plan.commands)return flow.deploy()
@@ -99,8 +103,8 @@ function stage() {
       </template>
       <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :note="plan.servingNote" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
       <template v-if="plan.commands">
-       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="a.db.find(d=>d.main)" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
-       <p v-if="plan.migrate && a.db.some(d=>d.main && d.engine==='mysql-8.0')">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
+       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="database" :listed="!!main" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
+       <p v-if="plan.migrate && database && main?.engine==='mysql-8.0'">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
       </template>
       <template v-else>
       <div v-if="a.container" class="taskRow">

@@ -1,3 +1,10 @@
+// What the deploy form says when the server names no database for the commands.
+// With a database of Keelstead the site has its own connection, or it does not
+// use the new database yet. The server does not say which.
+export const databaseNote = (listed) =>
+  listed
+    ? 'This site does not use its Keelstead database now. If it uses its own database connection, Keelstead has no backup of that database.'
+    : 'Keelstead has no database for this site. If it uses its own database connection, Keelstead has no backup of that database.'
 export const laravelMigration = 'php artisan migrate --force'
 // The same characters and rules as CommandWords in internal/site/command.go.
 // Only a space and a tab separate words, and nothing invisible gets through.

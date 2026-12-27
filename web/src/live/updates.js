@@ -238,6 +238,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       plan.canSave = !x.upgrade
       plan.commandNote = upgradeNote(x.upgrade) || 'No commands saved.'
       plan.approved = x.approved === true
+      plan.database = x.database || ''
       plan.commands = x.upgrade || !plan.set ? undefined : [...(x.migration ? [{ ...x.migration, migration: true, position: 0 }] : []), ...x.commands.map((c, i) => ({ ...c, position: i + 1 }))]
         .map((c) => ({ ...c, include: plan.approved }))
       if (plan.commands?.some((c) => c.migration && c.include)) plan.migrate = plan.backup = true
