@@ -1,6 +1,7 @@
 // One sentence for each refusal of the site screens: domains, routing,
 // commands, cron jobs and workers. Reviews and job results share them.
 export const inventoryUpgrade = 'keelstead inventory upgrade --to=32'
+export const upgradeNote = (command?: string) => command ? 'Run ' + inventoryUpgrade + ' on the server to use this here.' : ''
 const needs32 = 'Upgrade the server’s inventory first: ' + inventoryUpgrade
 
 export const domainMessages: Record<string, string> = {

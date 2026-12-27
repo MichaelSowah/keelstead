@@ -29,7 +29,9 @@ const main = computed(() => state.value.rows.find((r) => r.main))
 const blocked = computed(
   () =>
     (kind.value === 'add' && (!names.value.length || !!problem.value)) ||
-    (kind.value === 'install' && !!state.value.review?.missing.length)
+    (kind.value === 'install' && !!state.value.review?.missing.length) ||
+    // A live site says first what these three do.
+    (['remove', 'main', 'automatic'].includes(kind.value) && !!state.value.open && !state.value.facts)
 )
 const problem = computed(() => {
   if (kind.value !== 'add') return ''
@@ -38,10 +40,13 @@ const problem = computed(() => {
     if (!validName(n)) return 'Enter complete domain names without wildcards or paths.'
     if (state.value.rows.some((r) => r.name === n)) return n + ' already belongs to this site.'
     if (state.value.dns[n] === 'missing') return domainErrors.dns_missing
-    if (!state.value.dns[n]) return 'Checking DNS…'
+    if (refused(n)) return n + ' · ' + domainErrors[state.value.dns[n]]
+    if (!state.value.dns[n]) return state.value.checking === false && state.value.error ? 'DNS is not checked yet.' : 'Checking DNS…'
   }
   return ''
 })
+// A server also says why it refuses one name.
+const refused = (n) => Object.hasOwn(domainErrors, state.value.dns[n] || '')
 function open(action, item) {
   emit('close')
   kind.value = action
@@ -49,6 +54,7 @@ function open(action, item) {
   mode.value = item?.mode || 'redirect'
   name.value = ''
   www.value = false
+  state.value.open?.(action, item)
 }
 function close() {
   kind.value = ''
@@ -69,17 +75,18 @@ function send(e) {
     <template v-else>
       <div class="taskRow">
         <strong>{{ model.rows.length ? model.rows.length - 1 + ' of 20 aliases' : 'No domains' }}</strong>
-        <UButton variant="link" class="btn" :disabled="privateSite || !main" @click="open('install')"
+        <UButton variant="link" class="btn" :disabled="privateSite || !main || !!model.locked" @click="open('install')"
           >Install certificate</UButton
         >
         <UButton
           variant="link"
           class="primary"
-          :disabled="privateSite || !main || model.rows.length >= 21"
+          :disabled="privateSite || !main || !!model.locked || model.rows.length >= 21"
           @click="open('add')"
           >Add domains</UButton
         >
       </div>
+      <p v-if="model.locked" class="banner" role="status">{{ model.locked }}</p>
       <p v-if="privateSite">Put the site online before adding domains.</p>
       <div v-else class="taskTable">
         <table>
@@ -112,19 +119,19 @@ function send(e) {
                     <UButton
                       class="link"
                       variant="link"
-                      :disabled="!['issued', 'expiring', 'renew_by_hand'].includes(d.status)"
+                      :disabled="!!model.locked || !['issued', 'expiring', 'renew_by_hand'].includes(d.status)"
                       @click="open('main', d)"
                       >Make main</UButton
                     >
                     <small v-if="!['issued', 'expiring', 'renew_by_hand'].includes(d.status)"
                       >Wait for its certificate.</small
                     >
-                    <UButton class="link" variant="link" @click="open('edit', d)">Edit</UButton>
-                    <UButton class="link red" variant="link" @click="open('remove', d)">Remove</UButton>
+                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('edit', d)">Edit</UButton>
+                    <UButton class="link red" variant="link" :disabled="!!model.locked" @click="open('remove', d)">Remove</UButton>
                   </template>
                   <template v-if="d.source === 'imported'">
-                    <UButton class="link" variant="link" @click="open('install', d)">Replace</UButton>
-                    <UButton class="link" variant="link" @click="open('automatic', d)"
+                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('install', d)">Replace</UButton>
+                    <UButton class="link" variant="link" :disabled="!!model.locked" @click="open('automatic', d)"
                       >Return to automatic HTTPS</UButton
                     >
                   </template>
@@ -134,7 +141,7 @@ function send(e) {
           </tbody>
         </table>
       </div>
-      <p v-if="!kind && model.error" role="alert">{{ model.error }}</p>
+      <p v-if="!kind && model.error" role="alert">{{ domainErrors[model.error] || model.error }}</p>
     </template>
     <TaskDialog
       v-if="kind"
@@ -149,7 +156,7 @@ function send(e) {
               : titles[kind]
       "
       :disabled="blocked"
-      :busy="model.busy"
+      :busy="model.busy || (kind !== 'add' && model.checking)"
       :done="model.done"
       :error="domainErrors[model.error] || model.error"
       :danger="kind === 'remove'"
@@ -195,7 +202,7 @@ function send(e) {
                 ready: 'Ready',
                 missing: 'No DNS record',
                 other: 'Points to another address. This is fine behind a proxy such as Cloudflare.'
-              }[model.dns[n]] || 'Checking DNS…'
+              }[model.dns[n]] || (refused(n) ? 'Not available' : 'Checking DNS…')
             }}
           </p>
           <p v-if="problem" class="red" role="alert">{{ problem }}</p>
@@ -224,7 +231,13 @@ function send(e) {
           The imported key is deleted once the automatic certificate works. Older backups still hold it,
           encrypted.
         </p>
-        <ReloadNotice />
+        <p v-if="kind === 'automatic' && model.facts?.together.length">
+          These names use the same certificate and return with it: {{ model.facts.together.join(', ') }}
+        </p>
+        <p v-if="kind === 'automatic' && model.facts?.reloads === 2">
+          Visitors keep the imported certificate until the automatic one is there.
+        </p>
+        <ReloadNotice :twice="model.facts?.reloads === 2" />
         <OperatorFields v-if="kind === 'main'" :sample="sample" />
       </template>
     </TaskDialog>

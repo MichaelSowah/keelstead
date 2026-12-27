@@ -1,0 +1,126 @@
+// The Routing tab. The server owns the document, its draft and the lines that
+// Caddy reads. The page saves the draft while someone types, one save at a time.
+import { reactive } from 'vue'
+import { Failure } from '../api'
+import { copy } from '../../dashboard/rules.js'
+import { routeMessages, upgradeNote } from '../siteMessages'
+import { refusal } from './refusals.js'
+import { sleep } from './updates.js'
+
+const when = (time) => time ? time.slice(0, 16).replace('T', ' ') + ' UTC' : ''
+const place = (x) => ({ code: x.code, ...(x.area && Number.isSafeInteger(x.row) && { area: x.area, row: x.row, field: x.field || '' }) })
+
+export function siteRouting({ s, c, change, read }) {
+  function create(site) {
+    let known = '', wanted = '', timer, sending = false, blocked = '', body
+    const flight = new AbortController()
+    const r = reactive({
+      loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
+      savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '',
+      lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
+      save, load: () => reload(), apply, version
+    })
+    Object.defineProperty(r, 'unsaved', { get: () => sending || known !== wanted })
+    function show(x) {
+      clearTimeout(timer)
+      const kept = x.draft?.document
+      const active = x.history.find((v) => v.active)
+      const versions = active ? [active, ...x.history.filter((v) => v !== active)] : [{ number: x.active || 0, appliedAt: '', label: 'Settings in use' }, ...x.history]
+      const doc = kept || x.document
+      known = wanted = JSON.stringify(doc)
+      blocked = ''
+      body = undefined
+      Object.assign(r, {
+        loading: false, unread: '', managed: x.managed, number: x.draft?.number || 0, draft: copy(doc), activeLines: x.lines || [],
+        savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
+        locked: upgradeNote(x.upgrade) || (site.privateRecovery ? 'Not available for this copy.' : ''),
+        history: versions.map((v, i) => ({ id: v.number, when: when(v.appliedAt), label: v.label, ...(!i && { data: x.document }) })),
+        refresh: r.refresh + 1
+      })
+    }
+    async function reload(quiet) {
+      if (!quiet) r.done = ''
+      try {
+        const x = await read(site, 'routing', 'routing')
+        if (!x) return
+        if (!x.document || !Array.isArray(x.history)) throw new Failure()
+        show(x)
+      } catch {
+        const text = 'Could not read the routing settings. Try again.'
+        if (r.loading) r.unread = text
+        else r.error = { message: text }
+      }
+    }
+    // Every edit saves the whole document over the draft with this number.
+    function save(doc) {
+      if (r.locked || r.error?.code === 'draft_changed') return
+      wanted = JSON.stringify(doc)
+      r.done = ''
+      if (wanted !== blocked) r.error = null
+      clearTimeout(timer)
+      r.saving = sending || wanted !== known
+      if (r.saving) timer = setTimeout(push, 400)
+    }
+    async function push() {
+      if (sending) return
+      sending = true
+      let failure, misses = 0
+      while (!s.login && wanted !== known && !failure) {
+        // After a lost answer the same save goes first. The server knows it.
+        body ??= { number: r.number, document: JSON.parse(wanted) }
+        try {
+          const x = await c.applicationRequest('routing/draft', site.id, flight.signal, body)
+          if (!Number.isSafeInteger(x.number)) throw new Failure()
+          known = JSON.stringify(body.document)
+          body = undefined
+          misses = 0
+          Object.assign(r, { error: null, number: x.number, draft: JSON.parse(known), savedLines: x.lines || r.activeLines })
+        } catch (e) {
+          if (s.login) return
+          if (!e.status || e.status >= 500 || e.status === 429) {
+            if (++misses < 3) { await sleep(misses * 1500, flight.signal); continue }
+            failure = { code: 'unsaved', message: 'Your last changes are not saved. Check the connection and save again.' }
+          } else failure = { ...place({ code: e.code, ...e.details, field: e.field }), message: refusal(e, 'routing-apply') }
+          blocked = JSON.stringify(body.document)
+          if (failure.code !== 'unsaved') body = undefined
+        }
+      }
+      sending = false
+      r.saving = false
+      if (!failure) return
+      // Somebody corrected the refused document while it was on its way.
+      if (wanted !== blocked && !['draft_changed', 'unsaved'].includes(failure.code)) { r.saving = true; return push() }
+      r.error = failure
+    }
+    async function apply(number) {
+      if (r.busy || r.saving || r.locked) return
+      const lines = JSON.stringify(r.savedLines)
+      const target = { id: site.id, name: r.site?.name ?? site.name, rev: r.site?.rev ?? site.rev }
+      const ok = await change(target, r, {
+        action: 'routing-apply', selection: { draft: number }, done: 'Routing changes applied.',
+        accept: (plan) => plan.draft === number && JSON.stringify(plan.lines || []) === lines,
+        failed: (code, text) => ({ code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text })
+      })
+      if (ok) await reload(true)
+    }
+    // An older version becomes the draft, which the page then saves as usual.
+    async function version(id) {
+      if (r.locked) return
+      try {
+        const x = await read(site, 'version', 'routing/versions/' + id)
+        if (!x) return
+        if (x.number !== id || !x.document) throw new Failure()
+        r.draft = copy(x.document)
+        r.refresh++
+      } catch { r.error = { message: 'Could not read this version. Try again.' } }
+    }
+    return r
+  }
+  return {
+    create,
+    follow(site, r) { r.site = { name: site.name, rev: site.rev } },
+    // What is still on its way is newer than anything the server could answer.
+    load: (site, r) => r.unsaved ? undefined : r.load(),
+    on: (area, page) => area === 'site' && page === 'Routing'
+  }
+}

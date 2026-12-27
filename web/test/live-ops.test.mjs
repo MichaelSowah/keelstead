@@ -1,0 +1,218 @@
+// Domains, routing, commands, cron jobs and workers of a live site, run as the
+// console runs them. Only the API is a stand-in.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { nextTick, reactive, ref } from 'vue'
+
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+  server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+after(() => vite.close())
+globalThis.document = { hidden: false }
+const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
+const { Failure } = await vite.ssrLoadModule('/src/api.ts')
+
+const [shop, job, draft, cronId] = [1, 2, 3, 4].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
+const digest = 'd'.repeat(64)
+const upgrade = 'keelstead inventory upgrade --to=32'
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+const settled = async (check) => { for (let i = 0; i < 300 && !check(); i++) await wait(10); assert(check(), 'timed out') }
+const name = (domain, more = {}) => ({ domain, name: domain, main: domain === 'shop.test', mode: 'serve', source: 'automatic', status: 'issued', issuer: 'letsencrypt', expiresAt: '2027-05-01T00:00:00Z', dns: 'here', ...more })
+const doc = (more = {}) => ({ https: true, redirect: '301', index: 'index.html', rules: [], limit: null, ...more })
+const routing = (more = {}) => ({ active: 2, document: doc(), lines: ['shop.test {', '}'], draft: { number: 4, changes: [] }, names: [], managed: { domain: 'shop.test', type: 'php', port: 8080, healthPath: '/up', online: true },
+  history: [{ number: 3, appliedAt: '2026-12-02T10:00:00Z', label: 'Changed limit', active: false }, { number: 2, appliedAt: '2026-12-01T10:00:00Z', label: 'First settings', active: true }], ...more })
+
+async function openConsole(t, page, answers = {}, more = {}) {
+  const api = { sent: [], keys: [], reads: [], lose: 0, job: { state: 'succeeded', resultCode: 'complete' }, refuse: {}, plans: {}, answers: { routing: routing(), ...answers } }
+  globalThis.fetch = async (url) => {
+    const path = String(url).replace('/api/v1/environments/' + shop + '/', '')
+    if (path.startsWith('/api/v1/jobs/')) return Response.json({ id: job, operation: api.operation, waitCode: 'none', environmentId: shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', ...api.job })
+    api.reads.push(path)
+    const x = api.answers[path]
+    return x instanceof Failure ? Response.json({ code: x.code }, { status: x.status }) : Response.json(structuredClone(x))
+  }
+  const record = (extra) => keepOps({ id: shop, name: 'shop.test', rev: 7, type: 0, container: true, staging: false, detailLoaded: true, db: [], settings: {}, workers: [], ...more, ...extra })
+  const curr = ref(record())
+  const s = reactive({ login: false, sid: shop, area: 'site', page })
+  const c = {
+    site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
+    async refresh() { this.refreshed++; curr.value = record() },
+    async applicationRequest(action, id, signal, body, key) {
+      api.sent.push([action + (key ? '!' : ''), structuredClone(JSON.parse(JSON.stringify(body))), id])
+      if (api.refuse[action + (key ? '!' : '')]) throw api.refuse[action + (key ? '!' : '')]
+      if (action === 'reauth') return
+      if (action.includes('/')) return api.plans[action]?.(body, key)
+      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: digest, ...api.plans[action]?.(body) }
+      api.operation = action
+      api.keys.push(key)
+      if (api.lose-- > 0) throw new Failure()
+      return { jobId: job }
+    }
+  }
+  siteOps({ s, c, curr })
+  t.after(async () => { s.login = true; await nextTick() })
+  await wait(5)
+  return { s, c, curr, api, ops: curr.value.ops }
+}
+const asks = { requires: ['password'] }
+
+test('the parts exist at once, survive a refresh and are gone after sign-out', async (t) => {
+  const { s, c, curr, ops } = await openConsole(t, 'Domains & SSL')
+  assert.deepEqual(ops.domains.rows.map((r) => [r.name, r.main, r.mode, r.issuer, r.expiresAt]), [['shop.test', true, 'serve', 'Let’s Encrypt', '2027-05-01'], ['www.shop.test', false, 'redirect', 'Let’s Encrypt', '2027-05-01']])
+  await c.refresh()
+  assert.equal(curr.value.ops.domains, ops.domains)
+  s.login = true
+  assert.equal(curr.value.ops, undefined)
+})
+test('adding looks up DNS first and sends once, also after a lost answer', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const d = ops.domains
+  api.plans['domain-add'] = ({ names }) => ({ names: names.map((n) => ({ name: n, dns: n.startsWith('p') ? 'elsewhere' : 'here', ...(n.startsWith('m') && { dns: 'missing', refused: 'dns_missing' }), ...(n.startsWith('t') && { refused: 'domain_taken' }) })) })
+  d.lookup(['bad name', 'shop.test'])
+  d.lookup(['a.test', 'proxy.test', 'm.test', 'taken.test'])
+  await settled(() => d.dns['a.test'])
+  assert.deepEqual({ ...d.dns }, { 'a.test': 'ready', 'proxy.test': 'other', 'm.test': 'dns_missing', 'taken.test': 'domain_taken' })
+  assert.equal(api.sent.length, 1)
+  await d.action('add', { names: ['m.test'], mode: 'serve' })
+  assert.equal(d.error, 'No DNS record. Add a record before continuing.')
+  api.lose = 1
+  await d.action('add', { names: ['a.test'], mode: 'serve' })
+  assert.match(d.error, /may have accepted/)
+  await d.action('add', { names: ['a.test'], mode: 'serve' })
+  assert.equal(api.keys[0], api.keys[1])
+  assert.deepEqual(api.sent.at(-1), ['domain-add!', { names: ['a.test'], mode: 'serve', expectedRevision: 7, planDigest: digest }, shop])
+  assert.deepEqual([d.done, d.busy], ['Domains added.', false])
+})
+test('a new main domain says what it changes and needs the password', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const d = ops.domains, row = d.rows[1]
+  api.plans['domain-main'] = () => ({ ...asks, names: [{ name: row.name }], movesAddress: true, restarts: true, reload: true })
+  await d.open('main', row)
+  assert.equal(d.changesURL, true)
+  await d.action('main', { names: [row.name], password: 'long password' })
+  assert.deepEqual(api.sent.map(([a]) => a), ['domain-main', 'domain-main', 'reauth!', 'domain-main!'])
+  assert.equal(api.sent[2][1].password, 'long password')
+  assert(!JSON.stringify(api.sent[3]).includes('long password'))
+  assert(!JSON.stringify(d).includes('long password'))
+  // What is true at the end must be what was on screen.
+  d.close()
+  await d.open('main', row)
+  api.plans['domain-main'] = () => ({ ...asks, names: [{ name: row.name }], movesAddress: false, reload: true })
+  await d.action('main', { names: [row.name], password: 'long password' })
+  assert.match(d.error, /site changed/)
+  api.refuse['domain-main'] = new Failure(409, 'certificate_waiting')
+  d.close()
+  await d.open('main', row)
+  assert.equal(d.error, 'Wait for its certificate.')
+  assert.equal(d.facts, null)
+})
+test('names of one certificate return to automatic HTTPS together', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const d = ops.domains
+  api.plans['certificate-automatic'] = ({ names }) => names.length === 1
+    ? { names: [{ name: names[0], refused: 'still_listed' }], together: ['www.shop.test'], reload: true } : { names: names.map((n) => ({ name: n })), reload: true, reloads: 2 }
+  await d.open('automatic', d.rows[0])
+  assert.deepEqual([d.error, [...d.facts.together]], ['', ['www.shop.test']])
+  await d.action('automatic', { names: ['shop.test'] })
+  assert.deepEqual(api.sent.at(-1)[1].names, ['shop.test', 'www.shop.test'])
+  assert.equal(d.done, 'Automatic HTTPS is on.')
+})
+test('a certificate is checked once and its key is never kept', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const d = ops.domains, entered = { key: 'PRIVATE', certificate: 'CERT', chain: ' ', names: ['shop.test', 'www.shop.test'], all: true }
+  const certificate = { issuer: 'My CA', validFrom: '2026-01-01T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z', fingerprint: 'ab', covered: ['shop.test'], missing: ['www.shop.test'], trusted: false }
+  api.plans['certificate-install'] = () => ({ ...asks, draftId: draft, certificate })
+  await d.action('check', entered)
+  assert.deepEqual(api.sent[0][1], { all: true, key: 'PRIVATE', certificate: 'CERT' })
+  assert.match(d.error, /does not cover www\.shop\.test/)
+  assert(!JSON.stringify(d).includes('PRIVATE'))
+  api.plans['certificate-install'] = () => ({ ...asks, draftId: draft, certificate: { ...certificate, covered: ['shop.test', 'www.shop.test'], missing: [] } })
+  d.close()
+  await d.action('check', entered)
+  api.lose = 1
+  await d.action('install', { names: [], password: 'long password' })
+  await d.action('install', { names: [], password: 'long password' })
+  assert.deepEqual(api.sent.slice(2).map(([a]) => a), ['reauth!', 'certificate-install!', 'certificate-install!'])
+  assert.equal(api.keys[0], api.keys[1])
+  assert.deepEqual(api.sent.at(-1)[1], { all: true, draftId: draft, expectedRevision: 7, planDigest: digest })
+  assert.equal(d.done, 'Certificate installed.')
+  api.refuse['certificate-install'] = new Failure(409, 'key_mismatch')
+  d.close()
+  await d.action('check', entered)
+  assert.deepEqual([d.error, d.review, d.busy], ['This key does not belong to this certificate.', null, false])
+  await d.action('install', { names: [], password: 'x' })
+  assert.equal(d.error, 'draft_expired')
+})
+test('an older inventory names the upgrade and sends nothing', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains & SSL', { routing: routing({ upgrade, refusal: 'needs_32', history: [] }) })
+  assert.match(ops.domains.locked, /inventory upgrade --to=32/)
+  await ops.domains.action('add', { names: ['a.test'], mode: 'serve' })
+  assert.equal(api.sent.length, 0)
+})
+
+test('the routing draft is saved while typing, one save at a time', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing')
+  const r = ops.routing
+  await settled(() => !r.loading)
+  assert.deepEqual(r.history.map((h) => [h.id, h.label, !!h.data]), [[2, 'First settings', true], [3, 'Changed limit', false]])
+  assert.deepEqual(r.lines(doc()), ['shop.test {', '}'])
+  r.save(doc())
+  assert.equal(r.saving, false)
+  let release
+  api.plans['routing/draft'] = async ({ number, document }) => { if (document.limit === 1) await new Promise((go) => { release = go }); return { number: number + 1, lines: ['limit ' + document.limit], changes: [] } }
+  r.save(doc({ limit: 9 }))
+  r.save(doc({ limit: 1 }))
+  assert.equal(r.saving, true)
+  await settled(() => release)
+  r.save(doc({ limit: 2 }))
+  release()
+  await settled(() => !r.saving)
+  assert.deepEqual(api.sent.map(([, b]) => [b.number, b.document.limit]), [[4, 1], [5, 2]])
+  assert.deepEqual([r.number, r.lines(doc({ limit: 2 }))[0]], [6, 'limit 2'])
+})
+test('a lost save repeats itself, a refused one points at its row', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing')
+  const r = ops.routing
+  await settled(() => !r.loading)
+  let n = 0
+  api.plans['routing/draft'] = ({ number }) => { if (!n++) throw new Failure(); return { number: number + 1, lines: [], changes: [] } }
+  r.save(doc({ limit: 5 }))
+  await settled(() => !r.saving)
+  assert.deepEqual(api.sent[0], api.sent[1])
+  api.plans['routing/draft'] = () => { throw new Failure(400, 'rule_health', 0, '', 'path', { area: 'rules', row: 0 }) }
+  r.save(doc({ limit: 6 }))
+  await settled(() => !r.saving)
+  assert.deepEqual([r.error.code, r.error.area, r.error.row, r.error.field], ['rule_health', 'rules', 0, 'path'])
+  api.plans['routing/draft'] = () => { throw new Failure(409, 'draft_changed') }
+  r.save(doc({ limit: 7 }))
+  await settled(() => !r.saving)
+  assert.equal(r.error.code, 'draft_changed')
+  const sent = api.sent.length
+  r.save(doc({ limit: 8 }))
+  await wait(450)
+  assert.equal(api.sent.length, sent)
+  api.answers.routing = routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } })
+  await r.load()
+  assert.deepEqual([r.error, r.number, r.draft.limit, r.lines(doc({ limit: 3 }))[0]], [null, 9, 3, 'three'])
+})
+test('applying confirms the lines on screen, and an older version becomes the draft', async (t) => {
+  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } }),
+    'routing/versions/3': { number: 3, appliedAt: '2026-12-02T10:00:00Z', label: '', active: false, document: doc({ limit: 8 }), lines: [], changes: [] } })
+  const r = ops.routing
+  await settled(() => !r.loading)
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['other'] })
+  await r.apply(9)
+  assert.equal(r.error.code, 'stale_plan')
+  api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three'] })
+  api.job = { state: 'failed', resultCode: 'route_failed' }
+  await r.apply(9)
+  assert.equal(r.error.code, 'route_failed')
+  api.job = { state: 'succeeded', resultCode: 'complete' }
+  await r.apply(9)
+  assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
+  assert.equal(api.reads.length, 2)
+  assert.deepEqual([r.done, r.error, r.busy], ['Routing changes applied.', null, false])
+  const { refresh } = r
+  await r.version(3)
+  assert.deepEqual([r.draft.limit, r.refresh], [8, refresh + 1])
+})

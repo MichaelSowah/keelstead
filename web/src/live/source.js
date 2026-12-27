@@ -20,6 +20,7 @@ import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteData } from './data.js'
 import { siteSetup } from './setup.js'
+import { keepOps, siteOps } from './ops.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
@@ -339,7 +340,7 @@ const minutesSince = (stamp) => (stamp ? Math.max(0, Math.floor((Date.now() - Da
 function siteFrom(x) {
   const type = typeIndex[x.type] ?? -1
   const [kind, icon] = types[type] || [x.type, 'box']
-  return keepRuntimeState({
+  return keepOps(keepRuntimeState({
     id: x.id,
     name: x.domain,
     user: '',
@@ -382,7 +383,7 @@ function siteFrom(x) {
     releases: [],
     repo: {},
     logs: []
-  })
+  }))
 }
 
 const s = reactive({
@@ -498,6 +499,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
+  siteOps({ s, c, curr })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
@@ -1432,7 +1434,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
