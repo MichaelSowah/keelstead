@@ -53,10 +53,11 @@ if [[ ${LARAVEL_LIFECYCLE:-0} = 1 ]]; then
 fi
 podman exec -i -e TESTNAME="$testname" "$id" bash -se <<'END'
 test -f /run/.containerenv
+# An image can start its own with other settings. Docker leaves its bridge.
+systemctl stop docker.socket docker caddy 2>/dev/null || true
+if [ -d /sys/class/net/docker0 ]; then ip link delete docker0; fi
 test "$(ls /sys/class/net)" = lo
 if [ -f /tmp/nft.deb ]; then dpkg-deb -x /tmp/nft.deb /; fi
-# An image can start its own with other settings.
-systemctl stop docker.socket docker caddy 2>/dev/null || true
 if [ -f /tmp/caddy ]; then install -m 0755 /tmp/caddy /usr/bin/caddy; fi
 mkdir -p /etc/docker
 echo '{"storage-driver":"vfs","features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
