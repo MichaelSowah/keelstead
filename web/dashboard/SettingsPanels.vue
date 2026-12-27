@@ -25,13 +25,13 @@ export default {
 }
 </script>
 <template>
-  <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow">
+  <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow bottom">
     <strong>Two-factor login</strong>
     <span v-if="s.access" class="badge">{{s.access.enabled?'On':'Off'}}</span>
     <small v-if="s.access?.since">Since {{s.access.since.slice(0,10)}} UTC</small>
     <UButton class="btn smallbtn" variant="link" :disabled="!s.access" :title="!s.access?'Not connected yet':undefined" @click="s.access.open(s.access.enabled?'disable':'enable')">Turn {{s.access?.enabled?'off':'on'}}</UButton>
   </section>
-  <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card"
+  <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card bottom"
     :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
   <DashboardPanel
@@ -48,7 +48,7 @@ export default {
       <UButton
         variant="link"
         color="neutral"
-        v-if="!(p==='Domains & SSL' && curr.ops) && !liveRuntime(p) && recs.add && !editing && !closed"
+        v-if="p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"

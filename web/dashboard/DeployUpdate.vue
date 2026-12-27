@@ -99,7 +99,7 @@ function stage() {
       </template>
       <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
       <template v-if="plan.commands">
-       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="a.db.find(d=>d.main)" :backup="plan.backup" @include="include" @backup="plan.backup=$event"/>
+       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="a.db.find(d=>d.main)" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
        <p v-if="plan.migrate && a.db.some(d=>d.main && d.engine==='mysql-8.0')">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
       </template>
       <template v-else>
@@ -143,8 +143,9 @@ function stage() {
         <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
         >
-        <UButton v-if="!s.live && ['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="s.live || !!databaseIssue || servingInvalid" :title="s.live ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
+          <span v-if="s.live">· Not connected yet</span>
         </UButton>
       </div>
     </form>

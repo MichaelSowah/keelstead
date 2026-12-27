@@ -5,7 +5,7 @@ defineProps({ result: Object })
 defineEmits(['backup'])
 </script>
 <template>
-  <div v-if="result" class="taskGap">
+  <div v-if="result?.commands?.length || result?.ci_skipped_commands" class="commandResults taskGap">
     <p v-if="result.ci_skipped_commands" class="banner">This version came from CI. Commands did not run.</p>
     <template v-for="(r, i) in result.commands" :key="i">
       <div class="taskLine">

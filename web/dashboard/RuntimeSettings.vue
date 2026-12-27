@@ -31,6 +31,13 @@ const changed = computed(() =>
     .filter(([k, r]) => draft.value && r.editable && String(draft.value[k]) !== String(r.saved ?? r.active))
     .map(([k]) => k)
 )
+// A restart also applies previously saved limits. Only send the edits made here.
+const review = computed(() =>
+  Object.keys(props.rows).filter((k) => changed.value.includes(k) || pending(props.rows[k]))
+)
+function pending(row) {
+  return row.saved != null && String(row.saved) !== String(row.active)
+}
 const immediate = computed(() => changed.value.some((k) => ['port', 'healthPath'].includes(k)))
 const invalid = computed(
   () => !changed.value.length || changed.value.some((k) => runtimeProblem(k, draft.value[k], props.php))
@@ -95,7 +102,7 @@ function save(restart) {
             </template>
             <template v-else>
               {{ row.active == null ? '—' : showValue(k, row.active) }}
-              <small v-if="row.saved != null && row.saved !== row.active"
+              <small v-if="pending(row)"
                 >{{ showValue(k, row.saved) }} · Saved · applies at the next restart</small
               >
             </template>
@@ -109,9 +116,16 @@ function save(restart) {
       <template v-if="draft">
         <div v-if="changed.length && !invalid" class="taskReview">
           <strong>Review changes</strong>
-          <p v-for="key in changed">
-            {{ runtimeLabels[key] }} · {{ showValue(key, rows[key].active) }} →
-            {{ showValue(key, draft[key]) }}
+          <p v-for="key in review" :key="key">
+            {{ runtimeLabels[key] }} ·
+            <template v-if="String(draft[key]) === String(rows[key].active)">
+              The saved change to {{ showValue(key, rows[key].saved) }} will be cancelled.
+              {{ showValue(key, rows[key].active) }} stays in use.
+            </template>
+            <template v-else>
+              {{ showValue(key, rows[key].active) }} → {{ showValue(key, draft[key]) }}
+              <span v-if="!changed.includes(key)"> · Saved for the next restart</span>
+            </template>
           </p>
           <p v-if="rows.port.editable">
             The site restarts. Visitors stay on the old container until the new one is healthy.

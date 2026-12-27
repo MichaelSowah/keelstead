@@ -1,6 +1,6 @@
 <script setup>
 defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: Object })
-defineEmits(['include', 'backup'])
+defineEmits(['include', 'backup', 'review'])
 </script>
 <template>
   <section class="taskGap">
@@ -8,7 +8,10 @@ defineEmits(['include', 'backup'])
     <p v-if="database">
       Database · <strong>{{ database.name }}</strong>
     </p>
-    <p v-if="!approved" class="banner">Confirm these commands with your password before they run again.</p>
+    <p v-if="!approved" class="banner">
+      Confirm these commands with your password before they run again.
+      <UButton type="button" variant="link" class="link" @click="$emit('review')">Open Deployments → Commands</UButton>
+    </p>
     <p v-if="!commands.length">No commands saved.</p>
     <UCheckbox
       v-for="(cmd, i) in commands"
