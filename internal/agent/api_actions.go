@@ -89,6 +89,18 @@ func validSealed(r Request, actor string) bool {
 			r.Operation, r.Selection = "backup", nil
 			return r.Validate() == nil
 		}
+		if r.Operation == management.InstallCertificate {
+			// The certificate and its key are never in here.
+			if !backup.ValidID(sel.Draft) || !management.ValidNames(r.Operation, sel) {
+				return false
+			}
+			sel.Draft, sel.Names, sel.All = "", nil, false
+			if data, _ := json.Marshal(sel); string(data) != "{}" {
+				return false
+			}
+			r.Operation, r.Selection = "backup", nil
+			return r.Validate() == nil
+		}
 		if _, ok := management.ParseDeployment(r.Operation+"_preview", sel.Body()); !ok {
 			return false
 		}

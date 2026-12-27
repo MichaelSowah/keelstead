@@ -33,6 +33,7 @@ type Queue struct {
 	paused, stopping  bool
 	blockedID, reason string
 	wake              chan struct{}
+	keys              enteredKeys
 }
 
 // The caller holds the singleton agent lock until Close.
@@ -557,6 +558,7 @@ func (q *Queue) stop() {
 func (q *Queue) runOne() (bool, error) {
 	seen := q.blockers()
 	q.mu.Lock()
+	q.dropKeys()
 	if q.reason != "" && q.blockedID != "" {
 		var cancelled bool
 		if q.store.db.QueryRow("SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND state='cancelled')", q.blockedID).Scan(&cancelled) == nil && cancelled {
@@ -601,6 +603,7 @@ func (q *Queue) runOne() (bool, error) {
 		q.mu.Unlock()
 		return true, err
 	}
+	q.attachKey(&req)
 	waiting, err := s.db.Exec(claimWaiting, j.ID)
 	if err != nil {
 		q.mu.Unlock()
