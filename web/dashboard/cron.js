@@ -69,6 +69,8 @@ function parse(part, i) {
       !(min <= first && first <= last && last <= max)
     )
       return
+    // A larger step would run once, which nobody means. Sunday is 0 and 7.
+    if (step > Math.min(last - first + 1, i === 4 ? 7 : Infinity)) return
     for (let n = first; n <= last; n += step) values.add(i === 4 ? n % 7 : n)
   }
   return [...values].sort((x, y) => x - y)

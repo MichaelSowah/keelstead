@@ -163,3 +163,10 @@ test('commands that are saved while someone types never replace the typing', () 
   limit.draft.commands[0].limit = 9
   assert.equal(commandForm(saved(4, 'php b'), limit).draft.commands[0].limit, 9)
 })
+// The same lists as in internal/site/schedule_test.go.
+test('a cron step larger than its range is refused, as on the server', () => {
+  for (const [line, field] of [['*/61 * * * *', 0], ['0-59/90 * * * *', 0], ['10-20/12 * * * *', 0], ['* */25 * * *', 1], ['* * */32 * *', 2],
+    ['* * * */13 *', 3], ['* * * * */8', 4], ['* * * * 0-7/8', 4], ['* * * * mon-fri/6', 4]]) assert.equal(nextRuns(line).field, field, line)
+  for (const line of ['*/60 * * * *', '10-20/11 * * * *', '0 */24 * * *', '0 0 */31 * *', '0 0 1 */12 *', '0 0 * * */7', '0 0 * * mon-fri/5'])
+    assert.equal(nextRuns(line).error, undefined, line)
+})
