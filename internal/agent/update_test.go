@@ -250,6 +250,8 @@ func TestStoppedPromotionRead(t *testing.T) {
 	for _, c := range []struct{ state, result, code, cause, backup string }{
 		{Failed, "migrated_not_switched", "migrated_not_switched", "", h.release},
 		{Failed, "migrated_not_switched: capacity", "migrated_not_switched", "capacity", h.release},
+		{Failed, "migrated_not_switched: credential_refused", "migrated_not_switched", "credential_refused", h.release},
+		{Failed, "migrated_not_switched: folder_missing", "migrated_not_switched", "folder_missing", h.release},
 		{Failed, "migrated_not_switched: something else", "migrated_not_switched", "", h.release},
 		{Failed, "command_failed", "command_failed", "", h.release},
 		{Failed, "migrated_not_switchedcapacity", "failed", "", h.release},

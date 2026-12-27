@@ -451,18 +451,18 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.ResultCode = result
 		}
 		if h.state == Failed {
-			if site.FolderCode(result) {
-				out.ResultCode = result
+			// The migration of a promotion comes first, then a known reason.
+			reason, migrated := strings.CutPrefix(result, migratedNotSwitched+": ")
+			migrated = migrated || result == migratedNotSwitched
+			if site.FolderCode(reason) {
+				out.ResultCode = reason
 			}
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
 				out.ResultCode, out.Failure = "capacity", f
 			}
-			// The migration of a promotion comes first, then a known reason.
-			reason, migrated := strings.CutPrefix(result, migratedNotSwitched+": ")
-			migrated = migrated || result == migratedNotSwitched
 			switch reason {
 			case "image_private", "credential_refused", "credential_exists", "registry_unreachable", "not_found":
-				out.ResultCode = result
+				out.ResultCode = reason
 				if host, ok := reader.(loginHost); ok && !management.CredentialAction(h.operation) {
 					// Without the name the page still says what happened.
 					use, _ := host.SiteCredential(ctx, h.environment)
