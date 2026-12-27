@@ -97,6 +97,17 @@ func (m SiteManager) resumeProcesses(db *inventory.Store, s site.Site, abort boo
 }
 
 func (m SiteManager) runProcesses(ctx context.Context, db *inventory.Store, s site.Site, pass processPass) (err error) {
+	if pass.group == "" && pass.only == "" {
+		// Cron jobs stop first and start last. Any site with a container can
+		// have them, also staging, whatever its workers do.
+		if pass.drain {
+			if err = m.pauseCron(ctx, db, s); err != nil {
+				return err
+			}
+		} else {
+			defer func() { err = errors.Join(err, db.ResumeCron(s.ID)) }()
+		}
+	}
 	if !s.CanRunProcesses() {
 		return nil
 	}

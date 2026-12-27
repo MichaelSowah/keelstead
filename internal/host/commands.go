@@ -354,6 +354,9 @@ func (m SiteManager) deployCommands(ctx context.Context, db *inventory.Store, s 
 	if !set.Approved {
 		return nil // The review allowed this because every command is left out.
 	}
+	if err := m.pauseCron(ctx, db, s); err != nil {
+		return err
+	}
 	x, err := m.planVersion(db, s, s, s.Candidate.ID, set, omit, turn)
 	if err != nil {
 		return err

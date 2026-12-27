@@ -182,6 +182,9 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err := agent.Waiting(ctx, "promotion intent committed"); err != nil {
 		return err
 	}
+	if err = m.pauseCron(ctx, db, prod); err != nil {
+		return err
+	}
 	for i, change := range p.Migrations.Pending {
 		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i]}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)

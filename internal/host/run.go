@@ -105,6 +105,9 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	}
 	var id string
 	if o.Migration {
+		if err = m.pauseCron(ctx, db, s); err != nil {
+			return code, err
+		}
 		key, e := os.ReadFile(m.host.key())
 		if e != nil {
 			return code, e

@@ -232,6 +232,13 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		return err
 	}
 	if stop {
+		// Before anything is recorded, so that a job that still runs leaves the
+		// site as it was.
+		if !recovering {
+			if err = m.pauseCron(ctx, db, s); err != nil {
+				return err
+			}
+		}
 		if !recovering && db.RequestID() != "" {
 			if err = db.RecordDrain(s.ID); err != nil {
 				return err

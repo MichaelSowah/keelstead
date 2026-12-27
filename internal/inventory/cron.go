@@ -241,22 +241,24 @@ func (s *Store) cronHolder() string {
 	return s.holder
 }
 
-// ResumeCron ends the pause of a site, whoever began it.
+// ResumeCron ends the pause of a site, whoever began it, unless a command of a
+// deployment still runs.
 func (s *Store) ResumeCron(siteID string) error {
 	if ready, err := s.CommandsReady(); err != nil || !ready {
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM cron_pauses WHERE site_id=? AND source='change'", siteID)
+	_, err := s.db.Exec("DELETE FROM cron_pauses WHERE site_id=? AND source='change' AND NOT EXISTS(SELECT 1 FROM command_steps WHERE state='started')", siteID)
 	return err
 }
 
 // ReleaseCron ends the pauses of this program, or with all those of any other
-// one. The caller holds the host and has no unfinished change.
+// one. The caller holds the host and has no unfinished change. The command of a
+// deployment can outlive its agent, and then nothing starts beside it.
 func (s *Store) ReleaseCron(all bool) error {
 	if ready, err := s.CommandsReady(); err != nil || !ready || !all && s.holder == "" {
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM cron_pauses WHERE source='change' AND (?1 OR holder=?2)", all, s.holder)
+	_, err := s.db.Exec("DELETE FROM cron_pauses WHERE source='change' AND (?1 OR holder=?2) AND NOT EXISTS(SELECT 1 FROM command_steps WHERE state='started')", all, s.holder)
 	return err
 }
 

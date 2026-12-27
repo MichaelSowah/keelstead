@@ -478,7 +478,7 @@ func deploymentRefusal(err error) agent.Result {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
-			"draft_changed", "route_failed", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+			"draft_changed", "route_failed", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -672,6 +672,11 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		moves := r.Operation == "activate" || r.Operation == "restart" || r.Operation == "update" || r.Operation == "publish" || r.Operation == management.ChangeMainName || saving
 		if r.PlanDigest != "" && moves && result.State == agent.Failed && errors.As(err, &process) && process.code == "drain_pending" {
 			result.Info = "worker_drain_pending"
+		}
+		// Every change waits for the jobs before it does something that could
+		// not be left as it is.
+		if errors.Is(err, errJobRunning) && requireSettled(db) == nil {
+			result = agent.Result{State: agent.Failed, Info: string(errJobRunning)}
 		}
 		// Keep a stop's review hold and any committed switch intact.
 		if r.PlanDigest != "" && (moves || r.Operation == "stop") && (result.State == agent.Failed || result.State == agent.Review) && errors.Is(err, errSchedulerDrain) {
