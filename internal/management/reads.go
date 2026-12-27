@@ -36,6 +36,9 @@ type SiteItem struct {
 	Workers      string  `json:"workers"`
 	// Cron jobs that are on and whose last three runs failed, by name.
 	CronFailing []string `json:"cronFailing,omitempty"`
+	// When the first of the site's own certificates in use ends. Automatic
+	// ones renew themselves and do not count.
+	CertificateExpiresAt string `json:"certificateExpiresAt,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`

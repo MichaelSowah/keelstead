@@ -238,6 +238,39 @@ func TestInstallCertificate(t *testing.T) {
 	}
 }
 
+// "Needs attention" reads the list and opens no site, so the end of an own
+// certificate has to be there. Automatic ones renew themselves.
+func TestListCertificateEnd(t *testing.T) {
+	m, lab, s := newNamesLab(t)
+	s = lab.done(t, m, s, management.AddNames, named("serve", "www.shop.test"))
+	ends := func(want string) {
+		t.Helper()
+		list, err := m.ManagementList(t.Context(), "", 25)
+		must(t, err)
+		if len(list) != 1 || list[0].CertificateExpiresAt != want {
+			t.Fatalf("%+v, want %q", list, want)
+		}
+	}
+	ends("")
+	install := func(name string, days int) string {
+		t.Helper()
+		c := certtest.Make(t, nil, nil, func(c *x509.Certificate) {
+			c.DNSNames, c.NotAfter = []string{name}, c.NotBefore.AddDate(0, 0, days)
+		})
+		s = lab.done(t, m, s, management.InstallCertificate, management.Selection{Names: []string{name}, Certificate: &certificate.Input{Key: c.Key(t), Certificate: c.PEM()}})
+		return c.NotAfter.UTC().Format(time.RFC3339)
+	}
+	later := install("www.shop.test", 60)
+	ends(later)
+	first := install("shop.test", 20)
+	ends(first)
+	// The replaced one no longer counts.
+	install("shop.test", 80)
+	ends(later)
+	s = lab.done(t, m, s, management.AutomaticCertificate, management.Selection{All: true})
+	ends("")
+}
+
 // keys counts the saved private keys.
 func (m SiteManager) keys(t *testing.T) (n int) {
 	t.Helper()
