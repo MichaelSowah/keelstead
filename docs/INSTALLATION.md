@@ -157,7 +157,7 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 32. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30) [two-factor login](SECURITY.md#two-factor-login) and [cron jobs](CLI.md#cron-jobs) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 32. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login) and [cron jobs](CLI.md#cron-jobs) work at once. No upgrade or backup is needed first.
 
 - **A new server cannot run a release older than v0.4.4.** Older programs refuse inventory 32. There is no earlier state to go back to.
 - **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md) then [to v0.4.3](UPGRADE-v0.4.3.md) and then the [schema 32 upgrade](CLI.md#inventory-schema-32).
