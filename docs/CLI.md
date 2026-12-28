@@ -1012,6 +1012,23 @@ keelstead doctor
 
 Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
 
+## Inventory schema 33
+
+**New in v0.4.5.** Installing v0.4.5 changes no data. A server on schema 32 keeps every feature it had and can still [return to v0.4.4](UPGRADE-v0.4.5.md#return-to-v044). Schema 33 adds [sites from PHP files](#php-files) with Composer packages, other PHP versions and writable folders, and [access secrets](SECURITY.md#access-secrets) for private repositories and packages. Until then the dashboard and `keelstead site files` show this command instead.
+
+**This upgrade is one-way. v0.4.4 cannot open schema 33.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 32 upgrade](#inventory-schema-32) first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.5 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=33 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and does not turn a site from a finished image into one from files. The queue stays at schema 7. An interrupted upgrade leaves 32 or 33 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
