@@ -19,6 +19,7 @@ from setup import *
 
 STORE = pathlib.Path('/srv/keelstead/files')
 MIGRATE, SYNC = 'php glueful migrate:run --force', 'php glueful mail:sync-templates'
+CACHE, DISCOVER = 'php glueful extensions:cache', 'php artisan package:discover'
 WRITABLE = [{'path': 'storage', 'kind': 'kept'}, {'path': 'bootstrap/cache', 'kind': 'version'}]
 # An update without a backup must leave out the migration.
 QUICK = {'backup': False, 'omit': [0]}
@@ -143,7 +144,7 @@ def finish(web, path, op, plan):
 
 
 def small(web, domain, check, **change):
-    commands = {'migration': {'text': MIGRATE, 'limit': 5}, 'commands': [{'text': SYNC, 'limit': 5}]}
+    commands = {'migration': {'text': MIGRATE, 'limit': 5}, 'commands': [{'text': SYNC, 'limit': 5}], 'fileCommands': [{'text': CACHE, 'limit': 1}]}
     env, job = add(web, domain, check, preset='generic php', healthPath='/health', encryptionKey=None, migrate=False, commandSet=commands, **change)
     assert job['state'] == 'succeeded' and job['committedRevision'] == 1, job
     return env
@@ -159,7 +160,8 @@ def page(domain, path='/'):
     code, body = get(domain, path)
     assert code == 200, (domain, path, code, body[-1500:])
     got = json.loads(body)
-    assert (got['tool'], got['code']) == ('tool', 'closed'), got
+    # The command that creates files ran for exactly this version.
+    assert (got['tool'], got['code'], got['cached']) == ('tool', 'closed', got['release']), got
     return got
 
 
@@ -227,6 +229,7 @@ def whole(web):
     second = web.zipped('shop.zip', changed(2, more), env)
     status, plan = web.call('POST', 'environments/%s/update/preview' % env, {'preparedId': second['id'], 'backup': True})
     assert status == 200 and [p.split('/')[-1] for p in plan['project']['migrations']] == ['002_note.php'], (status, plan)
+    assert [(c['text'], c.get('fileCommand', False)) for c in plan['commands']] == [(CACHE, True), (MIGRATE, False), (SYNC, False)] and plan['set'] == 1, plan['commands']
     said = json.dumps(plan['project']['notices'])
     assert 'MAIL_HOST' in said and 'MAIL_PASSWORD' not in said, said
     job = act(web, 'update', env, {'preparedId': second['id'], 'backup': True})
@@ -265,13 +268,14 @@ def whole(web):
 
     laravel = web.zipped('laravel-1.zip', writableFolders=WRITABLE, phpVersion='8.4')
     assert laravel['detected']['preset'] == 'laravel', laravel
-    env2, job = add(web, 'laravel.test', laravel, workers=1, scheduler=True, dailyBackup='02:00', memoryMiB=512)
+    commands = {'migration': {'text': 'php artisan migrate --force', 'limit': 15}, 'commands': [], 'fileCommands': [{'text': DISCOVER, 'limit': 2}]}
+    env2, job = add(web, 'laravel.test', laravel, workers=1, scheduler=True, dailyBackup='02:00', memoryMiB=512, migrate=False, commandSet=commands)
     assert job['state'] == 'succeeded', job
     got = works('laravel.test', env2)
     assert got['php'].startswith('8.4'), got
     print('     Laravel %(laravel)s on PHP %(php)s' % got, flush=True)
     check = web.zipped('laravel-2.zip', env=env2)
-    act(web, 'update', env2, {'preparedId': check['id'], 'label': 'Second', 'backup': True, 'migrate': True})
+    act(web, 'update', env2, {'preparedId': check['id'], 'label': 'Second', 'backup': True})
     after = works('laravel.test', env2, '2', True)
     assert after['key'] == got['key'] and after['migrations'] == got['migrations'] + 1, (got, after)
     act(web, 'rollback', env2)
@@ -287,7 +291,7 @@ def whole(web):
     status, body = web.call('GET', 'server/services')
     assert status == 200, body
     found = {v['phpVersion']: (v['state'], sorted(s['domain'] for s in v['sites'])) for v in body['phpVersions']}
-    assert found['8.6'] == ('installed', []) and {'shop.test', 'stage.test'} <= set(found['8.5'][1]) and found['8.4'][1] == ['laravel.test'], found
+    assert found == {'8.4': ('installed', ['laravel.test']), '8.5': ('installed', []), '8.6': ('installed', ['shop.test', 'stage.test'])}, found
     assert untouched(image) == before, (before, untouched(image))
     ok('the page of runtimes names each site, and the site with a finished image is exactly as before')
     silent()

@@ -18,6 +18,7 @@ echo json_encode([
     'visits' => (int) database()->query('select count(*) from visits')->fetchColumn(),
     'logged' => count(@file("$root/storage/logs/visits.log") ?: []),
     'templates' => @file("$root/storage/templates.txt", FILE_IGNORE_NEW_LINES) ?: [],
+    'cached' => (string) @include "$root/bootstrap/cache/extensions.php",
     'long' => (string) @file_get_contents("$root/storage/long.txt"),
     'code' => @file_put_contents("$root/src/changed.php", 'x') === false ? 'closed' : 'open',
 ]);
