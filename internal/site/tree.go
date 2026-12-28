@@ -33,6 +33,9 @@ type Tree struct {
 	// both as they were saved with the version.
 	Folders  string `json:",omitzero"`
 	Commands string `json:",omitzero"`
+	// PHP are the settings of PHP, as PHPSettings.Encode writes them. Empty
+	// means that the image decides.
+	PHP string `json:",omitzero"`
 	// Origin and Revision say where the files came from, such as a commit. They
 	// do not make another version.
 	Origin   string `json:",omitzero"`
@@ -50,7 +53,7 @@ func (t Tree) Choice() Tree {
 }
 
 func (t Tree) same(o Tree) bool {
-	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP
 }
 
 // EncodeCommands returns the one text for the commands that create files.
@@ -299,6 +302,8 @@ const (
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
 	FilesUnsaved FilesError = "files_unsaved"
+	PHPUpgrade   FilesError = "php_upgrade"
+	PHPImage     FilesError = "php_image"
 )
 
 func (e FilesError) Error() string {
@@ -315,6 +320,10 @@ func (e FilesError) Error() string {
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case FilesUnsaved:
 		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
+	case PHPUpgrade:
+		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
+	case PHPImage:
+		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
 	}
