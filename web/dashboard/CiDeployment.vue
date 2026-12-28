@@ -4,6 +4,7 @@ import { ciReasons, ciClosed } from './ci.js'
 import LockNotice from './LockNotice.vue'
 import CiSetup from './CiSetup.vue'
 import CopyCommand from './CopyCommand.vue'
+import CiPush from './CiPush.vue'
 const { s, curr, go } = useDashboard()
 async function submit(payload, failed, manual = false) {
   try {
@@ -49,6 +50,13 @@ async function submit(payload, failed, manual = false) {
     <CopyCommand
       v-if="curr.ci?.reason === 'upgrade_needed' && !curr.ci.locked"
       :command="curr.ci.upgradeCommand"
+    />
+    <!-- A job shows itself below. Without one, only this says why nothing came. -->
+    <CiPush
+      v-if="curr.ci?.last?.state === 'failed' && !curr.ci.last.jobId"
+      class="taskGap"
+      :push="curr.ci.last"
+      :check="curr.ci.check"
     />
   </div>
 </template>

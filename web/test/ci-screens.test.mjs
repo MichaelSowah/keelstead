@@ -11,9 +11,12 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 const button = { props: ['disabled'], render() { return h('button', { disabled: this.disabled }, this.$slots.default()) } }
-export async function page(path, props) {
+export async function page(path, props, dashboard) {
   const { default: screen } = await vite.ssrLoadModule(path)
-  const app = createSSRApp({ render: () => h(screen, props) })
+  const { provideDashboard } = await vite.ssrLoadModule('/dashboard/context.js')
+  const inner = { render: () => h(screen, props) }
+  const app = createSSRApp(dashboard ? { setup: () => (provideDashboard(), () => h(inner)) } : inner)
+  if (dashboard) app.provide('dashboardModel', () => dashboard)
   app.component('UButton', button).component('Icon', { render: () => null })
   const html = await renderToString(app)
   return html.replaceAll(/<!--.*?-->| data-v-[0-9a-f]+/g, '').replaceAll(/\s+/g, ' ').replaceAll('&#39;', "'")
@@ -98,4 +101,12 @@ test('a job of CI shows its push with its commands, and what was left out', asyn
 test('the page of CI says why the check of its files failed', async () => {
   const html = await page('/dashboard/CiPush.vue', { push: { state: 'failed', message: 'See the reason.', sentAt: '2026-12-28T10:00:00Z' }, check: { code: 'package_harmful', package: 'bad/package' } })
   assert.match(html, /bad\/package/)
+})
+test('Deployments shows a push that CI sent and that never became a job, as its answer says', async () => {
+  const last = { state: 'failed', message: 'The check of the files failed. The page Deployments shows the reason.', commit: 'a1b2c3d', sentAt: '2026-12-28T10:00:00Z' }
+  const deployments = (ci) => page('/dashboard/CiDeployment.vue', {}, { s: { live: true, ci: {} }, curr: { ci: { keys: [], ...ci } }, go() {} })
+  assert.match(await deployments({ last, check: { code: 'archive_refused', entry: '.env' } }), /The deployment by CI stopped.*This file cannot be used\. · \.env/)
+  // A job has its own place on this page, and a good push needs none.
+  assert.doesNotMatch(await deployments({ last: { ...last, jobId: 'b' } }), /The deployment by CI stopped/)
+  assert.doesNotMatch(await deployments({ last: { ...last, state: 'done' } }), /Deployed by CI/)
 })
