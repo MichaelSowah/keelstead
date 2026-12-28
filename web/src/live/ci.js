@@ -4,7 +4,7 @@
 import { reactive, watch } from 'vue'
 import { Failure, request } from '../api'
 import { validCiAccess, validCiKeys } from '../ci'
-import { ciAnswers, ciPageMessages } from '../ciMessages'
+import { ciPageMessages } from '../ciMessages'
 import { pushView } from '../commandResults'
 import { asText } from '../files'
 import { makeKey } from '../sshKey'
@@ -17,10 +17,11 @@ import { sleep } from './updates.js'
 const unread = 'Could not read the CI settings. Refresh to try again.'
 const unreadKeys = 'Could not read the keys. Refresh to try again.'
 const unknown = {
-  add: 'Could not confirm the new key. Check the list before you make another one.',
+  add: 'Could not confirm the new key. Try again. Keelstead adds it only once.',
   address: 'Could not confirm the address. Refresh to see which one is saved.'
 }
 const lostAnswer = 'Could not confirm this change. Refresh to see what is saved.'
+const stale = 'Could not read the CI settings again. What you see can be old.'
 // A key from before the list has no name.
 const rows = (keys, site, manual) => keys.map((k) => ({ ...k, siteId: site.id, siteName: site.name, name: k.name || 'Key ' + k.fingerprint.slice(7, 15), manual: !!manual?.has(k.id) }))
 const lockOf = async (needs, signal) => {
@@ -48,7 +49,7 @@ export function siteCi({ s, c, curr, change, read }) {
     const manual = new Set()
     const m = reactive({
       loading: true, unread: false, keys: [], values: [], workflow: '', workflowPath: '', branch: '', host: '', port: 0, runCommands: false, noBackup: '', reason: '', ssh: '',
-      locked: '', lockCommand: '', busy: false, error: '', addressError: '', done: '', created: '',
+      locked: '', lockCommand: '', stale: '', busy: false, error: '', addressError: '', done: '',
       localCommand: 'ssh-keygen -t ed25519 -f ~/.ssh/keelstead-ci && cat ~/.ssh/keelstead-ci.pub',
       // Only the check of the files says what is wrong with them.
       get check() {
@@ -57,11 +58,11 @@ export function siteCi({ s, c, curr, change, read }) {
       },
       get settings() { return githubPages(repositoryName(curr.value?.id === site.id && curr.value.project?.repository || '')) }
     })
-    models.set(site.id, { m, manual, site })
+    models.set(site.id, { m, manual, site, changes: 0, missed: 0, lost: null })
     return m
   }
   // The answer is always the complete page.
-  async function show(id, x, signal, more = {}) {
+  async function show(id, x, signal) {
     const open = models.get(id)
     if (!validCiAccess(x)) throw new Failure()
     const lock = await lockOf(x.reason === 'upgrade_needed', signal)
@@ -71,54 +72,80 @@ export function siteCi({ s, c, curr, change, read }) {
       kind: x.kind, host: x.host, port: x.port, values: x.values, workflow: x.workflow, workflowPath: x.workflowPath, workflowReason: x.workflowReason || '',
       environment: x.environment || '', repository: x.repository, branch: asText(x.branch), files: x.files || [], runCommands: x.runCommands, noBackup: x.noBackup || '',
       last: x.last ? pushView(x.last) : null, lastUse: x.lastUse || '', reason: x.reason || '', ssh: x.ssh || '',
-      keys: rows(x.keys, site, manual), loading: false, unread: false, ...lock, ...more
+      keys: rows(x.keys, site, manual), loading: false, unread: false, stale: '', ...lock
     })
+    open.missed = 0
+    // A key that nobody could confirm is there after all.
+    if (open.lost && m.keys.some(open.lost)) { open.lost = null; m.error = '' }
   }
 
-  // The same request again after a lost answer changes nothing twice.
+  // The same request again after a lost answer changes nothing twice. The server
+  // can also save a change and then fail, so nobody knows more after such an
+  // answer than after none.
+  const nobodyKnows = (e) => !e.status || e.status >= 500
   async function direct(id, action, body) {
     const flight = new AbortController()
     const stop = watch(() => s.login, () => flight.abort(), { flush: 'sync' })
+    let unsure = false
     try {
       for (let tries = 0; ; tries++) try {
         return { x: await c.ciRequest(action, id, flight.signal, body), signal: flight.signal }
       } catch (e) {
         if (flight.signal.aborted) return
-        if (e.status && e.status < 500 || tries === 2) throw e
+        unsure ||= nobodyKnows(e)
+        if (!nobodyKnows(e) || tries === 2) return { e, unsure }
         await sleep(300, flight.signal)
         if (flight.signal.aborted) return
       }
     } finally { stop() }
   }
-  const problem = (e, action) => !e.status || e.status >= 500 && !ciAnswers[e.code] ? unknown[action] || lostAnswer : refusal(e, 'ci-' + action)
+  // One change at once, and what is true after it. Its answer is the page. Without
+  // one, the page is read again.
+  async function now(site, action, body) {
+    const answer = await direct(site.id, action, body)
+    if (!answer) return
+    let { e, unsure } = answer
+    if (!e) try {
+      const open = models.get(site.id)
+      if (open) open.changes++
+      await show(site.id, answer.x, answer.signal)
+      return {}
+    } catch (wrong) { e = wrong; unsure = true }
+    await load(site, models.get(site.id)?.m, true)
+    if (answer.signal?.aborted || s.login) return
+    return { error: nobodyKnows(e) ? unknown[action] || lostAnswer : refusal(e, 'ci-' + action), unsure, code: e.code }
+  }
 
+  // True once the server has the key. Unknown if it can have it, and known if it
+  // had it before and the key waits no longer.
   async function add(site, { name, publicKey }, manual) {
-    const { m, manual: marked } = models.get(site.id) || {}
-    if (!m || m.busy) return false
+    const open = models.get(site.id)
+    if (!open || open.m.busy) return false
+    const { m } = open
     Object.assign(m, { busy: true, error: '', done: '' })
-    const command = "--key='" + publicKey + "'"
+    open.lost = null
+    const mine = (k) => k.state === 'waiting' && k.name === name && k.install?.endsWith("--key='" + publicKey + "'")
     try {
-      const answer = await direct(site.id, 'add', { name, publicKey })
-      if (!answer) return false
-      const row = Array.isArray(answer.x?.keys) && answer.x.keys.find((k) => k.state === 'waiting' && k.install?.endsWith(command))
-      if (!row) throw new Failure()
-      if (manual) marked.add(row.id)
-      await show(site.id, answer.x, answer.signal, { created: row.id })
-      again(site.id)
-      return m.created === row.id
-    } catch (e) {
-      m.error = problem(e, 'add')
-      return false
+      const end = await now(site, 'add', { name, publicKey })
+      if (!end) return false
+      const row = m.keys.find(mine)
+      if (row) {
+        if (manual) { open.manual.add(row.id); row.manual = true }
+        again(site.id)
+        return true
+      }
+      m.error = end.error || unknown.add
+      if (end.code === 'key_known') return 'known'
+      if (end.error && !end.unsure) return false
+      open.lost = mine
+      return 'unknown'
     } finally { m.busy = false }
   }
   async function setAddress(site, { host, port }) {
     const { m } = models.get(site.id) || {}
     if (!m) return
     m.addressError = ''
-    try {
-      const answer = await direct(site.id, 'address', { host, port })
-      if (answer) await show(site.id, answer.x, answer.signal)
-    } catch (e) { m.addressError = problem(e, 'address') }
+    m.addressError = (await now(site, 'address', { host, port }))?.error || ''
   }
   // Where a change is shown: on the page of its site, or in the list of all.
   const place = (site) => s.area === 'site' && models.get(site.id)?.m || all
@@ -127,12 +154,12 @@ export function siteCi({ s, c, curr, change, read }) {
     if (at.busy) return
     Object.assign(at, { busy: true, error: '', done: '' })
     try {
-      const answer = await direct(site.id, 'discard', { keyId: k.id })
-      if (!answer) return
-      await show(site.id, answer.x, answer.signal)
-      at.done = 'Waiting key discarded.'
+      const end = await now(site, 'discard', { keyId: k.id })
+      if (!end) return
       if (at === all) await loadKeys()
-    } catch (e) { at.error = problem(e, 'discard') } finally { at.busy = false }
+      if (end.error) at.error = end.error
+      else at.done = 'Waiting key discarded.'
+    } finally { at.busy = false }
   }
 
   function confirm(site, action, k) {
@@ -142,8 +169,8 @@ export function siteCi({ s, c, curr, change, read }) {
       ...ciDialog(action, k, noBackup), site: site.name, busy: false, error: '', done: '', locked: place(site).locked, lockCommand: place(site).lockCommand,
       async send({ password = '' } = {}) {
         if (d.busy || d.locked) return
-        const ok = action === 'stop' ? await now('stop', { keyId: k.id }, k.name + ' stopped.')
-          : action === 'disable' ? await now('commands-off', {}, 'CI will skip saved data commands.')
+        const ok = action === 'stop' ? await once('stop', { keyId: k.id }, k.name + ' stopped.')
+          : action === 'disable' ? await once('commands-off', {}, 'CI will skip saved data commands.')
             : action === 'allow' ? await queued('ci-allow', { keyId: k.id }, password, (plan) => plan.ciKey?.id === k.id && (plan.ciKey.reason || '') === (k.reason || ''), k.name + ' allowed again.')
               : await queued('ci-commands-on', {}, password, (plan) => (plan.noBackup || '') === noBackup, 'CI can run saved commands.')
         // The list says what is true now, also after a refusal.
@@ -152,17 +179,14 @@ export function siteCi({ s, c, curr, change, read }) {
         if (s.area === 'server') await loadKeys()
       }
     })
-    async function now(what, body, done) {
+    async function once(what, body, done) {
       Object.assign(d, { busy: true, error: '' })
       try {
-        const answer = await direct(site.id, what, body)
-        if (!answer) return
-        await show(site.id, answer.x, answer.signal)
-        d.done = done
-        return true
-      } catch (e) {
-        d.error = problem(e, what)
-        return false
+        const end = await now(site, what, body)
+        if (!end) return
+        if (end.error) d.error = end.error
+        else d.done = done
+        return !end.error
       } finally { d.busy = false }
     }
     // The list of all keys names a site without its revision.
@@ -179,7 +203,8 @@ export function siteCi({ s, c, curr, change, read }) {
     clearTimeout(timer)
     missed = undefined
     const { m, site } = models.get(id) || {}
-    if (!m || !visible(id) || m.locked) return
+    // Only a read can end what a failed one locked.
+    if (!m || !visible(id) || m.locked && !m.unread) return
     timer = setTimeout(() => {
       if (!visible(id)) return
       if (!c.idle?.()) return void load(site, m, true)
@@ -194,12 +219,16 @@ export function siteCi({ s, c, curr, change, read }) {
     if (!m || !site.container) return
     clearTimeout(timer)
     const flight = new AbortController()
+    const open = models.get(site.id), before = open?.changes
     try {
       const x = await read(site, 'ci', 'ci/access')
-      if (x) await show(site.id, x, flight.signal)
+      // This read can have begun before the change that was answered meanwhile.
+      if (x && open?.changes === before) await show(site.id, x, flight.signal)
     } catch {
+      if (open) open.missed++
       if (m.loading) Object.assign(m, { loading: false, unread: true, locked: unread })
       else if (!quiet && all.page) m.error ||= unread
+      else if (open?.missed > 2 && !m.unread) m.stale = stale
     }
     again(site.id)
   }

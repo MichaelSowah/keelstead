@@ -37,13 +37,10 @@ export function ciLabel(result) {
     .filter(Boolean)
     .join(' · ')
 }
-// What became of the key that this page sent. The list can be older than the
-// answer, so nothing is refused only because the row is not there yet.
-export function addedKey(page, { previous, name }) {
-  if (page.busy || page.loading) return 'waits'
-  if (page.error || page.locked || ciClosed(page)) return 'refused'
-  const row = page.created && page.created !== previous && page.keys?.find((k) => k.id === page.created)
-  return row && row.name === name ? row : 'waits'
+// The row of the key that this page sent, once the list has it.
+export function addedKey(page, { name, publicKey }) {
+  if (page.busy || page.loading) return
+  return page.keys?.find((k) => k.state === 'waiting' && k.name === name && k.install?.endsWith("--key='" + publicKey + "'"))
 }
 // What GitHub gets: for its environment, or for the whole repository.
 export const ciPlaces = {

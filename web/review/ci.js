@@ -185,12 +185,14 @@ export function reviewCi(s, route) {
     setAddress(a, v) {
       Object.assign(a.ci, v)
     },
-    create(a, v, manual = false) {
+    // As the live page: true once the key is there.
+    create: (a, v, manual = false) => new Promise((answer) => {
       const m = a.ci
+      if (m.busy) return answer(false)
       pending(m, () => {
         if (m.keys.some((k) => k.name === v.name)) {
           m.error = 'That name is in use. Choose another key name.'
-          return
+          return answer(false)
         }
         const k = key(a, v.name, 'waiting')
         k.manual = manual
@@ -199,7 +201,8 @@ export function reviewCi(s, route) {
           get: () => 'keelstead ci install ' + a.name + " --key='" + v.publicKey + "'"
         })
         ci.keys.unshift(k)
-        refresh(a, { created: k.id })
+        refresh(a, {})
+        answer(true)
         if (!ci.delay)
           setTimeout(() => {
             const m = a.ci
@@ -214,7 +217,7 @@ export function reviewCi(s, route) {
             }
           }, 5500)
       })
-    },
+    }),
     discard(a, k) {
       ci.keys = ci.keys.filter((x) => x.siteId !== a.id || x.id !== k.id || x.state !== 'waiting')
       refresh(a, { done: 'Waiting key discarded.' })

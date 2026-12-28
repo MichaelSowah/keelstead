@@ -31,6 +31,7 @@ async function openConsole(t, { page = access(), more = {}, s: state = {} } = {}
     if (path.startsWith('jobs/')) return Response.json({ id: job, operation: api.operation, waitCode: 'none', environmentId: api.of || shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', ...api.job })
     if (path === 'server/settings') return Response.json({ version: 'v0.4.6', inventorySchema: 32, queueSchema: 7, recovery: 'confirmed' })
     const x = path === 'server/ci' ? api.keys : path === 'ci/access' ? api.page : new Failure(404)
+    if (path === 'ci/access') await api.hold
     return x instanceof Failure ? Response.json({ code: x.code }, { status: x.status }) : Response.json(structuredClone(x))
   }
   const record = () => keepOps({ id: shop, name: 'shop.test', rev: 7, type: 0, container: true, detailLoaded: true, db: [], settings: {}, workers: [], ...more })
@@ -98,7 +99,7 @@ test('a new key is sent again after a lost answer, and only with its public half
   assert(m.busy)
   assert.equal(await work, true)
   assert.deepEqual(api.asked, Array(3).fill(['add', { name: 'github', publicKey }, shop]))
-  assert.deepEqual([m.created, m.keys[0].id, m.keys[0].manual, m.busy, m.error], [made.id, made.id, false, false, ''])
+  assert.deepEqual([m.keys[0].id, m.keys[0].manual, m.busy, m.error], [made.id, false, false, ''])
   // One that came from a terminal is marked, so its owner is not asked for it.
   const pasted = await s.ci.create(curr.value, { name: 'github', publicKey }, true)
   assert(pasted && m.keys[0].manual)
@@ -106,13 +107,13 @@ test('a new key is sent again after a lost answer, and only with its public half
 test('a key that nobody confirmed is never shown as made', async (t) => {
   const { s, curr, m, api } = await openConsole(t)
   api.lose = 9
-  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), 'unknown')
   assert.match(m.error, /Could not confirm the new key/)
-  assert.deepEqual([m.created, m.busy], ['', false])
+  assert.equal(m.busy, false)
   api.lose = 0
   for (const [code, says] of [['key_known', /already used/], ['too_many_waiting', /5 keys wait/], ['not_online', /first version online yourself/]]) {
     api.refuse.add = new Failure(409, code)
-    assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+    assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), code === 'key_known' ? 'known' : false)
     assert.match(m.error, says)
   }
   // Only a lost answer is asked again.
@@ -120,12 +121,73 @@ test('a key that nobody confirmed is never shown as made', async (t) => {
   // An answer about another key is not this one.
   api.refuse = {}
   api.page = access({ keys: [key('f', 'waiting', { install: "keelstead ci install shop.test --key='ssh-ed25519 " + 'B'.repeat(68) + "'" })] })
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), 'unknown')
+  assert.match(m.error, /Could not confirm/)
+})
+test('the server can save a change and then fail, so the page is read again', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  const broken = new Failure(503, 'unavailable')
+  // Every request fails, and the first one was saved.
+  const fails = (action, page) => { api.refuse = { [action]: broken }; api.page = page }
+  fails('stop', access({ keys: [key('a', 'stopped')] }))
+  s.ci.confirm(curr.value, 'stop', m.keys[0])
+  await s.ci.dialog.send({})
+  assert.match(s.ci.dialog.error, /^Could not confirm this change/)
+  assert.deepEqual([s.ci.dialog.done, m.keys.map((k) => k.state)], ['', ['stopped']])
+  fails('address', access({ host: 'deploy.test' }))
+  await s.ci.setAddress(curr.value, { host: 'deploy.test', port: 22 })
+  assert.match(m.addressError, /^Could not confirm the address/)
+  assert.equal(m.host, 'deploy.test')
+  fails('discard', access({ keys: [] }))
+  await s.ci.discard(curr.value, m.keys[0])
+  assert.match(m.error, /^Could not confirm this change/)
+  assert.equal(m.keys.length, 0)
+  m.runCommands = true
+  fails('commands-off', access({ runCommands: false }))
+  s.ci.confirm(curr.value, 'disable')
+  await s.ci.dialog.send({})
+  assert.match(s.ci.dialog.error, /^Could not confirm this change/)
+  assert.equal(m.runCommands, false)
+  // The new key is there, so its private half can be shown.
+  const made = key('e', 'waiting', { name: 'github', install: "keelstead ci install shop.test --key='" + publicKey + "'" })
+  fails('add', access({ keys: [made] }))
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), true)
+  assert.deepEqual([m.error, m.keys.length], ['', 1])
+  assert(!JSON.stringify([m, s.ci.dialog]).includes('was not made'))
+  // Not even this read works. The key can be there, so it is not refused.
+  fails('add', broken)
+  m.keys = []
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), 'unknown')
+  assert.match(m.error, /Could not confirm the new key/)
+  // A later read has it, and nothing is open any more.
+  api.page = access({ keys: [made] })
+  s.page = 'Overview'; await nextTick(); s.page = 'Deployments'
+  await settled(() => m.keys.length)
+  assert.equal(m.error, '')
+})
+test('a refusal after a lost answer leaves open whether the first request was saved', async (t) => {
+  const { s, curr, api } = await openConsole(t)
+  api.lose = 1
+  api.refuse.add = new Failure(409, 'site_stopped')
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), 'unknown')
+  api.refuse.add = new Failure(409, 'site_stopped')
   assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
-  assert.deepEqual([m.created, /Could not confirm/.test(m.error)], ['', true])
+})
+test('a read from before a change never replaces what the change answered', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  const made = key('e', 'waiting', { name: 'github', install: "keelstead ci install shop.test --key='" + publicKey + "'" })
+  let answer
+  api.hold = new Promise((done) => { answer = done })
+  s.page = 'Overview'; await nextTick(); s.page = 'Deployments'; await wait(5)
+  api.answer = async () => access({ keys: [made] })
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), true)
+  answer()
+  await wait(20)
+  assert.deepEqual(m.keys.map((k) => k.name), ['github'])
 })
 test('a second press changes nothing twice, and a locked page nothing at all', async (t) => {
   const { s, curr, m, api } = await openConsole(t)
-  const made = access({ keys: [key('e', 'waiting', { install: "keelstead ci install shop.test --key='" + publicKey + "'" })] })
+  const made = access({ keys: [key('e', 'waiting', { name: 'github', install: "keelstead ci install shop.test --key='" + publicKey + "'" })] })
   api.answer = async () => { await wait(20); return made }
   const first = s.ci.create(curr.value, { name: 'github', publicKey }, false)
   assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
@@ -205,6 +267,47 @@ test('the last push is text, with the sentence of its exact code', async (t) => 
   const { m } = await openConsole(t, { page: access({ last }) })
   assert.deepEqual([m.last.commit, m.last.command], ['aaaaaaa', 'x�y'])
   assert.match(m.last.why, /last migration failed/)
+})
+test('an exact code that nobody knows yet locks nothing', async (t) => {
+  const last = { environmentId: shop, domain: 'shop.test', keyName: 'github', state: 'failed', reason: 'needs_operator', message: 'Somebody has to look.', code: 'needs_32', sentAt: '2026-12-28T10:00:00Z' }
+  const { m } = await openConsole(t, { page: access({ last, reason: 'new_reason_2', keys: [key('a', 'active', { reason: 'other_7' })] }) })
+  assert.deepEqual([m.locked, m.unread, m.keys.length, m.last.code, m.last.keyName], ['', false, 1, 'needs_32', 'github'])
+})
+test('a page that was not read at first is read again, and says when it can be old', async (t) => {
+  const broken = new Failure(503, 'unavailable')
+  const waiting = access({ keys: [key('a', 'waiting')] })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const real = (n = 40) => new Promise((done) => { const next = () => n-- ? setImmediate(next) : done(); next() })
+  const opening = openConsole(t, { page: broken })
+  await real(); t.mock.timers.tick(5); await real(); t.mock.timers.tick(10)
+  const x = await opening
+  assert(x.m.unread)
+  x.s.ci.page = true
+  await nextTick()
+  const turn = async (ms) => { t.mock.timers.tick(ms); await real() }
+  x.api.page = waiting
+  await turn(15000)
+  assert.deepEqual([x.m.unread, x.m.locked, x.m.keys.length, x.m.stale], [false, '', 1, ''])
+  // One read that fails is nothing. Several say so, and the page stays.
+  x.api.page = broken
+  await turn(3000)
+  assert.equal(x.m.stale, '')
+  await turn(3000); await turn(3000)
+  assert.match(x.m.stale, /can be old/)
+  assert.deepEqual([x.m.keys.length, x.m.locked, x.m.error], [1, '', ''])
+  x.api.page = waiting
+  await turn(3000)
+  assert.equal(x.m.stale, '')
+  t.mock.timers.reset()
+})
+test('nothing of CI is left after the end of a session', async (t) => {
+  const { s, curr } = await openConsole(t, { s: { area: 'server', page: 'Settings', tab: 'CI access' } })
+  await settled(() => !s.ci.loading)
+  s.ci.confirm(curr.value, 'stop', s.ci.keys[0])
+  s.ci.beforeLeave = () => true
+  assert.equal(s.ci.keys.length, 2)
+  s.login = true
+  assert.deepEqual([s.ci.keys, s.ci.dialog, s.ci.beforeLeave, s.ci.loading], [[], null, null, true])
 })
 test('the open page follows a waiting key', async (t) => {
   const waiting = access({ keys: [key('a', 'waiting')] })

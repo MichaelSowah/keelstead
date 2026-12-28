@@ -6,7 +6,7 @@ import vue from '@vitejs/plugin-vue'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 
-const noModal = { name: 'no-modal', enforce: 'pre', resolveId: (id) => id.startsWith('@nuxt/ui/') ? '\0modal' : null, load: (id) => id === '\0modal' ? 'export default { render: () => null }' : null }
+const noModal = { name: 'no-modal', enforce: 'pre', resolveId: (id) => id.startsWith('@nuxt/ui/') ? '\0modal' : null, load: (id) => id === '\0modal' ? 'export default { render() { return this.$slots.content?.() } }' : null }
 const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', plugins: [vue(), noModal],
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
@@ -66,8 +66,10 @@ test('the switch of CI names what cannot be undone, and a copy without a backup'
   const copy = await setup({ noBackup: 'Keelstead makes no backup of a staging copy.' })
   assert.match(copy, /Keelstead makes no backup of a staging copy\./)
   assert.doesNotMatch(copy, /MySQL|makes a backup first/)
-  const dialog = await page('/dashboard/CiConfirm.vue', { dialog: { title: 'x', submit: 'Turn on', site: 'shop.test', text: 'y', password: true, noBackup: 'Keelstead makes no backup of a staging copy.' } }).catch((e) => String(e))
-  if (dialog) assert(dialog.indexOf('no backup') < dialog.indexOf('Operator password') || !dialog.includes('Operator password'))
+  const dialog = (noBackup) => page('/dashboard/CiConfirm.vue', { dialog: { title: 'x', submit: 'Turn on', site: 'shop.test', text: 'y', password: true, noBackup } })
+  const words = 'Keelstead makes no backup of a staging copy.'
+  assert.match(await dialog(words), /Keelstead makes no backup of a staging copy\..*Operator password/)
+  assert.doesNotMatch(await dialog(''), /backup/)
 })
 test('a waiting key shows its command after a reload, and never a private key', async () => {
   const waiting = { ...key, state: 'waiting', endsAt: '2026-12-29T10:00:00Z', install: "keelstead ci install shop.test --key='ssh-ed25519 AAAA'" }
@@ -80,9 +82,14 @@ test('a waiting key shows its command after a reload, and never a private key', 
   assert.match(old, /<button disabled[^>]*> ?Allow again/)
 })
 test('the last push says its sentence first, then the exact code, and no output', async () => {
-  const html = await page('/dashboard/CiPush.vue', { push: { state: 'failed', commit: 'a1b2c3d', message: 'The new version did not go online.', code: 'commands_off', why: 'CI may no longer run commands.', command: 'php <b>artisan', noBackup: 'No backup.', sentAt: '2026-12-28T10:00:00Z' } })
-  const at = ['stopped', 'a1b2c3d, reported by CI', 'The new version', 'CI may no longer', 'commands_off', 'php &lt;b&gt;artisan', 'No backup.'].map((x) => html.indexOf(x))
+  const html = await page('/dashboard/CiPush.vue', { push: { state: 'failed', keyName: 'github', commit: 'a1b2c3d', message: 'The new version did not go online.', code: 'commands_off', why: 'CI may no longer run commands.', command: 'php <b>artisan', noBackup: 'No backup.', sentAt: '2026-12-28T10:00:00Z' } })
+  const at = ['stopped', 'github, a1b2c3d, reported by CI · 2026-12-28', 'The new version', 'CI may no longer', 'commands_off', 'php &lt;b&gt;artisan', 'No backup.'].map((x) => html.indexOf(x))
   assert(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), html)
+})
+test('a page that can be old says so, and the name of a key says how long it can be', async () => {
+  assert.match(await setup({ stale: 'This page can be old.' }), /role="status"[^>]*>This page can be old\./)
+  assert.doesNotMatch(await setup(), /can be old/)
+  assert.match(await setup(), /at most 32/)
 })
 test('the keys of the server open the page of any site with a container', async () => {
   const html = await page('/dashboard/CiAccess.vue', { model: {}, sites: [{ id: '1', name: 'shop.test', container: true }], keys: [{ ...key, siteId: '1', siteName: 'shop.test' }] })

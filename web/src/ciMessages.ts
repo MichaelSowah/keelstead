@@ -22,7 +22,9 @@ export const ciWorkflowMessages: Record<string, string> = {
   project_folder: 'The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, ., _, - and /.',
   branch_name: 'The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys.'
 }
-// What the server answers to a change of the keys.
+// What the server answers to a change of the keys. unavailable is for a review,
+// before anything is sent. A change that is sent at once can be saved all the
+// same, see live/ci.js.
 export const ciAnswers: Record<string, string> = {
   ...ciPageMessages,
   address_changed: ciKeyMessages.address_changed,

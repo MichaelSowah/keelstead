@@ -47,10 +47,9 @@ function ask(action, next) {
   proceed = next
   nextTick(() => confirmBlock.value?.focus())
 }
-// The private key exists only here. While its request is on the way, nobody can
-// see it yet.
-const adding = computed(() => submitting.value && !!submission.value?.secret)
-const unsaved = () => adding.value || (!!privateKey.value && latest.value?.state === 'waiting')
+// The private key exists only here. While its request is on the way, or nobody
+// knows whether the server has the other half, it cannot be seen yet.
+const unsaved = () => !!submission.value?.secret || (!!privateKey.value && latest.value?.state === 'waiting')
 function beforeLeave(next) {
   if (!unsaved()) return false
   ask('Leave page', next)
@@ -104,7 +103,11 @@ const limit = computed(() =>
 )
 const fallback = computed(() => manual.value || !props.generate || props.model.manual)
 const nameProblem = computed(() =>
-  name.value && !/^[a-z0-9-]+$/.test(name.value) ? 'Use lowercase letters, numbers and hyphens.' : ''
+  name.value && !/^[a-z0-9-]+$/.test(name.value)
+    ? 'Use lowercase letters, numbers and hyphens.'
+    : name.value.length > 32
+      ? 'Use at most 32 characters.'
+      : ''
 )
 const keyProblem = computed(() =>
   fallback.value &&
@@ -127,8 +130,10 @@ async function create() {
   )
     return
   failedName.value = ''
-  let pair
-  if (!fallback.value) {
+  // The server takes the same key twice, so a repeat can never make two.
+  const kept = submission.value
+  let pair = kept && { publicKey: kept.publicKey, privateKey: kept.secret }
+  if (!pair && !fallback.value) {
     generating.value = true
     try {
       pair = await props.generate()
@@ -140,53 +145,47 @@ async function create() {
     }
   }
   if (left) return
-  if (!fallback.value && (!pair?.publicKey || !pair.privateKey)) {
+  if (!kept && !fallback.value && (!pair?.publicKey || !pair.privateKey)) {
     manual.value = true
     return
   }
   if (!pair && !publicKey.value) return
   // Only the public half enters the event. Wait for the matching accepted row.
   const attempt = Symbol()
-  submission.value = { attempt, previous: props.model.created, name: name.value, secret: pair?.privateKey || '' }
+  const payload = {
+    name: kept?.name || name.value,
+    publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
+  }
+  submission.value = { ...payload, attempt, secret: pair?.privateKey || '', unsure: !!kept }
   submitting.value = true
-  emit(
-    pair ? 'makeKey' : 'addKey',
-    {
-      name: name.value,
-      publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
-    },
-    () => {
-      if (submission.value?.attempt === attempt) refuse()
-    }
-  )
+  emit(pair ? 'makeKey' : 'addKey', payload, (answer) => {
+    if (submission.value?.attempt === attempt) refuse(answer)
+  })
 }
-function refuse() {
+// The answer is unknown if the server can have the key, and known if it had this
+// key before and it no longer waits. After an unknown one, no other refusal says
+// that the server does not have it.
+function refuse(answer) {
   if (left) return
-  submission.value = null
-  stopAsking()
+  const sent = submission.value
+  const keep = sent.secret && answer !== 'known' && (sent.unsure || answer === 'unknown')
+  submission.value = keep ? { ...sent, unsure: true } : null
+  if (!keep) stopAsking()
   submitting.value = false
   failedName.value = props.model.error || 'Could not add the key. Check the name and try again.'
-  nextTick(() => nameInput.value?.focus())
+  if (!asking.value) nextTick(() => nameInput.value?.focus())
 }
 watch(
-  () => [
-    props.model.busy,
-    props.model.error,
-    props.model.created,
-    props.model.loading,
-    latest.value,
-    props.model.keys?.length
-  ],
+  () => [props.model.busy, props.model.loading, props.model.keys, props.model.keys?.length],
   () => {
     if (!submission.value) return
     const k = addedKey(props.model, submission.value)
-    if (k === 'waits') return
-    if (k === 'refused') return refuse()
+    if (!k) return
     current.value = k.id
     privateKey.value = submission.value.secret
     submission.value = null
     submitting.value = false
-    name.value = publicKey.value = ''
+    name.value = publicKey.value = failedName.value = ''
     if (!asking.value) nextTick(() => keyBlock.value?.focus())
   },
   { flush: 'post' }
@@ -251,10 +250,10 @@ function download() {
       Design review only. Keys, commands and workflow are examples. Do not use them on a server.
     </p>
     <LockNotice :model="m" />
+    <p v-if="m.stale" class="banner" role="status">{{ m.stale }}</p>
     <p v-if="m.loading" role="status">Reading CI settings…</p>
     <div v-else-if="ciClosed(m) && !m.locked" class="banner">
       {{ ciReasons[m.reason] }}
-      <CopyCommand v-if="m.reason === 'upgrade_needed'" :command="m.upgradeCommand" />
     </div>
     <fieldset v-else-if="!m.locked || !m.unread" :disabled="!!m.locked" class="ci">
       <section class="card pad">
@@ -301,7 +300,10 @@ function download() {
         </div>
         <div role="status">{{ latest?.state === 'active' ? 'Installed · ' + latest.name : m.done }}</div>
         <div v-if="asking && !privateKey" class="banner taskGap" role="group" ref="confirmBlock" tabindex="-1">
-          <p>The key is not ready yet. If you leave, its private key is lost.</p>
+          <p>
+            The key is not ready yet. If you leave, its private key is lost. If {{ submission?.name }} waits in
+            the list then, discard it, because nothing can use it.
+          </p>
           <div class="taskRow">
             <UButton variant="link" class="btn" @click="stay">Stay here</UButton>
             <UButton variant="link" class="primary" @click="hide">{{ asking }}</UButton>
@@ -318,12 +320,13 @@ function download() {
             placeholder="github-actions"
             required
             :disabled="m.busy || submitting || generating"
+            :readonly="!!submission?.unsure"
             @input="failedName = ''"
             aria-describedby="ciNameHelp"
             :aria-invalid="!!(nameProblem || failedName)"
           />
           <small id="ciNameHelp" :class="{ red: nameProblem || failedName }" aria-live="polite">
-            {{ failedName || nameProblem || 'Letters a to z, numbers and hyphens.' }}
+            {{ failedName || nameProblem || 'Letters a to z, numbers and hyphens, at most 32.' }}
           </small>
           <template v-if="fallback">
             <p>This browser cannot make a key. Run this on your computer and keep the private key there.</p>

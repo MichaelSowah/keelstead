@@ -112,16 +112,13 @@ test('CI on a staging copy says that there is no backup, before the password', (
   // It stops what runs now, too.
   assert.match(ciDialog('disable').text, /runs now/)
 })
-test('CI keeps the private key until its row is there, and refuses only for a reason', () => {
-  const row = { id: 'b', name: 'github' }
-  const sent = { previous: 'a', name: 'github' }
-  assert.equal(addedKey({ created: 'b', keys: [row] }, sent), row)
-  // The answer came, and the list comes one update later.
-  for (const page of [{ busy: true }, { loading: true, created: 'b', keys: [row] }, { created: 'a', keys: [] }, { created: 'b', keys: [] }, { created: 'b' }, { created: 'b', keys: [{ id: 'b', name: 'other' }] }])
-    assert.equal(addedKey(page, sent), 'waits')
-  for (const page of [{ error: 'x' }, { locked: 'x' }, { reason: 'upgrade_needed' }]) assert.equal(addedKey({ created: 'b', keys: [row], ...page }, sent), 'refused')
-  // A stopped site has its page, and what came is there.
-  assert.equal(addedKey({ created: 'b', keys: [row], reason: 'site_stopped' }, sent), row)
+test('CI finds the row of its key by both its name and its public half', () => {
+  const sent = { name: 'github', publicKey: 'ssh-ed25519 AAAA' }
+  const row = { id: 'b', name: 'github', state: 'waiting', install: "keelstead ci install shop.test --key='ssh-ed25519 AAAA'" }
+  // Whatever else another read said about the page.
+  for (const page of [{}, { error: 'x' }, { reason: 'site_stopped' }]) assert.equal(addedKey({ keys: [row], ...page }, sent), row)
+  for (const page of [{ busy: true, keys: [row] }, { loading: true, keys: [row] }, {}, { keys: [] }, { keys: [{ ...row, name: 'other' }] }, { keys: [{ ...row, install: undefined }] }, { keys: [{ ...row, install: row.install.replace('AAAA', 'AAAB') }] }, { keys: [{ ...row, state: 'active' }] }])
+    assert.equal(addedKey(page, sent), undefined)
 })
 test('CI closes the page only without an inventory or a container', () => {
   for (const reason of ['upgrade_needed', 'static', 'proxy']) assert(ciClosed({ reason }))

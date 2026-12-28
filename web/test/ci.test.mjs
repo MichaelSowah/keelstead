@@ -34,6 +34,10 @@ test('the page of CI is checked, and a command for root can hold nothing else', 
     assert(!validCiAccess({ ...access, ...wrong }), JSON.stringify(wrong))
   assert(!validPush({ ...push, jobId: 'x' }) && validPush({ ...push, jobId: undefined }))
   assert(!validPush({ ...push, environmentId: 'x' }) && !validPush({ ...push, domain: 7 }))
+  // Every code that the server can send is allowed, also one from a newer server.
+  for (const code of ['needs_32', 'a'.repeat(48), '', undefined]) assert(validPush({ ...push, code, reason: code }), String(code))
+  for (const code of ['a'.repeat(49), 'A', 'a b', '<b>', 7, null]) assert(!validPush({ ...push, code }), String(code))
+  assert(validPush({ ...push, keyName: 'github' }) && !validPush({ ...push, keyName: 7 }) && !validPush({ ...push, keyName: 'a\u202eb' }))
 })
 test('the log knows every event of CI, its fingerprint and who did it', () => {
   const event = { time: '2026-12-28T10:00:00Z', event: 'ci.key_add', actor: 'operator', target: site, revision: 0, job: '', outcome: 'accepted', count: 0, fingerprint: print }
@@ -69,6 +73,7 @@ test('a push shows the stages of Deploy update, for a copy without a backup', ()
 test('the result of a push is shown also without a command, and its texts stay text', () => {
   const said = commandResult({ operation: 'update', revision: 3, push: { ...push, command: 'a\u202eb' } })
   assert.deepEqual([said.commands, said.push.code, said.push.command, said.push.commit], [[], 'commands_off', 'a�b', 'aaaaaaa'])
+  assert.equal(commandResult({ operation: 'update', revision: 3, push: { ...push, keyName: 'github', code: 'needs_32' } }).push.keyName, 'github')
   assert.equal(commandResult({ operation: 'update', revision: 3, push: { ...push, state: 'other' } }), null)
 })
 

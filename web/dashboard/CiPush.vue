@@ -4,13 +4,14 @@
 import { fileRefusal, utcTime } from './project.js'
 import CopyCommand from './CopyCommand.vue'
 defineProps({ push: { type: Object, required: true }, check: Object })
+const from = (push) => [push.keyName, push.commit && push.commit + ', reported by CI'].filter(Boolean).join(', ')
 const titles = { running: 'CI deploys now', done: 'Deployed by CI', failed: 'The deployment by CI stopped' }
 </script>
 <template>
   <div :class="push.state === 'failed' ? 'banner' : 'taskReview'">
     <strong>{{ titles[push.state] }}</strong>
     <small class="taskHint">
-      {{ [push.commit && push.commit + ', reported by CI', utcTime(push.sentAt)].filter(Boolean).join(' · ') }}</small
+      {{ [from(push), utcTime(push.sentAt)].filter(Boolean).join(' · ') }}</small
     >
     <p v-if="push.message">{{ push.message }}</p>
     <p v-if="push.code">{{ push.why }} <code>{{ push.code }}</code></p>

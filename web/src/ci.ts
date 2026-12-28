@@ -11,7 +11,7 @@ export interface CiKey {
 export interface CiValue { name: string; kind: 'variable' | 'secret'; value: string }
 export interface CiForm { values: CiValue[]; workflow: string; workflowPath: string }
 export interface CiPush {
-  jobId?: string; environmentId: string; domain: string; commit?: string; image?: string; state: 'running' | 'done' | 'failed'
+  jobId?: string; environmentId: string; domain: string; keyName?: string; commit?: string; image?: string; state: 'running' | 'done' | 'failed'
   reason?: string; message?: string; code?: string; command?: string; noBackup?: string; sentAt: string
 }
 export interface CiAccess extends CiForm {
@@ -28,7 +28,9 @@ export const ciPath = (action: string, id: string) => direct.includes(action) &&
 
 const text = (s: unknown, max = 1024): s is string => typeof s === 'string' && s.length <= max && asText(s, max) === s
 const maybe = (s: unknown, max?: number) => s === undefined || text(s, max)
-const code = (s: unknown) => s === undefined || typeof s === 'string' && /^[a-z_]{0,64}$/.test(s)
+// The form of every code of the server. One that is not known here has no
+// sentence, but it must not close the page, because then no key can be stopped.
+const code = (s: unknown) => s === undefined || typeof s === 'string' && /^[a-z0-9_]{0,48}$/.test(s)
 const time = (s: unknown) => s === undefined || s === '' || typeof s === 'string' && !Number.isNaN(Date.parse(s))
 const list = (x: unknown, max: number, valid: (v: any) => boolean) => Array.isArray(x) && x.length <= max && x.every((v) => !!v && valid(v))
 const domain = '[a-z0-9.-]{1,253}'
@@ -49,7 +51,7 @@ const workflowPath = (s: unknown) => s === '' || typeof s === 'string' && /^\.gi
 const validForm = (f: CiForm) => list(f.values, 10, validValue) && file(f.workflow) && workflowPath(f.workflowPath)
 export const validPush = (p: unknown): p is CiPush => {
   const x = p as CiPush
-  return !!x && typeof x === 'object' && (x.jobId === undefined || validID(x.jobId)) && validID(x.environmentId) && text(x.domain, 253) &&
+  return !!x && typeof x === 'object' && (x.jobId === undefined || validID(x.jobId)) && validID(x.environmentId) && text(x.domain, 253) && maybe(x.keyName, 256) &&
     ['running', 'done', 'failed'].includes(x.state) && code(x.reason) && code(x.code) &&
     [x.commit, x.image, x.message, x.noBackup, x.command].every((s) => s === undefined || typeof s === 'string') && time(x.sentAt)
 }
