@@ -314,6 +314,22 @@ func TestPushReasons(t *testing.T) {
 	}
 }
 
+// The record of a command can lack its end. The data may be changed then.
+func TestPushEndUnknown(t *testing.T) {
+	x := newJobLab(t)
+	x.docker.deploy.did = fails(migrateLine, ended(1))
+	j, r := x.job(secondDigest)
+	x.Execute(t.Context(), j, r, func() bool { return true })
+	labSQL(t, x.SiteManager, "UPDATE command_steps SET state='started',exit_code=NULL,finished_at=NULL WHERE state='failed'")
+	must(t, x.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		end, err := pushEnd(db, j.ID, agent.Result{State: agent.Failed, Info: "interrupted"}, "", true)
+		if end != (inventory.CIEnd{Reason: string(CICommandFailed), Code: "command_unknown", Command: migrateLine}) {
+			t.Fatalf("%+v", end)
+		}
+		return err
+	}))
+}
+
 func broken(r router) router { return &brokenRoutes{testRoutes: r.(*testRoutes), broken: true} }
 
 func TestPushBackupFails(t *testing.T) {
