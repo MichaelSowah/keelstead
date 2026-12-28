@@ -36,6 +36,8 @@ The example in the repository has no packages. So the ZIP carries one, or this r
 **One backup serves twice,** as the baseline and for the upgrade, which wants a full backup of exactly the inventory of now. Dispatch stays paused from
 step 5 to step 10, and step 8 proves that rc.1 accepts the backup.
 
+**What comes from outside is tried before the one-way step.** Step 8 looks up the new name and downloads both PHP images. If that fails, there is still a [way back](#way-back).
+
 ## Time table
 
 The copies and the pace of the clicks come from the last live run. The other minutes are estimates.
@@ -46,9 +48,9 @@ The copies and the pace of the clicks come from the last live run. The other min
 | 2 | **Owner** | Approval, one DNS record. *Meanwhile the operator does steps 3 and 4* | 3 | 0–3 |
 | 5–6 | Operator | Backup, stop Keelstead, slow copy to the Mac | – | 3–9 |
 | 7 | **Owner** | Open the backup | 1 | 9–10 |
-| 8 | Operator | Install rc.1 | – | 10–11 |
-| 9 | **Owner** | Type `yes` for the upgrade | 1 | 11–12 |
-| 10–11 | Operator | Prove the upgrade, network rules, download two PHP images, check the tunnel | – | 12–16 |
+| 8 | Operator | Install rc.1, look up the new name, download two PHP images | – | 10–13 |
+| 9 | **Owner** | Type `yes` for the upgrade | 1 | 13–14 |
+| 10–11 | Operator | Prove the upgrade, network rules, check the tunnel | – | 14–16 |
 | 12 | **Owner** | Sign in, site from GitHub | 6 | 16–22 |
 | 13 | **Owner** | Site from a ZIP | 4 | 22–26 |
 | 14 | Operator | Check | – | 26–27 |
@@ -66,8 +68,9 @@ With handing over and reading, plan **one hour**. The owner is called three time
 retired sites are only compared. No reboot, load test, fault injection, `--force`, purge, cleanup, or change to sshd, the Docker daemon or `nftables.service`. F-1 stays
 open for HTTP/1.1: a new connection can still be dropped at a Caddy reload, and this run reloads 6 times. The monitors use HTTP/2.
 
-**Secrets.** Nobody prints, copies or moves `/etc/keelstead/key-v1`, recovery keys, passwords or codes. The owner types them only into the
-dashboard or a password prompt. No GitHub token is needed.
+**Secrets.** Nobody prints, copies or moves recovery keys, passwords or codes. The owner types them only into the
+dashboard or a password prompt. No GitHub token is needed. `/etc/keelstead/key-v1` never leaves the server and nobody opens it. Step 5 puts a second copy
+of it into `control.tar`, which also stays on the server, readable only by root.
 
 ## How the blocks run
 
@@ -79,7 +82,7 @@ bash ~/ks045-live/go host 4
 ```
 
 - **Every block must end with `PASSED:` and its name.** Anything else is a stop. The line `STOP at:` names the check
-  that failed. A block that passed does not run twice.
+  that failed. A block that passed does not run twice. The blocks compare all expected numbers themselves.
 - A block on the server goes on when the connection breaks. Give the same command again: it shows the same run and does
   not repeat anything.
 - After a stop and the owner's yes, `go host N again` runs a server block again. Read the [stop rules](#stop-rules) first.
@@ -137,7 +140,7 @@ case "$command" in
     pwd >"$M/repo"
     cp docs/REHEARSAL-v0.4.5.md "$M/guide.md"
     read -r -p 'SSH destination, without a user name: ' H </dev/tty
-    [[ "$H" =~ ^[A-Za-z0-9._-]+$ ]]
+    grep -Eqx '[A-Za-z0-9._-]+' <<<"$H"
     printf '%s\n' "$H" >"$M/host"
     shasum -a 256 "$M/guide.md"
     exec bash "$M/go" mac 1 ;;
@@ -151,7 +154,7 @@ case "$command" in
     if test "$rc" = 0; then touch "$f.ok"; fi
     finish "$rc" ;;
   host)
-    [[ "$what" =~ ^[0-9]+$ && "$mode" =~ ^(again)?$ ]]
+    grep -Eqx '[0-9]+ (again)?' <<<"$what $mode"
     { part 'lib host'; part "host $what"; echo '# end'; } >"$M/run/host-$what"
     grep -qx "# host $what" "$M/run/host-$what"
     rc=0
@@ -160,7 +163,7 @@ case "$command" in
   look)
     { part 'lib host'; echo 'set +eE; trap - ERR'; printf '%s\n' "$what"; } | remote 'bash -s' ;;
   verify)
-    [[ "$what" =~ ^(pre|final)$ ]]
+    grep -Eqx 'pre|final' <<<"$what"
     cd "$M/$what"
     id=$(cat id)
     shasum -a 256 -c SHA256SUMS
@@ -170,8 +173,12 @@ case "$command" in
     grep -qF "Verified manifest $id " manifest
     finish 0 ;;
   upgrade)
+    if test "$(remote 'cat /root/ks045/run/host-8.exit' </dev/null)" != 0; then
+      echo 'Not yet. The server does not say that step 8 has passed. Nothing was changed. Tell the operator.'
+      exit 1
+    fi
     id=$(cat "$M/pre/id")
-    [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+    grep -Eqx '[a-f0-9-]{36}' <<<"$id"
     grep -F "Verified manifest $id " "$M/pre/manifest"
     ssh -t "root@$(cat "$M/host")" "keelstead inventory upgrade --to=33 --backup=$id"
     finish 0 ;;
@@ -186,19 +193,22 @@ These helpers are put in front of every block on the Mac:
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
-trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}"' ERR
+trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 M=$HOME/ks045-live
 cd "$(cat "$M/repo")"
 H=root@$(cat "$M/host")
 source=RC_COMMIT
 first=rehearsal-045.keelstead.dev
+# none COMMAND: it works and prints nothing. absent COMMAND: a search that finds nothing, and did not fail
+none() { local out; out=$("$@") || { echo "Failed: $*"; return 1; }; if test -n "$out"; then echo "Expected nothing from $*: $out"; return 1; fi; }
+absent() { local rc=0; "$@" || rc=$?; if test "$rc" != 1; then echo "Expected no match from $*"; return 1; fi; }
 fetch() (
   local p="$M/$1" files=(id SHA256SUMS) id f
   if test "$1" = pre; then files+=(CONTROL.sha256); fi
   mkdir -p "$p"
   for f in "${files[@]}"; do scp "$H:/root/ks045/$1/$f" "$p/"; done
   id=$(cat "$p/id")
-  [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
+  grep -Eqx '[a-f0-9-]{36}' <<<"$id"
   for f in receipt.json archive.tar.age; do
     printf 'get -a %s %s\n' "/var/lib/keelstead/backups/$id/$f" "$p/$f"
   done | sftp -l 5600 -b - "$H"
@@ -212,9 +222,9 @@ for the two PHP images, without an account. Each must have exactly the digest of
 
 ```bash
 # mac 1
-[[ "$source" =~ ^[a-f0-9]{40}$ ]]
+grep -Eqx '[a-f0-9]{40}' <<<"$source"
 git diff --exit-code "$source" HEAD -- ':!docs' ':!README.md' ':!scripts/acceptance'
-test -z "$(git status --porcelain)"
+none git status --porcelain
 GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$M/keelstead-mac" ./cmd/keelstead
 "$M/keelstead-mac" version
 cat >"$M/packages" <<'LIST'
@@ -234,8 +244,9 @@ while read -r key v rev sum dash; do
 done <"$M/packages"
 while read -r php image; do
   grep -F "{PHP: \"$php\"" internal/engine/images.go | grep -F "\"$image\""
-  [[ "$image" =~ ^ghcr\.io/([a-z0-9/_-]+)@(sha256:[a-f0-9]{64})$ ]]
-  name=${BASH_REMATCH[1]} digest=${BASH_REMATCH[2]}
+  grep -Eqx 'ghcr\.io/[a-z0-9/_-]+@sha256:[a-f0-9]{64}' <<<"$image"
+  name=${image#ghcr.io/} digest=${image#*@}
+  name=${name%@*}
   guest=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
   found=$(curl -fsS -H "Authorization: Bearer $guest" \
     -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
@@ -308,7 +319,7 @@ SH
 4. Have three things ready: the path of the recovery key, the phone with the authenticator app, and the separate Firefox profile of the last rehearsal.
 
 **At the end you see** the record in the list, grey, with the address of `hello`. **Tell the operator.** Nobody looks the name up before that,
-because a *does not exist* can stay in a cache for half an hour.
+because a *does not exist* can stay in a cache for half an hour. Step 8 is the first to look.
 
 ### 3. Mac · Operator copies the files, during step 2
 
@@ -317,8 +328,8 @@ starts the first of three monitors. `public.log` asks every five seconds from th
 
 ```bash
 # mac 3
-if pgrep -fl 'bash .*monitor|ssh .*9443'; then exit 1; fi
-if lsof -nP -iTCP:9443 -sTCP:LISTEN; then exit 1; fi
+absent pgrep -fl 'bash .*monitor|ssh .*9443'
+absent lsof -nP -iTCP:9443 -sTCP:LISTEN
 git merge-base --is-ancestor "$source" "$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | cut -f1)"
 from=$(date -u +%s) there=$(ssh -n "$H" date -u +%s) to=$(date -u +%s)
 echo "clock of the server $there, of this Mac $from to $to"
@@ -339,13 +350,14 @@ test "$(grep -c ' 200/2$' public.log)" -ge 2
 
 It changes nothing outside `/root/ks045`. The server must be exactly as the [last run](milestones/v0.4.4.md#vps-rehearsal-passed--27-december-2026) left it: v0.4.4-rc.1, inventory 32,
 queue 7, 535 requests, two-factor login on, management off, dispatch running, one disabled test timer. A warning about an old backup is allowed here. From here on
-nobody deploys, changes timers or sends jobs, except as listed in this guide.
+nobody deploys, changes timers or sends jobs, except as listed in this guide. It also writes down whether a tool that changes network rules by itself is active, such as `fail2ban` or `ufw`.
+Step 10 compares all rules, and such a tool can stop it without any fault of Keelstead.
 
 ```bash
 # host 4
 test ! -e "$W/vars"
 keep began "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-if pgrep -fa 'bash .*monitor|serve\.py'; then exit 1; fi
+absent pgrep -fa 'bash .*monitor|serve\.py'
 big=$(find "$D/backups" -name archive.tar.age -printf '%s\n' | sort -n | tail -n 1)
 free=$(df -B1 --output=avail "$D" | tail -n 1)
 echo "largest archive $((big / 1048576)) MiB, free $((free / 1048576)) MiB"
@@ -363,7 +375,9 @@ for f in "${fresh_files[@]}"; do test ! -e "$f"; done
 test "$(db queue 'select count(*) from second_factor')" = 1
 health 'backup attention required'
 keelstead site list
-if db keelstead 'select domain from sites' | grep '^rehearsal-045'; then exit 1; fi
+db keelstead 'select domain from sites' >"$W/sites"
+absent grep '^rehearsal-045' "$W/sites"
+for u in fail2ban ufw firewalld crowdsec; do echo "$u $(systemctl show -p ActiveState --value "$u")"; done | tee "$W/firewalls"
 witness running | tee "$W/initial.state"
 cmp "$prev/final.state" "$W/initial.state"
 cd "$W"
@@ -381,7 +395,7 @@ These helpers are put in front of every block on the server. They only define na
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C TZ=UTC
-trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}"' ERR
+trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 W=/root/ks045
 prev=/root/ks044
 D=/var/lib/keelstead
@@ -395,6 +409,9 @@ fresh_files=("${units_new[@]/#//etc/systemd/system/}" /etc/keelstead-composer.nf
 schema=32
 if test -e "$W/vars"; then . "$W/vars"; fi
 date -u
+# none COMMAND: it works and prints nothing. absent COMMAND: a search that finds nothing, and did not fail
+none() { local out; out=$("$@") || { echo "Failed: $*"; return 1; }; if test -n "$out"; then echo "Expected nothing from $*: $out"; return 1; fi; }
+absent() { local rc=0; "$@" || rc=$?; if test "$rc" != 1; then echo "Expected no match from $*"; return 1; fi; }
 keep() { printf '%s=%q\n' "$1" "$2" >>"$W/vars"; printf -v "$1" %s "$2"; }
 db() { python3 - "$@" <<'PY'
 import sqlite3,sys
@@ -414,7 +431,7 @@ closed() {
     test "$(systemctl show -p ActiveState --value "$u")" = inactive
   done
   printf off | cmp - /etc/keelstead/api.state
-  test -z "$(ss -H -ltn 'sport = :9443')"
+  none ss -H -ltn 'sport = :9443'
 }
 timers() {
   systemctl list-unit-files --type=timer --no-legend --no-pager |
@@ -422,8 +439,8 @@ timers() {
 }
 quiet() {
   timers | cmp "$prev/expected.timers" -
-  test -z "$(systemctl list-units --state=active,activating,deactivating --plain --no-legend --no-pager \
-    'keelstead-backup-*' 'keelstead-password@*.service')"
+  none systemctl list-units --state=active,activating,deactivating --plain --no-legend --no-pager \
+    'keelstead-backup-*' 'keelstead-password@*.service'
 }
 # idle paused|running: no work is open and dispatch is in that state
 idle() {
@@ -441,7 +458,7 @@ health() {
   if test "$rc" = 0; then return 0; fi
   test "$rc" = 3
   test -n "${1:-}"
-  if grep -vE "^OK |^WARN +$1|^Recovery export recorded" <<<"$out"; then return 1; fi
+  absent grep -vE "^OK |^WARN +$1|^Recovery export recorded" <<<"$out"
 }
 # digest: every table with its number of rows and a checksum of them
 digest=$(cat <<'PY'
@@ -556,12 +573,17 @@ watched() {
     test "$n" -le "${accepted:-0}"
   done
 }
-# capture SET [running]: one checked full backup
+# capture SET [running]: one checked full backup. Run again, it goes on with the backup that is there.
+# Keelstead prints the ID only when a backup is complete.
 capture() {
   local p="$W/$1" id state=${2:-paused}
-  mkdir "$p"
-  witness "$state" >"$p/coverage.before"
-  keelstead backup create | tee "$p/capture"
+  mkdir -p "$p"
+  if test ! -e "$p/coverage.before"; then
+    witness "$state" >"$p/coverage.tmp"
+    mv "$p/coverage.tmp" "$p/coverage.before"
+  fi
+  touch "$p/capture"
+  if ! grep '^Backup: ' "$p/capture"; then keelstead backup create | tee "$p/capture"; fi
   grep -Fx 'Scope: host' "$p/capture"
   id=$(awk '/^Backup: /{print $2}' "$p/capture")
   [[ "$id" =~ ^[a-f0-9-]{36}$ ]]
@@ -586,6 +608,7 @@ offline() {
 # swap KEY: stop Keelstead if it runs, and install the programs and new units of KEY. Nothing else may have changed since the set `pre`.
 swap() (
   p="$W/pre"
+  if test "$(db keelstead 'pragma user_version')" != 32; then echo 'Not possible after step 9. Nothing was changed.'; exit 1; fi
   if test "$(systemctl show -p ActiveState --value keelstead-agent.service)" = active; then idle paused; fi
   systemctl stop keelstead-password.socket keelstead-agent.service
   offline
@@ -614,8 +637,8 @@ swap() (
 )
 # reloads [N]: how often Caddy reloaded since step 4, and that it is exactly N
 reloads() {
-  journalctl -u caddy.service --since "$began" --utc --no-pager -o short-iso-precise |
-    grep -F 'systemd[1]: Reloaded ' >"$W/reloads" || true
+  journalctl -u caddy.service --since "$began" --utc --no-pager -o short-iso-precise >"$W/caddy.journal"
+  grep -F 'systemd[1]: Reloaded ' "$W/caddy.journal" >"$W/reloads" || test $? = 1
   echo "Caddy reloads: $(wc -l <"$W/reloads")"
   test "$(wc -l <"$W/reloads")" = "${1:-$(wc -l <"$W/reloads")}"
 }
@@ -653,11 +676,16 @@ page() {
 }
 # site_is NAME REVISION PHP: the site answers with this version, in a container of exactly this PHP image
 site_is() {
+  local id image
+  id=$(awk -v n="$1" '$1==n{print $2}' "$W/targets")
+  image=$(awk -v p="$3" '$1==p{print $2}' "$W/images")
+  test -n "$id"
+  test -n "$image"
   test "$(keelstead site status "$1" | awk '/^Revision: /{print $2}')" = "$2"
   test "$(page "$1" /)" = 200
-  docker ps --no-trunc --filter "label=dev.keelstead.site=$(awk -v n="$1" '$1==n{print $2}' "$W/targets")" --format '{{.ID}}' |
+  docker ps --no-trunc --filter "label=dev.keelstead.site=$id" --format '{{.ID}}' |
     xargs docker inspect --format '{{.Config.Image}} {{.HostConfig.ReadonlyRootfs}}' | tee "$W/box"
-  grep -F "$(awk -v p="$3" '$1==p{print $2}' "$W/images") " "$W/box"
+  grep -F "$image " "$W/box"
 }
 # says RELEASE PHP VISITS: the page of the second site. Its package is there and its code is read-only.
 says() {
@@ -672,14 +700,14 @@ PY
 }
 # no_composer: no container, network or work file of a check is left
 no_composer() {
-  test -z "$(docker ps -aq --filter label=dev.keelstead.packages)"
-  test -z "$(docker network ls -q --filter label=dev.keelstead.packages)"
+  none docker ps -aq --filter label=dev.keelstead.packages
+  none docker network ls -q --filter label=dev.keelstead.packages
   test ! -e /srv/keelstead/packages/work.img
 }
 # rules_closed: the rules of Composer are there and let nothing through
 rules_closed() {
   nft list table inet keelstead_composer >"$W/composer.rules"
-  if grep -F 'elements = {' "$W/composer.rules"; then return 1; fi
+  absent grep -F 'elements = {' "$W/composer.rules"
 }
 ```
 
@@ -701,6 +729,7 @@ idle running
 keelstead agent pause
 idle paused
 capture pre
+test "$(wc -l <pre/coverage.new)" = 56
 keelstead audit export >pre/audit.jsonl
 idle paused
 systemctl stop keelstead-password.socket keelstead-agent.service
@@ -719,7 +748,7 @@ cd "$W/pre"
 sha256sum control.tar | tee CONTROL.sha256
 ```
 
-Expect *covered retired sites: 56*. Dispatch stays paused and Keelstead stopped until step 8.
+It proves 56 covered retired sites. Dispatch stays paused and Keelstead stopped until step 8.
 
 ### 6. Mac · Operator copies the set
 
@@ -749,6 +778,8 @@ is normal. **At the end you see** *Verified manifest* with the ID of the backup 
 `swap` replaces the three programs, adds the two units of the archive helper, starts Keelstead with dispatch still paused, and compares both databases, every site, every container and the
 Caddy file, byte for byte. Then the block runs the upgrade without a terminal. It has to accept the backup, refuse to go on without a person and change nothing.
 
+Last comes everything from outside: the new name must have exactly the address of `hello`, and `keelstead php install` gets both PHP images. That only downloads and does not touch the inventory. Allow three minutes.
+
 ```bash
 # host 8
 swap rc
@@ -759,31 +790,38 @@ id=$(cat "$W/pre/id")
 out=$(setsid --wait keelstead inventory upgrade --to=33 --backup="$id" 2>&1 </dev/null) || true
 printf '%s\n' "$out"
 grep -Fx 'inventory upgrade requires an interactive terminal' <<<"$out"
+address=$(getent ahosts hello.keelstead.dev | awk '{print $1}' | sort -u)
+ip -4 -o address | grep -F " $address/"
+test "$(getent ahosts "$first" | awk '{print $1}' | sort -u)" = "$address"
+for v in 8.5 8.4; do keelstead php install "$v"; done
+keelstead php list | tee "$W/php"
+test "$(awk '($1=="8.4" || $1=="8.5") && $2=="installed"' "$W/php" | wc -l)" = 2
 inventory
 idle paused
+survivors with-images
 reloads 0
 watched
 echo "The backup for the upgrade: $id"
 ```
 
-One warning is right here: *Composer cannot run on this server*. Step 10 ends it.
+One warning is right here: *Composer cannot run on this server*. Step 10 ends it. **The owner may start step 9 only after `PASSED: host 8`.** `go upgrade` asks the server for that itself.
 
 ### 9. Owner · The one-way upgrade
 
 `bash ~/ks045-live/go upgrade`
 
-It shows the backup that you opened in step 7, then *Verified full backup* with the same ID and *Upgrade inventory from schema 32 to
+If it says *Not yet*, step 8 has not passed: nothing was changed, tell the operator. Otherwise it shows the backup that you opened in step 7, then *Verified full backup* with the same ID and *Upgrade inventory from schema 32 to
 33?* Compare the ID, then type `yes`. Any other answer changes nothing. **At the end you see** *Inventory upgraded from schema 32
 to 33.* and `PASSED: upgrade`.
 
 If the connection breaks here, do not repeat it. Step 10 finds out what happened.
 
-### 10. Host · Operator proves the upgrade, adds the network rules and gets the PHP images
+### 10. Host · Operator proves the upgrade and adds the network rules
 
 First the proof: nine new empty tables, one changed table, `purge_audit`, with one more line for the upgrade itself, **no Caddy reload since step 4**, and every
 original site, container and server process as before.
 
-Then Composer and its network rules. **All rules that were there before must be the same afterwards,** those of the sites and those of Docker. `keelstead doctor` must be clean. Last come the two PHP images, and management goes on.
+Then Composer and its network rules. **All rules that were there before must be the same afterwards,** those of the sites and those of Docker. `keelstead doctor` must be clean. Last, dispatch and management go on, with one Caddy reload. If this block stops, read [its own stop rule](#a-stop-in-step-10).
 
 ```bash
 # host 10
@@ -804,31 +842,27 @@ PY
 survivors after-upgrade
 health 'Composer cannot run on this server'
 quiet
-rules >"$W/rules.before"
+if test ! -e "$W/rules.before"; then
+  rules >"$W/rules.tmp"
+  mv "$W/rules.tmp" "$W/rules.before"
+fi
 install -D -o root -g root -m 0644 "$W/rc/composer.phar" /usr/local/lib/keelstead/composer.phar
 keelstead network protect >"$W/protect.plan"
 keelstead network protect --apply
-rules | cmp "$W/rules.before" -
+rules >"$W/rules.after"
+diff "$W/rules.before" "$W/rules.after"
 nft list table inet keelstead_composer
 test "$(systemctl is-active keelstead-composer.service keelstead-network.service | sort -u)" = active
 health
 survivors with-rules
 reloads 0
-address=$(getent ahosts hello.keelstead.dev | awk '{print $1}' | sort -u)
-ip -4 -o address | grep -F " $address/"
-test "$(getent ahosts "$first" | awk '{print $1}' | sort -u)" = "$address"
-for v in 8.5 8.4; do keelstead php install "$v"; done
-keelstead php list | tee "$W/php"
-test "$(awk '($1=="8.4" || $1=="8.5") && $2=="installed"' "$W/php" | wc -l)" = 2
 keelstead agent resume
 idle running
 keelstead api enable | tee "$W/enable"
 test "$(ss -H -ltn 'sport = :9443' | awk '{print $4}')" = '127.0.0.1:9443'
-reloads
+reloads 1
 watched
 ```
-
-Expect *Caddy reloads: 1*, from management.
 
 ### 11. Mac · Operator opens the tunnel and checks its certificate
 
@@ -843,16 +877,18 @@ printed=$(sed -n 's/^Caddy root SHA-256 //p' "$M/enable")
 found=$(openssl x509 -in "$M/review.crt" -outform DER | shasum -a 256 | cut -d' ' -f1)
 echo "printed by the server $printed"
 echo "in review.crt         $found"
-[[ "$printed" =~ ^[a-f0-9]{64}$ ]]
+grep -Eqx '[a-f0-9]{64}' <<<"$printed"
 test "$printed" = "$found"
 ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:9443:127.0.0.1:9443 "$H" >/dev/null 2>&1
 tunnel=$(lsof -t -nP -iTCP:9443 -sTCP:LISTEN)
-[[ "$tunnel" =~ ^[0-9]+$ ]]
+test "$(wc -w <<<"$tunnel")" -eq 1
 ps -o args= -p "$tunnel" | grep -F '127.0.0.1:9443:127.0.0.1:9443'
 origin=$(grep -oE 'https://ks-[a-z0-9-]+\.localhost:9443' "$M/enable" | head -n 1)
 test "$(curl -sS --noproxy '*' --max-time 10 --cacert "$M/review.crt" --resolve "${origin#https://}:127.0.0.1" -o /dev/null -w '%{http_code}' "$origin/")" = 200
-test "$(dig +short @1.1.1.1 A "$first")" = "$(dig +short @1.1.1.1 A hello.keelstead.dev)"
-test -z "$(dig +short @1.1.1.1 AAAA "$first")"
+public=$(dig +short @1.1.1.1 A "$first")
+test -n "$public"
+test "$public" = "$(dig +short @1.1.1.1 A hello.keelstead.dev)"
+none dig +short @1.1.1.1 AAAA "$first"
 echo "The certificate of the tunnel is right. The owner may sign in: $origin"
 ```
 
@@ -908,11 +944,9 @@ no_composer
 rules_closed
 survivors with-sites
 health
-reloads
+reloads 3
 watched
 ```
-
-Expect *Caddy reloads: 3*.
 
 ### 15. Owner · A new version, and another PHP version
 
@@ -937,11 +971,9 @@ grep -E '^Keelstead PHP 8\.4\.[0-9]+$' "$W/page"
 keelstead php list
 no_composer
 rules_closed
-reloads
+reloads 3
 watched
 ```
-
-Expect *Caddy reloads: 3*.
 
 ### 17. Owner · Roll back, and say yes to retiring both sites
 
@@ -957,13 +989,14 @@ Expect *Caddy reloads: 3*.
 ### 18. Host · Operator retires both sites, compares everything and takes the last backup
 
 It checks the rollback first: version 1 is back, and the three visits are still there. Then it retires the two sites.
-Every earlier job must be as at the start, and only the jobs of this run may be new.
+Every earlier job must be as at the start, and only the jobs of this run may be new. `keelstead doctor` comes after the last backup and must be clean.
 
 ```bash
 # host 18
 cd "$W"
 if test -e early; then
-  mapfile -t rows < <(fresh | awk '{print $2" succeeded"}')
+  fresh >jobs.new
+  mapfile -t rows < <(awk '{print $2" succeeded"}' jobs.new)
   if test "${#rows[@]}" -gt 0; then note "${rows[@]}"; fi
 else
   note 'rollback succeeded'
@@ -987,7 +1020,7 @@ if test ! -e retired; then
   keelstead site retired | awk 'NR>1{print $1,$2}' | sort | cmp - <({ cat retired.before; awk '{print $2,$1}' targets; } | sort)
   touch retired
 fi
-while read -r name id; do test -z "$(docker ps -aq --filter "label=dev.keelstead.site=$id")"; done <targets
+while read -r name id; do none docker ps -aq --filter "label=dev.keelstead.site=$id"; done <targets
 no_composer
 if test "$(cat /etc/keelstead/api.state)" != off; then keelstead api disable; fi
 closed
@@ -995,25 +1028,36 @@ quiet
 idle running
 installed rc
 survivors final-state
-health
-test -z "$(fresh)"
+none fresh
 witness running >jobs.now
 grep '^job ' jobs.now | grep -vFf <(cut -d' ' -f1 actions; echo none) | cmp - <(grep '^job ' initial.state)
 test "$(db queue "select count(*) from requests where finished='' or payload is not null")" = 0
 cut -d' ' -f2- actions | sort | uniq -c | tee ledger
-if grep -v ' succeeded$' ledger; then exit 1; fi
-if test ! -e final; then capture final running; fi
+absent grep -v ' succeeded$' ledger
+capture final running
 { cat pre/coverage.new; cut -d' ' -f2 targets; } | sort | cmp - final/coverage.new
 idle running
 witness running >final.state
 grep -E '^(requests|api_actions|audit |operator|keelstead |queue )' final.state
+jobs=$(wc -l <actions) sites=$(wc -l <targets) requests=$(db queue 'select count(*) from requests') covered=$(wc -l <final/coverage.new)
+echo "$sites test sites retired, $covered retired sites covered, $jobs new jobs, $requests requests"
+test "$requests" = $((535 + jobs))
+test "$covered" = $((56 + sites))
 timers >expected.timers
 keelstead audit export >final.audit
-reloads
+if test -e early; then
+  health 'Composer cannot run on this server'
+  reloads
+else
+  health
+  test "$sites $covered $jobs $requests" = '2 58 5 540'
+  reloads 6
+fi
 watched
 ```
 
-Expect *covered retired sites: 58*, 5 new jobs, 540 requests, inventory 33, queue 7 and *Caddy reloads: 6*.
+It ends with 2 test sites retired, 58 retired sites covered, 5 new jobs, 540 requests, inventory 33, queue 7 and 6 Caddy reloads. After an [early close](#closing-early) it compares only what must hold for any
+number of sites and jobs, and prints the rest.
 
 ### 19. Mac · Operator closes the tunnel and copies the last set
 
@@ -1027,7 +1071,7 @@ if test -n "$p"; then
   kill "$p"
   sleep 2
 fi
-if lsof -nP -iTCP:9443 -sTCP:LISTEN; then exit 1; fi
+absent lsof -nP -iTCP:9443 -sTCP:LISTEN
 fetch final
 ```
 
@@ -1050,7 +1094,7 @@ p=$(cat public.log.pid)
 ps -o args= -p "$p" | grep -F 'monitor public.log'
 kill "$p"
 sleep 6
-if pgrep -fl 'bash .*monitor'; then exit 1; fi
+absent pgrep -fl 'bash .*monitor'
 scp "$H:/root/ks045/"{edge.log,local.log,reloads,final.state,ledger} "$M/"
 shasum -a 256 public.log edge.log local.log
 python3 - <<'PY'
@@ -1068,8 +1112,8 @@ for name in "public.log","edge.log","local.log":
     if bad or gap>10 or data[0][0]>os.path.getmtime("pre/manifest") or data[-1][0]<os.path.getmtime("final/manifest")-10: stop.append(name)
 sys.exit("The owner decides about: "+" ".join(stop) if stop else print("no failed check"))
 PY
-for i in {1..30}; do if test -z "$(dig +short @1.1.1.1 A "$first")"; then break; fi; sleep 5; done
-test -z "$(dig +short @1.1.1.1 A "$first")"
+for i in {1..30}; do if none dig +short @1.1.1.1 A "$first"; then break; fi; sleep 5; done
+none dig +short @1.1.1.1 A "$first"
 echo "the name is gone from public DNS"
 ```
 
@@ -1083,7 +1127,7 @@ for name in edge local; do
   kill "$p"
 done
 sleep 6
-if pgrep -fa 'bash monitor'; then exit 1; fi
+absent pgrep -fa 'bash monitor'
 reloads
 ```
 
@@ -1095,7 +1139,8 @@ stay until the owner decides about them.
 
 ## Closing early
 
-Possible at any point from step 10 to step 17, with the owner's yes to closing and to retiring the test sites that exist.
+Possible at any point after step 10 and up to step 17, with the owner's yes to closing and to retiring the test sites that exist. If step 10 itself stopped, read
+[its own stop rule](#a-stop-in-step-10) first, because dispatch must run again before step 18.
 
 1. If the dashboard is open, the owner signs out.
 2. `bash ~/ks045-live/go look 'touch /root/ks045/early'`
@@ -1108,15 +1153,20 @@ After an early close a later run needs a new baseline and new folder names. Neve
 
 - At the first surprise start nothing new. Keep the monitors and all sites running. Record the time, the step and the last lines. The owner decides.
 - Never use `--force`, purge or edit a database to get past a stop.
-- **Before `go host N again`** find out how far the block came, with `go look`. Blocks 4, 5, 8 and 10 change or create things and may need a shorter
-  block of their own, which the owner approves. Block 18 can run again as it is. Blocks 14 and 16 count visits, so after a stop in the middle the numbers can differ.
+- **Before `go host N again`** find out how far the block came, with `go look`. Blocks 4 and 5 create things and may need a shorter
+  block of their own, which the owner approves. Blocks 14 and 16 count visits, so after a stop in the middle the numbers can differ.
+- **Block 8 can run again as it is,** as long as step 9 has not begun, for example when the new name was not there yet or a download failed. `go upgrade` refuses until block 8 has passed.
+- **Block 18 can run again as it is,** also after a failed last backup. If a complete backup of its first run exists, it goes on with that one. Otherwise it takes a new one.
+- **A number differs and the owner accepts it.** Later numbers can then differ too. Finish with an [early close](#closing-early): step 18 then prints these numbers and does not compare them.
 - **An unfinished write.** A check says *journal left*. Never delete that file. With the owner's yes, keep `keelstead-agent.service` and
   `keelstead-password.socket` stopped and follow [Recover an interrupted SQLite write](CLI.md#recover-an-interrupted-sqlite-write).
 - **After step 9 never install v0.4.4.** It cannot open inventory 33. Prefer a repair of rc.1. Going back means an offline restore of
   `pre` and its `control.tar`, with a plan of its own. It loses every later job, record and change.
 - **More than 24 hours** between steps 5 and 9, or any change of the inventory in between: the upgrade refuses the backup.
   A new one needs a new set, a new copy and the owner's decision.
-- **The network rules differ after step 10.** Sites may be reachable from each other. Start no test site. Never restart `nftables.service` or Docker to repair it: Docker's restart interrupts all sites.
+- **The network rules differ in step 10.** The block prints the lines: `<` was there before, `>` is there now. Sites may be reachable from each other, so start no test site. Never restart `nftables.service` or Docker to
+  repair it: Docker's restart interrupts all sites. If `/root/ks045/firewalls` shows an active tool and every line is its own, for example an address that `fail2ban` blocked in this minute, Keelstead is not the cause. With the
+  owner's yes give `go look 'mv /root/ks045/rules.before /root/ks045/rules.first'` and then `go host 10 again`, which compares with the rules of now.
 - **A check of files is refused.** The site is unchanged, or does not exist yet. Write down the text and the code. *GitHub accepts no more requests for now* names a time: wait for it. Do not add a token to get past it.
 - **A yellow notice says that nobody could check the packages.** Packagist did not answer. It is not harmful for this test, but it is a result: write it down, and the owner decides whether to check again.
 - **The name gets no certificate.** Check the record: right address, grey cloud, no AAAA record. Do not delete and create the site
@@ -1131,10 +1181,23 @@ After an early close a later run needs a new baseline and new folder names. Neve
 
 `control.tar` holds keys and stays on the server, readable only by root. Never open or copy it. It helps after a failed installation, not after the loss of the server.
 
+### A stop in step 10
+
+If the block says *Still 32*, nothing has changed: the owner may repeat step 9, or choose the [way back](#way-back). Everything below is for a stop after the upgrade.
+
+The upgrade is one-way, so there is no way back to v0.4.4. **On** are all sites, as before, with rc.1 and inventory 33. **Off** are dispatch, which is paused, and management. No test site exists yet, and nobody can deploy.
+`go look 'keelstead agent status; keelstead doctor'` shows it.
+
+1. **The cause is gone:** with the owner's yes give `go host 10 again`. The block can run again as it is until management is on. It keeps the network rules from before its first run for the comparison.
+2. **The cause stays:** the run ends here. With the owner's yes start dispatch, `go look 'keelstead agent resume'`, and [close early](#closing-early). Step 18 then has no site to retire. It takes the last backup and proves that
+   dispatch runs and all sites are as before. Without the network rules `keelstead doctor` keeps its warning about Composer, and nobody can check files that need packages. All else works as before.
+3. **Dispatch cannot run:** do not close and try nothing else. All sites stay online with rc.1, inventory 33, dispatch paused and management off, and nobody deploys until a repair, which gets a plan of its own. The owner deletes the DNS
+   record, because no site uses it. The operator stops the monitors with `go host 21` and by hand on the Mac, and writes down what happened.
+
 ### Way back
 
 **Only before step 9, and only with the owner's yes,** for example when step 8 fails. It installs the programs of v0.4.4-rc.1 again and removes the two new units, also after an installation
-that stopped in the middle. It stops if either database is not, byte for byte, the one of step 5.
+that stopped in the middle. It stops if either database is not, byte for byte, the one of step 5. PHP images that step 8 has downloaded stay on the disk. v0.4.4 does not use them.
 
 ```bash
 # host 30
@@ -1151,19 +1214,17 @@ The run is over then. The operator stops the monitors with `go host 21` and by h
 ## Lab check of this guide
 
 All blocks ran on 28 December 2026 from this file, in order, on disposable offline ARM64 guests with the ARM64 packages of v0.4.4-rc.1 and a
-v0.4.5-rc.1 built from the server branch for this check. Each run began on a fresh guest like the server: v0.4.4-rc.1, inventory 32, queue 7, two-factor login on, MySQL,
+v0.4.5-rc.1 built for this check from `5219c96b`, the joined server and dashboard branch. Each run began on a fresh guest like the server: v0.4.4-rc.1, inventory 32, queue 7, two-factor login on, MySQL,
 the network setting, 56 covered retired sites, one disabled test timer and Caddy 2.11.9.
 
 | Run on a fresh guest | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
 | --- | ---: | ---: | ---: | --- |
-| All 21 steps | 5 | 6 | 0 | 1 min 46 s |
-| Closed early after step 15 | 3 | 6 | 0 | 1 min 41 s |
-| Closed early after step 12 | 1 | 4 | 0 | 1 min 39 s |
-| Closed early after step 10 | 0 | 2 | 0 | 1 min 26 s |
-| Way back after step 8, with rc.1 running | 0 | 0 | 0 | 45 s |
-| Way back after step 5, with Keelstead stopped | 0 | 0 | 0 | 41 s |
+| All 21 steps | 5 | 6 | 0 | 1 min 51 s |
+| Steps 8, 10 and 18 stop once and run again, closed early after step 12 | 1 | 4 | 0 | 1 min 38 s |
+| Step 10 stops before the network rules, closed early from there | 0 | 0 | 0 | 1 min 27 s |
+| Way back after step 8, with rc.1 running and both PHP images downloaded | 0 | 0 | 0 | 57 s |
 
-**Changed for the lab:** ARM64 packages and checksums, and revision 1 for the two hello sites. The two PHP images were local builds of `packaging/php`, and the package knew their digests. GitHub, Packagist,
+**Changed for the lab:** ARM64 packages and checksums, revision 1 for the two hello sites, and 1 request at the start instead of 535. The two PHP images were local builds of `packaging/php`, and the package knew their digests. GitHub, Packagist,
 the registry, DNS and the certificate authority were stand-ins inside the guest, so the check of the issuer also accepted the lab's own. The container program replaced SSH, and a small relay replaced
 the tunnel. The check for the public commit was answered by the lab. The dashboard files of the package were those of v0.4.4-rc.1.
 
@@ -1173,8 +1234,15 @@ monitor over the internet, Firefox and the phone.
 **The owner's clicks were API calls,** the same ones that the dashboard sends, with codes computed from the key. Every label was
 read in the source of the new dashboard. No browser ran this guide.
 
-**Stops that were tried:** *no* at the upgrade question and then the way back; the way back after step 10, which refused because dispatch was running again; an early close while somebody was still signed in, which
-step 18 refused.
+**Stops that were tried:**
+
+- `go upgrade` before step 8, and after a step 8 that found no address for the new name. Both times it said *Not yet* and changed nothing. With the record in place step 8 ran again and passed, and so did the upgrade.
+- Another tool added a network rule during step 10. The block stopped and printed exactly these lines. With the rules of now as the new comparison it ran again and passed.
+- Composer could not be installed in step 10. The way back refused and changed nothing. Dispatch was started again and the early close passed.
+- The last backup failed. Step 18 ran again and took a new one. In another run the backup was complete but its check failed. Step 18 ran again and went on with the same backup.
+- After the way back both PHP images were still there, v0.4.4-rc.1 ran on inventory 32 and `keelstead doctor` was clean.
+
+An earlier version of this guide also passed early closes after steps 10, 12 and 15, the way back after step 5 and after a *no* at the upgrade question. In it step 18 refused an early close while somebody was still signed in.
 
 **Corrected on the way:** the ZIPs had no folder `data`, so the setup refused it as a kept folder. The old package lacks Composer, so the package check of v0.4.5 does not know it, and step 1 now
-compares its checksum. The upgrade adds nine tables, not eight. The page says *Installed by Composer: 0* for the example, not *None*.
+compares its checksum. The upgrade adds nine tables, not eight. The page says *Installed by Composer: 0* for the example, not *None*. The way back stopped Keelstead before it noticed that the inventory was already 33. Now it looks first.
