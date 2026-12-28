@@ -319,9 +319,12 @@ func (l *lab) install(ctx context.Context, project string) (packageReport, strin
 	return report, app, nil
 }
 
+// nothingLeft leaves out the disk images of other labs. They run on the same
+// kernel and have the same name, and losetup -j too compares only the name once
+// the file is gone. An image that is still there is in the list of files.
 func (l *lab) nothingLeft() {
 	l.Helper()
-	if out := l.shell(`docker ps -aq --filter label=dev.keelstead.packages; docker network ls -q --filter label=dev.keelstead.packages; losetup -a | grep work.img || true; mount | grep keelstead/packages || true; ls -d /srv/keelstead/packages/* /run/keelstead/packages 2>/dev/null || true; ip link show ks-composer 2>/dev/null || true; nft list set inet keelstead_composer open 2>/dev/null | grep elements || true`); out != "" {
+	if out := l.shell(`docker ps -aq --filter label=dev.keelstead.packages; docker network ls -q --filter label=dev.keelstead.packages; losetup -a | grep -F 'packages/work.img (deleted)' || true; mount | grep keelstead/packages || true; ls -d /srv/keelstead/packages/* /run/keelstead/packages 2>/dev/null || true; ip link show ks-composer 2>/dev/null || true; nft list set inet keelstead_composer open 2>/dev/null | grep elements || true`); out != "" {
 		l.Fatalf("left behind:\n%s", out)
 	}
 }
