@@ -112,8 +112,9 @@ func TestStartedAgainIsKilled(t *testing.T) {
 // awayDocker stops to answer at one of its calls.
 type awayDocker struct {
 	*setupDocker
-	at   string
-	away bool
+	at      string
+	away    bool
+	removed int // Attempts to remove a web container.
 }
 
 var errAway = errors.New("cannot connect to Docker")
@@ -164,6 +165,7 @@ func (d *awayDocker) Start(ctx context.Context, s site.Site) error {
 	return d.setupDocker.Start(ctx, s)
 }
 func (d *awayDocker) Remove(ctx context.Context, s site.Site) error {
+	d.removed++
 	if err := d.gone(""); err != nil {
 		return err
 	}
@@ -210,7 +212,11 @@ func TestReleaseIsRemovedLater(t *testing.T) {
 			if now.Candidate.Step != "removing" || now.Active != s.Active || now.Revision != s.Revision {
 				t.Fatalf("%s: %+v", name, now)
 			}
-			// Docker is still away.
+			// Docker is still away. Nobody holds the host to find that out.
+			docker.removed = 0
+			if err := h.removeLeft(t.Context()); !errors.Is(err, errAway) || docker.removed != 0 {
+				t.Fatal(name, err, docker.removed)
+			}
 			for _, next := range []string{"update", "restart"} {
 				if _, _, err := h.ManagementDeployment(t.Context(), s.ID, next, management.Selection{Prepared: in.Prepared}); planCode(err) != "removal_pending" {
 					t.Fatal(name, err)

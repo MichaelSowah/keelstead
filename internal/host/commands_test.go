@@ -1110,6 +1110,15 @@ func TestPromotionCommandStops(t *testing.T) {
 		}
 	}
 	h.docker.deploy = commandLab{}
+	// The copy goes on with other code, which production never had.
+	st, e := h.recorded(st.Domain)
+	must(t, e)
+	st = h.stageLaunch(t, st, stagedDigests[1])
+	applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if list := h.finished(t, prod, "stage-promote", management.Selection{}); list != nil {
+		t.Fatal("other code", list)
+	}
+	h.docker.deploy = commandLab{}
 	applyDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
 	if len(h.docker.deploy.started) != 3 {
 		t.Fatal(h.docker.deploy.started)
