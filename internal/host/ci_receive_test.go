@@ -177,7 +177,7 @@ func TestReceiveCIRefusesFirst(t *testing.T) {
 	image := x.ci.online(t, "image.test", "local")
 	g := x.ci.grant(t, image)
 	in = good
-	in.Revision = image.Revision
+	in.Revision = image.Revision + 1 // The kind of site is the first reason.
 	refused("image", t.Context(), g, in, CIWrongKind)
 	s := x.now()
 	// The other way round, also with an image that the site could run.

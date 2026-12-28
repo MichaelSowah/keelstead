@@ -100,22 +100,20 @@ func takesCI(db *inventory.Store, g Grant, revision int64) (s site.Site, err err
 	if err = g.check(s); err != nil {
 		return s, err
 	}
+	// The kind of site comes first: nothing else would help.
+	if err = takesFiles(db, s); err != nil {
+		return s, err
+	}
+	ready, err := db.CIReady()
 	switch {
-	case !s.Active.FromFiles():
-		return s, CIWrongKind
-	case s.Stopped:
+	case err != nil:
+		return s, err
+	case !ready, s.Active.ID == "", s.Stopped:
 		return s, CINeedsOperator
 	case s.Revision != revision:
 		return s, CIOldRevision
 	}
-	// The site would refuse them later. Then nothing has to be sent.
-	if err = takesFiles(db, s); err == nil {
-		var ready bool
-		if ready, err = db.CIReady(); err == nil && !ready {
-			err = CINeedsOperator
-		}
-	}
-	return s, err
+	return s, nil
 }
 
 // ReceiveCI takes the files of one request from its connection. Everything that
