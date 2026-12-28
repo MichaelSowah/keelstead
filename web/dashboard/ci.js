@@ -1,8 +1,8 @@
+import { ciKeyMessages, ciPageMessages, ciServerMessages, ciWorkflowMessages } from '../src/ciMessages.ts'
+
+export { ciServerMessages, ciWorkflowMessages }
 export const ciReasons = {
-  upgrade_needed: 'Run the upgrade on the server first.',
-  static: 'CI can deploy only sites with containers.',
-  proxy: 'CI can deploy only sites with containers.',
-  site_stopped: 'Start the site first.',
+  ...ciPageMessages,
   stopped_key: 'This key is stopped. Allow it again or use another key.',
   wrong_kind: 'Send the type of release this site uses.',
   old_revision: 'Read the current revision before deploying again.',
@@ -14,6 +14,12 @@ export const ciReasons = {
   check_failed: 'The new version failed its health check.',
   needs_operator: 'The last migration failed. CI is blocked until you look at it.'
 }
+// The page has nothing to show then. With every other reason the keys stay,
+// because a key can always be stopped.
+export const ciClosed = (model) => ['upgrade_needed', 'static', 'proxy'].includes(model?.reason)
+// Why no new key can be made now, beside the limits of the list.
+export const ciWaits = (model) => ciPageMessages[model?.reason] || ciServerMessages[model?.ssh] || ''
+
 export function ciState(key) {
   if (key.state === 'stopped' && key.reason === 'went_online')
     return 'Stopped when the site went online. A push now reaches every visitor.'
@@ -24,17 +30,49 @@ export function ciState(key) {
     old: 'Installed by hand'
   }[key.state]
 }
+// went_online is part of the state above.
+export const ciKeyNote = (key) => (key.reason === 'went_online' ? '' : ciKeyMessages[key.reason] || '')
 export function ciLabel(result) {
-  return (
-    'Deployed by CI · ' + result.keyName + (result.commit ? ', ' + result.commit + ', reported by CI' : '')
-  )
+  return ['Deployed by CI', [result.keyName, result.commit && result.commit + ', reported by CI'].filter(Boolean).join(', ')]
+    .filter(Boolean)
+    .join(' · ')
 }
-export function ciDialog(action, k) {
+// What became of the key that this page sent. The list can be older than the
+// answer, so nothing is refused only because the row is not there yet.
+export function addedKey(page, { previous, name }) {
+  if (page.busy || page.loading) return 'waits'
+  if (page.error || page.locked || ciClosed(page)) return 'refused'
+  const row = page.created && page.created !== previous && page.keys?.find((k) => k.id === page.created)
+  return row && row.name === name ? row : 'waits'
+}
+// What GitHub gets: for its environment, or for the whole repository.
+export const ciPlaces = {
+  environment: {
+    label: 'GitHub environment (recommended)',
+    text: 'Only the branch that deploys can read the key. Private repositories need GitHub Pro or Team.'
+  },
+  repository: {
+    label: 'Repository secrets',
+    text: 'Works for every repository, also private ones on GitHub Free. Anyone who can push to the repository can read the key.'
+  }
+}
+// Where the values are entered at GitHub, for a repository that is known.
+export const githubPages = (repository) => {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) return {}
+  const settings = 'https://github.com/' + repository + '/settings/'
+  return { environment: settings + 'environments', repository: settings + 'secrets/actions' }
+}
+export const ciForm = (model, place) => (place === 'repository' && model.repository) || model
+export const ciBranch = (model) => (model.branch ? 'the branch ' + model.branch : 'the default branch of the repository')
+// The build reads this name, and it has no environment.
+export const ofRepository = (name) => name.startsWith('IMAGE_REPOSITORY_')
+
+export function ciDialog(action, k, noBackup = '') {
   const [title, submit, text, password] = {
     stop: [
       'Stop ' + k?.name + '?',
       'Stop key',
-      'This key will no longer deploy to this site. You can allow it again.',
+      'This key will no longer deploy to this site. If it deploys now, that stops too. You can allow it again.',
       false
     ],
     allow: [
@@ -48,26 +86,19 @@ export function ciDialog(action, k) {
     enable: [
       'Let CI run saved commands?',
       'Turn on',
-      'A push can then change your database without you. This includes commands saved now and later. Keelstead makes a backup before each push that runs data commands, which uses disk space.',
+      noBackup
+        ? 'A push can then change the database of this copy without you. This includes commands saved now and later.'
+        : 'A push can then change your database without you. This includes commands saved now and later. Keelstead makes a backup before each push that runs data commands, which uses disk space.',
       true
     ],
     disable: [
       'Stop running data commands?',
       'Turn off',
-      'CI will skip migrations and saved data commands. File commands still run.',
+      'CI will skip migrations and saved data commands. If a push runs now, the commands that are left do not start. File commands still run.',
       false
     ]
   }[action]
-  return { title, submit, text, password }
-}
-
-function ipv6(host) {
-  if (!host.includes(':') || !/^[a-fA-F0-9:.]+$/.test(host)) return false
-  try {
-    return new URL('http://[' + host + ']/').hostname.startsWith('[')
-  } catch {
-    return false
-  }
+  return { title, submit, text, password, noBackup: action === 'enable' ? noBackup : '' }
 }
 
 export function addressErrors(host, port) {
@@ -75,9 +106,10 @@ export function addressErrors(host, port) {
     host:
       !host ||
       host.length > 253 ||
-      (!ipv6(host) &&
-        !host.split('.').every((x) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(x)))
-        ? 'Enter the server name or IP address, without a URL.'
+      !host.split('.').every((x) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(x))
+        ? host?.includes(':') && !host.includes('/')
+          ? 'Enter the server name or its IPv4 address. The computers of GitHub have no IPv6.'
+          : 'Enter the server name or IP address, without a URL.'
         : '',
     port: !(Number.isInteger(+port) && +port >= 1 && +port <= 65535) ? 'Use a port from 1 to 65535.' : ''
   }

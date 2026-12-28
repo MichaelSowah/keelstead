@@ -1,6 +1,6 @@
 <script setup>
 import { utcTime } from './project.js'
-import { ciState } from './ci.js'
+import { ciState, ciKeyNote } from './ci.js'
 import CopyCommand from './CopyCommand.vue'
 defineProps({ keys: Array, server: Boolean, busy: Boolean, shown: String })
 defineEmits(['open', 'discard', 'stop', 'allow'])
@@ -25,7 +25,7 @@ defineEmits(['open', 'discard', 'stop', 'allow'])
         v-else-if="k.state === 'stopped'"
         class="btn smallbtn"
         variant="link"
-        :disabled="busy"
+        :disabled="busy || k.reason === 'address_changed'"
         :aria-label="'Allow again ' + k.name"
         @click="$emit('allow', k)"
         >Allow again</UButton
@@ -40,13 +40,19 @@ defineEmits(['open', 'discard', 'stop', 'allow'])
         >Stop</UButton
       >
     </div>
+    <p v-if="ciKeyNote(k)">{{ ciKeyNote(k) }}</p>
     <small class="taskHint">{{ k.fingerprint }} · Last use {{ utcTime(k.lastUse) || 'Never' }}</small>
     <template v-if="k.state === 'waiting'">
       <p>Ends by itself at {{ utcTime(k.endsAt) }}.</p>
-      <CopyCommand v-if="!server && k.manual && shown !== k.id && k.install" :command="k.install" />
-      <p v-if="!server && shown !== k.id && !k.manual">
-        The private key cannot be shown again. Discard this key and make a new one.
-      </p>
+      <template v-if="!server && shown !== k.id">
+        <template v-if="k.install">
+          <p>Run this once as root on the server</p>
+          <CopyCommand :command="k.install" />
+        </template>
+        <p v-if="!k.manual">
+          The private key cannot be shown again. If you did not save it, discard this key and make a new one.
+        </p>
+      </template>
     </template>
     <details v-if="!server && k.state !== 'waiting' && k.remove">
       <summary>Remove this key from the server</summary>

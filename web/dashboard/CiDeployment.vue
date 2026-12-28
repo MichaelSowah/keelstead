@@ -1,6 +1,6 @@
 <script setup>
 import { useDashboard } from './context.js'
-import { ciReasons } from './ci.js'
+import { ciReasons, ciClosed } from './ci.js'
 import LockNotice from './LockNotice.vue'
 import CiSetup from './CiSetup.vue'
 import CopyCommand from './CopyCommand.vue'
@@ -41,7 +41,7 @@ async function submit(payload, failed, manual = false) {
       <UButton
         class="btn"
         variant="link"
-        :disabled="!s.ci || !curr.ci || !!curr.ci.locked || !!curr.ci.reason"
+        :disabled="!s.ci || !curr.ci || curr.ci.loading || !!curr.ci.locked || ciClosed(curr.ci)"
         @click="s.ci.open(curr)"
         >Set up CI</UButton
       >

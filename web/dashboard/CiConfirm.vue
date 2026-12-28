@@ -19,6 +19,7 @@ defineEmits(['submit', 'close'])
   >
     <LockNotice :model="dialog" />
     <p>{{ dialog.site }} · {{ dialog.text }}</p>
+    <p v-if="dialog.noBackup" class="banner taskGap">{{ dialog.noBackup }}</p>
     <fieldset v-if="dialog.password" :disabled="!!dialog.locked">
       <OperatorFields :sample="sample" />
     </fieldset>

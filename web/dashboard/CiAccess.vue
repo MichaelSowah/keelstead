@@ -1,13 +1,18 @@
 <script setup>
 import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
-import { ciReasons } from './ci.js'
+import { ciReasons, ciClosed } from './ci.js'
 import { ref, computed } from 'vue'
 const props = defineProps({ model: Object, sites: Array, keys: { type: Array, default: () => [] } })
 const emit = defineEmits(['open', 'stop', 'allow', 'discard'])
 const adding = ref(false),
   id = ref('')
 const site = computed(() => props.sites.find((a) => a.id === id.value))
+// The page of the site says everything else. Here only its type is known.
+const reason = computed(() => {
+  const a = site.value
+  return a?.ci?.locked || ciClosed(a?.ci) ? a.ci.reason || 'upgrade_needed' : a && !a.ci && !a.container ? 'static' : ''
+})
 function pick(action, k) {
   const target = props.sites.find((a) => a.id === k.siteId)
   emit(action, target || { id: k.siteId, name: k.siteName }, k)
@@ -29,7 +34,7 @@ function pick(action, k) {
         <form
           v-if="adding"
           class="taskReview"
-          @submit.prevent="site?.ci && !site.ci.reason && $emit('open', site)"
+          @submit.prevent="site && !reason && $emit('open', site)"
         >
           <label class="taskField"
             >Site<select v-model="id" class="taskInput">
@@ -37,12 +42,12 @@ function pick(action, k) {
               <option v-for="a in sites" :key="a.id" :value="a.id">{{ a.name }}</option>
             </select></label
           >
-          <p v-if="site?.ci?.reason">{{ ciReasons[site.ci.reason] }}</p>
+          <p v-if="reason">{{ ciReasons[reason] }}</p>
           <UButton
             variant="link"
             class="primary taskGap"
             type="submit"
-            :disabled="!site?.ci || !!site.ci.reason"
+            :disabled="!site || !!reason"
             >Set up CI</UButton
           >
         </form>
