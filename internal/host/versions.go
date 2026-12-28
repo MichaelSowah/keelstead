@@ -118,11 +118,14 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		}
 		writable = append(writable, f.Path)
 	}
-	addresses, err := list.Visitors(c.Folder, writable)
+	added, err := m.addition(*s, *c)
 	if err != nil {
-		return fmt.Errorf("%w: %w", site.FoldersAddress, err)
+		return err
 	}
-	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}, Values: []string{visitorFiles(addresses)}}
+	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}}
+	if contents.Values, err = versionValues(list, *c, writable, added); err != nil {
+		return err
+	}
 	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {
 		if wanted {
 			contents.Mounts = append(contents.Mounts, site.Mount{Source: folder, Target: folder})
@@ -131,7 +134,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if env.UploadDir != "" {
 		contents.Mounts = append(contents.Mounts, site.Mount{Source: env.UploadDir, Target: "/uploads", Writable: true})
 	}
-	if err = m.addToVersion(*s, *c, &contents); err != nil {
+	if err = m.addToVersion(*s, *c, added, &contents); err != nil {
 		return err
 	}
 	for _, v := range env.Values {
@@ -209,6 +212,61 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		}
 	}
 	return x.ready(key, madeReady)
+}
+
+// versionValues are the variables that a version gets beside those of the site.
+func versionValues(list tree.List, c site.Candidate, writable []string, added site.Addition) ([]string, error) {
+	addresses, err := list.Visitors(c.Folder, writable)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", site.FoldersAddress, err)
+	}
+	return append([]string{visitorFiles(addresses)}, added.Values...), nil
+}
+
+// canStartEmpty reports whether a rollback to an earlier version would start
+// without its commands, see WithEmptyFolders. It would only do so for the very
+// folders whose commands failed, and other variables need other folders.
+func (m SiteManager) canStartEmpty(db *inventory.Store, s site.Site, c site.Candidate) (bool, error) {
+	if c.Tree.Commands == "" {
+		return false, nil
+	}
+	failed, err := db.FailedFolders(s.ID, c)
+	if err != nil || failed == "" {
+		return false, err
+	}
+	names, err := db.UsesNames(s)
+	if err != nil {
+		return false, err
+	}
+	// As in switchSite: earlier files with the variables that are online.
+	c.ID, c.Config, c.Names = "", s.Active.Config, s.Active.Names || names
+	s.Config, s.Candidate = s.Active.Config, c
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return false, err
+	}
+	var writable []string
+	for _, f := range folders {
+		writable = append(writable, f.Path)
+	}
+	list, err := tree.Read(m.host.treeRoot(), c.Tree.Files)
+	if err != nil {
+		return false, err
+	}
+	added, err := m.addition(s, c)
+	if err != nil {
+		return false, err
+	}
+	values, err := versionValues(list, c, writable, added)
+	if err != nil {
+		return false, err
+	}
+	env, err := m.environment(db, s, c)
+	if err != nil {
+		return false, err
+	}
+	key, err := m.madeKey(c, append(env.Values, values...))
+	return key == failed, err
 }
 
 type emptyFoldersKey struct{}
@@ -362,20 +420,21 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// addToVersion is the one place where a version gets more than its code and its
+// addition is the one place where a version gets more than its code and its
 // writable folders: a read-only file, variables and a temporary folder. Nothing
 // adds anything in v0.4.5. The PHP settings of v0.4.6 return a site.Addition.
-func (m SiteManager) addToVersion(s site.Site, c site.Candidate, out *site.Contents) error {
+func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, err error) {
 	if m.tools.additions == nil {
-		return nil
+		return
 	}
-	a, err := m.tools.additions(s, c)
-	if err == nil {
+	if a, err = m.tools.additions(s, c); err == nil {
 		err = a.Validate()
 	}
-	if err != nil {
-		return err
-	}
+	return
+}
+
+// addToVersion writes what an addition has beside its variables.
+func (m SiteManager) addToVersion(s site.Site, c site.Candidate, a site.Addition, out *site.Contents) error {
 	if a.Name != "" {
 		dir, err := m.host.addedFile(s, a)
 		if err != nil {
@@ -397,7 +456,6 @@ func (m SiteManager) addToVersion(s site.Site, c site.Candidate, out *site.Conte
 		}
 		out.Mounts = append(out.Mounts, site.Mount{Source: dir, Target: a.Temporary, Writable: true})
 	}
-	out.Values = append(out.Values, a.Values...)
 	return nil
 }
 
