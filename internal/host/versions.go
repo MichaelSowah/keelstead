@@ -218,6 +218,21 @@ func (l layout) dropTemporary(s site.Site, version string) {
 	}
 }
 
+// emptyTemporary removes what uploads left in the folder of a version whose
+// container is about to start again. The folder stays, because the container
+// has it.
+func (l layout) emptyTemporary(s site.Site) error {
+	dir := filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, s.Candidate.ID)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, e := range entries {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	return err
+}
+
 // sweepVersions removes what a program left that stopped while it got a version
 // ready: temporary folders that no container has, and drafts of the store. The
 // caller has the writer lock, and has ended the commands that nobody waits for.

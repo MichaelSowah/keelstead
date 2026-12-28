@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -344,4 +345,39 @@ func TestPHPSettingsInABackup(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+// What an upload left when the container was ended is gone at the next start.
+// The folder itself stays, because the container has it.
+func TestUploadFolderIsEmptyAtAStart(t *testing.T) {
+	h := newPHPLab(t)
+	h.deploy(commitOf(t, h.SiteManager, "one"))
+	s := applyDeployment(t, h.SiteManager, h.now(), "runtime", choosing(otherPHP(4)))
+	tmp := h.mount(s.Active, "/keelstead/tmp")
+	before, err := os.Stat(tmp)
+	must(t, err)
+	outside := filepath.Join(t.TempDir(), "kept")
+	must(t, os.WriteFile(outside, nil, 0600))
+	fill := func() {
+		must(t, os.WriteFile(filepath.Join(tmp, "phpHalf"), []byte("x"), 0600))
+		must(t, os.MkdirAll(filepath.Join(tmp, "a/b"), 0700))
+		must(t, os.Symlink(filepath.Dir(outside), filepath.Join(tmp, "link")))
+	}
+	fill()
+	must(t, h.Lifecycle(t.Context(), h.domain, "stop", 0))
+	must(t, h.Lifecycle(t.Context(), h.domain, "start", 0))
+	after, err := os.Stat(tmp)
+	must(t, err)
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 || !os.SameFile(before, after) {
+		t.Fatal(left, err)
+	}
+	if _, err = os.Stat(outside); err != nil {
+		t.Fatal("followed a link", err)
+	}
+	// A start of a site that runs leaves the uploads under way alone.
+	fill()
+	must(t, h.Lifecycle(t.Context(), h.domain, "start", 0))
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 3 {
+		t.Fatal(left, err)
+	}
 }
