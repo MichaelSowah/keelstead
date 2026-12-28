@@ -1,0 +1,296 @@
+// Files of a site as the console sends and checks them. Only the API is a stand-in.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { createServer } from 'vite'
+import { reactive } from 'vue'
+
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+  server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+after(() => vite.close())
+const { preparation } = await vite.ssrLoadModule('/src/live/files.js')
+const { checkError, checkResult, rootCommand, validCheck, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
+const { Failure, filePath, refusalDetails } = await vite.ssrLoadModule('/src/api.ts')
+const { fileRefusal } = await vite.ssrLoadModule('/dashboard/project.js')
+const { fileMessages } = await vite.ssrLoadModule('/src/fileMessages.ts')
+globalThis.document = { hidden: false }
+
+const uuid = (n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12)
+const until = async (check, what) => {
+  for (let i = 0; i < 400; i++) {
+    if (check()) return
+    await new Promise((done) => setTimeout(done, 10))
+  }
+  assert.fail(what)
+}
+const commit = { id: 'a'.repeat(40), shortId: 'aaaaaaa', message: 'Fix the cart\n\nMore', author: 'Sam', at: '2026-12-28T10:00:00Z', url: 'https://github.com/team/shop/commit/a', online: false }
+const steps = (...states) => ['get', 'unpack', 'packages'].map((id, i) => ({ id, state: states[i] || 'waiting' }))
+const answer = (state, more) => ({ id: uuid(5), source: 'files', state, steps: steps('done', 'running'), startedAt: '', expiresAt: '2026-12-29T10:00:00Z', phpVersion: '8.5',
+  files: 0, bytes: 0, migrations: [], notices: [], writableFolders: [], ...more })
+const ready = (more) => answer('ready', { steps: steps('done', 'done', 'skipped'), files: 12, bytes: 3000, fileName: 'shop.zip', packages: { state: 'sent', count: 2 }, migrations: ['001.php'],
+  notices: [{ code: 'left_out', items: ['.git', '.env'], total: 700 }, { code: 'variables_missing', items: ['MAIL_HOST', 'APP_KEY'], total: 2 }, { code: 'malware_unchecked', items: [], total: 0 }],
+  detected: { preset: 'laravel', rootFolder: 'public', writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }], fileCommands: [{ text: 'php artisan package:discover', words: [], limit: 5 }], migration: null, healthPath: '/up' }, ...more })
+
+// A server with the rules for pieces. fail can refuse or lose one request.
+function files(form = {}) {
+  const piece = 100, server = { sent: [], got: Buffer.alloc(0), checks: [], reads: 0, done: false, gone: false, fail: null }
+  const up = () => ({ id: uuid(4), name: 'shop.zip', size: server.size, sent: server.got.length, state: server.done ? 'done' : 'sending', pieceSize: piece, next: Math.ceil(server.got.length / piece), expiresAt: '2026-12-29T10:00:00Z' })
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  globalThis.fetch = async (url) => {
+    const path = url.replace('/api/v1/', '')
+    server.reads++
+    if (path.startsWith('files/uploads/')) return server.gone ? reply({ code: 'not_found' }, 404) : reply(up())
+    const next = server.checks.length > 1 ? server.checks.shift() : server.checks[0]
+    return next instanceof Response ? next : reply(next)
+  }
+  const locked = []
+  const c = {
+    lookupFailure: (e) => locked.push(e),
+    async filesRequest(action, id, signal, body, n) {
+      server.sent.push({ action, id, n, body })
+      const wrong = await server.fail?.(action, n)
+      if (wrong) throw wrong
+      signal.throwIfAborted()
+      if (action === 'upload') { Object.assign(server, { size: body.size, got: Buffer.alloc(0), done: false, gone: false }); return up() }
+      if (action === 'piece') {
+        if (n * piece > server.got.length) throw new Failure(409, 'piece_order')
+        if (n * piece === server.got.length) server.got = Buffer.concat([server.got, Buffer.from(await body.arrayBuffer())])
+        return server.change ? server.change(action, up()) : up()
+      }
+      if (action === 'finish') {
+        if (body.sha256 !== createHash('sha256').update(server.got).digest('hex')) throw new Failure(409, 'wrong_sum')
+        server.done = true
+        return up()
+      }
+      if (action === 'stop') return answer('stopped')
+      if (action === 'check') return server.checks.shift()
+    }
+  }
+  const f = reactive({ source: 'files', file: '', version: '8.5', vars: [{ name: 'APP_KEY' }], ...form })
+  const m = preparation(c, f, { known: () => f.vars.map((v) => v.name), secret: (owner) => owner === 'known' })
+  return { server, f, m, locked, actions: () => server.sent.map((x) => x.action) }
+}
+const zip = (size = 450) => new File([Buffer.from(Array.from({ length: size }, (_, i) => i % 251))], 'shop.zip')
+
+test('a ZIP goes to the server in pieces and is compared as a whole', async () => {
+  const x = files()
+  await x.m.send(zip())
+  assert.deepEqual(x.actions(), ['upload', 'piece', 'piece', 'piece', 'piece', 'piece', 'finish'])
+  assert.deepEqual([x.m.upload.state, x.m.upload.sent, x.f.file], ['done', 450, 'shop.zip'])
+  assert.equal(x.server.got.length, 450)
+})
+test('a busy server gets the same piece again, and a lost answer is no problem', async () => {
+  const x = files()
+  let times = 0
+  x.server.fail = (action, n) => action === 'piece' && n === 1 && times++ === 0 && new Failure(429, 'busy', 1)
+  await x.m.send(zip(250))
+  assert.deepEqual(x.server.sent.filter((q) => q.action === 'piece').map((q) => q.n), [0, 1, 1, 2])
+  assert.equal(x.m.upload.state, 'done')
+})
+test('an answer that does not fit the ZIP or brings nothing forward ends the upload', async () => {
+  for (const wrong of [(up) => ({ ...up, size: 9 }), (up) => ({ ...up, pieceSize: 0 }), (up) => ({ ...up, id: uuid(9) }), (up) => ({ ...up, next: 0, sent: 0 }), () => null]) {
+    const x = files()
+    x.server.change = (action, up) => action === 'piece' ? wrong(up) : up
+    await x.m.send(zip())
+    assert.deepEqual([x.m.upload.state, x.actions().filter((a) => a === 'piece').length], ['lost', 1])
+  }
+})
+test('a piece that comes too early goes back to where the server is', async () => {
+  const x = files()
+  let lost = 0
+  // The server loses what it had, once.
+  x.server.fail = (action, n) => { if (action === 'piece' && n === 3 && !lost++) x.server.got = x.server.got.subarray(0, 100) }
+  await x.m.send(zip())
+  assert.deepEqual(x.server.sent.filter((q) => q.action === 'piece').map((q) => q.n), [0, 1, 2, 3, 1, 2, 3, 4])
+  assert.equal(x.m.upload.state, 'done')
+})
+test('after a lost connection the upload goes on where the server stopped', async () => {
+  const x = files()
+  x.server.fail = (action, n) => action === 'piece' && n === 2 && new TypeError('fetch failed')
+  await x.m.send(zip())
+  assert.deepEqual([x.m.upload.state, x.m.upload.error, x.m.upload.sent], ['lost', '', 200])
+  x.server.fail = null
+  x.server.sent.length = 0
+  await x.m.send()
+  assert.deepEqual(x.server.sent.map((q) => [q.action, q.n]), [['piece', 2], ['piece', 3], ['piece', 4], ['finish', undefined]])
+  assert.equal(x.m.upload.state, 'done')
+})
+test('an upload that the server dropped begins again, and refusals say why', async () => {
+  const x = files()
+  x.server.fail = (action, n) => action === 'piece' && n === 2 && new TypeError('fetch failed')
+  await x.m.send(zip())
+  x.server.fail = null
+  x.server.gone = true
+  await x.m.send()
+  assert.match(x.m.upload.error, /no longer has this ZIP/)
+  assert.equal(x.m.upload.state, 'lost')
+  await x.m.send()
+  assert.equal(x.m.upload.state, 'done')
+  x.server.fail = (action) => action === 'upload' && new Failure(507, 'disk_full', 0, '', '', refusalDetails({ limit: 1048576, found: 2097152 }))
+  await x.m.send(zip())
+  assert.match(x.m.upload.error, /Free disk space.*1 MiB.*2 MiB/)
+  x.server.fail = (action) => action === 'upload' && new Failure(409, 'some_new_code')
+  await x.m.send()
+  assert.equal(x.m.upload.error, 'The upload stopped. Try again.')
+})
+test('a piece that needs too long says that the connection is slow', async (t) => {
+  const x = files()
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  x.server.fail = (action, n) => { if (action === 'piece' && n === 1) { now += 38000; return new DOMException('late', 'TimeoutError') } }
+  await x.m.send(zip())
+  assert.match(x.m.upload.error, /too slow/)
+  assert.equal(x.m.upload.state, 'lost')
+})
+test('another file or a closed form removes the ZIP from the server', async () => {
+  const x = files()
+  await x.m.send(zip())
+  await x.m.send(zip(120))
+  assert.equal(x.actions().filter((a) => a === 'cancel').length, 1)
+  x.m.close()
+  assert.equal(x.actions().filter((a) => a === 'cancel').length, 2)
+  assert.deepEqual([x.m.upload, x.f.file], [null, ''])
+})
+
+test('a check runs on the server and fills the form', async () => {
+  const x = files()
+  await x.m.send(zip())
+  x.server.checks = [answer('running'), answer('running', { steps: steps('done', 'done', 'running') }), ready()]
+  const begun = x.m.check()
+  await until(() => x.m.step === 1 && x.m.busy, 'no progress')
+  await until(() => x.m.step === 2, 'no second step')
+  await begun
+  assert.deepEqual(x.server.sent.find((q) => q.action === 'check').body, { source: 'files', uploadId: uuid(4), phpVersion: '8.5' })
+  const r = x.m.result
+  assert.deepEqual([r.id, r.count, r.file, r.vendor, r.packages, r.totals.left_out], [uuid(5), 12, 'shop.zip', true, null, 700])
+  assert.deepEqual(r.notices.variables_missing, ['MAIL_HOST'], 'the form has the other one')
+  x.f.vars.push({ name: 'MAIL_HOST' })
+  assert.deepEqual(r.notices.variables_missing, [])
+  assert.deepEqual(r.suggestions.preset, 'Laravel')
+  assert.deepEqual(r.suggestions.folders, [{ path: 'storage', kind: 'kept', leaveOut: ['logs'], bytes: 0, used: true }])
+  x.m.reset()
+  assert(x.m.result, 'the same form keeps its check')
+  x.f.version = '8.6'
+  x.m.reset()
+  assert.equal(x.m.result, null)
+})
+test('GitHub gets the clean name, folder and the folders that were changed by hand', async () => {
+  const x = files({ source: 'git', repository: 'https://github.com/team/shop.git', branch: 'main', projectFolder: '/api/', customFolders: true, folders: [{ path: 'storage/', kind: 'kept', leaveOut: ['logs'], bytes: 0 }, { path: 'cache', kind: 'version', leaveOut: [] }] })
+  x.server.checks = [ready({ source: 'git', commit })]
+  await x.m.check()
+  assert.deepEqual(x.server.sent[0].body, { source: 'git', repository: 'team/shop', branch: 'main', projectFolder: 'api', phpVersion: '8.5',
+    writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }, { path: 'cache', kind: 'version' }] })
+  assert.equal(x.m.result.commit.message, 'Fix the cart')
+})
+test('a repository that GitHub does not show asks for a token only if there is none', async () => {
+  for (const [repository, missing] of [['team/shop', true], ['known/shop', false]]) {
+    const x = files({ source: 'git', repository })
+    x.server.checks = [answer('failed', { source: 'git', refusal: { code: 'not_found' } })]
+    await x.m.check()
+    assert.equal(x.m.privateMissing, missing)
+    assert.equal(x.m.error.owner, repository.split('/')[0])
+  }
+})
+test('Stop ends the check, and a changed form stops the one that goes on', async () => {
+  const x = files({ source: 'git', repository: 'team/shop' })
+  x.server.checks = [answer('running')]
+  const first = x.m.check()
+  await until(() => x.m.busy && x.server.sent.length, 'not begun')
+  await new Promise((done) => setTimeout(done, 20))
+  await x.m.stop()
+  await first
+  assert.deepEqual([x.m.stopped, x.m.busy, x.m.result], [true, false, null])
+  x.server.checks = [answer('running'), answer('running')]
+  const second = x.m.check()
+  await new Promise((done) => setTimeout(done, 20))
+  x.f.version = '8.4'
+  x.m.reset()
+  await second
+  assert.equal(x.actions().filter((a) => a === 'stop').length, 2)
+  assert.deepEqual([x.m.busy, x.m.error], [false, null])
+})
+test('a check that the server lost, and one that nobody can read, end with a sentence', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const run = async (...next) => {
+    const x = files({ file: 'shop.zip' })
+    x.m.upload = { id: uuid(4), state: 'done', sent: 1, size: 1, error: '' }
+    x.server.checks = [answer('running'), ...next]
+    const work = x.m.check()
+    for (let i = 0; i < 60 && x.m.busy; i++) { await new Promise(setImmediate); t.mock.timers.tick(4000); await new Promise(setImmediate) }
+    assert.equal(x.m.busy, false)
+    await work
+    return x
+  }
+  const gone = new Response('{"code":"not_found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+  assert.equal((await run(gone)).m.error.code, 'interrupted')
+  // The answer about another check is no answer.
+  for (const wrong of [{ ...ready(), id: uuid(6) }, { id: uuid(5) }]) {
+    const x = await run(wrong)
+    assert.equal(x.m.result, null)
+    assert.match(fileRefusal(x.m.error), /Could not read this check/)
+    assert.equal(x.server.reads, 5)
+  }
+})
+test('files that changed after their check need another one', async () => {
+  const x = files({ source: 'git', repository: 'team/shop' })
+  x.server.checks = [ready({ changed: 'branch' })]
+  await x.m.check()
+  assert.deepEqual([x.m.result, x.m.error.code], [null, 'prepared_changed'])
+  x.server.checks = [ready()]
+  await x.m.check()
+  x.m.expire('writable_missing')
+  assert.equal(x.m.result, null)
+  assert.match(fileRefusal(x.m.error), /not in the checked files/)
+})
+
+// Every code that internal/host can answer about files, each with its parts.
+const codes = {
+  php_unsupported: [{ needs: '8.3', available: ['8.5', '8.6'] }, /needs PHP 8\.3\. Available: 8\.5, 8\.6\./],
+  extension_missing: [{ extension: 'imap' }, /PHP extension imap, which/],
+  lock_missing: [{}, /composer\.lock is missing/],
+  package_access: [{ host: 'repo.example.com' }, /^repo\.example\.com needs/],
+  host_blocked: [{ host: 'cdn.example.com' }, /from cdn\.example\.com/],
+  package_needs_git: [{ package: 'acme/tool' }, /^acme\/tool can only/],
+  package_harmful: [{ package: 'acme/x', version: '1.0.0', reason: 'Steals keys' }, /^acme\/x 1\.0\.0 is on the list of harmful packages of Packagist: Steals keys/],
+  composer_failed: [{ package: 'symfony/runtime', reason: 'It needs a plugin.', output: 'x' }, /Composer stopped\. · symfony\/runtime · It needs a plugin\./],
+  commit_not_on_branch: [{}, /^The branch main does not have this commit/],
+  token_refused: [{}, /refused this token/], pending_approval: [{}, /has not approved/], not_found: [{}, /could not find/],
+  rate_limited: [{ until: '2026-12-28T14:20:00Z' }, /14:20 UTC/], github_unreachable: [{}, /did not answer/],
+  helper_missing: [{ command: 'systemctl enable --now keelstead-archive.socket' }, /Run this once as root/],
+  network_policy: [{ command: 'keelstead network protect --apply' }, /Run this once as root/],
+  too_large: [{ reason: 'files', limit: 50000, found: 60000 }, /Number of files · 50,000 · Needed 60,000/],
+  disk_full: [{ reason: 'disk', limit: 1048576, found: 2097152 }, /1 MiB.*2 MiB/],
+  time_limit: [{ reason: 'seconds', limit: 600, found: 660 }, /600 s.*660 s/],
+  archive_refused: [{ reason: 'unsafe_name', entry: '../x' }, /cannot be used\. · \.\.\/x · This name is not safe\./],
+  writable_file: [{ entry: 'storage' }, /This path is a file.*storage/], writable_missing: [{}, /not in the checked files/], writable_many: [{}, /up to 8/],
+  writable_address: [{}, /cannot protect/], writable_waiting: [{}, /waits to go online/],
+  no_php_image: [{}, /no image/], no_repository: [{}, /no repository/], files_missing: [{}, /no longer kept/], two_factor_required: [{}, /two-factor/],
+  check_running: [{}, /Another check/], check_limit: [{}, /Other checks/], upload_limit: [{}, /Two other ZIP/], busy: [{}, /busy/], interrupted: [{}, /stopped during/], not_ready: [{}, /not complete/]
+}
+test('every refusal has one understandable sentence with its parts', () => {
+  for (const [code, [parts, wanted]] of Object.entries(codes)) assert.match(fileRefusal(checkError({ code, ...parts }, { repository: 'team/shop', branch: 'main' })), wanted, code)
+  for (const reason of ['unreadable', 'encrypted', 'compression', 'unsafe_name', 'twice', 'capitals', 'special', 'link_outside', 'wrong_size', 'file_and_folder', 'no_files', 'project_folder', 'other_commit'])
+    assert.match(fileRefusal(checkError({ code: 'archive_refused', reason })), /cannot be used\. · [A-Z].*\.$/, reason)
+  for (const code of ['some_new_code', 'constructor']) assert.equal(fileRefusal(checkError({ code })), 'The file check failed. Try again.')
+  assert.equal(fileRefusal(checkError({ code: 'archive_refused', reason: 'new_reason' })), 'This file cannot be used.')
+  for (const [code, text] of Object.entries(fileMessages)) assert.match(text, /^[A-Z].*\.$/, code)
+})
+test('names from a project stay text, and only known commands are shown', () => {
+  const hidden = checkResult(ready({ migrations: ['a\u202egnp.php'], commit: { ...commit, message: '<b>x</b>\u0007' } }))
+  assert.deepEqual([hidden.migrations[0], hidden.commit.message], ['a�gnp.php', '<b>x</b>�'])
+  assert(rootCommand('keelstead inventory upgrade --to=33') && rootCommand('systemctl enable --now keelstead-archive.socket'))
+  for (const bad of ['rm -rf /', 'keelstead x; rm', 'systemctl enable --now evil.service', 'keelstead x\nrm']) assert(!rootCommand(bad), bad)
+  assert.equal(checkError({ code: 'helper_missing', command: 'curl x | sh' }).command, undefined)
+  assert.equal(validRefusal({ code: 'busy' }), undefined)
+  assert(validCheck(ready()))
+  for (const bad of [{ id: 'x' }, { state: 'new' }, { files: -1 }, { notices: [{ code: 'x' }] }, { commit: { ...commit, id: '<b>' } }, { phpVersion: '7' }]) assert(!validCheck(ready(bad)), JSON.stringify(bad))
+})
+test('requests about files go only to paths the server has', () => {
+  const id = uuid(1)
+  assert.equal(filePath('upload', ''), 'files/uploads')
+  assert.equal(filePath('piece', id, 3), 'files/uploads/' + id + '/pieces/3')
+  assert.equal(filePath('check', ''), 'files/checks')
+  assert.equal(filePath('check', id), 'environments/' + id + '/files/check')
+  assert.equal(filePath('commits', id), 'environments/' + id + '/files/commits')
+  for (const [action, target, piece] of [['piece', '', 0], ['piece', id, -1], ['stop', 'x'], ['commits', ''], ['upload', id], ['toString', id]]) assert.equal(filePath(action, target, piece), '', action)
+})

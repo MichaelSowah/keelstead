@@ -1,3 +1,4 @@
+import { rootCommand, validRefusal, type FileRefusal } from './files.ts'
 import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
   authenticated: boolean
@@ -220,6 +221,23 @@ export function actionPath(action: string, id: string, key?: string) {
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
   return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop'].includes(action) ? '' : '/preview')
+}
+// The direct requests about files. They are not in the queue and have no key.
+const fileRequests: Record<string, (id: string, piece: number) => string> = {
+  upload: () => 'files/uploads',
+  piece: (id, piece) => 'files/uploads/' + id + '/pieces/' + piece,
+  finish: (id) => 'files/uploads/' + id + '/finish',
+  cancel: (id) => 'files/uploads/' + id + '/cancel',
+  check: (id) => id ? 'environments/' + id + '/files/check' : 'files/checks',
+  stop: (id) => 'files/checks/' + id + '/stop',
+  commits: (id) => 'environments/' + id + '/files/commits',
+  php: () => 'files/php'
+}
+export function filePath(action: string, id: string, piece = 0) {
+  if (!Object.hasOwn(fileRequests, action) || !Number.isSafeInteger(piece) || piece < 0) return ''
+  const open = ['upload', 'php'].includes(action)
+  if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
+  return fileRequests[action](id, piece)
 }
 export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
@@ -490,6 +508,8 @@ export interface Details {
   // The routing row that is wrong.
   area?: 'rules' | 'headers'
   row?: number
+  // Why files cannot be used. Only text and numbers, see files.ts.
+  refusal?: FileRefusal
 }
 // A saved registry login without its user name.
 export interface CredentialUse { id: string; registry: string; owner: string; lastCheck: string }
@@ -509,12 +529,14 @@ export function refusalDetails(data: any): Details {
   if (typeof data?.registry === 'string' && hostText.test(data.registry)) out.registry = data.registry
   const use = registryUse(data?.credential)
   if (use) out.credential = use
-  if (typeof data?.command === 'string' && /^keelstead [a-z0-9 =-]{1,80}$/.test(data.command)) out.command = data.command
+  if (rootCommand(data?.command)) out.command = data.command
+  const refusal = validRefusal(data)
+  if (refusal) out.refusal = refusal
   if (['rules', 'headers'].includes(data?.area)) out.area = data.area
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors']
 
@@ -545,23 +567,28 @@ export class Failure {
 export const codeWarning = 'Too many wrong codes were entered together with your password. If that was not you, run keelstead operator reset on the server first, and after it keelstead operator two-factor --remove.'
 
 type Mutation = { proof: string; action: { body: object; key?: string }; password?: never; backup?: never }
+  | { proof: string; piece: Blob; password?: never; backup?: never }
   | { proof: string; password?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
+// The server waits 30 seconds for a piece of a ZIP. Its answer needs a moment.
+const pieceTime = 38000
 // Keep request bodies and server diagnostics out of errors.
 export async function request<T>(path: string, signal: AbortSignal, auth?: Mutation): Promise<T> {
   // Firefox otherwise redacts Origin on POST under the document's no-referrer
   // policy. Send only the origin to this same-origin, non-redirecting endpoint.
   const action = auth && 'action' in auth ? auth.action : undefined
+  const piece = auth && 'piece' in auth ? auth.piece : undefined
   const response = await fetch('/api/v1/' + path, {
     mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(piece ? pieceTime : 15000)]),
     ...(auth ? { referrerPolicy: 'origin' as const } : {}),
     method: auth ? 'POST' : 'GET',
     headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.backup ? { 'Idempotency-Key': auth.backup.key } : {}),
       ...(action?.key ? { 'Idempotency-Key': action.key } : {}),
-      ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
-    body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
+      ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}),
+      ...(piece ? { 'Content-Type': 'application/octet-stream' } : {}) } : {},
+    body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
   if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
