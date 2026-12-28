@@ -827,6 +827,78 @@ func TestPackageLabPolicy(t *testing.T) {
 	}
 }
 
+// The file of Ubuntu starts with flush ruleset. Whoever loads it opens the
+// network of a container that has the secrets.
+func TestPackageLabRestart(t *testing.T) {
+	l := newLab(t)
+	l.hosts["slow.example.com"] = packageAccess{Secret: []byte(labSecret)}
+	if out := l.shell("cat /etc/nftables.conf"); !strings.Contains(out, "\nflush ruleset\n") {
+		t.Fatal("the lab has another file:", out)
+	}
+	const again = "loaded again"
+	running := func() bool { return l.shell("docker ps -q --filter label=dev.keelstead.packages") != "" }
+	for _, c := range []struct{ name, command, text string }{
+		{"flushed", "nft flush ruleset", "no network rules"},
+		{"one rule more", "nft insert rule inet keelstead_composer protect_network accept", "no network rules"},
+		{"restarted", "systemctl restart nftables.service", again},
+		{"reloaded", "systemctl reload nftables.service", again},
+	} {
+		l.part(c.name, func(t *testing.T) {
+			defer func() {
+				l.shell("systemctl stop nftables.service; nft flush ruleset; systemctl reset-failed; systemctl restart keelstead-network.service keelstead-composer.service docker.service; docker start other >/dev/null")
+				must(t, productionNetwork.packagesReady(t.Context(), nft))
+			}()
+			if c.text == again {
+				l.shell("systemctl start nftables.service; systemctl reset-failed; systemctl restart keelstead-composer.service docker.service")
+			}
+			l.requests()
+			result := make(chan error, 1)
+			p := l.project(`{}`, labPackage{name: "acme/x", url: "https://slow.example.com/x.zip"})
+			go func() { _, _, err := l.install(t.Context(), p); result <- err }()
+			for range 400 {
+				if data, _ := os.ReadFile("/root/world.log"); strings.Contains(string(data), "slow.example.com/") {
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if !running() {
+				t.Fatal("it did not start")
+			}
+			l.shell(c.command)
+			start := time.Now()
+			if c.text == again {
+				// The unit follows at once, and long before anybody looks.
+				for productionNetwork.packagesReady(t.Context(), nft) != nil && time.Since(start) < 5*time.Second {
+					time.Sleep(20 * time.Millisecond)
+				}
+				took := time.Since(start)
+				must(t, productionNetwork.packagesReady(t.Context(), nft))
+				if out := l.shell("nft list set inet keelstead_composer open"); strings.Contains(out, "elements") {
+					t.Error("open again:", out)
+				}
+				t.Log("closed again after", took)
+			}
+			var err error
+			select {
+			case err = <-result:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the container goes on")
+			}
+			took := time.Since(start)
+			if r := l.refused(err, composer.NetworkPolicy); !strings.Contains(r.Error(), c.text) || took > 5*time.Second {
+				t.Errorf("%v after %v", err, took)
+			}
+			if running() {
+				t.Error("the container is still there")
+			}
+			t.Log("ended after", took, err)
+		})
+	}
+	if _, _, err := l.install(t.Context(), l.project(`{}`, labPackage{name: "acme/x", url: "https://files.example.com/after.zip"})); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestPackageLabStopped runs itself again as the agent that is killed.
 func TestPackageLabStopped(t *testing.T) {
 	l := newLab(t)

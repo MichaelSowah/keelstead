@@ -74,8 +74,13 @@ func (r *Refusal) Error() string {
 		text = r.Package + " can only be installed with Git"
 	case TooLarge, DiskFull, TimeLimit:
 		text = fmt.Sprintf("Composer reached a limit: %s, %d of %d", r.What, r.Measured, r.Limit)
+		if r.Reason != "" {
+			text += "; " + r.Reason
+		}
 	case NetworkPolicy:
-		text = "Composer has no network rules on this server; run " + r.Command
+		if text == "" {
+			text = "Composer has no network rules on this server; run " + r.Command
+		}
 	case Failed:
 		if text == "" {
 			text = "Composer stopped"

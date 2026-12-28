@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,10 +41,17 @@ type fakeComposer struct {
 	down   int // So many sweeps fail.
 	answer string
 	run    func(run engine.PackageRun, app string) engine.PackageResult
+	pull   func(context.Context) error
+	wait   func(context.Context, engine.PackageRun)
 }
 
-func (f *fakeComposer) Close() error                                 { return nil }
-func (f *fakeComposer) Pull(context.Context, string) (string, error) { return "id", nil }
+func (f *fakeComposer) Close() error { return nil }
+func (f *fakeComposer) Pull(ctx context.Context, _ string) (string, error) {
+	if f.pull != nil {
+		return "id", f.pull(ctx)
+	}
+	return "id", nil
+}
 func (f *fakeComposer) SweepPackages(context.Context, string) error {
 	if f.sweeps++; f.sweeps <= f.down {
 		return errors.New("Docker is still starting")
@@ -51,6 +60,11 @@ func (f *fakeComposer) SweepPackages(context.Context, string) error {
 }
 func (f *fakeComposer) RunPackages(ctx context.Context, run engine.PackageRun) (engine.PackageResult, error) {
 	f.runs = append(f.runs, run)
+	if f.wait != nil {
+		if f.wait(ctx, run); ctx.Err() != nil {
+			return engine.PackageResult{Code: 137}, ctx.Err()
+		}
+	}
 	if slices.Contains(run.Args, "check-platform-reqs") {
 		if f.answer != "" {
 			return engine.PackageResult{Answer: []byte(f.answer), Code: 2}, nil
@@ -58,7 +72,12 @@ func (f *fakeComposer) RunPackages(ctx context.Context, run engine.PackageRun) (
 		return engine.PackageResult{Answer: []byte("[]")}, nil
 	}
 	if f.run != nil {
-		return f.run(run, folderOf(run, "/app")), ctx.Err()
+		r := f.run(run, folderOf(run, "/app"))
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return r, ctx.Err()
+		}
+		r.TimedOut = r.TimedOut || ctx.Err() != nil
+		return r, nil
 	}
 	return engine.PackageResult{}, nil
 }
@@ -76,6 +95,7 @@ type composerTest struct {
 	*testing.T
 	m       SiteManager
 	fake    *fakeComposer
+	mu      sync.Mutex
 	rules   []string
 	names   map[string]string
 	allowed map[string]packageAccess
@@ -108,6 +128,11 @@ func newComposerTest(t *testing.T) *composerTest {
 			return
 		},
 		nft: func(_ context.Context, input string, _ ...string) (string, error) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if input == "" {
+				return c.rules[len(c.rules)-1], nil
+			}
 			c.rules = append(c.rules, input)
 			return "", nil
 		},
@@ -390,6 +415,102 @@ func TestPackagesTime(t *testing.T) {
 	}
 }
 
+// The image has a limit of its own, and counts for the whole.
+func TestPackagesPull(t *testing.T) {
+	c := newComposerTest(t)
+	c.m.tools.packages.pull = 1100 * time.Millisecond
+	files := map[string]string{"composer.json": `{}`, "composer.lock": `{"packages":[]}`}
+	c.fake.pull = func(ctx context.Context) error {
+		select {
+		case <-ctx.Done():
+			return errors.New("the registry does not answer")
+		case <-time.After(10 * time.Second):
+			return nil
+		}
+	}
+	_, _, err := c.install(files)
+	if r := c.refusal(err, composer.TimeLimit); r.What != "seconds" || r.Limit != 1 || r.Measured != 1 || !strings.Contains(err.Error(), "PHP image") {
+		t.Fatalf("%+v", r)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, _, err = c.installFrom(ctx, c.project(files)); !errors.Is(err, context.DeadlineExceeded) || errors.As(err, new(*composer.Refusal)) {
+		t.Fatal("the limit of the caller:", err)
+	}
+	c.fake.pull = func(context.Context) error { return errors.New("no such image") }
+	if _, _, err = c.install(files); err == nil || errors.As(err, new(*composer.Refusal)) {
+		t.Fatal(err)
+	}
+	c.m.tools.packages.limit = 1500 * time.Millisecond
+	c.fake.pull = func(context.Context) error { time.Sleep(700 * time.Millisecond); return nil }
+	_, _, err = c.install(files)
+	if r := c.refusal(err, composer.TimeLimit); r.Limit != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Whoever loads other rules during the download ends it.
+func TestPackagesWatched(t *testing.T) {
+	c := newComposerTest(t)
+	c.names["files.example.com"] = "93.184.215.10"
+	c.m.tools.packages.watch = 10 * time.Millisecond
+	files := map[string]string{"composer.json": `{}`, "composer.lock": lockOf("https://files.example.com/x.zip", "")}
+	var broken atomic.Bool
+	var checks atomic.Int32
+	c.m.tools.packages.ready = func(context.Context, nftCommand) error {
+		checks.Add(1)
+		if broken.Load() {
+			return errors.New("no table")
+		}
+		return nil
+	}
+	breaks := func() { broken.Store(true) }
+	c.fake.wait = func(ctx context.Context, run engine.PackageRun) {
+		if len(run.Hosts) == 0 {
+			return
+		}
+		before, looks := checks.Load(), 0
+		for ; checks.Load() < before+3 && looks < 1000; looks++ {
+			time.Sleep(time.Millisecond)
+		}
+		if ctx.Err() != nil || looks == 1000 {
+			t.Error("not watched, or ended although the rules are there")
+		}
+		breaks()
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the container goes on without rules")
+		}
+	}
+	_, _, err := c.install(files)
+	if r := c.refusal(err, composer.NetworkPolicy); r.Command != protectCommand || r.Reason != "" {
+		t.Fatal(r)
+	}
+	// The rules are loaded again, so that they are right and nothing is open.
+	broken.Store(false)
+	breaks = func() { _, _ = c.m.tools.packages.nft(t.Context(), "destroy table") }
+	_, _, err = c.install(files)
+	if r := c.refusal(err, composer.NetworkPolicy); !strings.Contains(r.Error(), "loaded again") {
+		t.Fatal(r)
+	}
+	// Composer can notice it first.
+	c.m.tools.packages.watch = time.Hour
+	c.fake.wait = func(context.Context, engine.PackageRun) { breaks() }
+	c.fake.run = func(engine.PackageRun, string) engine.PackageResult { return engine.PackageResult{Code: 1} }
+	_, _, err = c.install(files)
+	c.refusal(err, composer.NetworkPolicy)
+	c.m.tools.packages.watch = 10 * time.Millisecond
+	c.fake.wait, c.fake.run = nil, nil
+	_, _, err = c.install(files)
+	must(t, err)
+	after := checks.Load()
+	time.Sleep(50 * time.Millisecond)
+	if checks.Load() != after {
+		t.Error("still watching after the download")
+	}
+}
+
 // Another host is opened only if the operator has it on the list, and then the
 // download starts again.
 func TestPackagesRedirect(t *testing.T) {
@@ -591,6 +712,11 @@ func TestPackagePolicy(t *testing.T) {
 	}
 	must(t, f.protectPackages(io.Discard, run))
 	must(t, f.protectPackages(io.Discard, run))
+	for _, line := range []string{"After=nftables.service", "PartOf=nftables.service", "ReloadPropagatedFrom=nftables.service", "ExecReload=/usr/sbin/nft -f " + packagePolicyPath, "WantedBy=docker.service nftables.service"} {
+		if !strings.Contains(packageUnit, "\n"+line+"\n") {
+			t.Error("the unit does not follow nftables.service:", line)
+		}
+	}
 	if len(calls) != 10 || !strings.Contains(calls[0], "--check") {
 		t.Fatal(calls)
 	}

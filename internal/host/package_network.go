@@ -55,19 +55,23 @@ table inet keelstead_composer {
 }
 `
 
-// Docker does not need this unit. Without the rules no Composer starts.
+// Docker does not need this unit. Without the rules no Composer starts. The
+// usual file of nftables.service removes all rules, so this unit follows it.
 const packageUnit = `[Unit]
 Description=Keelstead Composer network policy
 After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
 Before=docker.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/keelstead-composer.nft
+ExecReload=/usr/sbin/nft -f /etc/keelstead-composer.nft
 
 [Install]
-WantedBy=docker.service
+WantedBy=docker.service nftables.service
 `
 
 // nftCommand runs nft with rules on its input.
@@ -155,6 +159,16 @@ func openPackages(ctx context.Context, run nftCommand, addresses []netip.Addr, l
 		}
 	}
 	_, err := run(ctx, "flush set inet "+packageTable+" open\nadd element inet "+packageTable+" open { "+strings.Join(list, ", ")+" }\n", "-f", "-")
+	return err
+}
+
+// packagesOpen reports whether the addresses are still open. They are not after
+// somebody loaded the rules again, and then a download would only hang.
+func packagesOpen(ctx context.Context, run nftCommand, addresses []netip.Addr) error {
+	live, err := run(ctx, "", "-y", "list", "set", "inet", packageTable, "open")
+	if err == nil && slices.ContainsFunc(addresses, func(a netip.Addr) bool { return !strings.Contains(live, a.String()) }) {
+		err = &composer.Refusal{Code: composer.NetworkPolicy, Command: protectCommand, Reason: "the network rules of this server were loaded again while Composer ran; try again"}
+	}
 	return err
 }
 

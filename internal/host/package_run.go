@@ -49,6 +49,7 @@ import (
 //	<site>/packages                      the kept downloads of a site
 const (
 	packageLimit  = 10 * time.Minute
+	packagePull   = 5 * time.Minute
 	packageRounds = 8
 	programPath   = "/usr/local/lib/keelstead/composer.phar"
 	projectFile   = 16 << 20
@@ -67,6 +68,8 @@ type packageTools struct {
 	ready   func(context.Context, nftCommand) error
 	mount   func(ctx context.Context, file, dir string) error
 	limit   time.Duration
+	pull    time.Duration // For the image, inside limit.
+	watch   time.Duration // Between two looks at the rules.
 	again   time.Duration // Between two attempts to clear up at the start.
 }
 
@@ -91,6 +94,12 @@ func (t packageTools) real() packageTools {
 	}
 	if t.limit == 0 {
 		t.limit = packageLimit
+	}
+	if t.pull == 0 {
+		t.pull = packagePull
+	}
+	if t.watch == 0 {
+		t.watch = 2 * time.Second
 	}
 	if t.again == 0 {
 		t.again = 30 * time.Second
@@ -174,7 +183,10 @@ func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in pac
 			return report, errors.Join(networkRefusal(), err)
 		}
 	}
-	if j.image, err = j.docker.Pull(ctx, in.Image.Image); err != nil {
+	j.started = time.Now()
+	limited, stop := context.WithDeadline(ctx, j.started.Add(j.tools.limit))
+	defer stop()
+	if err = j.pull(limited); err != nil {
 		return report, err
 	}
 	defer func() {
@@ -185,9 +197,6 @@ func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in pac
 	if err = j.host.makeWork(ctx, j.tools); err != nil {
 		return report, err
 	}
-	j.started = time.Now()
-	limited, cancel := context.WithDeadline(ctx, j.started.Add(j.tools.limit))
-	defer cancel()
 	if err = j.install(limited, d, source, step); err != nil {
 		// The cause is the first thing that somebody has to know.
 		if ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) && !errors.As(err, new(*composer.Refusal)) {
@@ -200,6 +209,21 @@ func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in pac
 
 func (j *packageJob) late() *composer.Refusal {
 	return &composer.Refusal{Code: composer.TimeLimit, What: "seconds", Limit: int64(j.tools.limit / time.Second), Measured: int64(time.Since(j.started) / time.Second)}
+}
+
+// pull gets the PHP image. A registry that hangs leaves time for the rest.
+func (j *packageJob) pull(ctx context.Context) (err error) {
+	short, cancel := context.WithTimeout(ctx, j.tools.pull)
+	defer cancel()
+	if j.image, err = j.docker.Pull(short, j.in.Image.Image); err == nil || short.Err() == nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	f := j.late()
+	f.Limit, f.Reason = int64(j.tools.pull/time.Second), "the PHP image did not arrive in time"
+	return errors.Join(f, err)
 }
 
 func (j *packageJob) read(source *os.File) error {
@@ -482,7 +506,36 @@ func (j *packageJob) online(ctx context.Context, args []string) (r engine.Packag
 	if err = j.tools.ready(ctx, j.tools.nft); err != nil {
 		return r, errors.Join(networkRefusal(), err)
 	}
-	return j.compose(ctx, j.open, args...)
+	// Somebody can load other rules at any time. Then the container ends.
+	look := func(ctx context.Context) error {
+		err := packagesOpen(ctx, j.tools.nft, all)
+		// Rules that are gone say more than addresses that are closed.
+		if e := j.tools.ready(ctx, j.tools.nft); e != nil || err != nil && !errors.As(err, new(*composer.Refusal)) {
+			err = errors.Join(networkRefusal(), e, err)
+		}
+		return err
+	}
+	watched, end := context.WithCancelCause(ctx)
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		for sleep(watched, j.tools.watch) == nil {
+			if err := look(watched); err != nil && watched.Err() == nil {
+				end(err)
+			}
+		}
+	}()
+	r, err = j.compose(watched, j.open, args...)
+	end(nil)
+	<-gone
+	if why := context.Cause(watched); errors.As(why, new(*composer.Refusal)) {
+		return r, why
+	}
+	if err == nil && r.Code != 0 {
+		// It can have failed before anybody looked.
+		err = look(ctx)
+	}
+	return r, err
 }
 
 func (j *packageJob) look(ctx context.Context, host string) error {
