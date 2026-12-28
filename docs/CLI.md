@@ -1092,7 +1092,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.4 accepts the inventory layouts 26 to 32 and queue layouts 6 and 7. v0.4.3 stops at inventory 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.6 accepts the inventory layouts 26 to 34 and queue layouts 6 and 7. v0.4.5 stops at inventory 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
