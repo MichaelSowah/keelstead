@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -847,7 +848,7 @@ func addFolder(root *os.File, parts []string) error {
 			next.Close()
 			return err
 		}
-		if made && int(st.Uid) == os.Geteuid() {
+		if int(st.Uid) == os.Geteuid() && (made || leftByStop(next, st)) {
 			if err = errors.Join(next.Chmod(0755), next.Chown(siteUser, siteGroup)); err != nil {
 				next.Close()
 				return err
@@ -859,4 +860,15 @@ func addFolder(root *os.File, parts []string) error {
 		at = next
 	}
 	return nil
+}
+
+// leftByStop finds a folder that addFolder made before it was stopped: still of
+// root, and empty, because nobody else can write there. inspect.Child refuses a
+// mount point. Anything else of root is not from Keelstead and stays as it is.
+func leftByStop(dir *os.File, st unix.Stat_t) bool {
+	if st.Mode&07777&^0755 != 0 {
+		return false
+	}
+	_, err := dir.Readdirnames(1)
+	return err == io.EOF
 }
