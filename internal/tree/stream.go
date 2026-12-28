@@ -128,7 +128,7 @@ func Load(ctx context.Context, root string, src io.Reader, name string) error {
 		return err
 	}
 	defer d.Discard()
-	_, err = readStream(ctx, src, name, func(e Entry, file io.Reader) error {
+	l, err := readStream(ctx, src, name, func(e Entry, file io.Reader) error {
 		switch e.Kind {
 		case Folder:
 			return d.Folder(e.Path)
@@ -139,6 +139,9 @@ func Load(ctx context.Context, root string, src io.Reader, name string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if l.Installed {
+		d.Installed()
 	}
 	got, err := d.Publish(ctx)
 	if err == nil && got != name {

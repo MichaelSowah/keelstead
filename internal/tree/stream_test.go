@@ -30,8 +30,25 @@ func saved(t *testing.T, root, name string) []byte {
 }
 
 func TestSaveAndLoad(t *testing.T) {
-	root, other := store(t), store(t)
+	root := store(t)
 	name := project(t, root, "one")
+	d, err := Begin(root)
+	check(t, err)
+	check(t, file(d, "vendor/autoload.php", "one"))
+	d.Installed()
+	made, err := d.Publish(t.Context())
+	check(t, err)
+	for _, name := range []string{name, made} {
+		saveAndLoad(t, root, name)
+	}
+	if l, err := Read(root, made); err != nil || !l.Installed {
+		t.Fatal(l, err)
+	}
+}
+
+func saveAndLoad(t *testing.T, root, name string) {
+	t.Helper()
+	other := store(t)
 	data := saved(t, root, name)
 	if !bytes.Equal(data, saved(t, root, name)) {
 		t.Fatal("two copies differ")
@@ -41,7 +58,10 @@ func TestSaveAndLoad(t *testing.T) {
 	if _, err = os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a check wrote something")
 	}
-	for range 2 { // The second one finds it there.
+	for i := range 3 { // The second one finds it there, the third one damaged.
+		if i == 2 {
+			check(t, os.Chmod(filepath.Join(other, name, "app"), 0700))
+		}
 		check(t, Load(t.Context(), other, bytes.NewReader(data), name))
 		back, err := Verify(t.Context(), other, name)
 		if err != nil || !reflect.DeepEqual(back, l) {

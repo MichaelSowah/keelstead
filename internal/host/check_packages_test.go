@@ -212,6 +212,14 @@ func TestDeployWithComposer(t *testing.T) {
 	if two.Active.Tree.Name != one.Active.Tree.Name || two.Active.Image == one.Active.Image {
 		t.Fatalf("%+v", two.Active)
 	}
+	if list, err := tree.Read(x.host.treeRoot(), two.Active.Tree.Files); err != nil || !list.Installed {
+		t.Fatal("forgot who made vendor", err)
+	}
+	// Staging and a promotion have the same files, and make none of their own.
+	x.staged(t)
+	if stage := x.stageOnline(t, management.Selection{Digest: releaseDigest(two.Active)}); stage.Active.Tree.Files != two.Active.Tree.Files {
+		t.Fatalf("%+v", stage.Active)
+	}
 
 	downloads := func() bool { return len(x.store(t, two, keptDownloads)) > 0 }
 	clean := func() { t.Helper(); must(t, x.cleanVersions(t.Context())) }

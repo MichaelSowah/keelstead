@@ -111,8 +111,8 @@ func newFilesLab(t *testing.T) *filesLab {
 
 var twoFolders = []site.Folder{{Path: "storage", Kept: true}, {Path: "bootstrap/cache"}}
 
-// commitOf publishes a small project and returns it as a version. All have the
-// same image.
+// commitOf publishes a small project whose packages came from Composer, and
+// returns it as a version. All have the same image.
 func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) site.Release {
 	t.Helper()
 	d, err := tree.Begin(m.host.treeRoot())
@@ -122,6 +122,7 @@ func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) 
 	}
 	must(t, d.Folder("storage/framework/views/"+page))
 	must(t, d.Link("public/storage", "../storage/app"))
+	d.Installed()
 	digest, err := d.Publish(t.Context())
 	must(t, err)
 	if folders == nil {

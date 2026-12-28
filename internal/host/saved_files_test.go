@@ -86,8 +86,8 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 	if h.docker.pulls != 2 { // The one of plain.test, and one for both others.
 		t.Fatal("needs an image of a version that is not in the backup", h.docker.pulls)
 	}
-	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), now.Tree.Files); err != nil {
-		t.Fatal(err)
+	if list, err := tree.Verify(t.Context(), target.host.treeRoot(), now.Tree.Files); err != nil || !list.Installed {
+		t.Fatal(list, err)
 	}
 	for _, name := range []string{h.domain, second.domain} {
 		back, err := target.recorded(name)
@@ -411,8 +411,8 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	if back.Active.Tree.Files != release.Tree.Files || back.Active.Tree.Contents == "" || back.Stopped {
 		t.Fatal(back.Active)
 	}
-	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), release.Tree.Files); err != nil {
-		t.Fatal(err)
+	if list, err := tree.Verify(t.Context(), target.host.treeRoot(), release.Tree.Files); err != nil || !list.Installed {
+		t.Fatal(list, err)
 	}
 	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 		if got, err := db.FileSource(back.ID); err != nil || got != source {
