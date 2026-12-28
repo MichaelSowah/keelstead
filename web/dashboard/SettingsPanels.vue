@@ -151,7 +151,7 @@ export default {
         </div>
       </dl>
     </div>
-    <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">A site made from an image stays one. Create a new site to use files.<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
+    <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config">
       <RuntimeSettings :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"

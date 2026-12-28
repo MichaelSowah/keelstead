@@ -51,7 +51,7 @@ test('the review of a kept folder names its size and what is in the way', () => 
   assert.deepEqual(text({ entries: 1200, bytes: 3 << 20 }), { facts: [['Folder', 'storage'], ['Files and folders', '1,200'], ['Size', '3 MiB'], ['Maximum', '20 GiB · 200,000 files and folders · 2 hours']], note: '', refusal: '', path: '' })
   const large = text({ entries: 100000, bytes: 1 << 20, unfinished: true })
   assert.deepEqual(large.facts.slice(1, 3), [['Files and folders', '100,000 so far'], ['Size', '1 MiB so far']])
-  assert.match(large.note, /^This folder is large.*Then start production again\.$/)
+  assert.equal(large.note, "This folder is large, so Keelstead has not looked at all of it yet. You can look again or go on. The copy checks everything once production is stopped. If it finds a problem, it copies nothing and names the file. Then start production again.")
   const link = text({ entries: 1, bytes: 1, refusal: 'writable_link', path: 'storage/<b>\u202egpj' })
   assert.deepEqual([link.refusal, link.path, link.note], [fileMessages.writable_link, 'storage/<b>�gpj', ''])
   assert.equal(text({ entries: 1, bytes: 1, refusal: 'writable_running', unfinished: true }).note, '')

@@ -32,10 +32,11 @@ export function updateFiles(c, site, { release, left, kept, secret }) {
     try {
       const x = commitList(await c.filesRequest('commits', site.id, mine.signal, now ? { now: true } : {}))
       if (mine.signal.aborted) return
+      // The newest one is only a suggestion. A commit that somebody chose stays.
+      const chosen = form.commit !== m.commits[0]?.id && form.commit
       show(x.commits)
       m.checked = x.checked
-      // A commit that was chosen to deploy again stands first.
-      form.commit = m.commits[0]?.id || ''
+      form.commit = m.commits.some((v) => v.id === chosen) ? chosen : m.commits[0]?.id || ''
     } catch (e) {
       if (!mine.signal.aborted && !m.busy) m.error = askedError(e, form)
     } finally {

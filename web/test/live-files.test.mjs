@@ -417,3 +417,32 @@ test('requests about files go only to paths the server has', () => {
   assert.equal(filePath('commits', id), 'environments/' + id + '/files/commits')
   for (const [action, target, piece] of [['piece', '', 0], ['piece', id, -1], ['stop', 'x'], ['commits', ''], ['upload', id], ['toString', id]]) assert.equal(filePath(action, target, piece), '', action)
 })
+test('Check for changes keeps the commit that somebody chose', async (t) => {
+  const { updateFiles } = await vite.ssrLoadModule('/src/live/updateFiles.js')
+  const row = (c) => ({ id: c.repeat(40), shortId: c.repeat(7), online: false, message: 'm', author: 'a', at: '2026-12-28T10:00:00Z', url: '' })
+  let items = [row('b'), row('a')]
+  const c = { filesRequest: async () => ({ repository: 'team/shop', items, checkedAt: '2026-12-28T10:00:00Z' }), lookupFailure() {} }
+  const site = { id: '1'.repeat(8) + '-1111-4111-8111-' + '1'.repeat(12), project: { source: 'git', repository: 'team/shop', branch: '', projectFolder: '', version: '8.5' } }
+  const open = async (release) => { const { m, form } = parts(updateFiles(c, site, { release, kept: () => ({}), secret: () => false })); await new Promise((done) => setTimeout(done, 5)); return { m, form } }
+  const parts = (x) => ({ m: x, form: x.form })
+  const { m, form } = await open()
+  assert.equal(form.commit, items[0].id)
+  // The newest one is only suggested, so a newer one takes its place.
+  items = [row('c'), ...items]
+  await m.refresh()
+  assert.equal(form.commit, items[0].id)
+  form.commit = row('a').id
+  items = [row('d'), ...items]
+  await m.refresh()
+  assert.equal(form.commit, row('a').id)
+  // One that is gone cannot stay chosen.
+  items = items.slice(0, 2)
+  await m.refresh()
+  assert.equal(form.commit, row('d').id)
+  // A version that is deployed again stands first, also after a look for changes.
+  const again = await open({ commit: { id: 'e'.repeat(40), shortId: 'eeeeeee' }, title: 'Old', rev: 3 })
+  assert.equal(again.form.commit, 'e'.repeat(40))
+  again.form.commit = row('c').id
+  await again.m.refresh()
+  assert.equal(again.form.commit, row('c').id)
+})
