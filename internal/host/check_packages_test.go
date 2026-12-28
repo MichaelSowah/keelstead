@@ -228,4 +228,8 @@ func TestDeployWithComposer(t *testing.T) {
 	if clean(); downloads() {
 		t.Fatal("nothing needs them")
 	}
+	installed(management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))})
+	if clean(); !downloads() {
+		t.Fatal("a checked version still needs them")
+	}
 }
