@@ -1050,8 +1050,13 @@ func TestCIStopWithAFailedWayBack(t *testing.T) {
 		inner.failRestore = true
 		return nil
 	}
+	before := c.engine.removes
 	if err := c.deploy(t, s, k, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) || !strings.Contains(err.Error(), "site reconcile") {
 		t.Fatal(err)
+	}
+	// Visitors may still reach the new version, so it goes on running.
+	if now := c.site(t, s.Domain); !now.Candidate.Open() || c.engine.removes != before {
+		t.Fatalf("%+v", now.Candidate)
 	}
 	inner.failRestore = false
 	must(t, c.Reconcile(t.Context()))
