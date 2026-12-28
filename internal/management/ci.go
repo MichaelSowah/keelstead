@@ -159,11 +159,13 @@ type CIAccess struct {
 // if none began. State is running, done or failed. Reason is all that CI heard,
 // and Message its sentence. Code is the exact reason, if there is one, and
 // Command the text of the command that it is about. The output of a command is
-// only in the results of the job.
+// only in the results of the job. KeyName is the name of the key that sent it,
+// or empty for a key without a name or one that is no longer known.
 type CIPush struct {
 	JobID         string `json:"jobId,omitempty"`
 	EnvironmentID string `json:"environmentId"`
 	Domain        string `json:"domain"`
+	KeyName       string `json:"keyName,omitempty"`
 	Commit        string `json:"commit,omitempty"`
 	Image         string `json:"image,omitempty"`
 	State         string `json:"state"`

@@ -599,6 +599,38 @@ func TestRefusalsHaveACode(t *testing.T) {
 	}
 }
 
+// The dashboard names the key that deployed. That name is only a word on a page:
+// without one, or without the key, everything else stays the same.
+func TestPushNamesItsKey(t *testing.T) {
+	x := newJobLab(t)
+	j, r := x.job(secondDigest)
+	if out := x.execute(j, r); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	named := func(want string) {
+		t.Helper()
+		view, err := x.ManagementPush(t.Context(), j.ID)
+		must(t, err)
+		if last := x.ci.page(t, x.first).Last; last.KeyName != want || view.KeyName != want || view.State != "done" {
+			t.Helper()
+			t.Fatalf("%+v %+v", last, view)
+		}
+	}
+	named("github")
+	// A key that was removed for good stays in the list of the server.
+	must(t, x.atOnce(t.Context(), func(db *inventory.Store) error { return db.RemoveCIKey(x.first.ID, x.g.Actor, false) }))
+	named("github")
+	sent := sentBy(t, x.SiteManager, j.ID)
+	sent.Fingerprint = strings.Repeat("b", 64)
+	must(t, x.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		view, err := pushView(t.Context(), db, x.now(), sent)
+		if err != nil || view.KeyName != "" || view.State != "done" {
+			t.Fatalf("%+v %v", view, err)
+		}
+		return nil
+	}))
+}
+
 // The agent is killed at every step. Nothing starts twice, and both status and
 // a second run say the truth.
 func TestPushKilled(t *testing.T) {

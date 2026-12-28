@@ -450,7 +450,12 @@ func pushView(ctx context.Context, db *inventory.Store, s site.Site, v inventory
 	if err != nil || v.ID == "" {
 		return nil, err
 	}
-	out := &management.CIPush{EnvironmentID: v.SiteID, Domain: s.Domain, Commit: v.Revision, Image: v.Image, State: v.State,
+	// Only a word for the page. What a key may do is never decided here.
+	key, err := db.CIKey(v.SiteID, v.Fingerprint)
+	if err != nil && !errors.Is(err, inventory.CIKeyMissing) {
+		return nil, err
+	}
+	out := &management.CIPush{EnvironmentID: v.SiteID, Domain: s.Domain, KeyName: key.Name, Commit: v.Revision, Image: v.Image, State: v.State,
 		Reason: v.Reason, Message: ciMessage(v.Reason, v.Code), Code: v.Code, Command: v.Command, SentAt: utc(v.Created)}
 	if v.Handed {
 		out.JobID = v.ID
