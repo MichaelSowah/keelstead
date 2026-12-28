@@ -607,6 +607,29 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
 - **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
 
+### PHP settings
+
+**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a site from files on one of Keelstead's PHP images. A site from its own image sets them in that image. They are changed on the page Runtime of the dashboard, and there is no command for them.
+
+| Setting | Allowed | Without saved settings |
+|---|---|---|
+| PHP threads | 1 to 32 | 2 |
+| Memory for each script | 32 to 2048 MiB | 64 MiB |
+| Max execution time, max input time | 1 to 900 s | 30 s, 60 s |
+| Max input vars | 100 to 100,000 | 1,000 |
+| Upload limit | 1 to 1024 MiB | 2 MiB |
+| POST limit | 2 to 2048 MiB, more than the upload limit | 8 MiB |
+| Page optimization (OPcache) | On, off | On |
+
+[A fixed list of directives](milestones/v0.4.6-plan.md#directives) can be added. Every other name or value is refused.
+
+- **Saving restarts the site at once.** The new version has the same files. Its folders per version are made again by the commands that create files. The migration and the deploy commands do not run. If the new version does not answer its check, the old one stays online with its settings.
+- **The settings belong to the version.** New files and another PHP version take them over. A rollback brings the old ones back, and a promotion brings those of staging. Both reviews show them.
+- **Commands, workers and cron jobs get the same settings.** On the command line PHP itself has no time limits and no output buffer.
+- **They win over the project.** A `php.ini`, `.user.ini` or `.htaccess` in the project cannot change a setting from the table or a directive you added. The code can, with `ini_set`, so the memory limit of the site stays the real guard.
+- **Uploads wait on the disk,** in a folder of that version that is empty when it starts. Keelstead refuses a higher limit if the disk has no room for one largest request in each thread.
+- **The memory estimate is a warning:** 48 MiB for the server, the memory of OPcache, the threads times the memory for each script, and 32 MiB for `/tmp`.
+
 ### Interrupted upload allocation
 
 A failed first directory creation leaves uploads disabled. Correct the

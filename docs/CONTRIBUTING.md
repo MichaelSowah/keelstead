@@ -22,6 +22,8 @@ The [busy upload tests](../internal/host/backup_integration_test.go) require a d
 
 [`scripts/acceptance/ci-keys.sh`](../scripts/acceptance/ci-keys.sh) tries a CI key against a real SSH service in a throwaway container without a network: a terminal, tunnels, sockets, a file service and other commands. Set `IMAGE` to a local Ubuntu 24.04 image with `openssh-server` and `openssh-client`. Set `ENGINE=podman` if you use Podman.
 
+[`scripts/acceptance/php-settings/lab.sh`](../scripts/acceptance/php-settings/lab.sh) reads every PHP setting back from the real server, on the web and on the command line, with uploads around the limit and a project that tries to set the same values. Set `IMAGES` to the local names of Keelstead's PHP images. Run it again for a new PHP version: it also compares the list of time zones.
+
 Lint the template with `actionlint templates/ci/deploy.yml`. Run the [example builds](CI-CD.md#run-the-templates-outside-github) from committed sources. Confirm a failed build prevents publication. Exercise the restricted deployment path with a dedicated key, including a lost reply, a wrong repository and reuse of a retired domain.
 
 The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Docker host as root. It uses a temporary inventory and a real pinned image. Both failure tests deliberately probe a missing path. The replacement test uses real Docker containers and a simulated router to keep the fixture private. Run it separately from the default suite.
