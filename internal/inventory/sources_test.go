@@ -76,7 +76,13 @@ func TestPreparedFiles(t *testing.T) {
 	if list, err = s.PreparedFiles(ctx, ""); err != nil || len(list) != 0 {
 		t.Fatal(list, err)
 	}
-	if err = s.SavePrepared(shop, Prepared{ID: uuid.NewString(), Origin: "zip", Report: "{"}); err == nil {
-		t.Fatal("saved a broken record")
+	good := Prepared{ID: uuid.NewString(), Origin: "zip", Image: shopImage + digestOf("f"), Size: 9, SHA256: digestOf("1"), Files: digestOf("a"), Report: "{}"}
+	for _, change := range []func(*Prepared){func(p *Prepared) { p.Report = "{" }, func(p *Prepared) { p.Files = "../a" }} {
+		bad := good
+		change(&bad)
+		if err = s.SavePrepared(shop, bad); err == nil {
+			t.Fatal("saved a broken record", bad)
+		}
 	}
+	workerCheck(t, s.SavePrepared(shop, good))
 }
