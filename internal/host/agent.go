@@ -986,6 +986,10 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
 	}
+	if op == "restart" || op == "rollback" {
+		state, info, e := db.RestartOutcome(id)
+		return agent.Result{State: state, Info: info}, e
+	}
 	if op == management.RoutingApply {
 		state, info, e := db.RoutingOutcome(id)
 		return agent.Result{State: state, Info: info}, e
@@ -1079,7 +1083,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if m.stoppedInCommands(j.ID) {

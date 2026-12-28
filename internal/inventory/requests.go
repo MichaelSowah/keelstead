@@ -181,6 +181,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "restart" || op == "rollback" {
+			st, info, e := s.RestartOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if nameOperation(op) {
 			st, info, e := s.DomainOutcome(op, id)
 			if e != nil {
@@ -505,6 +514,23 @@ func (s *Store) stoppedStage(request string) (string, error) {
 		code = UpdateNotSwitched
 	}
 	return code, err
+}
+
+// RestartOutcome reads the end of a restart or a rollback that did not switch.
+func (s *Store) RestartOutcome(id string) (state, result string, err error) {
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, j := range jobs {
+		if j.Finished == "" || j.Operation == "site.private" && j.Step == "ready" {
+			return "review", "interrupted request: inspect journal and site state", nil
+		}
+	}
+	if len(jobs) == 0 {
+		return "failed", "refused before changes", nil
+	}
+	return "failed", UpdateNotSwitched, nil
 }
 
 // UpdateOutcome reads what an update achieved from its own steps. It knows
