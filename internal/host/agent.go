@@ -1171,6 +1171,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepAccessLogsShort(cleaning, tick.C)
 		}()
 		defer func() { stopCleaning(); <-cleaned }()
+		// So does what uploads left.
+		sweeping, stopSweeping := context.WithCancel(ctx)
+		swept := make(chan struct{})
+		go func() {
+			defer close(swept)
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			m.keepUploadsShort(sweeping, tick.C)
+		}()
+		defer func() { stopSweeping(); <-swept }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

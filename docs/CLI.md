@@ -627,7 +627,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **The settings belong to the version.** New files and another PHP version take them over. A rollback brings the old ones back, and a promotion brings those of staging. Both reviews show them.
 - **Commands, workers and cron jobs get the same settings.** On the command line PHP itself has no time limits and no output buffer.
 - **They win over the project.** A `php.ini`, `.user.ini` or `.htaccess` in the project cannot change a setting from the table or a directive you added. The code can, with `ini_set`, so the memory limit of the site stays the real guard.
-- **Uploads wait on the disk,** in a folder of that version that is empty when it starts. Keelstead refuses a higher limit if the disk has no room for one largest request in each thread.
+- **Uploads wait on the disk,** in a folder of that version that is empty when it starts. After a crash or a reboot Docker starts the container by itself. What the uploads left then goes within about two hours. Keelstead refuses a higher limit if the disk has no room for one largest request in each thread. The reviews of a rollback and a promotion check that too, if the other version needs more room than the one online.
 - **The memory estimate is a warning:** 48 MiB for the server, the memory of OPcache, the threads times the memory for each script, and 32 MiB for `/tmp`.
 
 ### Interrupted upload allocation

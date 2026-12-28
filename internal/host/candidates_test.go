@@ -28,6 +28,7 @@ type testDocker struct {
 	registry                error
 	stopped                 bool
 	stopErr, inspectErr     error
+	started                 time.Time
 	port                    uint16
 	startErr, removeErr     error
 	cancel                  context.CancelFunc
@@ -68,7 +69,7 @@ func (d *testDocker) Inspect(ctx context.Context, s site.Site) (site.Runtime, er
 	if d.stopped {
 		return site.Runtime{State: "stopped"}, nil
 	}
-	return site.Runtime{State: "running"}, nil
+	return site.Runtime{State: "running", StartedAt: d.started}, nil
 }
 func (d *testDocker) Stop(ctx context.Context, s site.Site) error {
 	if d.stopErr != nil {

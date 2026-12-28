@@ -402,7 +402,15 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	if cleanup := release(); cleanup != nil {
 		return errors.Join(err, cleanup)
 	}
-	return errors.Join(err, db.FinishRoute(p.ID, true))
+	if err = errors.Join(err, db.FinishRoute(p.ID, true)); err == nil && previous.FromFiles() {
+		// The folder for uploads of the version that is gone. One that a command
+		// or a worker still has, and one that cannot be removed, waits for the
+		// next sweep.
+		if now, e := db.Site(s.Domain); e == nil {
+			_ = m.sweepTemporary(db, now)
+		}
+	}
+	return err
 }
 
 // graceTime is how long an operation may take that waits for a container to end.

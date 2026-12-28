@@ -207,7 +207,7 @@ func (m SiteManager) openCommands(ctx context.Context, db *inventory.Store, d ca
 }
 
 // dropTemporary removes the temporary folder of a version whose containers are
-// gone. What it cannot remove, sweepVersions tries again.
+// gone. What it cannot remove, sweepTemporaries tries again.
 //
 // The folders in made/ and added/ stay. A later version or a rollback can use
 // them again, and finding those that none can use is part of the clean-up in
@@ -240,10 +240,14 @@ func (m SiteManager) sweepVersions(db *inventory.Store, h inventory.Server, busy
 	if ready, err := db.FilesReady(); err != nil || !ready {
 		return err
 	}
-	err := tree.Sweep(m.host.treeRoot())
-	items, e := db.Sites()
-	if e != nil {
-		return errors.Join(err, e)
+	return errors.Join(tree.Sweep(m.host.treeRoot()), m.sweepTemporaries(db, h, busy))
+}
+
+// sweepTemporaries does it only for the folders of versions.
+func (m SiteManager) sweepTemporaries(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	items, err := db.Sites()
+	if err != nil {
+		return err
 	}
 	for _, s := range items {
 		if s.ServerID == h.ID && s.Container() && !busy.has(s.Domain) {
@@ -303,7 +307,16 @@ func (m SiteManager) sweepLeft(ctx context.Context, db *inventory.Store, h inven
 	if err := m.sweepFolderChecks(ctx, db, h, busy); err != nil {
 		return err
 	}
-	return m.sweepVersions(db, h, busy)
+	if err := m.sweepVersions(db, h, busy); err != nil {
+		return err
+	}
+	list, err := withUploads(db, h)
+	if err != nil {
+		return err
+	}
+	// A leftover, or a container that somebody changed, must not stop a repair.
+	_ = m.sweepUsed(ctx, list, time.Now())
+	return nil
 }
 
 func visitorFiles(addresses []string) string {
