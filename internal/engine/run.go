@@ -49,6 +49,9 @@ func verifyRun(s site.Site, c container.InspectResponse, bridge string) error {
 	if err := s.VerifyIntegrations(c.Config.Env); err != nil {
 		return err
 	}
+	if err := verifyContents(s, c); err != nil {
+		return err
+	}
 	if c.NetworkSettings != nil {
 		if len(c.NetworkSettings.Networks) > 1 {
 			return errors.New("unexpected one-off network attachment")

@@ -6,6 +6,7 @@ package engine
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path"
@@ -142,18 +143,17 @@ func (d *Docker) imagePath(ctx context.Context, c container.InspectResponse, fil
 			continue
 		}
 		name := path.Join(dir, part)
-		if len(name) > 1024 || imageMount(c, name) {
+		if len(name) > 1024 {
 			return "", unverified
 		}
-		st, err := d.api.ContainerStatPath(ctx, c.ID, client.ContainerStatPathOptions{Path: name})
-		if err != nil {
-			if errdefs.IsNotFound(err) && ctx.Err() == nil && links == 0 {
-				return "", absent
-			}
+		mode, link, missing, err := d.imageStat(ctx, c, name)
+		if err != nil || missing && links > 0 {
 			return "", unverified
 		}
-		mode := st.Stat.Mode
-		if link := st.Stat.LinkTarget; link != "" {
+		if missing {
+			return "", absent
+		}
+		if link != "" {
 			links++
 			if links > 12 || len(link) > 1024 {
 				return "", unverified
@@ -176,6 +176,24 @@ func (d *Docker) imagePath(ctx context.Context, c container.InspectResponse, fil
 		dir = name
 	}
 	return "", unverified
+}
+
+// imageStat looks at one component without following it.
+func (d *Docker) imageStat(ctx context.Context, c container.InspectResponse, name string) (mode os.FileMode, link string, missing bool, err error) {
+	if info, link, ok := projectFile(c, name); ok {
+		if info == nil {
+			return 0, "", true, nil
+		}
+		return info.Mode(), link, false, nil
+	}
+	if imageMount(c, name) {
+		return 0, "", false, errors.New("the folder is not in the image")
+	}
+	st, err := d.api.ContainerStatPath(ctx, c.ID, client.ContainerStatPathOptions{Path: name})
+	if errdefs.IsNotFound(err) && ctx.Err() == nil {
+		return 0, "", true, nil
+	}
+	return st.Stat.Mode, st.Stat.LinkTarget, false, err
 }
 
 // HEAD has no UID/GID. If permissions depend on ownership, read only

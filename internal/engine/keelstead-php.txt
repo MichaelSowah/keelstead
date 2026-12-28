@@ -1,0 +1,26 @@
+{
+skip_install_trust
+{$CADDY_GLOBAL_OPTIONS}
+frankenphp {
+{$FRANKENPHP_CONFIG}
+}
+}
+{$CADDY_EXTRA_CONFIG}
+{$SERVER_NAME:localhost} {
+root {$SERVER_ROOT:public/}
+@compressible not path /.well-known/mercure
+encode @compressible zstd br gzip
+{$CADDY_SERVER_EXTRA_DIRECTIVES}
+@kept path {$KEELSTEAD_VISITOR_FILES:/.keelstead-none}
+route @kept {
+@code path_regexp (?i)\.(php[0-9]?|phtml|phar|inc)([./]|$)
+respond @code 404
+@file file {path}
+file_server @file
+rewrite * /index.php
+php
+}
+php_server {
+}
+}
+import Caddyfile.d/*.caddyfile

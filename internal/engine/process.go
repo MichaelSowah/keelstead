@@ -55,6 +55,9 @@ func processState(s site.Site, p site.Process, c container.InspectResponse) (str
 		!slices.Equal(c.Config.Entrypoint, p.Args[:1]) || !slices.Equal(c.Config.Cmd, p.Args[1:]) {
 		return "", errors.New("production process identity or configuration mismatch")
 	}
+	if err := verifyContents(s, c); err != nil {
+		return "", err
+	}
 	if p.ContainerID != "" && (c.ID != p.ContainerID || p.DeploymentID != s.Active.ID) {
 		return "", errors.New("worker container binding changed")
 	}
@@ -367,6 +370,9 @@ func (d *Docker) startProcess(ctx context.Context, s site.Site, p site.Process, 
 	}
 	id, state, err := d.process(ctx, s, p)
 	if err != nil || id != r.ID || state != "stopped" {
+		if errors.Is(err, ErrContents) {
+			return err
+		}
 		return errors.New("cannot verify new process")
 	}
 	if err = d.verifyCommandFolder(ctx, id, dir); err != nil {

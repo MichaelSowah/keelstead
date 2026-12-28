@@ -96,7 +96,7 @@ func (r CommandRun) validate() error {
 
 // own is the site as the labels and the name of the run see it.
 func (r CommandRun) own(s site.Site) site.Site {
-	s.Candidate = site.Candidate{ID: r.ID, Image: s.Candidate.Image, ImageID: s.Candidate.ImageID, Folder: s.Candidate.Folder}
+	s.Candidate = site.Candidate{ID: r.ID, Image: s.Candidate.Image, ImageID: s.Candidate.ImageID, Folder: s.Candidate.Folder, Tree: s.Candidate.Tree}
 	return s
 }
 
@@ -142,6 +142,9 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	}
 	opts := runOptions(s, run, env, bridge)
 	applyCommandFolder(s, &opts, dir)
+	if err = applyContents(s, &opts); err != nil {
+		return err
+	}
 	result, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || result.ID == "" || len(result.Warnings) != 0 {
 		return containerError(err, "cannot create one-off container")
@@ -184,6 +187,11 @@ func (d *Docker) command(ctx context.Context, s site.Site, run CommandRun) (cont
 	c := r.Container
 	if c.ID == "" || strings.TrimPrefix(c.Name, "/") != name(own) || c.Config == nil || !owned(own, c.Config.Labels) || c.HostConfig == nil || c.State == nil {
 		return c, CommandResult{}, errCommandOwner
+	}
+	// A caller that knows only the ID settles a run of an earlier agent. It
+	// reads how the run ended, or ends it, and starts nothing.
+	if err = verifyContents(own, c); err != nil {
+		return c, CommandResult{}, errors.Join(errCommandOwner, err)
 	}
 	result, err := commandResult(c)
 	return c, result, err
