@@ -248,7 +248,9 @@ def steps(web):
 
 
 def sql(env, text):
-    [[database]] = query('select name from databases where site_id=?', env)
+    """Ask the database of a site. A copy records the name of the one it is for."""
+    [[database]] = query("""select coalesce(n.name,'ks_'||replace(d.id,'-','')) from databases d
+ left join database_names n on n.database_id=d.id where d.site_id=?""", env)
     return run('runuser', '-u', 'postgres', '--', 'psql', '-XAtd', database, '-c', text).stdout.strip()
 
 
@@ -276,6 +278,7 @@ def staging(web):
     live = small(web, 'live.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
     act(web, 'ci-commands-on', live)
     stage, copy = new_copy(web, live)
+    assert sql(live, 'select current_database()') != sql(stage, 'select current_database()')
     count, runs = backups(), page('stage.test')['templates']
     production = page('live.test')
     before = moved(live, 1)
@@ -290,8 +293,9 @@ def staging(web):
     assert status == 200 and plan['noBackup'] == NO_BACKUP and 'password' in plan['requires'], (status, plan)
     act(web, 'ci-commands-on', stage)
     got, lines = copy.online(changed('t', pushed(2)))
-    assert 'commands' not in got and lines[0] == NO_BACKUP and moved(stage, 2) == '1', (got, lines)
-    assert not any('ackup' in l for l in lines[1:]) and lines[-1] == 'The new version is online.', lines
+    said = [l for l in lines if 'ackup' in l or l.startswith('Starts')]
+    assert 'commands' not in got and moved(stage, 2) == '1' and said == [NO_BACKUP, 'Starts the new version. The earlier one stays online.'], (got, lines)
+    assert lines[-1] == 'The new version is online.', lines
     shows('stage.test', release='t', templates=runs + ['t'])
     last = shown(web, stage)['last']
     status, job = web.call('GET', 'jobs/' + last['jobId'])
