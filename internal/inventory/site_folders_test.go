@@ -216,7 +216,10 @@ func TestImportFolders(t *testing.T) {
 		"wrong command": func(r map[string][]map[string]any) {
 			r["file_command_sets"][1]["commands"] = `[{"text":"'","limit":5}]`
 		},
-		"no command":      func(r map[string][]map[string]any) { r["file_command_sets"][1]["commands"] = "x" },
+		"no command": func(r map[string][]map[string]any) { r["file_command_sets"][1]["commands"] = "x" },
+		"a number twice": func(r map[string][]map[string]any) {
+			r["file_command_sets"] = append(r["file_command_sets"], r["file_command_sets"][1])
+		},
 		"foreign command": func(r map[string][]map[string]any) { r["file_command_sets"][1]["site_id"] = target.ID },
 		"two sets": func(r map[string][]map[string]any) {
 			r["command_sets"][1]["commands"] = `{"commands":[],"fileCommands":[{"text":"php x","limit":5}]}`
@@ -225,10 +228,11 @@ func TestImportFolders(t *testing.T) {
 		if s.ImportRecords(target, shop, export(change), key, key) == nil {
 			t.Error("imported", name)
 		}
-	}
-	for _, f := range []string{"site_folders", "command_sets", "file_command_sets"} {
-		_, err = s.db.Exec("DELETE FROM "+f+" WHERE site_id=?", target.ID)
-		workerCheck(t, err)
+		// What came before the mistake must not stop the next one.
+		for _, f := range []string{"site_folders", "file_command_sets", "command_sets"} {
+			_, err = s.db.Exec("DELETE FROM "+f+" WHERE site_id=?", target.ID)
+			workerCheck(t, err)
+		}
 	}
 	workerCheck(t, s.ImportRecords(target, shop, export(nil), key, key))
 	want, err := s.Folders(shop.ID)
