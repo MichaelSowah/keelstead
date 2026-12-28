@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,5 +86,30 @@ func TestReviewCopy(t *testing.T) {
 	copyReview = 0
 	if got := look(t.Context(), folder()); got.Refusal != "writable_slow" {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Holes need no room in the copy, but the copy reads them, so they count for how
+// much one can have.
+func TestReviewCopyWithHoles(t *testing.T) {
+	user := siteUser
+	t.Cleanup(func() { siteUser = user })
+	siteUser = os.Geteuid()
+	top := t.TempDir()
+	f, err := os.Create(filepath.Join(top, "big"))
+	must(t, err)
+	must(t, f.Truncate(1<<30))
+	must(t, f.Close())
+	ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+		return backup.Capacity{Device: 1, Total: 10 << 30, Available: 1<<30 + 1<<20}, nil
+	})
+	for most, want := range map[int64]string{1 << 30: "", 1<<30 - 1: "writable_large"} {
+		dir, err := os.Open(top)
+		must(t, err)
+		got, err := reviewCopy(ctx, copyLimits{entries: 6, depth: 3, bytes: most, time: time.Hour}, dir, top, nil)
+		must(t, errors.Join(err, dir.Close()))
+		if got.Refusal != want || got.Bytes != 1<<30 {
+			t.Errorf("%d %+v", most, got)
+		}
 	}
 }

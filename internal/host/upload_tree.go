@@ -348,6 +348,7 @@ type copyCheck struct {
 	uid      int
 	dev      uint64
 	folders  int
+	disk     int64 // What the copy takes, without the holes of files.
 	out      management.FolderCopy
 }
 
@@ -373,6 +374,7 @@ func (c *copyCheck) below(dir *os.File, rel string, depth int) error {
 			return refuseCopy(site.FoldersEntries, "")
 		}
 		if st.Mode&unix.S_IFMT == unix.S_IFREG {
+			c.disk += min(st.Size, st.Blocks*512)
 			if c.out.Bytes += st.Size; c.out.Bytes > c.limits.bytes {
 				c.out.Limit = c.limits.bytes
 				return refuseCopy(site.FoldersLarge, "")
@@ -408,7 +410,7 @@ func reviewCopy(ctx context.Context, limits copyLimits, src *os.File, place stri
 	}
 	if err == nil {
 		// Each entry takes a block beside its bytes.
-		need := uint64(c.out.Bytes) + 8192*uint64(c.out.Entries+1)
+		need := uint64(c.disk) + 8192*uint64(c.out.Entries+1)
 		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: place, Bytes: need}); errors.Is(err, backup.ErrSpace) {
 			room, _ := backup.Room(ctx, place)
 			c.out.Limit, c.out.Found = int64(room), int64(need)
