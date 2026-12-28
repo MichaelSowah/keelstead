@@ -3,11 +3,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -76,6 +78,10 @@ func (h demoHost) domain(id string) string {
 	return e.Domain
 }
 func (h demoHost) ManagementCIAccess(_ context.Context, id string) (management.CIAccess, error) {
+	// A change is saved before its page is read, so it can fail after it.
+	if _, err := os.Stat("/tmp/ci-unread"); err == nil {
+		return management.CIAccess{}, errors.New("the page cannot be read")
+	}
 	copied := h.labStaging(id)
 	kind := map[bool]string{true: "files", false: "image"}[labFiles(id) != nil]
 	domain := h.domain(id)
@@ -259,6 +265,9 @@ func (h demoHost) labSend(q *Queue) error {
 	id := p.EnvironmentID
 	p.Domain, p.SentAt = h.domain(id), labTime(0)
 	ci.Lock()
+	if keys := h.labCI(id).keys; len(keys) > 0 {
+		p.KeyName = keys[0].Name
+	}
 	if old := ci.pushes[id]; old != nil && old.State == "running" {
 		p.JobID, p.SentAt, p.Job = old.JobID, old.SentAt, false
 	} else if p.Job {

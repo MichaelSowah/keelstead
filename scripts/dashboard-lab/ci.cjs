@@ -2,7 +2,7 @@
 // Set up CI and the settings of PHP. Sessions, reviews, passwords and the queue
 // are real. Root's terminal and what a push did are simulated, see ci.txt.
 const assert = require('node:assert/strict')
-const { writeFileSync } = require('node:fs')
+const { rmSync, writeFileSync } = require('node:fs')
 
 const words = 'fixture long password'
 const commit = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
@@ -89,7 +89,7 @@ async function fileSite({ p, base }) {
 }
 
 async function keys(lab, path) {
-  const { p, check } = lab
+  const { p, check, sizes } = lab
   const { button, open, everywhere, inside, lose } = tools(lab)
   await open(path, '#deployments')
   await p.getByText('Deploy on push', { exact: true }).waitFor()
@@ -104,6 +104,9 @@ async function keys(lab, path) {
   const name = p.getByLabel('Key name')
   await name.fill('Not Good')
   await p.getByText('Use lowercase letters, numbers and hyphens.').waitFor()
+  assert(await button('Make key').isDisabled())
+  await name.fill('a'.repeat(33))
+  await p.getByText('Use at most 32 characters.').waitFor()
   assert(await button('Make key').isDisabled())
 
   // The first answer is lost after the server saved the key. The page sends the
@@ -154,6 +157,15 @@ async function keys(lab, path) {
   assert.notEqual(await p.evaluate(() => document.activeElement.tagName), 'BODY')
   await everywhere('ci-waiting')
 
+  // Reads that go on failing are named, and the page stays.
+  const old = p.getByRole('status').filter({ hasText: 'What you see can be old.' })
+  writeFileSync('/tmp/ci-unread', 'yes')
+  await old.waitFor({ timeout: 25000 })
+  await button('Discard github-actions').waitFor()
+  await sizes('ci-old-page', async () => {})
+  rmSync('/tmp/ci-unread')
+  await old.waitFor({ state: 'detached', timeout: 15000 })
+
   // Root runs the command. The page notices it by itself.
   writeFileSync('/tmp/ci-installed', 'yes')
   await p.getByText('Installed · github-actions').waitFor({ timeout: 15000 })
@@ -161,6 +173,34 @@ async function keys(lab, path) {
   await p.reload()
   await p.locator('article').filter({ hasText: 'github-actions' }).getByText('Installed', { exact: true }).waitFor()
   await everywhere('ci-active')
+
+  // The server saves the next key and then fails, and so does every read. The
+  // same key is sent until its private half can be shown.
+  sent.length = 0
+  p.on('request', note)
+  writeFileSync('/tmp/ci-unread', 'yes')
+  await name.fill('nightly')
+  await name.press('Enter')
+  await p.getByText('Could not confirm the new key.', { exact: false }).waitFor({ timeout: 15000 })
+  assert.equal(sent.length, 3)
+  assert(await name.evaluate((el) => el === document.activeElement && el.readOnly && el.value === 'nightly'))
+  await sizes('ci-unconfirmed', async () => {})
+  await button('Back to deployments').click()
+  await p.getByText('If nightly waits in the list then, discard it', { exact: false }).waitFor()
+  await sizes('ci-unconfirmed-leave', async () => {})
+  await button('Stay here').click()
+  rmSync('/tmp/ci-unread')
+  await button('Make key').click()
+  await block.waitFor({ timeout: 15000 })
+  assert(sent.length >= 3 && sent.every((x) => JSON.stringify(x) === JSON.stringify(sent[0])))
+  await block.getByText(sent[0].publicKey, { exact: false }).waitFor()
+  assert(!everything.some((x) => x.includes('PRIVATE')))
+  assert.equal(await p.getByText('Could not confirm the new key.', { exact: false }).count(), 0)
+  p.off('request', note)
+  await button('Hide permanently').click()
+  await button('Hide permanently').click()
+  await button('Discard nightly').click()
+  await p.getByText('Waiting key discarded.').waitFor()
 }
 
 async function values(lab, path) {
@@ -264,7 +304,7 @@ async function pushes(lab, path) {
   push({ state: 'failed', reason: 'archive_refused', message: 'Keelstead cannot use this archive. The page Deployments shows the reason if the archive arrived complete.' })
   await open(path, '#deployments/ci')
   await p.getByText('The deployment by CI stopped').waitFor()
-  await p.getByText('a1b2c3d, reported by CI').waitFor()
+  await p.getByText('github-actions, a1b2c3d, reported by CI').waitFor()
   await everywhere('ci-refused')
   await open(path, '#deployments')
   await p.getByText('The deployment by CI stopped').waitFor()
@@ -277,7 +317,7 @@ async function pushes(lab, path) {
   push({ state: 'done' })
   await p.getByText('Deployed by CI').waitFor({ timeout: 15000 })
   await open(path, '#deployments')
-  await p.getByText('a1b2c3d, reported by CI').first().waitFor()
+  await p.getByText('github-actions, a1b2c3d, reported by CI').first().waitFor()
   await everywhere('ci-deployments')
 
   // Somebody has to look at the last migration first.
@@ -298,7 +338,7 @@ async function pushes(lab, path) {
   const row = p.locator('.jobs tbody tr').first()
   await row.getByText(/· CI ·/).waitFor()
   await row.getByRole('button', { name: 'Details' }).click()
-  await p.locator('.dialog').getByText('reported by CI').first().waitFor()
+  await p.locator('.dialog').getByText('github-actions, a1b2c3d, reported by CI').first().waitFor()
   await p.locator('.dialog').getByText('Put it online or discard it on Deployments.', { exact: false }).waitFor()
   await everywhere('ci-job')
   await button('Done', p.locator('.dialog')).click()
