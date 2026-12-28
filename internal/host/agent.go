@@ -257,6 +257,19 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 }
 
 func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
+	if r.CI == nil {
+		return m.execute(ctx, j, r, start)
+	}
+	p := m.lookPush(ctx, *r.CI)
+	out := m.execute(context.WithValue(ctx, pushKey{}, p), j, r, start)
+	if out.State != "waiting" && out.State != agent.Blocked {
+		m.endPush(j.ID, out, p.command, false)
+	}
+	return out
+}
+
+func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, start func() bool) agent.Result {
+	pushed := pushOf(ctx)
 	result := agent.Result{State: agent.Blocked, Info: "host or inventory check failed, run keelstead doctor then keelstead agent resume"}
 	parent := ctx
 	ctx = WithWaitReporter(ctx, func(reason string) error { return agent.Waiting(parent, reason) })
@@ -274,7 +287,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		ctx = context.WithValue(ctx, captureKey{}, &captureOwner{request: j.ID})
 	} else if inStages(r.Operation) {
 		kind := agentWriter
-		if r.Operation == "setup-continue" || r.Selection != nil && r.Selection.Backup {
+		if r.Operation == "setup-continue" || r.Selection != nil && r.Selection.Backup || pushed != nil && pushed.slot {
 			// Hold the backup slot before the host, like any queued backup.
 			kind = agentCopy
 		}
@@ -307,7 +320,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			ctx = context.WithValue(ctx, publicationKey{}, r)
 		}
 		var approved site.Origin
-		if management.CredentialAction(r.Operation) {
+		if pushed != nil {
+			if e := m.reviewPush(ctx, db, b, &r, pushed); e != nil {
+				result = pushRefusal(e)
+				return nil
+			}
+		} else if management.CredentialAction(r.Operation) {
 			p, _, e := m.credentialReview(ctx, db, h, h.ID, r.Operation, *r.Selection)
 			if e != nil || p.Plan != r.PlanDigest {
 				result = deploymentRefusal(e)
@@ -494,7 +512,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		return deploymentRefusal(err)
 	}
 	if errors.Is(err, errStaleBinding) && result.State == agent.Blocked {
-		if r.PlanDigest != "" {
+		if r.PlanDigest != "" || pushed != nil {
 			return agent.Result{State: agent.Failed, Info: "stale_plan"}
 		}
 		return agent.Result{State: agent.Failed, Info: errStaleBinding.Error()}
@@ -725,7 +743,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			result.Info += ". " + engine.ErrNoAddress.Error()
 		}
 		if r.Operation == "update" && result.State == agent.Failed && errors.Is(err, errYield) {
-			return agent.Result{State: agent.Cancelled, Info: "stopped for a rollback of this site"}
+			return agent.Result{State: agent.Cancelled, Info: rolledBackInfo}
 		}
 		runtime := management.StageVerb(r.Operation) == "runtime"
 		if (r.Operation == "promote" || r.Operation == "stage-promote") && result.State == agent.Review && promotionEnded(db, r) {
@@ -784,6 +802,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	}
 	return agent.Result{State: agent.Success, Info: info}
 }
+
+// rolledBackInfo is the result of an update that gave way to a rollback.
+const rolledBackInfo = "stopped for a rollback of this site"
 
 func switched(revision int64) agent.Result {
 	return agent.Result{State: agent.Switched, Info: fmt.Sprintf("switched, follow-up needed at revision %d, inspect workers and cleanup before retrying", revision)}
@@ -1107,7 +1128,11 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 		return interrupted
 	}
 	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
-		return m.recoverUpdate(j, 30*time.Second)
+		out := m.recoverUpdate(j, 30*time.Second)
+		if j.Operation == "update" {
+			m.endPush(j.ID, out, "", true)
+		}
+		return out
 	}
 	if m.stoppedInCommands(j.ID) {
 		return m.recoverUpdate(j, 30*time.Second)

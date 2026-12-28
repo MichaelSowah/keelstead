@@ -45,7 +45,9 @@ type Selection struct {
 
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
-	Digest       string `json:"digest,omitempty"`
+	// Pushed is an update of CI. Only such a one can be of a staging copy.
+	Pushed bool   `json:"-"`
+	Digest string `json:"digest,omitempty"`
 	// Prepared is the finished check whose files go online. It takes the place of
 	// Digest: the check knows its PHP image.
 	Prepared   string `json:"preparedId,omitempty"`

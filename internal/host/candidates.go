@@ -252,7 +252,12 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err = checkNewRelease(ctx, db, docker, s); err != nil {
 		return site.Candidate{}, err
 	}
-	s.Candidate, err = db.BeginRelease(s, r, expected)
+	if p := pushOf(ctx); p != nil {
+		s.Candidate, err = db.BeginCIRelease(s, r, expected, p.grant.Actor, p.grant.Mode)
+		err = keyError(err)
+	} else {
+		s.Candidate, err = db.BeginRelease(s, r, expected)
+	}
 	if err != nil {
 		return site.Candidate{}, savedRefusal(err)
 	}

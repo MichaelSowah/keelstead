@@ -29,6 +29,14 @@ const (
 	CINeedsOperator  CIReason = "needs_operator"
 	CIIncomplete     CIReason = "incomplete"
 	CIInterrupted    CIReason = "interrupted"
+	// Nothing changed yet with the first two. The others say what is true about
+	// the data of the site.
+	CIBackupFailed  CIReason = "backup_failed"
+	CIStartFailed   CIReason = "start_failed"
+	CICommandFailed CIReason = "command_failed"
+	CINotSwitched   CIReason = "not_switched"
+	// CIStillRunning is no end: the job goes on without the workflow.
+	CIStillRunning CIReason = "still_running"
 )
 
 var ciSentences = map[CIReason]string{
@@ -44,6 +52,11 @@ var ciSentences = map[CIReason]string{
 	CINeedsOperator:  "Somebody has to look at this site in Keelstead before CI can deploy again. Nothing was changed.",
 	CIIncomplete:     "The files did not arrive in time. Nothing was changed. Run the workflow again.",
 	CIInterrupted:    "The server stopped during this deployment. Look at the state of the site, then run the workflow again.",
+	CIBackupFailed:   "The backup before the commands failed. Nothing was changed. The page Deployments shows the reason.",
+	CIStartFailed:    "The new version did not start, or one of its checks failed. The earlier version is still online, and no command that can change data has run.",
+	CICommandFailed:  "A command that can change data failed, or nobody knows how it ended. The database may have changed. The earlier version is still online. Look at the site in Keelstead before you run this again.",
+	CINotSwitched:    "Commands that can change data have finished, but the new version did not go online. The database may have changed already. The earlier version is still online. Look at the site in Keelstead before you run this again.",
+	CIStillRunning:   "The deployment still runs after 60 minutes. Keelstead goes on without this workflow. Look at the site in Keelstead.",
 }
 
 func (r CIReason) Error() string { return string(r) + ": " + ciSentences[r] }

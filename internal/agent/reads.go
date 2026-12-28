@@ -492,7 +492,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
-				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "commands_finished", "stopped_key", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
+				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "commands_finished", "stopped_key", "migration_doubt", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
 				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
 				out.ResultCode = reason
 			}
