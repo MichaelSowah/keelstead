@@ -36,13 +36,19 @@ type fakeComposer struct {
 	t      *testing.T
 	runs   []engine.PackageRun
 	sweeps int
+	down   int // So many sweeps fail.
 	answer string
 	run    func(run engine.PackageRun, app string) engine.PackageResult
 }
 
 func (f *fakeComposer) Close() error                                 { return nil }
 func (f *fakeComposer) Pull(context.Context, string) (string, error) { return "id", nil }
-func (f *fakeComposer) SweepPackages(context.Context, string) error  { f.sweeps++; return nil }
+func (f *fakeComposer) SweepPackages(context.Context, string) error {
+	if f.sweeps++; f.sweeps <= f.down {
+		return errors.New("Docker is still starting")
+	}
+	return nil
+}
 func (f *fakeComposer) RunPackages(ctx context.Context, run engine.PackageRun) (engine.PackageResult, error) {
 	f.runs = append(f.runs, run)
 	if slices.Contains(run.Args, "check-platform-reqs") {
@@ -502,6 +508,29 @@ func TestPackagesSweep(t *testing.T) {
 	if c.fake.sweeps != 1 || !strings.HasPrefix(c.rules[len(c.rules)-1], "flush set") {
 		t.Error("sweeps", c.fake.sweeps, c.rules)
 	}
+}
+
+// An agent that starts again removes what the stopped one left, although Docker
+// may not answer yet.
+func TestPackagesSweepAtStart(t *testing.T) {
+	c := newComposerTest(t)
+	m, _ := newServer(t)
+	m.tools, m.connect, c.fake.down = c.m.tools, c.m.connect, 1
+	m.tools.packages.again = 10 * time.Millisecond
+	must(t, m.host.makeWork(t.Context(), m.tools.packages))
+	_, stop := labAgent(t, m)
+	defer stop()
+	for range 500 {
+		if _, err := os.Lstat(m.host.packageImage()); errors.Is(err, os.ErrNotExist) {
+			stop()
+			if c.fake.sweeps != 2 {
+				t.Fatal(c.fake.sweeps)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("left behind:", m.host.packageImage())
 }
 
 func TestSpecialAddresses(t *testing.T) {

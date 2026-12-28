@@ -191,6 +191,27 @@ func (m SiteManager) sweepPackages(ctx context.Context, h inventory.Server) erro
 	return m.host.clearPackages(ctx, m.tools.packages.real(), docker, h.ID)
 }
 
+// sweepAtStart does so when the agent starts, and again until it succeeds:
+// Docker may not answer yet. A new run clears up for itself.
+func (m SiteManager) sweepAtStart(ctx context.Context) {
+	for {
+		if _, err := os.Lstat(m.host.packageImage()); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		var h inventory.Server
+		err := m.inventoryContext(ctx, false, func(_ *inventory.Store, server inventory.Server) error {
+			h = server
+			return nil
+		})
+		if err == nil {
+			err = m.sweepPackages(ctx, h)
+		}
+		if err == nil || sleep(ctx, m.tools.packages.real().again) != nil {
+			return
+		}
+	}
+}
+
 // composerProgram reads the Composer of this server, if it is the one that
 // belongs to this release and only root can change it.
 func composerProgram(file string) ([]byte, error) {

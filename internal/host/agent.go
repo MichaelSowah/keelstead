@@ -1128,6 +1128,11 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		return err
 	}
 	defer q.Close()
+	// A stopped Composer can have left an access secret in memory.
+	sweeping, stopSweeping := context.WithCancel(ctx)
+	swept := make(chan struct{})
+	go func() { defer close(swept); m.sweepAtStart(sweeping) }()
+	defer func() { stopSweeping(); <-swept }()
 	if l == production {
 		optional, cancel := context.WithCancel(ctx)
 		stopped := make(chan struct{})

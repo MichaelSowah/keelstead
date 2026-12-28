@@ -67,6 +67,7 @@ type packageTools struct {
 	ready   func(context.Context, nftCommand) error
 	mount   func(ctx context.Context, file, dir string) error
 	limit   time.Duration
+	again   time.Duration // Between two attempts to clear up at the start.
 }
 
 func (t packageTools) real() packageTools {
@@ -90,6 +91,9 @@ func (t packageTools) real() packageTools {
 	}
 	if t.limit == 0 {
 		t.limit = packageLimit
+	}
+	if t.again == 0 {
+		t.again = 30 * time.Second
 	}
 	return t
 }
