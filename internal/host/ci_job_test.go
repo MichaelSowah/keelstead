@@ -574,12 +574,27 @@ func TestPushStopsWithItsSwitch(t *testing.T) {
 			_, err := x.pushResult(x.g, sentBy(t, x.SiteManager, j.ID))
 			status, bad := x.CIStatus(x.g)
 			must(t, bad)
-			if line := CILine(err); line != string(want.reason)+": "+status.Last.Message || (want.reason == CIOldRevision) != strings.HasPrefix(line, "old_revision: commands_off. ") {
+			if line := CILine(err); line != string(want.reason)+": "+status.Last.Message || (want.reason == CIOldRevision) != strings.Contains(line, "commands_off. ") {
 				t.Fatal(at, copied, line, status.Last)
+			}
+			// The dashboard says the same.
+			view, err := x.ManagementPush(t.Context(), j.ID)
+			must(t, err)
+			if view.Message != status.Last.Message {
+				t.Fatal(at, copied, view.Message)
 			}
 			if s := x.now(); s.Revision != x.first.Revision || s.Candidate.Open() {
 				t.Fatal(at, copied, "left a version", s.Candidate)
 			}
+		}
+	}
+}
+
+// Every refusal right before a command has a code, so that the job names it.
+func TestRefusalsHaveACode(t *testing.T) {
+	for _, r := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CISwitchedOff, inventory.CIBackupMissing, inventory.CICopyNotReady, inventory.CINoRecord} {
+		if err := keyError(fmt.Errorf("before a command: %w", r)); !errors.Is(err, agent.Refusal(r)) || !errors.Is(err, r) {
+			t.Fatal(r, err)
 		}
 	}
 }
