@@ -187,7 +187,7 @@ func (s *Store) SaveOutcome(id string) (state, result string, err error) {
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if v.Revision > 0 || j.Finished == "" || j.Operation == "site.private" && j.Step == "ready" {
+		if v.Revision > 0 || j.Open() || j.Operation == "site.private" && j.Step == "ready" {
 			return "review", "interrupted request: inspect journal and site state", nil
 		}
 	}
@@ -196,14 +196,16 @@ func (s *Store) SaveOutcome(id string) (state, result string, err error) {
 
 // RestartOnly reports whether a private release was made by a request that
 // saved a variable, or changed the application's password, and restarted. It
-// never waits for an operator.
+// never waits for an operator. That of another restart or of a rollback does if
+// the switch was refused, but not if the request never ended.
 func (s *Store) RestartOnly(candidate string) (bool, error) {
 	v, err := s.schemaVersion()
 	if err != nil || v < 23 {
 		return false, err
 	}
 	var only bool
-	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs c JOIN jobs m ON m.request_id=c.request_id AND m.operation IN (?,'database.user') WHERE c.id=?)", saveRestartOp, candidate).Scan(&only)
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs c JOIN jobs m ON m.request_id=c.request_id AND m.operation IN (?1,'database.user') WHERE c.id=?2)"+
+		" OR EXISTS(SELECT 1 FROM jobs c JOIN request_journal r ON r.id=c.request_id WHERE c.id=?2 AND r.state='started' AND r.operation IN ('restart','rollback'))", saveRestartOp, candidate).Scan(&only)
 	return only, err
 }
 

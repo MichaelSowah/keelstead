@@ -613,7 +613,7 @@ func (s *Store) CommandsStopped(request string) (string, error) {
 		return "", err
 	}
 	var open, done, ready bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND finished_at IS NULL),
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND `+openJobs+`),
  NOT EXISTS(SELECT 1 FROM command_steps c WHERE c.version=?2 AND c.state<>'ok' AND NOT (c.state='skipped'
  AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command))),
  EXISTS(SELECT 1 FROM release_commands r JOIN jobs j ON j.id=r.job_id WHERE r.version=?2 AND j.operation='site.private' AND j.step='ready')`, request, v.ID).Scan(&open, &done, &ready)
@@ -711,6 +711,77 @@ func (s *Store) Tested(siteID string, c site.Candidate, migration site.Command) 
 	}
 	b, err := site.CommandWords(migration.Text)
 	return err == nil && slices.Equal(a, b), err
+}
+
+// FinishedCommands returns those of the list whose newest run with the code of
+// this version and the same database ended well. One that was left out or had no
+// program did not run. A set can have other numbers by now, so the words decide.
+// Stage is the copy that a promotion takes it from.
+func (s *Store) FinishedCommands(item site.Site, c site.Candidate, stage string, list []site.NumberedCommand) (numbers []int, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < RoutingSchemaVersion {
+		return nil, err
+	}
+	code := "k.image=?3 AND " + filesOf(v, "k") + "=?4"
+	// A promotion migrates before its release exists. If it got one, its request
+	// knows it. Otherwise it took what the copy had online, and still has. If
+	// nobody knows, a run that did not end well counts for every code.
+	release := "SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version"
+	request := "SELECT 1 FROM jobs p JOIN jobs j ON j.request_id=p.request_id JOIN candidates k ON k.job_id=j.id AND k.site_id=c.site_id WHERE p.id=c.version"
+	rows, err := s.db.Query(`SELECT c.set_number,c.command,c.state='ok' FROM command_steps c JOIN jobs run ON run.id=c.job_id
+ WHERE c.site_id=?1 AND c.database_id=?2 AND run.step<>'program_missing' AND (
+ EXISTS(`+release+` AND `+code+`) OR EXISTS(`+request+` AND `+code+`)
+ OR c.state<>'ok' AND NOT EXISTS(`+release+`) AND NOT EXISTS(`+request+`)
+ OR ?5<>'' AND NOT EXISTS(SELECT 1 FROM release_commands r WHERE r.version=c.version)
+ AND (SELECT p.rowid FROM jobs p WHERE p.id=c.version)>(SELECT MAX(j.rowid) FROM route_changes o JOIN jobs j ON j.id=o.job_id WHERE o.site_id=?5 AND o.committed=1))
+ ORDER BY run.rowid DESC`,
+		item.ID, item.Database.ID, c.Image, c.Tree.Files, stage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type step struct {
+		set    int64
+		number int
+		ok     bool
+	}
+	var steps []step
+	for rows.Next() {
+		var r step
+		if err = rows.Scan(&r.set, &r.number, &r.ok); err != nil {
+			return nil, err
+		}
+		steps = append(steps, r)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	sets := map[int64][]site.NumberedCommand{}
+	open := slices.Clone(list)
+	for _, r := range steps {
+		if sets[r.set] == nil {
+			set, err := s.CommandSet(item.ID, r.set)
+			if err != nil {
+				return nil, err
+			}
+			if sets[r.set], err = set.List(); err != nil {
+				return nil, err
+			}
+		}
+		i := slices.IndexFunc(sets[r.set], func(u site.NumberedCommand) bool { return u.Number == r.number })
+		if i < 0 {
+			continue
+		}
+		used := sets[r.set][i]
+		open = slices.DeleteFunc(open, func(n site.NumberedCommand) bool {
+			same := (used.Number == 0) == (n.Number == 0) && slices.Equal(used.Words, n.Words)
+			if same && r.ok {
+				numbers = append(numbers, n.Number)
+			}
+			return same
+		})
+	}
+	return numbers, nil
 }
 
 // CISkipped reports that a release came from CI while the site had commands,

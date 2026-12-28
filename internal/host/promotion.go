@@ -327,6 +327,12 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		if e = m.fits(plan.Target.Tree.Files, plan.Files.folders(), plan.Target.Folder); e != nil {
 			return e
 		}
+		if o.Confirm != "" {
+			// Before the backup. The review has no time to read every file.
+			if e = (newFiles{tree: plan.Target.Tree}).verified(ctx, m); e != nil {
+				return e
+			}
+		}
 	}
 	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {
 		return e

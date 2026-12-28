@@ -10,12 +10,17 @@
 #   files.py many     twenty deployments with steady disk use, and the clean-up
 #                     while a cron job and a container use an old version
 #   files.py kill N   kill the agent at every 4th write of an update, from N
+#   files.py promote N  kill it at every 4th call to Docker of a promotion with
+#                     a migration, from N, while Docker does what it was asked
 import pathlib
+import struct
 import sys
+import threading
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import zipfile
 
+import kill
 import setup
 import sites
 from setup import *
@@ -489,6 +494,173 @@ def killed(web, first):
     ok('agent killed at %d writes from write %d: one version is online, whole, and its command ran once' % (hits, first + 1))
 
 
+class Gate:
+    """Stands between the agent and Docker, and kills the agent at one call.
+    Docker still gets that call, and does it."""
+    REAL = '/run/docker-lab.sock'
+    CALL = re.compile(rb'(GET|HEAD|POST|PUT|DELETE) (?:/v[0-9.]+)?(/[^ ?]*)')
+    agent = left = 0
+    last = ''
+
+    @classmethod
+    def open(cls):
+        os.rename('/run/docker.sock', cls.REAL)
+        door = socket.socket(socket.AF_UNIX)
+        door.bind('/run/docker.sock')
+        os.chmod('/run/docker.sock', 0o600)
+        door.listen(64)
+        threading.Thread(target=cls.serve, args=(door,), daemon=True).start()
+
+    @classmethod
+    def serve(cls, door):
+        while True:
+            client, _ = door.accept()
+            pid = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+            docker = socket.socket(socket.AF_UNIX)
+            docker.connect(cls.REAL)
+            answered = threading.Event()
+            threading.Thread(target=cls.copy, args=(client, docker, pid, answered), daemon=True).start()
+            threading.Thread(target=cls.copy, args=(docker, client, 0, answered), daemon=True).start()
+
+    @classmethod
+    def copy(cls, source, target, pid, answered):
+        try:
+            while data := source.recv(1 << 16):
+                call = pid and pid == cls.agent and cls.CALL.match(data)
+                if call:
+                    cls.left -= 1
+                    answered.clear()
+                target.sendall(data)
+                if call and cls.left == 0:
+                    # Some calls wait for the end of a command.
+                    answered.wait(.5)
+                    os.kill(pid, signal.SIGKILL)
+                    cls.last = (call[1] + b' ' + re.sub(rb'[0-9a-f]{64}|keelstead-[-0-9a-z]+', b'*', call[2])).decode()
+                if not pid:
+                    answered.set()
+        except OSError:
+            pass
+        for s in (source, target):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def __init__(self, at):
+        Gate.last, Gate.left = '', at
+        Gate.agent = at and int(run('systemctl', 'show', '-p', 'MainPID', '--value', 'keelstead-agent').stdout)
+
+    def stop(self):
+        Gate.agent = 0
+        return bool(Gate.last)
+
+
+class Watch(threading.Thread):
+    """Somebody who looks at the page all the time."""
+
+    def __init__(self, domain):
+        super().__init__(daemon=True)
+        self.domain, self.seen, self.on = domain, [], True
+        self.start()
+
+    def run(self):
+        while self.on:
+            try:
+                code, body = get(self.domain)
+                self.seen.append(json.loads(body)['release'] if code == 200 else code)
+            except (OSError, ValueError) as e:
+                self.seen.append(repr(e))
+            time.sleep(.05)
+
+    def end(self):
+        self.on = False
+        self.join()
+        return [v for i, v in enumerate(self.seen) if i == 0 or v != self.seen[i - 1]]
+
+
+def promoted(web, first):
+    # The migration writes down each of its runs, where nothing can repeat it.
+    tool = (LAB / 'extra/glueful').read_text().replace("        $db = database();\n", """        $db = database();
+        $db->exec('create table if not exists runs(release text)');
+        $db->prepare('insert into runs values(?)')->execute([release()]);
+""", 1)
+    assert 'into runs' in tool
+
+    def ran():
+        out = run('runuser', '-u', 'postgres', '--', 'psql', '-XAtd', database, '-c', 'select release from runs', ok=False).stdout.split()
+        return out.count('new'), page(live)['templates'].count('new')
+
+    def preview():
+        # Without the terminal, as somebody on the page.
+        status, plan = web.call('POST', 'environments/%s/stage-promote/preview' % env, {})
+        return status == 200 and plan
+    Gate.open()
+    kill.Killer = Gate
+    at, hits, counts, where, waits = first + 1, 0, {}, {}, False
+    while True:
+        if not waits:
+            # A staging copy is good for one promotion.
+            live, copy = 'live%d.test' % at, 'stage%d.test' % at
+            env = small(web, live, web.zipped('shop.zip', changed('old'), writableFolders=WRITABLE))
+            page(live, '/visit')
+            [[database]] = query('select name from databases where site_id=?', env)
+            act(web, 'stage-prepare', env, {'stageDomain': copy})
+            status, body = web.call('GET', 'environments/%s/staging' % env)
+            assert status == 200, body
+            act(web, 'stage-create', env, {'stageDomain': copy, 'baselineId': body['baselineId']})
+            stage = Site(copy).id()
+            act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
+            check = web.zipped('shop.zip', changed('new', {'glueful': tool}), env)
+            act(web, 'stage-launch', stage, {'preparedId': check['id']})
+            act(web, 'stage-activate', stage, {'candidateId': record(Site(copy))[3][1], 'visibility': 'local'})
+        before, watch = ran(), Watch(live)
+        dead, job = web.submit('stage-promote', env, {}, {'schemaUnchanged': True}, at)
+        call = Gate.last
+        hits += dead
+        found = '%s/%s' % (job['state'], job['resultCode'])
+        counts[found] = counts.get(found, 0) + 1
+        where.setdefault(found, {}).setdefault(call, []).append(at)
+        print('     %d %s: %s' % (at, call, found), flush=True)
+        waits = job['state'] not in ('succeeded', 'switched')
+        now = 'old' if waits else 'new'
+        if job.get('blocksLaterChanges') or job['state'] in ('review', 'switched'):
+            counts['needs the terminal'] = counts.get('needs the terminal', 0) + 1
+            ks('site', 'reconcile')
+            ks('job', 'ack', job['id'])
+        shows(live, release=now, visits=1, logged=1)
+        seen = watch.end()
+        # A route that Caddy has and nobody recorded is taken back.
+        assert seen in (['old'], ['old', now], ['old', 'new', 'old']), (at, call, job, seen)
+        if waits and 'new' in seen:
+            counts['switched back'] = counts.get('switched back', 0) + 1
+            where.setdefault('switched back', {}).setdefault(call, []).append(at)
+        after = ran()
+        times = tuple(b - a for a, b in zip(before, after))
+        # One request runs a command once at most, and never the later one alone.
+        assert times in ((0, 0), (1, 0), (1, 1)) and (waits or times == (1, 1)), (at, call, job, times)
+        assert times == (0, 0) or job.get('safetyBackup'), (at, call, job)
+        if waits:
+            plan = steady('a promotion after a kill at call %d, %s: %r' % (at, call, job), preview)
+            named = {c['text'] for c in plan['commands'] if c.get('finished')}
+            assert named <= {t for t, n in ((MIGRATE, after[0]), (SYNC, after[1])) if n}, (at, call, after, plan['commands'])
+            assert not times[0] or MIGRATE in named or job['resultCode'] == 'command_unknown', (at, call, job, plan['commands'])
+        assert not record(Site(live))[3], (at, call, job)
+        assert not run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.command').stdout, (at, call)
+        [mounts] = folders(env)
+        assert pathlib.Path(mounts['/app'][0], 'release.txt').read_text().strip() == now, (at, call, mounts)
+        if not dead:
+            break
+        if not waits:
+            ks('site', 'stop', live)
+            ks('site', 'stop', copy)
+        at += 4
+    assert job['state'] == 'succeeded', job
+    for found in sorted(counts):
+        print('     %s: %d  %s' % (found, counts[found], '; '.join('%s %s' % i for i in where.get(found, {}).items())), flush=True)
+    assert hits > 5, hits
+    ok('agent killed at %d calls to Docker from call %d of a promotion: one version was always online, the migration ran once per request, and the next one works' % (hits, first + 1))
+
+
 def main():
     mode = sys.argv[1]
     # The other labs stop the first start at every moment.
@@ -498,7 +670,7 @@ def main():
     for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
         offer(version)
     web = setup.operator = Console()
-    {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: (promoted if mode == 'promote' else killed)(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('FILES-OK')

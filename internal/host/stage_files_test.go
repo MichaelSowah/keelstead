@@ -4,6 +4,8 @@
 package host
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -97,6 +99,71 @@ func TestTryFilesInStaging(t *testing.T) {
 	}
 }
 
+// A promotion that cannot start its files or their commands ends with the
+// reason, and production goes on. Damaged files are found before the backup.
+func TestPromotionSaysWhatIsWrong(t *testing.T) {
+	x := newDeployLab(t, oldCache)
+	prod := x.now()
+	x.staged(t)
+	st := x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+	backups := func() int {
+		t.Helper()
+		list, err := x.BackupHistory()
+		must(t, err)
+		return len(list)
+	}
+	file := filepath.Join(x.host.treeRoot(), st.Active.Tree.Files, "app", "public", "index.php")
+	good := read(t, file)
+	damage := func(text []byte) {
+		t.Helper()
+		must(t, os.Chmod(file, 0600))
+		must(t, os.WriteFile(file, text, 0600))
+		must(t, os.Chmod(file, 0444))
+	}
+	try := func(code string, backup bool) {
+		t.Helper()
+		before := backups()
+		j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+		out := x.Execute(t.Context(), j, r, func() bool { return true })
+		if out != (agent.Result{State: agent.Failed, Info: code}) || x.Recover(j) != out {
+			t.Fatal(out)
+		}
+		if now := x.now(); now.Active != prod.Active || now.Revision != prod.Revision || now.Candidate.Open() {
+			t.Fatalf("%+v", now)
+		}
+		if made := backups() > before; made != backup {
+			t.Fatal(code, "backup", made)
+		}
+	}
+	damage([]byte("<?php bad"))
+	try("prepared_changed", false)
+	damage(good)
+	x.docker.deploy.did = fails(oldCache.Text, ended(3))
+	try(string(site.FilesCommand), true)
+	// The same for the files of a migration, which are made before it.
+	x.save(t, x.domain, site.CommandSet{Commands: projectSet().Commands, Files: []site.Command{oldCache}})
+	try(string(site.FilesCommand), true)
+	x.docker.deploy.did = nil
+	applyDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+}
+
+// Commands that create files have numbers of their own, and always run.
+func TestReviewNamesNoFileCommand(t *testing.T) {
+	x := newDeployLab(t, oldCache)
+	x.save(t, x.domain, site.CommandSet{Commands: projectSet().Commands, Files: []site.Command{oldCache}})
+	in := management.Selection{Prepared: x.zipped(t, page("two", nil)).ID}
+	applyDeployment(t, x.SiteManager, x.now(), "update", in)
+	p := x.review(t, in)
+	if len(p.Commands) != 3 {
+		t.Fatalf("%+v", p.Commands)
+	}
+	for _, c := range p.Commands {
+		if c.Finished == c.File {
+			t.Fatalf("%+v", c)
+		}
+	}
+}
+
 // Without a check, staging starts like production, and a check that is gone or
 // belongs to another site is refused before anything starts.
 func TestStagingRepeatsFiles(t *testing.T) {
@@ -132,5 +199,53 @@ func TestStagingRepeatsFiles(t *testing.T) {
 	before := x.stage(t)
 	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || out.Info != "prepared_changed" || !x.stage(t).Equal(before) {
 		t.Fatal(out)
+	}
+}
+
+// A promotion whose agent is killed at any call to the engine before the switch
+// ends by itself: nothing of it is left, production goes on, and the next one
+// needs no terminal.
+func TestPromotionIsKilled(t *testing.T) {
+	for _, set := range []site.CommandSet{{Files: []site.Command{oldCache}}, {Commands: projectSet().Commands, Files: []site.Command{oldCache}}} {
+		x := newDeployLab(t, oldCache)
+		x.save(t, x.domain, set)
+		prod := x.now()
+		x.staged(t)
+		x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+		connect := x.connect
+		try := func(name string) {
+			t.Helper()
+			j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+			x.killed(t, j, r)
+			x.connect, x.docker.deploy.at, x.docker.starting = connect, nil, nil
+			started := len(x.docker.deploy.started)
+			out := x.Recover(j)
+			if out.State != agent.Failed || x.Recover(j) != out || len(x.docker.deploy.started) != started {
+				t.Fatal(name, out)
+			}
+			now := x.now()
+			if now.Active != prod.Active || now.Revision != prod.Revision || now.Candidate.Open() || len(x.docker.deploy.runs) != 0 || x.planned(t) != 0 {
+				t.Fatalf("%s: %+v", name, now)
+			}
+			if _, _, err := x.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); err != nil {
+				t.Fatal(name, "the next one", err)
+			}
+		}
+		for _, step := range []string{"create", "start", "ended", "output", "remove"} {
+			x.docker.deploy.at = func(at, line string) {
+				if at == step && line == oldCache.Text {
+					panic("killed")
+				}
+			}
+			try("file command " + step)
+		}
+		x.docker.starting = func() error { panic("killed") }
+		try("web server")
+		x.connect = func() (candidateEngine, error) { return bridgeDocker{x.docker, func() { panic("killed") }}, nil }
+		try("before the switch")
+		x.docker.deploy.at = nil
+		if s := applyDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{}); s.Revision != 2 {
+			t.Fatal(s.Revision)
+		}
 	}
 }

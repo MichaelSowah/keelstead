@@ -84,7 +84,15 @@ func TestBrowserBackupParallelRetry(t *testing.T) {
 	const n = 32
 	results := make(chan management.Response, n)
 	for range n {
-		go func() { results <- l.handle(t.Context(), r) }()
+		go func() {
+			// A read gives up when the accepting one is slow to commit. The page
+			// says that nobody knows, and repeats with the same key.
+			v := l.handle(t.Context(), r)
+			for i := 0; v.Code == "unavailable" && i < 100; i++ {
+				v = l.handle(t.Context(), r)
+			}
+			results <- v
+		}()
 	}
 	var id string
 	accepted := 0

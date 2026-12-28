@@ -370,6 +370,13 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 	}
 	defer watch.close()
 	ctx = context.WithValue(ctx, watchKey{}, watch)
+	if path != "" {
+		// Production is stopped, so what is wrong comes out before a long copy.
+		if _, e = limits.check(ctx, roots.source, roots.parent.Name(), roots.leaveOut); e != nil {
+			failed.Info = copyFailure(e)
+			return abort()
+		}
+	}
 	uploadCheckpoint("copy")
 	first, e := limits.copyTree(ctx, roots.source, scratch, roots.leaveOut)
 	uploadCheckpoint("verify")

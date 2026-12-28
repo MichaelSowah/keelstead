@@ -92,6 +92,10 @@ type FolderCopy struct {
 	Path    string `json:"path,omitempty"`
 	Limit   int64  `json:"limit,omitempty"`
 	Found   int64  `json:"found,omitempty"`
+	// Unfinished says that the look ended before it had seen everything, so
+	// Entries and Bytes are only what it saw. The copy can start all the same: it
+	// looks at everything itself before it copies the first file.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // FolderState are the writable folders of a site. Root is what visitors see.

@@ -84,7 +84,11 @@ func TestReviewCopy(t *testing.T) {
 	budget := copyReview
 	t.Cleanup(func() { copyReview = budget })
 	copyReview = 0
-	if got := look(t.Context(), folder()); got.Refusal != "writable_slow" {
+	if got := look(t.Context(), folder()); got.Refusal != "" || !got.Unfinished {
+		t.Errorf("%+v", got)
+	}
+	copyReview = budget
+	if got := look(t.Context(), folder()); got.Unfinished {
 		t.Errorf("%+v", got)
 	}
 }

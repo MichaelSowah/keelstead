@@ -126,6 +126,9 @@ func (m SiteManager) foldersPlan(_ context.Context, db *inventory.Store, s site.
 	if err != nil {
 		return p, err
 	}
+	if err = inventory.FitsWaiting(s, old, list); err != nil {
+		return p, folderRefusal(err)
+	}
 	p.Scope, p.Folders = s.EnvironmentName, rows
 	for _, f := range old {
 		if f.Kept && f.Made && !slices.ContainsFunc(list, func(n inventory.SiteFolder) bool { return n.Folder == f.Folder }) {

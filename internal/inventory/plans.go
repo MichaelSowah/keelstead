@@ -318,7 +318,7 @@ func (s *Store) SetupOutcome(request string) (state, result string, err error) {
 		return "failed", "unavailable", nil
 	}
 	var open bool
-	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=? AND finished_at IS NULL AND operation<>'database.create')`, request).Scan(&open); err != nil {
+	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=? AND `+openJobs+` AND operation<>'database.create')`, request).Scan(&open); err != nil {
 		return "", "", err
 	}
 	switch {

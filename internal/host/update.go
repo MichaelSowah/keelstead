@@ -512,10 +512,10 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if err != nil {
 		return nil, "", "", err
 	}
-	saved := false
+	tried, saved := false, false
 	for _, a := range attempts {
 		if a.RequestID == id {
-			backup, saved = true, a.State == "complete"
+			backup, tried, saved = true, true, a.State == "complete"
 		}
 	}
 	tested := u.Step == "ready" || u.Step == "discarded" || u.Switched
@@ -529,6 +529,11 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if !backup {
 		stages[0].State = "skipped"
 	}
+	if u.Candidate == "" && !tried && beforeStages(state, code) {
+		for i := range stages {
+			stages[i].State = "skipped"
+		}
+	}
 	stageStates(stages, reached, state, code)
 	if state == agent.Failed || state == agent.Cancelled {
 		if waiting {
@@ -539,6 +544,12 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 		}
 	}
 	return stages, "", "", nil
+}
+
+// beforeStages reports a refusal that comes from the check of the reviewed plan.
+// If no stage has left a record by then, none of them failed.
+func beforeStages(state, code string) bool {
+	return state == agent.Failed && slices.Contains([]string{"stale_plan", "prepared_changed", "candidate_pending", "removal_pending", "site_stopped"}, code)
 }
 
 // stageStates completes the stages of a joined request from what it reached

@@ -429,7 +429,7 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 | `site deploy DOMAIN --image=IMAGE --root=FOLDER --private` | Launch the image in a [folder of the release](#release-folders). |
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
-Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`. From v0.4.5 the agent also retries it every 15 seconds while Docker answers.
 
 ## Release folders
 

@@ -27,8 +27,8 @@ func TestKeptFolderCopy(t *testing.T) {
 	if os.Getenv("KS_ISOLATED_GUEST") != "1" || os.Geteuid() != 0 {
 		t.Skip("disposable Linux guest only")
 	}
-	old, point := checkUploadWriters, uploadCheckpoint
-	t.Cleanup(func() { checkUploadWriters, uploadCheckpoint = old, point })
+	old, point, budget := checkUploadWriters, uploadCheckpoint, copyReview
+	t.Cleanup(func() { checkUploadWriters, uploadCheckpoint, copyReview = old, point, budget })
 	checkUploadWriters = func(context.Context, string, string, string, string, string) error { return nil }
 	in := management.Selection{Path: "storage"}
 	if root := os.Getenv("KS_KEPT_CHILD"); root != "" {
@@ -45,7 +45,7 @@ func TestKeptFolderCopy(t *testing.T) {
 		}
 		t.Fatal(m.Execute(t.Context(), input.J, input.R, func() bool { return true }))
 	}
-	for _, tc := range []string{"success", "link", "a folder that is a link", "hard link", "socket", "changed", "swapped", "link in a left-out folder", "copy", "file-created", "published"} {
+	for _, tc := range []string{"success", "link", "a folder that is a link", "hard link", "socket", "changed", "swapped", "link in a left-out folder", "copy", "file-created", "published", "slow and good", "slow and wrong"} {
 		t.Run(tc, func(t *testing.T) {
 			h := newFilesLab(t)
 			prod := h.deploy(commitOf(t, h.SiteManager, "one"))
@@ -117,7 +117,7 @@ func TestKeptFolderCopy(t *testing.T) {
 				must(t, os.Lchown(filepath.Join(src, name), siteUser, siteGroup))
 			}
 			switch tc {
-			case "link":
+			case "link", "slow and wrong":
 				hostile("app/way", filepath.Join(outside, "secret"))
 			case "a folder that is a link":
 				hostile("app/way", outside)
@@ -130,14 +130,27 @@ func TestKeptFolderCopy(t *testing.T) {
 				must(t, os.Chown(filepath.Join(src, "pipe"), siteUser, siteGroup))
 			}
 			wrong := map[string]string{"link": "writable_link: app/way", "a folder that is a link": "writable_link: app/way", "hard link": "writable_hard_link: ", "socket": "writable_special: pipe",
-				"changed": "writable_changed: app/public/photo.jpg", "swapped": "writable_"}[tc]
-			if code, path, _ := strings.Cut(wrong, ": "); path != "" && tc != "changed" {
+				"slow and wrong": "writable_link: app/way", "changed": "writable_changed: app/public/photo.jpg", "swapped": "writable_"}[tc]
+			if code, path, _ := strings.Cut(wrong, ": "); path != "" && tc != "changed" && tc != "slow and wrong" {
 				look(code, path)
+			}
+			if tc == "slow and good" || tc == "slow and wrong" {
+				// The look does not get through, at whatever try. The owner can go on.
+				copyReview = 0
+				defer func() { copyReview = budget }()
+				for range 3 {
+					p, _, err := h.ManagementDeployment(t.Context(), st.ID, copyAction, in)
+					if err != nil || p.Copy == nil || !p.Copy.Unfinished || management.Refused(p) != "" {
+						t.Fatalf("%+v %v", p.Copy, err)
+					}
+				}
 			}
 			j, r := reviewDeployment(t, h.SiteManager, st, copyAction, in)
 			r.Selection.StageDomain = prod.Domain
 			uploadCheckpoint = func(p string) {
 				switch {
+				case tc == "slow and wrong" && p == "copy":
+					t.Error("copied before it had looked at everything")
 				case tc == "changed" && p == "verify":
 					write("app/public/photo.jpg", "edit")
 				case tc == "swapped" && p == "file-created":
@@ -149,7 +162,7 @@ func TestKeptFolderCopy(t *testing.T) {
 					}
 				}
 			}
-			good := tc == "success" || tc == "link in a left-out folder"
+			good := tc == "success" || tc == "slow and good" || tc == "link in a left-out folder"
 			if tc == "copy" || tc == "file-created" || tc == "published" {
 				data, err := json.Marshal(struct {
 					J agent.Job

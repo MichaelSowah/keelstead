@@ -148,6 +148,8 @@ const (
 	FoldersUnsafe  FoldersError = "writable_unsafe"
 	// FoldersConflict is for a version of another site, such as staging.
 	FoldersConflict FoldersError = "writable_conflict"
+	// FoldersWaiting is the same for a new list while such a version waits.
+	FoldersWaiting FoldersError = "writable_waiting"
 )
 
 // Why the data of a kept folder cannot be copied to staging.
@@ -163,7 +165,6 @@ const (
 	FoldersLarge    FoldersError = "writable_large"
 	FoldersWatches  FoldersError = "writable_watches"
 	FoldersSpace    FoldersError = "writable_space"
-	FoldersSlow     FoldersError = "writable_slow"
 	FoldersTime     FoldersError = "writable_time"
 	FoldersChanged  FoldersError = "writable_changed"
 )
@@ -192,6 +193,8 @@ func (e FoldersError) Error() string {
 		return "this folder could not be copied safely"
 	case FoldersConflict:
 		return "a kept folder of this version does not fit beside the writable folders of the site; change that list first"
+	case FoldersWaiting:
+		return "a version that waits has a kept folder that does not fit beside this list; put it online or discard it first"
 	case FoldersRunning:
 		return "this folder can be copied, but production must be stopped first"
 	case FoldersLink:
@@ -214,8 +217,6 @@ func (e FoldersError) Error() string {
 		return "this folder has more subfolders than this server can watch for changes"
 	case FoldersSpace:
 		return "there is not enough free disk space for the copy and the reserve"
-	case FoldersSlow:
-		return "reading this folder took too long; try again"
 	case FoldersTime:
 		return "the copy took longer than two hours"
 	case FoldersChanged:
