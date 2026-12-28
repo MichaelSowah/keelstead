@@ -172,17 +172,15 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	out.Values, out.Repository = values(false), &management.CIForm{Values: values(true)}
 	out.Environment = s.Domain
 	if files {
-		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image}
-		if templates.SafeBranch(source.Branch) {
-			v.Branch, out.Branch = source.Branch, source.Branch
-		} else if source.Branch != "" {
-			out.BranchReason = management.CIBranchName
-		}
+		out.Branch = source.Branch
+		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image, Branch: source.Branch}
 		if text, ok := v.Workflow(); ok {
 			out.Workflow, out.WorkflowPath = text, templates.Path(s.Domain)
 			v.InRepository = true
 			out.Repository.Workflow, _ = v.Workflow()
 			out.Repository.WorkflowPath = templates.Path(s.Domain)
+		} else if source.Branch != "" && !templates.SafeBranch(source.Branch) {
+			out.WorkflowReason = management.CIBranchName
 		} else if s.Active.ID != "" {
 			out.WorkflowReason = management.CIProjectFolder
 		}

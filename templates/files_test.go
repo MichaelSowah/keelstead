@@ -64,21 +64,38 @@ func TestFilesBranch(t *testing.T) {
 	if got := condition(phpShop); got != standard {
 		t.Fatal(got)
 	}
-	for branch, safe := range map[string]bool{
-		"main": true, "release/2.x": true, "feature_1-a": true, "1.x": true,
-		"it's": false, "a b": false, "a}}": false, "${{x}}": false, "a#1": false, "a@b": false, "@DOMAIN@": false, "-x": false, "f*": false, "a\nb": false, "größe": false,
-	} {
-		if SafeBranch(branch) != safe {
-			t.Error(branch, !safe)
+	// Each name comes back from a real YAML parser exactly as it was, inside the
+	// quotes of an expression that only a quote could end, and in the shell only
+	// the same name passes.
+	for _, branch := range []string{"main", "release/2.x", "feature_1-a", "1.x", "release+hotfix", "a#1", "#1", "a@b", "@DOMAIN@", "@PHP@", "@x", "a=b", "=", "+", "a+@=#b/#c", "null", "yes", "0x1"} {
+		for _, inRepository := range []bool{false, true} {
+			f := phpShop
+			f.Branch, f.InRepository = branch, inRepository
+			if got := condition(f); !SafeBranch(branch) || got != "github.ref == 'refs/heads/"+branch+"'" {
+				t.Error(branch, got)
+			}
+			text, _ := f.Workflow()
+			var w workflow
+			if err := yaml.Unmarshal([]byte(text), &w); err != nil || w.Env["BRANCH_REF"] != "refs/heads/"+branch {
+				t.Error(branch, err, w.Env)
+			}
+			for _, job := range []string{"build", "deploy"} {
+				for ref, ok := range map[string]bool{w.Env["BRANCH_REF"]: true, w.Env["BRANCH_REF"] + "x": false, "refs/heads/x" + branch: false} {
+					cmd := exec.Command("bash", "-e", "-c", w.Jobs[job].Steps[0].Run)
+					cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_REF=" + ref, "BRANCH_REF=" + w.Env["BRANCH_REF"]}
+					if out, err := cmd.CombinedOutput(); (err == nil) != ok {
+						t.Error(job, branch, ref, string(out))
+					}
+				}
+			}
 		}
+	}
+	// Another branch than the saved one must never deploy, so there is none here.
+	for _, branch := range []string{"it's", `a"b`, "a b", "a\tb", "a\nb", "a\r", "a\x00b", `a\b`, "$x", "a}}", "{0}", "${{x}}", "-x", "f*", "a?", "a[b]", "a!b", "a%0Ab", "a;b", "a&b", "a|b", "a`b", "a<b", "größe"} {
 		f := phpShop
 		f.Branch = branch
-		want := standard
-		if safe {
-			want = "github.ref == 'refs/heads/" + branch + "'"
-		}
-		if got := condition(f); got != want {
-			t.Error(branch, got)
+		if text, ok := f.Workflow(); ok || text != "" || SafeBranch(branch) {
+			t.Errorf("accepted %q", branch)
 		}
 	}
 }

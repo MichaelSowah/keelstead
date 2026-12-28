@@ -72,7 +72,7 @@ func (v Image) Workflow() (string, bool) {
 
 // Files is what the workflow for PHP files says about its site. Folder is the
 // project folder in the repository, PHP the image that the site runs, and Branch
-// the one that deploys. Without a safe one it is the default branch.
+// the one that deploys. Empty is the default branch.
 type Files struct {
 	Domain, Folder, PHP, Branch string
 	InRepository                bool // As in Name.
@@ -80,11 +80,13 @@ type Files struct {
 
 var (
 	folders   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
-	branches  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
+	branches  = regexp.MustCompile(`^[A-Za-z0-9_+@=#][A-Za-z0-9._/+@=#-]*$`)
 	phpImages = regexp.MustCompile(`^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$`)
 )
 
-// SafeBranch reports a name that can stand in an expression of GitHub.
+// SafeBranch reports a name that can stand between the quotes of an expression of
+// GitHub and of YAML, which only a quote ends. A # begins no comment there,
+// because it never follows a space.
 func SafeBranch(name string) bool { return branches.MatchString(name) }
 
 // Workflow fills in the values, as for images.
@@ -92,12 +94,12 @@ func (v Files) Workflow() (string, bool) {
 	if v.Folder == "" {
 		v.Folder = "."
 	}
-	if !domains.MatchString(v.Domain) || v.Folder != "." && !folders.MatchString(v.Folder) || !phpImages.MatchString(v.PHP) {
+	if !domains.MatchString(v.Domain) || v.Folder != "." && !folders.MatchString(v.Folder) || !phpImages.MatchString(v.PHP) || v.Branch != "" && !SafeBranch(v.Branch) {
 		return "", false
 	}
 	branch := "format('refs/heads/{0}', github.event.repository.default_branch)"
 	ref := "${{ " + branch + " }}"
-	if SafeBranch(v.Branch) {
+	if v.Branch != "" {
 		branch = "'refs/heads/" + v.Branch + "'"
 		ref = branch
 	}

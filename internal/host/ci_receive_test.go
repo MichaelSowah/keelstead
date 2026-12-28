@@ -609,8 +609,8 @@ func TestCIPageOfFiles(t *testing.T) {
 	if p.Kind != "files" || p.Reason != "" || p.WorkflowReason != "" || p.Environment != x.domain || len(p.Files) != 0 || strings.Join(names(p), " ") != "DEPLOY_HOST DEPLOY_PORT DEPLOY_KEY DEPLOY_KNOWN_HOSTS" {
 		t.Fatalf("%+v", p)
 	}
-	if p.Branch != "" || p.BranchReason != "" || !strings.Contains(p.Workflow, "repository.default_branch)\n") {
-		t.Fatal(p.Branch, p.BranchReason)
+	if p.Branch != "" || !strings.Contains(p.Workflow, "repository.default_branch)\n") {
+		t.Fatal(p.Branch)
 	}
 	if p.WorkflowPath != ".github/workflows/keelstead-"+x.domain+".yml" || !strings.Contains(p.Workflow, "APP_DIR: '.'\n") || !strings.Contains(p.Workflow, "PHP_IMAGE: '"+s.Active.Image+"'") {
 		t.Fatal(p.WorkflowPath, p.Workflow)
@@ -620,13 +620,18 @@ func TestCIPageOfFiles(t *testing.T) {
 	if p = x.ci.page(t, s); !strings.Contains(p.Workflow, "APP_DIR: 'apps/shop'\n") {
 		t.Fatal(p.Workflow)
 	}
-	if p.Branch != "main" || p.BranchReason != "" || !strings.Contains(p.Workflow, "if: github.ref == 'refs/heads/main'\n") || !strings.Contains(p.Repository.Workflow, "if: github.ref == 'refs/heads/main'\n") {
+	if p.Branch != "main" || !strings.Contains(p.Workflow, "if: github.ref == 'refs/heads/main'\n") || !strings.Contains(p.Repository.Workflow, "if: github.ref == 'refs/heads/main'\n") {
 		t.Fatal(p.Branch, p.Workflow)
 	}
-	// Such a name could leave its place in the workflow.
+	// Such a name could leave its place in the workflow. The default branch must
+	// not deploy instead of it.
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "it's", Folder: "apps/shop"})
-	if p = x.ci.page(t, s); p.Branch != "" || p.BranchReason != management.CIBranchName || !strings.Contains(p.Workflow, "repository.default_branch)\n") || strings.Contains(p.Workflow, "it's") {
-		t.Fatal(p.Branch, p.BranchReason, p.Workflow)
+	if p = x.ci.page(t, s); p.WorkflowReason != management.CIBranchName || p.Branch != "it's" || p.Workflow != "" || p.WorkflowPath != "" || p.Repository.Workflow != "" || p.Repository.WorkflowPath != "" || len(p.Values) != 4 {
+		t.Fatalf("%+v", p)
+	}
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "release+hotfix", Folder: "apps/shop"})
+	if p = x.ci.page(t, s); p.WorkflowReason != "" || p.Branch != "release+hotfix" || !strings.Contains(p.Workflow, "if: github.ref == 'refs/heads/release+hotfix'\n") {
+		t.Fatalf("%+v", p)
 	}
 	// This name would need quoting in a shell.
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main", Folder: "my shop"})

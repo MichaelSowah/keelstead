@@ -63,8 +63,8 @@ const CIAddressChanged = "address_changed"
 // folder has characters with a meaning in a shell.
 const CIProjectFolder = "project_folder"
 
-// CIBranchName is why CI deploys the default branch although another is saved:
-// its name has characters with a meaning in a workflow.
+// CIBranchName is why a site has no workflow file: the name of its saved branch
+// has characters with a meaning in a workflow, and no other branch may deploy.
 const CIBranchName = "branch_name"
 
 // CINoLine is why an old key that deployed before cannot do it now: its line is
@@ -122,11 +122,11 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // GitHub that Environment names. GitHub can hand out its secrets to one branch
 // only, but has it for private repositories only on some plans. A value whose
 // name contains the site belongs to the repository in both forms, because the
-// build reads it. Repository is the same for a repository without environments. WorkflowReason says why there
-// is no workflow: project_folder.
+// build reads it. Repository is the same for a repository without environments.
 //
-// Branch is the one that the workflow deploys. Empty is the default branch of
-// the repository, and BranchReason says why it is not the saved one: branch_name.
+// Branch is the one that CI deploys. Empty is the default branch of the
+// repository. WorkflowReason says why there is no workflow: project_folder, or
+// branch_name for this branch.
 type CIAccess struct {
 	Kind           string    `json:"kind"`
 	Host           string    `json:"host"`
@@ -139,7 +139,6 @@ type CIAccess struct {
 	Environment    string    `json:"environment,omitempty"`
 	Repository     *CIForm   `json:"repository,omitempty"`
 	Branch         string    `json:"branch"`
-	BranchReason   string    `json:"branchReason,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
 	LastUse        string    `json:"lastUse,omitempty"`
