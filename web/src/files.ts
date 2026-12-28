@@ -119,6 +119,18 @@ export function accessRows(x: { items?: Access[]; upgrade?: string }) {
   return { github: rows('github'), composer: rows('composer'), command: rootCommand(x.upgrade) ? x.upgrade : '' }
 }
 
+// The PHP versions that Keelstead brings, and which sites run on them.
+export function phpImages(list: any) {
+  if (list === undefined) return []
+  if (!Array.isArray(list) || !list.every((v) => /^8\.\d{1,2}$/.test(v?.phpVersion) && typeof v.state === 'string' && Array.isArray(v.sites) && v.sites.every((x: any) => validID(x?.id) && typeof x.domain === 'string'))) throw new Failure()
+  return list.map((v) => ({
+    version: v.phpVersion as string, imageDate: asText(v.imageDate, 32), supportUntil: when(v.supportUntil) ? v.supportUntil : '',
+    state: ['available', 'installing', 'installed'].includes(v.state) ? v.state as string : 'Unknown',
+    sites: v.sites.map((x: any) => shown(x.domain, 253)) as string[], ids: v.sites.map((x: any) => x.id) as string[],
+    error: v.reason ? 'The download did not work. Try again.' : ''
+  }))
+}
+
 // The source of a site, its folders and the commits of its branch.
 export function siteFiles(x: any) {
   if (!x || !texts(x.phpVersions) || typeof x.phpVersion !== 'string' || !Array.isArray(x.checks)) throw new Failure()

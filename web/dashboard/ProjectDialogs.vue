@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import RollbackRecovery from './RollbackRecovery.vue'
 import TaskDialog from './TaskDialog.vue'
 import AccessSecrets from './AccessSecrets.vue'
@@ -12,6 +12,12 @@ function enable() {
   s.access.open('enable')
 }
 const check = computed(() => p.value?.versionDialog?.model)
+// A refused deployment leaves the same button for the next try.
+const dialog = ref()
+watch(
+  () => check.value?.applyError,
+  (error) => error && nextTick(() => dialog.value?.focus())
+)
 function apply(stage) {
   const m = check.value
   if (!m || m.busy || m.locked || m.applying) return
@@ -27,6 +33,7 @@ function variables(a, names) {
   <template v-if="p">
     <TaskDialog
       v-if="p.versionDialog"
+      ref="dialog"
       title="PHP version"
       :busy="check.applying"
       :disabled="!!check.locked || check.busy"
@@ -44,7 +51,7 @@ function variables(a, names) {
           :disabled="check.busy || check.applying || !!check.locked"
           @change="p.versionDialog.model.reset"
         >
-          <option v-for="v in phpVersions">{{ v }}</option>
+          <option v-for="v in p.versionDialog.versions || phpVersions">{{ v }}</option>
         </select></label
       >
       <FileCheck

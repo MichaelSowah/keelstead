@@ -25,6 +25,7 @@ import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
 import { keepOps, siteOps } from './ops.js'
+import { sitePhp } from './php.js'
 import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -514,6 +515,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
   rollbackRecovery({ s, c, ...ops })
+  sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
