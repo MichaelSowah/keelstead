@@ -137,7 +137,7 @@ A rollback leaves a copy of an unrelated or already released site running. Only 
 
 A promotion holds the writer even when it backs up a different site. An eligible rollback can interrupt that safety backup. If the promotion reports `cancelled, no production changes`, the rollback still has to pass its own checks. Any verified backup remains available. Review a fresh promotion plan before resubmitting.
 
-Once `site.promote.intent` appears in the journal, rollback waits for the promotion to finish and checks the revision again. This entry identifies the first planned action. It does not establish that a migration ran or traffic switched. After a crash, inspect the remaining steps and the actual site before acknowledging a review hold.
+Once `site.promote.intent` appears in the journal, rollback waits for the promotion to finish and checks the revision again. This entry identifies the first planned action. It does not establish that a migration ran or traffic switched. After a crash, inspect the remaining steps and the actual site before acknowledging a review hold. From v0.4.5 a promotion, a rollback or a restart from the dashboard that did not switch leaves no hold. The agent removes its private release and records why it failed.
 
 **Recovery since `v0.3.2-dev.2`.** The agent records `switched` with the committed revision or `review` when the outcome is uncertain. These states describe the request. A related migration may still be running. Check the linked steps in `keelstead job journal ID`, available offline. If a busy writer prevented the agent from updating the journal on restart, `keelstead site reconcile` records the recovered outcome under the writer lock. Repeat reconciliation after a running command exits.
 
