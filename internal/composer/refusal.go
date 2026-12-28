@@ -201,8 +201,8 @@ func Explain(out string) *Refusal {
 	return &Refusal{Code: Failed}
 }
 
-// MinSecret is the shortest access secret in bytes. A shorter text would be
-// found in ordinary files and output.
+// MinSecret is how many characters an access secret needs. A shorter text would
+// be found in ordinary files and output.
 const MinSecret = 8
 
 // CheckSecret says whether an access secret of Composer can be saved and used.
