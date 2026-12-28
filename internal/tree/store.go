@@ -464,7 +464,7 @@ func verify(ctx context.Context, dir string, l List) error {
 			if want.Kind == Folder {
 				err = walk(child, name)
 			} else {
-				err = sameFile(child, want)
+				err = sameFile(child, want, io.Discard)
 			}
 			child.Close()
 			if err != nil {
@@ -506,12 +506,13 @@ func same(f *os.File, perm os.FileMode, kind uint32) error {
 	return nil
 }
 
-func sameFile(f *os.File, e Entry) error {
+// sameFile compares a file with its entry and copies it.
+func sameFile(f *os.File, e Entry, dst io.Writer) error {
 	if err := same(f, mode(e.Executable), unix.S_IFREG); err != nil {
 		return changed(e.Path, err)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(f, e.Bytes+1))
+	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(f, e.Bytes+1))
 	if err != nil {
 		return err
 	}
