@@ -186,20 +186,22 @@ type Detected struct {
 // "ready", "failed" or "stopped". Changed says that the branch or the settings
 // changed since: then it has to be made again before a deployment.
 type FileCheck struct {
-	ID         string           `json:"id"`
-	Site       string           `json:"environmentId,omitempty"`
-	Source     string           `json:"source"`
-	State      string           `json:"state"`
-	Steps      []CheckStep      `json:"steps"`
-	StartedAt  string           `json:"startedAt"`
-	FinishedAt string           `json:"finishedAt,omitempty"`
-	ExpiresAt  string           `json:"expiresAt"`
-	PHP        string           `json:"phpVersion"`
-	Repository string           `json:"repository,omitempty"`
-	Branch     string           `json:"branch,omitempty"`
-	Folder     string           `json:"projectFolder,omitempty"`
-	Commit     *Commit          `json:"commit,omitempty"`
-	File       string           `json:"fileName,omitempty"`
+	ID         string      `json:"id"`
+	Site       string      `json:"environmentId,omitempty"`
+	Source     string      `json:"source"`
+	State      string      `json:"state"`
+	Steps      []CheckStep `json:"steps"`
+	StartedAt  string      `json:"startedAt"`
+	FinishedAt string      `json:"finishedAt,omitempty"`
+	ExpiresAt  string      `json:"expiresAt"`
+	PHP        string      `json:"phpVersion"`
+	Repository string      `json:"repository,omitempty"`
+	Branch     string      `json:"branch,omitempty"`
+	Folder     string      `json:"projectFolder,omitempty"`
+	Commit     *Commit     `json:"commit,omitempty"`
+	File       string      `json:"fileName,omitempty"`
+	// Reported is the commit that CI names. Nobody can prove it.
+	Reported   string           `json:"reportedCommit,omitempty"`
 	Files      int              `json:"files"`
 	Bytes      int64            `json:"bytes"`
 	Packages   *Packages        `json:"packages,omitempty"`

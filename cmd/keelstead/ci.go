@@ -47,6 +47,42 @@ func ciRequest(raw string) (int64, string, error) {
 	return n, parts[2], nil
 }
 
+// ciFilesRequest reads deploy-files REVISION COMMIT SIZE SHA256.
+func ciFilesRequest(raw string) (r host.CIRequest, ok bool) {
+	if len(raw) > 512 {
+		return r, false
+	}
+	parts := strings.Split(raw, " ")
+	if len(parts) != 5 || parts[0] != "deploy-files" || !host.ValidCommit(parts[2]) || !site.Fingerprint(parts[4]) {
+		return r, false
+	}
+	number := func(text string) int64 {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || strconv.FormatInt(n, 10) != text {
+			return -1
+		}
+		return n
+	}
+	r = host.CIRequest{Revision: number(parts[1]), Commit: parts[2], Size: number(parts[3]), SHA256: parts[4]}
+	return r, r.Revision >= 0 && r.Size > 0
+}
+
+// ciFiles takes the files and deploys them. Until they are complete, a lost
+// connection ends everything. After that the work goes on without it, and
+// status has the result.
+func ciFiles(g host.Grant, r host.CIRequest, in io.Reader, m host.SiteManager) (host.CIResult, error) {
+	receiving, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	defer stop()
+	files, err := m.ReceiveCI(receiving, g, r, in)
+	if err != nil {
+		return host.CIResult{}, err
+	}
+	// Only the first context hears about a lost connection.
+	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer end()
+	return files.Deploy(ctx)
+}
+
 func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
 	invalid := func() int { fmt.Fprintln(errs, "Invalid CI operation."); return 2 }
 	if len(args) == 2 && args[0] == "history" {
@@ -99,7 +135,8 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 	raw := os.Getenv("SSH_ORIGINAL_COMMAND")
 	var expected int64
 	var image string
-	if raw != "status" {
+	files, sends := ciFilesRequest(raw)
+	if raw != "status" && !sends {
 		var e error
 		if expected, image, e = ciRequest(raw); e != nil {
 			return invalid()
@@ -114,6 +151,8 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 		// Refused below, like every other request of this key.
 	} else if raw == "status" {
 		r, err = m.CIStatus(g)
+	} else if sends {
+		r, err = ciFiles(g, files, in, m)
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
@@ -126,6 +165,11 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 	}
 	if errors.Is(err, inventory.CIStoppedKey) {
 		fmt.Fprintln(errs, "stopped_key: This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key.")
+		return 1
+	}
+	var reason host.CIReason
+	if errors.As(err, &reason) {
+		fmt.Fprintln(errs, reason)
 		return 1
 	}
 	if err != nil {

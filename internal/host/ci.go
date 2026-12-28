@@ -33,10 +33,28 @@ type CIResult struct {
 	// Commands is ci_skipped_commands if the site has saved ones. CI never runs
 	// them, since its key must not reach more than a new version.
 	Commands string `json:"commands,omitempty"`
+	// A site from files also has the commit of its version, the SHA-256 if CI
+	// sent it, and what became of the last files that this key sent.
+	Commit string       `json:"commit,omitempty"`
+	SHA256 string       `json:"sha256,omitempty"`
+	Last   *CILastFiles `json:"last,omitempty"`
+}
+
+// CILastFiles are files that arrived complete. Revision is the one of the site
+// that their sender expected. State is running, done or failed, and only then
+// it has a Reason.
+type CILastFiles struct {
+	ID       string   `json:"id"`
+	Revision int64    `json:"revision"`
+	Commit   string   `json:"commit"`
+	SHA256   string   `json:"sha256"`
+	State    string   `json:"state"`
+	Reason   CIReason `json:"reason,omitempty"`
+	Job      string   `json:"job,omitempty"`
 }
 
 func (g Grant) check(s site.Site) error {
-	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
+	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" && !s.Active.FromFiles() || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
 		return errors.New("grant does not match a registered container site and its visibility")
 	}
 	return nil
@@ -98,8 +116,32 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 		if skipped {
 			result.Commands = management.CISkipped
 		}
-		return e
+		if e != nil || !s.Active.FromFiles() {
+			return e
+		}
+		return m.ciFilesStatus(db, s, g, &result)
 	})
+}
+
+func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r *CIResult) (err error) {
+	r.Commit = s.Active.Tree.Revision
+	if r.SHA256, err = db.CIFilesOf(s.Active.ID); err != nil {
+		return err
+	}
+	v, err := db.LastCIFiles(s.ID, g.Actor)
+	if err != nil || v.ID == "" {
+		return err
+	}
+	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, State: v.State, Reason: CIReason(v.Reason), Job: v.Job}
+	if v.State == inventory.CIFilesRunning && !m.host.works(v.ID) {
+		// It can have ended between the two looks.
+		if v, err = db.LastCIFiles(s.ID, g.Actor); err == nil && v.ID == r.Last.ID && v.State == inventory.CIFilesRunning {
+			r.Last.State, r.Last.Reason = inventory.CIFilesFailed, CIInterrupted
+		} else if err == nil {
+			return m.ciFilesStatus(db, s, g, r)
+		}
+	}
+	return err
 }
 
 func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err error) {
@@ -129,6 +171,9 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		}
 		if e := g.allowed(db); e != nil {
 			return e
+		}
+		if s.Active.FromFiles() {
+			return CIWrongKind
 		}
 		if e := s.Allows(image); e != nil {
 			return e

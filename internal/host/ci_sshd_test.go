@@ -6,6 +6,9 @@ package host
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
@@ -104,12 +108,15 @@ func (l *sshdLab) ssh(t *testing.T, key, input string, args ...string) (string, 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	base := []string{"-F", "none", "-p", "2222", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + l.dir + "/hosts", "-i", key}
-	cmd := exec.CommandContext(ctx, "ssh", append(base, args...)...)
+	cmd := exec.CommandContext(ctx, "ssh", l.options(key, args...)...)
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func (l *sshdLab) options(key string, args ...string) []string {
+	return append([]string{"-F", "none", "-p", "2222", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + l.dir + "/hosts", "-i", key}, args...)
 }
 
 func TestCIKeyAgainstARealSSHService(t *testing.T) {
@@ -260,6 +267,98 @@ func TestCIKeyAgainstARealSSHService(t *testing.T) {
 	l.change(t, s, management.CIStopKey, management.CIInput{ID: old.Fingerprint})
 	if out, err := l.ssh(t, oldPath, "", to, "status"); err == nil || !strings.Contains(out, "stopped_key") {
 		t.Fatal(out)
+	}
+	l.sendFiles(t, to)
+}
+
+// sendFiles sends a project through the real service to the real program. It has
+// no PHP images yet, so it ends there with needs_operator.
+func (l *sshdLab) sendFiles(t *testing.T, to string) {
+	const domain = "files.test"
+	_, err := l.Create(site.Spec{Domain: domain, Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, l.Authorize(domain, stageRepo))
+	s := (&filesLab{&setupHost{SiteManager: l.SiteManager}, t, domain}).deploy(commitOf(t, l.SiteManager, "one"))
+	path, k := l.key(t, "files")
+	p := l.change(t, s, management.CIAddKey, management.CIInput{Name: "files", PublicKey: k.Line})
+	command(t, "", "sh", "-c", strings.Replace(p.Keys[0].Install, "keelstead", "/usr/local/bin/keelstead", 1))
+	data := strings.Repeat("not really a ZIP ", 200000)
+	raw := fmt.Sprintf("deploy-files %d %s %d %s", s.Revision, strings.Repeat("c", 40), len(data), sumOf([]byte(data)))
+	last := func() (r CILastFiles) {
+		t.Helper()
+		out, err := l.ssh(t, path, "", to, "status")
+		must(t, err)
+		var status CIResult
+		must(t, json.Unmarshal([]byte(out), &status))
+		if status.Last != nil {
+			r = *status.Last
+		}
+		return r
+	}
+	waits := func() int {
+		names, err := filepath.Glob(filepath.Join(l.host.incoming(), ciPrefix+"*"))
+		must(t, err)
+		return len(names)
+	}
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for range 100 {
+			if ok() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("never:", what)
+	}
+	// begin sends a part and keeps the connection open.
+	begin := func(part string) (io.WriteCloser, func()) {
+		t.Helper()
+		cmd := exec.Command("ssh", l.options(path, to, raw)...)
+		in, err := cmd.StdinPipe()
+		must(t, err)
+		must(t, cmd.Start())
+		_, err = io.WriteString(in, part)
+		must(t, err)
+		until("the files arrive", func() bool { return waits() == 1 })
+		return in, func() { cmd.Process.Kill(); cmd.Wait() }
+	}
+
+	if out, err := l.ssh(t, path, data, to, raw); err == nil || out != CINeedsOperator.Error()+"\n" {
+		t.Fatal(out, err)
+	}
+	first := last()
+	if first.State != "failed" || first.Reason != CINeedsOperator || first.SHA256 != sumOf([]byte(data)) || waits() != 0 {
+		t.Fatalf("%+v", first)
+	}
+	if out, err := l.ssh(t, path, data[:1000], to, raw); err == nil || out != CIArchiveRefused.Error()+"\n" {
+		t.Fatal(out, err)
+	}
+	// Lost in the middle: nothing happened.
+	_, lose := begin(data[:len(data)/2])
+	lose()
+	until("nothing is left", func() bool { return waits() == 0 })
+	if got := last(); got != first {
+		t.Fatalf("%+v", got)
+	}
+	// Lost after the last byte: the work goes on.
+	in, lose := begin(data[:len(data)/2])
+	done, err := l.host.openIncoming(t.Context())
+	must(t, err)
+	_, err = io.WriteString(in, data[len(data)/2:])
+	must(t, err)
+	must(t, in.Close())
+	until("complete", func() bool { return last().ID != first.ID })
+	lose()
+	// Some servers also tell the program that its terminal is gone.
+	command(t, "", "pkill", "-HUP", "-x", "keelstead")
+	time.Sleep(3 * time.Second)
+	if got := last(); got.State != "running" {
+		t.Fatalf("%+v", got)
+	}
+	done()
+	until("the end", func() bool { return last().State != "running" })
+	if got := last(); got.Reason != CINeedsOperator || waits() != 0 {
+		t.Fatalf("%+v", got)
 	}
 }
 

@@ -176,9 +176,10 @@ func (m SiteManager) cleanFiles(ctx context.Context) error {
 		return busyRefusal(err)
 	}
 	defer done()
-	uploads, err := l.uploads()
-	if err != nil {
-		return err
+	_, err = l.sending() // This removes those of CI.
+	uploads, e := l.uploads()
+	if e != nil {
+		return errors.Join(err, e)
 	}
 	for _, u := range uploads {
 		if u.Begun.IsZero() {
@@ -389,7 +390,11 @@ func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from Fil
 	o.rec.View.Source, o.rec.View.File = "files", name
 	o.rec.Origin, o.rec.Revision, o.rec.Size, o.rec.SHA256 = from.Origin, from.Revision, from.Size, from.SHA256
 	o.body, o.report = body, report
-	o.secrets = from.Origin != "ci" // It never needs one.
+	if from.Origin == "ci" {
+		o.rec.View.Reported = from.Revision
+	} else {
+		o.secrets = true // Files from CI never need one.
+	}
 	r, err := m.openCheck(ctx, o)
 	if err != nil {
 		return out, checkRefusal(err)

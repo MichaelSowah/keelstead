@@ -42,6 +42,24 @@ func TestCIRequest(t *testing.T) {
 	}
 }
 
+func TestCIFilesRequest(t *testing.T) {
+	commit, sum := strings.Repeat("c", 40), strings.Repeat("a", 64)
+	for _, commit := range []string{commit, sum} {
+		want := host.CIRequest{Revision: 7, Commit: commit, Size: 100, SHA256: sum}
+		if got, ok := ciFilesRequest("deploy-files 7 " + commit + " 100 " + sum); !ok || got != want {
+			t.Fatal(got, ok)
+		}
+	}
+	for _, v := range []string{"deploy-files", "deploy-files 7 " + commit + " 100", "deploy-files -1 " + commit + " 100 " + sum, "deploy-files 07 " + commit + " 100 " + sum,
+		"deploy-files 7 main 100 " + sum, "deploy-files 7 " + strings.ToUpper(commit) + " 100 " + sum, "deploy-files 7 " + commit + " 0 " + sum, "deploy-files 7 " + commit + " -5 " + sum,
+		"deploy-files 7 " + commit + " +5 " + sum, "deploy-files 7 " + commit + " 0x10 " + sum, "deploy-files 7 " + commit + " 99999999999999999999 " + sum,
+		"deploy-files 7 " + commit + " 100 " + sum[1:], "deploy-files 7 " + commit + " 100 " + sum + " x", "deploy-files 7 " + commit + " 100 " + sum + "\n", "deploy 7 " + commit + " 100 " + sum} {
+		if got, ok := ciFilesRequest(v); ok {
+			t.Fatal(v, got)
+		}
+	}
+}
+
 // Nothing that a stolen key can send gets past the first look, whatever the
 // line in root's file says.
 func TestCIReceiveRefusesBeforeItOpensAnything(t *testing.T) {
@@ -67,7 +85,7 @@ func TestCIReceiveRefusesBeforeItOpensAnything(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"", "bash", "sh -c id", "status; id", "status\nid", " status", "STATUS", "deploy", "deploy 1", "deploy 1 " + image + "; id", "deploy 1 $(id)", "deploy 1 `id`",
-		"deploy 1 --help", "deploy 01 " + image, "deploy 1 " + image + "\x00", "site delete shop.test", "ci remove", "env", "scp -t /", "internal-sftp",
+		"deploy 1 --help", "deploy 01 " + image, "deploy 1 " + image + "\x00", "deploy-files 1", "deploy-files 1 main 5 " + key, "deploy-files 1 " + key + " 5 " + key + "; id", "site delete shop.test", "ci remove", "env", "scp -t /", "internal-sftp",
 		"rsync --server . /", strings.Repeat("deploy ", 1<<14), "deploy 1 " + strings.Repeat("a", 1<<16),
 	} {
 		if strings.Contains(raw, "\x00") {
