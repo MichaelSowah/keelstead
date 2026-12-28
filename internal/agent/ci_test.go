@@ -8,10 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
 type ciFixture struct {
@@ -41,7 +43,7 @@ func TestCINow(t *testing.T) {
 	f := &ciFixture{actionFixture: h}
 	l.queue.host = f
 	bodies := map[string]string{
-		management.CIAddKey:      `{"name":"github","publicKey":"ssh-ed25519 SECRETLOOKING"}`,
+		management.CIAddKey:      `{"name":"github","publicKey":"` + ciTestLine + `"}`,
 		management.CIDiscardKey:  `{"keyId":"` + testDigest + `"}`,
 		management.CIStopKey:     `{"keyId":"` + testDigest + `"}`,
 		management.CISetAddress:  `{"host":"203.0.113.5","port":2222}`,
@@ -94,10 +96,76 @@ func TestCINow(t *testing.T) {
 			t.Error(event, string(raw))
 		}
 	}
-	if bytes.Contains(raw, []byte("SECRETLOOKING")) || bytes.Contains(raw, []byte("203.0.113.5")) {
+	// Every change of a key says which one, as the page shows it.
+	named := map[string]string{"ci.key_add": sshkeys.Display(ciTestFingerprint(t)), "ci.key_discard": sshkeys.Display(testDigest), "ci.key_stop": sshkeys.Display(testDigest)}
+	for _, e := range events {
+		if e.Fingerprint != named[e.Event] || strings.HasPrefix(e.Event, "ci.") && e.Job != "" {
+			t.Errorf("%+v", e)
+		}
+	}
+	if bytes.Contains(raw, []byte(ciTestLine[12:])) || bytes.Contains(raw, []byte("203.0.113.5")) {
 		t.Fatal(string(raw))
 	}
 	assertCount(t, l.s.db, 0, "requests")
+}
+
+const ciTestLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+
+func ciTestFingerprint(t *testing.T) string {
+	t.Helper()
+	k, err := sshkeys.Parse([]byte(ciTestLine))
+	must(t, err)
+	return k.Fingerprint
+}
+
+// Without a log nobody gets a new key. Whatever takes a right away works.
+func TestCINowWithoutALog(t *testing.T) {
+	l, h, r := actionLab(t)
+	f := &ciFixture{actionFixture: h}
+	l.queue.host = f
+	_, err := l.s.db.Exec("CREATE TRIGGER full BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'disk full'); END")
+	must(t, err)
+	r.Key = ""
+	for action, body := range map[string]string{management.CIStopKey: `{"keyId":"` + testDigest + `"}`, management.CIDiscardKey: `{"keyId":"` + testDigest + `"}`, management.CICommandsOff: `{}`} {
+		r.Action, r.Body = action, []byte(body)
+		l.check(r, management.CIAccessRead)
+	}
+	f.asked = nil
+	r.Action, r.Body = management.CIAddKey, []byte(`{"name":"github","publicKey":"`+ciTestLine+`"}`)
+	l.check(r, "unavailable")
+	if len(f.asked) != 2 || f.asked[1] != management.CIDiscardKey+" "+r.Target || f.in.ID != ciTestFingerprint(t) {
+		t.Fatal(f.asked, f.in)
+	}
+}
+
+// A key that gets its right back goes through the queue. Its entry names it, too.
+func TestAllowCIEntry(t *testing.T) {
+	l, _, r := actionLab(t)
+	preview := r
+	preview.Action, preview.Key, preview.Body = management.AllowCI+"_preview", "", []byte(`{"keyId":"`+testDigest+`"}`)
+	l.check(preview, "deployment_preview")
+	r.Action = management.AllowCI
+	r.Body = []byte(`{"keyId":"` + testDigest + `","typedDomain":"one.test","expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+	l.confirm(r, r.Target, management.AllowCI, testDigest)
+	id := l.check(r, "accepted").Submission.JobID
+	events, err := l.queue.store.auditEvents(t.Context(), 100)
+	must(t, err)
+	found := false
+	for _, e := range events {
+		if e.Event == "ci-allow.accepted" {
+			found = e.Fingerprint == sshkeys.Display(testDigest) && e.Job == id
+		} else if e.Fingerprint != "" {
+			t.Errorf("%+v", e)
+		}
+	}
+	if !found {
+		t.Fatalf("%+v", events)
+	}
+	var out strings.Builder
+	must(t, (&Admin{l.s.db}).Export(t.Context(), &out))
+	if strings.Count(out.String(), `"requestId":"`+id+`","jobId":"`+id+`"`) != 1 || strings.Count(out.String(), `"fingerprint":"`+sshkeys.Display(testDigest)+`"`) != 1 || strings.Contains(out.String(), testDigest) {
+		t.Fatal(out.String())
+	}
 }
 
 func TestCIReads(t *testing.T) {
@@ -129,10 +197,10 @@ func TestCIReads(t *testing.T) {
 func TestTerminalEvent(t *testing.T) {
 	l, _, r := actionLab(t)
 	a := &Admin{l.s.db}
-	must(t, a.Event(t.Context(), "ci.install", r.Target))
+	must(t, a.Event(t.Context(), "ci.install", r.Target, testDigest))
 	events, err := l.queue.store.auditEvents(t.Context(), 5)
 	must(t, err)
-	if len(events) == 0 || events[0].Event != "ci.install" || events[0].Actor != "server" || events[0].Target != r.Target {
+	if len(events) == 0 || events[0].Event != "ci.install" || events[0].Actor != "server" || events[0].Target != r.Target || events[0].Fingerprint != sshkeys.Display(testDigest) {
 		t.Fatalf("%+v", events)
 	}
 }

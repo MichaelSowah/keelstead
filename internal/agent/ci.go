@@ -12,6 +12,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
 type ciHost interface {
@@ -54,7 +55,8 @@ func (a *authenticator) ciRead(ctx context.Context, r management.Request) (res m
 }
 
 // ciNow makes one change without the queue, so that a stolen key can be stopped
-// while a deployment runs. The audit log gets the site and never the key.
+// while a deployment runs. The audit log gets the site and the fingerprint of the
+// key, never the key.
 func (a *authenticator) ciNow(ctx context.Context, r management.Request) (management.Response, error) {
 	var empty management.Response
 	actor, _, err := a.authenticated(ctx, digest(r.Session), true)
@@ -81,7 +83,18 @@ func (a *authenticator) ciNow(ctx context.Context, r management.Request) (manage
 		res.Field = site.RefusedField(err)
 		return res, nil
 	}
-	// The change is done. A full disk must not hide its answer.
-	_, _ = a.s.db.ExecContext(context.WithoutCancel(ctx), "INSERT INTO audit(actor,event,target,outcome) VALUES(?,?,?,'accepted')", actor, ciEvents[r.Action], r.Target)
+	fingerprint := in.ID
+	if r.Action == management.CIAddKey {
+		k, _ := sshkeys.Parse([]byte(in.PublicKey))
+		fingerprint = k.Fingerprint
+	}
+	ctx = context.WithoutCancel(ctx)
+	_, err = a.s.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,?,?,?,'accepted')", actor, ciEvents[r.Action], r.Target, fingerprint)
+	if err != nil && r.Action == management.CIAddKey {
+		// Nobody gets a new key without an entry. Every other change is done, and
+		// a full disk must not hide its answer.
+		_, e := host.ManagementCIChange(ctx, r.Target, management.CIDiscardKey, management.CIInput{ID: fingerprint})
+		return empty, errors.Join(err, e)
+	}
 	return management.Response{Code: management.CIAccessRead, CIAccess: &page}, nil
 }

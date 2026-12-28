@@ -511,6 +511,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
 	}
+	if input.Operation == management.AllowCI {
+		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event='ci-allow.accepted'", input.Selection.CIKey, v.Job); err != nil {
+			return empty, err
+		}
+	}
 	if input.Publish {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO audit(actor,event,target,revision,request,job,outcome) VALUES(?,'loopback.publish',?,?,?,?, 'accepted')`, v.Actor, r.Target, v.Revision, v.Job, v.Job); err != nil {
 			return empty, err

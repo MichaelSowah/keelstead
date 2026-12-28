@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -144,21 +145,30 @@ func (m SiteManager) InstallCI(ctx context.Context, domain string, key sshkeys.K
 	if err = service.Install(ctx, s.ID, key); err != nil || k.State == inventory.KeyActive {
 		return s, err
 	}
-	if err = m.atOnce(ctx, func(db *inventory.Store) error { return db.InstallCIKey(s.ID, key.Fingerprint) }); err != nil {
+	if err = m.atOnce(ctx, func(db *inventory.Store) error {
+		return db.InstallCIKey(s.ID, key.Fingerprint, func() error { return m.auditTerminal(ctx, "ci.install", s.ID, key.Fingerprint) })
+	}); err != nil {
 		_, e := service.Remove(ctx, s.ID, key.Fingerprint)
 		return s, errors.Join(err, e)
 	}
-	m.auditTerminal(ctx, "ci.install", s.ID)
 	return s, nil
 }
 
-// auditTerminal adds to the log of the dashboard. The change is done, so a
-// server whose agent never ran, or a full disk, is no failure of it.
-func (m SiteManager) auditTerminal(ctx context.Context, event, target string) {
-	if a, err := agent.OpenAdmin(filepath.Join(m.host.data, "queue.db")); err == nil {
-		_ = a.Event(ctx, event, target)
-		a.Close()
+// auditTerminal adds to the log of the dashboard. A server whose agent never ran
+// has none.
+func (m SiteManager) auditTerminal(ctx context.Context, event, target, fingerprint string) error {
+	path := filepath.Join(m.host.data, "queue.db")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
+	a, err := agent.OpenAdmin(path)
+	if err == nil {
+		err = errors.Join(a.Event(ctx, event, target, fingerprint), a.Close())
+	}
+	if err != nil {
+		err = fmt.Errorf("cannot write the log of the dashboard: %w", err)
+	}
+	return err
 }
 
 // RemoveCI blocks a key for good and takes its line out. left reports another
@@ -195,6 +205,7 @@ func (m SiteManager) RemoveCI(ctx context.Context, domain, fingerprint string) (
 	case err != nil:
 		err = fmt.Errorf("the key may still work: %w", errors.Join(blocked, err))
 	}
-	m.auditTerminal(ctx, "ci.remove", s.ID)
+	// A right that is gone needs no log to be gone.
+	_ = m.auditTerminal(ctx, "ci.remove", s.ID, fingerprint)
 	return
 }

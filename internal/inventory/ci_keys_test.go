@@ -23,7 +23,7 @@ func addWaiting(t *testing.T, s *Store, item site.Site, n int) string {
 func addActive(t *testing.T, s *Store, item site.Site, n int) string {
 	t.Helper()
 	fp := addWaiting(t, s, item, n)
-	workerCheck(t, s.InstallCIKey(item.ID, fp))
+	workerCheck(t, s.InstallCIKey(item.ID, fp, nil))
 	return fp
 }
 
@@ -60,9 +60,9 @@ func TestCIKeyLife(t *testing.T) {
 	one := addWaiting(t, s, shop, 1)
 	refuses(t, CIKeyKnown, s.AddCIKey(other, "github", "ssh-ed25519 x", one))
 	refuses(t, CIKeyMissing, s.StopCIKey(shop.ID, one, false)) // It is discarded instead.
-	refuses(t, CIKeyNotReady, s.InstallCIKey(other.ID, one))
-	workerCheck(t, s.InstallCIKey(shop.ID, one))
-	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, one))
+	refuses(t, CIKeyNotReady, s.InstallCIKey(other.ID, one, nil))
+	workerCheck(t, s.InstallCIKey(shop.ID, one, nil))
+	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, one, nil))
 	refuses(t, CIKeyMissing, s.DiscardCIKey(shop.ID, one))
 	wantState(t, s, shop, one, "active")
 	refuses(t, CIKeyMissing, s.StopCIKey(other.ID, one, false))
@@ -70,7 +70,7 @@ func TestCIKeyLife(t *testing.T) {
 		workerCheck(t, s.StopCIKey(shop.ID, one, false))
 		wantState(t, s, shop, one, "stopped")
 	}
-	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, one))
+	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, one, nil))
 	workerCheck(t, s.AllowCIKey(shop.ID, one))
 	wantState(t, s, shop, one, "active")
 	refuses(t, CIKeyMissing, s.AllowCIKey(shop.ID, one))
@@ -104,7 +104,7 @@ func TestCIKeyLimits(t *testing.T) {
 	// A key that ended makes room, and cannot be installed any more.
 	rows{t, s}.must("UPDATE ci_keys SET ends_at=datetime('now','-1 second') WHERE fingerprint=?", print(0))
 	wantState(t, s, shop, print(0), "none")
-	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, print(0)))
+	refuses(t, CIKeyNotReady, s.InstallCIKey(shop.ID, print(0), nil))
 	addWaiting(t, s, shop, 90)
 	var hours float64
 	workerCheck(t, s.db.QueryRow("SELECT (julianday(ends_at)-julianday('now'))*24 FROM ci_keys WHERE fingerprint=?", print(90)).Scan(&hours))
@@ -116,9 +116,9 @@ func TestCIKeyLimits(t *testing.T) {
 		addActive(t, s, shop, n)
 	}
 	extra := addWaiting(t, s, shop, 80)
-	refuses(t, CITooActive, s.InstallCIKey(shop.ID, extra))
+	refuses(t, CITooActive, s.InstallCIKey(shop.ID, extra, nil))
 	workerCheck(t, s.StopCIKey(shop.ID, print(0), false))
-	workerCheck(t, s.InstallCIKey(shop.ID, extra))
+	workerCheck(t, s.InstallCIKey(shop.ID, extra, nil))
 	refuses(t, CITooActive, s.AllowCIKey(shop.ID, print(0)))
 
 	// Keys from before the list take no room, and need none.

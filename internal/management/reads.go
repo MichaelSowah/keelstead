@@ -378,6 +378,8 @@ type AuditEvent struct {
 	Job      string `json:"job"`
 	Outcome  string `json:"outcome"`
 	Count    int    `json:"count"`
+	// Fingerprint names the key of CI that the event is about.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // AuditEvents are the event codes the audit read returns.

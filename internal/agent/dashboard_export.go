@@ -92,6 +92,7 @@ func (a *authenticator) exportRows(ctx context.Context, d [32]byte, w exportBoun
 				rows.Close()
 				return nil, e
 			}
+			r.name()
 			r.Time = time.Unix(at, 0).UTC().Format(time.RFC3339)
 			line, e := json.Marshal(r)
 			if e != nil || len(line) > 1024 {

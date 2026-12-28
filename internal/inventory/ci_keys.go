@@ -215,14 +215,18 @@ func (s *Store) DiscardCIKey(siteID, fingerprint string) error {
 	})
 }
 
-// InstallCIKey activates a key after its line is in root's file.
-func (s *Store) InstallCIKey(siteID, fingerprint string) error {
+// InstallCIKey activates a key after its line is in root's file. If record
+// fails, the key goes on waiting.
+func (s *Store) InstallCIKey(siteID, fingerprint string, record func() error) error {
 	return s.changeCI(func(tx *sql.Tx) error {
 		if err := keyRoom(tx, siteID, KeyActive); err != nil {
 			return err
 		}
 		r, err := tx.Exec("UPDATE ci_keys SET state='active',installed=1,ends_at=NULL WHERE site_id=? AND fingerprint=? AND state='waiting'", siteID, fingerprint)
-		return changed(r, err, CIKeyNotReady)
+		if err = changed(r, err, CIKeyNotReady); err != nil || record == nil {
+			return err
+		}
+		return record()
 	})
 }
 

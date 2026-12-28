@@ -835,6 +835,38 @@ func TestTerminalKeysInTheLog(t *testing.T) {
 			t.Fatal(event, log.String())
 		}
 	}
+	if strings.Count(log.String(), sshkeys.Display(k.Fingerprint)) != 2 {
+		t.Fatal(log.String())
+	}
+}
+
+// A key that cannot be logged is not installed. It is removed all the same.
+func TestTerminalKeysWithoutALog(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	_, stop := labAgent(t, c.SiteManager)
+	stop()
+	there := c.install(t, s, "github")
+	path := filepath.Join(c.host.data, "queue.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	must(t, err)
+	_, err = db.Exec("CREATE TRIGGER full BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'disk full'); END")
+	must(t, errors.Join(err, db.Close()))
+	k := ciTestKey(t)
+	c.change(t, s, management.CIAddKey, management.CIInput{Name: "new", PublicKey: k.Line})
+	if _, err = c.InstallCI(t.Context(), s.Domain, k); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+	if keyState(c.page(t, s), k) != "waiting" || strings.Contains(string(read(t, c.file)), k.Line) {
+		t.Fatal("installed without a log")
+	}
+	if _, _, err = c.RemoveCI(t.Context(), s.Domain, there.Fingerprint); err != nil || strings.Contains(string(read(t, c.file)), there.Line) {
+		t.Fatal(err)
+	}
+	// A server whose agent never ran has no log yet.
+	must(t, os.Remove(path))
+	_, err = c.InstallCI(t.Context(), s.Domain, k)
+	must(t, err)
 }
 
 func TestPublicIPv4(t *testing.T) {
