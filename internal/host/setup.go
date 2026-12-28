@@ -26,7 +26,6 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
-	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
@@ -43,10 +42,9 @@ type siteTools struct {
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
 	archives func(context.Context) (io.ReadWriteCloser, error)
-	// images are the PHP images of this release, and packages installs the
-	// packages of a project. Only tests set them.
+	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
-	packages func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error)
+	packages packageTools
 	// partial lets a test save or retire a site although its files are not in
 	// a backup yet. It goes away in Step E of v0.4.5.
 	partial bool

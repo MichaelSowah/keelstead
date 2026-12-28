@@ -286,7 +286,7 @@ func TestSnapshotKilledOwner(t *testing.T) {
 		m := SiteManager{host: l, supported: func() error { return nil }}
 		ctx := agent.WithProgress(t.Context(), func(step string) {
 			if step == "copying lost.test" {
-				must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL))
+				killCrashChild()
 			}
 		})
 		_, e := m.Backup(ctx, "", "test")

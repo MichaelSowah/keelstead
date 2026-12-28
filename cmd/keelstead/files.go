@@ -217,6 +217,17 @@ func showCheck(out io.Writer, c management.FileCheck) {
 		if r.Limit != 0 || r.Found != 0 {
 			fmt.Fprintf(out, "Limit: %d, found: %d\n", r.Limit, r.Found)
 		}
+		for _, d := range [][2]string{{"Host", r.Host}, {"Package", strings.TrimSpace(r.Package + " " + r.Version)}, {"Extension", r.Extension}, {"Needs", r.Needs}, {"Tried with PHP", r.PHP}} {
+			if d[1] != "" {
+				fmt.Fprintf(out, "%s: %q\n", d[0], d[1])
+			}
+		}
+		if r.Output != "" {
+			fmt.Fprintln(out, "Composer wrote:")
+			for line := range strings.Lines(r.Output) {
+				fmt.Fprintf(out, "  %q\n", strings.TrimRight(line, "\r\n"))
+			}
+		}
 		if r.Until != "" {
 			fmt.Fprintln(out, "Again at:", r.Until)
 		}

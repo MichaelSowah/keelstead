@@ -16,28 +16,30 @@ func TestParseAccess(t *testing.T) {
 		action, body, field string
 		ok                  bool
 	}{
-		{"access-add_preview", `{"kind":"github","name":"Example-Org","token":"x"}`, "", true},
-		{"access-add_preview", `{"kind":"composer","name":"Repo.Example.com","username":"robot","token":"x"}`, "", true},
+		{"access-add_preview", `{"kind":"github","name":"Example-Org","token":"xxxxxxxx"}`, "", true},
+		{"access-add_preview", `{"kind":"composer","name":"Repo.Example.com","username":"robot","token":"xxxxxxxx"}`, "", true},
 		{"access-add_preview", `{"kind":"composer","name":"cdn.example.com"}`, "", true},
 		{"access-add_preview", `{"kind":"github","name":"Example-Org"}`, "token", false},
-		{"access-add_preview", `{"kind":"github","name":"Example-Org","username":"a","token":"x"}`, "username", false},
-		{"access-add_preview", `{"kind":"composer","name":"a.example","username":"a:b","token":"x"}`, "username", false},
+		{"access-add_preview", `{"kind":"github","name":"Example-Org","username":"a","token":"xxxxxxxx"}`, "username", false},
+		{"access-add_preview", `{"kind":"composer","name":"a.example","username":"a:b","token":"xxxxxxxx"}`, "username", false},
 		{"access-add_preview", `{"kind":"composer","name":"a.example","token":""}`, "token", false},
 		{"access-add_preview", `{"kind":"composer","name":"a.example","token":"a\nb"}`, "token", false},
 		{"access-add_preview", `{"kind":"composer","name":"a.example","token":"` + strings.Repeat("x", MaxToken+1) + `"}`, "token", false},
-		{"access-add_preview", `{"kind":"github","name":"a/b","token":"x"}`, "name", false},
-		{"access-add_preview", `{"kind":"composer","name":"https://a.example","token":"x"}`, "name", false},
-		{"access-add_preview", `{"kind":"composer","name":"10.0.0.1","token":"x"}`, "name", false},
-		{"access-add_preview", `{"kind":"composer","name":"a.example:8443","token":"x"}`, "name", false},
-		{"access-add_preview", `{"kind":"composer","name":"localhost","token":"x"}`, "name", false},
-		{"access-add_preview", `{"kind":"gitlab","name":"a","token":"x"}`, "kind", false},
-		{"access-add_preview", `{"kind":"github","name":"a","token":"x","withToken":true}`, "", false},
+		{"access-add_preview", `{"kind":"composer","name":"a.example","token":"1234567"}`, "token", false},
+		{"access-add_preview", `{"kind":"github","name":"a/b","token":"xxxxxxxx"}`, "name", false},
+		{"access-add_preview", `{"kind":"composer","name":"https://a.example","token":"xxxxxxxx"}`, "name", false},
+		{"access-add_preview", `{"kind":"composer","name":"10.0.0.1","token":"xxxxxxxx"}`, "name", false},
+		{"access-add_preview", `{"kind":"composer","name":"a.example:8443","token":"xxxxxxxx"}`, "name", false},
+		{"access-add_preview", `{"kind":"composer","name":"localhost","token":"xxxxxxxx"}`, "name", false},
+		{"access-add_preview", `{"kind":"gitlab","name":"a","token":"xxxxxxxx"}`, "kind", false},
+		{"access-add_preview", `{"kind":"github","name":"a","token":"xxxxxxxx","withToken":true}`, "", false},
 		{"access-add", `{"kind":"github","name":"a"` + draft + hash, "", true},
 		{"access-add", `{"kind":"github","name":"a"` + hash, "", false},
-		{"access-add", `{"kind":"github","name":"a","token":"x"` + draft + hash, "", false},
+		{"access-add", `{"kind":"github","name":"a","token":"xxxxxxxx"` + draft + hash, "", false},
 		{"access-add", `{"kind":"github","name":"a","withToken":true` + draft + hash, "", false},
-		{"access-replace_preview", `{"credentialId":"` + id + `","username":"robot","token":"x"}`, "", true},
-		{"access-replace_preview", `{"credentialId":"` + id + `","name":"other","token":"x"}`, "", false},
+		{"access-replace_preview", `{"credentialId":"` + id + `","username":"robot","token":"xxxxxxxx"}`, "", true},
+		{"access-replace_preview", `{"credentialId":"` + id + `","token":"1234567"}`, "token", false},
+		{"access-replace_preview", `{"credentialId":"` + id + `","name":"other","token":"xxxxxxxx"}`, "", false},
 		{"access-replace", `{"credentialId":"` + id + `"` + draft + hash, "", true},
 		{"access-remove_preview", `{"credentialId":"` + id + `"}`, "", true},
 		{"access-remove_preview", `{"credentialId":"x"}`, "", false},
@@ -50,7 +52,7 @@ func TestParseAccess(t *testing.T) {
 		if ok && (in.Token != nil || strings.Contains(tc.body, `"token"`) != (len(in.Secret) > 0)) {
 			t.Errorf("%s %.90s: the token is where a text can get it", tc.action, tc.body)
 		}
-		if data, _ := json.Marshal(in); ok && strings.Contains(string(data), `"x"`) {
+		if data, _ := json.Marshal(in); ok && strings.Contains(string(data), `xxxxxxxx`) {
 			t.Error("the token is in", string(data))
 		}
 	}

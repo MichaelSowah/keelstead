@@ -165,6 +165,9 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	}
 	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
 	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
+	for _, code := range got.Notices {
+		r.rec.View.Notices = append(r.rec.View.Notices, management.CheckNotice{Code: code, Items: []string{}})
+	}
 	return nil
 }
 

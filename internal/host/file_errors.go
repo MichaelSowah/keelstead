@@ -6,10 +6,12 @@ package host
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/archive"
+	"github.com/keelstead/keelstead/internal/composer"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/management"
 )
@@ -23,7 +25,10 @@ func checkRefusal(err error) error {
 	var known *management.CheckRefusal
 	var code agent.Refusal
 	var asked *github.Error
+	var packages *composer.Refusal
 	switch {
+	case errors.As(err, &packages):
+		return packagesRefusal(packages)
 	case err == nil || errors.As(err, &known) || errors.As(err, &code):
 		return err
 	case archive.Reason(err) != nil:
@@ -48,6 +53,26 @@ func checkRefusal(err error) error {
 		return &management.CheckRefusal{Code: "time_limit", Text: "it took too long"}
 	}
 	return err
+}
+
+// shownOutput is how much of Composer's output a check keeps.
+const shownOutput = 16 << 10
+
+// packagesRefusal keeps everything that the screen names. A limit counts the
+// same things here as for an archive.
+func packagesRefusal(r *composer.Refusal) *management.CheckRefusal {
+	out := &management.CheckRefusal{Code: r.Code, Reason: r.Reason, Limit: r.Limit, Found: r.Measured, Command: r.Command, Host: r.Host, Package: r.Package, Version: r.Version,
+		Extension: r.Extension, Needs: r.Needs, PHP: r.PHP, Available: r.Available, Output: r.Output, OutputCut: r.Cut, Text: strings.TrimPrefix(r.Error(), r.Code+": ")}
+	if r.What != "" {
+		out.Reason = r.What
+		if r.What == "bytes" {
+			out.Reason = archive.UnpackedBytes
+		}
+	}
+	if more := len(out.Output) - shownOutput; more > 0 {
+		out.Output, out.OutputCut = strings.ToValidUTF8(out.Output[more:], ""), true
+	}
+	return out
 }
 
 // resultOf is the refusal that the record of a check keeps. An error that

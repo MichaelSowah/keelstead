@@ -85,7 +85,7 @@ func validSealed(r Request, actor string) bool {
 				return false
 			}
 			if sel.Kind == "github" {
-				token := "x"
+				token := "xxxxxxxx" // As long as a secret must be.
 				sel.Token = &token
 			}
 		}

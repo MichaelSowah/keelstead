@@ -90,6 +90,8 @@ func TestFilesCommand(t *testing.T) {
 	f.page = management.SiteFiles{Source: site.Source{Repository: "acme/shop", Branch: "main"}, Checks: []management.FileCheck{checkSample, failed}}
 	run(0, []string{"list", domain}, "acme/shop, branch main", "one", "ready", "failed", "commit aaaaaaa")
 	run(0, []string{"show", domain, "two"}, "archive_refused unsafe_name", `"../a"`)
+	f.page.Checks[1].Refusal = &management.CheckRefusal{Code: "package_harmful", Host: "repo.example.com", Package: "acme/x", Version: "1.0.0", Reason: "it steals", Output: "one\n\x1b[31mtwo\n"}
+	run(0, []string{"show", domain, "two"}, "package_harmful it steals", `Host: "repo.example.com"`, `Package: "acme/x 1.0.0"`, "Composer wrote:", `"\x1b[31mtwo"`)
 	run(1, []string{"show", domain, "three"}, "No such check")
 	f.page = management.SiteFiles{Reason: "files_upgrade", Upgrade: "keelstead inventory upgrade --to=33"}
 	run(1, []string{"list", domain}, "Run this first: keelstead inventory upgrade --to=33")
