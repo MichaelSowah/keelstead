@@ -56,9 +56,11 @@ table inet keelstead_composer {
 `
 
 // Docker does not need this unit. Without the rules no Composer starts. The
-// usual file of nftables.service removes all rules, so this unit follows it.
+// usual file of nftables.service removes all rules, so this unit follows it. It
+// loads the rules of the sites again too. Their own unit cannot follow: Docker
+// requires it, so a restart of it restarts Docker and with it every site.
 const packageUnit = `[Unit]
-Description=Keelstead Composer network policy
+Description=Keelstead Composer network policy, and all Keelstead rules after nftables.service
 After=nftables.service
 PartOf=nftables.service
 ReloadPropagatedFrom=nftables.service
@@ -67,7 +69,9 @@ Before=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/keelstead-network.nft
 ExecStart=/usr/sbin/nft -f /etc/keelstead-composer.nft
+ExecReload=/usr/sbin/nft -f /etc/keelstead-network.nft
 ExecReload=/usr/sbin/nft -f /etc/keelstead-composer.nft
 
 [Install]
@@ -87,6 +91,20 @@ func nft(ctx context.Context, input string, args ...string) (string, error) {
 		return "", errors.New("nft failed; check the network rules of this server")
 	}
 	return string(out), nil
+}
+
+// listRules reads live rules. This can fail once while Docker changes its own.
+func listRules(ctx context.Context, run nftCommand, args ...string) (string, error) {
+	once := func() (string, error) {
+		short, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return run(short, "", append([]string{"-y", "list"}, args...)...)
+	}
+	out, err := once()
+	if err != nil && sleep(ctx, 250*time.Millisecond) == nil {
+		out, err = once()
+	}
+	return out, err
 }
 
 func (f networkFiles) protectPackages(out io.Writer, run func(io.Writer, string, ...string) error) error {
@@ -124,7 +142,7 @@ func (f networkFiles) packagesReady(ctx context.Context, run nftCommand) error {
 			return fmt.Errorf("%w; run %s: %v", ErrPackageWarning, protectCommand, err)
 		}
 	}
-	live, err := run(ctx, "", "-y", "list", "table", "inet", packageTable)
+	live, err := listRules(ctx, run, "table", "inet", packageTable)
 	if err != nil {
 		return fmt.Errorf("%w; run %s: %v", ErrPackageWarning, protectCommand, err)
 	}
@@ -165,9 +183,9 @@ func openPackages(ctx context.Context, run nftCommand, addresses []netip.Addr, l
 // packagesOpen reports whether the addresses are still open. They are not after
 // somebody loaded the rules again, and then a download would only hang.
 func packagesOpen(ctx context.Context, run nftCommand, addresses []netip.Addr) error {
-	live, err := run(ctx, "", "-y", "list", "set", "inet", packageTable, "open")
+	live, err := listRules(ctx, run, "set", "inet", packageTable, "open")
 	if err == nil && slices.ContainsFunc(addresses, func(a netip.Addr) bool { return !strings.Contains(live, a.String()) }) {
-		err = &composer.Refusal{Code: composer.NetworkPolicy, Command: protectCommand, Reason: "the network rules of this server were loaded again while Composer ran; try again"}
+		err = &composer.Refusal{Code: composer.NetworkPolicy, Reason: "the network rules of this server were loaded again while Composer ran; try again"}
 	}
 	return err
 }

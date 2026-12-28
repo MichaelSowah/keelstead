@@ -51,7 +51,7 @@ keelstead network protect --apply
 keelstead doctor
 ```
 
-This writes `/etc/keelstead-composer.nft` and `keelstead-composer.service`. The rules of the sites stay as they are, and nothing restarts. Repeat the first `install` with every release that brings another Composer: Keelstead accepts only the exact file of its own release.
+This writes `/etc/keelstead-composer.nft` and `keelstead-composer.service`. The rules of the sites stay as they are, and nothing restarts. The new service also loads the rules of the sites again after a restart or reload of `nftables.service`. Until you run this, `keelstead doctor` warns. Repeat the first `install` with every release that brings another Composer: Keelstead accepts only the exact file of its own release.
 
 ## Upgrading a v0.1.6 test host
 
