@@ -338,11 +338,11 @@ func TestCIBeforeUpgrade(t *testing.T) {
 	c.appendLine(t, oldLineOf(oldGrant(s, "local", k), k))
 	file := read(t, c.file)
 	p := c.page(t, s)
-	if p.Reason != "upgrade_needed" || !strings.HasPrefix(p.Upgrade, "keelstead inventory upgrade --to=") || p.Workflow != "" || len(p.Keys) != 0 {
+	if p.Reason != "upgrade_needed" || !strings.HasPrefix(p.UpgradeCommand, "keelstead inventory upgrade --to=") || p.Workflow != "" || len(p.Keys) != 0 {
 		t.Fatalf("%+v", p)
 	}
 	list, err := c.ManagementCIKeys(t.Context())
-	if err != nil || list.Upgrade != p.Upgrade || list.Items == nil {
+	if err != nil || list.UpgradeCommand != p.UpgradeCommand || list.Items == nil {
 		t.Fatal(list, err)
 	}
 	for action, in := range map[string]management.CIInput{management.CIAddKey: {Name: "x", PublicKey: k.Line}, management.CIStopKey: {ID: k.Fingerprint}, management.CISetAddress: {Host: "a.example", Port: 22}, management.CICommandsOff: {}} {

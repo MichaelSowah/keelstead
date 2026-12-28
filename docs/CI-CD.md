@@ -43,30 +43,56 @@ The page has a list of keys, the values for GitHub, and a ready workflow for thi
    It asks the SSH service where root's keys are, adds one line there and changes no SSH setting. The other lines, the owner and the rights of the file stay as they are.
 3. **Copy the values and the files** of the page to GitHub. The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust.
 
-A site can have 5 waiting and 10 active keys. The new line in root's file names only the site and the key. It works only while the list in Keelstead allows it, and survives a new main name.
+A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not count. The new line in root's file names only the site and the key. It works only while the list in Keelstead allows it, and survives a new main name.
 
 | State | Meaning |
 |---|---|
 | `waiting` | Not installed yet. It ends after 24 hours. You can discard it. |
 | `active` | It can read the status and deploy an image from the approved repository. |
-| `stopped` | It is refused at once with `stopped_key`, also in the middle of a deployment until the new version goes online. |
-| `old` | It has a line made with `ci key`. It works as before, and you can stop it. |
+| `stopped` | It is refused at once with `stopped_key`, also in the middle of a deployment. If visitors are just being switched, they go back to the earlier version. |
+| `old` | It has a line made with `ci key`. It works as before, and you can stop it. With the reason `no_line`, it deployed before, but its line is gone. |
 
-- **Stop** needs no password. **Allow again** does.
+- **Stop** needs no password. **Allow again** does. A stop also works while a deployment runs, and if the SSH service or the log does not answer.
 - **Put online stops the keys of a private site**, with the reason `went_online`. They were made for something only you could see. Allow them again, or make new ones. An `old` key can't be allowed again after that, because its line names the old address.
-- **Remove** a key as root with the command that the page shows. The key is blocked for good first, then its line is taken out. If someone puts the line back by hand, it opens nothing.
+- **Remove** a key as root with the command that the page shows. The key is blocked for good first, then its line is taken out. If someone puts the line back by hand, it opens nothing. The command also takes out a line that the list does not know, for example after an interrupted installation. If one half fails, it does the other half and says so.
+- **The log** in the dashboard names the fingerprint of the key for every change. A key is not added or installed if its entry cannot be written.
+- **A restore of the server ends every key**, also those made with `ci key` and also when the backup is older than schema 34. The lines can still be in root's file if it is the same machine, but they open nothing. Add new keys, or run `ci key` again and use the line it prints. A single site that you import gets a new ID, so earlier lines never fit it. This needs a restore done with v0.4.6 or later. An older version does not know what was stopped since, so take the lines out of root's file yourself before you restore with it.
 - **Run saved commands** can be switched on for a site, with a password. This version only stores the choice.
 
-`ci install` refuses and changes nothing in these cases:
+### What the page says
 
-| The page and the command say | Reason |
-|---|---|
-| `root_login` | The SSH service lets root use no key, or not run this program with one. |
-| `keys_program` | Another program supplies root's keys (`AuthorizedKeysCommand`). |
-| `keys_file` | Root's file is a link, belongs to someone else, or others can write to it. |
-| `ssh_unavailable` | The settings of the SSH service cannot be read. |
+One table for every reason. DOMAIN is the main name of the site. The page never runs a command by itself.
+
+| Where | Reason | Sentence | Command |
+|---|---|---|---|
+| The page | `upgrade_needed` | Keys in the dashboard need a newer inventory. | The one in `upgradeCommand` |
+| The page | `static`, `proxy` | CI deploys an image, and this site has none. | None |
+| The page | `not_online` | Put the first version online yourself. A key never decides who sees a site. | None. Use **Put online** or **Deploy**. |
+| The page | `site_stopped` | Start the site first. | `keelstead site start DOMAIN` |
+| `ssh` | `root_login` | Root cannot log in with a key on this server, or not run this program with one. | `sshd -T -C user=root,host=x,addr=203.0.113.1` shows the settings |
+| `ssh` | `keys_program` | Another program supplies root's keys, so a line in the file could be ignored. | The same. See `authorizedkeyscommand`. |
+| `ssh` | `accept_env` | The SSH service takes variables from a client that could change what the program does. | The same. See `acceptenv`. |
+| `ssh` | `keys_file` | Root's file with keys is a link, belongs to someone else, or others can write to it. | `ls -l /root/.ssh` |
+| `ssh` | `ssh_unavailable` | The settings of the SSH service cannot be read. | `sshd -t` shows what is wrong |
+| A key | `went_online` | The site went online since. Allow the key again, or make a new one. | None. **Allow again** needs the password. |
+| A key | `address_changed` | The line names the earlier address or visibility. Make a new key. | The one in `remove` |
+| A key | `no_line` | The key deployed before, but its line is no longer in root's file. | The one in `remove` blocks it for good |
+| A key | `waiting` (its state) | Install this key as root. It ends at `endsAt`. | The one in `install` |
+| An answer | `key_known` | This key was already used in Keelstead. Make a new one. | None |
+| An answer | `key_missing` | There is no such key any more. | None |
+| An answer | `key_not_waiting` | The 24 hours are over. Make a new key. | None |
+| An answer | `too_many_waiting`, `too_many_keys` | 5 keys wait, or 10 are active. Discard or stop one. | None |
+| An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
+| An answer | `unavailable` | The change was not made. After **Add**: without an entry in the log, no key is added. | `keelstead doctor` |
+| `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
+
+The reasons under `ssh` stop only a new key: `ci install` refuses with the same sentence and changes nothing. Keys that are installed keep working, and the page still lists them, stops them and shows how to remove them. If the settings cannot be read, it looks in root's usual files.
+
+`accept_env` allows `LANG`, names that begin with `LC_`, `COLORTERM` and `NO_COLOR`. Ubuntu 24.04 accepts the first two by default, and newer systems the others too.
 
 A key that is already in root's file, in any form, is refused too. SSH uses the first line it finds, so a second one could be ignored.
+
+Keelstead replaces root's file in one step and checks what it took out, so a change that another program makes at the same moment is not lost. On a file system that cannot swap two files, a file that another program puts there in that same instant can be lost.
 
 The SSH service must stay as it is for this. Keelstead never loosens it. If root may not log in with a key on your server, deploy from the dashboard.
 
@@ -172,8 +198,8 @@ The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates
 | Tests, smoke check or publication fail | Stop before SSH. Keep the previous image active. |
 | Unauthorized repository, floating tag or stale revision | Reject before pulling. Review the site policy and current revision. |
 | Candidate fails readiness | Keep the existing route. Inspect `keelstead site status DOMAIN` and `keelstead ci history DOMAIN` on the host. |
-| Connection lost | Read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
-| `stopped_key` | Someone stopped the key, or the site went online. Allow it again on the page **Set up CI**. |
+| Connection lost | The workflow of the page asks for up to 20 minutes, which is longer than a deployment can wait and work. If the version still starts then, it says **Not known yet**. By hand, read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
+| `stopped_key` | Someone stopped the key, or the site went online. Allow it again on the page **Set up CI**. After a restore of the server, make a new key. |
 | An open candidate remains | The operator verifies its identity and either activates or discards it. An SSH grant cannot manage a pending candidate or run migrations. |
 | A healthy deployment needs reversing | Use the operator's [rollback command](CLI.md#routing-and-rollback) with a reviewed revision. |
 

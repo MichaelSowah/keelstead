@@ -111,7 +111,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		}
 		if !ready {
 			out.Reason = management.CIUpgradeNeeded
-			out.Upgrade, err = db.NextStep()
+			out.UpgradeCommand, err = db.NextStep()
 			return err
 		}
 		if rows, err = db.CIKeys(s.ID); err != nil {
@@ -127,7 +127,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		out.Reason = ciReason(s)
 		return err
 	})
-	if err != nil || out.Upgrade != "" || s.Direct() {
+	if err != nil || out.UpgradeCommand != "" || s.Direct() {
 		return out, err
 	}
 	look := m.ssh().Look(ctx)
@@ -216,7 +216,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 			return err
 		}
 		if !ready {
-			out.Upgrade, err = db.NextStep()
+			out.UpgradeCommand, err = db.NextStep()
 			return err
 		}
 		if rows, err = db.CIKeys(""); err != nil {
@@ -231,7 +231,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 		}
 		return err
 	})
-	if err != nil || out.Upgrade != "" {
+	if err != nil || out.UpgradeCommand != "" {
 		return out, err
 	}
 	look := m.ssh().Look(ctx)

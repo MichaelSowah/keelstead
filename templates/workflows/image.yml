@@ -110,7 +110,7 @@ jobs:
             if ((code == 0)); then return 0; fi
             cat "$tmp/errors" >&2
             if grep -q '^stopped_key:' "$tmp/errors"; then
-              fail "This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI."
+              fail "This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key."
             fi
             return "$code"
           }

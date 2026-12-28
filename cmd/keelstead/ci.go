@@ -125,7 +125,7 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 		}
 	}
 	if errors.Is(err, inventory.CIStoppedKey) {
-		fmt.Fprintln(errs, "stopped_key: This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI.")
+		fmt.Fprintln(errs, "stopped_key: This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key.")
 		return 1
 	}
 	if err != nil {

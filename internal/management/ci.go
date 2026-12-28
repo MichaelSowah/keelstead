@@ -105,26 +105,27 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 }
 
 // CIAccess is the page Set up CI of one site. Reason says why it cannot be used
-// now, and Upgrade is the command for upgrade_needed. SSH says why a key would
-// not work on this server: root_login, keys_program, keys_file or
-// ssh_unavailable. Files are the build files that the workflow for images needs.
+// now, and UpgradeCommand is what to run for upgrade_needed. SSH says why a new
+// key would not work on this server: root_login, keys_program, accept_env,
+// keys_file or ssh_unavailable. docs/CI-CD.md has the sentence for each. Files are the build files that the workflow for images needs.
 type CIAccess struct {
-	Kind         string    `json:"kind"`
-	Host         string    `json:"host"`
-	Port         int       `json:"port"`
-	Keys         []CIKey   `json:"keys"`
-	Values       []CIValue `json:"values"`
-	Workflow     string    `json:"workflow"`
-	WorkflowPath string    `json:"workflowPath"`
-	Files        []CIFile  `json:"files,omitempty"`
-	RunCommands  bool      `json:"runCommands"`
-	LastUse      string    `json:"lastUse,omitempty"`
-	Reason       string    `json:"reason,omitempty"`
-	Upgrade      string    `json:"upgrade,omitempty"`
-	SSH          string    `json:"ssh,omitempty"`
+	Kind           string    `json:"kind"`
+	Host           string    `json:"host"`
+	Port           int       `json:"port"`
+	Keys           []CIKey   `json:"keys"`
+	Values         []CIValue `json:"values"`
+	Workflow       string    `json:"workflow"`
+	WorkflowPath   string    `json:"workflowPath"`
+	Files          []CIFile  `json:"files,omitempty"`
+	RunCommands    bool      `json:"runCommands"`
+	LastUse        string    `json:"lastUse,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
+	UpgradeCommand string    `json:"upgradeCommand,omitempty"`
+	SSH            string    `json:"ssh,omitempty"`
 }
 
-// CIKey is one key. State is waiting, active, stopped or old. Install and
+// CIKey is one key. State is waiting, active, stopped or old. Reason is
+// went_online, address_changed or, for an old one, no_line. Install and
 // Remove are the commands that root runs in the terminal.
 type CIKey struct {
 	ID          string `json:"id"`
@@ -153,9 +154,9 @@ type CIFile struct {
 
 // CIKeyList are the keys of all sites.
 type CIKeyList struct {
-	Items   []SiteCIKey `json:"items"`
-	Upgrade string      `json:"upgrade,omitempty"`
-	SSH     string      `json:"ssh,omitempty"`
+	Items          []SiteCIKey `json:"items"`
+	UpgradeCommand string      `json:"upgradeCommand,omitempty"`
+	SSH            string      `json:"ssh,omitempty"`
 }
 
 type SiteCIKey struct {

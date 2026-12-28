@@ -479,7 +479,7 @@ keelstead ci remove DOMAIN --key='SHA256:...'
 ```
 
 - `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
-- `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. It says so if another line with the same key stays, for example one of your own.
+- `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. A line for this site goes in any case, also if the key ended before its installation was finished or if the list cannot be written. The command then says what is missing. It also says so if another line with the same key stays, for example one of your own.
 
 Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history.
 
@@ -1002,7 +1002,7 @@ keelstead doctor
 
 Every key that has deployed before gets into the list as `old`. The upgrade restarts no site and does not touch the SSH file. An interrupted upgrade leaves 33 or 34 complete. Repeat the command to see which.
 
-After a restore from a backup, every key in the list is removed for good, and the address and the switch for commands are gone. They belonged to the old server. Add new keys.
+After a restore from a backup, every key is removed for good, and the address and the switch for commands are gone. They belonged to the old server. That also ends keys the backup does not know, and it stays so if the backup is on schema 32 or 33 and you upgrade later. Add new keys, or below schema 34 run `ci key` again.
 
 ### Recover an interrupted SQLite write
 
