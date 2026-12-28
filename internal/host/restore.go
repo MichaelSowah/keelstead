@@ -486,6 +486,9 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		if e = m.requireServices(); e != nil {
 			return e
 		}
+		if e = m.openVersion(ctx, db, &s, env); e != nil {
+			return e
+		}
 		s.Candidate.ContainerID, e = d.Create(ctx, s, env)
 		if s.Candidate.ContainerID != "" {
 			launched = append(launched, s)

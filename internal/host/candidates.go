@@ -170,8 +170,15 @@ func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error 
 // folderRefusal keeps the reason for the agent and dashboard.
 func folderRefusal(err error) error {
 	var code site.FolderError
-	if errors.As(err, &code) {
+	var folders site.FoldersError
+	var files site.FilesError
+	switch {
+	case errors.As(err, &code):
 		return errors.Join(agent.Refusal(code), err)
+	case errors.As(err, &folders):
+		return errors.Join(agent.Refusal(folders), err)
+	case errors.As(err, &files):
+		return errors.Join(agent.Refusal(files), err)
 	}
 	return err
 }
@@ -195,7 +202,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
-	next := site.Candidate{Image: r.Image, Folder: r.Folder}
+	next := site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err
 	}
@@ -294,6 +301,9 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	env, err := m.environment(db, s, *c)
 	if err != nil {
 		return failed("configuration failed", err)
+	}
+	if err = m.openVersion(ctx, db, &s, env); err != nil {
+		return failed("files not ready", folderRefusal(err))
 	}
 	c.ContainerID, err = docker.Create(ctx, s, env)
 	if err != nil {

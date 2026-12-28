@@ -146,8 +146,11 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if _, err = tx.Exec("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,?,?)", id, item.ID, expected, image); err != nil {
 		return c, err
 	}
-	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: r.Folder, Label: r.Label, Names: r.Names, Serving: r.Serving}
+	c = site.Candidate{ID: id, Image: image, Step: "pulling", Config: item.Config, Folder: r.Folder, Label: r.Label, Names: r.Names, Serving: r.Serving, Tree: r.Tree.Choice()}
 	if err = saveFolder(tx, item, id, c); err != nil {
+		return site.Candidate{}, err
+	}
+	if err = saveTree(tx, item, c); err != nil {
 		return site.Candidate{}, err
 	}
 	if err = saveDetails(tx, id, r); err != nil {

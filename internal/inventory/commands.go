@@ -323,7 +323,7 @@ func keepVersion(tx *sql.Tx, from, to string) error {
 }
 
 // KeepVersion does this for a setup that starts its checked release anew. It
-// takes the newest version of the site with the same image and folder, and
+// takes the newest version of the site with the same code and folder, and
 // reports false if that one did not finish.
 func (s *Store) KeepVersion(item site.Site, c site.Candidate) (bool, error) {
 	ready, err := s.CommandsReady()
@@ -333,10 +333,14 @@ func (s *Store) KeepVersion(item site.Site, c site.Candidate) (bool, error) {
 	if done, known, err := s.VersionDone(c.ID); err != nil || known {
 		return done, err
 	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return false, err
+	}
 	var from string
 	err = s.db.QueryRow(`SELECT r.job_id FROM release_commands r JOIN candidates c ON c.job_id=r.job_id
  LEFT JOIN release_folders f ON f.job_id=r.job_id
- WHERE r.site_id=? AND c.image=? AND COALESCE(f.folder,'')=? ORDER BY r.rowid DESC LIMIT 1`, item.ID, c.Image, c.Folder).Scan(&from)
+ WHERE r.site_id=? AND c.image=? AND COALESCE(f.folder,'')=? AND `+filesOf(v, "c")+`=? ORDER BY r.rowid DESC LIMIT 1`, item.ID, c.Image, c.Folder, c.Tree.Files).Scan(&from)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -652,18 +656,22 @@ func (s *Store) MigrationDoubt(siteID string) (doubt bool, err error) {
 	return
 }
 
-// Tested reports whether the last time that a site migrated with this image,
-// it was with the same command and ended well.
-func (s *Store) Tested(siteID, image string, migration site.Command) (bool, error) {
+// Tested reports whether the last time that a site migrated with the code of
+// this version, it was with the same command and ended well.
+func (s *Store) Tested(siteID string, c site.Candidate, migration site.Command) (bool, error) {
 	ready, err := s.CommandsReady()
 	if err != nil || !ready {
+		return false, err
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
 		return false, err
 	}
 	var state string
 	var set int64
 	err = s.db.QueryRow(`SELECT c.state,c.set_number FROM command_steps c JOIN jobs j ON j.id=c.job_id
- WHERE c.site_id=? AND c.command=0 AND EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND k.image=?)
- ORDER BY j.rowid DESC LIMIT 1`, siteID, image).Scan(&state, &set)
+ WHERE c.site_id=? AND c.command=0 AND EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND k.image=? AND `+filesOf(v, "k")+`=?)
+ ORDER BY j.rowid DESC LIMIT 1`, siteID, c.Image, c.Tree.Files).Scan(&state, &set)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -683,17 +691,21 @@ func (s *Store) Tested(siteID, image string, migration site.Command) (bool, erro
 }
 
 // CISkipped reports that a release came from CI while the site had commands,
-// and that no later deployment ran them for this image. CI runs none.
+// and that no later deployment ran them for this code. CI runs none.
 func (s *Store) CISkipped(candidate string) (skipped bool, err error) {
 	ready, err := s.CommandsReady()
 	if err != nil || !ready || candidate == "" {
 		return false, err
 	}
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image
+	v, err := s.schemaVersion()
+	if err != nil {
+		return false, err
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image AND `+filesOf(v, "c")+`=`+filesOf(v, "a")+`
  JOIN ci_requests i ON i.job_id=c.job_id JOIN jobs j ON j.id=c.job_id
  WHERE a.job_id=?1 AND COALESCE((SELECT json_type(v.commands,'$.migration')='object' OR COALESCE(json_array_length(v.commands,'$.commands'),0)>0
   FROM command_sets v JOIN jobs k ON k.id=v.job_id WHERE v.site_id=c.site_id AND k.rowid<j.rowid ORDER BY v.number DESC LIMIT 1),0)
  AND NOT EXISTS(SELECT 1 FROM candidates l JOIN release_commands r ON r.job_id=l.job_id JOIN jobs m ON m.id=l.job_id
-  WHERE l.site_id=a.site_id AND l.image=a.image AND (l.job_id=?1 OR m.rowid>j.rowid)))`, candidate).Scan(&skipped)
+  WHERE l.site_id=a.site_id AND l.image=a.image AND `+filesOf(v, "l")+`=`+filesOf(v, "a")+` AND (l.job_id=?1 OR m.rowid>j.rowid)))`, candidate).Scan(&skipped)
 	return
 }

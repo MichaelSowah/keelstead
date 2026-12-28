@@ -252,7 +252,7 @@ func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site
 	}
 	if item.Type == "php" && item.Active.Folder != "" {
 		for name, v := range batch {
-			if !v.Unset && site.ServerVariable(name) {
+			if !v.Unset && item.Active.Reserves(name) {
 				return 0, site.FolderSetting
 			}
 		}

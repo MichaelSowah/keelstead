@@ -183,7 +183,7 @@ func (m SiteManager) migrateLaravel(ctx context.Context, db *inventory.Store, s 
 		return err
 	}
 	code, err := m.runLocked(ctx, db, s, RunOptions{Migration: true, BackupConfirmed: true, MigrationID: name, HistoryReviewed: reviewed,
-		Image: c.Image, Names: c.Names, Args: laravelMigrate}, io.Discard)
+		Image: c.Image, Names: c.Names, Args: laravelMigrate, version: &c}, io.Discard)
 	if err == nil && code != 0 || errors.Is(err, engine.ErrCommandLimit) {
 		err = errors.Join(agent.Refusal("migration_failed"), err)
 	}
@@ -232,7 +232,7 @@ func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s s
 	token := uuid.NewString()
 	sum := sha256.Sum256([]byte(token))
 	out := reply{want: hex.EncodeToString(sum[:])}
-	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names,
+	code, err := m.runLocked(ctx, db, s, RunOptions{probe: true, Image: c.Image, Names: c.Names, version: &c,
 		Args: targetCommand(token, s.Database)}, &out)
 	if errors.Is(err, engine.ErrCommandLimit) {
 		return errors.Join(agent.Refusal("migration_target"), err)

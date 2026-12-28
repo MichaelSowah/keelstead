@@ -109,7 +109,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
 	}
 	// Production receives the folder and files that staging tested.
-	p.Target.Folder, p.Target.Files = st.Active.Folder, st.Active.Files
+	p.Target.Folder, p.Target.Files, p.Target.Tree = st.Active.Folder, st.Active.Files, st.Active.Tree.Choice()
 	// The port and health path that staging tested go with it. The same image
 	// on another port is something else to put online.
 	if st.Port != prod.Port || st.Health != prod.Health {
@@ -194,7 +194,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		return err
 	}
 	for i, change := range p.Migrations.Pending {
-		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i]}
+		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i], version: &p.Target}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)
 		if e != nil {
 			return fmt.Errorf("migration %s: %w", change.Name, e)
@@ -244,7 +244,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		if err != nil {
 			return err
 		}
-		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || prod.Candidate.Runtime != stage.Active.Runtime {
+		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || !prod.Candidate.SameCode(stage.Active) || prod.Candidate.Runtime != stage.Active.Runtime {
 			return errors.Join(errors.New("production runtime differs from the staged release"), removeCandidate(db, d, prod, "failed"))
 		}
 	}

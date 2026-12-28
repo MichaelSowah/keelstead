@@ -358,7 +358,7 @@ func TestMigrationFolder(t *testing.T) {
 		s, prod, stage := setup(t, 28, "node")
 		stage.Active.Folder = "a"
 		begin := func(item site.Site, folder string) (string, error) {
-			return s.BeginMigration(item, "one", image, folder, item.Config, key, args, false)
+			return s.BeginMigration(item, "one", site.Candidate{Image: image, Folder: folder}, item.Config, key, args, false)
 		}
 		if _, err := begin(stage, "../a"); err == nil {
 			t.Fatal("accepted an invalid folder")
@@ -395,21 +395,21 @@ func TestMigrationFolder(t *testing.T) {
 	})
 	t.Run("document root", func(t *testing.T) {
 		s, prod, stage := setup(t, 28, "php")
-		job, err := s.BeginMigration(stage, "one", image, "", stage.Config, key, args, false)
+		job, err := s.BeginMigration(stage, "one", site.Candidate{Image: image}, stage.Config, key, args, false)
 		workerCheck(t, err)
 		workerCheck(t, s.FinishCommand(job, 0))
 		stage.Active.Folder = "public"
 		if p, err := s.ReconcileMigrations(prod, stage); err != nil || len(p.Pending) != 1 {
 			t.Fatal("a PHP document root changed the migration", err)
 		}
-		if _, err = s.BeginMigration(stage, "two", image, "public", stage.Config, key, args, false); err == nil {
+		if _, err = s.BeginMigration(stage, "two", site.Candidate{Image: image, Folder: "public"}, stage.Config, key, args, false); err == nil {
 			t.Fatal("PHP migration left the application folder")
 		}
 	})
 	t.Run("copies", func(t *testing.T) {
 		s, prod, stage := setup(t, 28, "node")
 		for _, name := range []string{"one", "two"} {
-			job, err := s.BeginMigration(prod, name, image, map[string]string{"one": "a"}[name], prod.Config, key, args, false)
+			job, err := s.BeginMigration(prod, name, site.Candidate{Image: image, Folder: map[string]string{"one": "a"}[name]}, prod.Config, key, args, false)
 			workerCheck(t, err)
 			workerCheck(t, s.FinishCommand(job, 0))
 		}
@@ -427,10 +427,10 @@ func TestMigrationFolder(t *testing.T) {
 	})
 	t.Run("27", func(t *testing.T) {
 		s, prod, stage := setup(t, 27, "node")
-		if _, err := s.BeginMigration(stage, "one", image, "a", stage.Config, key, args, false); !errors.Is(err, site.FolderUpgrade) {
+		if _, err := s.BeginMigration(stage, "one", site.Candidate{Image: image, Folder: "a"}, stage.Config, key, args, false); !errors.Is(err, site.FolderUpgrade) {
 			t.Fatal(err)
 		}
-		job, err := s.BeginMigration(stage, "one", image, "", stage.Config, key, args, false)
+		job, err := s.BeginMigration(stage, "one", site.Candidate{Image: image}, stage.Config, key, args, false)
 		workerCheck(t, err)
 		workerCheck(t, s.FinishCommand(job, 0))
 		if p, err := s.ReconcileMigrations(prod, stage); err != nil || len(p.Pending) != 1 {

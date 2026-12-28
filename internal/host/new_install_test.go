@@ -107,7 +107,7 @@ func upgradeTo(t *testing.T, version int) (SiteManager, age.Identity) {
 }
 
 func TestInitKeepsAnExistingServer(t *testing.T) {
-	for _, version := range []int{1, 25, 26, 27, 28, 29, 30, 31} {
+	for _, version := range []int{1, 25, 26, 27, 28, 29, 30, 31, 32} {
 		m, _ := upgradeTo(t, version)
 		before := read(t, m.host.database())
 		result, err := m.host.initialize(Options{}, testMount)

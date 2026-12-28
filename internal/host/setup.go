@@ -32,6 +32,10 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
+	// additions gives a version from files more than its code and folders.
+	additions func(site.Site, site.Candidate) (site.Addition, error)
+	// fileCommands runs the commands that create the files of a new version.
+	fileCommands func(context.Context, *inventory.Store, site.Site, site.Environment) error
 }
 
 func (t siteTools) scheduler() scheduler {

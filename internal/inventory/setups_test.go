@@ -36,6 +36,9 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= RoutingSchemaVersion {
 		workerCheck(t, s.UpgradeRoutingSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= FilesSchemaVersion {
+		workerCheck(t, s.UpgradeFilesSchema(t.Context(), uuid.NewString()))
+	}
 	return s, path, old
 }
 

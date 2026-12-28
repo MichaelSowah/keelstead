@@ -29,7 +29,7 @@ func (m SiteManager) deploymentRead(ctx context.Context, id string, read func(*i
 }
 
 var (
-	phpRelease = regexp.MustCompile(`^FrankenPHP v[0-9.]+ (PHP 8\.[45]\.[0-9]{1,9}) extensions `)
+	phpRelease = regexp.MustCompile(`^FrankenPHP v[0-9.]+ (PHP 8\.[456]\.[0-9]{1,9}) extensions `)
 	goRelease  = regexp.MustCompile(`^go([0-9]{1,9}\.[0-9]{1,9}(?:\.[0-9]{1,9})?(?:rc[0-9]{1,9})?)$`)
 )
 
