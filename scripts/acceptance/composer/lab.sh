@@ -42,6 +42,6 @@ podman cp "$g/lab" "$made:/root/lab"
 podman exec "$made" bash /root/lab/guest.sh "$php"
 if [[ $# = 0 ]]; then set -- TestPackageLab; fi
 for t; do
-  podman exec -e KEELSTEAD_TEST_COMPOSER=localhost/keelstead-composer:lab "$made" /root/lab/host.test -test.run "^$t" -test.v -test.timeout 30m
+  podman exec -e KEELSTEAD_TEST_COMPOSER=localhost/keelstead-composer:lab -e KEELSTEAD_TEST_PHP="$php" "$made" /root/lab/host.test -test.run "^$t" -test.v -test.timeout 30m
 done
 echo "PASS composer lab"

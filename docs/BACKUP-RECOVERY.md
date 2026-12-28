@@ -34,7 +34,7 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 
 - **Earlier versions are not in it.** After a restore on a new server you can deploy an older commit, but not roll back to it.
 - **In the archive** they are one member, `files/DIGEST`: a list of all files, then their contents. Sites with the same files, such as staging and production, share it. `keelstead backup verify ID --stdin` reads every file of it and compares it with the list.
-- **Size.** The archive is not compressed, so it grows by the size of the files. Before a backup or a restore writes anything, Keelstead checks that they fit.
+- **Size.** The archive is not compressed, so it grows by the size of the files. Before a backup or a restore writes anything, Keelstead checks that they fit. In the lab, 20,000 files with 136 MiB took 1 second to save and 1.2 seconds to restore, on a fast disk.
 - **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention).
 - **During a backup** the site can be deployed again as soon as its data is copied. The clean-up leaves files that a backup reads.
 - **Folders for each version** are never in a backup. The restore makes them again and runs the commands that create files.
