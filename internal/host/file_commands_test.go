@@ -466,3 +466,47 @@ func TestSaveFileCommands(t *testing.T) {
 		t.Fatal("another version is online")
 	}
 }
+
+// The migration and the commands that change data run once with a new version. A
+// start of an older one runs at most the commands that create files.
+func TestDataCommandsStayOut(t *testing.T) {
+	ownFolders(t)
+	h, s := commandsLabAt(t, 33)
+	r := commitOf(t, h.SiteManager, "one")
+	h.madeFromFiles(t, s, r)
+	lab := &filesLab{h, t, s.Domain}
+	set := site.CommandSet{Migration: &site.Command{Text: migrateLine, Limit: 5}, Commands: []site.Command{{Text: clearLine, Limit: 5}}, Files: []site.Command{{Text: configLine, Limit: 5}}}
+	applyDeployment(t, h.SiteManager, lab.now(), management.SaveCommands, management.Selection{CommandSet: &set})
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		_, commands, err := nextTree(db, lab.now())
+		if err != nil || commands != site.EncodeCommands(set.Files) {
+			t.Error(commands, err)
+		}
+		r.Tree.Commands = commands
+		return nil
+	}))
+	r.Image = lab.now().Active.Image
+	two := commitOf(t, h.SiteManager, "two")
+	two.Image, two.Tree.Commands = r.Image, r.Tree.Commands
+	lab.deploy(r)
+	lab.deploy(two)
+	lab.started()
+	again := func(name string, start func(s site.Site) error) {
+		t.Helper()
+		must(t, os.RemoveAll(filepath.Join(h.host.sites, s.ApplicationID, s.ID, madeFolders)))
+		must(t, start(lab.now()))
+		if got := lab.started(); !slices.Equal(got, []string{configLine}) {
+			t.Error(name, got)
+		}
+	}
+	again("rollback", func(s site.Site) error { return h.Rollback(t.Context(), s.Domain, s.Revision) })
+	again("restart", func(s site.Site) error { return h.Lifecycle(t.Context(), s.Domain, "restart", s.Revision) })
+	// After a restore the saved ones need their password first.
+	labSQL(t, h.SiteManager, "UPDATE command_sets SET approved=0;UPDATE file_command_sets SET approved=0")
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if _, _, err := nextTree(db, lab.now()); !errors.Is(err, errUnapproved) {
+			t.Error(err)
+		}
+		return nil
+	}))
+}
