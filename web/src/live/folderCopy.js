@@ -4,7 +4,7 @@ import { asText } from '../files'
 import { fileMessages } from '../fileMessages'
 import { fileSize } from '../../dashboard/project.js'
 
-const unfinished = 'This folder is large, so Keelstead has not looked at all of it yet. You can look again or go on. The copy checks everything once production is stopped. If it finds a problem, it copies nothing and names the file. Then start production again.'
+const unfinished = 'This folder is large, so Keelstead has not looked at all of it yet. You can go on. The copy checks everything once production is stopped. If it finds a problem, it copies nothing and names the file. Then start production again.'
 const known = (n) => Number.isSafeInteger(n) && n >= 0
 
 export function folderCopy(copy, path) {
