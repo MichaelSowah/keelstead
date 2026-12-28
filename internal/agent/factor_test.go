@@ -796,7 +796,10 @@ func TestTwoFactorKilled(t *testing.T) {
 		l.authenticator = &authenticator{queue: q, s: q.store, hash: testHash, now: func() time.Time { return l.at }, authority: func() string { return authority }}
 		return l
 	}
-	kill := func() { _ = syscall.Kill(os.Getpid(), syscall.SIGKILL) }
+	kill := func() {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		time.Sleep(time.Minute) // The signal can arrive a moment later.
+	}
 	run := func(l *factorLab, token string) {
 		switch step {
 		case "on":

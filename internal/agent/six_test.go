@@ -136,6 +136,8 @@ func TestFiveCrash(t *testing.T) {
 			must(t, tx.Commit())
 		}
 		must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL))
+		// The signal can arrive a moment later.
+		time.Sleep(time.Minute)
 		return
 	}
 	path := filepath.Join(t.TempDir(), "queue.db")
