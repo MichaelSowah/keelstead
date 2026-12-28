@@ -22,6 +22,8 @@ import AccessDialog from './AccessDialog.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
 import NotConnected from './NotConnected.vue'
+// Every window says that the page behind it cannot be used.
+const windows = { modal: { content: { 'aria-modal': 'true' } }, slideover: { content: { 'aria-modal': 'true' } } }
 export default {
   components: {
     NotConnected,
@@ -42,11 +44,13 @@ export default {
     KeelsteadLogo,
     CiDeployment, CiConfirm, ProjectDialogs, CommandResults, AccessDialog, AuthPage
   },
-  setup: provideDashboard
+  setup: provideDashboard,
+  data: () => ({ windows })
 }
 </script>
 <template>
   <UApp>
+    <UTheme :props="windows">
     <div
       class="root refined"
       :class="{
@@ -178,5 +182,6 @@ export default {
       </div>
       <slot name="footer" />
     </div>
+    </UTheme>
   </UApp>
 </template>
