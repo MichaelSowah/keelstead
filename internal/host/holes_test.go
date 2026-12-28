@@ -145,3 +145,24 @@ func TestBackupWithoutRoomForOneSite(t *testing.T) {
 		})
 	}
 }
+
+// The site with the most comes last, or it takes the room of the others.
+func TestLargestSiteIsSavedLast(t *testing.T) {
+	h := newFilesLab(t)
+	first, second := h.other(t, "a.test"), h.other(t, "b.test")
+	for _, v := range []struct {
+		site *filesLab
+		size int
+	}{{first, 25 << 20}, {second, 20 << 20}} {
+		s := v.site.deploy(commitOf(t, h.SiteManager, "one"))
+		must(t, os.WriteFile(filepath.Join(h.mount(s.Active, "/app/storage"), "big"), make([]byte, v.size), 0600))
+	}
+	ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+		return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, 60<<20-dirSize(t, h.host.backups())))}, nil
+	})
+	_, err := h.Backup(ctx, "", "test")
+	var partial *PartialBackup
+	if !errors.As(err, &partial) || !slices.Equal(partial.Skipped, []string{first.domain}) || !strings.Contains(err.Error(), "a.test: the kept folder storage has the most") {
+		t.Fatal(err)
+	}
+}

@@ -26,6 +26,20 @@ func TestSafetyBackupBringsTheSiteBack(t *testing.T) {
 	kept := func() string { return x.keptPath(x.now(), site.Folder{Path: "storage"}) }
 	before := map[string]string{"app/photo.jpg": "of the site", "logs/.keep": ""}
 	put(t, kept(), before)
+	// The job that makes the backup says what is not in it.
+	execute := func(j agent.Job, r agent.Request, want string) {
+		t.Helper()
+		link := filepath.Join(kept(), "app/link")
+		must(t, os.Symlink("photo.jpg", link))
+		if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != want {
+			t.Fatal(out)
+		}
+		must(t, os.Remove(link))
+		w, err := x.ManagementJobBackup(j.ID)
+		if err != nil || len(w.Kept) != 1 || w.Kept[0].NotSaved != 1 || w.Kept[0].Changed != 0 || w.Kept[0].Files[0].Path != "app/link" {
+			t.Fatalf("%+v %v", w, err)
+		}
+	}
 	value := func(m SiteManager, domain string) (value string) {
 		t.Helper()
 		s, err := m.recorded(domain)
@@ -97,9 +111,7 @@ func TestSafetyBackupBringsTheSiteBack(t *testing.T) {
 	}
 	c := x.zipped(t, page("two", nil))
 	j, r := reviewDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID, Backup: true})
-	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed {
-		t.Fatal(out)
-	}
+	execute(j, r, agent.Failed)
 	set("after")
 	if s := x.now(); s.Active.Tree.Files != first || s.Candidate.Open() {
 		t.Fatalf("%+v", s)
@@ -122,7 +134,8 @@ func TestSafetyBackupBringsTheSiteBack(t *testing.T) {
 	x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("three", nil)).ID})
 	now := contents(t, kept())
 	old := receipts()
-	applyDeployment(t, x.SiteManager, x.now(), "stage-promote", management.Selection{})
+	j, r = reviewDeployment(t, x.SiteManager, x.now(), "stage-promote", management.Selection{})
+	execute(j, r, agent.Success)
 	set("after")
 	put(t, kept(), map[string]string{"app/broken.jpg": "of the promotion"})
 	made := slices.DeleteFunc(slices.Collect(maps.Keys(receipts())), func(id string) bool { return old[id].ID != "" })

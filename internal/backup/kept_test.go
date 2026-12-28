@@ -214,6 +214,21 @@ func TestKeptFolderPatience(t *testing.T) {
 	}
 }
 
+// Both kinds are counted on their own, and one never hides the names of the
+// other.
+func TestKeptFolderCounts(t *testing.T) {
+	f := KeptFolder{Path: "storage"}
+	for i := range 30 {
+		f.name(fmt.Sprint("log", i), NamedChanged)
+	}
+	for i := range 25 {
+		f.name(fmt.Sprint("link", i), []string{NamedLink, NamedReplaced}[i%2])
+	}
+	if f.Count != 55 || f.Changed != 30 || len(f.Named) != 40 || f.Named[19].Path != "log19" || f.Named[20].Path != "link0" || f.Named[0].Text() == f.Named[21].Text() {
+		t.Fatalf("%+v", f)
+	}
+}
+
 func TestKeptFolderLimits(t *testing.T) {
 	deep := strings.Repeat("d/", keptDepth+3)
 	dir := project(t, map[string]string{deep: "", "x": "y"})
@@ -353,6 +368,7 @@ func TestKeptFoldersOfAnArchive(t *testing.T) {
 		"the project":     run([]KeptFolder{{Path: "."}}, dir(KeptMember(keptSite, "."))),
 		"a bad leave-out": run([]KeptFolder{{Path: "storage/app", LeaveOut: []string{"/x"}}}, good...),
 		"many named":      run([]KeptFolder{{Path: "storage/app", Named: []Named{{"a", "link"}}}}, good...),
+		"many changed":    run([]KeptFolder{{Path: "storage/app", Count: 1, Changed: 2}}, good...),
 		"a long path":     run([]KeptFolder{folder}, dir(root), file(root+"/"+strings.Repeat("x", keptPath+1))),
 	} {
 		if err == nil {

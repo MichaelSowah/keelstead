@@ -48,6 +48,7 @@ func (m SiteManager) safetyBackup(ctx context.Context, db *inventory.Store, h in
 	stop()
 	if backupErr == nil {
 		fmt.Fprintln(out, "Production backup:", receipt.ID)
+		PrintKept(out, receipt.Kept, receipt.KeptMore)
 		if err := agent.Waiting(ctx, "promotion backup verified"); err != nil {
 			return receipt, err
 		}

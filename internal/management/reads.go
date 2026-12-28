@@ -213,24 +213,37 @@ type RecoveryPoint struct {
 	Offsite     bool   `json:"offsite"`
 	Check       string `json:"check"`
 	// Kept has the kept folders in which something needs a look.
-	Kept []KeptWarning `json:"kept,omitempty"`
+	KeptWarnings
+}
+
+// KeptWarnings has the first kept folders of a backup with such warnings.
+// KeptMore is the number of the others.
+type KeptWarnings struct {
+	Kept     []KeptWarning `json:"kept,omitempty"`
+	KeptMore int           `json:"keptMore,omitempty"`
 }
 
 // KeptWarning is a kept folder in a backup that lacks some of its files, or has
-// them only as they were while they changed. Count is the number of all, and
-// Files has the first of them. Text says it for each Reason: link, hard_link,
-// special, mount, deep, name or changed.
+// them only as they were while they changed. NotSaved and Changed are the
+// numbers of all, and Count is their sum. Files has the first of both kinds.
 type KeptWarning struct {
-	Site   string     `json:"site"`
-	Folder string     `json:"folder"`
-	Count  int        `json:"count"`
-	Files  []KeptFile `json:"files"`
+	Site     string     `json:"site"`
+	Folder   string     `json:"folder"`
+	Count    int        `json:"count"`
+	NotSaved int        `json:"notSaved"`
+	Changed  int        `json:"changed"`
+	Files    []KeptFile `json:"files"`
 }
 
+// KeptFile is one entry. Saved is true only for the Reason changed. The others
+// are not in the backup: link, hard_link, special, mount, deep, name and
+// replaced. Text says it for each of them. The site chose the path, so only show
+// it. It is cut if it is long.
 type KeptFile struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
 	Text   string `json:"text"`
+	Saved  bool   `json:"saved"`
 }
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
@@ -664,9 +677,12 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
-	CanCancel         bool     `json:"canCancel,omitempty"`
-	Archive           string   `json:"archiveId,omitempty"`
-	SafetyBackup      string   `json:"safetyBackup,omitempty"`
+	CanCancel    bool   `json:"canCancel,omitempty"`
+	Archive      string `json:"archiveId,omitempty"`
+	SafetyBackup string `json:"safetyBackup,omitempty"`
+	// These are about the backup that this job made, also one before an update
+	// or a promotion.
+	KeptWarnings
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary

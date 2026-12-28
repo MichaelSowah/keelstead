@@ -111,7 +111,7 @@ func TestRestoreKeptFolders(t *testing.T) {
 	}
 	points, err := h.ManagementServerBackups(t.Context())
 	must(t, err)
-	if got := points.Items[0].Kept; !reflect.DeepEqual(got, []management.KeptWarning{{Site: h.domain, Folder: "storage", Count: 1, Files: []management.KeptFile{{Path: "app/link", Reason: "link", Text: "not saved: a link"}}}}) {
+	if got := points.Items[0].Kept; !reflect.DeepEqual(got, []management.KeptWarning{{Site: h.domain, Folder: "storage", Count: 1, NotSaved: 1, Files: []management.KeptFile{{Path: "app/link", Reason: "link", Text: "not saved: a link"}}}}) {
 		t.Fatalf("%+v", got)
 	}
 	for _, e := range m.Entries {

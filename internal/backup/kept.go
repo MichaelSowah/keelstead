@@ -35,7 +35,8 @@ const (
 	keptPath = 3000
 	// keptNames is how many names are read at once.
 	keptNames = 1024
-	// keptNamed is how many entries with a problem an archive names.
+	// keptNamed is how many entries with a problem an archive names in each
+	// folder, and as many that it has, but that changed.
 	keptNamed = 20
 	// patience is how many files can keep changing until the next one is read
 	// only once.
@@ -47,9 +48,11 @@ const (
 type KeptFolder struct {
 	Path     string
 	LeaveOut []string `json:",omitempty"`
-	// Named has the first entries with a problem. Count is the number of all.
-	Named []Named `json:",omitempty"`
-	Count int     `json:",omitempty"`
+	// Named has the first entries with a problem. Count is the number of all, and
+	// Changed that of the files among them that are in the archive.
+	Named   []Named `json:",omitempty"`
+	Count   int     `json:",omitempty"`
+	Changed int     `json:",omitempty"`
 }
 
 // Named is an entry that is not in the archive or, if it changed while it was
@@ -66,6 +69,9 @@ const (
 	NamedReplaced = "replaced"
 	NamedChanged  = "changed"
 )
+
+// Saved reports an entry that is in the archive, but may be damaged.
+func (n Named) Saved() bool { return n.Reason == NamedChanged }
 
 // Text says what happened to the entry.
 func (n Named) Text() string {
@@ -91,9 +97,15 @@ func (n Named) Text() string {
 }
 
 func (f *KeptFolder) name(at, reason string) {
+	n := Named{archive.Shown(at), reason}
 	f.Count++
-	if len(f.Named) < keptNamed {
-		f.Named = append(f.Named, Named{archive.Shown(at), reason})
+	before := f.Count - f.Changed
+	if n.Saved() {
+		f.Changed++
+		before = f.Changed
+	}
+	if before <= keptNamed {
+		f.Named = append(f.Named, n)
 	}
 }
 
@@ -122,7 +134,7 @@ func (w *Writer) Kept(siteID string, f *KeptFolder, dir, tmp string) error {
 }
 
 func (w *Writer) kept(siteID string, f *KeptFolder, dir string, scratch io.ReadWriteSeeker) error {
-	f.Named, f.Count = nil, 0
+	f.Named, f.Count, f.Changed = nil, 0, 0
 	walk := keptWalk{ctx: w.ctx, f: f, sizes: &w.sizes, site: siteID, out: w, prefix: KeptMember(siteID, f.Path), scratch: scratch}
 	return walk.open(dir)
 }
@@ -359,7 +371,7 @@ func (m *Manifest) checkKept(entries []Entry) error {
 	for _, e := range m.Environments {
 		for _, f := range e.Kept {
 			root := KeptMember(e.Site.ID, f.Path)
-			if f.Path == "." || site.ValidFolder(f.Path) != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || len(f.Named) > min(f.Count, keptNamed) {
+			if f.Path == "." || site.ValidFolder(f.Path) != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || len(f.Named) > min(f.Count, 2*keptNamed) || f.Changed < 0 || f.Changed > f.Count {
 				return bad
 			}
 			roots[root] = true

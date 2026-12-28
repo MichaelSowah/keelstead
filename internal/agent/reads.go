@@ -529,6 +529,13 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.Failure = &tried
 		}
 	}
+	if lookup, ok := reader.(interface {
+		ManagementJobBackup(string) (management.KeptWarnings, error)
+	}); ok && (active || h.operation == "host-backup") && (h.operation == "backup" || h.operation == "update" || h.operation == "stage-promote" || h.operation == "setup-continue" || management.BackupAction(h.operation)) {
+		if out.KeptWarnings, err = lookup.ManagementJobBackup(id); err != nil {
+			return nil, err
+		}
+	}
 	if lookup, ok := reader.(UpdateReader); ok && active && h.operation == "update" {
 		// The sealed choices are erased when the job ends. By then the host's
 		// own records answer for them.
