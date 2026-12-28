@@ -206,6 +206,36 @@ func TestStopIsNoDamage(t *testing.T) {
 	}
 }
 
+// The same files were saved by somebody else while this draft was written, and
+// then it was stopped. It must not take them for damaged.
+func TestStopAfterWriting(t *testing.T) {
+	root, real := store(t), flush
+	defer func() { flush = real }()
+	d, err := Begin(root)
+	check(t, err)
+	check(t, file(d, "index.php", "one"))
+	ctx, cancel := context.WithCancel(t.Context())
+	flush = func(dir *os.File) error {
+		flush = real
+		other, err := Begin(root)
+		check(t, err)
+		check(t, file(other, "index.php", "one"))
+		_, err = other.Publish(t.Context())
+		cancel()
+		return err
+	}
+	if _, err = d.Publish(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	check(t, d.Discard())
+	if trees, left, err := Trees(root); err != nil || len(trees) != 1 || len(left) != 0 {
+		t.Fatal(trees, left, err)
+	}
+	if old, err := Replaced(root); err != nil || len(old) != 0 {
+		t.Fatal("replaced good files", old, err)
+	}
+}
+
 // Two preparations of the same files can end at the same moment.
 func TestPublishTogether(t *testing.T) {
 	root := store(t)

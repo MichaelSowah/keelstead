@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -559,6 +560,19 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 			fail = nil
 			return nil
 		},
+		"another main name": func(s site.Site) error {
+			labSQL(t, h.SiteManager, "INSERT INTO site_names(site_id,name,serves,enabled) VALUES('"+s.ID+"','other.test',1,1)")
+			defer labSQL(t, h.SiteManager, "DELETE FROM site_names")
+			fail = errors.New("not today")
+			m := h.SiteManager
+			m.router = &routeLab{testRoutes: h.router.(*testRoutes)}
+			err := m.ChangeMainName(t.Context(), h.domain, "other.test", s.Revision)
+			if !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+			fail = nil
+			return nil
+		},
 	} {
 		must(t, os.RemoveAll(filepath.Join(h.host.sites, first.ID, first.ID, madeFolders)))
 		must(t, start(h.now()))
@@ -680,7 +694,13 @@ func TestLeftTemporaryFolders(t *testing.T) {
 	h.sweepAtStart(t.Context())
 	there(true)
 	labSQL(t, h.SiteManager, "DELETE FROM jobs WHERE id='"+step+"'")
+	// And a worker that finishes its last work.
+	labSQL(t, h.SiteManager, "INSERT INTO schedulers(environment_id,generation,argv,grace_seconds,enabled,draining) VALUES('"+s.ID+"','"+uuid.NewString()+"','[\"php\"]',10,0,1)")
 	h.sweepAtStart(t.Context())
+	there(true)
+	labSQL(t, h.SiteManager, "DELETE FROM schedulers")
+	_, stop := labAgent(t, h.SiteManager)
+	stop()
 	there(false)
 	if _, err := os.Stat(draft); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("left a draft of the store", err)
@@ -989,6 +1009,11 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.docker.deploy.versions = nil
 	made = 0
 
+	h.tools.partial = false
+	if _, _, err = h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
+		t.Fatal(err)
+	}
+	h.tools.partial = true
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
 	if len(p.Commands) != 3 {
@@ -1016,6 +1041,20 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		if v.Tree.Files != three.Tree.Files || v.Tree.Contents != now.Active.Tree.Contents {
 			t.Fatal(i, v.Tree)
 		}
+	}
+
+	// Without saved commands the new version itself makes its folders.
+	// Another promotion needs a new copy. The lab only says that there is one.
+	labSQL(t, h.SiteManager, "DELETE FROM command_sets WHERE site_id='"+prod.ID+"'; UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
+	four := commitOf(t, h.SiteManager, "four")
+	four.Image, four.Tree.Commands = prod.Active.Image, cacheCommands
+	_, err = stage.launch(four)
+	must(t, err)
+	applyDeployment(t, h.SiteManager, stage.now(), "stage-activate", onStage(stage.now()))
+	made = 0
+	j, r = reviewDeployment(t, h.SiteManager, now, "stage-promote", management.Selection{})
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || made != 1 || lab.now().Active.Tree.Files != four.Tree.Files {
+		t.Fatal(out, made)
 	}
 }
 
@@ -1109,11 +1148,12 @@ func TestBackupWithoutFiles(t *testing.T) {
 	if !slices.Equal(plan.WithoutFiles, []string{h.domain}) {
 		t.Fatal(plan.WithoutFiles)
 	}
-	h.docker.creates = 0
+	h.docker.creates, h.docker.pulls = 0, 0
 	_, err = run(plan.Confirmation)
 	must(t, err)
-	if h.docker.creates != 1 {
-		t.Fatal("containers", h.docker.creates)
+	// It needs no image either, so a missing one does not stop the others.
+	if h.docker.creates != 1 || h.docker.pulls != 1 {
+		t.Fatal("containers", h.docker.creates, "images", h.docker.pulls)
 	}
 	back, err := target.recorded(h.domain)
 	must(t, err)
@@ -1153,7 +1193,7 @@ func (h *filesLab) with(t *testing.T, domain string) string {
 	_, err := h.Create(site.Spec{Domain: domain, Type: "php", Health: "/", Port: 8080})
 	must(t, err)
 	must(t, h.Authorize(domain, stageRepo))
-	c, err := h.Launch(t.Context(), domain, sourceImage, 0)
+	c, err := h.Launch(t.Context(), domain, stageRepo+"@sha256:"+strings.Repeat("e", 64), 0)
 	must(t, err)
 	must(t, h.Activate(t.Context(), domain, c.ID, "local", 0))
 	return domain
