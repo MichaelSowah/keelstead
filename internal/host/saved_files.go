@@ -125,7 +125,7 @@ func (l layout) treesFit(ctx context.Context, tmp string, sites map[string]backu
 	var need int64
 	for _, e := range entries {
 		if parts := strings.SplitN(e.Name, "/", 4); len(parts) == 4 && (parts[2] == keptFolders || parts[2] == "uploads") {
-			need += e.Size + fileCost
+			need += e.Takes() + fileCost
 		}
 	}
 	seen := map[string]bool{}
@@ -248,7 +248,7 @@ func copyKept(ctx context.Context, tmp, draft, member string, entries []backup.E
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := backup.CheckSpace(ctx, backup.SpaceNeed{Path: filepath.Dir(draft), Bytes: uint64(e.Size) + fileCost}); err != nil {
+		if err := backup.CheckSpace(ctx, backup.SpaceNeed{Path: filepath.Dir(draft), Bytes: uint64(e.Takes()) + fileCost}); err != nil {
 			return err
 		}
 		if e.Directory {
@@ -256,7 +256,7 @@ func copyKept(ctx context.Context, tmp, draft, member string, entries []backup.E
 				return err
 			}
 			folders = append(folders, e)
-		} else if err := putFile(filepath.Join(tmp, e.Name), draft+rel, os.FileMode(e.Mode)&0777, e.Restore); err != nil {
+		} else if err := putFile(filepath.Join(tmp, e.Name), draft+rel, os.FileMode(e.Mode)&0777, func(dst, src *os.File) error { return e.Restore(ctx, dst, src) }); err != nil {
 			return e.Failed(err)
 		}
 	}

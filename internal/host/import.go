@@ -427,7 +427,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			return e
 		}
 		if src.Uploads {
-			if e = l.importUploads(tmp, s, src.ID, b.Entries); e != nil {
+			if e = l.importUploads(ctx, tmp, s, src.ID, b.Entries); e != nil {
 				return e
 			}
 		}

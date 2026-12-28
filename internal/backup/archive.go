@@ -129,7 +129,8 @@ type Entry struct {
 	Size           int64
 	SHA256         string
 	// Holes says that the member has only the data of the file, see saveParts.
-	Holes bool `json:",omitempty"`
+	Holes bool  `json:",omitempty"`
+	disk  int64 // See Takes.
 }
 
 type Writer struct {
@@ -323,6 +324,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 	var m Manifest
 	tr := tar.NewReader(src)
 	var entries []Entry
+	disk := map[int]int64{} // Of members with holes.
 	seen := map[string]bool{}
 	var coverage []byte
 	nodeRecords := map[string]string{}
@@ -360,6 +362,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			}
 			if m.Format != 1 || !ValidID(m.ID) || !ValidID(m.ServerID) || m.ID != id || m.Schema < 1 || m.KeyVersion < 1 || m.Started.IsZero() || m.Completed.Before(m.Started) || !slices.Equal(entries, m.Entries) {
 				return m, errors.New("backup identity, format or member mismatch")
+			}
+			for i, n := range disk {
+				m.Entries[i].disk = n
 			}
 			if m.Schema > inventory.NewestVersion {
 				return m, fmt.Errorf("unsupported backup inventory schema %d", m.Schema)
@@ -444,7 +449,8 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			list, err = tree.Check(context.Background(), io.TeeReader(tr, hash), name)
 			n = list.StreamSize()
 		} else if h.Typeflag == typeHoles {
-			n, err = h.Size, checkParts(io.TeeReader(tr, hash))
+			n = h.Size
+			disk[len(entries)], err = checkParts(io.TeeReader(tr, hash))
 		} else {
 			n, err = io.Copy(hash, tr)
 		}
@@ -455,6 +461,6 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if strings.HasSuffix(h.Name, "/node.json") && strings.Count(h.Name, "/") == 2 && strings.HasPrefix(h.Name, "sites/") {
 			nodeRecords[h.Name] = digest
 		}
-		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest, h.Typeflag == typeHoles})
+		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest, h.Typeflag == typeHoles, 0})
 	}
 }

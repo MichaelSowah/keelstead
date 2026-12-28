@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -30,6 +31,7 @@ const typeHoles = 'H'
 const (
 	partHead = 16
 	partData = 1 << 20
+	block    = 4 << 10
 	// uploadHoles is how much of an upload may be holes until it is saved as
 	// parts. With less, the archive of a finished image has what it always had.
 	uploadHoles = 64 << 20
@@ -38,13 +40,16 @@ const (
 var errHoles = errors.New("invalid file with holes in a backup")
 
 // hasHoles reports more than least bytes of holes in an open file.
-func hasHoles(f *os.File, st *unix.Stat_t, least int64) (bool, error) {
+func hasHoles(ctx context.Context, f *os.File, st *unix.Stat_t, least int64) (bool, error) {
 	if st.Size-takes(st) <= least {
 		return false, nil
 	}
 	// A disk that compresses has few blocks without any hole.
 	var holes int64
 	for at := int64(0); at < st.Size; {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		start, end, err := nextData(f, at, st.Size)
 		if err != nil {
 			return false, err
@@ -77,7 +82,9 @@ func nextData(f *os.File, at, size int64) (start, end int64, err error) {
 	case err != nil:
 		return 0, 0, err
 	}
-	return min(start, size), min(end, size), nil
+	// Somebody can make a hole there between the two questions. Whatever is there
+	// now is right, so every step goes on by a block.
+	return min(start, size), min(max(end, start+block), size), nil
 }
 
 // saveParts writes the data of a file up to size. It returns how much that is
@@ -93,6 +100,9 @@ func saveParts(ctx context.Context, dst io.Writer, f *os.File, size int64) (tota
 	}
 	at := int64(0)
 	for at < size {
+		if err = ctx.Err(); err != nil {
+			return total, at, err
+		}
 		start, end, err := nextData(f, at, size)
 		if err != nil {
 			return total, at, err
@@ -124,7 +134,7 @@ func stageFile(ctx context.Context, scratch io.ReadWriteSeeker, f *os.File, st *
 	if _, err = scratch.Seek(0, io.SeekStart); err != nil {
 		return
 	}
-	if holes, err = hasHoles(f, st, least); err != nil {
+	if holes, err = hasHoles(ctx, f, st, least); err != nil {
 		return
 	}
 	if holes {
@@ -157,7 +167,7 @@ func hashHoles(ctx context.Context, f *os.File, least int64) (*Entry, error) {
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return nil, err
 	}
-	if holes, err := hasHoles(f, &st, least); err != nil || !holes {
+	if holes, err := hasHoles(ctx, f, &st, least); err != nil || !holes {
 		return nil, err
 	}
 	sum := sha256.New()
@@ -194,23 +204,41 @@ func readParts(src io.Reader, data func(at int64, part io.Reader) error) (size i
 	}
 }
 
-func checkParts(src io.Reader) error {
-	_, err := readParts(src, func(_ int64, part io.Reader) error {
-		_, err := io.Copy(io.Discard, part)
-		return err
+// checkParts returns what the file needs on the disk. One byte takes a block, so
+// this can be far more than the member has.
+func checkParts(src io.Reader) (need int64, err error) {
+	next := uint64(0) // The first block without data so far.
+	_, err = readParts(src, func(at int64, part io.Reader) error {
+		n, err := io.Copy(io.Discard, part)
+		if err != nil || n == 0 {
+			return err
+		}
+		first, end := max(uint64(at)/block, next), (uint64(at+n)-1)/block+1
+		need, next = need+int64(end-first)*block, end
+		return nil
 	})
-	return err
+	return need, err
+}
+
+// Takes is what the content of a member that Verify has read needs on the disk,
+// beside the cost of each file.
+func (e Entry) Takes() int64 {
+	if e.Holes {
+		return e.disk
+	}
+	return e.Size
 }
 
 // Restore writes the content of a file that Unpack put into src to an empty dst.
-// What was a hole is one again.
-func (e Entry) Restore(dst, src *os.File) error {
+// What was a hole is one again. It stops at the reserve of the disk, because an
+// archive can come from anybody.
+func (e Entry) Restore(ctx context.Context, dst, src *os.File) error {
 	if !e.Holes {
-		_, err := io.Copy(dst, src)
+		_, err := io.Copy(GuardWrites(ctx, filepath.Dir(dst.Name()), dst), src)
 		return err
 	}
 	size, err := readParts(src, func(at int64, part io.Reader) error {
-		_, err := io.Copy(io.NewOffsetWriter(dst, at), part)
+		_, err := io.Copy(GuardWrites(ctx, filepath.Dir(dst.Name()), io.NewOffsetWriter(dst, at)), part)
 		return err
 	})
 	if err != nil {

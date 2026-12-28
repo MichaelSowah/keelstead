@@ -154,3 +154,44 @@ func TestBackupOfManyKeptFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Uploads are copied up to the reserve, however many files there are.
+func TestUploadsNeedRoom(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root only")
+	}
+	m, _ := newServer(t)
+	s := site.Site{ID: "11111111-1111-4111-8111-111111111111", ApplicationID: "11111111-1111-4111-8111-111111111111"}
+	s.Uploads = true
+	member := "sites/" + s.ID + "/uploads"
+	const room = 1 << 20
+	for name, tc := range map[string]struct {
+		entry backup.Entry
+		data  []byte
+		files int
+	}{
+		"parts":   {backup.Entry{Holes: true}, crumbs(1000), 1},
+		"plain":   {backup.Entry{}, make([]byte, 5*room), 1}, // Nobody has counted it.
+		"files":   {backup.Entry{Size: 1}, []byte("x"), 500},
+		"folders": {backup.Entry{Directory: true}, nil, 500},
+	} {
+		tmp := t.TempDir()
+		must(t, os.MkdirAll(filepath.Join(tmp, member), 0700))
+		entries := []backup.Entry{{Name: member, Directory: true, Mode: 0700}}
+		for i := range tc.files {
+			e := tc.entry
+			e.Name, e.Mode = fmt.Sprint(member, "/", i), 0600
+			must(t, os.WriteFile(filepath.Join(tmp, e.Name), tc.data, 0600))
+			entries = append(entries, e)
+		}
+		before := usedBlocks(t, m.host.sites)
+		ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-usedBlocks(t, m.host.sites)+before))}, nil
+		})
+		err := m.host.importUploads(ctx, tmp, s, s.ID, entries)
+		if used := usedBlocks(t, m.host.sites) - before; !errors.Is(err, backup.ErrSpace) || used > room {
+			t.Error(name, used, err)
+		}
+		must(t, os.RemoveAll(filepath.Join(m.host.sites, s.ID)))
+	}
+}

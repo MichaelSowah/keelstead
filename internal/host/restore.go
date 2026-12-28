@@ -360,10 +360,10 @@ func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (si
 	return m.environment(db, s, s.Active)
 }
 
-func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
-	return l.importUploads(tmp, s, s.ID, entries)
+func (l layout) restoreUploads(ctx context.Context, tmp string, s site.Site, entries []backup.Entry) error {
+	return l.importUploads(ctx, tmp, s, s.ID, entries)
 }
-func (l layout) importUploads(tmp string, s site.Site, source string, entries []backup.Entry) error {
+func (l layout) importUploads(ctx context.Context, tmp string, s site.Site, source string, entries []backup.Entry) error {
 	// The new leaf has no running writers yet. Never honor arbitrary archive
 	// owners or special permission bits. Apply directory modes last.
 	root, err := l.uploadDir(s, true, 65532)
@@ -376,10 +376,13 @@ func (l layout) importUploads(tmp string, s site.Site, source string, entries []
 		if !ok {
 			continue
 		}
+		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: uint64(e.Takes()) + fileCost}); err != nil {
+			return err
+		}
 		if e.Directory {
 			err = os.MkdirAll(filepath.Join(root, rel), 0700)
 		} else {
-			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, e.Restore)
+			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, func(dst, src *os.File) error { return e.Restore(ctx, dst, src) })
 		}
 		if err != nil {
 			return e.Failed(err)
@@ -484,7 +487,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 			return stopped, fmt.Errorf("%s: %w", s.Domain, err)
 		}
 		if s.Uploads {
-			if err = l.restoreUploads(tmp, s, b.Entries); err != nil {
+			if err = l.restoreUploads(ctx, tmp, s, b.Entries); err != nil {
 				return stopped, err
 			}
 		}

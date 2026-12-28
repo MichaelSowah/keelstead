@@ -6,9 +6,11 @@ package backup
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,7 +118,7 @@ func TestFileWithHoles(t *testing.T) {
 		check(t, err)
 		dst, err := os.Create(filepath.Join(out, strings.ReplaceAll(e.Name, "/", "+")))
 		check(t, err)
-		check(t, e.Restore(dst, src))
+		check(t, e.Restore(t.Context(), dst, src))
 		src.Close()
 		check(t, dst.Close())
 	}
@@ -178,11 +180,102 @@ func TestBadParts(t *testing.T) {
 		"long":         parts(1, -1, "x"),
 		"half a head":  parts(4),
 	} {
-		if err := checkParts(bytes.NewReader(b)); !errors.Is(err, errHoles) {
+		if _, err := checkParts(bytes.NewReader(b)); !errors.Is(err, errHoles) {
 			t.Error(name, err)
 		}
 	}
-	check(t, checkParts(bytes.NewReader(parts(4, 3, "abc", 7, 2, "de", 9, 0))))
+	_, err := checkParts(bytes.NewReader(parts(4, 3, "abc", 7, 2, "de", 9, 0)))
+	check(t, err)
+}
+
+// crumbs is a member that writes one byte into each of n blocks.
+func crumbs(n int) []byte {
+	b := make([]byte, 0, n*(partHead+1)+partHead)
+	for i := range n {
+		b = binary.BigEndian.AppendUint64(b, uint64(i)*4096)
+		b = append(binary.BigEndian.AppendUint64(b, 1), 'x')
+	}
+	b = binary.BigEndian.AppendUint64(b, uint64(n)*4096)
+	return binary.BigEndian.AppendUint64(b, 0)
+}
+
+// A small member can have parts that need much more on the disk.
+func TestPartsNeedWholeBlocks(t *testing.T) {
+	two := binary.BigEndian.AppendUint64(nil, 4090)
+	two = append(binary.BigEndian.AppendUint64(two, 10), "0123456789"...) // In two blocks.
+	two = binary.BigEndian.AppendUint64(two, 5000)
+	two = append(binary.BigEndian.AppendUint64(two, 1), 'x') // In the second as well.
+	two = binary.BigEndian.AppendUint64(two, 1<<40)
+	two = binary.BigEndian.AppendUint64(two, 0)
+	last := binary.BigEndian.AppendUint64(nil, math.MaxInt64-1)
+	last = append(binary.BigEndian.AppendUint64(last, 1), 'x')
+	last = binary.BigEndian.AppendUint64(last, math.MaxInt64)
+	last = binary.BigEndian.AppendUint64(last, 0)
+	for what, tc := range map[string]struct {
+		data []byte
+		want int64
+	}{"crumbs": {crumbs(3000), 3000 * 4096}, "two": {two, 2 * 4096}, "last": {last, 4096}} {
+		if n, err := checkParts(bytes.NewReader(tc.data)); err != nil || n != tc.want {
+			t.Error(what, n, err)
+		}
+	}
+	equal(t, Entry{Size: 5}.Takes(), int64(5))
+}
+
+// A restore stops at the reserve, whatever a member said before.
+func TestRestoreWatchesTheRoom(t *testing.T) {
+	const room = 4 << 20
+	for name, tc := range map[string]struct {
+		entry Entry
+		data  []byte
+	}{"parts": {Entry{Holes: true}, crumbs(4000)}, "plain": {Entry{}, bytes.Repeat([]byte("x"), 4*room)}} {
+		dir := t.TempDir()
+		check(t, os.WriteFile(filepath.Join(dir, "src"), tc.data, 0600))
+		restore := func(ctx context.Context) (int64, error) {
+			src, err := os.Open(filepath.Join(dir, "src"))
+			check(t, err)
+			defer src.Close()
+			dst, err := os.Create(filepath.Join(dir, "dst"))
+			check(t, err)
+			defer dst.Close()
+			on := func() int64 {
+				var st unix.Stat_t
+				check(t, unix.Fstat(int(dst.Fd()), &st))
+				return st.Blocks * 512
+			}
+			err = tc.entry.Restore(WithCapacityProbe(ctx, func(string) (Capacity, error) {
+				return Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-on()))}, nil
+			}), dst, src)
+			return on(), err
+		}
+		if n, err := restore(t.Context()); !errors.Is(err, ErrSpace) || n > room {
+			t.Error(name, n, err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		stop()
+		if n, err := restore(ctx); !errors.Is(err, context.Canceled) || n > 0 {
+			t.Error(name, n, err)
+		}
+	}
+}
+
+// Nobody waits any more for a file that changes all the time.
+func TestHolesStop(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "x")
+	hollow(t, name, hollowSize, nil)
+	f, err := os.Open(name)
+	check(t, err)
+	defer f.Close()
+	var st unix.Stat_t
+	check(t, unix.Fstat(int(f.Fd()), &st))
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err = hasHoles(ctx, f, &st, 0); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+	if _, _, err = saveParts(ctx, io.Discard, f, st.Size); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
 }
 
 // Only what a site wrote can be saved as parts, and an archive must say so in

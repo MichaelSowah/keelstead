@@ -4,8 +4,15 @@
 package host
 
 import (
+	"archive/tar"
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
@@ -193,5 +201,112 @@ func TestLargestSiteIsSavedLast(t *testing.T) {
 			t.Fatal(room, err)
 		}
 		must(t, errors.Join(os.RemoveAll(h.host.backups()), os.Mkdir(h.host.backups(), 0700)))
+	}
+}
+
+// crumbs is a member that writes one byte into each of n blocks.
+func crumbs(n int) (b []byte) {
+	for i := range n {
+		b = binary.BigEndian.AppendUint64(b, uint64(i)*4096)
+		b = append(binary.BigEndian.AppendUint64(b, 1), 'x')
+	}
+	return append(binary.BigEndian.AppendUint64(b, uint64(n)*4096), make([]byte, 8)...)
+}
+
+// forge puts a file with holes that nobody saved into an archive.
+func forge(t *testing.T, data []byte, name string, content []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	from, to := tar.NewReader(bytes.NewReader(data)), tar.NewWriter(&out)
+	for {
+		h, err := from.Next()
+		if err == io.EOF {
+			break
+		}
+		must(t, err)
+		b, err := io.ReadAll(from)
+		must(t, err)
+		switch h.Name {
+		case name:
+			b, h.Typeflag = content, 'H'
+		case "manifest.json":
+			var m backup.Manifest
+			must(t, json.Unmarshal(b, &m))
+			i := slices.IndexFunc(m.Entries, func(e backup.Entry) bool { return e.Name == name })
+			e := &m.Entries[i]
+			e.Size, e.SHA256, e.Holes = int64(len(content)), fmt.Sprintf("%x", sha256.Sum256(content)), true
+			b, err = json.Marshal(m)
+			must(t, err)
+		}
+		h.Size, h.PAXRecords = int64(len(b)), nil
+		must(t, to.WriteHeader(h))
+		_, err = to.Write(b)
+		must(t, err)
+	}
+	must(t, to.Close())
+	return out.Bytes()
+}
+
+// usedBlocks counts a block for everything, as most disks do for a folder.
+func usedBlocks(t *testing.T, dir string) (n int64) {
+	t.Helper()
+	must(t, filepath.WalkDir(dir, func(name string, _ fs.DirEntry, err error) error {
+		var st unix.Stat_t
+		if err == nil {
+			err = unix.Lstat(name, &st)
+		}
+		n += max(st.Blocks*512, 4096)
+		return err
+	}))
+	return
+}
+
+// A forged archive cannot take more of the disk than a restore has counted.
+func TestForgedPartsNeedRoom(t *testing.T) {
+	h := newFilesLab(t)
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	put(t, h.mount(s.Active, "/app/storage"), map[string]string{"a": "a"})
+	member := backup.KeptMember(s.ID, "storage")
+	with := func(room int64) context.Context {
+		return backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + room)}, nil
+		})
+	}
+	const parts = 10_000 // 39 MiB on the disk.
+	all, _, server := openBackup(t, h.SiteManager, h.key, "")
+	one, _, single := openBackup(t, h.SiteManager, h.key, h.domain)
+	server, single = forge(t, server, member+"/a", crumbs(parts)), forge(t, single, member+"/a", crumbs(parts))
+	dir := t.TempDir()
+	must(t, errors.Join(os.WriteFile(filepath.Join(dir, "all"), server, 0600), os.WriteFile(filepath.Join(dir, "one"), single, 0600)))
+	target, _ := newServer(t)
+	target, _ = target.withRestore(t, h.SiteManager, all.ID, server)
+	copied := newFilesLab(t)
+	for name, restore := range map[string]func(ctx context.Context) error{
+		"server": func(ctx context.Context) error {
+			_, err := target.Restore(ctx, all.ID, filepath.Join(dir, "all"), "", bytes.NewReader(read(t, h.host.key())))
+			return err
+		},
+		"site": func(ctx context.Context) error {
+			_, err := copied.RestoreSite(ctx, one.ID, filepath.Join(dir, "one"), "copy.test", "", bytes.NewReader(read(t, h.host.key())))
+			return err
+		},
+	} {
+		must(t, restore(with(parts*4096+4<<20)))
+		var full *archive.Refusal
+		if err := restore(with(parts*4096 - 1)); !errors.As(err, &full) {
+			t.Error(name, err)
+		}
+	}
+	// Whatever was counted, the copy stops at the reserve.
+	tmp, at := t.TempDir(), t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(tmp, member), 0700))
+	must(t, os.WriteFile(filepath.Join(tmp, member, "a"), crumbs(2000), 0600))
+	const room = 4 << 20
+	ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+		return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-usedBlocks(t, at)))}, nil
+	})
+	entries := []backup.Entry{{Name: member, Directory: true}, {Name: member + "/a", Holes: true}}
+	if err := copyKept(ctx, tmp, filepath.Join(at, "x"), member, entries); !errors.Is(err, backup.ErrSpace) || usedBlocks(t, at) > room {
+		t.Fatal(usedBlocks(t, at), err)
 	}
 }
