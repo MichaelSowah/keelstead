@@ -20,12 +20,17 @@
 #   PHP_IMAGES       the name of the local images of packaging/php, tags 8.4,
 #                    8.5 and 8.6, for files, composer and folders, if not
 #                    localhost/keelstead-php
+#   FILES_PACKAGE=1  after the PHP images are published: the labs named files
+#                    take the programs of the package and the published images
+#                    in PHP_ARCHIVES, as in files/lab.sh. Without it they build
+#                    their programs, and this script says what is still missing
 #   APP_IMAGE        the Laravel of files, as in files/lab.sh
 #   GUEST_IMAGE      the guest, if not localhost/ks0313-ci-guest:lab
 #   LOGS             a folder for one log of each lab
 #   GUESTS           how many guests may run at a time, 3 unless set
-# Arguments choose labs by their number. Without any, all of them run. A missing
-# file or image of the list above ends this script before the first lab.
+# Arguments choose labs by their number, or a kind such as files. Without any,
+# all of them run. A missing file or image of the list above ends this script
+# before the first lab.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 : "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${LOGS:?}"
@@ -63,8 +68,7 @@ one(){ # number of the lab
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
   commands) env -u IMAGES bash scripts/acceptance/commands/run.sh "$part" ;;
-  # The programs of a package know the published PHP images, not the local ones.
-  files) env -u PKG PHP_IMAGES="$php" bash scripts/acceptance/files/lab.sh "$part" ;;
+  files) PHP_IMAGES="$php" bash scripts/acceptance/files/lab.sh "$part" ;;
   composer) PHP_IMAGE=$php:8.5 LAB_NAME=keelstead-composer-$$ bash scripts/acceptance/composer/lab.sh "$part" ;;
   folders) PHP_IMAGES="$php:8.4 $php:8.5 $php:8.6" LAB_NAME=keelstead-folders-$$ bash scripts/acceptance/folders/lab.sh ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
@@ -83,16 +87,31 @@ done
 for i in "$php:8.4" "$php:8.5" "$php:8.6" "${APP_IMAGE:-localhost/ks-setup:one}" "${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}"; do
   podman image exists "$i" || { echo "missing image: $i" >&2; missing=1; }
 done
+if [[ ${FILES_PACKAGE:-} = 1 ]]; then
+  for v in 8.4 8.5 8.6; do [[ -f ${PHP_ARCHIVES:-}/php-$v.tar ]] || { echo "missing: PHP_ARCHIVES with php-$v.tar" >&2; missing=1; }; done
+fi
 [[ -z $missing ]] || exit 1
 mkdir -p "$LOGS"
 if [[ $# = 0 ]]; then
   # shellcheck disable=SC2046
   set -- $(seq ${#labs[@]})
 fi
+chosen=()
+for a; do
+  if [[ $a =~ ^[0-9]+$ ]]; then chosen+=("$a"); continue; fi
+  found=
+  for i in "${!labs[@]}"; do if [[ ${labs[$i]%% *} = "$a" ]]; then chosen+=($((i+1))); found=1; fi; done
+  [[ -n $found ]] || { echo "no labs named $a" >&2; exit 1; }
+done
 export IMAGES MYSQL_IMAGES LOGS
-if printf '%s\n' "$@" | xargs -n1 -P"${GUESTS:-3}" bash scripts/acceptance/all.sh --one; then
+status=0
+if printf '%s\n' "${chosen[@]}" | xargs -n1 -P"${GUESTS:-3}" bash scripts/acceptance/all.sh --one; then
   echo ALL-LABS-OK
 else
   echo 'FAILED, see the logs in '"$LOGS"
-  exit 1
+  status=1
 fi
+if [[ ${FILES_PACKAGE:-} != 1 ]]; then
+  echo 'STILL MISSING before a tag: the labs named files with the package and the published PHP images, FILES_PACKAGE=1.'
+fi
+exit "$status"
