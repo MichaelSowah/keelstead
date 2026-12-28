@@ -27,7 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
-// put writes files into a kept folder of a site.
+// put writes files into a kept folder as the site would.
 func put(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for name, text := range files {
@@ -35,6 +35,9 @@ func put(t *testing.T, dir string, files map[string]string) {
 		must(t, os.MkdirAll(filepath.Dir(at), 0755))
 		must(t, os.WriteFile(at, []byte(text), 0600))
 	}
+	must(t, filepath.WalkDir(dir, func(name string, _ os.DirEntry, err error) error {
+		return errors.Join(err, os.Lchown(name, siteUser, siteGroup))
+	}))
 }
 
 func (h *filesLab) saveFolders(list ...inventory.SiteFolder) {
