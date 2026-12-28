@@ -833,6 +833,29 @@ func TestFoldersAreWritten(t *testing.T) {
 	if !slices.Equal(seen, []string{"base.php", "seed.txt"}) {
 		t.Fatal(seen)
 	}
+	// What the commands wrote is on the disk before the mark that says so.
+	r := commitOf(t, h.SiteManager, "two")
+	r.Tree.Commands = cacheCommands
+	ran, after := false, false
+	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { ran = true; return nil }
+	flushFolder = func(f *os.File) error {
+		if ran {
+			after = true
+			if f.Name() != filepath.Dir(h.mount(h.now().Candidate, "/app/bootstrap/cache")) {
+				t.Error("another folder", f.Name())
+			}
+			if _, err := os.Lstat(filepath.Join(f.Name(), madeReady)); err == nil {
+				t.Error("marked too early")
+			}
+		}
+		return flush(f)
+	}
+	must(t, h.Discard(h.domain, h.now().Candidate.ID))
+	_, err = h.launch(r)
+	must(t, err)
+	if !ran || !after {
+		t.Fatal("not written after the commands", ran, after)
+	}
 	// Without it nothing starts.
 	h = newFilesLab(t)
 	flushFolder = func(*os.File) error { return errors.New("the disk is broken") }

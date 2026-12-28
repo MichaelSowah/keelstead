@@ -177,8 +177,15 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil || again {
 		return err
 	}
-	if err = m.createFiles(ctx, db, *s, env); err != nil {
-		return err
+	if c.Tree.Commands != "" {
+		dir, err := m.host.siteStore(*s, madeFolders, key)
+		if err != nil {
+			return err
+		}
+		// The mark must not reach the disk before what the commands wrote.
+		if err = written(dir, func() error { return m.createFiles(ctx, db, *s, env) }); err != nil {
+			return err
+		}
 	}
 	return x.ready(key)
 }
