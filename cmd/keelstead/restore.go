@@ -75,6 +75,9 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	for _, s := range plan.Sites {
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}
+	for _, name := range plan.WithoutFiles {
+		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup. It comes back stopped, with its database and settings.\n", name)
+	}
 	fmt.Fprintln(out, "Private recovery only. Application schedules and workers are suspended.")
 	if *check {
 		fmt.Fprintln(out, "Confirmation:", plan.Confirmation)

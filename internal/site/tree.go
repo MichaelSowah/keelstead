@@ -298,6 +298,7 @@ const (
 	FilesType    FilesError = "files_type"
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
+	FilesUnsaved FilesError = "files_unsaved"
 )
 
 func (e FilesError) Error() string {
@@ -312,6 +313,8 @@ func (e FilesError) Error() string {
 		return "only a PHP site can run files, and it needs a root folder such as public"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
+	case FilesUnsaved:
+		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
 	}

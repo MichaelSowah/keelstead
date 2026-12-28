@@ -897,6 +897,7 @@ func TestAdditionToVersions(t *testing.T) {
 func TestStagingAndPromotionFromFiles(t *testing.T) {
 	ownFolders(t)
 	h, prod := commandsLabAt(t, 33)
+	h.tools.partial = true
 	lab := &filesLab{h, t, prod.Domain}
 	made := 0
 	h.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, run fileRun) error {
@@ -1026,16 +1027,122 @@ func TestPrepareFilesEntry(t *testing.T) {
 	}
 }
 
-// A restored server has the version but not its data. It must not start with
-// empty folders. Backups of files are Step E.
-func TestRestoreWithoutFiles(t *testing.T) {
+// Until backups hold files, nothing saves such a site alone and nothing deletes
+// it. A full backup works, and says by name what is not in it.
+func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
-	h.deploy(commitOf(t, h.SiteManager, "one"))
-	r, _, data := openBackup(t, h.SiteManager, h.key, "")
-	_, run := restoreFixture(t, h.SiteManager, r.ID, data)
+	other := h.with(t, "plain.test")
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	before := read(t, h.host.database())
+	old, err := h.ManagementServerBackups(t.Context())
+	must(t, err)
+	refused := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, site.FilesUnsaved) && !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
+			t.Error(name, err)
+		}
+		if !bytes.Equal(before, read(t, h.host.database())) {
+			t.Error("changed the inventory", name)
+		}
+	}
+	_, err = h.Backup(t.Context(), h.domain, "test")
+	refused("backup", err)
+	_, err = h.schedule(h.domain, "03:00", scheduler{ctl: func(...string) error { t.Error("wrote a timer"); return nil }})
+	refused("schedule", err)
+	refused("retire", h.Delete(t.Context(), h.domain, Confirmation(s)))
+	for _, op := range []string{"site-backup-offsite", "site-schedule", "retire"} {
+		_, _, err = h.ManagementDeployment(t.Context(), s.ID, op, management.Selection{Daily: "03:00", Mode: "local"})
+		refused(op, err)
+	}
+	must(t, h.withInventory(true, func(db *inventory.Store, server inventory.Server) error {
+		for name, run := range map[string]func() error{
+			"safety": func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
+			"promotion": func() error {
+				return h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
+			},
+			"database": func() error { _, e := h.removalPlan(t.Context(), db, s, "second"); return e },
+		} {
+			refused(name, run())
+		}
+		return nil
+	}))
+	if h.now().Stopped || h.docker.removes != 0 {
+		t.Fatal("the site is not as it was")
+	}
+	// A site from an image, on the same server, has all of it.
+	r, _, _ := openBackup(t, h.SiteManager, h.key, "plain.test")
+	if len(r.WithoutFiles) != 0 {
+		t.Fatal(r)
+	}
+	r, m, data := openBackup(t, h.SiteManager, h.key, "")
+	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 {
+		t.Fatal(r, len(m.Environments))
+	}
+	for _, env := range m.Environments {
+		if env.WithoutFiles != (env.Site.ID == s.ID) {
+			t.Error(env.Site.Domain, env.WithoutFiles)
+		}
+	}
+	points, err := h.ManagementServerBackups(t.Context())
+	must(t, err)
+	if len(points.Items) != len(old.Items)+1 || points.Items[0].ID != r.ID || !slices.Equal(points.Items[0].WithoutFiles, []string{h.domain}) {
+		t.Fatalf("%+v", points.Items)
+	}
+
+	// The restore brings back the others. This one stays stopped, keeps its
+	// record of data, and never starts with empty folders.
+	target, run := restoreFixture(t, h.SiteManager, r.ID, data)
 	plan, err := run("")
 	must(t, err)
-	if _, err = run(plan.Confirmation); !errors.Is(err, site.FilesMissing) {
-		t.Fatal(err)
+	if !slices.Equal(plan.WithoutFiles, []string{h.domain}) {
+		t.Fatal(plan.WithoutFiles)
 	}
+	h.docker.creates = 0
+	_, err = run(plan.Confirmation)
+	must(t, err)
+	if h.docker.creates != 1 {
+		t.Fatal("containers", h.docker.creates)
+	}
+	back, err := target.recorded(h.domain)
+	must(t, err)
+	if !back.Stopped || back.Active.Tree.Files != s.Active.Tree.Files {
+		t.Fatal(back)
+	}
+	if up, err := target.recorded(other); err != nil || up.Stopped || up.Active.ContainerID == "" {
+		t.Fatal(up, err)
+	}
+	if err = target.Lifecycle(t.Context(), h.domain, "start", 0); !errors.Is(err, site.FilesMissing) {
+		t.Fatal("started without files", err)
+	}
+	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if made, err := db.KeptFolder(s.ID, "storage"); err != nil || !made {
+			t.Fatal("forgot that the site had data", err)
+		}
+		return nil
+	}))
+}
+
+// A site that is retired in spite of that is not deleted for good.
+func TestPurgeKeepsFiles(t *testing.T) {
+	h := newFilesLab(t)
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	h.tools.partial = true
+	must(t, h.Delete(t.Context(), h.domain, Confirmation(s)))
+	p, err := inventory.PreviewRetired(t.Context(), h.host.database(), s.ID)
+	must(t, err)
+	if !slices.ContainsFunc(p.Blockers, func(b string) bool { return strings.Contains(b, "files that no backup has") }) {
+		t.Fatal(p.Blockers)
+	}
+}
+
+// with adds a site from an image that is online.
+func (h *filesLab) with(t *testing.T, domain string) string {
+	t.Helper()
+	_, err := h.Create(site.Spec{Domain: domain, Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, h.Authorize(domain, stageRepo))
+	c, err := h.Launch(t.Context(), domain, sourceImage, 0)
+	must(t, err)
+	must(t, h.Activate(t.Context(), domain, c.ID, "local", 0))
+	return domain
 }

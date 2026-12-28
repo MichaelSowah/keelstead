@@ -183,6 +183,9 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Backup: %s\nScope: %s\nCompleted: %s\nBytes: %d\nSHA256: %s\n", r.ID, r.Scope, r.Completed.Format(time.RFC3339), r.Size, r.SHA256)
+	for _, name := range r.WithoutFiles {
+		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup yet. Its database and settings are.\n", name)
+	}
 	if offsite {
 		return pushBackup(ctx, m, r.ID, out, errs)
 	}

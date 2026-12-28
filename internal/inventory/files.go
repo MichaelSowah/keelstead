@@ -155,6 +155,27 @@ func (s *Store) HasOpenWork(siteID string) (open bool, err error) {
 	return
 }
 
+// HasFiles reports a site that had a version from files, online or not. Its
+// kept folders can hold data.
+func (s *Store) HasFiles(siteID string) (has bool, err error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return false, err
+	}
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM release_files f JOIN jobs j ON j.id=f.job_id WHERE j.target=?)", siteID).Scan(&has)
+	return
+}
+
+// RestoreStopped records a site whose files are not in the backup. Visitors get
+// the answer of a stopped site. The container in its record is one of the old
+// server, as in every earlier version, and does not exist here.
+func (s *Store) RestoreStopped(item site.Site) error {
+	if !item.Recovery || !item.Active.FromFiles() {
+		return errors.New("expected a restored site from files")
+	}
+	_, err := s.db.Exec("UPDATE site_policies SET stopped=1 WHERE site_id=?", item.ID)
+	return err
+}
+
 // KeptFolder reports whether a kept folder has data of the site. Then it must
 // be there.
 func (s *Store) KeptFolder(siteID, path string) (made bool, err error) {

@@ -253,6 +253,9 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if e = wholeDatabases(prod); e != nil {
 		return p, e
 	}
+	if e = m.checkSaved(db, prod.ID); e != nil {
+		return p, e
+	}
 	var plan PromotionPlan
 	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
 	if e = m.preparePromotion(ctx, db, prod, o, &plan); e != nil {
@@ -370,6 +373,9 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 		return p, agent.Refusal("unavailable")
 	}
 	if e = wholeDatabases(s); e != nil {
+		return p, e
+	}
+	if e = m.checkSaved(db, s.ID); e != nil {
 		return p, e
 	}
 	if db.CheckRetirement(s) != nil {
