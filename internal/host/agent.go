@@ -545,7 +545,7 @@ func deploymentRefusal(err error) agent.Result {
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "removal_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
 			"draft_changed", "route_failed", "rule_health", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed",
-			"upgrade_needed", "key_missing", "too_many_waiting", "too_many_keys", "address_changed":
+			"upgrade_needed", "key_missing", "too_many_waiting", "too_many_keys", "address_changed", management.CIStagingCopy:
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}

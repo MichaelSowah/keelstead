@@ -387,6 +387,11 @@ type RuntimeReader interface {
 	ManagementRuntime(ctx context.Context, id string) (revision int64, tried management.Failure, err error)
 }
 
+// PushReader tells what CI sent for a job and why it did not go online.
+type PushReader interface {
+	ManagementPush(ctx context.Context, id string) (*management.CIPush, error)
+}
+
 // migratedNotSwitched is what the host reports for a promotion that ended
 // after its migration, with the reason behind it if that is known.
 const migratedNotSwitched = "migrated_not_switched"
@@ -452,6 +457,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	if h.state == "queued" || h.state == "waiting" {
 		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND `+withdrawable+`)`, id).Scan(&out.CanCancel); e != nil {
 			return nil, e
+		}
+	}
+	if lookup, ok := reader.(PushReader); ok && active && h.actor == CIActor {
+		if out.Push, err = lookup.ManagementPush(ctx, id); err != nil {
+			return nil, err
 		}
 	}
 	if h.actor != localActor && runnableAction(h.operation) {

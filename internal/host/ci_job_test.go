@@ -528,3 +528,71 @@ func TestPushTakesSavedCommands(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A staging copy takes pushes as before, without the commands that can change
+// data. Nobody takes a backup of a copy, so the switch is refused there.
+func TestPushToStaging(t *testing.T) {
+	h, prod, st := stagedLabAt(t, 34)
+	c := withSSH(t, h.SiteManager, nil)
+	h.SiteManager = c.SiteManager
+	g := c.grant(t, st)
+	_, _, err := h.ManagementDeployment(t.Context(), st.ID, management.CICommandsOn, management.Selection{})
+	if !errors.Is(err, agent.Refusal(management.CIStagingCopy)) {
+		t.Fatal(err)
+	}
+	if p := c.page(t, st); p.RunCommands || p.CommandsReason != management.CIStagingCopy {
+		t.Fatalf("%+v", p)
+	}
+	if p := c.page(t, prod); p.CommandsReason != "" {
+		t.Fatalf("%+v", p)
+	}
+	// Not even a row that came from somewhere else counts.
+	must(t, h.atOnce(t.Context(), func(db *inventory.Store) error { return db.SetCICommands(st.ID, true) }))
+	j, r := pushedJob(t, h.SiteManager, g, inventory.CIFiles{Expected: st.Revision, Image: st.Repository + "@" + secondDigest}, "")
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out, sentBy(t, h.SiteManager, j.ID))
+	}
+	now := c.site(t, st.Domain)
+	if now.Revision != st.Revision+1 || now.Mode != st.Mode || len(h.docker.deploy.started) != 0 || len(attemptsOf(t, h.SiteManager, j.ID)) != 0 {
+		t.Fatal(now, h.docker.deploy.started)
+	}
+	if status, err := h.CIStatus(g); err != nil || status.Commands != management.CISkipped {
+		t.Fatalf("%+v %v", status, err)
+	}
+	if after := c.site(t, prod.Domain); after.Revision != prod.Revision {
+		t.Fatal("production changed")
+	}
+}
+
+// What the dashboard does today with the commands of a copy: they run at
+// Activate, without a backup, and a failed migration leaves the copy's database
+// changed under its earlier version. Production is untouched.
+func TestStagingCommandsHaveNoBackup(t *testing.T) {
+	h, prod, st := stagedLabAt(t, 34)
+	st = h.stageLaunch(t, st, secondDigest)
+	if len(h.docker.deploy.started) != 0 {
+		t.Fatal("ran before Activate")
+	}
+	h.docker.deploy.did = fails(migrateLine, ended(1))
+	p, _, err := h.ManagementDeployment(t.Context(), st.ID, "stage-activate", onStage(st))
+	must(t, err)
+	if p.BackupRequired || p.Migrate {
+		t.Fatalf("%+v", p)
+	}
+	j, r := reviewDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Failed, Info: "command_failed"}) {
+		t.Fatal(out)
+	}
+	now, err := h.recorded(st.Domain)
+	if err != nil || now.Active.ID != st.Active.ID || now.Candidate.Open() || len(attemptsOf(t, h.SiteManager, j.ID)) != 0 {
+		t.Fatal(now, err)
+	}
+	if after, err := h.recorded(prod.Domain); err != nil || after.Revision != prod.Revision {
+		t.Fatal(after, err)
+	}
+	// Whoever wants one can take it by hand.
+	receipt, err := h.Backup(t.Context(), st.Domain, agent.Version)
+	if err != nil || receipt.Scope != st.ID {
+		t.Fatal(receipt, err)
+	}
+}

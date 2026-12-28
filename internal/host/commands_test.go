@@ -898,9 +898,11 @@ func TestOldLaravelBehavesAsBefore(t *testing.T) {
 }
 
 // stagedLab has a staging copy of an online site with saved commands.
-func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) {
+func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) { return stagedLabAt(t, 32) }
+
+func stagedLabAt(t *testing.T, schema int) (*setupHost, site.Site, site.Site) {
 	t.Helper()
-	h, prod := commandsLab(t)
+	h, prod := commandsLabAt(t, schema)
 	in := management.Selection{StageDomain: stageTarget}
 	prod = applyDeployment(t, h.SiteManager, prod, "stage-prepare", in)
 	facts, e := h.ManagementStaging(t.Context(), prod.ID)

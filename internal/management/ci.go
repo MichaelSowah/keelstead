@@ -71,9 +71,13 @@ const CIBranchName = "branch_name"
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"
 
+// CIStagingCopy is why a staging copy has no switch for commands: nobody takes a
+// backup of it before they run.
+const CIStagingCopy = "staging_copy"
+
 // CIRefusals are the refusals of a change of keys.
 var CIRefusals = []string{
-	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged,
+	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged, CIStagingCopy,
 	"stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys",
 }
 
@@ -141,10 +145,33 @@ type CIAccess struct {
 	Branch         string    `json:"branch"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
-	LastUse        string    `json:"lastUse,omitempty"`
-	Reason         string    `json:"reason,omitempty"`
-	UpgradeCommand string    `json:"upgradeCommand,omitempty"`
-	SSH            string    `json:"ssh,omitempty"`
+	// CommandsReason says why RunCommands cannot be changed: staging_copy.
+	CommandsReason string `json:"commandsReason,omitempty"`
+	// Last is what any key of the site sent last.
+	Last           *CIPush `json:"last,omitempty"`
+	LastUse        string  `json:"lastUse,omitempty"`
+	Reason         string  `json:"reason,omitempty"`
+	UpgradeCommand string  `json:"upgradeCommand,omitempty"`
+	SSH            string  `json:"ssh,omitempty"`
+}
+
+// CIPush is what CI sent and what became of it. JobID is that of the job, or empty
+// if none began. State is running, done or failed. Reason is all that CI heard,
+// and Message its sentence. Code is the exact reason, if there is one, and
+// Command the text of the command that it is about. The output of a command is
+// only in the results of the job.
+type CIPush struct {
+	JobID         string `json:"jobId,omitempty"`
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	Commit        string `json:"commit,omitempty"`
+	Image         string `json:"image,omitempty"`
+	State         string `json:"state"`
+	Reason        string `json:"reason,omitempty"`
+	Message       string `json:"message,omitempty"`
+	Code          string `json:"code,omitempty"`
+	Command       string `json:"command,omitempty"`
+	SentAt        string `json:"sentAt"`
 }
 
 // CIForm are the values and the workflow for the secrets and variables of a whole

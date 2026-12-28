@@ -413,3 +413,32 @@ func (m SiteManager) endPush(id string, out agent.Result, command string, killed
 		return db.EndCIFiles(id, end)
 	})
 }
+
+// pushView is what the dashboard shows of it, or nil for nothing.
+func pushView(s site.Site, v inventory.CIFiles) *management.CIPush {
+	if v.ID == "" {
+		return nil
+	}
+	out := &management.CIPush{EnvironmentID: v.SiteID, Domain: s.Domain, Commit: v.Revision, Image: v.Image, State: v.State,
+		Reason: v.Reason, Message: ciSentences[CIReason(v.Reason)], Code: v.Code, Command: v.Command, SentAt: utc(v.Created)}
+	if v.Handed {
+		out.JobID = v.ID
+	}
+	return out
+}
+
+// ManagementPush reads it for the job of a push.
+func (m SiteManager) ManagementPush(ctx context.Context, id string) (out *management.CIPush, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		v, err := db.SentByCI(id)
+		if err != nil || v.ID == "" {
+			return err
+		}
+		s, err := db.ActiveEnvironment(ctx, v.SiteID)
+		if err == nil {
+			out = pushView(s, v)
+		}
+		return err
+	})
+	return out, err
+}

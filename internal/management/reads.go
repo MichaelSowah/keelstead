@@ -691,6 +691,8 @@ type JobStatus struct {
 	// These are about the backup that this job made, also one before an update
 	// or a promotion.
 	KeptWarnings
+	// Push is set for a deployment of CI.
+	Push              *CIPush  `json:"push,omitempty"`
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
