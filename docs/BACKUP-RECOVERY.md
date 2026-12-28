@@ -35,7 +35,7 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 - **Earlier versions are not in it.** After a restore on a new server you can deploy an older commit, but not roll back to it.
 - **In the archive** they are one member, `files/DIGEST`: a list of all files, then their contents. Sites with the same files, such as staging and production, share it. `keelstead backup verify ID --stdin` reads every file of it and compares it with the list.
 - **Size.** The archive is not compressed, so it grows by the size of the files. Before a backup or a restore writes anything, Keelstead checks that they fit. In the lab, 20,000 files with 136 MiB took 1 second to save and 1.2 seconds to restore, on a fast disk.
-- **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention).
+- **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention). Check the same commit again, or upload and check the same ZIP again: the same files replace the damaged ones, and the site needs no new deployment. Or deploy another version.
 - **During a backup** the site can be deployed again as soon as its data is copied. The clean-up leaves files that a backup reads.
 - **Folders for each version** are never in a backup. The restore makes them again and runs the commands that create files.
 - **Kept folders are in the backup,** also those that left the list and still have data. Subfolders on the leave-out list are not, such as a cache, so they are missing after a restore until the site makes them again. The data is in place before the site starts, so the first start does not fill the folder anew.
@@ -45,6 +45,8 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 - **A site from files cannot be retired or deleted yet:** `files_unsaved`.
 
 If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. A full disk, or a Docker that does not answer, stops the restore instead. Correct the cause and run `keelstead site start DOMAIN`, which makes the version ready again. If a command can never work there, add `--empty-folders`: the version then starts without what those commands make. Until the site has started it accepts no deployment.
+
+**A site that was stopped** comes back without a version if you restore it alone with `--to`: its data is there, and nothing starts. The plan says so and names the commit or the ZIP to deploy afterwards. Keep the archive until then, because only it still has the files.
 
 ### Inventory freshness for schema 26
 
