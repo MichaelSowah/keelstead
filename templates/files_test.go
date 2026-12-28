@@ -137,6 +137,46 @@ func TestWorkflowsCompareTheExactBranch(t *testing.T) {
 	}
 }
 
+// No checkout can hold a file name over 255 bytes. Only an address that needs
+// more gets a shorter one.
+func TestPathOfALongAddress(t *testing.T) {
+	address := func(n int, end string) string {
+		return strings.Repeat(strings.Repeat("a", 49)+".", 5)[:n-len(end)] + end
+	}
+	seen := map[string]string{}
+	for _, domain := range []string{address(241, "b.example"), address(242, "b.example"), address(242, "c.example"), address(253, "b.example"), address(253, "c.example"), address(252, "b.example")} {
+		path := Path(domain)
+		name, ok := strings.CutPrefix(path, ".github/workflows/")
+		if !ok || len(name) > 255 || !strings.HasPrefix(name, "keelstead-"+domain[:150]) || !strings.HasSuffix(name, ".yml") || path != Path(domain) {
+			t.Error(len(domain), len(name), name)
+		}
+		if whole := name == "keelstead-"+domain+".yml"; whole != (len(domain) == 241) {
+			t.Error(len(domain), name)
+		}
+		// No address has an underscore, so a short one never looks like another
+		// site's whole name.
+		if len(domain) > 241 && !regexp.MustCompile(`_[0-9a-f]{32}\.yml$`).MatchString(name) {
+			t.Error(name)
+		}
+		if seen[path] != "" {
+			t.Error("shared by", domain, seen[path])
+		}
+		seen[path] = domain
+		if err := os.WriteFile(filepath.Join(t.TempDir(), name), nil, 0600); err != nil {
+			t.Error(err)
+		}
+		for _, inRepository := range []bool{false, true} {
+			one, two := shop, phpShop
+			one.Domain, two.Domain, one.InRepository, two.InRepository = domain, domain, inRepository, inRepository
+			image, ok := one.Workflow()
+			files, ok2 := two.Workflow()
+			if !ok || !ok2 || !strings.Contains(image, name) || !strings.Contains(files, name) {
+				t.Error("the workflow names another file for", domain)
+			}
+		}
+	}
+}
+
 // GitHub has environments for private repositories only on some plans. The other
 // form comes from the same template: only the names and the place differ.
 func TestRepositoryWorkflow(t *testing.T) {

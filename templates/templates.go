@@ -6,7 +6,9 @@
 package templates
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io/fs"
 	"regexp"
 	"strconv"
@@ -52,8 +54,17 @@ func place(text, domain string, inRepository bool) string {
 }
 
 // Path is where GitHub looks for the workflow. Several sites can come from one
-// repository, so each has its own file.
-func Path(domain string) string { return ".github/workflows/keelstead-" + domain + ".yml" }
+// repository, so each has its own file. A file name has at most 255 bytes, so a
+// longer one ends with a hash of the whole address. The underscore, which no
+// address has, keeps it apart from the names of all others.
+func Path(domain string) string {
+	name := "keelstead-" + domain + ".yml"
+	if len(name) > 255 {
+		sum := sha256.Sum256([]byte(domain))
+		name = "keelstead-" + domain[:200] + "_" + hex.EncodeToString(sum[:16]) + ".yml"
+	}
+	return ".github/workflows/" + name
+}
 
 var (
 	runtimes = regexp.MustCompile(`^(node24|node26|go|php84|php85)$`)
