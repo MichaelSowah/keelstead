@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"modernc.org/sqlite"
@@ -132,6 +133,9 @@ func crashChild(t *testing.T, uid int) {
 				})
 				return nil
 			})
+		}
+		if strings.HasPrefix(v[3], "partly") {
+			purgeSlice = time.Millisecond
 		}
 		x.checkpoint = func(s string) error {
 			if strings.HasPrefix(s, strings.Split(v[3], ":")[0]) && strings.Contains(s, strings.Split(v[3], ":")[1]) {

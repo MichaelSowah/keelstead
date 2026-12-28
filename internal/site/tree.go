@@ -384,7 +384,6 @@ const (
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
 	FilesCommand FilesError = "file_command_failed"
-	FilesUnsaved FilesError = "files_unsaved"
 	FilesSetting FilesError = "files_setting"
 )
 
@@ -400,8 +399,6 @@ func (e FilesError) Error() string {
 		return "only a PHP site can run files, and it needs a root folder such as public"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
-	case FilesUnsaved:
-		return "a backup does not hold the kept folders of a site from files yet, so this site cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its files, database and settings"
 	case FilesSetting:
 		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:

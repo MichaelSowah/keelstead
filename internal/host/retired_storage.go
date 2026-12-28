@@ -63,7 +63,7 @@ func (p *PurgePreview) holding(root *os.File) error {
 	return nil
 }
 
-func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int) error {
+func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int, proof bool) error {
 	root, err := inspect.Open(path)
 	if err != nil {
 		return err
@@ -79,7 +79,7 @@ func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int)
 	for _, part := range []string{p.Application, p.ID} {
 		next, e := inspect.Child(dir, part)
 		if !p.Uploads && errors.Is(e, os.ErrNotExist) {
-			return nil
+			return p.missingFolders(p.Kept, filepath.Join(path, p.Application, p.ID, keptFolders), proof)
 		}
 		if e != nil {
 			return e
@@ -90,10 +90,14 @@ func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int)
 		}
 		dir = next
 	}
-	if !p.Uploads {
-		return onlyEntries(dir)
+	stores, err := p.inspectStores(ctx, dir, proof)
+	if err != nil {
+		return err
 	}
-	if err = onlyEntries(dir, "uploads"); err != nil {
+	if !p.Uploads {
+		return onlyEntries(dir, stores...)
+	}
+	if err = onlyEntries(dir, append(stores, "uploads")...); err != nil {
 		return err
 	}
 	uploads, err := inspect.Child(dir, "uploads")

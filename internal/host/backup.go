@@ -45,16 +45,6 @@ type KeptWarning struct {
 	backup.KeptFolder
 }
 
-// checkSaved refuses to retire a site from files, because the record that proves
-// that a backup has all of a retired site does not name files yet.
-func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
-	has, err := db.HasFiles(id)
-	if err == nil && has && !m.tools.partial {
-		err = folderRefusal(site.FilesUnsaved)
-	}
-	return err
-}
-
 func keptWarnings(sites []backup.Environment) (out []KeptWarning) {
 	for _, env := range sites {
 		for _, f := range env.Kept {
@@ -275,7 +265,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 	}
 	all := append(items, retired...)
-	if err := m.host.checkFiles(ctx, db, all); err != nil {
+	if err := m.host.checkFiles(ctx, db, all, len(items)); err != nil {
 		return Receipt{}, err
 	}
 	r, err := m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
@@ -335,7 +325,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 		return nil
 	})
-	return r, blamed(err, all)
+	return r, blamed(err, all, len(items))
 }
 
 func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {

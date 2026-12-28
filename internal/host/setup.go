@@ -45,9 +45,6 @@ type siteTools struct {
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools
-	// partial lets a test save or retire a site although its files are not in
-	// a backup yet. It goes away in Step E of v0.4.5.
-	partial bool
 }
 
 func (t siteTools) scheduler() scheduler {

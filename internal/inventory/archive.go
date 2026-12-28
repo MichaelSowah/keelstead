@@ -102,6 +102,13 @@ func (s *Store) Archive(p Retirement) error {
 			return err
 		}
 	}
+	if v >= FilesSchemaVersion {
+		// Nobody deploys its checked files any more, and it asks no package host.
+		// The tokens are those of the server and stay.
+		if _, err = tx.Exec("DELETE FROM prepared_files WHERE site_id=?1; DELETE FROM access_uses WHERE site_id=?1", p.SiteID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err
 	}

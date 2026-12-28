@@ -331,8 +331,22 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile) error {
 	if err != nil {
 		return err
 	}
+	trees = slices.DeleteFunc(trees, func(name string) bool { return slices.Contains(named, name) })
+	if len(trees) == 0 {
+		return tree.Sweep(root)
+	}
+	// Of a site that is gone, somebody's container can still have the files.
+	d, err := m.connect()
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	var n needed
+	if n.used, err = d.UsedFolders(ctx); err != nil {
+		return err
+	}
 	for _, name := range trees {
-		if slices.Contains(named, name) {
+		if n.has(filepath.Join(root, name)) {
 			continue
 		}
 		used := slices.ContainsFunc(gone, func(c checkFile) bool { return c.rec.Files == name })

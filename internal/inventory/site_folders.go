@@ -35,11 +35,20 @@ func (s *Store) Folders(siteID string) (list []SiteFolder, err error) {
 	if ready, err := s.FilesReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT path,kept,listed,leave_out,made_at IS NOT NULL FROM site_folders WHERE site_id=? ORDER BY path,kept", siteID)
+	rows, err := s.db.Query(foldersOf+" ORDER BY path,kept", siteID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanFolders(rows)
+}
+
+const (
+	foldersOf    = "SELECT path,kept,listed,leave_out,made_at IS NOT NULL FROM site_folders WHERE site_id=?"
+	keptWithData = foldersOf + " AND kept=1 AND made_at IS NOT NULL ORDER BY path"
+)
+
+func scanFolders(rows *sql.Rows) (list []SiteFolder, err error) {
 	for rows.Next() {
 		var f SiteFolder
 		var leave string

@@ -390,7 +390,7 @@ func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
 	owned := func(h *filesLab) {
 		t.Helper()
 		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-			if has, err := db.HasFiles(h.now().ID); err != nil || !has {
+			if has, err := db.KeptFolder(h.now().ID, "storage"); err != nil || !has {
 				t.Error("no data", err)
 			}
 			return nil
@@ -1153,19 +1153,6 @@ func TestPrepareFilesEntry(t *testing.T) {
 		if _, err := h.PrepareFiles(t.Context(), h.domain, f, body); !errors.Is(err, agent.Refusal("invalid")) {
 			t.Error(name, err)
 		}
-	}
-}
-
-// A site that is retired in spite of that is not deleted for good.
-func TestPurgeKeepsFiles(t *testing.T) {
-	h := newFilesLab(t)
-	s := h.deploy(commitOf(t, h.SiteManager, "one"))
-	h.tools.partial = true
-	must(t, h.Delete(t.Context(), h.domain, Confirmation(s)))
-	p, err := inventory.PreviewRetired(t.Context(), h.host.database(), s.ID)
-	must(t, err)
-	if !slices.ContainsFunc(p.Blockers, func(b string) bool { return strings.Contains(b, "files that no backup has") }) {
-		t.Fatal(p.Blockers)
 	}
 }
 

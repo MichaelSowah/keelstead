@@ -163,22 +163,12 @@ func (s *Store) HasOpenWork(siteID string) (open bool, err error) {
 	return
 }
 
-// siteFiles lists what makes a site one from files: a kept folder with data, and
-// the version that is online or on its way there. One that was only tried and is
-// gone leaves nothing that anybody wants.
-const siteFiles = `SELECT path FROM site_folders WHERE site_id=?1 AND made_at IS NOT NULL
- UNION SELECT f.job_id FROM release_files f JOIN jobs j ON j.id=f.job_id JOIN site_policies p ON p.site_id=j.target
- WHERE j.target=?1 AND (f.job_id=p.latest_job AND j.step NOT IN ('failed','discarded')
- OR f.job_id=(SELECT r.candidate_id FROM route_changes r WHERE r.site_id=?1 AND r.revision=p.active_revision AND r.committed=1))`
+// fromFiles reports a site that ever had a version from files, or its folders.
+const fromFiles = `SELECT EXISTS(SELECT 1 FROM site_folders WHERE site_id=?1)
+ OR EXISTS(SELECT 1 FROM release_files f JOIN candidates c ON c.job_id=f.job_id WHERE c.site_id=?1)`
 
-// HasFiles reports a site from files. See siteFiles.
-func (s *Store) HasFiles(siteID string) (has bool, err error) {
-	if ready, err := s.FilesReady(); err != nil || !ready {
-		return false, err
-	}
-	err = s.db.QueryRow("SELECT EXISTS("+siteFiles+")", siteID).Scan(&has)
-	return
-}
+// finishedImage leaves out the versions from files among candidates.
+const finishedImage = "job_id NOT IN (SELECT job_id FROM release_files)"
 
 // HasSite reports a site with this ID, also a retired one.
 func (s *Store) HasSite(id string) (has bool, err error) {
@@ -214,11 +204,13 @@ func (s *Store) KeptFolder(siteID, path string) (made bool, err error) {
 // that fails, because visitors may have come. So does the first command: it can
 // write a file, such as a key, and is not repeated for the next version.
 func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1)
- OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND started_at IS NOT NULL)
- OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation IN ('site.run','site.migrate'))`, siteID).Scan(&owned)
+	err = s.db.QueryRow(ownsFolders, siteID).Scan(&owned)
 	return
 }
+
+const ownsFolders = `SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1)
+ OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND started_at IS NOT NULL)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation IN ('site.run','site.migrate'))`
 
 func keptFolder(tx *sql.Tx, siteID, path string) error {
 	return change(tx, "UPDATE site_folders SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP) WHERE site_id=? AND path=? AND kept=1", siteID, path)

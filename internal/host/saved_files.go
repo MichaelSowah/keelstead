@@ -29,11 +29,13 @@ import (
 // checkFiles refuses a backup before it writes anything if files are damaged or
 // the disk has no room for all of them. They are saved without compression. Known
 // this early, a backup of the whole server can still save each other site alone.
-func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []site.Site) error {
+// The sites after the first online are retired.
+func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []site.Site, online int) error {
 	var need uint64
 	var kept backup.Sizes
 	seen := map[string]bool{}
-	for _, s := range sites {
+	for i, s := range sites {
+		gone := i >= online
 		folders, err := keptFoldersOf(db, s.ID)
 		if err != nil {
 			return err
@@ -44,7 +46,9 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 				err = kept.Kept(ctx, s.ID, f, dir)
 			}
 			if errors.Is(err, backup.ErrKeptMany) {
-				return blamed(kept.Blame(err), sites)
+				return blamed(kept.Blame(err), sites, online)
+			} else if err != nil && gone {
+				return fmt.Errorf("the retired site %s: the kept folder %s: %w; %s", s.Domain, f.Path, err, purgeWay(s))
 			} else if err != nil {
 				return fmt.Errorf("%s: the kept folder %s: %w", s.Domain, f.Path, err)
 			}
@@ -59,6 +63,9 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 			if ctx.Err() != nil || storageError(err) {
 				return errors.Join(ctx.Err(), fmt.Errorf("%s: the files of its version: %w", s.Domain, err))
 			}
+			if gone {
+				return fmt.Errorf("the retired site %s: the files of its version are missing or damaged: %w; %s", s.Domain, err, purgeWay(s))
+			}
 			// The same files get the same name and replace what is there.
 			way := "check the same commit"
 			if s.Active.Tree.Origin == "zip" {
@@ -69,7 +76,7 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 		need += uint64(list.StreamSize())
 	}
 	if err := kept.Check(); err != nil {
-		return blamed(err, sites)
+		return blamed(err, sites, online)
 	}
 	// The largest file is copied once more, see backup.Writer.Kept.
 	bytes := uint64(kept.Bytes() + kept.Largest)
@@ -87,20 +94,29 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 	if e := backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: need}); e != nil {
 		return e // There is no room at all.
 	}
-	return blamed(kept.Blame(err), sites)
+	return blamed(kept.Blame(err), sites, online)
 }
 
 // blamed gives the site that is to blame its name.
-func blamed(err error, sites []site.Site) error {
+func blamed(err error, sites []site.Site, online int) error {
 	var b *backup.Blame
 	if errors.As(err, &b) {
-		for _, s := range sites {
-			if s.ID == b.SiteID {
-				b.Site = s.Domain
+		for i, s := range sites {
+			if s.ID != b.SiteID {
+				continue
+			}
+			if b.Site = s.Domain; i >= online {
+				err = fmt.Errorf("the retired site %w; %s", err, purgeWay(s))
 			}
 		}
 	}
 	return err
+}
+
+// purgeWay is what is left for a retired site that no backup can save: nobody
+// can deploy to it, or change its folders.
+func purgeWay(s site.Site) string {
+	return "if you no longer need it, delete it for good: keelstead site purge " + s.ID + " --check --waive-backup"
 }
 
 // treesFit refuses a restore before it changes anything if the files, uploads

@@ -25,6 +25,7 @@ import (
 type purgeAction struct {
 	step        inventory.PurgeStep
 	label       string
+	shown       string // For the owner, instead of the kind and the label.
 	run         func(context.Context) error
 	file        bool
 	bindHolding func() (purgeAction, error)
@@ -233,6 +234,18 @@ func (t purgeTree) holdingIdentity(remove string) (string, error) {
 // Reopen relative to validated descriptors for every unlink. An unexpected
 // child prevents rmdir. No recursive delete, symlink resolution or copy.
 func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) error {
+	return t.held(rel, ancestors, want, func(p *os.File, name string) error {
+		flags := 0
+		if want.dir() {
+			flags = unix.AT_REMOVEDIR
+		}
+		return unix.Unlinkat(descriptor(p), name, flags)
+	})
+}
+
+// held calls remove for one entry of the held tree, once it and every folder
+// above it are the reviewed ones.
+func (t purgeTree) held(rel string, ancestors []resourceID, want resourceID, remove func(*os.File, string) error) error {
 	root, err := t.open()
 	if err != nil {
 		return err
@@ -269,11 +282,7 @@ func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) e
 		if got != want {
 			return errPurgeChanged
 		}
-		flags := 0
-		if want.dir() {
-			flags = unix.AT_REMOVEDIR
-		}
-		if e = unix.Unlinkat(descriptor(p), name, flags); e != nil {
+		if e = remove(p, name); e != nil {
 			return e
 		}
 		return p.Sync()
@@ -320,6 +329,8 @@ type purgeFiles struct {
 	staticBytes  int64
 	hashBuffer   []byte
 	left         []inventory.PurgeStep // Of a removal that has begun.
+	site         *inventory.RetirementPreview
+	proof        bool // The entries are compared with a backup.
 }
 
 func (z *purgeFiles) scanRoots(ctx context.Context, l layout, app string, state inventory.PurgeState) error {
@@ -351,6 +362,9 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 	id := stamp.ID
 	if !utf8.ValidString(rel) {
 		return errors.New("invalid UTF-8 in removal path")
+	}
+	if t.app != "" && z.site.Schema >= inventory.FilesSchemaVersion && folderStores[rel] != "" {
+		return z.store(ctx, t, f, rel, ancestors)
 	}
 	var content string
 	var holes *backup.Entry
@@ -420,11 +434,7 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 				return sameStamp(f, stamp)
 			}
 		}
-		// The walk is serial. Reuse a single buffer across all files.
-		if z.hashBuffer == nil {
-			z.hashBuffer = make([]byte, 32<<10)
-		}
-		if content, err = retiredHash(ctx, f, id.Size, z.hashBuffer); err != nil {
+		if content, err = z.hash(ctx, f, id.Size); err != nil {
 			return err
 		}
 	}
@@ -459,6 +469,14 @@ func sameStamp(f *os.File, stamp purgeStamp) error {
 		return errPurgeChanged
 	}
 	return nil
+}
+
+// The walk is serial. Reuse a single buffer across all files.
+func (z *purgeFiles) hash(ctx context.Context, f *os.File, size int64) (string, error) {
+	if z.hashBuffer == nil {
+		z.hashBuffer = make([]byte, 32<<10)
+	}
+	return retiredHash(ctx, f, size, z.hashBuffer)
 }
 
 func (z *purgeFiles) scan(ctx context.Context, t purgeTree, state inventory.PurgeState) error {

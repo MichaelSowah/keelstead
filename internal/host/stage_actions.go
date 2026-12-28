@@ -379,9 +379,6 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 	if e = wholeDatabases(s); e != nil {
 		return p, e
 	}
-	if e = m.checkSaved(db, s.ID); e != nil {
-		return p, e
-	}
 	if db.CheckRetirement(s) != nil {
 		return p, agent.Refusal("stage_attached")
 	}
