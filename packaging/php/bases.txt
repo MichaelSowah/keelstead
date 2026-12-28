@@ -1,10 +1,10 @@
 # The official FrankenPHP image for each PHP version and processor, by digest:
 # docker.io/dunglas/frankenphp@<digest>
-# Each digest is for one processor. PLACEHOLDER means that nobody chose one yet,
-# and build.sh refuses it.
+# Each digest is for one processor. All six are FrankenPHP 1.14.3, with PHP
+# 8.4.29, 8.5.14 and 8.6.1.
 8.4 arm64 sha256:f30a982823b1912a263daf798490b62b4be33d5dfe73d4770ca964cb505ee6e1
 8.5 arm64 sha256:2cf993de32ec476efc36780ceba797fa4b03749d92d27fd79b987a58f31466cf
 8.6 arm64 sha256:001528b479922b717b45c8da87208ddaca0da237a7162cbcbbcf07173c7292a3
-8.4 amd64 PLACEHOLDER
-8.5 amd64 PLACEHOLDER
-8.6 amd64 PLACEHOLDER
+8.4 amd64 sha256:b8ce8222cc120ddb07022e969126b4d251090c319bc1700bb77ab4dbf8278415
+8.5 amd64 sha256:5937d6ece32d8c7a1b0725ae739b3b825d8dd1324ce5c4b76a9aa84514be4fda
+8.6 amd64 sha256:691cb25bcbc4aeb2f4248064744b8ad0e01abfad4a1414f11c6791b7cefc54f0

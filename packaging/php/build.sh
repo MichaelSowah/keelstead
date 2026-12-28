@@ -16,7 +16,7 @@ if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
   echo "packaging/php/bases.txt has no digest for PHP $php on $processor" >&2
   exit 1
 fi
-extensions="pdo_pgsql pgsql pdo_mysql mysqli redis intl gd zip bcmath pcntl exif"
+extensions="pdo_pgsql pgsql pdo_mysql mysqli redis-6.4.0 intl gd zip bcmath pcntl exif"
 # The official image of 8.6 comes without it.
 [ "$php" != 8.6 ] || extensions="$extensions mbstring"
 docker build --file packaging/php/Dockerfile --tag "keelstead-php:$php" \
