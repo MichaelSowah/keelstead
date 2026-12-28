@@ -1,4 +1,5 @@
 import { list } from './commands.js'
+import { writableRows } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
 import { nameProblem } from './database.js'
@@ -66,8 +67,12 @@ export function valueError(name, value) {
   return ''
 }
 
-// The creation request. The server accepts exactly these fields.
-export function setupRequest(f, digest) {
+// A PHP site whose files Keelstead checks and runs on its own image.
+export const fromFiles = (f) => f.type === 0 && ['git', 'files'].includes(f.source)
+
+// The creation request. The server accepts exactly these fields. Given is the
+// digest of the image, or the check of the files.
+export function setupRequest(f, given) {
   const laravel = isLaravel(f)
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
@@ -77,8 +82,9 @@ export function setupRequest(f, digest) {
     ...(f.private
       ? { access: 'private', address: f.previewAddress.split(':')[0] }
       : { access: 'public', domain: f.domain }),
-    [f.source]: sourceName(f),
-    digest,
+    ...(fromFiles(f)
+      ? { preparedId: given, writableFolders: writableRows(f.folders) }
+      : { [f.source]: sourceName(f), digest: given }),
     port: Number(f.port),
     healthPath: f.health,
     folder: f.root,

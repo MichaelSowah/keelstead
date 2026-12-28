@@ -1,12 +1,14 @@
 // One sentence for each refusal of the site screens: domains, routing,
 // commands, cron jobs and workers. Reviews and job results share them.
-const lastStep = 32
+const lastStep = 33
 export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
-export function upgradeNote(command?: string) {
+// Files need this inventory. The other site screens need the one before it.
+export const filesStep = 33
+export function upgradeNote(command?: string, needed = 32) {
   if (!command) return ''
   const to = Number(/^keelstead inventory upgrade --to=(\d+)$/.exec(command)?.[1])
   if (!to) return 'Upgrade the server’s inventory to use this here.'
-  return 'Run ' + command + (to < lastStep ? ' on the server first. Another upgrade follows.' : ' on the server to use this here.')
+  return 'Run ' + command + (to < needed ? ' on the server first. Another upgrade follows.' : ' on the server to use this here.')
 }
 const needs32 = 'Upgrade the server’s inventory first. Refresh to see the command.'
 

@@ -1,0 +1,235 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Files of the lab. Uploads are real: pieces, their order and the sum. A check
+// is simulated. The name of its ZIP or repository chooses what it says.
+type labUpload struct {
+	management.Upload
+	data bytes.Buffer
+}
+type labCheck struct {
+	management.FileCheck
+	in      management.CheckInput
+	begun   time.Time
+	secrets bool
+}
+
+var sent = struct {
+	sync.Mutex
+	uploads map[string]*labUpload
+	checks  map[string]*labCheck
+	images  map[string]time.Time
+}{uploads: map[string]*labUpload{}, checks: map[string]*labCheck{}, images: map[string]time.Time{}}
+
+var _ filesHost = demoHost{}
+
+func (h demoHost) UploadBegin(_ context.Context, in management.UploadInput) (management.Upload, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	if len(sent.uploads) >= 2 {
+		return management.Upload{}, Refusal("upload_limit")
+	}
+	u := &labUpload{Upload: management.Upload{ID: uuid.NewString(), Name: in.Name, Size: in.Size, State: "sending", Piece: management.PieceSize, ExpiresAt: labTime(-24 * time.Hour)}}
+	sent.uploads[u.ID] = u
+	return u.Upload, nil
+}
+func (h demoHost) Upload(_ context.Context, id string) (management.Upload, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	if u := sent.uploads[id]; u != nil {
+		return u.Upload, nil
+	}
+	return management.Upload{}, site.ErrMissing
+}
+func (h demoHost) UploadPiece(_ context.Context, id string, n int64, data []byte) (management.Upload, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	u := sent.uploads[id]
+	if u == nil {
+		return management.Upload{}, site.ErrMissing
+	}
+	if n > u.Next {
+		return u.Upload, Refusal("piece_order")
+	}
+	if n == u.Next {
+		u.data.Write(data)
+		u.Sent, u.Next = int64(u.data.Len()), u.Next+1
+	}
+	return u.Upload, nil
+}
+func (h demoHost) UploadFinish(_ context.Context, id string, in management.UploadInput) (management.Upload, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	u := sent.uploads[id]
+	if u == nil {
+		return management.Upload{}, site.ErrMissing
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(u.data.Bytes())) != in.SHA256 || u.Sent != u.Size {
+		delete(sent.uploads, id)
+		return management.Upload{}, Refusal("wrong_sum")
+	}
+	u.State = "done"
+	return u.Upload, nil
+}
+func (h demoHost) UploadCancel(_ context.Context, id string) error {
+	sent.Lock()
+	defer sent.Unlock()
+	delete(sent.uploads, id)
+	return nil
+}
+
+func labCommit(n int, online bool) management.Commit {
+	id := strings.Repeat(fmt.Sprintf("%x", 10+n), 40)
+	return management.Commit{ID: id, ShortID: id[:7], Message: []string{"Add gift cards", "Fix the total in the cart", "First version"}[n], Author: "Sam Lee",
+		At: fmt.Sprintf("2026-12-27T1%d:20:00Z", 3-n), URL: "https://github.com/team/shop/commit/" + id, Online: online}
+}
+
+func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in management.CheckInput, secrets bool) (management.FileCheck, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	c := &labCheck{in: in, begun: time.Now(), secrets: secrets}
+	v := &c.FileCheck
+	v.ID, v.Site, v.Source, v.State, v.PHP = uuid.NewString(), id, in.Source, "running", in.PHP
+	v.StartedAt, v.ExpiresAt = labTime(0), labTime(-24*time.Hour)
+	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, in.Writable
+	if v.Writable == nil {
+		v.Writable = []management.WritableFolder{}
+	}
+	if in.Source == "files" {
+		u := sent.uploads[in.Upload]
+		if u == nil {
+			return *v, site.ErrMissing
+		}
+		if u.State != "done" {
+			return *v, Refusal("not_ready")
+		}
+		v.File = u.Name
+	} else if in.Source == "git" {
+		v.Repository, v.Branch, v.Folder = in.Repository, in.Branch, in.Folder
+		v.Commit = new(labCommit(0, false))
+	}
+	sent.checks[v.ID] = c
+	return c.now(), nil
+}
+
+// now is the check at this moment. Every step takes a third of a second, and
+// the file /tmp/hold-check makes the second one wait.
+func (c *labCheck) now() management.FileCheck {
+	v := &c.FileCheck
+	if v.State != "running" {
+		return *v
+	}
+	step := int(time.Since(c.begun) / (330 * time.Millisecond))
+	if _, err := os.Stat("/tmp/hold-check"); err == nil {
+		step = min(step, 1)
+	}
+	v.Steps = nil
+	for i, name := range []string{"get", "unpack", "packages"} {
+		v.Steps = append(v.Steps, management.CheckStep{ID: name, State: map[bool]string{true: "done", false: map[bool]string{true: "running", false: "waiting"}[i == step]}[i < step]})
+	}
+	if step < 3 {
+		return *v
+	}
+	v.State, v.FinishedAt = "failed", labTime(0)
+	name := v.File + v.Repository
+	switch {
+	case strings.Contains(name, "secret") && !c.secrets:
+		v.Refusal = &management.CheckRefusal{Code: "not_found"}
+	case strings.Contains(name, "harmful"):
+		v.Refusal = &management.CheckRefusal{Code: "package_harmful", Package: "acme/x", Version: "1.0.0", Reason: "It sends <b>secrets</b> to a stranger."}
+	case strings.Contains(name, "broken"):
+		v.Refusal = &management.CheckRefusal{Code: "archive_refused", Reason: "unsafe_name", Entry: "../<img src=x>.php"}
+	case strings.Contains(name, "composer"):
+		v.Refusal = &management.CheckRefusal{Code: "package_access", Host: "repo.example.com"}
+	case strings.Contains(name, "helper"):
+		v.Refusal = &management.CheckRefusal{Code: "helper_missing", Command: "systemctl enable --now keelstead-archive.socket"}
+	case strings.Contains(name, "strange"):
+		v.Refusal = &management.CheckRefusal{Code: "some_new_code"}
+	default:
+		v.State, v.Files, v.Bytes = "ready", 14812, 139250000
+		v.Packages = &management.Packages{State: "installed", Count: 87}
+		if v.Source == "files" {
+			v.Packages.State = "sent"
+		}
+		v.Migrations = []string{"2026_12_27_create_gift_cards.php"}
+		v.Notices = []management.CheckNotice{{Code: "left_out", Items: []string{".git", "node_modules", ".env"}, Total: 640}, {Code: "variables_missing", Items: []string{"MAIL_HOST", "APP_KEY"}, Total: 2}, {Code: "malware_unchecked", Items: []string{}}}
+		preset := site.LaravelPreset()
+		v.Detected = &management.Detected{Preset: management.Laravel, Root: preset.Root, Health: preset.Health, Commands: []management.CommandLine{labCommand("php artisan package:discover", 5)}, Migration: new(labCommand("php artisan migrate --force", 15))}
+		for _, f := range preset.Folders {
+			v.Detected.Writable = append(v.Detected.Writable, management.NewFolder(f.Folder, f.LeaveOut))
+		}
+		if len(c.in.Writable) == 0 {
+			v.Writable = v.Detected.Writable
+		}
+	}
+	return *v
+}
+func (h demoHost) ManagementCheck(_ context.Context, id string) (management.FileCheck, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	if c := sent.checks[id]; c != nil {
+		return c.now(), nil
+	}
+	return management.FileCheck{}, site.ErrMissing
+}
+func (h demoHost) ManagementCheckStop(_ context.Context, id string) (management.FileCheck, error) {
+	sent.Lock()
+	defer sent.Unlock()
+	c := sent.checks[id]
+	if c == nil {
+		return management.FileCheck{}, site.ErrMissing
+	}
+	if v := c.now(); v.State == "running" {
+		c.State = "stopped"
+	}
+	return c.FileCheck, nil
+}
+
+// labSetup is the files part of the review of a new site.
+func labSetup(f management.Setup, p *management.DeploymentPlan) error {
+	if f.Prepared == "" {
+		return nil
+	}
+	sent.Lock()
+	defer sent.Unlock()
+	c := sent.checks[f.Prepared]
+	if c == nil || c.now().State != "ready" {
+		return Refusal("prepared_changed")
+	}
+	for _, w := range f.Writable {
+		if !slices.ContainsFunc(c.Writable, func(have management.WritableFolder) bool { return have.Path == w.Path }) {
+			return Refusal(site.FoldersMissing)
+		}
+	}
+	v := c.now()
+	p.Project, p.Writable, p.Release, p.Repository = &v, f.Writable, "sha256:"+strings.Repeat("8", 64), "docker.io/keelstead/php"
+	return nil
+}
+
+func (h demoHost) ManagementCommits(context.Context, string, bool, bool) (management.CommitList, error) {
+	return management.CommitList{Repository: "team/shop", Branch: "main", Items: []management.Commit{}, CheckedAt: labTime(0)}, nil
+}
+func (h demoHost) ManagementPHPInstall(_ context.Context, version string) (management.PHPImage, error) {
+	return management.PHPImage{PHP: version, State: "installing", Sites: []management.PHPSite{}}, nil
+}
+func (h demoHost) ManagementFiles(context.Context, string) (management.SiteFiles, error) {
+	return management.SiteFiles{Reason: string(site.FilesImage), PHP: []string{"8.4", "8.5", "8.6"}, Checks: []management.FileCheck{}}, nil
+}
+func (h demoHost) ManagementAccess(context.Context) (management.AccessList, error) {
+	return management.AccessList{Items: []management.SavedAccess{}}, nil
+}

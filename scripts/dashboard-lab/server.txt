@@ -571,7 +571,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 32, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 33, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -738,7 +738,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 32, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 33, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -1034,6 +1034,10 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		}
 		if f.Database {
 			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
+		}
+		if err := labSetup(f, &p); err != nil {
+			delete(created, f.Environment)
+			return p, b, err
 		}
 		opsSetup(f, &p)
 		return p, b, nil

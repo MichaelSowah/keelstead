@@ -9,10 +9,11 @@ import { privateName } from './preview.ts'
 export const setupUpgrade = 'keelstead inventory upgrade --to=29'
 export const setupsReady = (inventorySchema: number) => inventorySchema >= 29
 export const commandsReady = (inventorySchema: number) => inventorySchema >= 32
+export const filesReady = (inventorySchema: number) => inventorySchema >= 33
 
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
-  f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && f.source === 'image'
+  f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
@@ -55,7 +56,7 @@ export function setupProblem(e: Failure) {
 }
 
 const labels = {
-  register: 'Registering the site', repository: 'Approving the image source', database: 'Creating your database',
+  register: 'Registering the site', repository: 'Approving the source', database: 'Creating your database',
   variables: 'Saving your variables', check: 'Checking the site', migrate: 'Running database migrations',
   online: 'Putting the site online', workers: 'Starting workers and the scheduler', schedule: 'Setting the daily backup'
 }

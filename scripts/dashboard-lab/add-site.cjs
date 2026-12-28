@@ -1,14 +1,14 @@
 // Walk the console's Add site draft with an authenticated browser.
-// The caller begins and ends on Sites. Uploaded files are not connected yet, so
-// every action stays in the draft. Only the temporary address comes from the
-// server. create-site.cjs covers images, which the form creates itself.
+// The caller begins and ends on Sites. Only the temporary address and what an
+// image tag means come from the server. create-site.cjs and files.cjs cover the
+// sites that the form creates itself. Other choices stay in the draft.
 const assert = require('node:assert/strict')
 
 module.exports = async function addSiteDraft(page, check) {
   const initial = page.viewportSize()
   const writes = []
   const record = (req) => {
-    if (req.method() !== 'GET' && !req.url().endsWith('/environments/address')) writes.push(req.url())
+    if (req.method() !== 'GET' && !/\/(environments\/address|images\/lookup)$/.test(req.url())) writes.push(req.url())
   }
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
   const click = (name, scope) => button(name, scope).click()
@@ -35,9 +35,11 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        // Commands are not connected yet. Nothing else may be off.
+        // Commands are not connected yet. PHP files need their check first.
+        // Nothing else may be off.
         assert.deepEqual((await draft.locator(':disabled').allInnerTexts()).map((x) => x.trim()), [
-          ...(['Static', 'Reverse proxy'].includes(name) ? [] : ['Commands · Not connected yet']),
+          ...(name === 'PHP' ? ['Check files', 'Create site and put it online']
+            : ['Static', 'Reverse proxy'].includes(name) ? [] : ['Commands · Not connected yet']),
         ], name)
         if (name !== 'PHP') await click('Change type')
       }
@@ -55,11 +57,17 @@ module.exports = async function addSiteDraft(page, check) {
       assert(await draft.getByRole('checkbox', { name: 'Create a private PostgreSQL database' }).isEnabled())
       await preset('Generic PHP', '/health')
       await preset('Laravel', '/up')
-      await click('Upload files')
-      await draft
-        .locator('input[type=file]')
-        .setInputFiles({ name: 'app.zip', mimeType: 'application/zip', buffer: Buffer.from('zip') })
-      await draft.getByText('app.zip', { exact: true }).first().waitFor()
+      // Files of the other presets wait for their milestone. The way back stays.
+      await preset('Symfony', '/health')
+      await draft.getByText('Symfony · Not connected yet. Choose Laravel or Generic PHP.').waitFor()
+      assert(await draft.getByPlaceholder('owner/name').isDisabled())
+      assert(await button('Create site and put it online', draft).isDisabled())
+      await check('draft-symfony-files-' + width)
+      await preset('Laravel', '/up')
+      assert(await draft.getByPlaceholder('owner/name').isEnabled())
+      await click('Docker image')
+      await draft.getByPlaceholder('ghcr.io/team/shop:1.0').fill('registry.example.com/team/app:1.0')
+      await draft.getByText('linux/amd64', { exact: false }).waitFor()
       await page.getByRole('button', { name: /^Only me for now/ }).click()
       assert.equal(await domain.count(), 0)
       await draft.locator('.previewAddress strong').getByText('.localhost:9443').waitFor()
@@ -74,11 +82,11 @@ module.exports = async function addSiteDraft(page, check) {
       await page.getByLabel('Container port').fill('8081')
       const migrate = draft.getByRole('checkbox', { name: 'Run database migrations' })
       assert(await migrate.isChecked())
-      assert.equal(await draft.getByLabel('Operator password').count(), 0)
       await click('Use existing key')
       const key = draft.getByPlaceholder('base64:…')
       assert.equal(await key.getAttribute('type'), 'password')
       await key.fill('invalid-secret')
+      await draft.getByLabel('Operator password').fill('never-sent')
       await click('Create private preview')
       assert.match(await draft.getByRole('alert').innerText(), /original Laravel key/)
       assert(!(await draft.innerText()).includes('invalid-secret'))
@@ -101,6 +109,8 @@ module.exports = async function addSiteDraft(page, check) {
       assert.equal(await health.inputValue(), '/ready')
       assert.equal(await draft.locator('.previewAddress strong').innerText(), temporary)
       assert.equal(await draft.getByLabel('Variable value').inputValue(), 'only-for-test')
+      // Symfony from an image is a draft with a summary.
+      await preset('Symfony', '/ready')
       await click('Create private preview')
       await button('Open preview').waitFor()
       assert.equal(new URL(page.url()).hash, '#add-site/summary')
@@ -114,11 +124,7 @@ module.exports = async function addSiteDraft(page, check) {
       await button('Open preview').waitFor()
       const summary = await draft.innerText()
       assert(summary.includes('8081') && summary.includes('MAIL_TOKEN') && !summary.includes('only-for-test'))
-      assert(
-        summary.includes('Run before launch') &&
-          summary.includes('Use existing') &&
-          !summary.includes(testKey)
-      )
+      assert(!summary.includes(testKey))
       await check('draft-private-' + width)
       await click('Open preview')
       await draft.getByText(temporary, { exact: true }).waitFor()

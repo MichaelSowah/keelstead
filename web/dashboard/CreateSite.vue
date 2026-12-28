@@ -48,8 +48,8 @@ watch(()=>project.value?.result,r=>{
  if(!d.customVersion&&hints.version)d.version=hints.version
  if(!d.customRoot&&!d.customPreset&&hints.root)d.root=hints.root
  if(!d.customHealth&&!d.customPreset&&hints.health)d.health=hints.health
- if(!d.customFolders&&hints.folders)d.folders=hints.folders.map(row=>({...row,leaveOut:[...(row.leaveOut||[])]}))
- if(!d.customCommands&&d.commandSet&&hints.fileCommands)d.commandSet.fileCommands=hints.fileCommands.map(c=>typeof c==='string'?line(c):{...c})
+ if(!d.customFolders&&!d.customPreset&&hints.folders)d.folders=hints.folders.map(row=>({...row,leaveOut:[...(row.leaveOut||[])]}))
+ if(!d.customCommands&&!d.customPreset&&d.commandSet&&hints.fileCommands)d.commandSet.fileCommands=hints.fileCommands.map(c=>line(c.text,c.limit))
 })
 watch(project,(p,old)=>{
  const d=f.value
@@ -93,7 +93,7 @@ function singleLine(event) {
   }
 }
 const commandError=computed(()=>setError(f.value.commandSet))
-const savingCommands=computed(()=>container.value&&!!list(f.value.commandSet).length)
+const savingCommands=computed(()=>container.value&&!!flow.commands&&!!list(f.value.commandSet).length)
 watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type,flow.commands],([draft,isLaravel,db,migrate])=>{
   if(!flow.commands||draft.type==null)return
   if(!container.value){delete draft.commandSet;return}
@@ -132,7 +132,7 @@ async function submit(event) {
     <p>
       {{
         s.live
-          ? 'Choose PHP to deploy a Docker image. For Laravel, select the Laravel build preset. Other site types open a local draft.'
+          ? 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Other site types open a local draft.'
           : 'What would you like to host?'
       }}
     </p>
@@ -162,7 +162,7 @@ async function submit(event) {
         ><Icon :name="laravel ? 'layers' : types[f.type][1]" :size="21"
       /></span>
       <h1>Add {{ laravel || wordpress ? f.preset : kind }} site</h1>
-      <span v-if="s.live && !flow.connected" class="badge neutral">Local draft</span>
+      <span v-if="s.live && !flow.connected && !project" class="badge neutral">Local draft</span>
     </div>
     <div class="flowGrid">
       <div class="flowFields">
@@ -183,7 +183,7 @@ async function submit(event) {
           </div>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
           <template v-if="project">
-            <ProjectFiles :form="f" :model="project" @check="project.check" @stop="project.stop" @reset="project.reset" @upload="project.send" @cancel-upload="project.cancelUpload" @add-token="s.projects.open" @add-variables="addVariables"/>
+            <ProjectFiles :form="f" :model="project" @check="project.check" @stop="project.stop" @reset="project.reset" @upload="project.send" @cancel-upload="project.cancelUpload" @add-token="s.projects?.open" @add-variables="addVariables"/>
             <slot v-if="f.source==='git'" name="repositories"/>
           </template>
           <template v-else-if="f.source === 'git'">
@@ -319,7 +319,7 @@ async function submit(event) {
             <small>Creates your tables before the site goes online.</small>
             <small v-if="usingMysql && f.migrate">MySQL may keep table changes if a migration fails.</small>
           </template>
-          <details v-if="f.commandSet">
+          <details v-if="f.commandSet && flow.commands">
             <summary>Commands</summary>
             <fieldset :disabled="!!project?.locked"><CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
           </details>
@@ -514,7 +514,7 @@ async function submit(event) {
                 ? 'Retry same request'
                 : f.private
                   ? 'Create private preview'
-                  : s.live && !flow.connected
+                  : s.live && !flow.connected && !project
                     ? 'Review deployment'
                     : 'Create site and put it online'
           }}
