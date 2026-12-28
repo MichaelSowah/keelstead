@@ -178,6 +178,9 @@ func TestPackagesInstalled(t *testing.T) {
 			if auth := string(read(t, folderOf(run, inSecrets)+"/auth.json")); auth != `{"http-basic":{"files.example.com":{"password":"a-long-secret","username":"me"}}}` {
 				t.Error(auth)
 			}
+			if !slices.Contains(run.Mask, "a-long-secret") || !slices.Contains(run.Mask, "bWU6YS1sb25nLXNlY3JldA==") {
+				t.Error("the output is not masked:", run.Mask)
+			}
 			if has("app/Kernel.php") || has("auth.json") || !has("composer.lock") || !slices.Contains(run.Args, "--no-autoloader") {
 				t.Error("the download sees more than it needs")
 			}
@@ -187,6 +190,9 @@ func TestPackagesInstalled(t *testing.T) {
 		}
 		if !has("app/Kernel.php") || has("auth.json") || has(".git") || has("node_modules") || has("vendor/mine.php") || folderOf(run, inSecrets) != "" || folderOf(run, inCache) != "" || !slices.Contains(run.Env, "COMPOSER_DISABLE_NETWORK=1") {
 			t.Error("wrong folders in the last run", run.Folders)
+		}
+		if _, err := os.Lstat(c.m.host.packageMemory() + "/secrets"); !errors.Is(err, os.ErrNotExist) {
+			t.Error("the secret outlives the download")
 		}
 		must(t, os.WriteFile(app+"/vendor/autoload.php", []byte("b"), 0755))
 		must(t, os.Symlink("../../packages/local/", app+"/vendor/acme/local"))
@@ -277,10 +283,11 @@ func TestPackagesRefused(t *testing.T) {
 			}
 		}, func(r *composer.Refusal) bool { return r.Host == "files.example.com" }},
 		"redirect": {composer.HostBlocked, func(c *composerTest, f map[string]string) {
+			c.names["cdn.example.net"] = "93.184.215.13"
 			c.fake.run = func(engine.PackageRun, string) engine.PackageResult {
 				return engine.PackageResult{Code: 1, Raw: "Could not resolve host: cdn.example.net"}
 			}
-		}, func(r *composer.Refusal) bool { return r.Host == "cdn.example.net" }},
+		}, func(r *composer.Refusal) bool { return r.Host == "cdn.example.net" && r.Reason == "" }},
 		"hard link": {composer.ArchiveRefused, func(c *composerTest, f map[string]string) {
 			c.fake.run = func(_ engine.PackageRun, app string) engine.PackageResult {
 				_ = os.WriteFile(app+"/vendor/a", nil, 0644)
@@ -315,6 +322,9 @@ func TestPackagesRefused(t *testing.T) {
 			f := maps.Clone(files)
 			tc.prep(c, f)
 			_, _, err := c.install(f)
+			if len(c.fake.runs) > 3 {
+				t.Error("tried again")
+			}
 			if r := c.refusal(err, tc.code); tc.look != nil && !tc.look(r) {
 				t.Fatalf("%+v", r)
 			}
