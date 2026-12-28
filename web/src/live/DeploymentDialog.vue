@@ -14,6 +14,7 @@ import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
 import { codeLabel, validCode } from '../files'
+import { retireText } from '../keptFiles'
 import { folderCopy } from './folderCopy.js'
 import { refusedAccess } from './image.js'
 import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
@@ -146,8 +147,8 @@ const advice = {
   'scheduler-disable':'Drain the scheduler. Scheduled tasks will stop.',
   'worker-enable':'Runs as an unprivileged process with this site’s settings, database access and uploads. Future images must keep providing this command.',
   'scheduler-enable':'Check for external schedulers to avoid duplicate runs. One unprivileged scheduler starts after the workers with this site’s settings, database access and uploads. Future images must keep providing this command.',
-  retire: (model.replacing ? 'This removes the old copy first. If replacement fails, there will be no staging copy. ' : '') +
-    'Traffic will stop for this domain. The name can be reused. Files, databases, history and backups remain. External services keep running.',
+  // The files of the site can still be on their way when the window opens.
+  get retire() { return (model.replacing ? 'This removes the old copy first. If replacement fails, there will be no staging copy. ' : '') + retireText(model.source()) },
   'stage-promote': 'Check the two live routes, staged release, migration history, isolation and production capacity. These checks do not move traffic.',
   'stage-prepare': 'Save the current release and settings as a baseline. This does not reserve the name or create a site.',
   'stage-create': 'Create a separate staging environment. No production credentials, scheduled tasks or uploads will be copied.',

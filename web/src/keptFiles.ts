@@ -21,3 +21,10 @@ export function keptLines({ kept = [], keptMore = 0 }: Pick<RecoveryPoint, 'kept
   }
   return [...line(false, n => n === 1 ? ' was not saved' : ' were not saved'), ...line(true, n => n === 1 ? ' changed while it was saved' : ' changed while they were saved')]
 }
+
+// What stays of a retired site. The clean-up later removes some files of a site
+// from files, so that is also said while nobody knows which kind it is.
+export const retireText = (source?: { project?: unknown; loading?: boolean; unread?: boolean }) =>
+  'Traffic will stop for this domain. The name can be reused. ' + (source?.project || source?.loading || source?.unread
+    ? 'The online version, kept folders, databases, history and backups remain. Earlier versions, and checked files that were never deployed, are removed later. '
+    : 'Files, databases, history and backups remain. ') + 'External services keep running.'

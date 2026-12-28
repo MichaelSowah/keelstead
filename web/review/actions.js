@@ -722,7 +722,7 @@ export function reviewActions(ctx) {
         a.retired = true
         job('Site retired', a.name)
         go()
-        flow.result(null, a.name + ' retired. Its files and backups were kept.')
+        flow.result(null, a.name + ' retired. Its data and backups were kept.')
       },
       { match: a.name, danger: true, reviewPassword: () => true }
     )

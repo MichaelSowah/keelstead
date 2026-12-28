@@ -6,7 +6,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 const { validBackupList, validRecoveryPoint } = await vite.ssrLoadModule('/src/api.ts')
-const { keptFolders, keptLines } = await vite.ssrLoadModule('/src/keptFiles.ts')
+const { keptFolders, keptLines, retireText } = await vite.ssrLoadModule('/src/keptFiles.ts')
 
 const point = { id: '11111111-1111-4111-8111-111111111111', completedAt: '2026-12-28T10:00:00Z', sizeBytes: 5, offsite: false, check: 'passed' }
 const file = (path, saved = false) => ({ path, reason: saved ? 'changed' : 'link', text: saved ? 'saved while it changed' : 'not saved: a link', saved })
@@ -37,4 +37,14 @@ test('the kept folders of a retired site are named as text, and never as uploads
   assert.equal(keptFolders({}), '')
   assert.equal(keptFolders({ kept: [] }), '')
   assert.equal(keptFolders({ kept: ['storage', 'app/\u202edata'] }), ' Kept folders with data: storage, app/\ufffddata.')
+})
+test('retiring a site from files does not promise what the clean-up removes', () => {
+  const image = 'Traffic will stop for this domain. The name can be reused. Files, databases, history and backups remain. External services keep running.'
+  const files = 'Traffic will stop for this domain. The name can be reused. The online version, kept folders, databases, history and backups remain. Earlier versions, and checked files that were never deployed, are removed later. External services keep running.'
+  assert.equal(retireText(undefined), image)
+  assert.equal(retireText({ project: undefined, loading: false, unread: false }), image)
+  assert.equal(retireText({ project: { version: '8.5' }, loading: false }), files)
+  // Before the answer is there, and without one, nothing more is promised.
+  assert.equal(retireText({ project: undefined, loading: true }), files)
+  assert.equal(retireText({ project: undefined, loading: false, unread: true }), files)
 })

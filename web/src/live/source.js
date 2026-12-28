@@ -529,7 +529,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const files = verb === 'launch' && production ? chosenFiles(production) : null
     open({
     kind: 'deployment', action, site, candidate, production, files, path, serving, title: jobName({ operation: action }),
-    send: c.applicationRequest, failure: c.lookupFailure, access: s.access, dropFiles: () => forgetFiles(production),
+    send: c.applicationRequest, failure: c.lookupFailure, access: s.access, dropFiles: () => forgetFiles(production), source: () => curr.value?.ops?.source,
     accepted: trackAction
     })
   }
