@@ -1237,26 +1237,29 @@ The run is over then. The operator stops the monitors with `go host 21` and by h
 
 ## Lab check of this guide
 
-All blocks ran on 28 December 2026 from this file, in order, on disposable offline ARM64 guests with the ARM64 packages of v0.4.4-rc.1 and a
-v0.4.5-rc.1 built for this check from `ab6330e3`, the joined server and dashboard branch. Each run began on a fresh guest like the server: v0.4.4-rc.1, inventory 32, queue 7, two-factor login on, MySQL,
-the network setting, 56 covered retired sites, one disabled test timer and Caddy 2.11.9.
+On 28 December 2026 all 21 steps ran in order from this text, with **the ARM64 package of v0.4.5-rc.1**, built from `308d83f`, and **the published PHP images** with the digests of step 1. The run began on a fresh offline ARM64
+guest like the server: v0.4.4-rc.1, inventory 32, queue 7, two-factor login on, MySQL, the network setting, 56 covered retired sites, one disabled test timer and Caddy 2.11.9.
 
-| Run on a fresh guest | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
-| --- | ---: | ---: | ---: | --- |
-| All 21 steps | 5 | 6 | 0 | 2 min 3 s |
-| Step 10 stops twice after dispatch has started, step 18 stops twice on a damaged last backup, all run again, closed early after step 12 | 1 | 6 | 0 | 2 min 4 s |
-| Step 8, 1 hour 14 minutes without any work, step 8 again, way back | 0 | 0 | 0 | 1 h 15 min |
+The other runs used packages built for this check, with local builds of the PHP images and the dashboard files of v0.4.4-rc.1. The blocks were the same. Only the values of the release and the GitHub address of the project were different.
 
-In the second run two of the six reloads came from a start of management that failed.
+| Run on a fresh guest | Package | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
+| --- | --- | ---: | ---: | ---: | --- |
+| **All 21 steps** | **v0.4.5-rc.1** | 5 | 6 | 0 | 2 min 3 s |
+| Step 10 stops twice after dispatch has started, step 18 stops twice on a damaged last backup, all run again, closed early after step 12 | from `ab6330e3` | 1 | 6 | 0 | 2 min 4 s |
+| Step 8, 1 hour 14 minutes without any work, step 8 again, way back | from `ab6330e3` | 0 | 0 | 0 | 1 h 15 min |
 
-The version before, with a package from `5219c96b`, differed only in step 10, in the check of the backup's number, in the comparison of the Caddy file, in the count of reloads and in the check of both databases before Keelstead stops. It also passed these runs: steps 8, 10 and 18 stop once and run again,
-closed early after step 12; step 10 stops before the network rules, closed early from there; way back right after step 8.
+In the second run two of the six reloads came from a start of management that failed. The third run used the text before the last corrections up to its first step 8, and this text from there on.
 
-**Changed for the lab:** ARM64 packages and checksums, revision 1 for the two hello sites, and 1 request at the start instead of 535. The two PHP images were local builds of `packaging/php`, and the package knew their digests. GitHub, Packagist,
-the registry, DNS and the certificate authority were stand-ins inside the guest, so the check of the issuer also accepted the lab's own. The container program replaced SSH, and a small relay replaced
-the tunnel. The check for the public commit was answered by the lab. The dashboard files of the package were those of v0.4.4-rc.1.
+An earlier text with a package from `5219c96b` also passed three runs: steps 8, 10 and 18 stop once and run again, closed early after step 12; step 10 stops before the network rules, closed early from there; way back right
+after step 8.
 
-**Only the real server can prove:** the published PHP images with the AMD64 packages, the real GitHub and Packagist through the new network rules, public DNS, a certificate of Let's Encrypt, a real SSH tunnel, the
+**Step 1 also ran once for real** on a Mac, unchanged, with the AMD64 packages and in a folder of its own. Without an account it found both PHP images on ghcr.io with exactly these digests, and the example on the public `main`.
+
+**Changed for the lab:** ARM64 packages and checksums, revision 1 for the two hello sites, and 1 request at the start instead of 535. GitHub, Packagist, the registry, DNS and the certificate authority were stand-ins inside the guest.
+So the check of the issuer also accepted the lab's own, and after step 8 the lab added its authority to the list of trusted ones in the unpacked files of both PHP images, because Composer runs in them. The container program replaced
+SSH, and a small relay replaced the tunnel. The check for the public commit in step 3 was answered by the lab.
+
+**Only the real server can prove:** the AMD64 package and images in use, the real GitHub and Packagist through the new network rules, public DNS, a certificate of Let's Encrypt, a real SSH tunnel, the
 monitor over the internet, Firefox and the phone.
 
 **The owner's clicks were API calls,** the same ones that the dashboard sends, with codes computed from the key. Every label was
