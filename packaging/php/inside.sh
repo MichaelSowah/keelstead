@@ -16,17 +16,20 @@ foreach (['pdo_pgsql', 'pgsql', 'pdo_mysql', 'mysqli', 'redis', 'intl', 'gd', 'z
     if (!extension_loaded($name)) echo "missing $name\n";
 }
 echo PHP_MAJOR_VERSION, '.', PHP_MINOR_VERSION;
-foreach (['display_errors', 'log_errors', 'memory_limit', 'upload_tmp_dir'] as $name) echo " $name=", (string) ini_get($name);
+foreach (['display_errors', 'log_errors', 'memory_limit', 'upload_tmp_dir', 'user_agent'] as $name) echo " $name=", (string) ini_get($name);
 echo PHP_SAPI === 'cli' ? '' : ' max_input_time=' . ini_get('max_input_time'), "\n";
 P
 cp /tmp/site/facts.php /tmp/site/public/facts.php
+# A php.ini of the project would replace the one of the image: without PHPRC, PHP
+# also looks in the folder that a program starts in.
+echo 'user_agent=project' > /tmp/site/php.ini
 echo '<?php echo "PAGE "; echo $secret_name;' > /tmp/site/public/warning.php
 printf 'memory_limit=48M\nupload_tmp_dir=/tmp/extra\n' > /tmp/extra/site.ini
 facts() { # what, got, want
   [ "$2" = "$3" ] || fail "$1: got '${2:0:200}', expected '$3'"
 }
-facts "command line" "$(php /tmp/site/facts.php)" "$1 display_errors= log_errors=1 memory_limit=64M upload_tmp_dir="
-facts "command line with a settings folder" "$(PHP_INI_SCAN_DIR=:/tmp/extra php /tmp/site/facts.php)" "$1 display_errors= log_errors=1 memory_limit=48M upload_tmp_dir=/tmp/extra"
+facts "command line" "$(php /tmp/site/facts.php)" "$1 display_errors= log_errors=1 memory_limit=64M upload_tmp_dir= user_agent="
+facts "command line with a settings folder" "$(PHP_INI_SCAN_DIR=:/tmp/extra php /tmp/site/facts.php)" "$1 display_errors= log_errors=1 memory_limit=48M upload_tmp_dir=/tmp/extra user_agent="
 
 server=
 start() { # name, server file
@@ -46,13 +49,13 @@ cmp -s "$ours" /engine/keelstead-php.txt || fail "the server file is not Keelste
 export SERVER_ROOT=/tmp/site/public
 
 start facts "$ours"
-facts "page" "$(page /facts.php)" "$1 display_errors= log_errors=1 memory_limit=64M upload_tmp_dir= max_input_time=60"
+facts "page" "$(page /facts.php)" "$1 display_errors= log_errors=1 memory_limit=64M upload_tmp_dir= user_agent= max_input_time=60"
 facts "page with a warning" "$(page /warning.php)" "PAGE "
 grep -q secret_name /tmp/facts.log || fail "the warning is not in the log"
 stop
 export PHP_INI_SCAN_DIR=:/tmp/extra
 start settings "$ours"
-facts "page with a settings folder" "$(page /facts.php)" "$1 display_errors= log_errors=1 memory_limit=48M upload_tmp_dir=/tmp/extra max_input_time=60"
+facts "page with a settings folder" "$(page /facts.php)" "$1 display_errors= log_errors=1 memory_limit=48M upload_tmp_dir=/tmp/extra user_agent= max_input_time=60"
 stop
 unset PHP_INI_SCAN_DIR
 
