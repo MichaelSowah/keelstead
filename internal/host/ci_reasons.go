@@ -62,6 +62,41 @@ var ciSentences = map[CIReason]string{
 
 func (r CIReason) Error() string { return string(r) + ": " + ciSentences[r] }
 
+// ciSwitchedOff takes the place of "Run the workflow again" when the owner turned
+// the switch off before the first command: another run would put the new code
+// online without its migration.
+const ciSwitchedOff = "commands_off. CI may no longer run commands that can change data. Nothing was changed. If you run the workflow again, the new version goes online without these commands."
+
+func ciMessage(reason, code string) string {
+	if reason == string(CIOldRevision) && code == string(inventory.CISwitchedOff) {
+		return ciSwitchedOff
+	}
+	return ciSentences[CIReason(reason)]
+}
+
+// ciEnd is the reason of a job that ended, with its exact code.
+type ciEnd struct {
+	reason CIReason
+	code   string
+}
+
+func (e ciEnd) Error() string { return string(e.reason) + ": " + ciMessage(string(e.reason), e.code) }
+func (e ciEnd) Unwrap() error { return e.reason }
+
+// CILine is the last line that CI prints for an error, or empty for one that has
+// no reason. Nothing else of the error may reach CI.
+func CILine(err error) string {
+	var end ciEnd
+	var reason CIReason
+	switch {
+	case errors.As(err, &end):
+		return end.Error()
+	case errors.As(err, &reason):
+		return reason.Error()
+	}
+	return ""
+}
+
 // ciError leaves only what CI may hear. An operator finds the rest in the
 // dashboard, with the check of the files.
 func ciError(ctx context.Context, err error) error {

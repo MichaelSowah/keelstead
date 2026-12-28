@@ -569,6 +569,14 @@ func TestPushStopsWithItsSwitch(t *testing.T) {
 				t.Fatal(at, copied, out)
 			}
 			ends(t, x.SiteManager, j, want.reason, want.code, "")
+			// The last line of CI and what status says later. Another run would put the
+			// code online without its commands.
+			_, err := x.pushResult(x.g, sentBy(t, x.SiteManager, j.ID))
+			status, bad := x.CIStatus(x.g)
+			must(t, bad)
+			if line := CILine(err); line != string(want.reason)+": "+status.Last.Message || (want.reason == CIOldRevision) != strings.HasPrefix(line, "old_revision: commands_off. ") {
+				t.Fatal(at, copied, line, status.Last)
+			}
 			if s := x.now(); s.Revision != x.first.Revision || s.Candidate.Open() {
 				t.Fatal(at, copied, "left a version", s.Candidate)
 			}

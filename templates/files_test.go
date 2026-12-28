@@ -447,6 +447,9 @@ func TestFilesDeploymentStep(t *testing.T) {
 		{"no answer", `status) exit 255;;`, nil, false, "::error::Keelstead did not answer", 0, 1},
 		{"refused", `status) ` + before + `;; deploy*) ` + refuse("vendor_missing: Run composer install.") + `;;`, nil, false, "::error::vendor_missing: Run composer install.", 1, 1},
 		{"changed meanwhile", `status) ` + before + `;; deploy*) ` + refuse("old_revision: The site changed.") + `;;`, nil, false, "::error::old_revision", 1, 1},
+		// Another run would put the code online without its commands.
+		{"switched off before the commands", `status) ` + before + `;; deploy*) ` + refuse("Keelstead: The exact reason is commands_off.\\nold_revision: commands_off. Off.") + `;;`, nil, false, "::error::old_revision: commands_off. Off.", 1, 1},
+		{"switched off without the connection", lost(now(`"id":"b","state":"running"`), 1, now(`"id":"b","state":"failed","reason":"old_revision","message":"commands_off. Off."`)), nil, false, "::error::old_revision: commands_off. Off.", 1, 3},
 		{"unknown error", `status) ` + before + `;; deploy*) ` + refuse("Something else") + `;;`, nil, false, "::error::The version did not go online.", 1, 1},
 		{"busy at first", `status) ` + before + `;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 3 ]; then ` + refuse("busy: Later.") + `; fi; ` + after + `;;`, nil, true, "This version is online.", 3, 1},
 		{"steps", `status) ` + before + `;; deploy*) echo "Keelstead: Makes a backup." >&2; ` + refuse("Keelstead: The exact reason is command_failed.\ncommand_failed: Look at it.") + `;;`, nil, false, "::error::command_failed: Look at it.", 1, 1},

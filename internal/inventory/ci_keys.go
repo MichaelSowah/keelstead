@@ -46,6 +46,7 @@ const (
 	CISwitchedOff   CIRefusal = "commands_off"
 	CIBackupMissing CIRefusal = "backup_missing"
 	CICopyNotReady  CIRefusal = "copy_not_ready"
+	CINoRecord      CIRefusal = "not_found"
 )
 
 func (r CIRefusal) Error() string {
@@ -70,6 +71,8 @@ func (r CIRefusal) Error() string {
 		return "commands that can change data need a finished backup of this deployment first"
 	case CICopyNotReady:
 		return "this staging copy is being promoted, restored or deleted, or its records are not complete"
+	case CINoRecord:
+		return "Keelstead has no record of this site or of this version of it"
 	}
 	return string(r)
 }
@@ -412,7 +415,7 @@ func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
 		return CIStoppedKey
 	}
 	if !own {
-		return CIBackupMissing
+		return CINoRecord
 	}
 	if !allowed {
 		return CISwitchedOff
@@ -420,7 +423,7 @@ func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
 	err = tx.QueryRow("SELECT name FROM environments WHERE id=?", siteID).Scan(&name)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return CICopyNotReady
+		return CINoRecord
 	case err != nil:
 		return err
 	case name == "staging":

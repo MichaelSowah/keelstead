@@ -130,6 +130,9 @@ func TestDeploymentStep(t *testing.T) {
 		{"a job without the connection", site, answers(job(`"state":"running"`), 200, say(after)), nil, true, `"revision":8`, lost + strings.Repeat("status\n", 201)},
 		{"a job that failed", site, answers(job(`"state":"running"`), 2, job(`"state":"failed","reason":"not_switched","message":"Look."`)), nil, false, "::error::not_switched: Look.", lost + strings.Repeat("status\n", 3)},
 		{"a job that goes on", site, answers(job(`"state":"running"`), 999, "exit 9"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
+		// Another run would put the code online without its commands.
+		{"switched off before the commands", site, `status) echo '` + before + `';; deploy*) echo "Keelstead: The exact reason is commands_off." >&2; ` + refuse("old_revision: commands_off. Off.") + `;;`, nil, false, "::error::old_revision: commands_off. Off.", lost},
+		{"switched off without the connection", site, answers(job(`"state":"running"`), 2, job(`"state":"failed","reason":"old_revision","message":"commands_off. Off."`)), nil, false, "::error::old_revision: commands_off. Off.", lost + strings.Repeat("status\n", 3)},
 		{"stopped while it starts", site, answers(say(starting), 1, "echo 'stopped_key: x' >&2; exit 1"), nil, false, "::error::This key was stopped", lost + strings.Repeat("status\n", 2)},
 		{"wrong port", site, `*) exit 9;;`, []string{"PORT=22 -o ProxyCommand=id"}, false, "::error::Check the variables", ""},
 		{"wrong host", site, `*) exit 9;;`, []string{"HOST=-oProxyCommand=id"}, false, "::error::Check the variables", ""},

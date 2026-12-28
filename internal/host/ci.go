@@ -141,7 +141,7 @@ func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r 
 	if err != nil || v.ID == "" {
 		return err
 	}
-	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, Image: v.Image, State: v.State, Reason: CIReason(v.Reason), Message: ciSentences[CIReason(v.Reason)], Job: v.Job}
+	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, Image: v.Image, State: v.State, Reason: CIReason(v.Reason), Message: ciMessage(v.Reason, v.Code), Job: v.Job}
 	if v.State == inventory.CIFilesRunning && !v.Handed && !m.host.works(v.ID) {
 		// It can have ended between the two looks.
 		if v, err = db.LastCIFiles(s.ID, g.Actor); err == nil && v.ID == r.Last.ID && v.State == inventory.CIFilesRunning {

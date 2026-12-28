@@ -151,7 +151,7 @@ The commit is what the workflow says. The dashboard shows it as *reported by CI*
 - **CI prints each step,** such as `Keelstead: Command 1 of 3 finished.`, and waits for up to 60 minutes. The text of a command and its output are only in the dashboard. What the check of the files found is printed as a code, and so is `partial_backup`, for a backup that lacks some files, and `newer_php_image`, if the new version gets another PHP image than the one online. None of them stops the deployment.
 - **What needs a person is refused before anything changes,** with `needs_operator`: commands that nobody approved since a restore, commands that already finished with exactly this version, a migration that failed or whose result is unknown, a version that waits, and a database that is not complete. The page **Set up CI** and the job name the exact reason and, if it is about one, the command.
 - **Stopping the key** also stops its job. The key is asked again right before each of these commands and before the switch. A command that already runs ends normally. After it, nothing else starts, and the version does not go online.
-- **Turning the switch off** stops the commands that are left. The switch is asked again in the same moment as the key, right before each command. If none ran yet, CI hears `old_revision`, and nothing was changed. If some have finished, it hears `not_switched`: the earlier version stays online with the changed data. The page names `commands_off` as the exact reason. The next deployment leaves the commands out. If all commands have finished already, the version goes online.
+- **Turning the switch off** stops the commands that are left. The switch is asked again in the same moment as the key, right before each command. If none ran yet, CI hears `old_revision: commands_off.`, and nothing was changed. The workflow stops there and does not try again by itself, because another run puts the new version online without these commands. If some have finished, it hears `not_switched`: the earlier version stays online with the changed data. The page names `commands_off` as the exact reason. The next deployment leaves the commands out. If all commands have finished already, the version goes online.
 - **If all commands finished but the version did not go online,** it can wait in the dashboard, where you put it online or discard it.
 - **A site without saved commands** never migrates through CI, also not with the older choice **Run database migrations** of Laravel.
 
@@ -159,7 +159,7 @@ The commit is what the workflow says. The dashboard shows it as *reported by CI*
 
 > **Keelstead makes no backup of a staging copy. If a migration fails halfway, its database stays as it is then.**
 
-The page, the review before you turn the switch on, the job and the output of CI say this too. A failed migration does not touch production, and the earlier version of the copy stays online. The next deployment of CI is refused with `migration_doubt` until you have looked. If you need the state from before, make a backup of the copy yourself before you deploy. A promotion that you reviewed before such a deployment must be reviewed again, also if the copy still has its earlier version.
+The page, the review before you turn the switch on, the job and the output of CI say this too. A failed migration does not touch production, and the earlier version of the copy stays online. The next deployment of CI is refused with `migration_doubt` until you have looked. If you need the state from before, make a backup of the copy yourself before you push, not while CI runs. A backup from the middle of a deployment can hold a database that is only half migrated. A promotion that you reviewed before such a deployment must be reviewed again, also if the copy still has its earlier version.
 
 **Only a copy goes without a backup.** The server reads from its own records what the site is, again in the moment when each command starts. For production, no command starts without the finished backup of this deployment (`backup_missing`). A copy that is being promoted or deleted, that belongs to a restored site, or whose database is not complete runs no command either (`copy_not_ready`). CI hears `needs_operator` for both.
 
@@ -301,7 +301,7 @@ A refusal is one line with a code and a fixed sentence. It never contains a path
 |---|---|---|
 | `stopped_key` | The key was stopped, also in the middle of the transfer or the check | Allow it again, or make a new key |
 | `wrong_kind` | The site runs an image and got files, or the other way round | Copy the workflow again |
-| `old_revision` | The site, its project folder, PHP version or writable folders changed since | Run the workflow again |
+| `old_revision` | The site, its project folder, PHP version or writable folders changed since. With `commands_off`, the switch for commands went off before the first one ran. | Run the workflow again. After `commands_off`, that puts the version online without the commands. |
 | `busy` | Another change goes on, or too many files wait | Try later. The workflow tries for 10 minutes. |
 | `too_large` | Over a limit above | Send less |
 | `disk_full` | Not enough room on the server | Make room |

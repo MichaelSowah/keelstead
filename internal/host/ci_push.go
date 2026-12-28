@@ -271,7 +271,7 @@ func (m SiteManager) pushResult(g Grant, v inventory.CIFiles) (out CIResult, err
 		if v.Reason == string(CIStopped) {
 			return out, inventory.CIStoppedKey
 		}
-		return out, CIReason(v.Reason)
+		return out, ciEnd{CIReason(v.Reason), v.Code}
 	}
 	// Another version may be online by now, and the key may be stopped.
 	if out, err = m.CIStatus(g); err != nil || out.Job != v.Job {

@@ -265,7 +265,7 @@ func (p *push) mayGoOn(db *inventory.Store) error {
 
 // keyError gives the refusal of the inventory a code for the job.
 func keyError(err error) error {
-	for _, code := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CISwitchedOff, inventory.CIBackupMissing, inventory.CICopyNotReady} {
+	for _, code := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CISwitchedOff, inventory.CIBackupMissing, inventory.CICopyNotReady, inventory.CINoRecord} {
 		if errors.Is(err, code) {
 			return errors.Join(agent.Refusal(code), err)
 		}
@@ -451,7 +451,7 @@ func pushView(ctx context.Context, db *inventory.Store, s site.Site, v inventory
 		return nil, err
 	}
 	out := &management.CIPush{EnvironmentID: v.SiteID, Domain: s.Domain, Commit: v.Revision, Image: v.Image, State: v.State,
-		Reason: v.Reason, Message: ciSentences[CIReason(v.Reason)], Code: v.Code, Command: v.Command, SentAt: utc(v.Created)}
+		Reason: v.Reason, Message: ciMessage(v.Reason, v.Code), Code: v.Code, Command: v.Command, SentAt: utc(v.Created)}
 	if v.Handed {
 		out.JobID = v.ID
 	}
