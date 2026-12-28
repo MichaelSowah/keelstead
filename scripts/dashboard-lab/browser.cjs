@@ -248,7 +248,7 @@ async function run(engine) {
       return console.log(name,'create passed')
     }
     if (process.env.KS_ONLY === 'files') {
-      await require('./files.cjs')({p,base,report,check,sizes,dialog})
+      await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'files passed')
     }
@@ -1357,7 +1357,7 @@ async function run(engine) {
     await require('./add-site.cjs')(p, check)
     await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
-    await require('./files.cjs')({p,base,report,check,sizes,dialog})
+    await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.

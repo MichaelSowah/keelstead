@@ -385,12 +385,24 @@ func (h demoHost) opsFinish(job, id, op string) (out Result) {
 			}
 			ops.results[job] = append(ops.results[job], r)
 		}
+	case "rollback":
+		if rows, done := ops.results[job]; !done {
+			ops.results[job], out = labRolledBack(id)
+		} else if len(rows) > 0 {
+			out = Result{State: Failed, Info: "file_command_failed"}
+		}
 	case management.SaveCommands:
 		v := labCommands(id)
 		v.Set, v.Approved, v.Saved, v.Migration, v.Commands = v.Set+1, true, labTime(0), nil, []management.CommandLine{}
 		if m := in.CommandSet.Migration; m != nil {
 			line := labCommand(m.Text, m.Limit)
 			v.Migration = &line
+		}
+		if in.CommandSet.Files != nil {
+			v.Files = []management.CommandLine{}
+			for _, c := range in.CommandSet.Files {
+				v.Files = append(v.Files, labCommand(c.Text, c.Limit))
+			}
 		}
 		for _, c := range in.CommandSet.Commands {
 			v.Commands = append(v.Commands, labCommand(c.Text, c.Limit))

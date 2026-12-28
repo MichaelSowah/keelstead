@@ -130,6 +130,9 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		if former[id] != "" {
 			e.Revision, e.State = 2, "public-active"
 		}
+		if s := labFiles(id); s != nil && e.Revision > 0 {
+			e.Revision = int64(len(s.releases))
+		}
 		return e, nil
 	}
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
@@ -172,7 +175,12 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 // Up to three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
 	if _, ok := created[id]; ok {
-		return []management.Release{}, nil
+		out := []management.Release{}
+		if s := labFiles(id); s != nil {
+			out = slices.Clone(s.releases)
+			slices.Reverse(out)
+		}
+		return out[:min(len(out), limit)], nil
 	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -513,6 +521,7 @@ func (h demoHost) ManagementStorage(context.Context) (management.DiskUsage, erro
 func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	mb := func(n int64) *int64 { n <<= 20; return &n }
 	return management.ServiceList{
+		PHPVersions: labImages(),
 		Services: []management.Service{
 			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
 			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
@@ -865,7 +874,9 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	} else if e.Type == "static" {
 		running, next, then = nil, nil, nil
 	}
-	return management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+	p := management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}
+	labRollback(id, &p)
+	return p, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
 	b := h.binding
@@ -995,6 +1006,7 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+				labFilesDone(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
@@ -1103,6 +1115,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	if management.ScheduleAction(op) {
 		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
+	}
+	if err := labFilesPlan(id, op, in, &p); err != nil {
+		return p, b, err
 	}
 	switch op {
 	case "runtime", "stage-runtime", "update", "launch", "stage-launch":
