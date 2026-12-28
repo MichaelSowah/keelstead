@@ -71,13 +71,13 @@ const CIBranchName = "branch_name"
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"
 
-// CIStagingCopy is why a staging copy has no switch for commands: nobody takes a
-// backup of it before they run.
-const CIStagingCopy = "staging_copy"
+// CINoBackup stands wherever CI runs commands in a staging copy. Only copies go
+// without a backup, once their owner turned the switch on.
+const CINoBackup = "Keelstead makes no backup of a staging copy. If a migration fails halfway, its database stays as it is then."
 
 // CIRefusals are the refusals of a change of keys.
 var CIRefusals = []string{
-	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged, CIStagingCopy,
+	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged,
 	"stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys",
 }
 
@@ -145,8 +145,8 @@ type CIAccess struct {
 	Branch         string    `json:"branch"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
-	// CommandsReason says why RunCommands cannot be changed: staging_copy.
-	CommandsReason string `json:"commandsReason,omitempty"`
+	// NoBackup is the sentence that belongs beside RunCommands of a staging copy.
+	NoBackup string `json:"noBackup,omitempty"`
 	// Last is what any key of the site sent last.
 	Last           *CIPush `json:"last,omitempty"`
 	LastUse        string  `json:"lastUse,omitempty"`
@@ -171,7 +171,10 @@ type CIPush struct {
 	Message       string `json:"message,omitempty"`
 	Code          string `json:"code,omitempty"`
 	Command       string `json:"command,omitempty"`
-	SentAt        string `json:"sentAt"`
+	// NoBackup is there if commands that can change data ran, or will run,
+	// without a backup, because the site is a staging copy.
+	NoBackup string `json:"noBackup,omitempty"`
+	SentAt   string `json:"sentAt"`
 }
 
 // CIForm are the values and the workflow for the secrets and variables of a whole

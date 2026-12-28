@@ -127,17 +127,19 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		if ended, err = db.CILinesEnded(s.ID); err != nil {
 			return err
 		}
-		if out.RunCommands, err = ciRuns(db, s); err != nil {
+		if out.RunCommands, err = db.CICommands(s.ID); err != nil {
 			return err
 		}
 		if s.EnvironmentName == "staging" {
-			out.CommandsReason = management.CIStagingCopy
+			out.NoBackup = management.CINoBackup
 		}
 		sent, err := db.NewestCIFiles(s.ID)
 		if err != nil {
 			return err
 		}
-		out.Last = pushView(s, sent)
+		if out.Last, err = pushView(ctx, db, s, sent); err != nil {
+			return err
+		}
 		out.Host, out.Port, err = db.CIAddress()
 		out.Reason = ciReason(s)
 		return err
@@ -377,7 +379,7 @@ func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Sit
 	}
 	p.Scope = s.EnvironmentName
 	if p.Action == management.CICommandsOn && s.EnvironmentName == "staging" {
-		return p, agent.Refusal(management.CIStagingCopy)
+		p.NoBackup = management.CINoBackup
 	}
 	var k inventory.CIKey
 	if p.Action == management.AllowCI {

@@ -228,6 +228,9 @@ type DeploymentPlan struct {
 	// MySQL cannot undo a table change that fails halfway. Say it before the
 	// operator confirms, beside the backup that is made first.
 	NoUndo bool `json:"migrationCannotUndo,omitempty"`
+	// NoBackup is the sentence to show before CI may run the commands of a
+	// staging copy.
+	NoBackup string `json:"noBackup,omitempty"`
 	// The public name a private site gets, and where it points today: "here",
 	// "elsewhere" or "missing". A proxy also counts as elsewhere.
 	NewDomain string `json:"newDomain,omitempty"`

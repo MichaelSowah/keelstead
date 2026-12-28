@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -225,6 +226,11 @@ func (m SiteManager) pushSteps(ctx context.Context, id string) (lines []string) 
 		}
 	}
 	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		if c, err := db.RequestChange(id); err != nil {
+			return err
+		} else if c.ID != "" && !slices.ContainsFunc(c.Stages, func(v inventory.PlannedStage) bool { return v.Name == "backup" }) {
+			lines = append(lines, management.CINoBackup)
+		}
 		u, err := db.UpdateSteps(id)
 		if err != nil || u.Candidate == "" {
 			return err
@@ -287,7 +293,7 @@ func (m SiteManager) pushesImage(ctx context.Context, g Grant, image string, exp
 		if g.check(s) != nil || s.Revision == 0 || s.Active.FromFiles() {
 			return nil
 		}
-		if job, err = ciRuns(db, s); err != nil || !job {
+		if job, err = db.CICommands(s.ID); err != nil || !job {
 			return err
 		}
 		if err = g.allowed(db); err != nil {

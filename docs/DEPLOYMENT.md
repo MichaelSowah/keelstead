@@ -134,7 +134,7 @@ A deployment with commands does this:
 
 **Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image. If the new version does not get online after its migration, the old version keeps serving with the changed database. The job says so and names the backup, and no other command of that version runs.
 
-**CI runs the commands that can change data only if you allow it** for the site, from v0.4.6 and [with a password](CI-CD.md#commands-that-change-data). Otherwise it leaves them out, and the site and its CI history show that they did not run.
+**CI runs the commands that can change data only if you allow it** for the site, from v0.4.6 and [with a password](CI-CD.md#commands-that-change-data). Otherwise it leaves them out, and the site and its CI history show that they did not run. A staging copy has its own switch. **Keelstead makes no backup of a staging copy,** neither for CI nor for the dashboard.
 
 For Laravel the migration is `php artisan migrate --force`, and the checks above stay as they are. A Laravel site from before v0.4.4 keeps the choice **Run database migrations** until you save commands.
 

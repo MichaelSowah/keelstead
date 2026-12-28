@@ -42,6 +42,9 @@ const (
 	CITooWaiting  CIRefusal = "too_many_waiting"
 	CITooActive   CIRefusal = "too_many_keys"
 	CIUpgrade     CIRefusal = "upgrade_needed"
+	// These two stop a command that can change data right before it starts.
+	CIBackupMissing CIRefusal = "backup_missing"
+	CICopyNotReady  CIRefusal = "copy_not_ready"
 )
 
 func (r CIRefusal) Error() string {
@@ -60,6 +63,10 @@ func (r CIRefusal) Error() string {
 		return fmt.Sprintf("this site has %d active keys already; stop one", MaxActiveKeys)
 	case CIUpgrade:
 		return fmt.Sprintf("keys in the dashboard need inventory schema %d", CISchemaVersion)
+	case CIBackupMissing:
+		return "commands that can change data need a finished backup of this deployment first"
+	case CICopyNotReady:
+		return "this staging copy is being promoted, restored or deleted, or its records are not complete"
 	}
 	return string(r)
 }
@@ -377,18 +384,72 @@ func keyStillWorks(tx *sql.Tx, job, candidateID string) error {
 	return err
 }
 
-// mayRunCommand asks for the key of a job of CI, in the transaction that records
-// the start of a command that can change data. It has written already.
-func (s *Store) mayRunCommand(tx *sql.Tx) error {
+// mayRunCommand asks what a job of CI needs before a command that can change
+// data, in the transaction that records its start: an active key, and a backup of
+// this deployment. Only a staging copy goes without one. What the site is comes
+// from its record at this moment, never from the request or the review. The
+// transaction has written already.
+func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
 	var v int
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion || s.request == "" {
 		return err
 	}
-	var stopped bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ci_files f WHERE f.id=?
- AND NOT EXISTS(SELECT 1 FROM ci_keys k WHERE k.site_id=f.site_id AND k.fingerprint=f.fingerprint AND k.state='active'))`, s.request).Scan(&stopped)
-	if err == nil && stopped {
-		err = CIStoppedKey
+	var siteID, name string
+	var works, own bool
+	err := tx.QueryRow(`SELECT f.site_id,EXISTS(SELECT 1 FROM ci_keys k WHERE k.site_id=f.site_id AND k.fingerprint=f.fingerprint AND k.state='active'),
+ EXISTS(SELECT 1 FROM release_commands r WHERE r.version=? AND r.site_id=f.site_id) FROM ci_files f WHERE f.id=?`, version, s.request).Scan(&siteID, &works, &own)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // Not a job of CI.
+	}
+	if err != nil {
+		return err
+	}
+	if !works {
+		return CIStoppedKey
+	}
+	if !own {
+		return CIBackupMissing
+	}
+	err = tx.QueryRow("SELECT name FROM environments WHERE id=?", siteID).Scan(&name)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return CICopyNotReady
+	case err != nil:
+		return err
+	case name == "staging":
+		return copyReady(tx, siteID, s.request)
+	}
+	var saved bool
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM planned_changes c JOIN planned_stages p ON p.change_id=c.id
+ WHERE c.id=? AND c.site_id=? AND p.stage='backup' AND p.state='done')`, s.request, siteID).Scan(&saved)
+	if err == nil && !saved {
+		err = CIBackupMissing
+	}
+	return err
+}
+
+// CopyReady refuses a site whose commands may not run without a backup now.
+func (s *Store) CopyReady(siteID string) error { return copyReady(s.db, siteID, s.request) }
+
+// copyReady is true only for a staging copy that is nothing else at the moment:
+// not deleted, restored or on its way into production, and with its whole
+// database. A request that began and has no end counts too, after a crash.
+func copyReady(q interface{ QueryRow(string, ...any) *sql.Row }, siteID, request string) error {
+	var ready bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments e JOIN sites s ON s.id=e.id
+ JOIN clone_baselines b ON b.job_id=e.baseline_id AND b.production_id=e.application_id AND b.retired=0
+ JOIN environments p ON p.id=e.application_id AND p.name='production' AND p.retired=0
+ WHERE e.id=?1 AND e.name='staging' AND e.retired=0 AND s.domain NOT LIKE '@%'
+ AND NOT EXISTS(SELECT 1 FROM restored_sites r WHERE r.site_id IN (e.id,p.id))
+ AND NOT EXISTS(SELECT 1 FROM (SELECT id,site_id FROM databases UNION ALL SELECT id,site_id FROM further_databases) d JOIN jobs j ON j.id=d.id
+  WHERE d.site_id=e.id AND j.step<>'complete')
+ AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.operation='site.delete' AND j.finished_at IS NULL AND j.target IN (e.id,p.id))
+ AND NOT EXISTS(SELECT 1 FROM request_journal r WHERE r.state='started' AND r.id<>?2 AND r.target IN (e.id,p.id)
+  AND r.operation IN ('promote','stage-promote','retire','stage-retire','stage-create','stage-seed'))
+ AND NOT EXISTS(SELECT 1 FROM promotions x JOIN jobs j ON j.id=x.candidate_id WHERE x.stage_id=e.id AND j.step NOT IN ('failed','discarded')
+  AND NOT EXISTS(SELECT 1 FROM route_changes r WHERE r.candidate_id=x.candidate_id AND r.committed=1)))`, siteID, request).Scan(&ready)
+	if err == nil && !ready {
+		err = CICopyNotReady
 	}
 	return err
 }

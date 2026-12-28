@@ -228,6 +228,16 @@ func TestCIStepNeedsItsKey(t *testing.T) {
 	workerCheck(t, err)
 	key := addActive(t, s, shop, 1)
 	item, version, v := pushed(t, s, "shop.test", key, "a")
+	// Production needs the finished backup of this very job.
+	begins := func() error { _, err := s.BeginStep(version, 0); return err }
+	refuses(t, CIBackupMissing, begins())
+	workerCheck(t, s.PlanChange(PlannedChange{SiteID: shop.ID, Kind: "update", Image: item.Candidate.Image, Options: CommandOptions, Digest: strings.Repeat("a", 64),
+		Stages: []PlannedStage{{Name: "backup"}, {Name: "migrate"}, {Name: "online"}}}))
+	refuses(t, CIBackupMissing, begins())
+	workerCheck(t, s.AdvanceStage(v.ID, "backup", "started"))
+	refuses(t, CIBackupMissing, begins())
+	refuses(t, CICopyNotReady, s.CopyReady(shop.ID)) // It is no copy either.
+	workerCheck(t, s.AdvanceStage(v.ID, "backup", "done"))
 	runStep(t, s, version, 0, StepOK, 0)
 	workerCheck(t, s.StopCIKey(shop.ID, key, false))
 	_, err = s.BeginStep(version, 1)
@@ -237,6 +247,9 @@ func TestCIStepNeedsItsKey(t *testing.T) {
 	}
 	workerCheck(t, s.AllowCIKey(shop.ID, key))
 	runStep(t, s, version, 1, StepOK, 0)
+	workerCheck(t, s.AdvanceStage(v.ID, "migrate", "started"))
+	workerCheck(t, s.AdvanceStage(v.ID, "migrate", "done"))
+	workerCheck(t, s.AdvanceStage(v.ID, "online", "started"))
 	// Nor does it go online.
 	workerCheck(t, s.StopCIKey(shop.ID, key, false))
 	_, err = s.BeginRoute(item, "local", "site.activate")

@@ -58,7 +58,7 @@ labs=(
   'files files.py saved' 'files files.py promote 0' 'files files.py promote 1' 'files files.py promote 2'
   'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
   'files files.py away live' 'files files.py away plain' 'files files.py answers'
-  'files pushes.py steps' 'files pushes.py kill 0' 'files pushes.py kill 1' 'files pushes.py kill 2' 'files pushes.py kill 3'
+  'files pushes.py steps' 'files pushes.py kill 0' 'files pushes.py kill 1' 'files pushes.py kill 2' 'files pushes.py kill 3' 'files pushes.py copy 0'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS

@@ -97,6 +97,9 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 		}
 		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: next.Image, Options: options, Digest: r.PlanDigest,
 			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
+		if pushed != nil && !r.Selection.Backup {
+			c.Stages = c.Stages[1:] // A staging copy has none.
+		}
 		if err = db.PlanChange(c); err != nil {
 			return err
 		}
@@ -515,11 +518,11 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		if state == "queued" || state == "waiting" || state == "background" {
 			// Nobody chose anything for a push. It will do what is saved.
-			on, e := pushChanges(ctx, db, id)
+			runs, backup, e := pushChanges(ctx, db, id)
 			if e != nil {
 				return e
 			}
-			planned.Backup, planned.Migrate = planned.Backup || on, planned.Migrate || on
+			planned.Backup, planned.Migrate = planned.Backup || backup, planned.Migrate || runs
 		}
 		var e error
 		if plan, e = db.RequestChange(id); e != nil {

@@ -600,41 +600,6 @@ func TestPushTakesSavedCommands(t *testing.T) {
 	}
 }
 
-// A staging copy takes pushes as before, without the commands that can change
-// data. Nobody takes a backup of a copy, so the switch is refused there.
-func TestPushToStaging(t *testing.T) {
-	h, prod, st := stagedLabAt(t, 34)
-	c := withSSH(t, h.SiteManager, nil)
-	h.SiteManager = c.SiteManager
-	g := c.grant(t, st)
-	_, _, err := h.ManagementDeployment(t.Context(), st.ID, management.CICommandsOn, management.Selection{})
-	if !errors.Is(err, agent.Refusal(management.CIStagingCopy)) {
-		t.Fatal(err)
-	}
-	if p := c.page(t, st); p.RunCommands || p.CommandsReason != management.CIStagingCopy {
-		t.Fatalf("%+v", p)
-	}
-	if p := c.page(t, prod); p.CommandsReason != "" {
-		t.Fatalf("%+v", p)
-	}
-	// Not even a row that came from somewhere else counts.
-	must(t, h.atOnce(t.Context(), func(db *inventory.Store) error { return db.SetCICommands(st.ID, true) }))
-	j, r := pushedJob(t, h.SiteManager, g, inventory.CIFiles{Expected: st.Revision, Image: st.Repository + "@" + secondDigest}, "")
-	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
-		t.Fatal(out, sentBy(t, h.SiteManager, j.ID))
-	}
-	now := c.site(t, st.Domain)
-	if now.Revision != st.Revision+1 || now.Mode != st.Mode || len(h.docker.deploy.started) != 0 || len(attemptsOf(t, h.SiteManager, j.ID)) != 0 {
-		t.Fatal(now, h.docker.deploy.started)
-	}
-	if status, err := h.CIStatus(g); err != nil || status.Commands != management.CISkipped {
-		t.Fatalf("%+v %v", status, err)
-	}
-	if after := c.site(t, prod.Domain); after.Revision != prod.Revision {
-		t.Fatal("production changed")
-	}
-}
-
 // What the dashboard does today with the commands of a copy: they run at
 // Activate, without a backup, and a failed migration leaves the copy's database
 // changed under its earlier version. Production is untouched.

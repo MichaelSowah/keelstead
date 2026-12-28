@@ -431,7 +431,7 @@ func (s *Store) BeginStep(version string, number int) (string, error) {
 	if err = change(tx, "UPDATE command_steps SET state='started',job_id=?,started_at=CURRENT_TIMESTAMP WHERE version=? AND command=? AND state='planned'", id, version, number); err != nil {
 		return "", err
 	}
-	if err = s.mayRunCommand(tx); err != nil {
+	if err = s.mayRunCommand(tx, version); err != nil {
 		return "", err
 	}
 	return id, s.commitOperation(tx, id)

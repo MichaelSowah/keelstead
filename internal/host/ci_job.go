@@ -86,45 +86,51 @@ func pushedTo(ctx context.Context, db *inventory.Store, id string, in agent.CIDe
 	return v, s, err
 }
 
-// ciRuns is the switch of a site: CI may run the commands that can change data. A
-// staging copy has none, because nobody takes a backup of it.
-func ciRuns(db *inventory.Store, s site.Site) (bool, error) {
-	if s.EnvironmentName != "production" {
-		return false, nil
-	}
-	return db.CICommands(s.ID)
-}
-
-// siteChanges reports that a push would run commands that can change data now.
-func siteChanges(ctx context.Context, db *inventory.Store, id string) (bool, error) {
+// siteChanges reports that a push would run commands that can change data now, and
+// that it makes a backup before them. Only a staging copy goes without one.
+func siteChanges(ctx context.Context, db *inventory.Store, id string) (runs, backup bool, err error) {
 	s, err := db.ActiveEnvironment(ctx, id)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	on, err := ciRuns(db, s)
+	on, err := db.CICommands(s.ID)
 	if err != nil || !on {
-		return false, err
+		return false, false, err
 	}
 	set, err := db.Commands(s.ID)
-	return err == nil && !set.Empty(), err
+	runs = err == nil && !set.Empty()
+	return runs, runs && s.EnvironmentName != "staging", err
 }
 
 // pushChanges is the same for a request, and false for every other one.
-func pushChanges(ctx context.Context, db *inventory.Store, id string) (bool, error) {
+func pushChanges(ctx context.Context, db *inventory.Store, id string) (runs, backup bool, err error) {
 	v, err := db.SentByCI(id)
 	if err != nil || v.ID == "" {
-		return false, err
+		return false, false, err
 	}
 	return siteChanges(ctx, db, v.SiteID)
+}
+
+// withoutBackup reports that a push ran commands of a staging copy, or will.
+func withoutBackup(ctx context.Context, db *inventory.Store, s site.Site, v inventory.CIFiles) (bool, error) {
+	if s.EnvironmentName != "staging" || v.ID == "" {
+		return false, nil
+	}
+	c, err := db.RequestChange(v.ID)
+	if err != nil || c.ID != "" || v.State != inventory.CIFilesRunning {
+		return c.ID != "", err
+	}
+	runs, _, err := siteChanges(ctx, db, s.ID)
+	return runs, err
 }
 
 // lookPush asks before the lock if the job needs the place of a backup.
 func (m SiteManager) lookPush(ctx context.Context, in agent.CIDeployment) *push {
 	p := &push{slot: true}
 	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
-		on, err := siteChanges(ctx, db, in.Site)
+		_, backup, err := siteChanges(ctx, db, in.Site)
 		if err == nil {
-			p.slot = on
+			p.slot = backup
 		}
 		return err
 	})
@@ -163,7 +169,7 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 	} else if doubt {
 		return agent.Refusal("migration_doubt")
 	}
-	if p.commands, err = ciRuns(db, s); err != nil {
+	if p.commands, err = db.CICommands(s.ID); err != nil {
 		return err
 	}
 	set, err := db.Commands(s.ID)
@@ -182,13 +188,20 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 		}
 		in.Digest = digest
 	}
-	if in.Backup = p.commands && len(list) > 0; !p.commands {
+	runs, copied := p.commands && len(list) > 0, s.EnvironmentName == "staging"
+	if in.Backup = runs && !copied; !p.commands {
 		for _, c := range list {
 			in.Omit = append(in.Omit, c.Number)
 		}
 	}
 	if in.Backup && !p.slot {
 		return errNoSlot
+	}
+	if runs && copied {
+		// Asked again in the write that starts each command.
+		if err = errors.Join(wholeDatabases(s), db.CopyReady(s.ID)); err != nil {
+			return err
+		}
 	}
 	// It also refuses a stopped site, a version that waits and commands that nobody
 	// approved.
@@ -219,6 +232,7 @@ func pushRefusal(err error) agent.Result {
 func pushCode(err error) string {
 	var reason CIReason
 	var code agent.Refusal
+	var known inventory.CIRefusal
 	var route *management.RoutingError
 	switch {
 	case errors.Is(err, inventory.CIStoppedKey):
@@ -227,6 +241,8 @@ func pushCode(err error) string {
 		return string(reason)
 	case errors.As(err, &code):
 		return string(code)
+	case errors.As(err, &known):
+		return string(known)
 	case errors.As(err, &route):
 		return route.Code
 	case storageError(err):
@@ -245,8 +261,10 @@ func (p *push) mayGoOn(db *inventory.Store) error {
 
 // keyError gives the refusal of the inventory a code for the job.
 func keyError(err error) error {
-	if errors.Is(err, inventory.CIStoppedKey) {
-		return errors.Join(agent.Refusal(CIStopped), err)
+	for _, code := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CIBackupMissing, inventory.CICopyNotReady} {
+		if errors.Is(err, code) {
+			return errors.Join(agent.Refusal(code), err)
+		}
 	}
 	return err
 }
@@ -389,7 +407,7 @@ func pushReason(code string, killed, made bool) CIReason {
 		return CIStartFailed
 	case "interrupted":
 		return CIInterrupted
-	case "needs_review":
+	case "needs_review", string(inventory.CIBackupMissing), string(inventory.CICopyNotReady):
 		return CINeedsOperator
 	}
 	switch {
@@ -423,16 +441,20 @@ func (m SiteManager) endPush(id string, out agent.Result, command string, killed
 }
 
 // pushView is what the dashboard shows of it, or nil for nothing.
-func pushView(s site.Site, v inventory.CIFiles) *management.CIPush {
-	if v.ID == "" {
-		return nil
+func pushView(ctx context.Context, db *inventory.Store, s site.Site, v inventory.CIFiles) (*management.CIPush, error) {
+	bare, err := withoutBackup(ctx, db, s, v)
+	if err != nil || v.ID == "" {
+		return nil, err
 	}
 	out := &management.CIPush{EnvironmentID: v.SiteID, Domain: s.Domain, Commit: v.Revision, Image: v.Image, State: v.State,
 		Reason: v.Reason, Message: ciSentences[CIReason(v.Reason)], Code: v.Code, Command: v.Command, SentAt: utc(v.Created)}
 	if v.Handed {
 		out.JobID = v.ID
 	}
-	return out
+	if bare {
+		out.NoBackup = management.CINoBackup
+	}
+	return out, nil
 }
 
 // ManagementPush reads it for the job of a push.
@@ -444,7 +466,7 @@ func (m SiteManager) ManagementPush(ctx context.Context, id string) (out *manage
 		}
 		s, err := db.ActiveEnvironment(ctx, v.SiteID)
 		if err == nil {
-			out = pushView(s, v)
+			out, err = pushView(ctx, db, s, v)
 		}
 		return err
 	})

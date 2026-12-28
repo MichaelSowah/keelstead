@@ -442,7 +442,8 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if in.Migrate {
 				return p, stale
 			}
-			if migrates(p) && !in.Backup {
+			// Only CI migrates a copy here, and nobody makes a backup of one.
+			if migrates(p) && !in.Backup && !pushed {
 				return p, invalid
 			}
 			p.Migrate = p.RetryMigration

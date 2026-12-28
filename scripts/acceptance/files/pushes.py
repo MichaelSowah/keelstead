@@ -4,8 +4,10 @@
 # part is in ../ci-keys.sh.
 #   pushes.py steps    the switch off and on, failures, lost connections, two
 #                      pushes at once, the dashboard beside CI, a stopped key and
-#                      a staging copy
+#                      a staging copy without a backup
+#   pushes.py staging  only the staging copy
 #   pushes.py kill N   kill the agent at every 4th write of a push, from N
+#   pushes.py copy N   the same for a push to a staging copy, which has no backup
 import base64
 import pathlib
 import sys
@@ -18,6 +20,7 @@ TOOL = (LAB / 'extra/glueful').read_text()
 SECRET_OUTPUT = 'output-that-stays-here'
 # Composer writes it last. CI sends a complete vendor folder.
 BUILT = {'vendor/composer/installed.php': "<?php return ['versions' => ['acme/tool' => ['version' => '1.0.0.0']]];\n"}
+NO_BACKUP = 'Keelstead makes no backup of a staging copy. If a migration fails halfway, its database stays as it is then.'
 BEGAN = {'command_failed', 'not_switched'}
 
 
@@ -241,37 +244,110 @@ def steps(web):
     ok('a key stopped during the migration: it ended, no other command began, nothing went online')
     assert untouched(image) == before, (before, untouched(image))
 
-    # A staging copy: CI may deploy there, without data commands.
-    live = small(web, 'live.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
+    staging(web)
+
+
+def sql(env, text):
+    [[database]] = query('select name from databases where site_id=?', env)
+    return run('runuser', '-u', 'postgres', '--', 'psql', '-XAtd', database, '-c', text).stdout.strip()
+
+
+def moved(env, n):
+    """Migration n left its row in the database of this site."""
+    return sql(env, "select count(*) from done where name='%03d_more.php'" % n)
+
+
+def halfway(env):
+    return sql(env, "select count(*) from pg_tables where tablename='halfway'")
+
+
+def new_copy(web, live):
+    """A staging copy that is online, with a key of its own."""
     act(web, 'stage-prepare', live, {'stageDomain': 'stage.test'})
     status, body = web.call('GET', 'environments/%s/staging' % live)
     act(web, 'stage-create', live, {'stageDomain': 'stage.test', 'baselineId': body['baselineId']})
     stage = Site('stage.test').id()
     act(web, 'stage-launch', stage, {'preparedId': web.zipped('shop.zip', changed('a'), live)['id']})
     act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+    return stage, CI('stage.test')
+
+
+def staging(web):
+    live = small(web, 'live.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
+    act(web, 'ci-commands-on', live)
+    stage, copy = new_copy(web, live)
     count, runs = backups(), page('stage.test')['templates']
-    status, body = web.call('POST', 'environments/%s/ci-commands-on/preview' % stage, {})
-    assert (status, body['code']) == (409, 'staging_copy') and shown(web, stage)['commandsReason'] == 'staging_copy', (status, body)
-    copy = CI('stage.test')
-    got, _ = copy.online(changed('s', pushed(1)))
-    assert got['commands'] == 'ci_skipped_commands' and backups() == count, got
+    production = page('live.test')
+    before = moved(live, 1)
+    access = shown(web, stage)
+    assert not access['runCommands'] and access['noBackup'] == NO_BACKUP and shown(web, live)['runCommands'], access
+    got, lines = copy.online(changed('s', pushed(1)))
+    assert got['commands'] == 'ci_skipped_commands' and moved(stage, 1) == '0' and NO_BACKUP not in lines, (got, lines)
     shows('stage.test', release='s', templates=runs)
-    shows('live.test', release='a')
-    ok('a staging copy takes a push without data commands, and its switch is refused')
+    ok('a new staging copy starts with its switch off, though that of production is on')
+
+    status, plan = web.call('POST', 'environments/%s/ci-commands-on/preview' % stage, {})
+    assert status == 200 and plan['noBackup'] == NO_BACKUP and 'password' in plan['requires'], (status, plan)
+    act(web, 'ci-commands-on', stage)
+    got, lines = copy.online(changed('t', pushed(2)))
+    assert 'commands' not in got and lines[0] == NO_BACKUP and moved(stage, 2) == '1', (got, lines)
+    assert not any('ackup' in l for l in lines[1:]) and lines[-1] == 'The new version is online.', lines
+    shows('stage.test', release='t', templates=runs + ['t'])
+    last = shown(web, stage)['last']
+    status, job = web.call('GET', 'jobs/' + last['jobId'])
+    assert last['noBackup'] == NO_BACKUP and job['push'] == last, (last, job)
+    ok('switch on: the commands ran in the copy, and the page, the job and CI say that there is no backup')
+
+    # It changes a table and then fails, as a migration does that stops halfway.
+    got, lines = copy.push(changed('u', {**pushed(3), **tool('migrate:run', "database()->exec('create table halfway(a int)'); exit(3);")}))
+    last = shown(web, stage)['last']
+    assert got == 'command_failed' and (last['code'], last['command']) == ('command_failed', MIGRATE), (got, last)
+    assert halfway(stage) == '1', 'the copy did not keep what the migration changed'
+    shows('stage.test', release='t', templates=runs + ['t'])
+    got, lines = copy.push(changed('u', pushed(3)))
+    assert got == 'needs_operator' and lines[-1] == 'The exact reason is migration_doubt.', (got, lines)
+    assert halfway(live) == '0' and page('live.test') == {**production, 'visits': page('live.test')['visits']}, page('live.test')
+    assert [moved(live, n) for n in (1, 2, 3)] == [before, '0', '0'] and backups() == count, backups()
+    ok('a failed migration in the copy: its earlier version stays, and production and its database are untouched')
+
+    # The owner promotes the version that CI tested.
+    act(web, 'stage-promote', live, {}, {'schemaUnchanged': True})
+    assert backups() == count + 1 and moved(live, 2) == '1' and moved(live, 3) == '0', backups()
+    shows('live.test', release='t')
+    assert shown(web, live)['runCommands'] and shown(web, stage)['runCommands']
+    ok('the promotion takes only the files: production made its backup and ran its own commands on its own data')
 
 
-def killed_pushes(web, first):
+def deploy(web, env, check, copy):
+    """The owner deploys files in the dashboard."""
+    if not copy:
+        act(web, 'update', env, {'preparedId': check, 'backup': True})
+        return
+    act(web, 'stage-launch', env, {'preparedId': check})
+    act(web, 'stage-activate', env, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+
+
+def killed_pushes(web, first, copy=False):
     image = neighbor(web)
     before = untouched(image)
-    env, ci = new_site(web, 'push.test')
+    if copy:
+        domain, live = 'stage.test', small(web, 'live.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
+        env, ci = new_copy(web, live)
+        page(domain, '/visit')
+        production, saved = page('live.test'), backups()
+        rows = sql(live, 'select count(*) from done')
+    else:
+        domain = 'push.test'
+        env, ci = new_site(web, domain)
     act(web, 'ci-commands-on', env)
     now, at, hits, counts = 'a', first + 1, 0, {}
     while True:
         new = 'r%d' % at
         data = changed(new, pushed(at))
-        had = page('push.test')['templates']
+        had = page(domain)['templates']
         killer = kill.Killer(at)
         got, lines = ci.push(data)
+        assert not copy or not any('ackup' in l for l in lines if l != NO_BACKUP), (at, lines)
         dead = killer.stop()
         web.ready()
         hits += dead
@@ -291,18 +367,17 @@ def killed_pushes(web, first):
             assert status == 200, (at, job)
             settle(job, counts)
         ks('site', 'reconcile')
-        state = shows('push.test', release=now, visits=1, logged=1)
+        state = shows(domain, release=now, visits=1, logged=1)
         ran = state['templates'][len(had):]
         # Nothing ran twice, and the reason is true about the data.
         assert state['templates'][:len(had)] == had and ran in ([], [new]), (at, had, state)
-        [[database]] = query('select name from databases where site_id=?', env)
-        moved = run('runuser', '-u', 'postgres', '--', 'psql', '-XAtd', database, '-c', "select count(*) from done where name='%03d_more.php'" % at).stdout.strip() == '1'
-        assert reason == 'done' and ran and moved or reason in BEGAN or reason != 'done' and not ran and not moved, (at, reason, last, ran, moved)
-        waiting = record(Site('push.test'))[3]
+        done = moved(env, at) == '1'
+        assert reason == 'done' and ran and done or reason in BEGAN or reason != 'done' and not ran and not done, (at, reason, last, ran, done)
+        waiting = record(Site(domain))[3]
         if waiting:
             counts['left private'] = counts.get('left private', 0) + 1
             assert reason == 'not_switched', (at, last)
-            ks('site', 'discard', 'push.test', '--candidate=' + waiting[1])
+            ks('site', 'discard', domain, '--candidate=' + waiting[1])
         if reason != 'done' and dead:
             # The second run of the workflow, with the same files.
             again, lines = ci.push(data)
@@ -315,9 +390,9 @@ def killed_pushes(web, first):
             if isinstance(again, dict):
                 now = new
             else:
-                act(web, 'update', env, {'preparedId': web.zipped('shop.zip', data, env)['id'], 'backup': True})
+                deploy(web, env, web.zipped('shop.zip', data, live if copy else env)['id'], copy)
                 now = new
-            shows('push.test', release=now, visits=1, logged=1)
+            shows(domain, release=now, visits=1, logged=1)
         [mounts] = folders(env)
         assert pathlib.Path(mounts['/app'][0], 'release.txt').read_text().strip() == now, (at, mounts)
         assert not run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.command').stdout, at
@@ -326,9 +401,12 @@ def killed_pushes(web, first):
             break
         at += 4
     assert untouched(image) == before, (before, untouched(image))
+    if copy:
+        assert page('live.test') == production and backups() == saved and sql(live, 'select count(*) from done') == rows, page('live.test')
+        assert not query("select 1 from planned_stages p join ci_files f on f.id=p.change_id where p.stage='backup'")
     print('     ' + '\n     '.join('%s: %d' % i for i in sorted(counts.items())), flush=True)
     assert hits > 5, hits
-    ok('agent killed at %d writes from write %d of a push: every reason was true, and no command ran twice by itself' % (hits, first + 1))
+    ok('agent killed at %d writes from write %d of a push%s: every reason was true, and no command ran twice by itself' % (hits, first + 1, ' to a staging copy' if copy else ''))
 
 
 def main():
@@ -337,8 +415,10 @@ def main():
     listen(5015, Large)
     offer('8.5')
     web = setup.operator = Console()
-    if sys.argv[1] == 'kill':
-        killed_pushes(web, int(sys.argv[2]))
+    if sys.argv[1] in ('kill', 'copy'):
+        killed_pushes(web, int(sys.argv[2]), sys.argv[1] == 'copy')
+    elif sys.argv[1] == 'staging':
+        staging(web)
     else:
         steps(web)
     ks('site', 'reconcile')
