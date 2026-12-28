@@ -300,9 +300,6 @@ def whole(web):
 
 def composer(web):
     """A project without packages of others, so nothing needs a network."""
-    os.makedirs('/usr/local/lib/keelstead', 0o755, exist_ok=True)
-    shutil.copy(LAB / 'extra/composer.phar', '/usr/local/lib/keelstead/composer.phar')
-    os.chmod('/usr/local/lib/keelstead/composer.phar', 0o644)
     lock = {'content-hash': '0' * 32, 'packages': [], 'packages-dev': [], 'aliases': [], 'minimum-stability': 'stable', 'stability-flags': {}, 'prefer-stable': False,
             'prefer-lowest': False, 'platform': {'php': '>=8.4'}, 'platform-dev': {}, 'plugin-api-version': '2.6.0'}
     out = io.BytesIO()

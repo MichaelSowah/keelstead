@@ -749,6 +749,8 @@ def install(storage='vfs', new=False):
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
     run('systemctl', 'start', 'docker', 'postgresql', 'caddy')
     run('install', '-m', '0755', str(LAB / 'keelstead'), '/usr/local/bin/keelstead')
+    if (LAB / 'composer.phar').exists():
+        run('install', '-D', '-m', '0644', str(LAB / 'composer.phar'), '/usr/local/lib/keelstead/composer.phar')
     old = os.umask(0o077)
     run('age-keygen', '-o', str(LAB / 'identity'))
     recipient = run('age-keygen', '-y', str(LAB / 'identity')).stdout.strip()
