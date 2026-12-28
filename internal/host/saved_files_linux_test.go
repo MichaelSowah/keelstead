@@ -42,6 +42,7 @@ func (fileEngine) CheckFolder(context.Context, site.Site) (string, error) { retu
 // A site from a ZIP with packages goes online with real Docker, and comes back
 // on another server that reaches neither GitHub nor a package host.
 func TestPackageLabBackup(t *testing.T) {
+	crashChild(t, os.Geteuid())
 	l := newLab(t)
 	x := newSourceLab(t)
 	siteUser, siteGroup = 65532, 65532
@@ -64,6 +65,9 @@ func TestPackageLabBackup(t *testing.T) {
 		must(t, err)
 		defer d.Close()
 		s, err := m.recorded(name)
+		if errors.Is(err, site.ErrMissing) {
+			return // Deleted, with its container.
+		}
 		must(t, err)
 		s.Candidate = s.Active
 		must(t, d.Remove(context.Background(), s))
@@ -166,8 +170,8 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	named("server", all.Kept)
 	named("site", one.Kept)
 	l.requests()
-	remove(x.SiteManager, x.domain) // The new server has the same IDs.
-	remove(x.SiteManager, second.domain)
+	l.deleted(t, x, s, second, data)
+	remove(x.SiteManager, second.domain) // The new server has the same IDs.
 
 	target, run := restoreFixture(t, x.SiteManager, all.ID, server)
 	plan, err := run("")
@@ -208,6 +212,83 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	if got := l.requests(); len(got) != 0 {
 		t.Fatal("a restore asked somebody else:", got)
 	}
+}
+
+// deleted removes a site for good while another one with the same files runs. The
+// removal is killed again and again.
+func (l *lab) deleted(t *testing.T, x *sourceLab, s site.Site, second *filesLab, data string) {
+	t.Helper()
+	ctx := t.Context()
+	saves := func() string {
+		t.Helper()
+		r, _, _ := openBackup(t, x.SiteManager, x.key, "")
+		return r.ID
+	}
+	must(t, os.WriteFile(filepath.Join(second.mount(second.now().Active, "/app/data"), "mine"), []byte("of the second site"), 0644))
+	for i := range 20000 {
+		dir := fmt.Sprintf("%s/many/%d", data, i%100)
+		must(t, os.MkdirAll(dir, 0755))
+		must(t, os.WriteFile(fmt.Sprint(dir, "/", i), nil, 0644))
+	}
+	survives := func(name string) {
+		t.Helper()
+		now := second.now()
+		r, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", now.Active.Port))
+		must(t, err)
+		defer r.Body.Close()
+		body, err := io.ReadAll(r.Body)
+		must(t, err)
+		if string(body) != "kernel package nobody" || string(read(t, filepath.Join(second.mount(now.Active, "/app/data"), "mine"))) != "of the second site" {
+			t.Fatalf("%s %q", name, body)
+		}
+		_, err = tree.Verify(ctx, x.host.treeRoot(), s.Active.Tree.Files)
+		must(t, err)
+	}
+	must(t, x.Delete(ctx, x.domain, Confirmation(x.now())))
+	purge := crashPurger(x.SiteManager)
+	purge.readers.docker = engine.InspectRetired
+	// The link is in no backup, so none is a proof.
+	proof := saves()
+	if _, err := purge.check(ctx, s.ID, proof); err == nil || !strings.Contains(err.Error(), "kept folder data: link") {
+		t.Fatal(err)
+	}
+	must(t, os.Remove(filepath.Join(data, "link")))
+	proof = saves()
+	for _, at := range []string{"intent:", "before:isolate", "after:isolate", "before:remove held folder", "partly:remove held folder", "partly:remove held folder", "after:remove held folder", "verified:remove held folder", "after:remove empty holding", "before:finalize", "verified:finalize"} {
+		p, err := purge.check(ctx, s.ID, proof)
+		must(t, err)
+		killAt(t, purge, s.ID, p, at)
+		st := purgeStatusAfterKill(t, x.SiteManager, s.ID)
+		if (st.Finished != "") != (at == "verified:finalize") {
+			t.Fatalf("%s %+v", at, st)
+		}
+		must(t, x.cleanVersions(ctx))
+		survives(at)
+	}
+	if _, err := os.Lstat(filepath.Join(x.host.sites, s.ApplicationID, s.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	// Its files go with the last site that has them.
+	last := second.now()
+	must(t, x.Delete(ctx, second.domain, Confirmation(last)))
+	p, err := purge.check(ctx, last.ID, saves())
+	must(t, err)
+	_, err = purge.confirm(ctx, last.ID, p.Token, approvePurge)
+	must(t, err)
+	// The first removal was killed before it forgot the check of its site, so
+	// the clean-up does that a day later.
+	checks, err := x.host.checks()
+	must(t, err)
+	for _, c := range checks {
+		must(t, os.RemoveAll(c.dir))
+	}
+	long := time.Now().Add(-2 * waitingTime)
+	must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), s.Active.Tree.Files), long, long))
+	must(t, x.cleanFiles(ctx))
+	if names := x.trees(t); len(checks) != 1 || len(names) != 0 {
+		t.Fatal(len(checks), names)
+	}
+	saves()
 }
 
 // How long a project with a large vendor folder takes.

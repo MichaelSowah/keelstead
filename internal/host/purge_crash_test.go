@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"modernc.org/sqlite"
 )
@@ -117,6 +118,9 @@ func crashChild(t *testing.T, uid int) {
 		l := layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}
 		x := crashPurger(SiteManager{host: l, supported: func() error { return nil }})
 		x.readers.uploadUID = uid
+		if os.Getenv("KEELSTEAD_TEST_PHP") != "" {
+			x.readers.docker = engine.InspectRetired // A lab has a real Docker.
+		}
 		if v[3] == "sqlite:commit" {
 			// This hook exists only in the disposable child. Force dirty
 			// pages out before SQLite enters the intent commit hook.
