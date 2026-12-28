@@ -511,14 +511,15 @@ type DiskCategory struct {
 	SizeBytes *int64 `json:"sizeBytes"`
 }
 
-// ServiceList is the services Keelstead installs and the runtimes its sites
-// use. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// ServiceList is the services Keelstead installs, the runtimes its sites use and
+// the PHP versions for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
 // or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
 	Services        []Service        `json:"services"`
 	Runtimes        []RuntimeUse     `json:"runtimes"`
+	PHPVersions     []PHPImage       `json:"phpVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
 }
 

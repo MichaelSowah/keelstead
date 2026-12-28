@@ -26,6 +26,7 @@ type filesHost interface {
 	ManagementCheckStop(context.Context, string) (management.FileCheck, error)
 	ManagementCheck(context.Context, string) (management.FileCheck, error)
 	ManagementCommits(ctx context.Context, site string, now, secrets bool) (management.CommitList, error)
+	ManagementPHPInstall(ctx context.Context, version string) (management.PHPImage, error)
 	ManagementFiles(context.Context, string) (management.SiteFiles, error)
 	ManagementAccess(context.Context) (management.AccessList, error)
 }
@@ -93,7 +94,7 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 	if !hmac.Equal([]byte(r.Proof), []byte(a.proof("session", r.Session))) {
 		return a.deny(ctx, "csrf"), nil
 	}
-	begin := r.Action == management.UploadBegin || r.Action == management.CheckBegin && r.Target == ""
+	begin := r.Action == management.UploadBegin || r.Action == management.PHPInstall || r.Action == management.CheckBegin && r.Target == ""
 	if !backup.ValidID(actor) || begin != (r.Target == "") || !begin && !backup.ValidID(r.Target) || r.Key != "" || r.Cursor != "" || len(r.Password) != 0 || (r.Action == management.UploadPiece) != (r.Revision != nil) {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -167,6 +168,15 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 		var list management.CommitList
 		list, err = host.ManagementCommits(ctx, r.Target, now, f.on)
 		res.Commits = &list
+	case management.PHPInstall:
+		version, ok := management.ParsePHPInstall(r.Body)
+		if !ok {
+			return a.deny(ctx, "invalid"), nil
+		}
+		event, target = "files.php", version
+		var p management.PHPImage
+		p, err = host.ManagementPHPInstall(ctx, version)
+		res.PHP = &p
 	default:
 		return a.deny(ctx, "invalid"), nil
 	}

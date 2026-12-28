@@ -109,6 +109,8 @@ var usage = `Keelstead — single-server host management
   keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
   keelstead site files list DOMAIN
   keelstead site files show DOMAIN ID
+  keelstead php list
+  keelstead php install VERSION
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -205,6 +207,8 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return operationError(errs, err)
 		}
 		return 0
+	case "php":
+		return phpCommand(args[1:], out, errs, host.Sites())
 	case "ci":
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":

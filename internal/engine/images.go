@@ -14,6 +14,8 @@ type PHPImage struct {
 	PHP     string // Such as 8.5.
 	Image   string // Repository and digest.
 	Version string // The exact one, such as 8.5.10.
+	Built   string // A date, such as 2026-12-20.
+	Support string // The day until which PHP gets security fixes.
 }
 
 // PLACEHOLDERS: no image is published yet. An entry without a digest is no
@@ -22,9 +24,9 @@ type PHPImage struct {
 // digests exist, and go here, when the owner has agreed to publish them. Never
 // remove a published one: old versions and backups still need it.
 var phpImages = []PHPImage{
-	{PHP: "8.4"},
-	{PHP: "8.5"},
-	{PHP: "8.6"},
+	{PHP: "8.4", Support: "2028-12-31"},
+	{PHP: "8.5", Support: "2029-12-31"},
+	{PHP: "8.6", Support: "2030-12-31"},
 }
 
 // PHPImages lists the published images of this release. The first one of a PHP

@@ -124,6 +124,8 @@ type fileWork struct {
 	mu      sync.Mutex
 	base    context.Context
 	running map[string]*backgroundCheck
+	// php has the PHP versions whose image is on its way, and those that failed.
+	php     map[string]string
 	pending sync.WaitGroup
 }
 
@@ -135,7 +137,7 @@ type backgroundCheck struct {
 var fileWorks sync.Map
 
 func (m SiteManager) work() *fileWork {
-	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}})
+	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}})
 	return v.(*fileWork)
 }
 
