@@ -525,7 +525,7 @@ func deploymentRefusal(err error) agent.Result {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
-		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
+		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "removal_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
 			"draft_changed", "route_failed", "rule_health", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
@@ -739,6 +739,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = "capacity"
 			case storageError(err):
 				result.Info = "storage"
+			case removing(db, r.Domain):
+				result.Info = string(errRemoving)
 			}
 			if migrated && result.Info != inventory.MigratedNotSwitched {
 				result.Info = inventory.MigratedNotSwitched + ": " + result.Info
@@ -814,7 +816,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 		return review
 	} else if code != "" {
 		s, e := db.Site(r.Domain)
-		if e != nil || s.Candidate.Open() != (code == inventory.UpdateReady) || requireSettled(db) != nil {
+		if e != nil || (s.Candidate.Open() && s.Candidate.Step != "removing") != (code == inventory.UpdateReady) || requireSettled(db) != nil {
 			return review
 		}
 		return agent.Result{State: agent.Failed, Info: code}
@@ -825,13 +827,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	}
 	if r.Operation == "rollback" && r.PlanDigest != "" {
 		s, e := db.Site(r.Domain)
-		if e != nil || s.Candidate.Open() {
-			return review
-		}
-	}
-	if verb := management.StageVerb(r.Operation); verb == "discard" || verb == "launch" || verb == "root" || verb == "restart" {
-		s, e := db.Site(r.Domain)
-		if e != nil || s.Candidate.Step == "removing" {
+		if e != nil || s.Candidate.Open() && s.Candidate.Step != "removing" {
 			return review
 		}
 	}
@@ -1193,6 +1189,15 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.keepRemoving(removing, tick.C)
 	}()
 	defer func() { stopRemoving(); <-removed }()
+	clearing, stopClearing := context.WithCancel(ctx)
+	cleared := make(chan struct{})
+	go func() {
+		defer close(cleared)
+		tick := time.NewTicker(15 * time.Second)
+		defer tick.Stop()
+		m.keepClearing(clearing, tick.C)
+	}()
+	defer func() { stopClearing(); <-cleared }()
 	// A stopped Composer can have left an access secret in memory.
 	sweeping, stopSweeping := context.WithCancel(ctx)
 	swept := make(chan struct{})

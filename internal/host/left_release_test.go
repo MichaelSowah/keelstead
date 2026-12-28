@@ -5,12 +5,14 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -104,5 +106,147 @@ func TestStartedAgainIsKilled(t *testing.T) {
 		if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
 			t.Fatal(code, out)
 		}
+	}
+}
+
+// awayDocker stops to answer at one of its calls.
+type awayDocker struct {
+	*setupDocker
+	at   string
+	away bool
+}
+
+var errAway = errors.New("cannot connect to Docker")
+
+func (d *awayDocker) gone(step string) error {
+	if d.away = d.away || step != "" && d.at == step; d.away {
+		return errAway
+	}
+	return nil
+}
+func (d *awayDocker) StartCommand(ctx context.Context, s site.Site, env site.Environment, r engine.CommandRun) error {
+	return errors.Join(d.setupDocker.StartCommand(ctx, s, env, r), d.gone("file command"))
+}
+func (d *awayDocker) InspectCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	if err := d.gone(""); err != nil {
+		return engine.CommandResult{State: engine.CommandMissing, Code: -1}, err
+	}
+	return d.setupDocker.InspectCommand(ctx, s, r)
+}
+func (d *awayDocker) WaitCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	if d.away {
+		return d.InspectCommand(ctx, s, r)
+	}
+	return d.setupDocker.WaitCommand(ctx, s, r)
+}
+func (d *awayDocker) StopCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	if d.away {
+		return d.InspectCommand(ctx, s, r)
+	}
+	return d.setupDocker.StopCommand(ctx, s, r)
+}
+func (d *awayDocker) LeftCommands(ctx context.Context, server string) ([]engine.LeftCommand, error) {
+	if err := d.gone(""); err != nil {
+		return nil, err
+	}
+	return d.setupDocker.LeftCommands(ctx, server)
+}
+func (d *awayDocker) RemoveCommand(ctx context.Context, s site.Site, r engine.CommandRun) error {
+	if err := d.gone(""); err != nil {
+		return err
+	}
+	return d.setupDocker.RemoveCommand(ctx, s, r)
+}
+func (d *awayDocker) Start(ctx context.Context, s site.Site) error {
+	if err := d.gone("web server"); err != nil {
+		return err
+	}
+	return d.setupDocker.Start(ctx, s)
+}
+func (d *awayDocker) Remove(ctx context.Context, s site.Site) error {
+	if err := d.gone(""); err != nil {
+		return err
+	}
+	return d.setupDocker.Remove(ctx, s)
+}
+
+// Docker goes away while a version starts. The request has an end, the answer
+// says why the next one must wait, and once Docker is back the agent removes the
+// rest by itself or at the next look.
+func TestReleaseIsRemovedLater(t *testing.T) {
+	for _, at := range []string{"file command", "web server"} {
+		h := newDeployLab(t, site.Command{Text: "php make.php", Limit: 1})
+		h.SiteManager = h.forAgent()
+		h.save(t, h.domain, site.CommandSet{Files: []site.Command{{Text: "php make.php", Limit: 1}}})
+		applyDeployment(t, h.SiteManager, h.now(), "update", management.Selection{Prepared: h.zipped(t, page("two", nil)).ID})
+		next := management.Selection{Prepared: h.zipped(t, page("three", nil)).ID}
+		docker := &awayDocker{setupDocker: h.docker}
+		h.connect = func() (candidateEngine, error) { return docker, nil }
+		s := h.now()
+		for _, op := range []string{"update", "restart", "rollback"} {
+			name := at + " " + op
+			in := management.Selection{}
+			if op == "update" {
+				in = next
+			}
+			must(t, os.RemoveAll(filepath.Join(h.host.sites, s.ID, s.ID, madeFolders)))
+			var j agent.Job
+			var r agent.Request
+			if op == "rollback" {
+				j, r = h.reviewRollback(t, s)
+			} else {
+				j, r = reviewDeployment(t, h.SiteManager, s, op, in)
+			}
+			docker.at = at
+			out := h.Execute(t.Context(), j, r, func() bool { return true })
+			want := "removal_pending"
+			if at == "file command" {
+				want = string(site.FilesCommand)
+			}
+			if out.State != agent.Failed || planCode(agent.Refusal(out.Info)) != want || h.Recover(j) != out {
+				t.Fatal(name, out)
+			}
+			now := h.now()
+			if now.Candidate.Step != "removing" || now.Active != s.Active || now.Revision != s.Revision {
+				t.Fatalf("%s: %+v", name, now)
+			}
+			// Docker is still away.
+			for _, next := range []string{"update", "restart"} {
+				if _, _, err := h.ManagementDeployment(t.Context(), s.ID, next, management.Selection{Prepared: in.Prepared}); planCode(err) != "removal_pending" {
+					t.Fatal(name, err)
+				}
+			}
+			if p, _, err := h.ManagementRollback(t.Context(), s.ID); err != nil || p.Refusal != "removal_pending" {
+				t.Fatal(name, p.Refusal, err)
+			}
+			docker.at, docker.away = "", false
+			started := len(h.docker.deploy.started)
+			if op == "update" {
+				must(t, h.removeLeft(t.Context()))
+			} else if op == "restart" {
+				reviewDeployment(t, h.SiteManager, s, "restart", management.Selection{})
+			} else {
+				h.reviewRollback(t, s)
+			}
+			if now = h.now(); now.Candidate.Open() || now.Active != s.Active || len(h.docker.deploy.runs) != 0 || len(h.docker.deploy.started) != started {
+				t.Fatalf("%s: %+v", name, now.Candidate)
+			}
+		}
+		if s = applyDeployment(t, h.SiteManager, s, "update", next); s.Revision != 3 {
+			t.Fatal(at, s.Revision)
+		}
+	}
+}
+
+// What waits for somebody is no rest.
+func TestReadyReleaseStays(t *testing.T) {
+	h := newFilesLab(t)
+	h.SiteManager = h.forAgent()
+	h.deploy(commitOf(t, h.SiteManager, "one"))
+	c, err := h.launch(commitOf(t, h.SiteManager, "two"))
+	must(t, err)
+	must(t, h.removeLeft(t.Context()))
+	if now := h.now(); now.Candidate.ID != c.ID || now.Candidate.Step != "ready" {
+		t.Fatalf("%+v", now.Candidate)
 	}
 }

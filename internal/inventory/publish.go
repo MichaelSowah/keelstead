@@ -191,7 +191,7 @@ func (s *Store) switchOutcome(id string, jobs []JournalEntry, op, failed string)
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if j.Finished == "" || rev == 0 && j.Operation == op+prepareSuffix && j.Step == "ready" {
+		if j.Open() || rev == 0 && j.Operation == op+prepareSuffix && j.Step == "ready" {
 			if rev > 0 {
 				return "", "", nil
 			}

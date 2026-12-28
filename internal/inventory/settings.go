@@ -187,7 +187,7 @@ func (s *Store) SaveOutcome(id string) (state, result string, err error) {
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if v.Revision > 0 || j.Finished == "" || j.Operation == "site.private" && j.Step == "ready" {
+		if v.Revision > 0 || j.Open() || j.Operation == "site.private" && j.Step == "ready" {
 			return "review", "interrupted request: inspect journal and site state", nil
 		}
 	}

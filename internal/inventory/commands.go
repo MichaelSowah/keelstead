@@ -602,7 +602,7 @@ func (s *Store) CommandsStopped(request string) (string, error) {
 		return "", err
 	}
 	var open, done, ready bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND finished_at IS NULL),
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND `+openJobs+`),
  NOT EXISTS(SELECT 1 FROM command_steps c WHERE c.version=?2 AND c.state<>'ok' AND NOT (c.state='skipped'
  AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command))),
  EXISTS(SELECT 1 FROM release_commands r JOIN jobs j ON j.id=r.job_id WHERE r.version=?2 AND j.operation='site.private' AND j.step='ready')`, request, v.ID).Scan(&open, &done, &ready)

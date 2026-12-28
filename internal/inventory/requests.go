@@ -344,6 +344,17 @@ func (s *Store) RequestOutcome(id string) (state, result string, err error) {
 // JournalEntry exposes only generated operation metadata, never arguments.
 type JournalEntry struct{ ID, Operation, Step, Started, Finished string }
 
+// Open reports a step that can still change what its request achieved. A private
+// release that is being removed never goes online, whenever that ends.
+func (j JournalEntry) Open() bool { return j.Finished == "" && !j.removing() }
+
+func (j JournalEntry) removing() bool {
+	return j.Step == "removing" && (j.Operation == "site.private" || strings.HasSuffix(j.Operation, prepareSuffix))
+}
+
+// openJobs is the same in the terms of the database.
+const openJobs = "finished_at IS NULL AND NOT (step='removing' AND (operation='site.private' OR operation LIKE '%" + prepareSuffix + "'))"
+
 func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 	state, _, err := s.RequestOutcome(id)
 	if err != nil {
@@ -523,7 +534,7 @@ func (s *Store) RestartOutcome(id string) (state, result string, err error) {
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if j.Finished == "" || j.Operation == "site.private" && j.Step == "ready" {
+		if j.Open() || j.Operation == "site.private" && j.Step == "ready" {
 			return "review", "interrupted request: inspect journal and site state", nil
 		}
 	}
@@ -553,7 +564,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 	releases := 0
 	result = UpdateNotSwitched
 	for _, j := range jobs {
-		if j.Finished == "" {
+		if j.Open() {
 			return review()
 		}
 		switch {
@@ -561,7 +572,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			releases++
 			if j.Step == "ready" {
 				result = UpdateReady
-			} else if j.Step != "failed" && j.Step != "discarded" {
+			} else if j.Step != "failed" && j.Step != "discarded" && !j.removing() {
 				return review()
 			}
 		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":
