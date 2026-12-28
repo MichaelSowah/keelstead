@@ -90,6 +90,13 @@ func TestStartWithEmptyFolders(t *testing.T) {
 	if h.now().Active.Tree.Files != one.Active.Tree.Files || len(h.started()) == 0 {
 		t.Fatal("used the empty folders again")
 	}
+	// The way back to three uses its folders, and then the newest run is one
+	// that worked, for the version before.
+	must(t, h.Rollback(t.Context(), h.domain, h.now().Revision))
+	if len(h.started()) != 0 {
+		t.Fatal("made its folders again")
+	}
+	plan(false)
 }
 
 // The page sends the choice only when the plan offers it.
