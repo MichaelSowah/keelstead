@@ -358,7 +358,16 @@ func TestWalksOfVersions(t *testing.T) {
 	if len(walks) != 1 {
 		t.Fatal("forgot a walk")
 	}
-	walks.keep(nil)
+	// A pass that ends early leaves its walk for the next one.
+	short, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err = sweepUsedFolder(short, d, s, u.dir, time.Now(), walks); !errors.Is(err, context.Canceled) || len(*walks[s.Active.ID]) != 1 {
+		t.Fatal(err, walks)
+	}
+	// Here its version is gone.
+	walks["gone"] = walks[s.Active.ID]
+	delete(walks, s.Active.ID)
+	must(t, u.goOnSweeping(t.Context(), time.Now(), walks))
 	if err := dir.Close(); len(walks) != 0 || !errors.Is(err, os.ErrClosed) {
 		t.Fatal(walks, err)
 	}
