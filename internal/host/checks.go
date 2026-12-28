@@ -64,6 +64,9 @@ type checkRecord struct {
 	Example []string `json:",omitempty"`
 	// Access are the IDs of the package hosts that Composer asked for.
 	Access []string `json:",omitempty"`
+	// Upload is the ZIP that waits for another check until these files are
+	// deployed.
+	Upload string `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
@@ -235,7 +238,7 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		return o, agent.Refusal("not_ready")
 	}
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
-	o.zip, o.upload = filepath.Join(u.dir, sentFile), u.ID
+	o.zip, o.upload, o.rec.Upload = filepath.Join(u.dir, sentFile), u.ID, u.ID
 	return o, nil
 }
 

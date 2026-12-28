@@ -484,6 +484,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReserved)) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
+	if result.State == agent.Success && r.Selection != nil && r.Selection.Prepared != "" {
+		m.freeZip(ctx, r.Selection.Prepared)
+	}
 	return result
 }
 

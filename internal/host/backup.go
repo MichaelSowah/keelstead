@@ -46,6 +46,27 @@ func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
 	return err
 }
 
+type filesKey struct{}
+
+// beforeFiles allows the backup that a deployment of files makes first. It saves
+// what a backup can save today: the database, the variables and the uploads, but
+// neither the files of the site nor its kept folders. The review says so, and the
+// receipt names the site in WithoutFiles. When backups hold the files, in the
+// second half of Step E, this goes away together with checkSaved.
+func beforeFiles(ctx context.Context, files site.Tree) context.Context {
+	if files.Files == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, filesKey{}, true)
+}
+
+func (m SiteManager) checkComplete(ctx context.Context, db *inventory.Store, id string) error {
+	if ctx.Value(filesKey{}) != nil {
+		return nil
+	}
+	return m.checkSaved(db, id)
+}
+
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
 
 // History and queue writes live under data. Scratch, database dumps and
@@ -103,7 +124,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 		if domain != "" {
 			s, e := db.Site(domain)
 			if e == nil {
-				e = m.checkSaved(db, s.ID)
+				e = m.checkComplete(ctx, db, s.ID)
 			}
 			if e != nil {
 				return e
@@ -148,7 +169,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err = m.checkSaved(db, item.ID); err != nil {
+		if err = m.checkComplete(ctx, db, item.ID); err != nil {
 			return Receipt{}, err
 		}
 		ready := db.BackupReady

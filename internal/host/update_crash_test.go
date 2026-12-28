@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -113,6 +114,15 @@ func updateCrashChild(t *testing.T, root string) {
 	m := SiteManager{host: layout{root + "/etc", root + "/state", root + "/log", root + "/run", root + "/srv/sites"}, supported: func() error { return nil }, router: routes}
 	m.connect = func() (candidateEngine, error) { return crashEngine{&testDocker{port: uint16(port)}, at}, nil }
 	m.services = func() []Check { at.hit(); return nil }
+	if os.Getenv("KS_FILES") != "" {
+		ownFolders(t)
+		m.tools.images = func() []engine.PHPImage { at.hit(); return labImages() }
+		m.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+			at.hit()
+			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
+		}
+		m.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { at.hit(); return nil }
+	}
 	ctx := agent.WithProgress(t.Context(), func(string) { at.hit() })
 	out := m.Execute(ctx, j, r, func() bool { at.hit(); return true })
 	if out.State != agent.Success {
@@ -125,13 +135,42 @@ func TestUpdateCrash(t *testing.T) {
 		updateCrashChild(t, root)
 		return
 	}
+	crashes(t, 40, func(t *testing.T, n int) string {
+		m, d := deploymentLab(t)
+		s := onlineSite(t, m, stageSource)
+		return crashUpdate(t, m, d, s, n, management.Selection{Digest: updateDigest, Backup: true}, stageRepo+"@"+updateDigest)
+	})
+}
+
+// The same for a version from files, whose folders and commands come first.
+func TestDeployFilesCrash(t *testing.T) {
+	ownFolders(t)
+	crashes(t, 60, func(t *testing.T, n int) string {
+		x := newDeployLab(t, site.Command{Text: "php cache.php", Limit: 1})
+		// The engine of this test gives all containers the same name.
+		x.sql(t, "UPDATE candidates SET container_id='container'")
+		x.first = x.now()
+		c := x.zipped(t, page("two", nil))
+		x.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
+		}
+		row := crashUpdate(t, x.SiteManager, x.docker.testDocker, x.first, n, management.Selection{Prepared: c.ID, Backup: true}, x.first.Active.Image)
+		now := x.now()
+		if want := x.prepared(t)[0].Files; now.Active.Tree.Files != want || now.Active.Tree.Commands != x.first.Active.Tree.Commands {
+			t.Fatalf("%+v", now.Active)
+		}
+		return row
+	})
+}
+
+func crashes(t *testing.T, points int, run func(*testing.T, int) string) {
 	var lock sync.Mutex
 	seen := map[string]int{}
 	t.Run("points", func(t *testing.T) {
-		for n := 1; n <= 40; n++ {
+		for n := 1; n <= points; n++ {
 			t.Run(strconv.Itoa(n), func(t *testing.T) {
 				t.Parallel()
-				row := crashUpdate(t, n)
+				row := run(t, n)
 				lock.Lock()
 				defer lock.Unlock()
 				seen[row]++
@@ -154,22 +193,20 @@ func repairEngine(m *SiteManager, d *testDocker) {
 
 // crashUpdate kills one update and names the row of the recovery table it
 // ended in. Any other state fails the test.
-func crashUpdate(t *testing.T, point int) string {
-	m, d := deploymentLab(t)
-	s := onlineSite(t, m, stageSource)
+func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point int, in management.Selection, image string) string {
+	online := s.Revision
 	routes := m.router.(*testRoutes)
 	root := filepath.Dir(m.host.data)
 	saved, e := json.Marshal(routes.file)
 	must(t, e)
 	must(t, os.WriteFile(root+"/routes.json", saved, 0600))
-	in := management.Selection{Digest: updateDigest, Backup: true}
 	j, r := reviewDeployment(t, m, s, "update", in)
 	job, e := json.Marshal(j)
 	must(t, e)
 	input, e := json.Marshal(r)
 	must(t, e)
 	child := exec.Command(os.Args[0], "-test.run=^TestUpdateCrash$")
-	child.Env = append(os.Environ(), "KS_UPDATE_CHILD="+root, "KS_POINT="+strconv.Itoa(point), "KS_JOB="+string(job), "KS_INPUT="+string(input), "KS_PORT="+strconv.Itoa(int(d.port)))
+	child.Env = append(os.Environ(), "KS_FILES="+in.Prepared, "KS_UPDATE_CHILD="+root, "KS_POINT="+strconv.Itoa(point), "KS_JOB="+string(job), "KS_INPUT="+string(input), "KS_PORT="+strconv.Itoa(int(d.port)))
 	log, err := child.CombinedOutput()
 	finished := err == nil
 	if !finished && (child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL) {
@@ -199,18 +236,18 @@ func crashUpdate(t *testing.T, point int) string {
 		return e
 	}))
 	if finished {
-		if got.State != agent.Success || after.Revision != 2 {
+		if got.State != agent.Success || after.Revision != online+1 {
 			t.Fatal(got, after)
 		}
 		return "finished"
 	}
-	if after.Revision == 2 {
-		if got.State != agent.Switched || after.Candidate.Open() || after.Active.Image != stageRepo+"@"+updateDigest {
+	if after.Revision == online+1 {
+		if got.State != agent.Switched || after.Candidate.Open() || after.Active.Image != image {
 			t.Fatal(got, after)
 		}
 		return "switched"
 	}
-	if after.Revision != 1 || after.Active.ID != s.Active.ID || got.State != agent.Failed {
+	if after.Revision != online || after.Active.ID != s.Active.ID || got.State != agent.Failed {
 		t.Fatal(got, after)
 	}
 	attempts := attemptsOf(t, m, j.ID)
@@ -234,7 +271,7 @@ func crashUpdate(t *testing.T, point int) string {
 		}
 		after = applyDeployment(t, m, after, "update", in)
 	}
-	if after.Revision != 2 || after.Active.Image != stageRepo+"@"+updateDigest {
+	if after.Revision != online+1 || after.Active.Image != image {
 		t.Fatal(fmt.Sprint("the next step did not work from ", row), after)
 	}
 	return row

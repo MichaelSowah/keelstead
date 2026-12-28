@@ -211,6 +211,22 @@ type FileCheck struct {
 	Changed    string           `json:"changed,omitempty"`
 }
 
+// ProjectReview is what the review of a deployment says about files. All of it
+// is in the digest of the plan, so exactly this goes online.
+type ProjectReview struct {
+	// Project is the check whose files go online, as it is now.
+	Project *FileCheck `json:"project,omitempty"`
+	// CurrentPHP is the version that the site runs now.
+	CurrentPHP string `json:"currentPhpVersion,omitempty"`
+	// Folders are the writable folders of the new version, and FileCommands run
+	// before it starts.
+	Folders      []WritableFolder `json:"writableFolders,omitempty"`
+	FileCommands []string         `json:"fileCommands,omitempty"`
+	// WithoutFiles says that the backup made first has neither the files of the
+	// site nor its kept folders.
+	WithoutFiles bool `json:"backupWithoutFiles,omitempty"`
+}
+
 // SiteFiles is the page of a site that runs files. Reason says why it cannot,
 // and Upgrade is then the command that has to run first.
 type SiteFiles struct {

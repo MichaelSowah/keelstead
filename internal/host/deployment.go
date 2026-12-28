@@ -316,7 +316,23 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "update":
-		if e := updateReview(s, in.Digest); e != nil {
+		if in.Prepared == "" && s.Active.FromFiles() {
+			return p, folderRefusal(site.FilesOnly)
+		}
+		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files, Serving: in.Answers()}
+		image := s.Repository + "@" + in.Digest
+		if in.Prepared != "" {
+			f, e := m.chosenFiles(ctx, db, s, in.Prepared)
+			if e == nil {
+				e = m.reviewFiles(db, s, f, &p)
+			}
+			if e != nil {
+				return p, e
+			}
+			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
+			p.CurrentCode, p.TargetCode = codeOf(s.Active), codeOf(next)
+		}
+		if e := updateReview(s, image); e != nil {
 			return p, e
 		}
 		if in.Backup || in.Migrate {
@@ -324,7 +340,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 		}
-		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files, Serving: in.Answers()}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
 		}
@@ -334,7 +349,8 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := m.reviewFolder(&p, db, s, s, next); e != nil {
 			return p, e
 		}
-		p.Release = in.Digest
+		_, p.Release, _ = strings.Cut(image, "@")
+		p.WithoutFiles = in.Backup && next.FromFiles()
 		ready, e := db.SetupsReady()
 		if e != nil {
 			return p, e

@@ -46,11 +46,14 @@ type Selection struct {
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
 	Digest       string `json:"digest,omitempty"`
-	Candidate    string `json:"candidateId,omitempty"`
-	Visibility   string `json:"visibility,omitempty"`
-	Repository   string `json:"repository,omitempty"`
-	Origin       string `json:"origin,omitempty"`
-	Memory       int64  `json:"memoryMiB,omitempty"`
+	// Prepared is the finished check whose files go online. It takes the place of
+	// Digest: the check knows its PHP image.
+	Prepared   string `json:"preparedId,omitempty"`
+	Candidate  string `json:"candidateId,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Memory     int64  `json:"memoryMiB,omitempty"`
 	// Nil keeps the active folder and an empty value selects the default. The
 	// wire format writes the default as null and never as an empty string.
 	Folder *string `json:"folder,omitempty"`
@@ -236,6 +239,7 @@ type DeploymentPlan struct {
 	CurrentSource *site.Source `json:"currentSource,omitempty"`
 	Source        *site.Source `json:"source,omitempty"`
 	Sites         []string     `json:"sites,omitempty"`
+	ProjectReview
 
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
@@ -701,7 +705,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			ok = take("origin") && err == nil && answers() && in.Port == 0
 		}
 	case "update":
-		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		if take("preparedId") {
+			ok = backup.ValidID(in.Prepared)
+		} else {
+			ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		}
 		ok = answers() && ok
 		take("backup")
 		ok = ok && (!take("omit") || validOmit(in.Omit))
