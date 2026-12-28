@@ -421,6 +421,21 @@ func (x *sourceLab) slowArchives() (entered chan struct{}, release func()) {
 	return entered, func() { close(held) }
 }
 
+// Another terminal can turn the site into one that runs an image meanwhile.
+func TestCheckOfAChangedSite(t *testing.T) {
+	x := newSourceLab(t)
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
+	entered, release := x.slowArchives()
+	c, err := x.ManagementCheckBegin(t.Context(), x.now().ID, in, true)
+	must(t, err)
+	<-entered
+	x.deploy(site.Release{Image: sourceImage})
+	release()
+	if c = x.wait(t, c.ID); c.State != "failed" || c.Refusal.Code != string(site.FilesImage) || len(x.prepared(t)) != 0 {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+}
+
 // A check does not hold the lock of the server, and Stop leaves nothing.
 func TestCheckStops(t *testing.T) {
 	x := newSourceLab(t)

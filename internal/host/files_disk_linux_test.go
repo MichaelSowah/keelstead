@@ -36,7 +36,7 @@ func TestFilesOnAFullDisk(t *testing.T) {
 		must(t, f.Close())
 	}
 	must(t, x.cleanFiles(ctx)) // Makes the folder.
-	leave("most", 100<<20) // The archive, its copy for the helper, and half of the files.
+	leave("most", 100<<20)     // The archive, its copy for the helper, and half of the files.
 	data := zipFiles(t, map[string]string{"a.php": string(someBytes(20 << 20)), "b.php": string(someBytes(20<<20 + 1))})
 	source := FileSource{Origin: "zip", Size: int64(len(data)), SHA256: sumOf(data)}
 	_, err := x.PrepareFiles(ctx, x.domain, source, bytes.NewReader(data))
