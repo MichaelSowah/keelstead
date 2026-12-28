@@ -277,8 +277,14 @@ func TestRealSSHSettings(t *testing.T) {
 	defer syscall.Umask(syscall.Umask(0077))
 	const conf = "/etc/ssh/sshd_config.d/00-case.conf"
 	defer os.Remove(conf)
-	service, err := sshkeys.Root()
-	must(t, err)
+	service := sshkeys.Root()
+	// The first question makes the folder that the service names. Any other
+	// failure makes nothing.
+	must(t, os.WriteFile(conf, []byte("Port nonsense\n"), 0644))
+	service.Look(t.Context())
+	if _, err := os.Lstat("/run/sshd"); !os.IsNotExist(err) {
+		t.Fatal("made a folder for another failure", err)
+	}
 	for _, c := range []struct{ config, want string }{
 		{"", ""},
 		{"PermitRootLogin no", "root_login"},
@@ -295,6 +301,10 @@ func TestRealSSHSettings(t *testing.T) {
 		{"PermitRootLogin no\nMatch User root\n PermitRootLogin prohibit-password", ""},
 		{"Match Address 10.0.0.0/8\n PermitRootLogin yes\nMatch Address *,!10.0.0.0/8\n PermitRootLogin no", "root_login"},
 		{"AuthorizedKeysFile none", "root_login"},
+		{"AcceptEnv COLORTERM NO_COLOR", ""},
+		{"AcceptEnv LC_ALL GODEBUG", "accept_env"},
+		{"AcceptEnv *", "accept_env"},
+		{"Match User root\n AcceptEnv HTTPS_PROXY", "accept_env"},
 		{"AuthorizedKeysFile /etc/ssh/keys/%u", ""},
 		{"Port nonsense", "ssh_unavailable"},
 	} {

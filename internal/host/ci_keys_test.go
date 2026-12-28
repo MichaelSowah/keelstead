@@ -49,6 +49,7 @@ type ciTest struct {
 	// throwaway files of this test.
 	file, hostKey string
 	config        string
+	asked         func() error
 }
 
 func ciLab(t *testing.T, schema int) *ciTest {
@@ -66,8 +67,9 @@ func withSSH(t *testing.T, m SiteManager, d *testDocker) *ciTest {
 	must(t, os.WriteFile(home+"/host.pub", []byte(key.Line+" root@server\n"), 0644))
 	c := &ciTest{engine: d, file: home + "/.ssh/authorized_keys", hostKey: key.Line}
 	c.config = "port 2222\npermitrootlogin prohibit-password\npubkeyauthentication yes\nauthorizedkeyscommand none\nauthorizedkeysfile .ssh/authorized_keys\nhostkey " + home + "/host\n"
-	m.tools.ssh = func() (sshkeys.Service, error) {
-		return sshkeys.Service{Home: home, UID: os.Geteuid(), Ask: func(context.Context, ...string) ([]byte, error) { return []byte(c.config), nil }}, nil
+	c.asked = func() error { return nil }
+	m.tools.ssh = func() sshkeys.Service {
+		return sshkeys.Service{Home: home, UID: os.Geteuid(), Ask: func(context.Context, ...string) ([]byte, error) { return []byte(c.config), c.asked() }}
 	}
 	m.tools.address = func() string { return "203.0.113.5" }
 	c.SiteManager = m

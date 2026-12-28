@@ -164,6 +164,10 @@ func TestInstallRefusesAKnownKey(t *testing.T) {
 		"old line":        `restrict,command="/usr/local/bin/keelstead ci receive shop.test ` + siteID + ` local ` + k.Fingerprint + `" ` + k.Line,
 		"an authority":    "cert-authority " + k.Line,
 		"unreadable type": "ssh-other " + blob,
+		"a feed":          "ssh-ed25519 " + blob + "\f",
+		"a tab in it":     "ssh-ed25519 " + blob[:30] + "\v" + blob[30:] + " me",
+		"a return in it":  "ssh-ed25519 " + blob[:30] + "\r" + blob[30:] + "\r",
+		"a zero after it": "ssh-ed25519 " + blob + "\x00me",
 		"twice":           Restricted(siteID, k) + "\n" + k.Line,
 		"changed line":    Restricted(siteID, k) + " comment",
 	} {
@@ -248,7 +252,7 @@ func TestSecondWriter(t *testing.T) {
 				return os.Rename(path+".new", path)
 			},
 		} {
-			if name == "replaces" && moment == "checked" {
+			if name == "replaces" && moment == "checked" && !canExchange(t) {
 				continue // Two moves at the same instant: the last one wins, as between any two editors.
 			}
 			t.Run(name+" when "+moment, func(t *testing.T) {
@@ -275,6 +279,18 @@ func TestSecondWriter(t *testing.T) {
 			})
 		}
 	}
+	t.Run("without the exchange", func(t *testing.T) {
+		between = func(string) {}
+		defer func(was func(string, string) error) { exchange = was }(exchange)
+		exchange = func(string, string) error { return errors.ErrUnsupported }
+		s, path := lab(t, ubuntu)
+		first, k := newKey(t), newKey(t)
+		must(t, os.WriteFile(path, []byte(first.Line+"\n"), 0600))
+		must(t, s.Install(t.Context(), siteID, k))
+		if got := read(t, path); got != first.Line+"\n"+Restricted(siteID, k)+"\n" {
+			t.Fatal(got)
+		}
+	})
 	t.Run("a file appears", func(t *testing.T) {
 		s, path := lab(t, ubuntu)
 		first, k := newKey(t), newKey(t)
@@ -380,6 +396,8 @@ func TestServiceSettings(t *testing.T) {
 		{"pubkeyacceptedalgorithms", "rsa-sha2-512", RootLogin}, {"pubkeyacceptedalgorithms", "ssh-*", ""},
 		{"allowusers", "admin", RootLogin}, {"allowusers", "admin|root", ""}, {"allowusers", "r*", ""}, {"allowusers", "root@10.0.0.*", RootLogin}, {"allowusers", "root@*", ""},
 		{"denyusers", "root", RootLogin}, {"denyusers", "roo?", RootLogin}, {"denyusers", "root@10.0.0.*", ""}, {"denyusers", "admin", ""},
+		{"acceptenv", "LANG|LC_*|COLORTERM|NO_COLOR", ""}, {"acceptenv", "LC_ALL LANG", ""}, {"acceptenv", "LANG|GODEBUG", AcceptsVariables}, {"acceptenv", "*", AcceptsVariables},
+		{"acceptenv", "L*", AcceptsVariables}, {"acceptenv", "LANG*", AcceptsVariables}, {"acceptenv", "lang", AcceptsVariables},
 		{"allowgroups", "ssh", RootLogin}, {"allowgroups", "ssh|root", ""}, {"denygroups", "root", RootLogin},
 	} {
 		s, _ := lab(t, with(c.name, c.value))
@@ -457,5 +475,77 @@ func TestHostKey(t *testing.T) {
 	s, _ = lab(t, strings.Replace(ubuntu, "without-password", "no", 1)+"hostkey "+dir+"/ed\n")
 	if v = s.Look(t.Context()); !errors.Is(v.Problem, RootLogin) || v.HostKey != k.Line || v.Port != 22 {
 		t.Fatal(v)
+	}
+}
+
+func canExchange(t *testing.T) bool {
+	t.Helper()
+	a, b := t.TempDir()+"/a", t.TempDir()+"/b"
+	must(t, os.WriteFile(a, nil, 0600))
+	must(t, os.WriteFile(b, nil, 0600))
+	err := exchange(a, b)
+	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// Settings under which no new key may be installed hide no line. Whoever wants
+// to stop or remove one must see it.
+func TestLinesUnderRefusedSettings(t *testing.T) {
+	k, other := newKey(t), newKey(t)
+	want := []Entry{{SiteID: siteID, Fingerprint: k.Fingerprint}}
+	for name, c := range map[string]struct {
+		config string
+		ask    error
+		want   Refusal
+	}{
+		"another program": {config: strings.Replace(ubuntu, "authorizedkeyscommand none", "authorizedkeyscommand /usr/bin/x", 1), want: KeysProgram},
+		"no login":        {config: strings.Replace(ubuntu, "without-password", "no", 1), want: RootLogin},
+		"variables":       {config: ubuntu + "acceptenv *\n", want: AcceptsVariables},
+		"an unknown name": {config: strings.Replace(ubuntu, "authorizedkeysfile ", "authorizedkeysfile %x/keys ", 1), want: KeysFile},
+		"no file":         {config: strings.Replace(ubuntu, ".ssh/authorized_keys .ssh/authorized_keys2", "none", 1), want: RootLogin},
+		"no answer":       {ask: Unavailable, want: Unavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, path := lab(t, c.config)
+			if c.ask != nil {
+				s.Ask = func(context.Context, ...string) ([]byte, error) { return nil, c.ask }
+			}
+			must(t, os.WriteFile(path, []byte("# mine\n"+Restricted(siteID, k)+"\n"), 0600))
+			if v := s.Look(t.Context()); !errors.Is(v.Problem, c.want) || !slices.Equal(v.Entries, want) {
+				t.Fatalf("%+v", v)
+			}
+			if entries, _ := s.List(t.Context()); !slices.Equal(entries, want) {
+				t.Fatal(entries)
+			}
+			if err := s.Install(t.Context(), siteID, other); !errors.Is(err, c.want) {
+				t.Fatal("installed", err)
+			}
+			if left, _ := s.Remove(t.Context(), siteID, k.Fingerprint); left || read(t, path) != "# mine\n" {
+				t.Fatal(read(t, path))
+			}
+		})
+	}
+	// One file that cannot be read does not hide the other one.
+	s, path := lab(t, ubuntu)
+	must(t, os.Mkdir(path, 0700))
+	must(t, os.WriteFile(path+"2", []byte(Restricted(siteID, k)+"\n"), 0600))
+	if v := s.Look(t.Context()); !errors.Is(v.Problem, KeysFile) || !slices.Equal(v.Entries, want) || !v.Partial {
+		t.Fatalf("%+v", v)
+	}
+	if _, err := s.Remove(t.Context(), siteID, k.Fingerprint); !errors.Is(err, KeysFile) || read(t, path+"2") != "" {
+		t.Fatal(err, read(t, path+"2"))
+	}
+}
+
+// What the SSH service reads as one of our lines is one, however it is spaced.
+func TestEntryWithOddSpaces(t *testing.T) {
+	k := newKey(t)
+	line := Restricted(siteID, k)
+	for _, odd := range []string{line + "\v\n", line[:len(line)-20] + "\r" + line[len(line)-20:] + "\r\n", "\t" + strings.Replace(line, " ssh-", "\tssh-", 1) + "\x00x\n"} {
+		if got := Entries([]byte(odd)); len(got) != 1 || got[0].Fingerprint != k.Fingerprint {
+			t.Errorf("%q: %v", odd, got)
+		}
 	}
 }

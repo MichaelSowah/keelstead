@@ -33,7 +33,7 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
-	ssh      func() (sshkeys.Service, error)
+	ssh      func() sshkeys.Service
 	address  func() string
 }
 

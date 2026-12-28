@@ -20,15 +20,6 @@ import (
 	"github.com/keelstead/keelstead/templates"
 )
 
-// lookSSH reads what the SSH service says, or why it says nothing.
-func (m SiteManager) lookSSH(ctx context.Context) sshkeys.View {
-	service, err := m.ssh()
-	if err != nil {
-		return sshkeys.View{Problem: err}
-	}
-	return service.Look(ctx)
-}
-
 func sshProblem(err error) string {
 	var code sshkeys.Refusal
 	switch {
@@ -131,7 +122,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	if err != nil || out.Upgrade != "" || s.Direct() {
 		return out, err
 	}
-	look := m.lookSSH(ctx)
+	look := m.ssh().Look(ctx)
 	out.SSH = sshProblem(look.Problem)
 	out.Keys = ciKeys(s, rows, look.Entries)
 	for _, k := range rows {
@@ -229,7 +220,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 	if err != nil || out.Upgrade != "" {
 		return out, err
 	}
-	look := m.lookSSH(ctx)
+	look := m.ssh().Look(ctx)
 	out.SSH = sshProblem(look.Problem)
 	for _, s := range sites {
 		mine := slices.DeleteFunc(slices.Clone(rows), func(k inventory.CIKey) bool { return k.SiteID != s.ID })
@@ -282,7 +273,7 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 		change = func(db *inventory.Store) error { return db.DiscardCIKey(s.ID, in.ID) }
 	case management.CIStopKey:
 		// A key from before the list can have its line and nothing else.
-		old := slices.ContainsFunc(m.lookSSH(ctx).Entries, func(e sshkeys.Entry) bool {
+		old := slices.ContainsFunc(m.ssh().Look(ctx).Entries, func(e sshkeys.Entry) bool {
 			return e.Old() && e.SiteID == s.ID && e.Fingerprint == in.ID
 		})
 		change = func(db *inventory.Store) error { return db.StopCIKey(s.ID, in.ID, old) }
@@ -330,7 +321,7 @@ func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Sit
 		if err != nil {
 			return p, err
 		}
-		keys := ciKeys(s, rows, m.lookSSH(ctx).Entries)
+		keys := ciKeys(s, rows, m.ssh().Look(ctx).Entries)
 		i := slices.IndexFunc(keys, func(v management.CIKey) bool { return v.ID == in.CIKey })
 		if i < 0 || keys[i].State != inventory.KeyStopped {
 			return p, ciRefusal(inventory.CIKeyMissing)

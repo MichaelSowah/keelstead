@@ -5,6 +5,7 @@ package sshkeys
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"io"
 	"os"
@@ -31,31 +32,38 @@ type Service struct {
 }
 
 // Root is the service of the server itself.
-func Root() (Service, error) {
+func Root() Service {
+	s := Service{Ask: ask, Home: "/root"}
 	u, err := user.LookupId("0")
 	if err != nil {
-		return Service{}, refuse(Unavailable, "cannot look up root: %w", err)
+		return s
 	}
-	s := Service{Ask: ask, Home: u.HomeDir}
-	ids, err := u.GroupIds()
-	if err != nil {
-		return Service{}, refuse(Unavailable, "cannot look up the groups of root: %w", err)
-	}
+	s.Home = u.HomeDir
+	ids, _ := u.GroupIds()
 	for _, id := range ids {
 		if g, e := user.LookupGroupId(id); e == nil {
 			s.Groups = append(s.Groups, g.Name)
 		}
 	}
-	return s, nil
+	return s
 }
 
+// Ubuntu starts the service at the first connection and makes this empty folder
+// then. Without it, the service does not even show its settings.
+const folder = "/run/sshd"
+
 func ask(ctx context.Context, args ...string) ([]byte, error) {
-	// Ubuntu starts the service at the first connection and makes this empty
-	// folder then. Without it, the service does not even show its settings.
-	const folder = "/run/sshd"
-	if os.Mkdir(folder, 0755) == nil {
-		_ = os.Chmod(folder, 0755)
+	out, err := question(ctx, args...)
+	if err == nil || !strings.Contains(err.Error(), "Missing privilege separation directory: "+folder) || os.Mkdir(folder, 0755) != nil {
+		return out, err
 	}
+	if err = os.Chmod(folder, 0755); err != nil {
+		return nil, refuse(Unavailable, "%w", err)
+	}
+	return question(ctx, args...)
+}
+
+func question(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var out, errs bytes.Buffer
@@ -108,23 +116,63 @@ func (s Service) effective(ctx context.Context) (settings, int, error) {
 }
 
 // Files returns the files in which the service looks for the keys of root, or
-// a refusal if a key could not work.
+// a refusal if a new key could not work or not safely.
 func (s Service) Files(ctx context.Context) ([]string, error) {
 	v, _, err := s.effective(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.files(v)
+	if err = s.usable(v); err != nil {
+		return nil, err
+	}
+	return s.named(v)
 }
 
-func (s Service) files(v settings) ([]string, error) {
+// lines returns the files that can hold a line now, whatever else the settings
+// say. If they cannot be read, or name none, these are the usual ones. An error
+// says that there may be more.
+func (s Service) lines(ctx context.Context) ([]string, error) {
+	v, _, err := s.effective(ctx)
+	if err != nil {
+		return s.usual(), err
+	}
+	return s.named(v)
+}
+
+func (s Service) usual() []string {
+	return []string{filepath.Join(s.Home, ".ssh/authorized_keys"), filepath.Join(s.Home, ".ssh/authorized_keys2")}
+}
+
+// named returns the files of the settings. One with an unknown name is an error
+// beside the others.
+func (s Service) named(v settings) (paths []string, err error) {
+	for _, pattern := range words(v["authorizedkeysfile"]) {
+		if pattern == "none" {
+			continue
+		}
+		path, e := s.expand(pattern)
+		if e != nil {
+			err = e
+		} else if !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return s.usual(), cmp.Or(err, refuse(RootLogin, "AuthorizedKeysFile names no file"))
+	}
+	return
+}
+
+// usable refuses settings under which a new key would not work, or could do
+// more than its line says. It changes nothing for the keys that are there.
+func (s Service) usable(v settings) error {
 	switch login := v.first("permitrootlogin"); login {
 	case "yes", "prohibit-password", "without-password", "forced-commands-only":
 	default:
-		return nil, refuse(RootLogin, "PermitRootLogin is %q", login)
+		return refuse(RootLogin, "PermitRootLogin is %q", login)
 	}
 	if value := v.first("pubkeyauthentication"); value != "yes" {
-		return nil, refuse(RootLogin, "PubkeyAuthentication is %q", value)
+		return refuse(RootLogin, "PubkeyAuthentication is %q", value)
 	}
 	for _, name := range []string{"authorizedkeyscommand", "forcecommand", "chrootdirectory"} {
 		value := v.first(name)
@@ -132,20 +180,20 @@ func (s Service) files(v settings) ([]string, error) {
 			continue
 		}
 		if name == "authorizedkeyscommand" {
-			return nil, refuse(KeysProgram, "AuthorizedKeysCommand is %q", value)
+			return refuse(KeysProgram, "AuthorizedKeysCommand is %q", value)
 		}
-		return nil, refuse(RootLogin, "%s is %q, so the key could not start Keelstead", name, value)
+		return refuse(RootLogin, "%s is %q, so the key could not start Keelstead", name, value)
 	}
 	if methods := strings.Fields(strings.Join(v["authenticationmethods"], " ")); len(methods) > 0 && !slices.Contains(methods, "any") && !slices.Contains(methods, "publickey") {
-		return nil, refuse(RootLogin, "AuthenticationMethods asks for more than a key: %s", strings.Join(methods, " "))
+		return refuse(RootLogin, "AuthenticationMethods asks for more than a key: %s", strings.Join(methods, " "))
 	}
 	for _, name := range []string{"pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"} {
 		if value := v.first(name); value != "" && !matches(strings.Split(value, ","), ssh.KeyAlgoED25519) {
-			return nil, refuse(RootLogin, "the service does not accept Ed25519 keys")
+			return refuse(RootLogin, "the service does not accept Ed25519 keys")
 		}
 	}
 	if listed(v["denyusers"], "root", true) || len(words(v["allowusers"])) > 0 && !listed(v["allowusers"], "root", false) {
-		return nil, refuse(RootLogin, "AllowUsers or DenyUsers excludes root")
+		return refuse(RootLogin, "AllowUsers or DenyUsers excludes root")
 	}
 	denied, allowed := false, false
 	for _, g := range s.Groups {
@@ -153,25 +201,20 @@ func (s Service) files(v settings) ([]string, error) {
 		allowed = allowed || matches(words(v["allowgroups"]), g)
 	}
 	if denied || len(words(v["allowgroups"])) > 0 && !allowed {
-		return nil, refuse(RootLogin, "AllowGroups or DenyGroups excludes root")
+		return refuse(RootLogin, "AllowGroups or DenyGroups excludes root")
 	}
-	var paths []string
-	for _, pattern := range words(v["authorizedkeysfile"]) {
-		if pattern == "none" {
-			continue
-		}
-		path, err := s.expand(pattern)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(paths, path) {
-			paths = append(paths, path)
+	for _, name := range words(v["acceptenv"]) {
+		if !harmless(name) {
+			return refuse(AcceptsVariables, "AcceptEnv is %s", strings.Join(words(v["acceptenv"]), " "))
 		}
 	}
-	if len(paths) == 0 {
-		return nil, refuse(RootLogin, "AuthorizedKeysFile names no file")
-	}
-	return paths, nil
+	return nil
+}
+
+// harmless knows the variables for language and color, which the systems accept
+// as they come. Any other one could change what Keelstead's program does.
+func harmless(name string) bool {
+	return name == "LANG" || name == "COLORTERM" || name == "NO_COLOR" || strings.HasPrefix(name, "LC_")
 }
 
 func (s Service) expand(pattern string) (string, error) {
@@ -237,32 +280,30 @@ func glob(p, name string) bool {
 }
 
 // View is what the page of a site needs from the SSH service. Problem says why
-// a key would not work here, or why the lines cannot be read.
+// a new key would not work here, or why the lines cannot be read. Partial says
+// that there can be more lines than these.
 type View struct {
 	Port    int
 	HostKey string
 	Entries []Entry
 	Problem error
+	Partial bool
 }
 
 // Look reads the settings, the public host key and the CI lines.
 func (s Service) Look(ctx context.Context) (out View) {
 	v, port, err := s.effective(ctx)
-	if err != nil {
-		out.Problem = err
-		return
+	paths, unnamed := s.usual(), err
+	var refused, nameless error
+	if err == nil {
+		out.Port = port
+		out.HostKey, nameless = hostKey(v)
+		refused = s.usable(v)
+		paths, unnamed = s.named(v)
 	}
-	out.Port = port
-	out.HostKey, err = hostKey(v)
-	paths, e := s.files(v)
-	if e != nil {
-		out.Problem = e
-		return
-	}
-	out.Entries, e = list(paths)
-	if out.Problem = e; e == nil {
-		out.Problem = err
-	}
+	entries, unread := list(paths)
+	out.Entries, out.Partial = entries, unnamed != nil || unread != nil
+	out.Problem = cmp.Or(refused, unnamed, unread, nameless)
 	return
 }
 

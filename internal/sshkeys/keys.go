@@ -25,11 +25,12 @@ import (
 type Refusal string
 
 const (
-	RootLogin   Refusal = "root_login"
-	KeysProgram Refusal = "keys_program"
-	KeyPresent  Refusal = "key_present"
-	KeysFile    Refusal = "keys_file"
-	Unavailable Refusal = "ssh_unavailable"
+	RootLogin        Refusal = "root_login"
+	KeysProgram      Refusal = "keys_program"
+	AcceptsVariables Refusal = "accept_env"
+	KeyPresent       Refusal = "key_present"
+	KeysFile         Refusal = "keys_file"
+	Unavailable      Refusal = "ssh_unavailable"
 )
 
 func (r Refusal) Error() string {
@@ -38,6 +39,8 @@ func (r Refusal) Error() string {
 		return "root cannot log in with a key on this server"
 	case KeysProgram:
 		return "another program supplies the keys of root"
+	case AcceptsVariables:
+		return "the SSH service accepts environment variables from a client"
 	case KeyPresent:
 		return "this key is already in the file"
 	case KeysFile:
@@ -120,7 +123,20 @@ func Entries(data []byte) (out []Entry) {
 	return
 }
 
+// plain drops what the SSH service skips inside a key, and all after a zero
+// byte. Only a space or a tab ends a word there.
+func plain(line []byte) []byte {
+	line, _, _ = bytes.Cut(line, []byte{0})
+	return bytes.Map(func(r rune) rune {
+		if r == '\v' || r == '\f' || r == '\r' {
+			return -1
+		}
+		return r
+	}, line)
+}
+
 func entry(line []byte) (Entry, bool) {
+	line = plain(line)
 	if ignored(line) || !bytes.Contains(line, []byte(program)) {
 		return Entry{}, false
 	}
@@ -158,7 +174,7 @@ func has(line []byte, fp string) bool {
 	if ignored(line) {
 		return false
 	}
-	for word := range bytes.FieldsSeq(line) {
+	for word := range bytes.FieldsSeq(plain(line)) {
 		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
 			if blob, err := encoding.DecodeString(string(bytes.Trim(word, `"`))); err == nil && fingerprint(blob) == fp {
 				return true

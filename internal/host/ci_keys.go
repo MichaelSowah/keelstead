@@ -90,7 +90,7 @@ func (m SiteManager) atOnce(ctx context.Context, fn func(*inventory.Store) error
 	}
 }
 
-func (m SiteManager) ssh() (sshkeys.Service, error) {
+func (m SiteManager) ssh() sshkeys.Service {
 	if m.tools.ssh != nil {
 		return m.tools.ssh()
 	}
@@ -130,10 +130,7 @@ func (m SiteManager) InstallCI(ctx context.Context, domain string, key sshkeys.K
 	case k.State == inventory.KeyStopped:
 		return s, fmt.Errorf("%w; allow it again in the dashboard first", inventory.CIStoppedKey)
 	}
-	service, err := m.ssh()
-	if err != nil {
-		return s, err
-	}
+	service := m.ssh()
 	if err = service.Install(ctx, s.ID, key); err != nil || k.State == inventory.KeyActive {
 		return s, err
 	}
@@ -161,10 +158,7 @@ func (m SiteManager) RemoveCI(ctx context.Context, domain, fingerprint string) (
 	if s, err = m.recorded(domain); err != nil {
 		return
 	}
-	service, err := m.ssh()
-	if err != nil {
-		return
-	}
+	service := m.ssh()
 	old, unread := oldLine(ctx, service, s.ID, fingerprint)
 	if err = m.atOnce(ctx, func(db *inventory.Store) error {
 		if ready, e := db.CIReady(); e != nil {

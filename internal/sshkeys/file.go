@@ -15,28 +15,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// List returns the CI lines in all files of root. It only reads.
+// List returns the CI lines in all files of root. It only reads. With an error
+// there can be more.
 func (s Service) List(ctx context.Context) ([]Entry, error) {
-	paths, err := s.Files(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return list(paths)
+	paths, unnamed := s.lines(ctx)
+	entries, unread := list(paths)
+	return entries, errors.Join(unnamed, unread)
 }
 
-func list(paths []string) ([]Entry, error) {
-	var out []Entry
+func list(paths []string) (out []Entry, unread error) {
 	for _, path := range paths {
 		data, err := readSmall(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, refuse(KeysFile, "cannot read %s: %w", path, err)
+			unread = refuse(KeysFile, "cannot read %s: %w", path, err)
+			continue
 		}
 		out = append(out, Entries(data)...)
 	}
-	return out, nil
+	return
 }
 
 // Install writes the line of a new key and nothing else. The same line again is
@@ -93,29 +92,29 @@ func hasLine(data []byte, line string) bool {
 }
 
 // Remove takes out the lines of a key for one site. left reports a line with
-// the same key that is not one of these, for example one for a person.
+// the same key that is not one of these, for example one for a person. A file
+// that fails does not protect the lines in another one.
 func (s Service) Remove(ctx context.Context, siteID, fingerprint string) (left bool, err error) {
-	paths, err := s.Files(ctx)
-	if err != nil {
-		return false, err
-	}
+	paths, err := s.lines(ctx)
 	for _, path := range paths {
-		data, err := readSmall(path)
-		if errors.Is(err, os.ErrNotExist) {
+		data, e := readSmall(path)
+		if errors.Is(e, os.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return left, refuse(KeysFile, "cannot read %s: %w", path, err)
+		if e != nil {
+			err = errors.Join(err, refuse(KeysFile, "cannot read %s: %w", path, e))
+			continue
 		}
 		if next := remove(data, siteID, fingerprint); len(next) != len(data) {
-			if err = s.edit(path, false, func(data []byte) ([]byte, error) { return remove(data, siteID, fingerprint), nil }); err != nil {
-				return left, err
+			if e = s.edit(path, false, func(data []byte) ([]byte, error) { return remove(data, siteID, fingerprint), nil }); e != nil {
+				err = errors.Join(err, e)
+			} else {
+				data = next
 			}
-			data = next
 		}
 		left = left || count(data, fingerprint) > 0
 	}
-	return left, nil
+	return
 }
 
 // between is where a test starts a second writer.
@@ -252,7 +251,18 @@ func (s Service) replace(path string, create bool, change func([]byte) ([]byte, 
 		}
 		return false, err
 	}
-	if err = os.Rename(next.Name(), path); err != nil {
+	err = exchange(next.Name(), path)
+	if errors.Is(err, errors.ErrUnsupported) {
+		// Without it, a file that another program moves here right now is lost.
+		err = os.Rename(next.Name(), path)
+	} else if err == nil {
+		// What came out must be the file that was read. If another program put
+		// its own there meanwhile, it goes back and the change starts again.
+		if same, e := isFile(next.Name(), old); e != nil || !same {
+			return true, errors.Join(e, exchange(next.Name(), path))
+		}
+	}
+	if err != nil {
 		return false, err
 	}
 	between("moved")
@@ -286,17 +296,22 @@ func content(f *os.File) ([]byte, error) {
 	return data, err
 }
 
-func unchanged(path string, old *os.File, before []byte) (bool, error) {
+func isFile(path string, f *os.File) (bool, error) {
+	was, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
 	now, err := os.Lstat(path)
+	return err == nil && os.SameFile(now, was), err
+}
+
+func unchanged(path string, old *os.File, before []byte) (bool, error) {
 	if old == nil {
+		_, err := os.Lstat(path)
 		return errors.Is(err, os.ErrNotExist), nil
 	}
-	if err != nil {
+	if same, err := isFile(path, old); err != nil || !same {
 		return false, nil
-	}
-	was, err := old.Stat()
-	if err != nil || !os.SameFile(now, was) {
-		return false, err
 	}
 	data, err := content(old)
 	return bytes.Equal(data, before), err
