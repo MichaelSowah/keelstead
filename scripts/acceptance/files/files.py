@@ -37,13 +37,8 @@ CACHE, DISCOVER = 'php glueful extensions:cache', 'php artisan package:discover'
 WRITABLE = [{'path': 'storage', 'kind': 'kept'}, {'path': 'bootstrap/cache', 'kind': 'version'}]
 # An update without a backup must leave out the migration.
 QUICK = {'backup': False, 'omit': [0]}
-# This version answers only where its kept folder has no file with this name.
-SICK = """<?php
-if ($_SERVER['REQUEST_URI'] === '/health' && file_exists(__DIR__ . '/../storage/sick')) {
-    http_response_code(500);
-    exit;
-}
-"""
+# This version is ready only where its kept folder has no file with this name.
+SICK = "if ($path === '/health' && file_exists(__DIR__ . '/../storage/sick')) {\n    http_response_code(500);\n    exit;\n}\n"
 REPORT = 'php glueful report:long %d'
 
 
@@ -427,7 +422,7 @@ def answers(web):
     assert job['state'] == 'failed', job
     warned(job)
     warned(read('environments/%s/backups' % env)['items'][0])
-    ks('host', 'backup')
+    ks('backup', 'create')
     warned(read('server/backups')['items'][0])
     ok('a backup and the update that made it name what is not in them')
     again = ask('update', choice, env)
@@ -473,7 +468,10 @@ def answers(web):
     ok('a promotion of files that changed says so and does nothing')
 
     # Docker goes away while it removes a promoted version that never answered.
-    act(web, 'stage-launch', stage, {'preparedId': web.zipped('shop.zip', changed(4, {'public/index.php': SICK}), env)['id']})
+    with zipfile.ZipFile(LAB / 'extra/glueful.zip') as z:
+        start, rest = z.read('public/index.php').decode().split("if ($path === '/health')", 1)
+    sick = changed(4, {'public/index.php': start + SICK + "if ($path === '/health')" + rest})
+    act(web, 'stage-launch', stage, {'preparedId': web.zipped('shop.zip', sick, env)['id']})
     act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
     (kept / 'sick').touch()
     result = []
@@ -482,14 +480,15 @@ def answers(web):
     time.sleep(.5)
     change.start()
     assert seen()[0], result
-    docker(False, True)
+    docker(False)
     change.join(90)
     [job] = result
     assert job['state'] == 'failed' and not job.get('blocksLaterChanges'), job
     print('     a promotion while Docker is away: ' + job['resultCode'], flush=True)
     ask('stage-promote', {}, env, 'removal_pending')
     docker(True)
-    steady('the page after Docker came back', lambda: page('shop.test')['release'] == '1')
+    steady('the page after Docker came back', lambda: get('shop.test')[0] == 200)
+    shows('shop.test', release='1', visits=1, logged=1)
     (kept / 'sick').unlink()
 
     def free():
