@@ -8,7 +8,7 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
   <header v-if="!s.login" class="topbar" :inert="s.mobile">
     <div class="frame top">
       <UButton variant="link" color="neutral" class="brand" @click="go()" aria-label="Keelstead home">
-        <KeelsteadLogo />
+        <KeelsteadLogo header />
       </UButton>
       <WorkspaceNav
         :section="s.area === 'server' ? 'server' : 'sites'"
