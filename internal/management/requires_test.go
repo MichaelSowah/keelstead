@@ -35,8 +35,9 @@ var approvedRequirements = map[string]string{
 	// v0.4.4: a new main name restarts the site, and an import brings a key.
 	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
 	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
-	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer secret.
-	"access-add": "password code", "access-replace": "password code", "access-remove": "password code",
+	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
+	// secret. Removing one also asks for a code while two-factor login is on.
+	"access-add": "password code", "access-replace": "password code", "access-remove": "password",
 	// The source decides whose code runs here.
 	"source-save": "password",
 	"env-set":     "password", "env-unset": "password",

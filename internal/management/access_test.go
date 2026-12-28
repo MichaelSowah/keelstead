@@ -54,9 +54,14 @@ func TestParseAccess(t *testing.T) {
 			t.Error("the token is in", string(data))
 		}
 	}
-	for _, op := range []string{AddAccess, ReplaceAccess, RemoveAccess} {
-		if got := Requires(DeploymentPlan{Action: op}); len(got) != 2 || got[0] != "password" || got[1] != "code" || !NeedsCode(op) || !ServerAction(op) || !DeploymentAction(op) {
+	for op, want := range map[string]string{AddAccess: "password code", ReplaceAccess: "password code", RemoveAccess: "password"} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: op}), " "); got != want || NeedsCode(op) != (op != RemoveAccess) || CodeWhileOn(op) != (op == RemoveAccess) || !ServerAction(op) || !DeploymentAction(op) {
 			t.Error(op, got)
+		}
+	}
+	for op := range approvedRequirements {
+		if CodeWhileOn(op) != (op == RemoveAccess) {
+			t.Error(op)
 		}
 	}
 }

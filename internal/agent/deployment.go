@@ -145,8 +145,17 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		p.Draft = in.Draft
 	}
 	p.Requires = management.Requires(p)
+	if management.CodeWhileOn(op) {
+		f, e := a.s.factor(ctx, a.s.db)
+		if e != nil {
+			return empty, e
+		}
+		if f.on {
+			p.Requires = append(p.Requires, "code")
+		}
+	}
 	// The host names a login that this work would use. Removing one uses none.
-	private := token || management.AccessAction(op) || p.Credential != nil && !management.CredentialAction(op)
+	private := token || management.EntersToken(op) || p.Credential != nil && !management.CredentialAction(op)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil

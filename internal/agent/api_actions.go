@@ -482,6 +482,14 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return empty, errAction
 	}
 	coded := slices.Contains(requires, "code")
+	if !coded && management.CodeWhileOn(input.Operation) {
+		// Somebody can have turned two-factor login on since the review.
+		f, e := a.s.factor(ctx, tx)
+		if e != nil {
+			return empty, e
+		}
+		coded = f.on
+	}
 	protected := coded || slices.Contains(requires, "password")
 	drafted := input.Selection != nil && input.Selection.Draft != ""
 	if protected || drafted {

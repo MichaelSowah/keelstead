@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -202,7 +203,6 @@ func TestAccessAdmission(t *testing.T) {
 	x, _ := newSentLab(t)
 	x.ask("access-add_preview", "", accessBody, "two_factor_required")
 	remove := `{"credentialId":"` + testUpload + `"}`
-	x.ask("access-remove_preview", "", remove, "two_factor_required")
 	x.on()
 	if p := x.ask("access-remove_preview", "", remove, "deployment_preview").Deployment; !slices.Equal(p.Requires, []string{"password", "code"}) {
 		t.Fatalf("%+v", p)
@@ -237,6 +237,57 @@ func TestAccessAdmission(t *testing.T) {
 	status, err := x.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, j.ID)
 	must(t, err)
 	x.noToken(status)
+}
+
+// Removing a secret takes a right away, so the password is enough. While
+// two-factor login is on, the code belongs to it.
+func TestAccessRemoval(t *testing.T) {
+	x, _ := newSentLab(t)
+	body := `{"credentialId":"` + testUpload + `"}`
+	job := func(want ...string) (management.Request, string) {
+		t.Helper()
+		p := x.ask("access-remove_preview", "", body, "deployment_preview").Deployment
+		if !slices.Equal(p.Requires, want) || p.Draft != "" {
+			t.Fatalf("%+v", p)
+		}
+		r := x.r
+		r.Action, r.Target, r.Key, r.Revision = "access-remove", "", uuid.NewString(), nil
+		r.Body = fmt.Appendf(nil, `{"credentialId":"%s","expectedRevision":0,"planDigest":"%s"}`, testUpload, p.Plan)
+		return r, p.ServerID
+	}
+	done := func(r management.Request) {
+		t.Helper()
+		id := x.check(r, "accepted").Submission.JobID
+		x.host.actionFixture.execute = func(_ context.Context, _ Job, r Request, start func() bool) Result {
+			if r.Operation != "access-remove" || r.Selection.Credential != testUpload || !start() {
+				t.Errorf("%+v", r.Selection)
+			}
+			return Result{Success, "complete"}
+		}
+		run(t, x.queue)
+		state(t, x.queue, id, Success)
+	}
+	r, server := job("password")
+	x.check(r, "reauth_required")
+	x.verify(r, server, nil, "verified")
+	done(r)
+	// Turning two-factor login on ends what the password alone allowed.
+	r, server = job("password")
+	x.verify(r, server, nil, "verified")
+	grants := maps.Clone(x.grants)
+	x.on()
+	r.Session, r.Proof = x.r.Session, x.r.Proof
+	for _, g := range grants {
+		must(t, x.s.db.QueryRow("SELECT generation FROM operator").Scan(&g.generation))
+		x.grants[digest(r.Session)] = g
+	}
+	x.check(r, "reauth_required")
+
+	r, server = job("password", "code")
+	x.check(r, "reauth_required")
+	x.verify(r, server, nil, "code_required")
+	x.verify(r, server, x.code(0), "verified")
+	done(r)
 }
 
 // The secret is only in the memory of the agent. After a restart the job says

@@ -360,8 +360,10 @@ func ExpiryAction(op string) bool {
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
-	case "credential-add", "credential-replace", AddAccess, ReplaceAccess, RemoveAccess:
+	case "credential-add", "credential-replace", AddAccess, ReplaceAccess:
 		return []string{"password", "code"}
+	case RemoveAccess:
+		return []string{"password"} // See CodeWhileOn.
 	case "credential-remove":
 		return []string{}
 	case "retire", "approve-origin", "stage-approve-origin":
@@ -414,6 +416,11 @@ func Requires(p DeploymentPlan) []string {
 func NeedsCode(op string) bool {
 	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
 }
+
+// CodeWhileOn says that an action asks for a code besides the password, but only
+// while two-factor login is on. Without it, the password is enough: the action
+// takes a right away and must always be possible.
+func CodeWhileOn(op string) bool { return op == RemoveAccess }
 
 func DeploymentAction(op string) bool {
 	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
