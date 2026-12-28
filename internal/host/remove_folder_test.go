@@ -139,6 +139,33 @@ func TestRemoveFolder(t *testing.T) {
 	}
 }
 
+// A command and the agent can remove the same folder at the same time. What the
+// other one removed is gone, and no failure.
+func TestRemoveFolderTwice(t *testing.T) {
+	parent := t.TempDir()
+	top := filepath.Join(parent, "site")
+	for range 10 {
+		for i := range 40 {
+			must(t, os.MkdirAll(filepath.Join(top, fmt.Sprint(i), "a/b"), 0755))
+		}
+		start, ends := make(chan struct{}), make(chan error)
+		for range 2 {
+			dir, err := os.Open(parent)
+			must(t, err)
+			go func() {
+				defer dir.Close()
+				<-start
+				ends <- removeFolder(t.Context(), dir, "site")
+			}()
+		}
+		close(start)
+		if err := errors.Join(<-ends, <-ends); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, top)
+	}
+}
+
 // What was put away goes without the lock, at whatever pass, and nothing else.
 func TestRemoveAway(t *testing.T) {
 	h := newFilesLab(t)

@@ -40,11 +40,35 @@ func eachName(ctx context.Context, dir *os.File, fn func(name string) error) err
 				return err
 			}
 		}
-		if end == io.EOF {
+		if lastName(end) {
 			return nil
 		} else if end != nil {
 			return end
 		}
+	}
+}
+
+// lastName reports whether there is nothing more to read, also because somebody
+// removed the open folder. Linux then has no such folder any more.
+func lastName(err error) bool { return err == io.EOF || errors.Is(err, os.ErrNotExist) }
+
+// childOrGone opens a folder, or returns nil if it is not there any more. Another
+// pass can remove it at any time, also between two looks. Then its name can stay
+// for a moment longer than the folder.
+func childOrGone(dir *os.File, name string) (*os.File, error) {
+	for try := 0; ; try++ {
+		child, err := inspect.Child(dir, name)
+		if err == nil {
+			return child, nil
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+			return nil, nil
+		}
+		if try == 2 {
+			return nil, err
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -53,10 +77,8 @@ func eachName(ctx context.Context, dir *os.File, fn func(name string) error) err
 // disk. A context that ends stops it, and the next call goes on with what is
 // left. One entry that cannot be removed does not keep the others.
 func removeFolder(ctx context.Context, parent *os.File, name string) error {
-	dir, err := inspect.Child(parent, name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	dir, err := childOrGone(parent, name)
+	if dir == nil {
 		return err
 	}
 	if err = emptyTree(ctx, dir); err != nil {
@@ -104,7 +126,7 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 			if l.names, end = l.dir.Readdirnames(readNames); len(l.names) > 0 {
 				continue
 			}
-			if end != io.EOF {
+			if !lastName(end) {
 				fail(end)
 			} else if l.removed {
 				// Removing can move names to a place that was already read.
@@ -123,7 +145,9 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 		l.names = l.names[1:]
 		var st unix.Stat_t
 		if err := unix.Fstatat(int(l.dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			if !errors.Is(err, unix.ENOENT) {
+			if errors.Is(err, unix.ENOENT) {
+				l.removed = true // By another pass, so read again.
+			} else {
 				fail(err)
 			}
 			continue
@@ -134,16 +158,19 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 		}
 		if len(open) == removeDepth {
 			// Too deep to keep every folder above it open. At the top it is not.
-			if err := unix.Renameat(int(l.dir.Fd()), name, int(top.Fd()), away+uuid.NewString()); err != nil {
+			if err := unix.Renameat(int(l.dir.Fd()), name, int(top.Fd()), away+uuid.NewString()); err != nil && !errors.Is(err, unix.ENOENT) {
 				fail(err)
 			} else {
 				l.removed, open[0].removed = true, true
 			}
 			continue
 		}
-		dir, err := inspect.Child(l.dir, name)
+		dir, err := childOrGone(l.dir, name)
 		if err != nil {
 			fail(err)
+			continue
+		} else if dir == nil {
+			l.removed = true
 			continue
 		}
 		open = append(open, &removeLevel{dir: dir, name: name})
