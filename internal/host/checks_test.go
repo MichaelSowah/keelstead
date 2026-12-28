@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -655,6 +656,23 @@ func TestPreparedChanged(t *testing.T) {
 		t.Fatalf("%+v", now)
 	}
 	x.source(t, first)
+	if _, err = ask(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// After a day nobody remembers what was reviewed.
+	raw, err := sql.Open("sqlite", x.host.database())
+	must(t, err)
+	defer raw.Close()
+	created := func(at string) {
+		t.Helper()
+		_, err := raw.Exec("UPDATE prepared_files SET created_at=datetime('now',?)", at)
+		must(t, err)
+	}
+	created("-1441 minutes")
+	if _, err = ask(c.ID, nil); err != stale {
+		t.Fatal(err)
+	}
+	created("-1430 minutes")
 	if _, err = ask(c.ID, nil); err != nil {
 		t.Fatal(err)
 	}
