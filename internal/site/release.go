@@ -30,7 +30,7 @@ type Release struct {
 // Release repeats a version. Its port and health path belong to its image. The
 // limits belong to the site, so they are those of today.
 func (c Candidate) Release() Release {
-	return Release{c.Image, c.Folder, c.Label, c.Names, Serving{Port: c.Serving.Port, Health: c.Serving.Health}, c.Tree.Choice(), nil}
+	return Release{Image: c.Image, Folder: c.Folder, Label: c.Label, Names: c.Names, Serving: Serving{Port: c.Serving.Port, Health: c.Serving.Health}, Tree: c.Tree.Choice()}
 }
 
 var (
