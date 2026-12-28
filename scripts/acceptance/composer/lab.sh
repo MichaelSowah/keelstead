@@ -7,6 +7,10 @@
 # Arguments choose the tests, such as TestPackageLabNetwork.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+# Checked before the trap: the bash of macOS ends with 0 when an input is
+# missing and a trap runs, as if the lab had passed.
+: "${COMPOSER_PHAR:?Supply the pinned composer.phar}"
+[[ ${ARCH:-arm64} != arm64 ]] || : "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}"
 image=${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}
 php=${PHP_IMAGE:-localhost/ks045-php:8.5}
 name=${LAB_NAME:-keelstead-composer-lab}
@@ -20,10 +24,10 @@ trap cleanup EXIT
 arch=${ARCH:-arm64}
 mkdir "$g/lab"
 if [[ $arch = arm64 ]]; then
-  cp "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "$g/lab/nft.deb"
+  cp "$NFT_DEB" "$g/lab/nft.deb"
   echo "4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69  $g/lab/nft.deb" | shasum -a 256 -c - >/dev/null
 fi
-cp "${COMPOSER_PHAR:?Supply the pinned composer.phar}" "$g/lab/composer.phar"
+cp "$COMPOSER_PHAR" "$g/lab/composer.phar"
 cp scripts/acceptance/composer/guest.sh "$g/lab/"
 export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 go test -c -vet=off -o "$g/lab/host.test" ./internal/host
