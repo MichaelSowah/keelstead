@@ -68,6 +68,15 @@ func TestCommitsAndArchive(t *testing.T) {
 	if one, err := c.One(t.Context(), shop, list[7].ID, token); err != nil || one != list[7] {
 		t.Fatal(one, err)
 	}
+	other := Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		q.Set("sha", list[8].ID)
+		r.URL.RawQuery = q.Encode()
+		return g.RoundTrip(r)
+	})}
+	if _, err := other.One(t.Context(), shop, list[7].ID, token); code(err) != NotFound {
+		t.Fatal("takes another commit", err)
+	}
 	must(t, c.CheckToken(t.Context(), token))
 	if len(g.Leaks()) != 0 {
 		t.Fatal(g.Leaks())
@@ -230,3 +239,7 @@ func TestNames(t *testing.T) {
 		t.Fatal("a proxy could read the archive address")
 	}
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

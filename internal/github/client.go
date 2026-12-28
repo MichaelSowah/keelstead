@@ -170,8 +170,9 @@ func (c Client) commits(ctx context.Context, repository, from string, limit int,
 	return out, nil
 }
 
-// One reads one commit. The caller knows that it belongs to the repository:
-// GitHub also answers for commits of any fork.
+// One reads one commit. It does not prove that a branch of the repository has
+// it: GitHub also answers for commits of any fork. Somebody who may deploy
+// chose it.
 func (c Client) One(ctx context.Context, repository, id, token string) (Commit, error) {
 	if !ValidCommit(id) {
 		return Commit{}, &Error{Code: NotFound}
