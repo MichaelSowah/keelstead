@@ -152,6 +152,7 @@ func TestPurgeNeedsWholeKeptFolder(t *testing.T) {
 	kept := filepath.Join(x.dir, keptFolders, "storage+app")
 	must(t, os.Symlink("/etc/passwd", filepath.Join(kept, "photos/link")))
 	x.retired(t)
+	must(t, x.cleanVersions(t.Context())) // The files of its version stay for the backup.
 	id := x.saves(t)
 	refused := func(id string, want ...string) {
 		t.Helper()
@@ -327,6 +328,32 @@ func TestPurgeLargeFolder(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+// The step removes the folder that was reviewed, and no other one.
+func TestPurgeSwappedFolder(t *testing.T) {
+	x := newGoneLab(t)
+	x.retired(t)
+	p, err := x.purge.check(t.Context(), x.s.ID, "waive")
+	must(t, err)
+	var swapped string
+	x.purge.checkpoint = func(at string) error {
+		if swapped != "" || !strings.HasPrefix(at, "before") || !strings.Contains(at, "remove held folder") {
+			return nil
+		}
+		found := filepath.Join(x.host.sites, ".purge")
+		must(t, filepath.WalkDir(found, func(name string, d os.DirEntry, err error) error {
+			if err == nil && d.Name() == "storage+app" {
+				swapped = name
+			}
+			return err
+		}))
+		return errors.Join(os.Rename(swapped, swapped+"-x"), os.Mkdir(swapped, 0700), os.WriteFile(filepath.Join(swapped, "other"), nil, 0600))
+	}
+	if _, err = x.purge.confirm(t.Context(), x.s.ID, p.Token, approvePurge); err == nil {
+		t.Fatal("took another folder")
+	}
+	x.has(t, filepath.Join(swapped, "other"), true)
 }
 
 // Damaged files of a retired site stop every backup of the server, so the way
