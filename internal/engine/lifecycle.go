@@ -35,6 +35,9 @@ func runtimeState(s site.Site, c container.InspectResponse) (site.Runtime, error
 		a.Port == 0 || len(c.HostConfig.PortBindings) != 1 || c.HostConfig.PublishAllPorts {
 		return r, errors.New("container identity or configuration mismatch")
 	}
+	if err := verifyContents(s, c); err != nil {
+		return r, err
+	}
 	saved := c.HostConfig.PortBindings[backend(s)]
 	if len(saved) != 1 || saved[0].HostIP != loopback || saved[0].HostPort != strconv.Itoa(int(a.Port)) {
 		return r, errors.New("saved port mapping changed")

@@ -10,6 +10,9 @@ import (
 
 const CISchemaVersion = 34
 
+// NewestVersion is the last schema this build can read or write.
+const NewestVersion = CISchemaVersion
+
 // Keys. A row says what a key may do now, whatever stands in root's SSH file.
 // A new line names only the site and the fingerprint and needs an active row.
 // Such a key belongs to one site for good, so its fingerprint is unique. Lines

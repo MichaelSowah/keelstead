@@ -192,6 +192,10 @@ func stopInstance(ctx context.Context, d candidateEngine, s site.Site) error {
 func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site.Site, p inventory.Power, recovering bool) error {
 	ctx, cancel := context.WithTimeout(ctx, graceTime(s.Active, 165*time.Second))
 	defer cancel()
+	stop := p.Operation == "site.stop"
+	if !stop && s.Active.FromFiles() && s.Active.Tree.Contents == "" {
+		return folderRefusal(site.FilesMissing) // Restored without its files.
+	}
 	d, err := m.connect()
 	if err != nil {
 		return err
@@ -202,7 +206,6 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	if err != nil {
 		return err
 	}
-	stop := p.Operation == "site.stop"
 	if !stop && s.Isolated() {
 		if err := m.requireServices(); err != nil {
 			return err

@@ -401,7 +401,7 @@ func newVersion(db *inventory.Store, s site.Site) (bool, error) {
 		return false, nil
 	}
 	_, known, err := db.VersionDone(c.ID)
-	moved := s.Revision > 0 && c.Image == s.Active.Image && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
+	moved := s.Revision > 0 && c.SameCode(s.Active) && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
 	return !known && !moved, err
 }
 
@@ -463,10 +463,10 @@ func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r
 }
 
 // reviewPromotion returns the commands of production that a promotion runs.
-// The same migration must have ended well in staging, with this exact image.
+// The same migration must have ended well in staging, with this exact code.
 func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Candidate) (management.CommandReview, error) {
 	var p management.DeploymentPlan
-	if !prod.Container() || target.Image == prod.Active.Image {
+	if !prod.Container() || target.SameCode(prod.Active) {
 		return p.CommandReview, nil // Only another root folder, port or health path.
 	}
 	set, err := reviewCommands(db, prod, &p, nil)
@@ -477,7 +477,7 @@ func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Can
 		return management.CommandReview{}, err
 	}
 	if migrates(p) {
-		tested, err := db.Tested(stage.ID, target.Image, *set.Migration)
+		tested, err := db.Tested(stage.ID, target, *set.Migration)
 		if err != nil {
 			return management.CommandReview{}, err
 		}
@@ -500,7 +500,7 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	if err != nil {
 		return nil, err
 	}
-	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
 	image, err := d.Pull(withLogins(pull, db, nil), p.Target.Image)
 	if err != nil {
@@ -508,7 +508,12 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	}
 	// Its release does not exist yet. The web container of staging has the
 	// same image, and tells which programs are in it.
-	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names, Serving: prod.Serve(p.Target.Serving)}
+	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names, Serving: prod.Serve(p.Target.Serving), Tree: p.Target.Tree.Choice()}
+	done, err := m.openCommands(pull, db, d, &prod)
+	defer done()
+	if err != nil {
+		return nil, folderRefusal(err)
+	}
 	stage.Candidate = stage.Active
 	x, err := m.planVersion(db, prod, stage, "", set, nil, nil)
 	if err == nil {
@@ -536,7 +541,7 @@ func (x *versionRun) promoted(ctx context.Context, d candidateEngine, s site.Sit
 		}
 		err = errors.Join(agent.Refusal("readiness_failed"), err)
 	}
-	return errors.Join(err, x.db.SkipRest(x.version), removeCandidate(x.db, d, s, "discarded"))
+	return errors.Join(err, x.db.SkipRest(x.version), x.m.removeCandidate(x.db, d, s, "discarded"))
 }
 
 var errStillRuns = errors.New("a command of a deployment still runs; Keelstead waits for it")

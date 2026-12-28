@@ -91,7 +91,7 @@ func (m SiteManager) listRecoveryPoints(ctx context.Context, server, scope strin
 			}
 			items = append(items, management.RecoveryPoint{
 				ID: r.ID, CompletedAt: r.Completed.UTC().Format(time.RFC3339), SizeBytes: r.Size,
-				Offsite: offsite[r.ID], Check: check,
+				Offsite: offsite[r.ID], Check: check, WithoutFiles: r.WithoutFiles,
 			})
 		}
 	}

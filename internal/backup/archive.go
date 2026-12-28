@@ -50,6 +50,9 @@ type Environment struct {
 	// Databases lists all of them, the main one first. Older archives have
 	// one at most and leave this out.
 	Databases []DatabaseCopy `json:",omitempty"`
+	// WithoutFiles says that this site runs files, and that neither they nor
+	// its writable folders are in this archive.
+	WithoutFiles bool `json:",omitempty"`
 }
 
 // DatabaseCopy describes one database in an archive. Each is consistent by

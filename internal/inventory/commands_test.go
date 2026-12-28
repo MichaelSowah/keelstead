@@ -367,7 +367,7 @@ func TestTestedInStaging(t *testing.T) {
 	workerCheck(t, err)
 	tested := func(digit, text string) bool {
 		t.Helper()
-		ok, err := s.Tested(stage.ID, shopImage+digestOf(digit), site.Command{Text: text, Limit: 60})
+		ok, err := s.Tested(stage.ID, site.Candidate{Image: shopImage + digestOf(digit)}, site.Command{Text: text, Limit: 60})
 		workerCheck(t, err)
 		return ok
 	}

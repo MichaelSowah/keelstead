@@ -50,7 +50,7 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
 		defer cancel()
 		if err = checkNewRelease(ctx, db, docker, next); err != nil {
 			return err
@@ -63,7 +63,7 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 			return err
 		}
 		if err = m.publishAs(ctx, db, s, address, next.Mode, publishOp, docker); err != nil {
-			return dropSwitch(db, docker, s, err)
+			return m.dropSwitch(db, docker, s, err)
 		}
 		return nil
 	})
@@ -102,7 +102,7 @@ func previewRoutes(db *inventory.Store, p inventory.Change, s site.Site) (open, 
 
 // dropSwitch removes a release that was made for one switch, once the switch
 // is certain not to have happened.
-func dropSwitch(db *inventory.Store, d candidateEngine, s site.Site, cause error) error {
+func (m SiteManager) dropSwitch(db *inventory.Store, d candidateEngine, s site.Site, cause error) error {
 	// Do not guess the commit outcome. If reverting HTTPS already finished,
 	// remove the new release before releasing the writer.
 	if p, err := db.PendingRoute(); err == nil && p.ID == "" {
@@ -115,7 +115,7 @@ func dropSwitch(db *inventory.Store, d candidateEngine, s site.Site, cause error
 			} else if renamed {
 				prior.Recovery = false
 			}
-			return errors.Join(cause, removeCandidate(db, d, prior, "failed"))
+			return errors.Join(cause, m.removeCandidate(db, d, prior, "failed"))
 		}
 	}
 	return fmt.Errorf("switch incomplete; inspect status and run site reconcile: %w", cause)

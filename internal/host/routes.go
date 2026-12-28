@@ -141,10 +141,9 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
-		defer cancel()
-		if op == "site.restart" || op == "site.rollback" {
-			target := s.Active
+		starts, target := op == "site.restart" || op == "site.rollback", s.Active
+		limit := 7 * time.Minute
+		if starts {
 			if op == "site.rollback" {
 				prior, e := rollbackTarget(db, s)
 				if e != nil {
@@ -158,6 +157,11 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			if renewing {
 				s.Config = s.Active.Config
 			}
+			limit += target.Tree.CommandTime()
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		if starts {
 			if err := checkNewRelease(ctx, db, docker, s); err != nil {
 				return err
 			}
@@ -485,7 +489,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepFolderChecks(ctx, db, h, busy), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")

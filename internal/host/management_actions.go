@@ -121,6 +121,7 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		p.Publish = s.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
+	p.CurrentCode, p.TargetCode = codeOf(s.Active), codeOf(previous)
 	p.TargetAt, e = db.Published(s.ID, rev)
 	if e != nil {
 		return p, e

@@ -19,6 +19,16 @@ type RollbackGroup struct {
 	Group    string `json:"group"`
 	Replicas int    `json:"replicas"`
 }
+
+// Code names a version from files. Many of them have the same image, so its
+// digest and release do not tell two commits apart.
+type Code struct {
+	// Files is the digest of the prepared files.
+	Files string `json:"files"`
+	// Origin is zip, github or ci, and Revision the commit if there is one.
+	Origin   string `json:"origin"`
+	Revision string `json:"revision,omitempty"`
+}
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
@@ -35,6 +45,8 @@ type RollbackPlan struct {
 	Scheduler       bool            `json:"scheduler"`
 	CurrentFolder   *string         `json:"currentFolder,omitempty"`
 	TargetFolder    *string         `json:"targetFolder,omitempty"`
+	CurrentCode     *Code           `json:"currentCode,omitempty"`
+	TargetCode      *Code           `json:"targetCode,omitempty"`
 	CurrentServed   *Served         `json:"currentServed,omitempty"`
 	TargetServed    *Served         `json:"targetServed,omitempty"`
 	// Running is what the version online has. Next is what the target gets:

@@ -35,6 +35,13 @@ type siteTools struct {
 	points   func(ctx context.Context, name string) (string, error)
 	ssh      func() sshkeys.Service
 	address  func() string
+	// additions gives a version from files more than its code and folders.
+	additions func(site.Site, site.Candidate) (site.Addition, error)
+	// fileCommands runs the commands that create the files of a new version.
+	fileCommands func(context.Context, *inventory.Store, fileRun) error
+	// partial lets a test save or retire a site although its files are not in
+	// a backup yet. It goes away in Step E of v0.4.5.
+	partial bool
 }
 
 func (t siteTools) scheduler() scheduler {

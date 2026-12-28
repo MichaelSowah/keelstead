@@ -221,6 +221,9 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string, with
 	if err = keyStillWorks(tx, p.CandidateID); err != nil {
 		return Change{}, err
 	}
+	if err = ownFolders(tx, item.ID, item.Candidate); err != nil {
+		return Change{}, err
+	}
 	if address != "" {
 		p.Previous = item.Domain
 		// Repairs need the new name before the site has it.

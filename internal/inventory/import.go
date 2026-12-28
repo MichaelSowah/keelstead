@@ -60,6 +60,10 @@ type siteRecords struct {
 		Grace  *int   `json:"grace_seconds"`
 	} `json:"release_serving"`
 	savedRouting
+	Files []struct {
+		ID    string `json:"job_id"`
+		Files string `json:"files"`
+	} `json:"migration_files"`
 	Commands []commandRecord `json:"command_sets"`
 	Cron     []cronRecord    `json:"cron_jobs"`
 }
@@ -153,6 +157,14 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 			return errors.New("foreign migration folder")
 		}
 		m.Folder = f.Folder
+		details[f.ID] = m
+	}
+	for _, f := range records.Files {
+		m, ok := details[f.ID]
+		if !ok || m.Files != "" || !sha.MatchString(f.Files) {
+			return errors.New("foreign files of a migration")
+		}
+		m.Files = f.Files
 		details[f.ID] = m
 	}
 	var history []Migration
@@ -268,6 +280,9 @@ func (s *Store) importHistory(item site.Site, history []Migration) error {
 			return err
 		}
 		if err = saveMigrationFolder(tx, item, job, m.Folder); err != nil {
+			return err
+		}
+		if err = saveMigrationFiles(tx, job, m.Files); err != nil {
 			return err
 		}
 		if m.Review != "" {

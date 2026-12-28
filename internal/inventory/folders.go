@@ -44,6 +44,9 @@ func (s *Store) FoldersReady() (bool, error) {
 // CheckFolder refuses a choice this inventory cannot save, before any
 // image, file or service is touched.
 func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
+	if err := treeChoice(item, c); err != nil {
+		return err
+	}
 	if err := folderChoice(item, c); err != nil || c.Folder == "" && c.Files == "" {
 		return err
 	}
@@ -54,14 +57,17 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 	if v < FolderSchemaVersion {
 		return site.FolderUpgrade
 	}
+	if c.FromFiles() && v < FilesSchemaVersion {
+		return site.FilesUpgrade
+	}
 	if item.Type == "php" && c.Folder != "" {
 		vars, err := s.Settings(item, item.Config, nil)
 		if err != nil {
 			return err
 		}
 		for name := range vars {
-			if site.ServerVariable(name) {
-				return site.FolderSetting
+			if c.Reserves(name) {
+				return fmt.Errorf("%w: %s", site.FolderSetting, name)
 			}
 		}
 	}
@@ -146,13 +152,13 @@ func (s *Store) loadFolder(item site.Site, c *site.Candidate) error {
 		return err
 	}
 	err = s.db.QueryRow("SELECT folder,files FROM release_folders WHERE job_id=?", c.ID).Scan(&c.Folder, &c.Files)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	if err == nil && folderChoice(item, *c) != nil {
 		return errors.New("invalid release folder record")
 	}
-	return err
+	return s.loadTree(item, c)
 }
 
 // Waiting explains why another release cannot be prepared yet.

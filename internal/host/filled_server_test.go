@@ -199,7 +199,7 @@ func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path st
 	}
 }
 
-// A server with sites from v0.4.2 takes both upgrades and loses nothing. With
+// A server with sites from v0.4.2 takes every upgrade and loses nothing. With
 // everything that v0.4.4 adds, a backup of it opens on another server. A site
 // that is removed for good leaves nothing behind, and its neighbor stays as it is.
 func TestFilledServer(t *testing.T) {
@@ -226,7 +226,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32} {
+	for _, schema := range []int{31, 32, 33, 34} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -269,7 +269,7 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 32)
+	empty, _, _ := deploymentLabKey(t, 33)
 	empty.connect = m.connect
 	for _, server := range []SiteManager{target, empty} {
 		server.filledCopy(t, m, one.ID, path, shop)

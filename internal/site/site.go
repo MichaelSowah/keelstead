@@ -106,6 +106,8 @@ type Candidate struct {
 	Names bool `json:",omitzero"`
 	// Serving is empty for a release from before inventory 31.
 	Serving Serving `json:",omitzero"`
+	// Tree is set for a version from files.
+	Tree Tree `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {

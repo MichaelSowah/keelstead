@@ -36,7 +36,7 @@ func (m SiteManager) ChangeMainName(ctx context.Context, domain, name string, ex
 		if !m.certified(ctx, s, name) {
 			return errors.New("the new main name has no valid certificate yet")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
 		defer cancel()
 		if s.Direct() {
 			if err = m.checkArtifact(ctx, db, s, s.Active); err != nil {
@@ -71,7 +71,7 @@ func (m SiteManager) ChangeMainName(ctx context.Context, domain, name string, ex
 
 func (m SiteManager) moveOrDrop(ctx context.Context, db *inventory.Store, s site.Site, name string, docker candidateEngine) error {
 	if err := m.moveSite(ctx, db, s, name, docker); err != nil {
-		return dropSwitch(db, docker, s, err)
+		return m.dropSwitch(db, docker, s, err)
 	}
 	return nil
 }

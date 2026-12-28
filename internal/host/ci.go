@@ -174,7 +174,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		// Someone may have stopped the key while the version started.
 		if e = g.allowed(db); e != nil {
 			s.Candidate.Failure = e.Error()
-			return errors.Join(e, removeCandidate(db, docker, s, "failed"))
+			return errors.Join(e, m.removeCandidate(db, docker, s, "failed"))
 		}
 		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); errors.Is(e, inventory.CIStoppedKey) {
 			// Stopped during the switch. Without the way back, the repair needs
@@ -182,7 +182,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 			if p, open := db.PendingRoute(); open != nil || p.ID != "" {
 				return errors.Join(e, open)
 			}
-			return errors.Join(e, removeCandidate(db, docker, s, "failed"))
+			return errors.Join(e, m.removeCandidate(db, docker, s, "failed"))
 		} else if e != nil {
 			return e
 		}

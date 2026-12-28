@@ -457,7 +457,7 @@ func TestManagementBackups(t *testing.T) {
 		{ID: ids[1], CompletedAt: "1970-01-01T00:01:41Z", SizeBytes: 1001, Check: "failed"},
 		{ID: ids[0], CompletedAt: "1970-01-01T00:01:40Z", SizeBytes: 1000, Check: "unchecked"},
 	}
-	if !slices.Equal(list.Items, want) {
+	if !reflect.DeepEqual(list.Items, want) {
 		t.Fatal(list.Items)
 	}
 	// Doctor ignores verify records.

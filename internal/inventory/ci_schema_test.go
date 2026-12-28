@@ -25,8 +25,7 @@ var ciTables = []string{"ci_keys", "ci_commands", "ci_address", "release_php"}
 // before34 is the last inventory that exists before this upgrade.
 func before34(t *testing.T) (*Store, string, site.Site) {
 	t.Helper()
-	s, path, old := setupFixture(t, 32)
-	upgradeStandIn(t, s)
+	s, path, old := setupFixture(t, 33)
 	checkNodeVersion(t, s.db, 33)
 	return s, path, old
 }

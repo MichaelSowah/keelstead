@@ -1,0 +1,322 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package site
+
+import (
+	"encoding/json"
+	"errors"
+	"path"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A version from files has no code in its image. Keelstead shows the files to
+// each of its containers in ProjectFolder, read-only.
+const (
+	ProjectFolder = "/app"
+	// VisitorVariable tells the server in Keelstead's own PHP images which web
+	// addresses lead into a writable folder. It never runs a file there.
+	VisitorVariable = "KEELSTEAD_VISITOR_FILES"
+	// WritableFolders is how many a version can have.
+	WritableFolders = 8
+)
+
+// Tree is what a version from files has beside its image. All of it is empty for
+// a finished image. Only text, so that two Candidates can still be compared.
+type Tree struct {
+	// Files is the digest of the prepared files in the private store. It is not
+	// Candidate.Files: those are public, and Caddy itself serves them.
+	Files string
+	// Folders are the writable folders and Commands those that create files,
+	// both as they were saved with the version.
+	Folders  string `json:",omitzero"`
+	Commands string `json:",omitzero"`
+	// Origin and Revision say where the files came from, such as a commit. They
+	// do not make another version.
+	Origin   string `json:",omitzero"`
+	Revision string `json:",omitzero"`
+	// Key names the folders per version, and Contents is what its containers
+	// get. Both exist once the version has started on this server.
+	Key      string `json:",omitzero"`
+	Contents string `json:",omitzero"`
+}
+
+// Choice leaves out what belongs to one start on one server.
+func (t Tree) Choice() Tree {
+	t.Key, t.Contents = "", ""
+	return t
+}
+
+func (t Tree) same(o Tree) bool {
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands
+}
+
+// EncodeCommands returns the one text for the commands that create files.
+func EncodeCommands(list []Command) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
+}
+
+// FileCommands reads the commands that create files and checks them again. They
+// follow the rules of the deploy commands, and start at number 1.
+func (t Tree) FileCommands() ([]NumberedCommand, error) {
+	if t.Commands == "" {
+		return nil, nil
+	}
+	var set CommandSet
+	if err := json.Unmarshal([]byte(t.Commands), &set.Commands); err != nil || EncodeCommands(set.Commands) != t.Commands {
+		return nil, errors.New("invalid commands that create files")
+	}
+	return set.List()
+}
+
+// CommandTime is what these commands may take together. Every start of the
+// version can need it in addition to its own time.
+func (t Tree) CommandTime() (all time.Duration) {
+	list, _ := t.FileCommands()
+	for _, c := range list {
+		all += c.Duration()
+	}
+	return
+}
+
+// SameCode reports whether two releases run the same program. Two commits on
+// one PHP image do not, so never compare the image alone.
+func (c Candidate) SameCode(o Candidate) bool {
+	return c.Image == o.Image && c.Tree.Files == o.Tree.Files
+}
+
+// FromFiles reports whether the code of this version comes from the store.
+func (c Candidate) FromFiles() bool { return c.Tree.Files != "" }
+
+// Reserves reports a variable that a site cannot set because Keelstead or the
+// server in the image does. For a version that has started, that includes what
+// an Addition sets.
+func (c Candidate) Reserves(name string) bool {
+	if ServerVariable(name) || !c.FromFiles() {
+		return ServerVariable(name)
+	}
+	var list Contents
+	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
+	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
+}
+
+// Folder is a writable folder inside the project. A kept one belongs to the
+// site, like its uploads. Any other belongs to one version.
+type Folder struct {
+	Path string
+	Kept bool
+}
+
+// Name is the folder on the disk. A path has no plus sign, so two paths never
+// share a name, and none lies inside another even if the list changes later.
+func (f Folder) Name() string { return strings.ReplaceAll(f.Path, "/", "+") }
+
+// Target is where the containers see it.
+func (f Folder) Target() string { return path.Join(ProjectFolder, f.Path) }
+
+// FoldersError says which rule a list of writable folders breaks.
+type FoldersError string
+
+const (
+	FoldersInvalid FoldersError = "writable_invalid"
+	FoldersMany    FoldersError = "writable_many"
+	FoldersNested  FoldersError = "writable_nested"
+	FoldersServed  FoldersError = "writable_served"
+	FoldersVendor  FoldersError = "writable_vendor"
+	FoldersMissing FoldersError = "writable_missing"
+	FoldersAddress FoldersError = "writable_address"
+)
+
+func (e FoldersError) known() bool {
+	return e == FoldersInvalid || e.Error() != FoldersInvalid.Error()
+}
+
+func (e FoldersError) Error() string {
+	switch e {
+	case FoldersMany:
+		return "a site can have at most 8 writable folders"
+	case FoldersNested:
+		return "a writable folder cannot be inside another one"
+	case FoldersServed:
+		return "the root folder that visitors see cannot be writable"
+	case FoldersVendor:
+		return "vendor holds the code of packages and cannot be writable"
+	case FoldersAddress:
+		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
+	case FoldersMissing:
+		return "a writable folder is not in the prepared files; prepare them again with the present list"
+	}
+	return "expected a writable folder inside the project such as storage or bootstrap/cache"
+}
+
+// inside reports whether a path is a folder or lies in it.
+func inside(name, folder string) bool {
+	return folder == "." || name == folder || strings.HasPrefix(name, folder+"/")
+}
+
+// ValidFolders checks the writable folders of a version that serves root. A
+// folder inside another one would let a site replace part of its path with a
+// link. Names that differ only in capital letters count as equal.
+func ValidFolders(list []Folder, root string) error {
+	if len(list) > WritableFolders {
+		return FoldersMany
+	}
+	for i, f := range list {
+		name := strings.ToLower(f.Path)
+		if f.Path == "." || ValidFolder(f.Path) != nil {
+			return FoldersInvalid
+		}
+		if inside(name, "vendor") {
+			return FoldersVendor
+		}
+		if inside(strings.ToLower(root), name) {
+			return FoldersServed
+		}
+		for _, o := range list[:i] {
+			if other := strings.ToLower(o.Path); inside(name, other) || inside(other, name) {
+				return FoldersNested
+			}
+		}
+	}
+	return nil
+}
+
+// EncodeFolders returns the one text for a list, whatever its order.
+func EncodeFolders(list []Folder) string {
+	list = slices.Clone(list)
+	slices.SortFunc(list, func(a, b Folder) int { return strings.Compare(a.Path, b.Path) })
+	b, _ := json.Marshal(append([]Folder{}, list...))
+	return string(b)
+}
+
+// WritableFolders reads the saved list and checks it again.
+func (c Candidate) WritableFolders() ([]Folder, error) {
+	var list []Folder
+	if err := json.Unmarshal([]byte(c.Tree.Folders), &list); err != nil || EncodeFolders(list) != c.Tree.Folders {
+		return nil, errors.New("invalid writable folders of a version")
+	}
+	return list, ValidFolders(list, c.Folder)
+}
+
+// Mount is one folder that a container gets from the server.
+type Mount struct {
+	Source, Target string
+	Writable       bool `json:",omitzero"`
+}
+
+// Contents is everything that the containers of a version from files get beside
+// the variables of the site. It is saved before the first one is made, and every
+// later check compares a container with it. Values are never secret.
+type Contents struct {
+	Mounts []Mount
+	Values []string `json:",omitempty"`
+}
+
+// Sets reports a variable that these contents give a container.
+func (c Contents) Sets(name string) bool {
+	return slices.ContainsFunc(c.Values, func(v string) bool { key, _, _ := strings.Cut(v, "="); return key == name })
+}
+
+// Addition is what a version can give its containers beside code and writable
+// folders. The zero value adds nothing. All of it is on the saved list, so
+// every check of a container covers it.
+type Addition struct {
+	// Name and Text are one read-only file. Folder is where the containers see
+	// the folder that holds it and nothing else, such as /keelstead/php.
+	Name, Folder string
+	Text         []byte
+	// Values are variables, never secret. A site cannot set the same names.
+	Values []string
+	// Temporary is where they see a writable folder on the disk, such as
+	// /keelstead/tmp. It is empty when the version starts, and belongs to it.
+	Temporary string
+}
+
+// Validate refuses what would hide another folder of the container.
+func (a Addition) Validate() error {
+	bad := errors.New("invalid addition to the containers of a version")
+	if (a.Name == "") != (a.Folder == "") || a.Name == "" && len(a.Text) > 0 || path.Base(a.Name) != a.Name && a.Name != "" || strings.HasPrefix(a.Name, ".") || strings.HasPrefix(a.Name, "/") {
+		return bad
+	}
+	for _, p := range []string{a.Folder, a.Temporary} {
+		if p != "" && (path.Clean(p) != p || !strings.HasPrefix(p, "/keelstead/")) {
+			return bad
+		}
+	}
+	if a.Folder != "" && a.Temporary != "" && (inside(a.Folder, a.Temporary) || inside(a.Temporary, a.Folder)) {
+		return bad
+	}
+	for _, v := range a.Values {
+		if name, _, ok := strings.Cut(v, "="); !ok || name == "" || name == VisitorVariable || name == FolderVariable {
+			return bad
+		}
+	}
+	return nil
+}
+
+// Encode returns the one text for these contents, whatever their order.
+func (c Contents) Encode() string {
+	c.Mounts, c.Values = slices.Clone(c.Mounts), slices.Clone(c.Values)
+	slices.SortFunc(c.Mounts, func(a, b Mount) int { return strings.Compare(a.Target, b.Target) })
+	slices.Sort(c.Values)
+	b, _ := json.Marshal(c)
+	return string(b)
+}
+
+// SavedContents is the list that every container of this version must match. A
+// version from files never starts without one.
+func (c Candidate) SavedContents() (list Contents, err error) {
+	if err = json.Unmarshal([]byte(c.Tree.Contents), &list); err != nil || list.Encode() != c.Tree.Contents {
+		return list, errors.New("this version has no saved list of folders; deploy it again")
+	}
+	seen := map[string]bool{}
+	for _, m := range list.Mounts {
+		if !path.IsAbs(m.Source) || path.Clean(m.Source) != m.Source || !path.IsAbs(m.Target) || path.Clean(m.Target) != m.Target || m.Target == "/" || seen[m.Target] {
+			return list, errors.New("invalid folder in the saved list of this version")
+		}
+		seen[m.Target] = true
+	}
+	if !slices.ContainsFunc(list.Mounts, func(m Mount) bool { return m.Target == ProjectFolder && !m.Writable }) {
+		return list, errors.New("the saved list of this version has no files")
+	}
+	return list, nil
+}
+
+// FilesError is a refusal code for a version from files.
+type FilesError string
+
+const (
+	FilesUpgrade FilesError = "files_upgrade"
+	FilesOnly    FilesError = "files_only"
+	FilesImage   FilesError = "files_image"
+	FilesType    FilesError = "files_type"
+	FilesMissing FilesError = "files_missing"
+	FilesBuild   FilesError = "files_unavailable"
+	FilesUnsaved FilesError = "files_unsaved"
+)
+
+func (e FilesError) Error() string {
+	switch e {
+	case FilesUpgrade:
+		return "a site from files requires inventory schema 33; run keelstead inventory upgrade --to=33 first"
+	case FilesOnly:
+		return "this site runs files on one of Keelstead's PHP images; deploy files, not a finished image"
+	case FilesImage:
+		return "this site runs finished images; create a new site for files"
+	case FilesType:
+		return "only a PHP site can run files, and it needs a root folder such as public"
+	case FilesMissing:
+		return "the files of this version are no longer on this server; deploy its commit again"
+	case FilesUnsaved:
+		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
+	case FilesBuild:
+		return "this part of deploying files is not built yet"
+	}
+	return string(e)
+}

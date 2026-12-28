@@ -193,9 +193,11 @@ func (h *setupHost) save(t *testing.T, domain string, set site.CommandSet) int64
 }
 
 // commandsLab has an online site with data and a saved set.
-func commandsLab(t *testing.T) (*setupHost, site.Site) {
+func commandsLab(t *testing.T) (*setupHost, site.Site) { return commandsLabAt(t, 32) }
+
+func commandsLabAt(t *testing.T, schema int) (*setupHost, site.Site) {
 	t.Helper()
-	h := setupHostLab(t, 32)
+	h := setupHostLab(t, schema)
 	id := uuid.NewString()
 	if _, out := h.run(t, id, "setup", laravelForm()); out.State != agent.Success {
 		t.Fatal(out)

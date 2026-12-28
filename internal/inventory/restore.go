@@ -137,6 +137,9 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendRouting(tx, v); err != nil {
 		return err
 	}
+	if err = suspendFiles(tx, v); err != nil {
+		return err
+	}
 	if err = suspendCI(tx, v); err != nil {
 		return err
 	}
@@ -176,6 +179,17 @@ func suspendRouting(tx *sql.Tx, version int) error {
 	_, err = tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
  UPDATE command_sets SET approved=0;
  UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
+	return err
+}
+
+// suspendFiles forgets what exists only on the old server: files that wait, and
+// where the folders of each version are. Commands that create files need their
+// password again.
+func suspendFiles(tx *sql.Tx, version int) error {
+	if version < FilesSchemaVersion {
+		return nil
+	}
+	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; UPDATE release_files SET key='',contents=''")
 	return err
 }
 
@@ -234,7 +248,11 @@ func credentialScopes(tx *sql.Tx) (map[vault.Scope]bool, error) {
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < ServingSchemaVersion {
 		return nil, err
 	}
-	rows, err := tx.Query("SELECT id FROM credentials")
+	query := "SELECT id,0 FROM credentials"
+	if v >= FilesSchemaVersion {
+		query += " UNION ALL SELECT id,1 FROM access_secrets"
+	}
+	rows, err := tx.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -242,16 +260,21 @@ func credentialScopes(tx *sql.Tx) (map[vault.Scope]bool, error) {
 	scopes := map[vault.Scope]bool{}
 	for rows.Next() {
 		var id string
-		if err = rows.Scan(&id); err != nil {
+		var access bool
+		if err = rows.Scan(&id, &access); err != nil {
 			return nil, err
 		}
-		scopes[CredentialScope(id)] = true
+		if access {
+			scopes[AccessScope(id)] = true
+		} else {
+			scopes[CredentialScope(id)] = true
+		}
 	}
 	return scopes, rows.Err()
 }
 
 func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
-	if !item.Recovery || item.Active.ID != c.ID || item.Active.Image != c.Image || c.ImageID == "" || c.ContainerID == "" || c.Port == 0 {
+	if !item.Recovery || item.Active.ID != c.ID || !item.Active.SameCode(c) || c.ImageID == "" || c.ContainerID == "" || c.Port == 0 {
 		return errors.New("invalid recovery binding")
 	}
 	tx, err := s.db.Begin()
@@ -264,6 +287,14 @@ func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
 	}
 	if err = change(tx, "UPDATE local_images SET image_id=? WHERE job_id=?", c.ImageID, c.ID); err != nil {
 		return err
+	}
+	if c.FromFiles() {
+		if _, err = c.SavedContents(); err != nil {
+			return err
+		}
+		if err = change(tx, "UPDATE release_files SET key=?,contents=? WHERE job_id=?", c.Tree.Key, c.Tree.Contents, c.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

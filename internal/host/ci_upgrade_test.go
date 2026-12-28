@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//go:build standin33
-
 package host
 
 import (
@@ -10,19 +8,13 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/keelstead/keelstead/internal/inventory"
 )
 
-// upgradeInventory takes one step, as an operator does. The step to 33 is only
-// the stand-in for what v0.4.5 brings.
+// upgradeInventory takes one step, as an operator does.
 func upgradeInventory(t *testing.T, ctx context.Context, m SiteManager, to int, backup string) error {
 	t.Helper()
-	if to != 33 {
-		_, err := m.UpgradeInventoryTo(ctx, to, backup, nil, acceptUpgrade)
-		return err
-	}
-	return m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.UpgradeStandIn(ctx, backup) })
+	_, err := m.UpgradeInventoryTo(ctx, to, backup, nil, acceptUpgrade)
+	return err
 }
 
 func TestCIInventoryUpgrade(t *testing.T) {

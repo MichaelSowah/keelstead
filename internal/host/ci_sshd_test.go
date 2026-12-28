@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/sshkeys"
@@ -36,9 +35,6 @@ func startSSHD(t *testing.T) *sshdLab {
 	t.Helper()
 	if os.Getenv("KEELSTEAD_SSHD_LAB") != "1" {
 		t.Skip("needs scripts/acceptance/ci-keys.sh")
-	}
-	if inventory.NewestVersion < inventory.CISchemaVersion {
-		t.Fatal("build this test with -tags standin33")
 	}
 	const file = "/root/.ssh/authorized_keys"
 	for _, path := range []string{file, production.data, production.config} {

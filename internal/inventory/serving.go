@@ -63,6 +63,11 @@ func CredentialScope(id string) vault.Scope {
 	return vault.Scope{Site: "@host", Environment: id, Name: "registry"}
 }
 
+// AccessScope is the same for an access secret of GitHub or a Composer host.
+func AccessScope(id string) vault.Scope {
+	return vault.Scope{Site: "@host", Environment: id, Name: "files"}
+}
+
 // CredentialNames lists where the stored credentials apply, for messages. It
 // never reads a user name or a token.
 func (s *Store) CredentialNames(ctx context.Context) ([]string, error) {

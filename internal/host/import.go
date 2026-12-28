@@ -176,6 +176,10 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = src.Spec.Validate(); e != nil {
 			return e
 		}
+		if src.Active.FromFiles() {
+			// Its kept folders are not in a backup yet.
+			return folderRefusal(site.FilesBuild)
+		}
 		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
 		}

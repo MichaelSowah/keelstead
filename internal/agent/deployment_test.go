@@ -69,7 +69,7 @@ func TestDeploymentAdmission(t *testing.T) {
 
 func TestFolderCodes(t *testing.T) {
 	const digest = `{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folder":null`
-	for _, code := range []string{"folder_missing", "folder_link", "folder_unreadable", "folder_unsupported", "folder_setting", "folder_index", "folder_health", "folder_upgrade", "folder_files", "folder_same", "folder_staging"} {
+	for _, code := range []string{"folder_missing", "folder_link", "folder_unreadable", "folder_unsupported", "folder_setting", "folder_index", "folder_health", "folder_upgrade", "folder_files", "folder_same", "folder_staging", "writable_invalid", "files_upgrade", "files_only", "files_missing"} {
 		l, h, r := actionLab(t)
 		r.Action, r.Key, r.Body = "launch_preview", "", []byte(digest+"}")
 		h.failure = fmt.Errorf("reason: %w", Refusal(code))

@@ -33,6 +33,11 @@ const (
 //go:embed frankenphp.txt
 var phpServer string
 
+// The same with one more rule, in Keelstead's own images only.
+//
+//go:embed keelstead-php.txt
+var ownPHPServer string
+
 var errFolderCheck = errors.New("cannot check the release folder")
 var (
 	phpVariable = regexp.MustCompile(`\{\$([^:}]*)`)
@@ -80,6 +85,9 @@ func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {
 	if err := site.ValidFolder(s.Candidate.Folder); err != nil {
 		return "", err
 	}
+	if s.Candidate.FromFiles() {
+		return path.Join(site.ProjectFolder, s.Candidate.Folder), nil
+	}
 	f, err := d.imageFolder(ctx, s)
 	return path.Join(f.base, s.Candidate.Folder), err
 }
@@ -88,6 +96,9 @@ func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {
 // creates a missing working directory and follows links, so inspect a
 // container which has no folder set. It has no network or mounts and never
 // starts. Its fixed name keeps at most one per site after a crash.
+//
+// For a version from files it checks the image alone. The folder is in the
+// saved files, where the caller looks for it.
 func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, err error) {
 	if err = site.ValidFolder(s.Candidate.Folder); err != nil {
 		return "", err
@@ -97,6 +108,9 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 		return "", err
 	}
 	if s.Type == "php" && !image.standardPHP() {
+		return "", site.FolderUnsupported
+	}
+	if s.Candidate.FromFiles() && (!ownPHP(s.Candidate.Image) || image.base != site.ProjectFolder) {
 		return "", site.FolderUnsupported
 	}
 	name := "keelstead-check-" + s.ID
@@ -135,9 +149,12 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 		return "", err
 	}
 	if s.Type == "php" {
-		if err = d.checkPHPServer(ctx, c); err != nil {
+		if err = d.checkPHPServer(ctx, c, ownPHP(s.Candidate.Image)); err != nil {
 			return "", err
 		}
+	}
+	if s.Candidate.FromFiles() {
+		return path.Join(image.base, s.Candidate.Folder), nil
 	}
 	if err = d.imageDirectory(ctx, c, image.base, s.Candidate.Folder, 5); err != nil {
 		return "", err
@@ -222,7 +239,7 @@ func standardPHPVariable(v string) bool {
 // checkPHPServer compares the configuration with the official one. Finding
 // the variable is not enough: an unused snippet may name it while the active
 // website serves the whole project.
-func (d *Docker) checkPHPServer(ctx context.Context, c container.InspectResponse) error {
+func (d *Docker) checkPHPServer(ctx context.Context, c container.InspectResponse, own bool) error {
 	const limit = 64 << 10
 	dir := path.Dir(phpServerRun)
 	for _, v := range []string{path.Dir(dir), dir, phpServerRun} {
@@ -258,7 +275,7 @@ func (d *Docker) checkPHPServer(ctx context.Context, c container.InspectResponse
 	if err != nil {
 		return errFolderCheck
 	}
-	if !standardPHPServer(string(data)) {
+	if !standardPHPServer(string(data), own) {
 		return site.FolderUnsupported
 	}
 	return nil
@@ -266,7 +283,7 @@ func (d *Docker) checkPHPServer(ctx context.Context, c container.InspectResponse
 
 // standardPHPServer ignores comments and indentation. Caddy inserts variables
 // before it recognizes comments, so an unknown one there is refused too.
-func standardPHPServer(data string) bool {
+func standardPHPServer(data string, own bool) bool {
 	for _, v := range phpVariable.FindAllStringSubmatch(data, -1) {
 		if !site.ServerVariable(v[1]) {
 			return false
@@ -277,6 +294,9 @@ func standardPHPServer(data string) bool {
 		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
 			active.WriteString(line + "\n")
 		}
+	}
+	if own {
+		return active.String() == ownPHPServer
 	}
 	return active.String() == phpServer
 }
@@ -355,7 +375,8 @@ func (d *Docker) workerOptions(ctx context.Context, s site.Site, p site.Process,
 		return opts, "", err
 	}
 	applyCommandFolder(s, &opts, dir)
-	return opts, opts.Config.WorkingDir, nil
+	err = applyContents(s, &opts)
+	return opts, opts.Config.WorkingDir, err
 }
 
 // verifyCommandFolder checks a created command or worker before it starts.
