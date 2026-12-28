@@ -95,21 +95,36 @@ func ciRuns(db *inventory.Store, s site.Site) (bool, error) {
 	return db.CICommands(s.ID)
 }
 
+// siteChanges reports that a push would run commands that can change data now.
+func siteChanges(ctx context.Context, db *inventory.Store, id string) (bool, error) {
+	s, err := db.ActiveEnvironment(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	on, err := ciRuns(db, s)
+	if err != nil || !on {
+		return false, err
+	}
+	set, err := db.Commands(s.ID)
+	return err == nil && !set.Empty(), err
+}
+
+// pushChanges is the same for a request, and false for every other one.
+func pushChanges(ctx context.Context, db *inventory.Store, id string) (bool, error) {
+	v, err := db.SentByCI(id)
+	if err != nil || v.ID == "" {
+		return false, err
+	}
+	return siteChanges(ctx, db, v.SiteID)
+}
+
 // lookPush asks before the lock if the job needs the place of a backup.
 func (m SiteManager) lookPush(ctx context.Context, in agent.CIDeployment) *push {
 	p := &push{slot: true}
 	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
-		s, err := db.ActiveEnvironment(ctx, in.Site)
-		if err != nil {
-			return err
-		}
-		on, err := ciRuns(db, s)
-		if err != nil {
-			return err
-		}
-		set, err := db.Commands(s.ID)
+		on, err := siteChanges(ctx, db, in.Site)
 		if err == nil {
-			p.slot = on && !set.Empty()
+			p.slot = on
 		}
 		return err
 	})

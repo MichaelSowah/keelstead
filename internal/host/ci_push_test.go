@@ -270,6 +270,18 @@ func TestPushBesideDashboard(t *testing.T) {
 	if status, err := x.CIStatus(x.g); err != nil || status.Last == nil || status.Last.State != "running" || status.Last.Image != s.Repository+"@"+secondDigest || status.Revision != s.Revision {
 		t.Fatalf("%+v %v", status, err)
 	}
+	// The job shows its stages from the start, though nobody chose them.
+	stages := func(id, state string) (out string) {
+		list, _, _, err := x.ManagementUpdate(t.Context(), id, management.Selection{}, state, "")
+		must(t, err)
+		for _, v := range list {
+			out += v.ID + " " + v.State + ", "
+		}
+		return out
+	}
+	if got := stages(x.status(t).ID, "background"); got != "backup done, download done, test done, migrate running, switch pending, " {
+		t.Fatal(got)
+	}
 	// CI again, with another key.
 	_, err := x.DeployCI(t.Context(), x.ci.grant(t, s), s.Repository+"@"+thirdDigest, s.Revision)
 	wantReason(t, err, CIBusy)
@@ -295,6 +307,31 @@ func TestPushBesideDashboard(t *testing.T) {
 	wantReason(t, err, CINeedsOperator)
 	if !slices.Equal(*lines, []string{"The exact reason is commands_finished."}) || x.now().Revision != s.Revision {
 		t.Fatal(*lines)
+	}
+}
+
+func (x *jobLab) status(t *testing.T) *CILastFiles {
+	t.Helper()
+	r, err := x.CIStatus(x.g)
+	must(t, err)
+	return r.Last
+}
+
+// Before its job starts, a push shows the stages that it will have.
+func TestPushStagesAhead(t *testing.T) {
+	for on, want := range map[bool]string{true: "backup pending, download pending, test pending, migrate pending, switch pending", false: "backup skipped, download pending, test pending, switch pending"} {
+		x := newJobLab(t)
+		x.allow(on)
+		j, _ := x.job(secondDigest)
+		list, _, _, err := x.ManagementUpdate(t.Context(), j.ID, management.Selection{}, "queued", "")
+		must(t, err)
+		var got []string
+		for _, v := range list {
+			got = append(got, v.ID+" "+v.State)
+		}
+		if strings.Join(got, ", ") != want {
+			t.Error(on, got)
+		}
 	}
 }
 

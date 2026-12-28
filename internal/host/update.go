@@ -511,8 +511,16 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error) {
 	var u inventory.UpdateSteps
 	var plan inventory.PlannedChange
-	waiting, backup := false, planned.Backup
+	waiting := false
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		if state == "queued" || state == "waiting" || state == "background" {
+			// Nobody chose anything for a push. It will do what is saved.
+			on, e := pushChanges(ctx, db, id)
+			if e != nil {
+				return e
+			}
+			planned.Backup, planned.Migrate = planned.Backup || on, planned.Migrate || on
+		}
 		var e error
 		if plan, e = db.RequestChange(id); e != nil {
 			return e
@@ -533,7 +541,7 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if err != nil {
 		return nil, "", "", err
 	}
-	tried, saved := false, false
+	backup, tried, saved := planned.Backup, false, false
 	for _, a := range attempts {
 		if a.RequestID == id {
 			backup, tried, saved = true, true, a.State == "complete"
