@@ -12,7 +12,7 @@ after(() => vite.close())
 globalThis.document = { hidden: false }
 const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
-const { validPhp } = await vite.ssrLoadModule('/src/phpSettings.ts')
+const { validPhp, validPhpReview } = await vite.ssrLoadModule('/src/phpSettings.ts')
 
 const [shop, job] = [1, 2].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
 const digest = 'd'.repeat(64)
@@ -84,6 +84,18 @@ test('a version that does not start keeps the site as it is', async (t) => {
   api.refuse = new Failure(409, 'insufficient_storage')
   await m.save({ ...now, threads: 3 })
   assert.match(m.error, /enough room/)
+})
+test('a review that does not restart the site is not accepted', async (t) => {
+  const { api, m } = await openConsole(t)
+  api.plan = { restarts: false }
+  await m.save({ ...now, threads: 3 })
+  assert.match(m.error, /changed/)
+  assert(!api.sent.some(([a]) => a === 'runtime!'))
+})
+test('names of directives and both sides of a review are checked', () => {
+  const odd = { ...now, directives: [{ name: 'a b', value: 1 }] }
+  assert(validPhpReview({ current: now, next: now, memoryMiB: 1, limitMiB: 2 }))
+  for (const x of [{ current: odd, next: now }, { current: now, next: odd }, { current: now }]) assert(!validPhpReview({ memoryMiB: 1, limitMiB: 2, ...x }))
 })
 test('a staging copy saves its own settings', async (t) => {
   const { api, m } = await openConsole(t, { site: { staging: true, stagingOf: 'x' } })

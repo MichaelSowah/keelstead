@@ -33,6 +33,7 @@ test('the page of CI is checked, and a command for root can hold nothing else', 
   for (const wrong of [{ upgradeCommand: 'keelstead inventory upgrade --to=34; reboot' }, { workflowPath: '../x.yml' }, { values: [{ name: 'a b', kind: 'secret', value: '' }] }, { keys: null }, { last: { ...push, state: 'x' } }, { runCommands: 'yes' }, { reason: '<b>' }])
     assert(!validCiAccess({ ...access, ...wrong }), JSON.stringify(wrong))
   assert(!validPush({ ...push, jobId: 'x' }) && validPush({ ...push, jobId: undefined }))
+  assert(!validPush({ ...push, environmentId: 'x' }) && !validPush({ ...push, domain: 7 }))
 })
 test('the log knows every event of CI, its fingerprint and who did it', () => {
   const event = { time: '2026-12-28T10:00:00Z', event: 'ci.key_add', actor: 'operator', target: site, revision: 0, job: '', outcome: 'accepted', count: 0, fingerprint: print }

@@ -115,6 +115,29 @@ test('a key that nobody confirmed is never shown as made', async (t) => {
     assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
     assert.match(m.error, says)
   }
+  // Only a lost answer is asked again.
+  assert.equal(api.asked.length, 3 + 3)
+  // An answer about another key is not this one.
+  api.refuse = {}
+  api.page = access({ keys: [key('f', 'waiting', { install: "keelstead ci install shop.test --key='ssh-ed25519 " + 'B'.repeat(68) + "'" })] })
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+  assert.deepEqual([m.created, /Could not confirm/.test(m.error)], ['', true])
+})
+test('a second press changes nothing twice, and a locked page nothing at all', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  const made = access({ keys: [key('e', 'waiting', { install: "keelstead ci install shop.test --key='" + publicKey + "'" })] })
+  api.answer = async () => { await wait(20); return made }
+  const first = s.ci.create(curr.value, { name: 'github', publicKey }, false)
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+  assert.equal(await first, true)
+  assert.equal(api.asked.length, 1)
+  s.ci.confirm(curr.value, 'stop', m.keys[0])
+  await Promise.all([s.ci.dialog.send({}), s.ci.dialog.send({})])
+  assert.equal(api.asked.length, 2)
+  m.locked = 'Upgrade first.'
+  s.ci.confirm(curr.value, 'stop', m.keys[0])
+  await s.ci.dialog.send({})
+  assert.equal(api.asked.length, 2)
 })
 test('stopping needs no password, allowing again does', async (t) => {
   const { s, curr, m, api } = await openConsole(t)
@@ -141,6 +164,10 @@ test('a key that changed since the dialog opened is not allowed', async (t) => {
   s.ci.confirm(curr.value, 'allow', m.keys[1]) // It says that a push now reaches every visitor.
   await s.ci.dialog.send({ password: 'long password' })
   assert.match(s.ci.dialog.error, /changed/)
+  assert(!api.sent.some(([a]) => a === 'ci-allow!'))
+  // Also not another key with the same reason.
+  api.plans['ci-allow'] = { ciKey: { id: 'a'.repeat(64), reason: 'went_online' } }
+  await s.ci.dialog.send({ password: 'long password' })
   assert(!api.sent.some(([a]) => a === 'ci-allow!'))
 })
 test('the switch of a copy says that there is no backup, and turning it off is direct', async (t) => {
@@ -199,11 +226,16 @@ test('all keys of the server, also of a site that is not open', async (t) => {
   assert.equal(s.ci.dialog.done, 'key-d allowed again.')
   await s.ci.open({ id: other }, true)
   assert.deepEqual(pushed, [{ name: 'site', params: { id: other }, hash: '#deployments/ci/commands' }])
-  // A read that fails keeps the list, and says so.
-  api.keys = new Failure(503, 'unavailable')
-  s.tab = ''; await nextTick(); s.tab = 'CI access'
-  await settled(() => s.ci.error)
-  assert.equal(s.ci.keys.length, 2)
+  // A read that fails keeps the list, and says so. So does one with a command
+  // that root should never run.
+  const bad = { items: [{ ...key('a', 'waiting', { install: 'reboot' }), environmentId: shop, domain: 'shop.test' }] }
+  for (const answer of [new Failure(503, 'unavailable'), bad]) {
+    api.keys = answer
+    s.ci.error = ''
+    s.tab = ''; await nextTick(); s.tab = 'CI access'
+    await settled(() => s.ci.error)
+    assert.equal(s.ci.keys.length, 2)
+  }
 })
 test('leaving the page asks first, also with the buttons of the browser', async (t) => {
   const { s, guards, pushed } = await openConsole(t)
