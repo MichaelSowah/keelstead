@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A version from files has no code in its image. Keelstead shows the files to
@@ -50,6 +51,38 @@ func (t Tree) Choice() Tree {
 
 func (t Tree) same(o Tree) bool {
 	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands
+}
+
+// EncodeCommands returns the one text for the commands that create files.
+func EncodeCommands(list []Command) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
+}
+
+// FileCommands reads the commands that create files and checks them again. They
+// follow the rules of the deploy commands, and start at number 1.
+func (t Tree) FileCommands() ([]NumberedCommand, error) {
+	if t.Commands == "" {
+		return nil, nil
+	}
+	var set CommandSet
+	if err := json.Unmarshal([]byte(t.Commands), &set.Commands); err != nil || EncodeCommands(set.Commands) != t.Commands {
+		return nil, errors.New("invalid commands that create files")
+	}
+	return set.List()
+}
+
+// CommandTime is what these commands may take together. Every start of the
+// version can need it in addition to its own time.
+func (t Tree) CommandTime() (all time.Duration) {
+	list, _ := t.FileCommands()
+	for _, c := range list {
+		all += c.Duration()
+	}
+	return
 }
 
 // SameCode reports whether two releases run the same program. Two commits on

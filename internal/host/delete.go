@@ -88,7 +88,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 			}
 			defer d.Close()
 			if s.Candidate.Open() {
-				if err = removeCandidate(db, d, s, "discarded"); err != nil {
+				if err = m.removeCandidate(db, d, s, "discarded"); err != nil {
 					return err
 				}
 			}

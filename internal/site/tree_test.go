@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTwoCommitsOnOneImage(t *testing.T) {
@@ -49,6 +50,29 @@ func TestReservedVariables(t *testing.T) {
 		if got := [2]bool{image.Reserves(name), files.Reserves(name)}; got != want {
 			t.Error(name, got)
 		}
+	}
+}
+
+func TestFileCommands(t *testing.T) {
+	for name, text := range map[string]string{
+		"no list": `{}`, "empty": `[]`, "words alone": `["php artisan about"]`, "no limit": `[{"text":"php artisan about","limit":0}]`,
+		"too long": `[{"text":"php artisan about","limit":31}]`, "an open quote": `[{"text":"php '","limit":1}]`, "another form": `[{"limit":1,"text":"php artisan about"}]`,
+		"unknown part": `[{"text":"php artisan about","limit":1,"user":"root"}]`,
+	} {
+		if list, err := (Tree{Commands: text}).FileCommands(); err == nil {
+			t.Error("accepted", name, list)
+		}
+	}
+	if list, err := (Tree{}).FileCommands(); err != nil || len(list) != 0 || (Tree{}).CommandTime() != 0 || EncodeCommands(nil) != "" {
+		t.Fatal(list, err)
+	}
+	v := Tree{Commands: EncodeCommands([]Command{{"php artisan package:discover", 5}, {"php artisan view:cache", 10}})}
+	list, err := v.FileCommands()
+	if err != nil || len(list) != 2 || list[1].Number != 2 || !reflect.DeepEqual(list[1].Words, []string{"php", "artisan", "view:cache"}) || v.CommandTime() != 15*time.Minute {
+		t.Fatal(list, err)
+	}
+	if EncodeCommands(make([]Command, 11)) == "" || (Tree{Commands: EncodeCommands(make([]Command, 11))}).CommandTime() != 0 {
+		t.Fatal("time for a list that cannot run")
 	}
 }
 

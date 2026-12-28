@@ -500,7 +500,7 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	if err != nil {
 		return nil, err
 	}
-	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
 	image, err := d.Pull(withLogins(pull, db, nil), p.Target.Image)
 	if err != nil {
@@ -541,7 +541,7 @@ func (x *versionRun) promoted(ctx context.Context, d candidateEngine, s site.Sit
 		}
 		err = errors.Join(agent.Refusal("readiness_failed"), err)
 	}
-	return errors.Join(err, x.db.SkipRest(x.version), removeCandidate(x.db, d, s, "discarded"))
+	return errors.Join(err, x.db.SkipRest(x.version), x.m.removeCandidate(x.db, d, s, "discarded"))
 }
 
 var errStillRuns = errors.New("a command of a deployment still runs; Keelstead waits for it")

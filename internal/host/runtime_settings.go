@@ -49,7 +49,7 @@ func (m SiteManager) ChangeRuntime(ctx context.Context, domain string, v site.Se
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
 		defer cancel()
 		if err = checkNewRelease(ctx, db, docker, s); err != nil {
 			return err
@@ -96,7 +96,7 @@ func (m SiteManager) settleSwitch(db *inventory.Store, d candidateEngine, s site
 	if now, err := db.Site(s.Domain); err == nil && now.Active.ID == s.Candidate.ID {
 		return cause
 	}
-	return dropSwitch(db, d, s, cause)
+	return m.dropSwitch(db, d, s, cause)
 }
 
 // roomForWorkers refuses a larger limit that only the web container could get.

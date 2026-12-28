@@ -16,10 +16,12 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -141,6 +143,10 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		return err
 	}
 	again, err := x.madeBefore(key, folders)
+	if err == nil && again && c.Tree.Commands != "" {
+		// Kept folders that are filled anew lack what the commands wrote there.
+		again, err = db.OwnsFolders(s.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -197,11 +203,92 @@ func (m SiteManager) openCommands(ctx context.Context, db *inventory.Store, d ca
 	next.Candidate.ID = uuid.NewString()
 	err = m.openVersion(ctx, db, &next, env)
 	s.Candidate.Tree = next.Candidate.Tree
-	return func() {
-		if dir, e := m.host.siteStore(*s, temporaries); e == nil {
-			_ = os.RemoveAll(filepath.Join(dir, next.Candidate.ID))
+	return func() { m.host.dropTemporary(*s, next.Candidate.ID) }, err
+}
+
+// dropTemporary removes the temporary folder of a version whose containers are
+// gone. What it cannot remove, sweepVersions tries again.
+//
+// The folders in made/ and added/ stay. A later version or a rollback can use
+// them again, and finding those that none can use is part of the clean-up in
+// Step E of v0.4.5.
+func (l layout) dropTemporary(s site.Site, version string) {
+	if uuid.Validate(version) == nil {
+		_ = os.RemoveAll(filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, version))
+	}
+}
+
+// sweepVersions removes what a program left that stopped while it got a version
+// ready: temporary folders that no container has, and drafts of the store. The
+// caller has the writer lock, and has ended the commands that nobody waits for.
+func (m SiteManager) sweepVersions(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if ready, err := db.FilesReady(); err != nil || !ready {
+		return err
+	}
+	err := tree.Sweep(m.host.treeRoot())
+	items, e := db.Sites()
+	if e != nil {
+		return errors.Join(err, e)
+	}
+	for _, s := range items {
+		if s.ServerID == h.ID && s.Container() && !busy.has(s.Domain) {
+			err = errors.Join(err, m.sweepTemporary(db, s))
 		}
-	}, err
+	}
+	return err
+}
+
+func (m SiteManager) sweepTemporary(db *inventory.Store, s site.Site) error {
+	entries, err := os.ReadDir(filepath.Join(m.host.sites, s.ApplicationID, s.ID, temporaries))
+	if len(entries) == 0 {
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		return err
+	}
+	// A command, a cron run or a worker that still drains can have the folder
+	// of an older version. Then all wait for the next time.
+	if open, err := db.HasOpenWork(s.ID); err != nil || open {
+		return err
+	}
+	runs, err := m.recordedRuns()
+	if err != nil || slices.ContainsFunc(runs, func(r activity.Run) bool { return r.Site == s.ID }) {
+		return err
+	}
+	processes, err := db.Processes(s)
+	if err != nil || slices.ContainsFunc(processes, func(p site.Process) bool { return p.Draining }) {
+		return err
+	}
+	used := []string{s.Active.ID, s.Candidate.ID}
+	for _, p := range processes {
+		used = append(used, p.DeploymentID)
+	}
+	for _, e := range entries {
+		if !slices.Contains(used, e.Name()) {
+			m.host.dropTemporary(s, e.Name())
+		}
+	}
+	return nil
+}
+
+// sweepAtStart does it for the agent before it takes any work. If Docker or the
+// lock is not there, site reconcile and the next start do it.
+func (m SiteManager) sweepAtStart(ctx context.Context) {
+	if _, err := os.Lstat(m.host.treeRoot()); err != nil {
+		return // This server has no files.
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_ = m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
+		return m.sweepLeft(ctx, db, h, ticketScope{})
+	})
+}
+
+func (m SiteManager) sweepLeft(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
+	if err := m.sweepFolderChecks(ctx, db, h, busy); err != nil {
+		return err
+	}
+	return m.sweepVersions(db, h, busy)
 }
 
 func visitorFiles(addresses []string) string {
@@ -235,18 +322,46 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// createFiles is where the commands that create files run: the folders of the
-// version exist and are on its saved list, and nothing of it has started. An
-// error stops the start, and the folders are made anew next time. Running them
-// is Step D of v0.4.5. Until then a version that has such commands is refused.
-func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s site.Site, env site.Environment) error {
-	if s.Candidate.Tree.Commands == "" {
-		return nil
+// fileRun is one run of the commands that create files. The folders of the
+// version in site.Candidate exist and are on its saved list, and nothing of it
+// has started.
+type fileRun struct {
+	site site.Site
+	env  site.Environment
+	// job is open in the journal for as long as the commands run: the start of
+	// the version, or a job of its own if that start is not a job. Step D records
+	// each command with its number, its output and its end for this job, and ends
+	// a container without such a record.
+	job string
+	// commands have their words and their limits. The context ends after all
+	// limits together.
+	commands []site.NumberedCommand
+}
+
+// createFiles is where the commands that create files run. An error stops the
+// start, and the folders are made anew next time. Running them is Step D of
+// v0.4.5. Until then a version that has such commands is refused.
+func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s site.Site, env site.Environment) (err error) {
+	run := fileRun{site: s, env: env, job: s.Candidate.ID}
+	if run.commands, err = s.Candidate.Tree.FileCommands(); err != nil || len(run.commands) == 0 {
+		return err
 	}
-	if m.tools.fileCommands != nil {
-		return m.tools.fileCommands(ctx, db, s, env)
+	if m.tools.fileCommands == nil {
+		return site.FilesBuild
 	}
-	return site.FilesBuild
+	starts := s.Candidate.Step == "creating"
+	if !starts {
+		if run.job, err = db.BeginFiles(s); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.Candidate.Tree.CommandTime())
+	defer cancel()
+	err = m.tools.fileCommands(ctx, db, run)
+	if !starts {
+		err = errors.Join(err, db.EndFiles(run.job, err == nil))
+	}
+	return err
 }
 
 // addToVersion is the one place where a version gets more than its code and its

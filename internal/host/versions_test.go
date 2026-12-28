@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -14,7 +15,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -256,7 +261,7 @@ func TestVersionNeedsItsFiles(t *testing.T) {
 	must(t, err)
 	refused("a program that the site can write", r, agent.Refusal(site.FoldersAddress))
 	r = good
-	r.Tree.Commands = `["php artisan config:cache"]`
+	r.Tree.Commands = cacheCommands
 	refused("commands of Step D", r, site.FilesBuild)
 	app, err := tree.Dir(h.host.treeRoot(), good.Tree.Files)
 	must(t, err)
@@ -441,16 +446,249 @@ func TestFolderNamesOfOurOwn(t *testing.T) {
 	}
 }
 
+// Their limits are longer than that of any start.
+var cacheCommands = site.EncodeCommands([]site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}})
+
+// Commands that create files always have an open job, their own time, and the
+// folders of the version. Whatever starts the version adds that time.
+func TestFileCommandsHaveAJob(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		return site.Addition{Temporary: "/keelstead/tmp"}, nil
+	}
+	var runs []fileRun
+	var fail error
+	h.tools.fileCommands = func(ctx context.Context, db *inventory.Store, run fileRun) error {
+		runs = append(runs, run)
+		open, err := db.OpenCommands()
+		must(t, err)
+		if !open[run.job] {
+			t.Error("no open job", run.job)
+		}
+		if until, ok := ctx.Deadline(); !ok || time.Until(until) < 59*time.Minute || time.Until(until) > time.Hour {
+			t.Error("not the time of the commands", time.Until(until))
+		}
+		if len(run.commands) != 2 || run.commands[1].Words[2] != "view:cache" || run.commands[1].Duration() != 30*time.Minute {
+			t.Errorf("%+v", run.commands)
+		}
+		if _, err := os.Stat(h.mount(run.site.Candidate, "/keelstead/tmp")); err != nil {
+			t.Error(err)
+		}
+		return fail
+	}
+	once := func(name string) fileRun {
+		t.Helper()
+		if len(runs) != 1 {
+			t.Fatal(name, len(runs))
+		}
+		run := runs[0]
+		runs = nil
+		return run
+	}
+	temporary := func(want ...string) {
+		t.Helper()
+		var left []string
+		entries, _ := os.ReadDir(filepath.Join(h.host.sites, h.now().ID, h.now().ID, temporaries))
+		for _, e := range entries {
+			left = append(left, e.Name())
+		}
+		slices.Sort(want)
+		if !slices.Equal(left, want) {
+			t.Fatal("temporary folders", left, want)
+		}
+	}
+	change := func() {
+		t.Helper()
+		_, err := h.ChangeSettings(h.domain, map[string]site.Setting{"APP_NAME": {Value: uuid.NewString()}})
+		must(t, err)
+	}
+	r := commitOf(t, h.SiteManager, "one")
+	r.Tree.Commands = cacheCommands
+	// Until the site owns its kept folders they are filled anew, and the commands
+	// run again, because they can write there too.
+	private, err := h.launch(r)
+	must(t, err)
+	once("private")
+	must(t, h.Discard(h.domain, private.ID))
+	first := h.deploy(r)
+	if once("deploy").job != first.Active.ID {
+		t.Fatal("the job of another version")
+	}
+	temporary(first.Active.ID)
+
+	// The same folders again need no command. New variables do.
+	must(t, h.Lifecycle(t.Context(), h.domain, "restart", 1))
+	if len(runs) != 0 {
+		t.Fatal("ran again for the same folders")
+	}
+	change()
+	must(t, h.Lifecycle(t.Context(), h.domain, "restart", 2))
+	if once("restart").job != h.now().Active.ID {
+		t.Fatal("the job of another version")
+	}
+	two := commitOf(t, h.SiteManager, "two")
+	h.deploy(two)
+	must(t, os.RemoveAll(filepath.Join(h.host.sites, first.ID, first.ID, madeFolders)))
+	must(t, h.Rollback(t.Context(), h.domain, 4))
+	once("rollback")
+	must(t, h.Reconcile(t.Context()))
+	temporary(h.now().Active.ID)
+	for name, start := range map[string]func(s site.Site) error{
+		"another port": func(s site.Site) error {
+			v := s.Active.Serving
+			v.Port = 9090
+			return h.ChangeRuntime(t.Context(), h.domain, v, true, s.Revision)
+		},
+		"put online": func(s site.Site) error {
+			labSQL(t, h.SiteManager, "INSERT INTO private_sites(site_id) VALUES('"+s.ID+"')")
+			defer labSQL(t, h.SiteManager, "DELETE FROM private_sites")
+			fail = errors.New("not today")
+			err := h.PutOnline(t.Context(), h.domain, "shop.example.com", s.Revision)
+			if !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+			fail = nil
+			return nil
+		},
+	} {
+		must(t, os.RemoveAll(filepath.Join(h.host.sites, first.ID, first.ID, madeFolders)))
+		must(t, start(h.now()))
+		once(name)
+	}
+	must(t, h.Reconcile(t.Context()))
+
+	// A command of a version that is not there yet: its folders are made first,
+	// under a job of their own.
+	seen := &commandSite{setupDocker: h.docker}
+	h.connect = func() (candidateEngine, error) { return seen, nil }
+	three := commitOf(t, h.SiteManager, "three")
+	three.Tree.Commands = cacheCommands
+	version := &site.Candidate{Image: three.Image, Folder: three.Folder, Tree: three.Tree}
+	ask := func() error {
+		_, err := h.Run(t.Context(), h.domain, RunOptions{Image: three.Image, Args: []string{"php", "-v"}, version: version}, io.Discard)
+		return err
+	}
+	steps := func(job string) (step string) {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			open, err := db.HasOpenWork(h.now().ID)
+			if open {
+				t.Error("left open", job)
+			}
+			return err
+		}))
+		return jobOf(t, h.SiteManager, job)
+	}
+	fail = errors.New("the command failed")
+	if err := ask(); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	if got := steps(once("failed").job); got != "site.files failed" {
+		t.Fatal(got)
+	}
+	temporary(h.now().Active.ID)
+	fail = nil
+	must(t, ask())
+	if got := steps(once("made again").job); got != "site.files complete" {
+		t.Fatal(got)
+	}
+	temporary(h.now().Active.ID)
+	// The version itself uses what they made.
+	waiting, err := h.launch(three)
+	must(t, err)
+	if len(runs) != 0 {
+		t.Fatal("ran again")
+	}
+	temporary(h.now().Active.ID, waiting.ID)
+	must(t, h.Discard(h.domain, waiting.ID))
+	temporary(h.now().Active.ID)
+	h.docker.starting = func() error { return errors.New("no memory") }
+	if _, err = h.launch(three); err == nil || !strings.Contains(err.Error(), "no memory") {
+		t.Fatal(err)
+	}
+	h.docker.starting = nil
+	temporary(h.now().Active.ID)
+}
+
+func jobOf(t *testing.T, m SiteManager, id string) (job string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	defer db.Close()
+	must(t, db.QueryRow("SELECT operation||' '||step FROM jobs WHERE id=?", id).Scan(&job))
+	return
+}
+
+// The program is killed while it makes the folders for a command. Its job and
+// its temporary folder go at the next start of the agent, but not a folder that
+// something still uses.
+func TestLeftTemporaryFolders(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		return site.Addition{Temporary: "/keelstead/tmp"}, nil
+	}
+	var job, folder string
+	h.tools.fileCommands = func(_ context.Context, _ *inventory.Store, run fileRun) error {
+		job, folder = run.job, h.mount(run.site.Candidate, "/keelstead/tmp")
+		panic("killed")
+	}
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	r := commitOf(t, h.SiteManager, "two")
+	r.Tree.Commands = cacheCommands
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = h.Run(t.Context(), h.domain, RunOptions{Image: r.Image, Args: []string{"php", "-v"}, version: &site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}}, io.Discard)
+	}()
+	there := func(want bool) {
+		t.Helper()
+		if _, err := os.Stat(folder); err == nil != want {
+			t.Fatal(folder, err)
+		}
+		if _, err := os.Stat(h.mount(s.Active, "/keelstead/tmp")); err != nil {
+			t.Fatal("removed the folder of the version that runs", err)
+		}
+	}
+	there(true)
+	if got := jobOf(t, h.SiteManager, job); got != "site.files making" {
+		t.Fatal(got)
+	}
+	draft := filepath.Join(h.host.treeRoot(), ".new-left")
+	must(t, os.Mkdir(draft, 0700))
+	old := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(draft, old, old))
+
+	// A cron run of an older version still has its folder.
+	run := activity.Run{ID: uuid.NewString(), Job: uuid.NewString(), Site: s.ID, Due: time.Now(), Started: time.Now()}
+	must(t, h.host.withActivity(func(a *activity.Store) error { return a.BeginRun(run) }))
+	h.sweepAtStart(t.Context())
+	there(true)
+	if got := jobOf(t, h.SiteManager, job); got != "site.files failed" {
+		t.Fatal(got)
+	}
+	must(t, h.host.withActivity(func(a *activity.Store) error { return a.EndRun(run.ID, "ok", "", 0, time.Now()) }))
+	// So does a command of a deployment that goes on without its agent.
+	step := uuid.NewString()
+	labSQL(t, h.SiteManager, "INSERT INTO jobs(id,operation,target,step) VALUES('"+step+"','site.command','"+s.ID+"','running')")
+	h.sweepAtStart(t.Context())
+	there(true)
+	labSQL(t, h.SiteManager, "DELETE FROM jobs WHERE id='"+step+"'")
+	h.sweepAtStart(t.Context())
+	there(false)
+	if _, err := os.Stat(draft); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("left a draft of the store", err)
+	}
+}
+
 // The program is killed at every write of the folders. The next start finishes
 // or repeats the work, and never uses half of it.
 func TestFoldersStop(t *testing.T) {
 	h := newFilesLab(t)
 	r := commitOf(t, h.SiteManager, "one")
-	r.Tree.Commands = `["php artisan config:cache"]`
+	r.Tree.Commands = cacheCommands
 	var ran int
 	kill := true
-	h.tools.fileCommands = func(_ context.Context, db *inventory.Store, s site.Site, _ site.Environment) error {
+	h.tools.fileCommands = func(_ context.Context, db *inventory.Store, run fileRun) error {
 		ran++
+		s := run.site
 		saved, err := db.Site(s.Domain)
 		must(t, err)
 		if saved.Candidate.Tree != s.Candidate.Tree || s.Candidate.Tree.Contents == "" || saved.Candidate.Step != "creating" || h.docker.creates != 0 {
@@ -660,6 +898,14 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	ownFolders(t)
 	h, prod := commandsLabAt(t, 33)
 	lab := &filesLab{h, t, prod.Domain}
+	made := 0
+	h.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, run fileRun) error {
+		made++
+		if until, _ := ctx.Deadline(); time.Until(until) < 59*time.Minute {
+			t.Error("a promotion does not wait for the commands", time.Until(until))
+		}
+		return nil
+	}
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
 	one.Image, two.Image = prod.Active.Image, prod.Active.Image
 	// The lab sets up sites from images. Make this one a site from files.
@@ -725,12 +971,13 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	three := commitOf(t, h.SiteManager, "three")
-	three.Image = prod.Active.Image
+	three.Image, three.Tree.Commands = prod.Active.Image, cacheCommands
 	_, err = stage.launch(three)
 	must(t, err)
 	applyDeployment(t, h.SiteManager, stage.now(), "stage-activate", onStage(stage.now()))
 	started()
 	h.docker.deploy.versions = nil
+	made = 0
 
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
@@ -743,6 +990,9 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	}
 	if got := started(); !slices.Equal(got, []string{migrateLine, clearLine, syncLine}) {
 		t.Fatal(got)
+	}
+	if made != 1 {
+		t.Fatal("commands that create files ran", made)
 	}
 	now := lab.now()
 	if now.Active.Tree.Files != three.Tree.Files || !strings.Contains(lab.mount(now.Active, "/app/storage"), prod.ID) {

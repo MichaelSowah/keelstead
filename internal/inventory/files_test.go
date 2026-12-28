@@ -53,6 +53,7 @@ func TestVersionFromFiles(t *testing.T) {
 		"a writable vendor":   func(r *site.Release) { r.Tree.Folders = `[{"Path":"vendor","Kept":false}]` },
 		"an unknown origin":   func(r *site.Release) { r.Tree.Origin = "" },
 		"commands in no form": func(r *site.Release) { r.Tree.Commands = "php artisan" },
+		"commands, no limit":  func(r *site.Release) { r.Tree.Commands = `["php artisan about"]` },
 		"folders of no files": func(r *site.Release) { r.Tree.Files = "" },
 	} {
 		r := commit("a")
@@ -384,4 +385,48 @@ func TestFoldersBelongToTheSite(t *testing.T) {
 	owns("third.test", false)
 	rows{t, s}.must("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run',?,'exit-0',CURRENT_TIMESTAMP)", third.ID)
 	owns("third.test", true)
+}
+
+// The commands of a version that does not start yet have a job of their own. An
+// abandoned one ends, and the outcome of its request can still be read.
+func TestFileCommandJobs(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	works := func(want bool) {
+		t.Helper()
+		if got, err := s.HasOpenWork(shop.ID); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	works(false)
+	id, err := s.BeginFiles(shop)
+	workerCheck(t, err)
+	works(true)
+	if open, err := s.OpenCommands(); err != nil || !open[id] {
+		t.Fatal(open, err)
+	}
+	if got, err := s.HasOpenWork(old.ID); err != nil || got {
+		t.Fatal("the work of another site", err)
+	}
+	workerCheck(t, s.EndFiles(id, true))
+	works(false)
+	if s.EndFiles(id, false) == nil {
+		t.Fatal("ended twice")
+	}
+	left, err := s.BeginFiles(shop)
+	workerCheck(t, err)
+	workerCheck(t, s.AbandonFiles(old.ID))
+	works(true)
+	workerCheck(t, s.AbandonFiles(shop.ID))
+	works(false)
+	var done, failed string
+	workerCheck(t, s.db.QueryRow("SELECT (SELECT step FROM jobs WHERE id=?),(SELECT step FROM jobs WHERE id=?)", id, left).Scan(&done, &failed))
+	if done != "complete" || failed != "failed" {
+		t.Fatal(done, failed)
+	}
+	c := begun(t, s, "shop.test", "a")
+	works(false)
+	if owns, err := s.OwnsFolders(c.ID); err != nil || owns {
+		t.Fatal("commands that repeat for each version make data", err)
+	}
 }

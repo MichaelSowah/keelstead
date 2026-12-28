@@ -88,7 +88,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 			return e
 		}
 		if e = m.publish(ctx, db, s, "public", "site.cutover", d); e != nil {
-			return dropSwitch(db, d, s, e)
+			return m.dropSwitch(db, d, s, e)
 		}
 		if s, e = db.Site(next.Domain); e == nil {
 			plan.Returned, e = m.returnNames(ctx, db, s)

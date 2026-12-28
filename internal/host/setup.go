@@ -35,7 +35,7 @@ type siteTools struct {
 	// additions gives a version from files more than its code and folders.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// fileCommands runs the commands that create the files of a new version.
-	fileCommands func(context.Context, *inventory.Store, site.Site, site.Environment) error
+	fileCommands func(context.Context, *inventory.Store, fileRun) error
 }
 
 func (t siteTools) scheduler() scheduler {

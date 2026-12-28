@@ -5,10 +5,11 @@ package inventory
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -32,9 +33,11 @@ func validTree(item site.Site, c site.Candidate) error {
 	if item.Type != "php" || c.Folder == "" {
 		return site.FilesType
 	}
-	if !sha.MatchString(c.Tree.Files) || !slices.Contains([]string{"zip", "github", "ci"}, c.Tree.Origin) ||
-		c.Tree.Commands != "" && !json.Valid([]byte(c.Tree.Commands)) {
+	if !sha.MatchString(c.Tree.Files) || !slices.Contains([]string{"zip", "github", "ci"}, c.Tree.Origin) {
 		return errors.New("invalid version from files")
+	}
+	if _, err := c.Tree.FileCommands(); err != nil {
+		return err
 	}
 	_, err := c.WritableFolders()
 	return err
@@ -97,6 +100,59 @@ func (s *Store) SaveContents(c *site.Candidate, key, contents string) error {
 		*c = next
 	}
 	return err
+}
+
+// filesOp is the job of commands that create files when no start of a version
+// has one for them. See BeginFiles.
+const filesOp = "site.files"
+
+// BeginFiles opens a job for commands that create files. A version that starts
+// needs none, because its start is a job already. A command that comes before
+// its version does, and so does the restore of a server.
+func (s *Store) BeginFiles(item site.Site) (string, error) {
+	id := uuid.NewString()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "INSERT INTO jobs(id,operation,target,step) VALUES(?,?,?,'making')", id, filesOp, item.ID); err != nil {
+		return "", err
+	}
+	if err = s.linkJob(tx, id); err != nil {
+		return "", err
+	}
+	return id, s.commitOperation(tx, id)
+}
+
+func (s *Store) EndFiles(id string, ok bool) error {
+	step := "failed"
+	if ok {
+		step = "complete"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = change(tx, "UPDATE jobs SET step=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND operation=? AND finished_at IS NULL", step, id, filesOp); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// AbandonFiles ends what a stopped program left open. Only the holder of the
+// writer lock knows that nobody works on it.
+func (s *Store) AbandonFiles(siteID string) error {
+	_, err := s.db.Exec("UPDATE jobs SET step='failed',finished_at=CURRENT_TIMESTAMP WHERE target=? AND operation=? AND finished_at IS NULL", siteID, filesOp)
+	return err
+}
+
+// HasOpenWork reports a job or a command of a site that has not ended.
+func (s *Store) HasOpenWork(siteID string) (open bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND finished_at IS NULL)
+ OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND state='started')`, siteID).Scan(&open)
+	return
 }
 
 // KeptFolder reports whether a kept folder has data of the site. Then it must
