@@ -173,7 +173,8 @@ func TestPackagesRefusal(t *testing.T) {
 // The review shows what Composer did, and exactly that goes online. Another PHP
 // version installs again. The kept downloads go when nothing needs them.
 func TestDeployWithComposer(t *testing.T) {
-	x, c := newDeployLab(t), newComposerTest(t)
+	c := newComposerTest(t) // First, as in composerLab: it says who owns the folders of a site.
+	x := newDeployLab(t)
 	x.tools.packages = c.m.tools.packages
 	c.names["files.example.com"] = "93.184.215.10"
 	x.change(t, "access-add", composerSecret("files.example.com", "ada", registryToken))
