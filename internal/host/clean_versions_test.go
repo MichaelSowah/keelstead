@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -206,6 +208,19 @@ func TestCleanUpLeavesWhatIsUsed(t *testing.T) {
 	if c = x.wait(t, c.ID); c.Changed != "" {
 		t.Fatalf("%+v", c)
 	}
+}
+
+// takeAway asks no site for its server: there is one, and a site of another one
+// cannot be saved. Otherwise its files would belong to nobody.
+func TestEverySiteIsOfThisServer(t *testing.T) {
+	x := newCleanLab(t)
+	must(t, x.inventoryContext(t.Context(), true, func(db *inventory.Store, h inventory.Server) error {
+		if _, err := db.Register(uuid.NewString(), site.Spec{Type: "php", Domain: "other.test", Port: 8080, Health: "/"}); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+			t.Fatal(err)
+		}
+		_, err := db.Register(h.ID, site.Spec{Type: "php", Domain: "other.test", Port: 8080, Health: "/"})
+		return err
+	}))
 }
 
 // A new site can have the files of an old version here. Only its check says so.

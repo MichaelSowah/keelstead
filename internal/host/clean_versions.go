@@ -57,7 +57,7 @@ func (m SiteManager) cleanVersions(ctx context.Context) error {
 		return later(ctx, err)
 	}
 	var gone []string
-	err = m.inventoryContext(short, true, func(db *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(short, true, func(db *inventory.Store, _ inventory.Server) error {
 		if ready, err := db.FilesReady(); err != nil || !ready {
 			return err
 		}
@@ -68,7 +68,7 @@ func (m SiteManager) cleanVersions(ctx context.Context) error {
 			return err
 		}
 		defer starts.Close()
-		gone, err = m.takeAway(short, db, h)
+		gone, err = m.takeAway(short, db)
 		return err
 	})
 	done()
@@ -86,7 +86,7 @@ func later(ctx context.Context, err error) error {
 	return err
 }
 
-func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h inventory.Server) (gone []string, err error) {
+func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store) (gone []string, err error) {
 	d, err := m.connect()
 	if err != nil {
 		return nil, err
@@ -104,8 +104,9 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h invent
 	if err != nil {
 		return nil, err
 	}
+	// All of them are of this server: the inventory refers to it, and has no other.
 	for _, s := range sites {
-		if s.ServerID != h.ID || !s.Container() {
+		if !s.Container() {
 			continue
 		}
 		versions, err := db.NeededVersions(ctx, s.ID)
