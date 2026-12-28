@@ -420,6 +420,17 @@ func TestBackupNeedsRoomForFiles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "restore.tar")
 	must(t, os.WriteFile(path, data, 0600))
 	pristine := read(t, target.host.database())
+	if _, err = target.Restore(ctx, b.ID, path, "", bytes.NewReader(read(t, h.host.key()))); !errors.Is(err, backup.ErrSpace) {
+		t.Fatal("unpacked it", err)
+	}
+	// It fits, but not a second time to its place.
+	ctx = backup.WithCapacityProbe(t.Context(), func(path string) (backup.Capacity, error) {
+		c := backup.Capacity{Device: 1, Total: 10 << 30, Available: free}
+		if strings.Contains(path, ".restore-") {
+			c.Available += 1 << 30
+		}
+		return c, nil
+	})
 	_, err = target.Restore(ctx, b.ID, path, "", bytes.NewReader(read(t, h.host.key())))
 	var full *archive.Refusal
 	if !errors.As(err, &full) || full.Code != archive.DiskFull || !bytes.Equal(pristine, read(t, target.host.database())) {

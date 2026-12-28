@@ -348,8 +348,9 @@ func TestKeptFoldersNeedRoom(t *testing.T) {
 		_, err := target.Restore(with(room), b.ID, path, "", bytes.NewReader(read(t, h.host.key())))
 		return err
 	}
-	must(t, restore(6<<20))
-	if err = restore(1 << 20); !errors.Is(err, backup.ErrSpace) {
+	// The archive is copied, and unpacked beside the copy.
+	must(t, restore(2*int64(len(data))))
+	if err = restore(2*int64(len(data)) - 1); !errors.Is(err, backup.ErrSpace) {
 		t.Fatal(err)
 	}
 	// Between unpacking and copying other programs can fill the disk.
