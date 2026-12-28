@@ -12,6 +12,9 @@
 #   files.py kill N   kill the agent at every 4th write of an update, from N
 #   files.py promote N  kill it at every 4th call to Docker of a promotion with
 #                     a migration, from N, while Docker does what it was asked
+#   files.py away HOW stop and kill Docker during deployments and before the agent
+#                     starts. HOW is live, with live restore as the installer sets
+#                     it, or plain, where the containers stop with Docker
 import pathlib
 import struct
 import sys
@@ -661,6 +664,127 @@ def promoted(web, first):
     ok('agent killed at %d calls to Docker from call %d of a promotion: one version was always online, the migration ran once per request, and the next one works' % (hits, first + 1))
 
 
+def docker(on, hard=False):
+    """Only the Docker of this guest."""
+    if on:
+        run('systemctl', 'reset-failed', 'docker.socket', 'docker')  # Its limit of starts
+        run('systemctl', 'start', 'docker.socket', 'docker')
+        return
+    if hard:
+        run('systemctl', 'kill', '-s', 'KILL', 'docker')
+    run('systemctl', 'stop', 'docker.socket', 'docker')
+    assert run('docker', 'version', ok=False).returncode
+
+
+def happens(kind, label):
+    """Wait for something that Docker does to a container with this label."""
+    p = subprocess.Popen(['timeout', '60', 'docker', 'events', '--filter', 'type=container', '--filter', 'event=' + kind, '--filter', 'label=' + label, '--format', '{{.Actor.ID}}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return lambda: (p.stdout.readline(), p.kill())
+
+
+def away(web, live):
+    if live:
+        path = pathlib.Path('/etc/docker/daemon.json')
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'live-restore': True}))
+        run('systemctl', 'restart', 'docker')
+    tool = (LAB / 'extra/glueful').read_text()
+    slow, long = [tool.replace("    case '%s':\n" % name, "    case '%s':\n        sleep(12);\n" % name, 1) for name in ('extensions:cache', 'migrate:run')]
+    assert tool not in (slow, long)
+    broken = "<?php\nif ($_SERVER['REQUEST_URI'] === '/health') {\n    http_response_code(500);\n    exit;\n}\n"
+    env = small(web, 'away.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
+    page('away.test', '/visit')
+    ks('site', 'create', 'still.test', '--type=static')
+    Site('still.test').deploy('--dir=' + bundle('still', {'index.html': 'still'}))
+    now, n = 'a', 0
+
+    def answers():
+        try:
+            return get('away.test')[0]
+        except (SystemExit, OSError):
+            return 0
+
+    def outage(what, op, choice, when, stop, wanted, agent=False):
+        """Docker goes away at one moment of a change, and comes back later. The
+        owner uses the page only."""
+        nonlocal now, n
+        n += 1
+        result = []
+        before = page('away.test')
+        address = run('docker', 'inspect', '-f', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + env).stdout.split()[0]).stdout.strip()
+        change = threading.Thread(target=lambda: result.append(web.submit(op, env, choice, {}, 0)[1]), daemon=True)
+        seen = happens(*when)
+        time.sleep(.5)
+        change.start()
+        assert seen()[0], (what, result)
+        if agent:
+            os.kill(int(run('systemctl', 'show', '-p', 'MainPID', '--value', 'keelstead-agent').stdout), signal.SIGKILL)
+        stop()
+        if agent == 'together':
+            # As after a reboot. systemd starts the agent after Docker.
+            run('systemctl', 'stop', 'keelstead-agent')
+            run('systemctl', 'reset-failed', 'docker.socket', 'docker')
+            run('systemctl', 'start', '--no-block', 'keelstead-agent', 'docker.socket', 'docker')
+        else:
+            # Docker serves the port of a container on this server itself, so no
+            # container site answers now. With live restore the container goes on.
+            code = [answers() for _ in range(20) if not time.sleep(.1)]
+            alive = run('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '2', 'http://' + address + ':8080/health', ok=False).stdout == '200'
+            assert code[-5:] == [502] * 5 and get('still.test') == (200, 'still') and (alive or not live), (what, code, alive)
+            if agent:
+                # It serves the page, and the change keeps its place.
+                time.sleep(6)
+                web.ready()
+                assert change.is_alive(), (what, result)
+                job = web.call('GET', 'jobs')[1]['items'][0]
+                assert job['state'] in ('running', 'background'), (what, job)
+            else:
+                change.join(90)
+                assert result, what
+                status, plan = web.call('POST', 'environments/%s/restart/preview' % env, {})
+                assert status == 409 and plan['code'] == 'removal_pending', (what, status, plan)
+            docker(True)
+        change.join(90)
+        [job] = result
+        print('     %s: %s/%s' % (what, job['state'], job['resultCode']), flush=True)
+        assert job['state'] == 'failed' and not job.get('blocksLaterChanges') and job['resultCode'] == wanted, (what, job)
+        steady('the page after: ' + what, lambda: answers() == 200)
+        assert page('away.test') == before, (what, before, page('away.test'))
+
+        def free():
+            return web.call('POST', 'environments/%s/restart/preview' % env, {})[0] == 200
+        steady('a change after: ' + what, free)
+        assert not record(Site('away.test'))[3], what
+        assert not run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.command').stdout, what
+        assert len(run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.site=' + env).stdout.split()) == 1, what
+        now = 'n%d' % n
+        act(web, 'update', env, {'preparedId': web.zipped('shop.zip', changed(now), env)['id'], **QUICK})
+        shows('away.test', release=now, visits=1, logged=1)
+        ok('Docker away: ' + what)
+        return job
+
+    def calm():
+        docker(False)
+
+    def crash():
+        # Without live restore Docker does not start a container again after this.
+        docker(False, live)
+
+    def version(name, more):
+        return {'preparedId': web.zipped('shop.zip', changed(name, more), env)['id'], **QUICK}
+    command, web_container = ('start', 'dev.keelstead.command'), 'dev.keelstead.site=' + env
+    for how, stop in (('stopped', calm), ('killed', crash))[:1 + live]:
+        outage('%s during a file command' % how, 'update', version('x', {'glueful': slow}), command, stop, 'file_command_failed')
+    outage('gone during the removal of a failed version', 'update', version('x', {'public/index.php': broken}), ('kill', web_container), crash, 'readiness_failed')
+    outage('gone with the agent during a file command, and back later', 'update', version('x', {'glueful': slow}), command, crash, 'failed', True)
+    job = outage('gone with the agent during a migration, and back later', 'update', {'preparedId': version('x', {'glueful': long})['preparedId'], 'backup': True},
+                 ('start', 'dev.keelstead.command=deploy'), crash, 'failed' if live else 'command_unknown', True)
+    # Keelstead waits for a data command that went on, and never repeats it.
+    states = [c['state'] for c in job['commands'] if not c.get('fileCommand')]
+    assert states == (['done', 'skipped'] if live else ['command_unknown', 'skipped']), job
+    outage('gone with the agent during a restart, and back later', 'restart', {}, ('create', web_container), crash, 'failed', True)
+    outage('gone with the agent, and both start together', 'restart', {}, ('create', web_container), crash, 'failed', 'together')
+
+
 def main():
     mode = sys.argv[1]
     # The other labs stop the first start at every moment.
@@ -670,7 +794,10 @@ def main():
     for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
         offer(version)
     web = setup.operator = Console()
-    {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: (promoted if mode == 'promote' else killed)(w, int(sys.argv[2])))(web)
+    if mode == 'away':
+        away(web, sys.argv[2] == 'live')
+    else:
+        {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: (promoted if mode == 'promote' else killed)(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('FILES-OK')
