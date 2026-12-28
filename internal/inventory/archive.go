@@ -102,6 +102,12 @@ func (s *Store) Archive(p Retirement) error {
 			return err
 		}
 	}
+	if v >= CISchemaVersion {
+		// Its lines may still be in root's file. They never open anything again.
+		if _, err = tx.Exec(removeCIKeys+" WHERE site_id=?1; DELETE FROM ci_commands WHERE site_id=?1", p.SiteID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err
 	}

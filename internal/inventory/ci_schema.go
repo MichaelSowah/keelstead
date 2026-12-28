@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"context"
+	"database/sql"
+)
+
+const CISchemaVersion = 34
+
+// Keys. A row says what a key may do now, whatever stands in root's SSH file.
+// A new line names only the site and the fingerprint and needs an active row.
+// Such a key belongs to one site for good, so its fingerprint is unique. Lines
+// from before this schema are old: they work as long as no row stops them, and
+// the same old key can have a line for two sites. Rows of stopped and removed
+// keys stay, so a line that comes back by hand opens nothing.
+//
+// The upgrade fills in the old keys from the requests they made. A key that was
+// never used has no request. Its line is found in root's file. Actors that are
+// no fingerprint come from tests and imports.
+//
+// went_online stops a key of a private site: until then a push reached only its
+// owner. public_key is what the operator installs and is no secret.
+//
+// ci_address is what GitHub uses to reach this server. Without a row the
+// server suggests one.
+//
+// release_php belongs to a version, like its port. No row means that the image
+// decides, as before this schema.
+const ciKeysSchema = `
+CREATE TABLE ci_keys(
+ site_id TEXT NOT NULL REFERENCES sites(id),
+ fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64 AND fingerprint NOT GLOB '*[^0-9a-f]*'),
+ name TEXT NOT NULL CHECK(length(name)<=32 AND name NOT GLOB '*[^a-z0-9-]*'),
+ public_key TEXT NOT NULL CHECK(length(public_key)<=128),
+ state TEXT NOT NULL CHECK(state IN ('waiting','active','stopped','removed')),
+ reason TEXT NOT NULL DEFAULT '' CHECK(reason='' OR reason='went_online' AND state='stopped'),
+ old INTEGER NOT NULL CHECK(old IN (0,1)),
+ installed INTEGER NOT NULL CHECK(installed IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ ends_at TEXT, last_use TEXT,
+ PRIMARY KEY(site_id,fingerprint),
+ CHECK((ends_at IS NOT NULL)=(state='waiting')),
+ CHECK(installed=1 OR state<>'active'), CHECK(installed=0 OR state<>'waiting'),
+ CHECK(installed=1 OR old=0), CHECK(old=1 OR (name<>'' AND public_key<>''))
+) STRICT;
+CREATE UNIQUE INDEX one_ci_key ON ci_keys(fingerprint) WHERE old=0;
+INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed,last_use)
+ SELECT c.site_id,r.actor,'','',CASE WHEN s.domain LIKE '@%' THEN 'removed' ELSE 'active' END,1,1,max(j.started_at)
+ FROM ci_requests r JOIN candidates c ON c.job_id=r.job_id JOIN jobs j ON j.id=r.job_id JOIN sites s ON s.id=c.site_id
+ WHERE length(r.actor)=64 AND r.actor NOT GLOB '*[^0-9a-f]*' GROUP BY c.site_id,r.actor;
+CREATE TABLE ci_commands(
+ site_id TEXT PRIMARY KEY REFERENCES sites(id),
+ allowed INTEGER NOT NULL CHECK(allowed IN (0,1))
+) STRICT;
+CREATE TABLE ci_address(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ host TEXT NOT NULL CHECK(length(host) BETWEEN 1 AND 253),
+ port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535)
+) STRICT;
+CREATE TABLE release_php(
+ job_id TEXT PRIMARY KEY REFERENCES candidates(job_id),
+ settings TEXT NOT NULL CHECK(json_valid(settings) AND length(CAST(settings AS BLOB))<=16384)
+) STRICT;
+PRAGMA user_version=34;`
+
+// removeCIKeys keeps the rows, so that these keys stay blocked.
+const removeCIKeys = "UPDATE ci_keys SET state='removed',reason='',ends_at=NULL"
+
+// suspendCI ends every key: they belong to the old server and its address. The
+// old lines are not in the SSH file of this one. Commands wait for a password.
+func suspendCI(tx *sql.Tx, version int) error {
+	if version < CISchemaVersion {
+		return nil
+	}
+	_, err := tx.Exec(removeCIKeys + "; DELETE FROM ci_commands; DELETE FROM ci_address")
+	return err
+}
+
+// UpgradeCISchema runs under the same admission as schema 27.
+func (s *Store) UpgradeCISchema(ctx context.Context, archive string) error {
+	return s.upgradeAdditive(ctx, CISchemaVersion, archive, nil)
+}
+
+func (s *Store) CIReady() (bool, error) {
+	v, err := s.schemaVersion()
+	return v >= CISchemaVersion, err
+}

@@ -172,6 +172,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 				"command_sets ORDER BY site_id,number", "release_commands ORDER BY job_id", "command_steps ORDER BY version,command,database_id",
 				"cron_jobs ORDER BY id", "cron_pauses ORDER BY site_id,source", "shown_commands ORDER BY generation")
 		}
+		if version >= inventory.CISchemaVersion {
+			orders = append(orders, "ci_keys ORDER BY site_id,fingerprint", "ci_commands ORDER BY site_id", "ci_address ORDER BY singleton", "release_php ORDER BY job_id")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err
