@@ -1,0 +1,731 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/github"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// A check gets the files, unpacks them, installs packages and says what it
+// found. It changes nothing that is online and never holds the lock of the
+// server while it works.
+
+const (
+	checkPrefix = "check-"
+	// maxChecks is how many can go on at once on the server.
+	maxChecks  = 2
+	defaultPHP = "8.5"
+)
+
+// Limits of one step. The helper that reads an archive has 10 minutes of its
+// own.
+var (
+	getTime    = 10 * time.Minute
+	unpackTime = 12 * time.Minute
+)
+
+// checkRecord is the file of a check. View is what the dashboard gets.
+type checkRecord struct {
+	View management.FileCheck
+	From site.Source
+	// Origin is github, zip or ci. Revision is the commit.
+	Origin, Revision, Image, SHA256 string
+	Size                            int64
+	// Files is the digest of the tree, once it is ready.
+	Files string `json:",omitempty"`
+	// Example are the names in .env.example.
+	Example []string `json:",omitempty"`
+}
+
+// checkOrder is what somebody asked for, with the facts of the site.
+type checkOrder struct {
+	site site.Site // Without an ID for the form of a new site.
+	rec  checkRecord
+	// writable is nil if nobody has chosen folders yet.
+	writable []site.Folder
+	image    engine.PHPImage
+	// commit was chosen by hand. Otherwise it is the newest.
+	commit string
+	// names are the variables that the site has.
+	names []string
+	// secrets says that saved tokens may be used now.
+	secrets bool
+	// body brings the archive. Without it, GitHub does.
+	body io.Reader
+	// zip is an archive that is on the server already.
+	zip string
+	// background says that nobody waits for the result.
+	background bool
+	// report hears about every step.
+	report func(management.FileCheck)
+}
+
+type checkRun struct {
+	checkOrder
+	m    SiteManager
+	dir  string
+	lock *os.File
+}
+
+// fileWork is what the agent remembers while it runs. Every process has its own.
+type fileWork struct {
+	commits commitCache
+	mu      sync.Mutex
+	base    context.Context
+	running map[string]*backgroundCheck
+	pending sync.WaitGroup
+}
+
+type backgroundCheck struct {
+	stop context.CancelCauseFunc
+	done chan struct{}
+}
+
+var fileWorks sync.Map
+
+func (m SiteManager) work() *fileWork {
+	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}})
+	return v.(*fileWork)
+}
+
+func (m SiteManager) phpImages() []engine.PHPImage {
+	if m.tools.images != nil {
+		return m.tools.images()
+	}
+	return engine.PHPImages()
+}
+
+// phpVersion is the one that a site runs, or the one for new sites.
+func (m SiteManager) phpVersion(s site.Site) string {
+	all := m.phpImages()
+	if at := slices.IndexFunc(all, func(p engine.PHPImage) bool { return p.Image == s.Active.Image }); at >= 0 {
+		return all[at].PHP
+	}
+	if len(all) > 0 && !slices.ContainsFunc(all, func(p engine.PHPImage) bool { return p.PHP == defaultPHP }) {
+		return all[len(all)-1].PHP
+	}
+	return defaultPHP
+}
+
+func (m SiteManager) phpImage(version string) (engine.PHPImage, error) {
+	all := m.phpImages()
+	at := slices.IndexFunc(all, func(p engine.PHPImage) bool { return p.PHP == version })
+	if at < 0 {
+		return engine.PHPImage{}, errors.Join(agent.Refusal("no_php_image"), fmt.Errorf("this release has no PHP image for %s", version))
+	}
+	return all[at], nil
+}
+
+// order reads the facts about the site. The caller adds where the files come
+// from.
+func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (site.Site, error), version string) (o checkOrder, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (e error) {
+		if find == nil {
+			if ready, e := db.FilesReady(); e != nil || !ready {
+				return errors.Join(e, folderRefusal(site.FilesUpgrade))
+			}
+			return nil
+		}
+		if o.site, e = find(db); e != nil {
+			return e
+		}
+		if o.site.ServerID != h.ID {
+			return site.ErrMissing
+		}
+		if e = takesFiles(db, o.site); e != nil {
+			return e
+		}
+		names, e := db.Settings(o.site, o.site.Config, nil)
+		if e != nil {
+			return e
+		}
+		o.names = slices.Collect(maps.Keys(names))
+		o.rec.From, e = db.FileSource(o.site.ID)
+		return e
+	})
+	if err != nil {
+		return o, err
+	}
+	if version == "" {
+		version = m.phpVersion(o.site)
+	}
+	o.image, err = m.phpImage(version)
+	o.rec.Image, o.rec.View.PHP, o.rec.View.Site = o.image.Image, version, o.site.ID
+	return o, err
+}
+
+func withID(id string) func(*inventory.Store) (site.Site, error) {
+	return func(db *inventory.Store) (site.Site, error) { return db.ActiveEnvironment(context.Background(), id) }
+}
+
+func withDomain(domain string) func(*inventory.Store) (site.Site, error) {
+	return func(db *inventory.Store) (site.Site, error) { return db.Site(domain) }
+}
+
+// asked makes an order from the form.
+func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (site.Site, error), in management.CheckInput, secrets bool) (o checkOrder, err error) {
+	if o, err = m.order(ctx, find, in.PHP); err != nil {
+		return o, err
+	}
+	o.secrets = secrets
+	if find == nil {
+		o.rec.From = site.Source{Repository: in.Repository, Branch: in.Branch, Folder: in.Folder}
+	}
+	if in.Writable != nil {
+		if o.writable, err = management.WritableFolders(in.Writable); err != nil {
+			return o, folderRefusal(err)
+		}
+		o.writable = append([]site.Folder{}, o.writable...)
+	}
+	o.rec.View.Source = in.Source
+	if in.Source == "git" {
+		if o.rec.From.Repository == "" {
+			return o, agent.Refusal("no_repository")
+		}
+		o.rec.Origin, o.commit = "github", in.Commit
+		return o, nil
+	}
+	u, err := m.host.readUpload(in.Upload)
+	if err != nil {
+		return o, err
+	}
+	if u.SHA256 == "" {
+		return o, agent.Refusal("not_ready")
+	}
+	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
+	o.zip = filepath.Join(u.dir, sentFile)
+	return o, nil
+}
+
+// ManagementCheckBegin starts a check that goes on when the page is closed.
+func (m SiteManager) ManagementCheckBegin(ctx context.Context, id string, in management.CheckInput, secrets bool) (out management.FileCheck, err error) {
+	find := withID(id)
+	if id == "" {
+		find = nil
+	}
+	o, err := m.asked(ctx, find, in, secrets)
+	if err != nil {
+		return out, err
+	}
+	o.background = true
+	w := m.work()
+	r, err := m.openCheck(ctx, o)
+	if err != nil {
+		return out, checkRefusal(err)
+	}
+	out = r.rec.View
+	w.mu.Lock()
+	base := w.base
+	if base == nil {
+		base = context.Background()
+	}
+	running, stop := context.WithCancelCause(base)
+	b := &backgroundCheck{stop, make(chan struct{})}
+	w.running[out.ID] = b
+	w.pending.Add(1)
+	w.mu.Unlock()
+	go func() {
+		defer w.pending.Done()
+		defer close(b.done)
+		defer stop(nil)
+		_ = r.run(running)
+		w.mu.Lock()
+		delete(w.running, out.ID)
+		w.mu.Unlock()
+	}()
+	return out, nil
+}
+
+// CheckFiles does the same in a terminal and waits for the result.
+func (m SiteManager) CheckFiles(ctx context.Context, domain string, in management.CheckInput, report func(management.FileCheck)) (out management.FileCheck, err error) {
+	o, err := m.asked(ctx, withDomain(domain), in, true)
+	if err != nil {
+		return out, err
+	}
+	o.report = report
+	r, err := m.openCheck(ctx, o)
+	if err != nil {
+		return out, checkRefusal(err)
+	}
+	err = r.run(ctx)
+	return r.rec.View, err
+}
+
+// SiteID finds a site by its address, for a terminal.
+func (m SiteManager) SiteID(domain string) (id string, err error) {
+	err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		s, e := db.Site(domain)
+		id = s.ID
+		return e
+	})
+	return id, err
+}
+
+// ManagementCheckStop ends a check and removes what it wrote.
+func (m SiteManager) ManagementCheckStop(ctx context.Context, id string) (out management.FileCheck, err error) {
+	w := m.work()
+	w.mu.Lock()
+	b := w.running[id]
+	w.mu.Unlock()
+	if b == nil {
+		if out, err = m.ManagementCheck(ctx, id); err == nil && out.State == "running" {
+			err = agent.Refusal("busy") // It ends at this moment, or a terminal runs it.
+		}
+		return out, err
+	}
+	b.stop(errStopped)
+	select {
+	case <-b.done:
+		return m.ManagementCheck(ctx, id)
+	case <-ctx.Done():
+		return out, busyRefusal(ctx.Err())
+	}
+}
+
+// openCheck makes the folder of a check and locks it for as long as it goes on.
+func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, error) {
+	if err := m.cleanFiles(ctx); err != nil && ctx.Err() != nil {
+		return nil, err
+	}
+	l := m.host
+	done, err := l.openIncoming(ctx)
+	if err != nil {
+		return nil, busyRefusal(err)
+	}
+	defer done()
+	all, err := l.checks()
+	if err != nil {
+		return nil, err
+	}
+	going := 0
+	for _, c := range all {
+		if !c.live {
+			continue
+		}
+		if going++; o.site.ID != "" && c.rec.View.Site == o.site.ID {
+			return nil, agent.Refusal("check_running")
+		}
+	}
+	if going >= maxChecks {
+		return nil, agent.Refusal("check_limit")
+	}
+	now := time.Now().UTC()
+	v := &o.rec.View
+	v.ID, v.State = uuid.NewString(), "running"
+	v.StartedAt, v.ExpiresAt = now.Format(time.RFC3339Nano), now.Add(waitingTime).Format(time.RFC3339)
+	v.Steps = []management.CheckStep{{ID: "get", State: "running"}, {ID: "unpack", State: "waiting"}, {ID: "packages", State: "waiting"}}
+	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, management.FolderRows(o.writable)
+	v.Repository, v.Branch, v.Folder = o.rec.From.Repository, o.rec.From.Branch, o.rec.From.Folder
+	if v.Source != "git" {
+		v.Repository, v.Branch = "", ""
+	}
+	r := &checkRun{checkOrder: o, m: m}
+	if r.dir, err = l.makeWaiting(checkPrefix + v.ID); err != nil {
+		return nil, err
+	}
+	if r.lock, err = lock(r.dir); err == nil {
+		err = r.save()
+	}
+	if err == nil && o.zip != "" {
+		// The upload can end meanwhile. Its bytes stay.
+		err = os.Link(o.zip, r.spool())
+	}
+	if err != nil {
+		if r.lock != nil {
+			r.lock.Close()
+		}
+		return nil, errors.Join(err, os.RemoveAll(r.dir))
+	}
+	return r, nil
+}
+
+func (r *checkRun) spool() string   { return filepath.Join(r.dir, "archive") }
+func (r *checkRun) project() string { return filepath.Join(r.dir, "project") }
+
+func (r *checkRun) save() error {
+	raw, err := json.Marshal(r.rec)
+	if err != nil {
+		return err
+	}
+	return publishWith(filepath.Join(r.dir, recordFile), func(tmp string) error { return os.WriteFile(tmp, raw, 0600) }, os.Rename)
+}
+
+// step ends the present step and begins another one.
+func (r *checkRun) step(name string) error {
+	for i := range r.rec.View.Steps {
+		s := &r.rec.View.Steps[i]
+		if s.State == "running" {
+			s.State = "done"
+		}
+		if s.ID == name {
+			s.State = "running"
+		}
+	}
+	err := r.save()
+	r.tell()
+	return err
+}
+
+func (r *checkRun) tell() {
+	if r.report != nil {
+		r.report(r.rec.View)
+	}
+}
+
+// run works through the steps and keeps the result. Whatever happens, only the
+// record and a complete tree stay.
+func (r *checkRun) run(ctx context.Context) error {
+	defer r.lock.Close()
+	err := r.steps(ctx)
+	v := &r.rec.View
+	v.State = "ready"
+	if err != nil {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		v.State = "failed"
+		switch {
+		case errors.Is(err, errStopped) || errors.Is(err, context.Canceled) && !r.background:
+			v.State = "stopped"
+		case errors.Is(err, context.Canceled):
+			v.Refusal = &management.CheckRefusal{Code: "interrupted"}
+		default:
+			v.Refusal = resultOf(err)
+			err = v.Refusal
+		}
+	}
+	for i := range v.Steps {
+		if v.Steps[i].State == "running" {
+			v.Steps[i].State = map[bool]string{true: "done", false: "failed"}[err == nil]
+		}
+	}
+	v.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	gone := errors.Join(os.RemoveAll(r.project()), os.RemoveAll(r.spool()))
+	// A full disk can also refuse this record. The next read then finds what
+	// happened by itself.
+	saved := r.save()
+	r.tell()
+	if err != nil {
+		return err
+	}
+	return errors.Join(gone, saved)
+}
+
+func (r *checkRun) steps(ctx context.Context) error {
+	limit, cancel := context.WithTimeout(ctx, getTime)
+	defer cancel()
+	if err := r.get(limit); err != nil {
+		return timed(limit, ctx, err, getTime)
+	}
+	if done, err := r.again(ctx); done || err != nil {
+		return err
+	}
+	return r.unpack(ctx)
+}
+
+// timed names the limit if it was the reason.
+func timed(limit, ctx context.Context, err error, most time.Duration) error {
+	if limit.Err() != nil && ctx.Err() == nil {
+		return &management.CheckRefusal{Code: "time_limit", Reason: "seconds", Limit: int64(most / time.Second), Found: int64(most / time.Second),
+			Text: fmt.Sprintf("it took longer than %s", most)}
+	}
+	return err
+}
+
+// get brings the archive to the disk. Nothing reads it before its size and
+// SHA-256 are right.
+func (r *checkRun) get(ctx context.Context) error {
+	if r.zip != "" {
+		return nil
+	}
+	dir := filepath.Dir(r.dir)
+	if r.body != nil {
+		if err := roomFor(ctx, dir, r.rec.Size); err != nil {
+			return err
+		}
+		sum, n, err := r.receive(func(w io.Writer) error { return readBody(ctx, w, io.LimitReader(r.body, r.rec.Size+1)) })
+		switch {
+		case err != nil:
+			return err
+		case n != r.rec.Size:
+			return errors.Join(agent.Refusal("wrong_size"), fmt.Errorf("%d bytes were announced, %d came", r.rec.Size, n))
+		case sum != r.rec.SHA256:
+			return errors.Join(agent.Refusal("wrong_sum"), errors.New("the files do not have the SHA-256 that was announced"))
+		}
+		return nil
+	}
+	// Nobody knows the size before. Every archive that is allowed must fit.
+	if err := roomFor(ctx, dir, maxArchive); err != nil {
+		return err
+	}
+	from := &r.rec.From
+	return r.m.ask(ctx, from.Repository, r.secrets, func(c github.Client, token string) (err error) {
+		if from.Branch == "" {
+			if from.Branch, err = c.DefaultBranch(ctx, from.Repository, token); err != nil {
+				return err
+			}
+			r.rec.View.Branch = from.Branch
+		}
+		var commit github.Commit
+		if r.commit != "" {
+			commit, err = c.One(ctx, from.Repository, r.commit, token)
+		} else {
+			var list []github.Commit
+			if list, err = c.Newest(ctx, from.Repository, from.Branch, token); err == nil && len(list) == 0 {
+				err = &github.Error{Code: github.NotFound}
+			} else if err == nil {
+				commit = list[0]
+			}
+		}
+		if err != nil {
+			return err
+		}
+		row := commitRow(from.Repository, commit)
+		row.Online = commit.ID == r.site.Active.Tree.Revision
+		r.rec.Revision, r.rec.View.Commit = commit.ID, &row
+		if err = r.save(); err != nil {
+			return err
+		}
+		r.tell()
+		if _, _, ok := r.earlier(); ok {
+			return nil
+		}
+		r.rec.SHA256, r.rec.Size, err = r.receive(func(w io.Writer) error {
+			_, err := c.Archive(ctx, from.Repository, commit.ID, token, maxArchive, w)
+			return err
+		})
+		return err
+	})
+}
+
+// readBody also ends when the sender stops without a word.
+func readBody(ctx context.Context, w io.Writer, body io.Reader) error {
+	read := make(chan error, 1)
+	go func() { _, err := io.Copy(w, body); read <- err }()
+	select {
+	case err := <-read:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *checkRun) receive(fill func(io.Writer) error) (sum string, n int64, err error) {
+	f, err := os.OpenFile(r.spool(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	to := &counted{to: f, hash: sha256.New()}
+	if err = fill(to); err != nil {
+		return "", 0, err
+	}
+	return fmt.Sprintf("%x", to.hash.Sum(nil)), to.n, nil
+}
+
+type counted struct {
+	to   io.Writer
+	hash hash.Hash
+	n    int64
+}
+
+func (c *counted) Write(p []byte) (int, error) {
+	n, err := c.to.Write(p)
+	c.hash.Write(p[:n])
+	c.n += int64(n)
+	return n, err
+}
+
+// earlier finds a finished check of the same files for the same image. A commit
+// from GitHub is enough. Files that somebody sent can differ for one commit.
+func (r *checkRun) earlier() (checkRecord, tree.List, bool) {
+	if r.site.ID == "" {
+		return checkRecord{}, tree.List{}, false
+	}
+	all, err := r.m.host.checks()
+	if err != nil {
+		return checkRecord{}, tree.List{}, false
+	}
+	for _, c := range all {
+		o := c.rec
+		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
+			r.rec.Origin != "github" && o.SHA256 != r.rec.SHA256 {
+			continue
+		}
+		if list, err := tree.Read(r.m.host.treeRoot(), o.Files); err == nil && r.fits(list) {
+			return o, list, true
+		}
+	}
+	return checkRecord{}, tree.List{}, false
+}
+
+func (r *checkRun) fits(list tree.List) bool {
+	return !slices.ContainsFunc(r.writable, func(f site.Folder) bool { return !list.HasFolder(f.Path) })
+}
+
+// again uses the files of an earlier check instead of making the same ones.
+func (r *checkRun) again(ctx context.Context) (bool, error) {
+	old, list, ok := r.earlier()
+	if !ok {
+		return false, nil
+	}
+	r.rec.Size, r.rec.SHA256, r.rec.Example = old.Size, old.SHA256, old.Example
+	v := &r.rec.View
+	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
+	for _, n := range old.View.Notices {
+		if n.Code != "variables_missing" {
+			v.Notices = append(v.Notices, n)
+		}
+	}
+	r.compare(list)
+	return true, r.keep(ctx, func(ctx context.Context) (string, error) {
+		_, err := tree.Verify(ctx, r.m.host.treeRoot(), old.Files)
+		return old.Files, err
+	})
+}
+
+// keep publishes the files and records them, so that no clean-up can come in
+// between. Until the record is there, nothing uses them.
+func (r *checkRun) keep(ctx context.Context, publish func(context.Context) (string, error)) error {
+	done, err := r.m.host.lockTrees(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	files, err := publish(ctx)
+	if err != nil {
+		return err
+	}
+	r.rec.Files = files
+	if r.site.ID == "" {
+		return r.save()
+	}
+	ready := r.rec
+	ready.View.State = "ready"
+	ready.View.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	report, err := json.Marshal(ready)
+	if err != nil {
+		return err
+	}
+	// The site can have changed since the check began.
+	return r.m.inventoryContext(asCaller(ctx, ciWriter), true, func(db *inventory.Store, _ inventory.Server) error {
+		s, err := db.ActiveEnvironment(ctx, r.site.ID)
+		if err != nil {
+			return err
+		}
+		if err = takesFiles(db, s); err != nil {
+			return err
+		}
+		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Image: ready.Image, Size: ready.Size, SHA256: ready.SHA256, Files: files, Report: string(report)})
+	})
+}
+
+func (l layout) lockTrees(ctx context.Context) (func(), error) {
+	root := l.treeRoot()
+	if err := os.Mkdir(root, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	for {
+		f, err := tryLock(root)
+		if err != nil {
+			return nil, err
+		}
+		if f != nil {
+			return func() { f.Close() }, nil
+		}
+		if err = sleep(ctx, 50*time.Millisecond); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// checkFile is a check as it is on the disk.
+type checkFile struct {
+	rec  checkRecord
+	dir  string
+	live bool // Some process works on it.
+	bad  bool // Its record cannot be read.
+}
+
+// checks lists them, the newest first.
+func (l layout) checks() (list []checkFile, err error) {
+	entries, err := os.ReadDir(l.incoming())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), checkPrefix) {
+			continue
+		}
+		c, err := readCheck(filepath.Join(l.incoming(), e.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // Removed at this moment.
+		}
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, c)
+	}
+	slices.SortStableFunc(list, func(a, b checkFile) int { return b.started().Compare(a.started()) })
+	return list, nil
+}
+
+func readCheck(dir string) (c checkFile, err error) {
+	c.dir = dir
+	f, err := tryLock(dir)
+	if err != nil {
+		return c, err
+	}
+	if c.live = f == nil; !c.live {
+		// Its process has ended, so the record is final.
+		defer f.Close()
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, recordFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, e := os.Lstat(dir); e != nil {
+			return c, e
+		}
+		c.bad = true
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	c.bad = json.Unmarshal(raw, &c.rec) != nil
+	return c, nil
+}
+
+func (c checkFile) started() time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, c.rec.View.StartedAt)
+	return t
+}
+
+func (c checkFile) old() bool { return !c.live && (c.bad || time.Since(c.started()) >= waitingTime) }

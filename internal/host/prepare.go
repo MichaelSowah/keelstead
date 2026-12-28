@@ -4,13 +4,10 @@
 package host
 
 import (
-	"context"
 	"errors"
-	"io"
 	"regexp"
 
 	"github.com/keelstead/keelstead/internal/agent"
-	"github.com/keelstead/keelstead/internal/site"
 )
 
 // maxArchive is the largest ZIP or archive that a site can receive.
@@ -42,6 +39,9 @@ var (
 	sourceCommit = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
+// ValidCommit reports the full ID of a commit.
+func ValidCommit(id string) bool { return sourceCommit.MatchString(id) }
+
 func (f FileSource) validate() error {
 	switch {
 	case f.Origin != "zip" && f.Origin != "github" && f.Origin != "ci",
@@ -52,30 +52,4 @@ func (f FileSource) validate() error {
 		return errors.Join(agent.Refusal("invalid"), errors.New("the files are larger than 100 MiB"))
 	}
 	return nil
-}
-
-// PrepareFiles is the one way in for files: a stream of this size and SHA-256
-// for this site. A ZIP from the dashboard and a commit from GitHub use it, and
-// v0.4.6 calls it for files that CI sends.
-//
-// It reads body to its end or to the first error, and never more than Size
-// bytes. It does not hold the lock of the server while it reads, so other sites
-// can be changed meanwhile. It changes nothing that is online: the caller
-// deploys the result as a version of its own. Cancelling ctx stops it and
-// removes what it wrote. The same commit with the same PHP image is not
-// prepared twice.
-//
-// Reading archives is Step B of v0.4.5. Until then it refuses, after checking
-// its arguments and before reading anything.
-func (m SiteManager) PrepareFiles(ctx context.Context, domain string, from FileSource, body io.Reader) (PreparedFiles, error) {
-	if _, err := site.Domain(domain); err != nil {
-		return PreparedFiles{}, err
-	}
-	if err := from.validate(); err != nil {
-		return PreparedFiles{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return PreparedFiles{}, err
-	}
-	return PreparedFiles{}, folderRefusal(site.FilesBuild)
 }

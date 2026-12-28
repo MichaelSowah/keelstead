@@ -1,0 +1,404 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// ManagementCheck is one check, whoever started it.
+func (m SiteManager) ManagementCheck(ctx context.Context, id string) (out management.FileCheck, err error) {
+	if !backup.ValidID(id) {
+		return out, site.ErrMissing
+	}
+	c, err := readCheck(filepath.Join(m.host.incoming(), checkPrefix+id))
+	if errors.Is(err, os.ErrNotExist) || err == nil && (c.bad || c.old()) {
+		return out, site.ErrMissing
+	}
+	if err != nil {
+		return out, err
+	}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		list, e := db.PreparedFiles(ctx, "")
+		if e != nil {
+			return e
+		}
+		sources, e := db.FileSources(ctx)
+		out = m.checkView(c, list, sources)
+		return e
+	})
+	return out, err
+}
+
+// checkView completes what a stopped process could not write any more.
+func (m SiteManager) checkView(c checkFile, ready []inventory.Prepared, sources map[string]site.Source) management.FileCheck {
+	r := c.rec
+	if r.View.State == "running" && !c.live {
+		r = endedCheck(r, ready)
+	}
+	if r.View.State == "ready" && r.View.Site != "" {
+		r.View.Changed = r.changed(sources[r.View.Site], m.imageNames())
+	}
+	return r.View
+}
+
+func (m SiteManager) imageNames() (names []string) {
+	for _, p := range m.phpImages() {
+		names = append(names, p.Image)
+	}
+	return names
+}
+
+// endedCheck is the result of a check whose process is gone. The inventory knows if
+// it was finished.
+func endedCheck(r checkRecord, ready []inventory.Prepared) checkRecord {
+	at := slices.IndexFunc(ready, func(p inventory.Prepared) bool { return p.ID == r.View.ID })
+	var full checkRecord
+	if at >= 0 && json.Unmarshal([]byte(ready[at].Report), &full) == nil {
+		full.Files = ready[at].Files
+		return full
+	}
+	r.View.State, r.View.Refusal, r.Files = "failed", &management.CheckRefusal{Code: "interrupted"}, ""
+	for i := range r.View.Steps {
+		if r.View.Steps[i].State == "running" {
+			r.View.Steps[i].State = "failed"
+		}
+	}
+	return r
+}
+
+// ManagementFiles is the page of a site: where files come from, which PHP
+// versions there are, and its checks.
+func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out management.SiteFiles, err error) {
+	out.PHP, out.Checks = []string{}, []management.FileCheck{}
+	for _, p := range m.phpImages() {
+		out.PHP = append(out.PHP, p.PHP)
+	}
+	checks, err := m.host.checks()
+	if err != nil {
+		return out, err
+	}
+	err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
+		out.Version = m.phpVersion(s)
+		if e := takesFiles(db, s); e != nil {
+			var code agent.Refusal
+			if !errors.As(e, &code) {
+				return e
+			}
+			if out.Reason = string(code); code == agent.Refusal(site.FilesUpgrade) {
+				out.Upgrade, e = db.NextStep()
+				return e
+			}
+			return nil
+		}
+		sources, e := db.FileSources(ctx)
+		if e != nil {
+			return e
+		}
+		out.Source = sources[s.ID]
+		ready, e := db.PreparedFiles(ctx, s.ID)
+		if e != nil {
+			return e
+		}
+		for _, c := range checks {
+			if !c.bad && !c.old() && c.rec.View.Site == s.ID {
+				out.Checks = append(out.Checks, m.checkView(c, ready, sources))
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// preparedFor gives a deployment exactly the files that its review showed. A
+// changed source, another PHP image or folders that the files do not have need
+// a new check.
+func (m SiteManager) preparedFor(ctx context.Context, db *inventory.Store, s site.Site, id string, image engine.PHPImage, writable []site.Folder) (p inventory.Prepared, err error) {
+	ready, err := db.PreparedFiles(ctx, s.ID)
+	if err != nil {
+		return p, err
+	}
+	at := slices.IndexFunc(ready, func(p inventory.Prepared) bool { return p.ID == id })
+	if at < 0 {
+		return p, agent.Refusal("prepared_changed")
+	}
+	p = ready[at]
+	source, err := db.FileSource(s.ID)
+	if err != nil {
+		return p, err
+	}
+	var r checkRecord
+	if err = json.Unmarshal([]byte(p.Report), &r); err != nil {
+		return p, err
+	}
+	if made, _ := time.Parse(time.DateTime, p.Created); time.Since(made) >= waitingTime || p.Image != image.Image || r.changed(source, m.imageNames()) != "" {
+		return p, agent.Refusal("prepared_changed")
+	}
+	list, err := tree.Read(m.host.treeRoot(), p.Files)
+	if err != nil {
+		return p, errors.Join(agent.Refusal("prepared_changed"), err)
+	}
+	for _, f := range writable {
+		if !list.HasFolder(f.Path) {
+			return p, agent.Refusal("prepared_changed")
+		}
+	}
+	return p, nil
+}
+
+// cleanFiles removes what nobody used: uploads and checks after 24 hours, more
+// than two finished checks of a site, and everything that a stopped process
+// left. What another process works on stays.
+func (m SiteManager) cleanFiles(ctx context.Context) error {
+	l := m.host
+	done, err := l.openIncoming(ctx)
+	if err != nil {
+		return busyRefusal(err)
+	}
+	defer done()
+	uploads, err := l.uploads()
+	if err != nil {
+		return err
+	}
+	for _, u := range uploads {
+		if u.Begun.IsZero() {
+			err = errors.Join(err, os.RemoveAll(u.dir))
+		}
+	}
+	checks, e := l.checks()
+	if e != nil {
+		return errors.Join(err, e)
+	}
+	ready, _, e := m.preparedRows(ctx)
+	if e != nil {
+		return errors.Join(err, e)
+	}
+	rows := map[string]bool{}
+	for _, p := range ready {
+		rows[p.ID] = true
+	}
+	kept := map[string]int{}
+	var gone []checkFile
+	var drop []string
+	live := false
+	for _, c := range checks {
+		if c.live {
+			live = true
+			delete(rows, c.rec.View.ID) // It can be the last moment of its check.
+			continue
+		}
+		if !c.bad && c.rec.View.State == "running" {
+			c.rec = endedCheck(c.rec, ready)
+			raw, _ := json.Marshal(c.rec)
+			err = errors.Join(err, os.RemoveAll(filepath.Join(c.dir, "project")), os.RemoveAll(filepath.Join(c.dir, "archive")),
+				publishWith(filepath.Join(c.dir, recordFile), func(tmp string) error { return os.WriteFile(tmp, raw, 0600) }, os.Rename))
+		}
+		v := c.rec.View
+		kind := v.Site + map[bool]string{true: "/ready", false: "/other"}[v.State == "ready"]
+		if !c.old() {
+			kept[kind]++
+		}
+		if c.old() || kept[kind] > inventory.PreparedPerSite || v.State == "ready" && v.Site != "" && !rows[v.ID] {
+			gone = append(gone, c)
+			continue
+		}
+		delete(rows, v.ID)
+	}
+	// What is left has no record of a check beside it any more.
+	for id := range rows {
+		drop = append(drop, id)
+	}
+	if len(drop) > 0 {
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		e = m.inventoryContext(short, true, func(db *inventory.Store, _ inventory.Server) error { return db.DropPrepared(drop...) })
+		cancel()
+		if e != nil {
+			// Somebody changes the server. The next clean-up removes them.
+			return errors.Join(err, ctx.Err())
+		}
+	}
+	if e = m.cleanTrees(ctx, gone, live); e != nil {
+		return errors.Join(err, e)
+	}
+	for _, c := range gone {
+		err = errors.Join(err, os.RemoveAll(c.dir))
+	}
+	return err
+}
+
+func (m SiteManager) preparedRows(ctx context.Context) (ready []inventory.Prepared, named []string, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		if ok, e := db.FilesReady(); e != nil || !ok {
+			return e
+		}
+		if ready, e = db.PreparedFiles(ctx, ""); e == nil {
+			named, e = db.NamedTrees(ctx)
+		}
+		return
+	})
+	return
+}
+
+var draftName = regexp.MustCompile(`^\.new-[0-9a-f-]{36}$`)
+
+// namedTrees are the files that a version or a check still needs. The caller
+// holds the lock of the files, so no check can use some again meanwhile.
+func (m SiteManager) namedTrees(ctx context.Context, gone []checkFile) ([]string, error) {
+	_, named, err := m.preparedRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := m.host.checks()
+	for _, c := range checks {
+		if c.rec.Files != "" && !slices.ContainsFunc(gone, func(g checkFile) bool { return g.dir == c.dir }) {
+			named = append(named, c.rec.Files)
+		}
+	}
+	return named, err
+}
+
+// cleanTrees removes the files of these checks unless something else names
+// them, and what a stopped process left without a name.
+func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile, live bool) error {
+	l := m.host
+	root := l.treeRoot()
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	// A check that publishes its files holds this lock, for a few seconds.
+	short, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	done, err := l.lockTrees(short)
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil
+		}
+		return err
+	}
+	defer done()
+	named, err := m.namedTrees(ctx, gone)
+	if err != nil {
+		return err
+	}
+	trees, drafts, err := tree.Trees(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range trees {
+		if slices.Contains(named, name) {
+			continue
+		}
+		used := slices.ContainsFunc(gone, func(c checkFile) bool { return c.rec.Files == name })
+		if !used {
+			st, e := os.Lstat(filepath.Join(root, name))
+			used = e == nil && time.Since(st.ModTime()) >= waitingTime
+		}
+		if used {
+			err = errors.Join(err, removeTree(filepath.Join(root, name)))
+		}
+	}
+	for _, name := range drafts {
+		st, e := os.Lstat(filepath.Join(root, name))
+		if e == nil && draftName.MatchString(name) && (!live || time.Since(st.ModTime()) >= waitingTime) {
+			err = errors.Join(err, removeTree(filepath.Join(root, name)))
+		}
+	}
+	return err
+}
+
+// removeTree takes the list away first, so that a tree which is only half
+// there can never count as complete.
+func removeTree(dir string) error {
+	if err := os.Remove(filepath.Join(dir, "list.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+// serveFiles cleans up every hour, and stops all checks with the agent.
+func (m SiteManager) serveFiles(ctx context.Context, tick <-chan time.Time) {
+	w := m.work()
+	base := func(ctx context.Context) { w.mu.Lock(); defer w.mu.Unlock(); w.base = ctx }
+	base(ctx)
+	defer base(nil)
+	for {
+		_ = m.cleanFiles(ctx)
+		select {
+		case <-ctx.Done():
+			w.pending.Wait()
+			return
+		case <-tick:
+		}
+	}
+}
+
+// PrepareFiles is the one way in for files: a stream of this size and SHA-256
+// for this site. A ZIP from a terminal uses it, and v0.4.6 calls it for files
+// that CI sends.
+//
+// It reads body to its end or to the first error, and never more than Size
+// bytes and one. It does not hold the lock of the server while it reads, so
+// other sites can be changed meanwhile. It changes nothing that is online: the
+// caller deploys the result as a version of its own. Cancelling ctx stops it
+// and removes what it wrote. The same files with the same PHP image are not
+// prepared twice.
+func (m SiteManager) PrepareFiles(ctx context.Context, domain string, from FileSource, body io.Reader) (PreparedFiles, error) {
+	check, err := m.PrepareArchive(ctx, domain, from, body, management.CheckInput{}, "", nil)
+	if err != nil {
+		return PreparedFiles{}, err
+	}
+	c, err := readCheck(filepath.Join(m.host.incoming(), checkPrefix+check.ID))
+	return PreparedFiles{check.ID, c.rec.Files}, err
+}
+
+// PrepareArchive does the same, with the choices and the report of a check.
+func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from FileSource, body io.Reader, in management.CheckInput, name string, report func(management.FileCheck)) (out management.FileCheck, err error) {
+	if _, err = site.Domain(domain); err != nil {
+		return out, err
+	}
+	if err = from.validate(); err != nil {
+		return out, err
+	}
+	if err = ctx.Err(); err != nil {
+		return out, err
+	}
+	o, err := m.order(ctx, withDomain(domain), in.PHP)
+	if err != nil {
+		return out, err
+	}
+	if in.Writable != nil {
+		if o.writable, err = management.WritableFolders(in.Writable); err != nil {
+			return out, folderRefusal(err)
+		}
+	} else if o.site.Active.FromFiles() {
+		if o.writable, err = o.site.Active.WritableFolders(); err != nil {
+			return out, err
+		}
+	}
+	o.rec.View.Source, o.rec.View.File = "files", name
+	o.rec.Origin, o.rec.Revision, o.rec.Size, o.rec.SHA256 = from.Origin, from.Revision, from.Size, from.SHA256
+	o.body, o.secrets, o.report = body, true, report
+	r, err := m.openCheck(ctx, o)
+	if err != nil {
+		return out, checkRefusal(err)
+	}
+	err = r.run(ctx)
+	return r.rec.View, err
+}

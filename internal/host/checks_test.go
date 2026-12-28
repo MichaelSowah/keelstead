@@ -1,0 +1,822 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/iotest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/github"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+func zipFiles(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for name, text := range files {
+		f, err := w.Create(name)
+		must(t, err)
+		_, err = io.WriteString(f, text)
+		must(t, err)
+	}
+	must(t, w.Close())
+	return b.Bytes()
+}
+
+// age makes a waiting folder older than a day.
+func (x *sourceLab) age(t *testing.T, name string) {
+	t.Helper()
+	file := filepath.Join(x.host.incoming(), name, recordFile)
+	past := time.Now().Add(-waitingTime - time.Minute).UTC()
+	data := read(t, file)
+	for _, field := range []string{"Begun", "startedAt"} {
+		var all map[string]any
+		must(t, json.Unmarshal(data, &all))
+		if view, ok := all["View"].(map[string]any); ok {
+			all = view
+		}
+		if old, ok := all[field].(string); ok {
+			data = bytes.Replace(data, []byte(old), []byte(past.Format(time.RFC3339Nano)), 1)
+		}
+	}
+	must(t, os.WriteFile(file, data, 0600))
+}
+
+func (x *sourceLab) upload(t *testing.T, data []byte) string {
+	t.Helper()
+	u := begin(t, x.SiteManager, data)
+	send(t, x.SiteManager, u, data)
+	finish(t, x.SiteManager, u.ID, data)
+	return u.ID
+}
+
+// checked starts a check and waits for it as the page does.
+func (x *sourceLab) checked(t *testing.T, id string, in management.CheckInput) management.FileCheck {
+	t.Helper()
+	c, err := x.ManagementCheckBegin(t.Context(), id, in, true)
+	must(t, err)
+	return x.wait(t, c.ID)
+}
+
+func (x *sourceLab) wait(t *testing.T, id string) management.FileCheck {
+	t.Helper()
+	x.work().pending.Wait()
+	c, err := x.ManagementCheck(t.Context(), id)
+	must(t, err)
+	return c
+}
+
+func (x *sourceLab) trees(t *testing.T) []string {
+	t.Helper()
+	trees, drafts, err := tree.Trees(x.host.treeRoot())
+	if err != nil || len(drafts) != 0 {
+		t.Fatal(drafts, err)
+	}
+	return trees
+}
+
+func (x *sourceLab) prepared(t *testing.T) (list []inventory.Prepared) {
+	t.Helper()
+	list, _, err := x.preparedRows(t.Context())
+	must(t, err)
+	return list
+}
+
+func noticeOf(c management.FileCheck, code string) []string {
+	for _, n := range c.Notices {
+		if n.Code == code {
+			return n.Items
+		}
+	}
+	return nil
+}
+
+func states(c management.FileCheck) (out string) {
+	for _, s := range c.Steps {
+		out += s.ID + ":" + s.State + " "
+	}
+	return strings.TrimSpace(out)
+}
+
+var project = map[string]string{
+	"public/index.php": "<?php", "composer.json": `{"require":{"laravel/framework":"^12"}}`, "artisan": "<?php", "vendor/acme/tool/a.php": "x", "vendor/acme/other/b.php": "x", "vendor/autoload.php": "x",
+	"database/migrations/2026_create.php": "x", "vendor/acme/tool/migrations/1.php": "x", ".env": "SECRET=1", ".env.example": "APP_NAME=x\n#OFF=1\nexport MAIL_HOST=\n",
+	"package.json": `{"scripts":{"build":"vite build"}}`, ".gitmodules": "x", "big.bin": "version https://git-lfs.github.com/spec/v1\n",
+}
+
+func TestCheckOfACommit(t *testing.T) {
+	x := newSourceLab(t)
+	x.hub.Repo("acme/shop", true)
+	id := x.hub.Push("acme/shop", "First\n\nLonger text", project)
+	x.change(t, "access-add", gitHubSecret("acme", registryToken))
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	env := x.now().ID
+	c := x.checked(t, env, management.CheckInput{Source: "git"})
+	if c.State != "ready" || c.Refusal != nil || states(c) != "get:done unpack:done packages:skipped" || c.PHP != "8.5" || c.Changed != "" || c.Site != env {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	if k := c.Commit; k == nil || k.ID != id || k.ShortID != id[:7] || k.Message != "First" || k.Author != "Ada Example" || k.URL != "https://github.com/acme/shop/commit/"+id || k.Online {
+		t.Fatalf("%+v", k)
+	}
+	if c.Files != len(project)-1 || *c.Packages != (management.Packages{State: "sent", Count: 2}) || !slices.Equal(c.Migrations, []string{"database/migrations/2026_create.php"}) {
+		t.Fatalf("%+v %+v", c, c.Packages)
+	}
+	for code, want := range map[string][]string{"left_out": {".env"}, "assets_missing": {"package.json"}, "submodules": {".gitmodules"}, "lfs": {".gitattributes"}, "variables_missing": {"APP_NAME", "MAIL_HOST"}} {
+		if got := noticeOf(c, code); !slices.Equal(got, want) {
+			t.Error(code, got)
+		}
+	}
+	if d := c.Detected; d == nil || d.Preset != "laravel" || d.Root != "public" || d.Health != "/up" || len(d.Writable) != 2 || !slices.Equal(d.Commands, []string{"php artisan package:discover"}) {
+		t.Fatalf("%+v", d)
+	}
+	rows := x.prepared(t)
+	if len(rows) != 1 || rows[0].ID != c.ID || rows[0].Revision != id || rows[0].Origin != "github" || rows[0].SHA256 == "" || rows[0].Size == 0 {
+		t.Fatalf("%+v", rows)
+	}
+	list, err := tree.Verify(t.Context(), x.host.treeRoot(), rows[0].Files)
+	must(t, err)
+	if !list.HasFolder("storage") || !list.HasFolder("bootstrap/cache") {
+		t.Fatal("the folders of the preset are missing")
+	}
+	// Nothing else stays, and nothing that is online changed.
+	left, err := os.ReadDir(filepath.Join(x.host.incoming(), checkPrefix+c.ID))
+	if err != nil || len(left) != 1 || left[0].Name() != recordFile || x.now().Active.ID != "" {
+		t.Fatal(left, err)
+	}
+	page, err := x.ManagementFiles(t.Context(), env)
+	if err != nil || page.Reason != "" || page.Source != (site.Source{Repository: "acme/shop", Branch: "main"}) || page.Version != "8.5" || !slices.Equal(page.PHP, []string{"8.4", "8.5"}) || len(page.Checks) != 1 {
+		t.Fatalf("%+v %v", page, err)
+	}
+
+	// The same commit again needs no download.
+	asked := len(x.hub.Asked())
+	again := x.checked(t, env, management.CheckInput{Source: "git", Commit: id})
+	if again.State != "ready" || again.ID == c.ID || again.Files != c.Files || states(again) != states(c) || len(again.Notices) != len(c.Notices) || !slices.Equal(again.Migrations, c.Migrations) {
+		t.Fatalf("%+v", again)
+	}
+	for _, line := range x.hub.Asked()[asked:] {
+		if strings.Contains(line, "tarball") || strings.Contains(line, "codeload") {
+			t.Fatal("downloaded again")
+		}
+	}
+	// Another PHP image is another preparation of the same tree.
+	other := x.checked(t, env, management.CheckInput{Source: "git", Commit: id, PHP: "8.4"})
+	if last := x.hub.Asked(); other.State != "ready" || !strings.Contains(last[len(last)-1], "codeload") {
+		t.Fatal(other.State, last)
+	}
+	if rows = x.prepared(t); len(rows) != 2 || len(x.trees(t)) != 1 {
+		t.Fatal("more than two finished checks", rows)
+	}
+	if _, err = x.ManagementCheck(t.Context(), c.ID); err == nil {
+		must(t, x.cleanFiles(t.Context()))
+		if _, err = x.ManagementCheck(t.Context(), c.ID); !errors.Is(err, site.ErrMissing) {
+			t.Fatal("the oldest check stays", err)
+		}
+	}
+	noToken(t, labRoot(x.SiteManager), c, again, page)
+	if leaks := x.hub.Leaks(); len(leaks) != 0 {
+		t.Fatal(leaks)
+	}
+}
+
+func TestCheckOfAZip(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	data := zipFiles(t, map[string]string{"shop/index.php": "<?php", "shop/site/app.php": "x", "__MACOSX/._a": "x"})
+	upload := x.upload(t, data)
+	in := management.CheckInput{Source: "files", Upload: upload, Writable: []management.WritableFolder{{Path: "var/cache", Kind: "version"}}}
+	c := x.checked(t, env, in)
+	if c.State != "ready" || c.File != "shop.zip" || c.Commit != nil || c.Files != 2 || c.Packages.State != "none" || c.Detected.Preset != "other" || c.Detected.Root != "." || len(c.Writable) != 1 {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	list, err := tree.Read(x.host.treeRoot(), x.prepared(t)[0].Files)
+	if err != nil || !list.HasFolder("var/cache") {
+		t.Fatal(err)
+	}
+	// The form of a new site has no site yet. The ZIP is still there for it.
+	c = x.checked(t, "", in)
+	if c.State != "ready" || c.Site != "" || len(x.prepared(t)) != 1 || len(x.trees(t)) != 1 {
+		t.Fatalf("%+v", c)
+	}
+	must(t, x.UploadCancel(t.Context(), upload))
+	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	// After a day nothing of them is left.
+	checks, err := x.host.checks()
+	must(t, err)
+	for _, c := range checks {
+		x.age(t, filepath.Base(c.dir))
+	}
+	if _, err = x.ManagementCheck(t.Context(), c.ID); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	must(t, x.cleanFiles(t.Context()))
+	if entries, _ := os.ReadDir(x.host.incoming()); len(entries) != 0 || len(x.trees(t)) != 0 || len(x.prepared(t)) != 0 {
+		t.Fatal("something stays", entries)
+	}
+}
+
+// What a version needs stays, even if the check that made it goes.
+func TestCleanKeepsFilesOfVersions(t *testing.T) {
+	x := newSourceLab(t)
+	x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))})
+	files := x.prepared(t)[0].Files
+	x.deploy(site.Release{Image: sourceImage, Folder: ".", Names: true, Tree: site.Tree{Files: files, Folders: "[]", Origin: "zip"}})
+	checks, err := x.host.checks()
+	must(t, err)
+	x.age(t, filepath.Base(checks[0].dir))
+	past := time.Now().Add(-2 * waitingTime)
+	must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), files), past, past))
+	must(t, x.cleanFiles(t.Context()))
+	if len(x.prepared(t)) != 0 || !slices.Equal(x.trees(t), []string{files}) {
+		t.Fatal("the files of the version are gone")
+	}
+}
+
+// Another check can take over the files of an old one while a clean-up runs.
+func TestCleanWhileFilesAreUsedAgain(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	c := x.checked(t, env, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))})
+	row := x.prepared(t)[0]
+	x.age(t, checkPrefix+c.ID)
+	done, err := x.host.lockTrees(t.Context())
+	must(t, err)
+	cleaned := make(chan error, 1)
+	go func() { cleaned <- x.cleanFiles(t.Context()) }()
+	// The clean-up removes the old row first and then waits for the files.
+	for deadline := time.Now().Add(5 * time.Second); len(x.prepared(t)) != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the old row stays")
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	row.ID = uuid.NewString()
+	must(t, x.inventoryContext(t.Context(), true, func(db *inventory.Store, _ inventory.Server) error { return db.SavePrepared(x.now(), row) }))
+	done()
+	must(t, <-cleaned)
+	if !slices.Equal(x.trees(t), []string{row.Files}) {
+		t.Fatal("files that are used again are gone")
+	}
+}
+
+func TestCheckRefusals(t *testing.T) {
+	x := newSourceLab(t)
+	x.hub.Repo("acme/shop", true)
+	x.hub.Push("acme/shop", "one", map[string]string{"index.php": "x"})
+	env := x.now().ID
+	if _, err := x.ManagementCheckBegin(t.Context(), env, management.CheckInput{Source: "git"}, true); err != agent.Refusal("no_repository") {
+		t.Fatal(err)
+	}
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	git := management.CheckInput{Source: "git"}
+	refused := func(name, want string, in management.CheckInput) *management.CheckRefusal {
+		t.Helper()
+		c := x.checked(t, env, in)
+		if c.State != "failed" || c.Refusal == nil || c.Refusal.Code != want || c.FinishedAt == "" || !strings.Contains(states(c), ":failed") {
+			t.Fatalf("%s: %+v %+v", name, c, c.Refusal)
+		}
+		if len(x.trees(t)) != 0 || len(x.prepared(t)) != 0 {
+			t.Fatal(name, "something stays")
+		}
+		return c.Refusal
+	}
+	refused("no token", "not_found", git)
+	x.change(t, "access-add", gitHubSecret("acme", registryToken))
+	c, err := x.ManagementCheckBegin(t.Context(), env, git, false)
+	must(t, err)
+	if c = x.wait(t, c.ID); c.Refusal == nil || c.Refusal.Code != "two_factor_required" {
+		t.Fatalf("%+v", c)
+	}
+	refused("no such commit", "not_found", management.CheckInput{Source: "git", Commit: strings.Repeat("a", 40)})
+	x.hub.Revoke(registryToken)
+	refused("revoked token", "token_refused", git)
+	if list := x.saved(t); list[0].LastCheck != "token_refused" {
+		t.Fatalf("%+v", list)
+	}
+	until := time.Now().Add(30 * time.Minute).Truncate(time.Second)
+	x.hub.Answer = func(q *http.Request) *http.Response {
+		return testutil.Reply(q, 403, []byte(`{"message":"API rate limit exceeded"}`), "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", strconv.FormatInt(until.Unix(), 10))
+	}
+	if r := refused("limit", "rate_limited", git); r.Until != until.UTC().Format(time.RFC3339) {
+		t.Fatal(r)
+	}
+	asked := len(x.hub.Asked())
+	refused("limit again", "rate_limited", git)
+	if len(x.hub.Asked()) != asked {
+		t.Fatal("asked GitHub although it refuses")
+	}
+	x.hub.Answer = nil
+
+	zipped := func(files map[string]string) management.CheckInput {
+		return management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))}
+	}
+	if r := refused("bad name", "archive_refused", zipped(map[string]string{"../a.php": "x"})); r.Reason != "unsafe_name" || r.Entry != "../a.php" {
+		t.Fatal(r)
+	}
+	x.clear(t)
+	refused("lock", "lock_missing", zipped(map[string]string{"composer.json": "{}"}))
+	x.clear(t)
+	refused("composer", "packages_unavailable", zipped(map[string]string{"composer.json": "{}", "composer.lock": "{}"}))
+	x.clear(t)
+	refused("no archive", "archive_refused", management.CheckInput{Source: "files", Upload: x.upload(t, []byte("no archive"))})
+	x.clear(t)
+	in := zipped(map[string]string{"storage": "x"})
+	in.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}}
+	if r := refused("a file in the way", "archive_refused", in); r.Reason != "folder_blocked" {
+		t.Fatal(r)
+	}
+	in.Upload, in.PHP = x.upload(t, zipFiles(t, map[string]string{"a.php": "x"})), "8.6"
+	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); planCode(err) != "no_php_image" {
+		t.Fatal(err)
+	}
+	// The helper is not there.
+	in.PHP, x.tools.archives = "", func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("not running") }
+	in.Writable = nil
+	refused("helper", "unavailable", in)
+	noToken(t, labRoot(x.SiteManager))
+}
+
+// clear cancels all uploads.
+func (x *sourceLab) clear(t *testing.T) {
+	t.Helper()
+	list, err := x.host.uploads()
+	must(t, err)
+	for _, u := range list {
+		must(t, x.UploadCancel(t.Context(), u.ID))
+	}
+}
+
+func TestCheckNeedsRoom(t *testing.T) {
+	x := newSourceLab(t)
+	free := uint64(300 << 20)
+	ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+		return backup.Capacity{Available: free}, nil
+	})
+	reserve := (backup.Capacity{Available: free}).Reserve()
+	data := zipFiles(t, map[string]string{"a.php": strings.Repeat("x", 100000)})
+	source := FileSource{Origin: "zip", Size: int64(len(data)), SHA256: sumOf(data)}
+	free = reserve + 50000 // Enough for the ZIP, not for what is in it.
+	_, err := x.PrepareFiles(ctx, x.domain, source, bytes.NewReader(data))
+	if r := resultOf(err); r.Code != "disk_full" || r.Found < 100000 || r.Limit != 50000 {
+		t.Fatal(err)
+	}
+	free = reserve + 10
+	body := bytes.NewReader(data)
+	if _, err = x.PrepareFiles(ctx, x.domain, source, body); planCode(err) != "disk_full" || body.Len() != len(data) {
+		t.Fatal(err)
+	}
+	if len(x.trees(t)) != 0 {
+		t.Fatal("files stay")
+	}
+}
+
+// slowArchives holds a check while it unpacks.
+func (x *sourceLab) slowArchives() (entered chan struct{}, release func()) {
+	entered, held := make(chan struct{}, 8), make(chan struct{})
+	open := x.tools.archives
+	x.tools.archives = func(ctx context.Context) (io.ReadWriteCloser, error) {
+		entered <- struct{}{}
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return open(ctx)
+	}
+	return entered, func() { close(held) }
+}
+
+// A check does not hold the lock of the server, and Stop leaves nothing.
+func TestCheckStops(t *testing.T) {
+	x := newSourceLab(t)
+	entered, release := x.slowArchives()
+	env := x.now().ID
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
+	c, err := x.ManagementCheckBegin(t.Context(), env, in, true)
+	must(t, err)
+	<-entered
+	if now, err := x.ManagementCheck(t.Context(), c.ID); err != nil || now.State != "running" || states(now) != "get:done unpack:running packages:waiting" {
+		t.Fatalf("%+v %v", now, err)
+	}
+	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); err != agent.Refusal("check_running") {
+		t.Fatal(err)
+	}
+	// Meanwhile the server can be changed.
+	_, err = x.Create(site.Spec{Domain: "other.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	second, err := x.ManagementCheckBegin(t.Context(), "", in, true)
+	must(t, err)
+	<-entered
+	if _, err = x.ManagementCheckBegin(t.Context(), "", in, true); err != agent.Refusal("check_limit") {
+		t.Fatal(err)
+	}
+	must(t, x.cleanFiles(t.Context())) // It leaves work in progress alone.
+	stopped, err := x.ManagementCheckStop(t.Context(), c.ID)
+	if err != nil || stopped.State != "stopped" || stopped.Refusal != nil {
+		t.Fatalf("%+v %v", stopped, err)
+	}
+	if again, err := x.ManagementCheckStop(t.Context(), c.ID); err != nil || again.State != "stopped" {
+		t.Fatal(again, err)
+	}
+	release()
+	if second = x.wait(t, second.ID); second.State != "ready" || len(x.trees(t)) != 1 || len(x.prepared(t)) != 0 {
+		t.Fatalf("%+v", second)
+	}
+	if left, _ := os.ReadDir(filepath.Join(x.host.incoming(), checkPrefix+c.ID)); len(left) != 1 {
+		t.Fatal(left)
+	}
+}
+
+// The agent ends while a check goes on.
+func TestCheckEndsWithTheAgent(t *testing.T) {
+	x := newSourceLab(t)
+	entered, _ := x.slowArchives()
+	ctx, stop := context.WithCancel(t.Context())
+	served := make(chan struct{})
+	go func() { defer close(served); x.serveFiles(ctx, nil) }()
+	for {
+		w := x.work()
+		w.mu.Lock()
+		ready := w.base != nil
+		w.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	c, err := x.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}, true)
+	must(t, err)
+	<-entered
+	stop()
+	<-served
+	if c, err = x.ManagementCheck(t.Context(), c.ID); err != nil || c.State != "failed" || c.Refusal.Code != "interrupted" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+// A power cut can come at every moment. The record then still says "running",
+// but no process holds it.
+func TestCheckAfterAPowerCut(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
+	c := x.checked(t, env, in)
+	dir := filepath.Join(x.host.incoming(), checkPrefix+c.ID)
+	back := func() {
+		t.Helper()
+		f, err := readCheck(dir)
+		must(t, err)
+		f.rec.View.State, f.rec.View.FinishedAt = "running", ""
+		f.rec.Files = ""
+		raw, err := json.Marshal(f.rec)
+		must(t, err)
+		must(t, os.WriteFile(filepath.Join(dir, recordFile), raw, 0600))
+		must(t, os.WriteFile(filepath.Join(dir, "archive"), []byte("x"), 0600))
+		must(t, os.MkdirAll(filepath.Join(dir, "project", "a"), 0700))
+	}
+	// After the inventory was written, the check is complete.
+	back()
+	for range 2 {
+		if now, err := x.ManagementCheck(t.Context(), c.ID); err != nil || now.State != "ready" || now.Files != 1 {
+			t.Fatalf("%+v %v", now, err)
+		}
+		must(t, x.cleanFiles(t.Context()))
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 || len(x.trees(t)) != 1 {
+		t.Fatal(left)
+	}
+	// Before that it is not, and its files have no owner.
+	must(t, x.inventoryContext(t.Context(), true, func(db *inventory.Store, _ inventory.Server) error { return db.DropPrepared(c.ID) }))
+	back()
+	if now, err := x.ManagementCheck(t.Context(), c.ID); err != nil || now.State != "failed" || now.Refusal.Code != "interrupted" {
+		t.Fatalf("%+v %v", now, err)
+	}
+	d, err := tree.Begin(x.host.treeRoot())
+	must(t, err)
+	must(t, d.Folder("half"))
+	past := time.Now().Add(-2 * waitingTime)
+	must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), x.oneTree(t)), past, past))
+	must(t, x.cleanFiles(t.Context()))
+	if len(x.trees(t)) != 0 {
+		t.Fatal("files without an owner stay")
+	}
+	if again := x.checked(t, env, in); again.State != "ready" {
+		t.Fatalf("%+v", again.Refusal)
+	}
+	// A folder without a record is one that was just made.
+	must(t, os.Mkdir(filepath.Join(x.host.incoming(), checkPrefix+uuid.NewString()), 0700))
+	must(t, os.Mkdir(filepath.Join(x.host.incoming(), uploadPrefix+uuid.NewString()), 0700))
+	must(t, x.cleanFiles(t.Context()))
+	if entries, _ := os.ReadDir(x.host.incoming()); len(entries) != 3 { // Upload, failed check, ready check.
+		t.Fatal(entries)
+	}
+}
+
+func (x *sourceLab) oneTree(t *testing.T) string {
+	t.Helper()
+	trees, _, err := tree.Trees(x.host.treeRoot())
+	if err != nil || len(trees) != 1 {
+		t.Fatal(trees, err)
+	}
+	return trees[0]
+}
+
+func TestPreparedChanged(t *testing.T) {
+	x := newSourceLab(t)
+	x.hub.Repo("acme/shop", false)
+	x.hub.Push("acme/shop", "one", map[string]string{"index.php": "x", "storage/a": "x"})
+	first := site.Source{Repository: "acme/shop", Branch: "main"}
+	x.source(t, first)
+	env := x.now().ID
+	c := x.checked(t, env, management.CheckInput{Source: "git"})
+	image, err := x.phpImage("8.5")
+	must(t, err)
+	ask := func(id string, change func(*[]site.Folder)) (p inventory.Prepared, err error) {
+		folders, use := []site.Folder{{Path: "storage", Kept: true}}, image
+		if change != nil {
+			change(&folders)
+		}
+		must(t, x.deploymentRead(t.Context(), env, func(db *inventory.Store, s site.Site) error {
+			p, err = x.preparedFor(t.Context(), db, s, id, use, folders)
+			return nil
+		}))
+		return
+	}
+	if p, err := ask(c.ID, nil); err != nil || p.ID != c.ID {
+		t.Fatal(err)
+	}
+	stale := agent.Refusal("prepared_changed")
+	if _, err = ask(uuid.NewString(), nil); err != stale {
+		t.Fatal(err)
+	}
+	if _, err = ask(c.ID, func(f *[]site.Folder) { *f = append(*f, site.Folder{Path: "cache"}) }); err != stale {
+		t.Fatal(err)
+	}
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "next"})
+	if _, err = ask(c.ID, nil); err != stale {
+		t.Fatal(err)
+	}
+	if now := x.wait(t, c.ID); now.State != "ready" || now.Changed != "prepared_changed" {
+		t.Fatalf("%+v", now)
+	}
+	x.source(t, first)
+	if _, err = ask(c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	// This release has another image for the same PHP version.
+	old := image
+	image.Image = "ghcr.io/keelstead/php@sha256:" + strings.Repeat("6", 64)
+	if _, err = ask(c.ID, nil); err != stale {
+		t.Fatal(err)
+	}
+	image = old
+	must(t, os.RemoveAll(filepath.Join(x.host.treeRoot(), x.oneTree(t))))
+	if _, err = ask(c.ID, nil); !errors.Is(err, stale) {
+		t.Fatal(err)
+	}
+}
+
+func TestSourceOfASite(t *testing.T) {
+	x := newSourceLab(t)
+	next := site.Source{Repository: "acme/shop", Branch: "main", Folder: "app"}
+	p, j, r := x.sourceJob(t, next)
+	if *p.CurrentSource != (site.Source{}) || *p.Source != next {
+		t.Fatalf("%+v", p)
+	}
+	x.source(t, site.Source{Repository: "acme/other", Branch: "main"})
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || out.Info != "stale_plan" {
+		t.Fatal(out)
+	}
+	x.source(t, next)
+	before := x.now()
+	x.source(t, site.Source{}) // Back to ZIP files.
+	if now := x.now(); now.Revision != before.Revision || now.Active != before.Active {
+		t.Fatal("something online changed")
+	}
+	// A site from an image stays one.
+	x.deploy(site.Release{Image: sourceImage, Folder: "public", Names: true})
+	in := management.Selection{Source: &next}
+	if _, _, err := x.ManagementDeployment(t.Context(), before.ID, management.SaveSource, in); planCode(err) != string(site.FilesImage) {
+		t.Fatal(err)
+	}
+	page, err := x.ManagementFiles(t.Context(), before.ID)
+	if err != nil || page.Reason != string(site.FilesImage) || page.Upgrade != "" {
+		t.Fatalf("%+v %v", page, err)
+	}
+	if _, err = x.ManagementCheckBegin(t.Context(), before.ID, management.CheckInput{Source: "git"}, true); planCode(err) != string(site.FilesImage) {
+		t.Fatal(err)
+	}
+}
+
+func TestFilesBeforeTheUpgrade(t *testing.T) {
+	h := setupHostLab(t, 32)
+	s, err := h.Create(site.Spec{Domain: "store.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	page, err := h.ManagementFiles(t.Context(), s.ID)
+	if err != nil || page.Reason != string(site.FilesUpgrade) || page.Upgrade == "" {
+		t.Fatalf("%+v %v", page, err)
+	}
+	if _, err = h.UploadBegin(t.Context(), management.UploadInput{Name: "a.zip", Size: 1}); planCode(err) != string(site.FilesUpgrade) {
+		t.Fatal(err)
+	}
+	if _, err = h.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "git", Repository: "acme/shop"}, true); planCode(err) != string(site.FilesUpgrade) {
+		t.Fatal(err)
+	}
+	must(t, h.cleanFiles(t.Context()))
+}
+
+func TestCommits(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	if _, err := x.ManagementCommits(t.Context(), env, true, true); err != agent.Refusal("no_repository") {
+		t.Fatal(err)
+	}
+	x.hub.Repo("acme/shop", true)
+	first := x.hub.Push("acme/shop", "one", map[string]string{"index.php": "1"})
+	x.change(t, "access-add", gitHubSecret("acme", registryToken))
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	if _, err := x.ManagementCommits(t.Context(), env, false, false); err != agent.Refusal("two_factor_required") {
+		t.Fatal(err)
+	}
+	list, err := x.ManagementCommits(t.Context(), env, false, true)
+	if err != nil || len(list.Items) != 1 || list.Items[0].ID != first || list.Online != nil || list.More || list.CheckedAt == "" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	// The first one goes online.
+	release := commitOf(t, x.SiteManager, "one")
+	release.Tree.Origin, release.Tree.Revision = "github", first
+	x.deploy(release)
+	second := x.hub.Push("acme/shop", "two", nil)
+	asked := len(x.hub.Asked())
+	list, err = x.ManagementCommits(t.Context(), env, true, true) // The button, seconds later.
+	if err != nil || len(x.hub.Asked()) != asked || len(list.Items) != 0 || list.Online == nil || list.Online.ID != first || !list.Online.Online {
+		t.Fatalf("%+v %v", list, err)
+	}
+	older := func(d time.Duration) {
+		c := &x.work().commits
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		a := c.lists[env]
+		a.at = a.at.Add(-d)
+		c.lists[env] = a
+	}
+	older(commitsPause)
+	if list, err = x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) != asked {
+		t.Fatal("asked again before five minutes", err)
+	}
+	if list, err = x.ManagementCommits(t.Context(), env, true, true); err != nil || len(list.Items) != 1 || list.Items[0].ID != second || list.Online == nil {
+		t.Fatalf("%+v %v", list, err)
+	}
+	older(commitsAge)
+	asked = len(x.hub.Asked())
+	if _, err = x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) == asked {
+		t.Fatal("never asks again", err)
+	}
+	// Another source has another list at once.
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "gone"})
+	if _, err = x.ManagementCommits(t.Context(), env, false, true); planCode(err) != github.NotFound {
+		t.Fatal(err)
+	}
+	for i := range github.Commits + 5 {
+		x.hub.Push("acme/shop", strconv.Itoa(i), nil)
+	}
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	older(commitsPause)
+	if list, err = x.ManagementCommits(t.Context(), env, true, true); err != nil || len(list.Items) != github.Commits || !list.More {
+		t.Fatal(len(list.Items), list.More, err)
+	}
+}
+
+// Files that CI or a terminal sends use the same way.
+func TestPrepareFiles(t *testing.T) {
+	x := newSourceLab(t)
+	data := zipFiles(t, map[string]string{"index.php": "x"})
+	from := FileSource{Origin: "ci", Revision: strings.Repeat("a", 40), Size: int64(len(data)), SHA256: sumOf(data)}
+	got, err := x.PrepareFiles(t.Context(), x.domain, from, bytes.NewReader(data))
+	if err != nil || got.ID == "" || !slices.Equal(x.trees(t), []string{got.Files}) {
+		t.Fatal(got, err)
+	}
+	// The body is read before anybody can say that nothing is needed.
+	body := bytes.NewReader(data)
+	again, err := x.PrepareFiles(t.Context(), x.domain, from, body)
+	if err != nil || again.Files != got.Files || again.ID == got.ID || body.Len() != 0 {
+		t.Fatal(again, err, body.Len())
+	}
+	broken := errors.New("connection lost")
+	for name, c := range map[string]struct {
+		body io.Reader
+		size int64
+		sum  string
+		want string
+	}{
+		"short":     {bytes.NewReader(data[1:]), from.Size, from.SHA256, "wrong_size"},
+		"long":      {io.MultiReader(bytes.NewReader(data), strings.NewReader("x")), from.Size, from.SHA256, "wrong_size"},
+		"other sum": {bytes.NewReader(data), from.Size, sumOf(nil), "wrong_sum"},
+		"broken":    {io.MultiReader(bytes.NewReader(data[:10]), iotest.ErrReader(broken)), from.Size, from.SHA256, "unavailable"},
+	} {
+		f := from
+		f.Size, f.SHA256, f.Revision = c.size, c.sum, strings.Repeat("b", 40)
+		if _, err := x.PrepareFiles(t.Context(), x.domain, f, c.body); planCode(err) != c.want {
+			t.Error(name, err)
+		}
+	}
+	// Cancelling ends a body that says nothing, and removes what came.
+	ctx, cancel := context.WithCancel(t.Context())
+	silent, feed := io.Pipe()
+	go func() { _, _ = feed.Write(data[:10]); cancel() }()
+	from.Revision = strings.Repeat("c", 40)
+	if _, err = x.PrepareFiles(ctx, x.domain, from, silent); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	checks, err := x.host.checks()
+	must(t, err)
+	for _, c := range checks {
+		if left, _ := os.ReadDir(c.dir); len(left) != 1 || c.live {
+			t.Fatal(left)
+		}
+	}
+	if len(x.trees(t)) != 1 {
+		t.Fatal("more files")
+	}
+}
+
+func TestPackagesOfAProject(t *testing.T) {
+	x := newSourceLab(t)
+	x.change(t, "access-add", composerSecret("repo.example.com", "ada", registryToken))
+	x.change(t, "access-add", composerSecret("cdn.example.com", "", ""))
+	env := x.now().ID
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"composer.json": "{}", "composer.lock": "{}", "bin/run": "x"}))}
+	var asked packageRequest
+	x.tools.packages = func(ctx context.Context, d *tree.Draft, p packageRequest, step func(string)) (packageReport, error) {
+		asked = p
+		step("download")
+		if a, ok, err := p.Hosts(ctx, "repo.example.com"); err != nil || !ok || a.User != "ada" || string(a.Secret) != registryToken {
+			t.Error("no secret", err)
+		}
+		if a, ok, err := p.Hosts(ctx, "cdn.example.com"); err != nil || !ok || len(a.Secret) != 0 {
+			t.Error("the host is not allowed", err)
+		}
+		if _, ok, err := p.Hosts(ctx, "evil.example.com"); err != nil || ok {
+			t.Error("an unknown host is allowed", err)
+		}
+		if st, err := os.Stat(p.Project); err != nil || st.Mode().Perm() != 0700 || string(read(t, filepath.Join(p.Project, "bin/run"))) != "x" {
+			t.Error("the project is not there", err)
+		}
+		return packageReport{Count: 87, Plugins: []string{"acme/plugin"}, Scripts: []string{"post-install-cmd"}}, d.File("vendor/autoload.php", false, 1, strings.NewReader("x"))
+	}
+	c := x.checked(t, env, in)
+	if c.State != "ready" || *c.Packages != (management.Packages{State: "installed", Count: 87}) || states(c) != "get:done unpack:done packages:done" || !slices.Equal(noticeOf(c, "plugins_skipped"), []string{"acme/plugin", "post-install-cmd"}) {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	if asked.Site.ID != env || asked.Image.PHP != "8.5" || asked.Job != c.ID {
+		t.Fatalf("%+v", asked)
+	}
+	if list, err := tree.Read(x.host.treeRoot(), x.prepared(t)[0].Files); err != nil || !list.HasFolder("vendor") {
+		t.Fatal(err)
+	}
+	for _, a := range x.saved(t) {
+		if !slices.Equal(a.Sites, []string{x.domain}) {
+			t.Errorf("%+v", a)
+		}
+	}
+	if _, err := os.Stat(asked.Project); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the copy for Composer stays", err)
+	}
+	// Without two-factor login the secret stays locked.
+	x.tools.packages = func(ctx context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
+		_, _, err := p.Hosts(ctx, "repo.example.com")
+		return packageReport{}, err
+	}
+	in.PHP = "8.4"
+	c, err := x.ManagementCheckBegin(t.Context(), env, in, false)
+	must(t, err)
+	if c = x.wait(t, c.ID); c.Refusal == nil || c.Refusal.Code != "two_factor_required" {
+		t.Fatalf("%+v", c.Refusal)
+	}
+	noToken(t, labRoot(x.SiteManager), c)
+}
