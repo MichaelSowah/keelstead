@@ -30,7 +30,7 @@ func TestDashboardRecoveryBeforeFirstJob(t *testing.T) {
 			if management.StageVerb(op) != op || op == "stage-retire" {
 				target = stage.ID
 			}
-			j := agent.Job{ID: uuid.NewString(), Operation: op}
+			j := agent.Job{ID: uuid.NewString(), Operation: op, Binding: agent.Binding{Environment: target}}
 			must(t, m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 				j.Server = h.ID
 				inv, err := db.InventoryID()
@@ -41,8 +41,8 @@ func TestDashboardRecoveryBeforeFirstJob(t *testing.T) {
 				return db.BeginRequest(j.ID, op, target, j.Fingerprint)
 			}))
 			got := m.Recover(j)
-			if op == "stage-promote" && got.State != agent.Review {
-				t.Errorf("expected review before intent, got %+v", got)
+			if op == "stage-promote" && got != (agent.Result{State: agent.Failed, Info: "refused before changes"}) {
+				t.Errorf("a promotion that did nothing: %+v", got)
 			}
 			check := func() {
 				t.Helper()

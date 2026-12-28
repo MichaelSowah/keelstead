@@ -181,7 +181,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "restart" || op == "rollback" {
+		if op == "restart" || op == "rollback" || op == "stage-promote" {
 			st, info, e := s.RestartOutcome(id)
 			if e != nil {
 				return e
@@ -527,14 +527,15 @@ func (s *Store) stoppedStage(request string) (string, error) {
 	return code, err
 }
 
-// RestartOutcome reads the end of a restart or a rollback that did not switch.
+// RestartOutcome reads the end of a restart, a rollback or a promotion that did
+// not switch. Only its commands can have changed data, and they say so.
 func (s *Store) RestartOutcome(id string) (state, result string, err error) {
 	jobs, err := s.RequestJobs(id)
 	if err != nil {
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if j.Open() || j.Operation == "site.private" && j.Step == "ready" {
+		if j.Open() || j.Operation == "site.private" && j.Step == "ready" || j.Operation == "site.migrate" {
 			return "review", "interrupted request: inspect journal and site state", nil
 		}
 	}

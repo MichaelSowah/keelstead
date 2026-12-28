@@ -1094,9 +1094,6 @@ func TestPromotionCommandStops(t *testing.T) {
 				want = "command_unknown"
 			}
 			wanted := agent.Result{State: agent.Failed, Info: want}
-			if line == syncLine && step == "remove" {
-				wanted = interrupted // As without commands, site reconcile ends it.
-			}
 			if out != wanted || h.Recover(j) != out || len(h.docker.deploy.started) != started {
 				t.Fatal(line, step, out, h.results(t, j.ID))
 			}

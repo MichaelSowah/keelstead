@@ -201,3 +201,51 @@ func TestStagingRepeatsFiles(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// A promotion whose agent is killed at any call to the engine before the switch
+// ends by itself: nothing of it is left, production goes on, and the next one
+// needs no terminal.
+func TestPromotionIsKilled(t *testing.T) {
+	for _, set := range []site.CommandSet{{Files: []site.Command{oldCache}}, {Commands: projectSet().Commands, Files: []site.Command{oldCache}}} {
+		x := newDeployLab(t, oldCache)
+		x.save(t, x.domain, set)
+		prod := x.now()
+		x.staged(t)
+		x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+		connect := x.connect
+		try := func(name string) {
+			t.Helper()
+			j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+			x.killed(t, j, r)
+			x.connect, x.docker.deploy.at, x.docker.starting = connect, nil, nil
+			started := len(x.docker.deploy.started)
+			out := x.Recover(j)
+			if out.State != agent.Failed || x.Recover(j) != out || len(x.docker.deploy.started) != started {
+				t.Fatal(name, out)
+			}
+			now := x.now()
+			if now.Active != prod.Active || now.Revision != prod.Revision || now.Candidate.Open() || len(x.docker.deploy.runs) != 0 || x.planned(t) != 0 {
+				t.Fatalf("%s: %+v", name, now)
+			}
+			if _, _, err := x.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); err != nil {
+				t.Fatal(name, "the next one", err)
+			}
+		}
+		for _, step := range []string{"create", "start", "ended", "output", "remove"} {
+			x.docker.deploy.at = func(at, line string) {
+				if at == step && line == oldCache.Text {
+					panic("killed")
+				}
+			}
+			try("file command " + step)
+		}
+		x.docker.starting = func() error { panic("killed") }
+		try("web server")
+		x.connect = func() (candidateEngine, error) { return bridgeDocker{x.docker, func() { panic("killed") }}, nil }
+		try("before the switch")
+		x.docker.deploy.at = nil
+		if s := applyDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{}); s.Revision != 2 {
+			t.Fatal(s.Revision)
+		}
+	}
+}
