@@ -184,8 +184,8 @@ func (k *keptWalk) below(dir *os.File, rel string, depth int) error {
 				return err
 			}
 		}
-		if end == io.EOF {
-			return nil
+		if end == io.EOF || errors.Is(end, unix.ENOENT) {
+			return nil // Linux says the second when somebody removed the folder.
 		} else if end != nil {
 			return end
 		}
