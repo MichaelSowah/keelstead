@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
+import { commandForm, databaseNote, finishedNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
@@ -121,6 +121,7 @@ test('the result of a job names what happened', () => {
 })
 
 test('a promotion that stopped after its migration says what stays and why', () => {
+  for (const operation of ['update', 'rollback', 'stage-promote', 'restart']) assert.match(jobResult('failed', 'removal_pending', operation), /^Docker has not yet removed a version that failed\./)
   // The files of a promotion were checked for its staging copy.
   assert.match(jobResult('failed', 'prepared_changed', 'stage-promote'), /staging copy changed\. Nothing was promoted/)
   assert.match(jobResult('failed', 'file_command_failed', 'stage-promote'), /nothing was promoted/)
@@ -193,6 +194,8 @@ test('needs attention takes the fresher answer about failing jobs', () => {
   assert.deepEqual(failingJobs({}), [])
 })
 test('the update names the database only when the commands get it', () => {
+  assert.equal(finishedNote('php a'), 'Already finished for this version: php a. It runs again with this deployment. Leave it out if it must not run twice.')
+  assert.equal(finishedNote('php a', true), 'Already finished for this version: php a. Promoting again runs it again.')
   assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
   assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
 })

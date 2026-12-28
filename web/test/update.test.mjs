@@ -67,6 +67,9 @@ test('a failed update reports what happened without guessing which revision is l
   const pull = updateView(job('failed', 'image_pull_failed', stages('done', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
   assert.doesNotMatch(pull.text, /still on revision|r7/)
   assert.match(pull.text, /pull or verify/)
+  // Refused before the first stage: none of them failed.
+  const early = updateView(job('failed', 'stale_plan', stages('skipped', 'skipped', 'skipped', 'skipped')), 'shop.test')
+  assert.deepEqual([early.title, early.steps.map((x) => x.state)], ['The site changed during the update', ['skipped', 'skipped', 'skipped']])
   const changed = updateView(job('failed', 'stale_plan', stages('skipped', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
   assert.equal(changed.title, 'The site changed during the update')
   assert.deepEqual(changed.actions, ['overview'])

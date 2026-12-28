@@ -477,7 +477,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>
-    <PlanCommands v-if="listed" :review="listed" :choose="action === 'activate'" :disabled="busy || uncertain" @include="include" />
+    <PlanCommands v-if="listed" :review="listed" :choose="action === 'activate'" :promotion="promotion" :disabled="busy || uncertain" @include="include" />
     <div v-if="clone && action !== 'stage-prepare' && review">
       <h3>After creation</h3>
       <p>The new copy starts with empty uploads and manual retirement. Each change needs a separate review.</p>
