@@ -110,10 +110,12 @@ func TestFolderPage(t *testing.T) {
 	cache := []site.Folder{{Path: "bootstrap/cache"}}
 	h.deploy(commitOf(t, h.SiteManager, "two", cache...))
 	refusedWith(t, send(management.DeleteFolder, drop), "writable_used")
+	h.deploy(commitOf(t, h.SiteManager, "three", cache...))
+	// By one that waits.
 	waiting, err := h.launch(commitOf(t, h.SiteManager, "one"))
 	must(t, err)
+	refusedWith(t, send(management.DeleteFolder, drop), "writable_used")
 	must(t, h.Discard(h.domain, waiting.ID))
-	h.deploy(commitOf(t, h.SiteManager, "three", cache...))
 	// And by a cron job of the first version that still runs.
 	kept := filepath.Join(h.host.sites, s.ID, s.ID, keptFolders)
 	h.docker.mounts = []string{filepath.Join(kept, "storage")}
