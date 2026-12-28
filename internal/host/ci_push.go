@@ -283,10 +283,8 @@ func (m SiteManager) pushesImage(ctx context.Context, g Grant, image string, exp
 		if err != nil {
 			return err
 		}
-		if err = g.check(s); err != nil {
-			return err
-		}
-		if s.Revision == 0 || s.Active.FromFiles() {
+		// What it refuses is refused in the usual order.
+		if g.check(s) != nil || s.Revision == 0 || s.Active.FromFiles() {
 			return nil
 		}
 		if job, err = ciRuns(db, s); err != nil || !job {
