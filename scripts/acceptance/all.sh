@@ -58,13 +58,14 @@ labs=(
   'files files.py saved' 'files files.py promote 0' 'files files.py promote 1' 'files files.py promote 2'
   'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
   'files files.py away live' 'files files.py away plain' 'files files.py answers'
+  'files pushes.py steps' 'files pushes.py kill 0' 'files pushes.py kill 1' 'files pushes.py kill 2' 'files pushes.py kill 3'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=33 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=34 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
