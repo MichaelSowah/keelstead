@@ -36,6 +36,7 @@ type siteTools struct {
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// fileCommands runs the commands that create the files of a new version.
 	fileCommands func(context.Context, *inventory.Store, site.Site, site.Environment) error
+	packages     packageTools
 }
 
 func (t siteTools) scheduler() scheduler {

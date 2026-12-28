@@ -100,6 +100,9 @@ func (d *Draft) Discard() error {
 	return err
 }
 
+// Size is what the draft holds until now.
+func (d *Draft) Size() (entries int, bytes int64) { return len(d.list.Entries), d.list.Bytes }
+
 // add checks an entry before anything of it is on the disk, and makes the
 // folders above it. A failed draft accepts nothing more.
 func (d *Draft) add(e Entry) (string, error) {

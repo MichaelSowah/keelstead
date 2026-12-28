@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -17,8 +18,51 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/routing"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
+
+// packageRequest asks for the Composer packages of one project.
+type packageRequest struct {
+	Site site.Site
+	// Project is the unpacked project, in a private folder of root. Composer
+	// gets a copy, never the folder itself.
+	Project string
+	// Image is the PHP image that the site will use.
+	Image engine.PHPImage
+	// Job is a new UUID.
+	Job string
+	// Hosts tells what the operator saved for a host. All of GitHub is
+	// github.com. It is asked for hosts that the project needs, and for one that
+	// a package host sends Composer to.
+	Hosts func(ctx context.Context, host string) (access packageAccess, ok bool, err error)
+}
+
+// packageAccess is an entry of the operator. Secret is empty for a host that is
+// only allowed. It is overwritten when the packages are installed, so give a
+// copy of its own.
+type packageAccess struct {
+	User   string
+	Secret []byte
+}
+
+// packageReport is what the review names. Plugins and Scripts did not run.
+type packageReport struct {
+	Count            int
+	Plugins, Scripts []string
+}
+
+// installPackages runs Composer for a project and adds the folder vendor to the
+// draft, and nothing else. It waits until no other Composer runs on this server
+// and tells step where it is: wait, check, download, finish. Its refusals are a
+// composer.Refusal together with its code as an agent.Refusal. Whatever
+// happens, no container, network, open address or secret of it stays behind. A
+// draft that got only a part of the packages is of no use any more.
+func (m SiteManager) installPackages(ctx context.Context, d *tree.Draft, in packageRequest, step func(string)) (packageReport, error) {
+	return m.composerPackages(ctx, d, in, step)
+}
 
 var environment = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C", "DEBIAN_FRONTEND=noninteractive"}
 

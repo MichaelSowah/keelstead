@@ -64,7 +64,7 @@ func Doctor() []Check {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 	}
 	checks = append(checks, Services()...)
-	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)},
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(),
 		Check{"Time synchronisation", clockHealth(kernelClockError)})
 }
 

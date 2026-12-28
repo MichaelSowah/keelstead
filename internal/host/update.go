@@ -452,7 +452,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 			return err
 		}
 	}
-	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepFolderChecks(ctx, db, h, others))
+	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepFolderChecks(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err
