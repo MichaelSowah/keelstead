@@ -260,7 +260,6 @@ def whole(web):
     act(web, 'stage-create', env, {'stageDomain': 'stage.test', 'baselineId': body['baselineId']})
     stage = Site('stage.test').id()
     third = web.zipped('shop.zip', changed(3, more), env)
-    act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
     [[digest]] = query("select substr(image,instr(image,'@')+1) from candidates where job_id=?", deployment('shop.test'))
     for choice in [{'digest': digest}, {'preparedId': third['id']}]:
         act(web, 'stage-launch', stage, choice)
@@ -370,7 +369,6 @@ def saved(web):
     assert status == 200, body
     act(web, 'stage-create', env, {'stageDomain': 'stage.test', 'baselineId': body['baselineId']})
     stage = Site('stage.test').id()
-    act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
     third = web.zipped('shop.zip', changed(3), env)
     act(web, 'stage-launch', stage, {'preparedId': third['id']})
     act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
@@ -612,7 +610,6 @@ def promoted(web, first):
             assert status == 200, body
             act(web, 'stage-create', env, {'stageDomain': copy, 'baselineId': body['baselineId']})
             stage = Site(copy).id()
-            act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
             check = web.zipped('shop.zip', changed('new', {'glueful': tool}), env)
             act(web, 'stage-launch', stage, {'preparedId': check['id']})
             act(web, 'stage-activate', stage, {'candidateId': record(Site(copy))[3][1], 'visibility': 'local'})

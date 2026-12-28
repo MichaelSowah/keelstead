@@ -12,13 +12,15 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 const filesStage = "stage.test"
 
-// staged makes a staging copy of the site without starting anything in it.
+// staged makes a staging copy of the site without starting anything in it. The
+// images of Keelstead need no approval of their own there.
 func (x *deployLab) staged(t *testing.T) site.Site {
 	t.Helper()
 	in := management.Selection{StageDomain: filesStage}
@@ -27,7 +29,11 @@ func (x *deployLab) staged(t *testing.T) site.Site {
 	must(t, err)
 	in.Baseline = facts.BaselineID
 	applyDeployment(t, x.SiteManager, prod, "stage-create", in)
-	return applyDeployment(t, x.SiteManager, x.stage(t), "stage-approve-repository", management.Selection{Repository: prod.Repository})
+	st := x.stage(t)
+	if st.Repository == "" || st.Repository != prod.Repository {
+		t.Fatalf("%q instead of %q", st.Repository, prod.Repository)
+	}
+	return st
 }
 
 func (x *deployLab) stage(t *testing.T) site.Site {
@@ -50,6 +56,44 @@ func (x *deployLab) stageRefused(t *testing.T, in management.Selection, code str
 	t.Helper()
 	if _, _, err := x.ManagementDeployment(t.Context(), x.stage(t).ID, "stage-launch", in); planCode(err) != code {
 		t.Fatalf("%v instead of %s", err, code)
+	}
+}
+
+// Only an image of Keelstead's own list that runs a site from files brings its
+// approval. An image that the owner chose is approved for staging by the owner.
+func TestStagingApprovesOnlyKeelsteadsImages(t *testing.T) {
+	x := newDeployLab(t)
+	prod := x.now()
+	copied := func() site.Site {
+		t.Helper()
+		b, err := x.CloneBaseline(prod.Domain, filesStage, prod.Revision, "")
+		must(t, err)
+		st, err := x.AllocateStaging(t.Context(), prod.Domain, filesStage, b.ID)
+		must(t, err)
+		if st.Repository != x.stage(t).Repository {
+			t.Fatalf("%q", st.Repository)
+		}
+		return st
+	}
+	// The site runs an image that is not on the list.
+	images := x.tools.images
+	x.tools.images = func() []engine.PHPImage {
+		return slices.DeleteFunc(images(), func(p engine.PHPImage) bool { return p.Image == prod.Active.Image })
+	}
+	if st := copied(); st.Repository != "" {
+		t.Fatalf("%q", st.Repository)
+	}
+	// Another try finishes the same copy, and approves once.
+	x.tools.images = images
+	for range 2 {
+		if st := copied(); st.Repository != prod.Repository {
+			t.Fatalf("%q", st.Repository)
+		}
+	}
+	// The same image without files is one that the owner chose.
+	prod.Active.Tree = site.Tree{}
+	if x.runsOwnImage(prod) {
+		t.Fatal("approves a chosen image")
 	}
 }
 
