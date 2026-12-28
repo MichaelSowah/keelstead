@@ -104,10 +104,12 @@ func (v Files) Workflow() (string, bool) {
 		return "", false
 	}
 	branch := "format('refs/heads/{0}', github.event.repository.default_branch)"
+	ref := "${{ " + branch + " }}"
 	if SafeBranch(v.Branch) {
 		branch = "'refs/heads/" + v.Branch + "'"
+		ref = branch
 	}
-	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(place(files, v.Path(), v.Domain, v.Domain, v.InRepository)), true
+	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@REF@", ref, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(place(files, v.Path(), v.Domain, v.Domain, v.InRepository)), true
 }
 
 // File is one file of a project, by its path there.

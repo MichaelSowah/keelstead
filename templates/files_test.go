@@ -83,6 +83,43 @@ func TestFilesBranch(t *testing.T) {
 	}
 }
 
+// An if: of GitHub does not see the difference between Main and main. So the shell
+// compares the exact name before anything is built, and again in the job that has
+// the key.
+func TestWorkflowsCompareTheExactBranch(t *testing.T) {
+	named := phpShop
+	named.Branch = "main"
+	const standard = "${{ format('refs/heads/{0}', github.event.repository.default_branch) }}"
+	for _, inRepository := range []bool{false, true} {
+		one, two, three := shop, phpShop, named
+		one.InRepository, two.InRepository, three.InRepository = inRepository, inRepository, inRepository
+		image, _ := one.Workflow()
+		files, _ := two.Workflow()
+		branch, _ := three.Workflow()
+		for text, want := range map[string]string{image: standard, files: standard, branch: "refs/heads/main"} {
+			var w workflow
+			if err := yaml.Unmarshal([]byte(text), &w); err != nil || w.Env["BRANCH_REF"] != want {
+				t.Fatal(err, w.Env)
+			}
+			for _, job := range []string{"build", "deploy"} {
+				check := w.Jobs[job].Steps[0]
+				if check.Name != "Check the branch" || check.Run == "" || check.If != "" || len(check.Env) != 0 {
+					t.Error(job, "begins with", check)
+					continue
+				}
+				for ref, ok := range map[string]bool{"refs/heads/main": true, "refs/heads/Main": false, "refs/heads/main2": false, "refs/tags/main": false, "": false} {
+					cmd := exec.Command("bash", "-e", "-c", check.Run)
+					cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GITHUB_REF=" + ref, "BRANCH_REF=refs/heads/main"}
+					out, err := cmd.CombinedOutput()
+					if (err == nil) != ok || !ok && !strings.HasPrefix(string(out), "::error::") {
+						t.Error(job, ref, err, string(out))
+					}
+				}
+			}
+		}
+	}
+}
+
 // GitHub has environments for private repositories only on some plans. The other
 // form comes from the same template: only the names and the place differ.
 func TestRepositoryWorkflow(t *testing.T) {
@@ -256,14 +293,14 @@ func TestWorkflowsAreSound(t *testing.T) {
 	}
 }
 
-// script is the shell text of one step, as GitHub runs it.
+// script is the shell text of the last step of a job, as GitHub runs it.
 func script(t *testing.T, text, job string) string {
 	t.Helper()
 	var w workflow
 	if err := yaml.Unmarshal([]byte(text), &w); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range w.Jobs[job].Steps {
+	for _, s := range slices.Backward(w.Jobs[job].Steps) {
 		if s.Run != "" {
 			return s.Run
 		}

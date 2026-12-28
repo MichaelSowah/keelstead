@@ -58,10 +58,12 @@ func TestBuildFiles(t *testing.T) {
 // step returns the shell text of the last step of a workflow.
 func step(t *testing.T, text string) string {
 	t.Helper()
-	_, script, ok := strings.Cut(text[strings.LastIndex(text, "\n  deploy:"):], "run: |\n")
-	if !ok {
+	const run = "run: |\n"
+	i := strings.LastIndex(text, run)
+	if i < strings.LastIndex(text, "\n  deploy:") {
 		t.Fatal("no deployment step")
 	}
+	script := text[i+len(run):]
 	return strings.ReplaceAll("\n"+script, "\n"+strings.Repeat(" ", 10), "\n")
 }
 
