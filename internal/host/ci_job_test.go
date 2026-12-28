@@ -330,6 +330,25 @@ func TestPushEndUnknown(t *testing.T) {
 	}))
 }
 
+// The agent gets a job only for exactly what CI sent.
+func TestPushOfAnother(t *testing.T) {
+	x := newJobLab(t)
+	j, _ := x.job(secondDigest)
+	right := agent.CIDeployment{Site: x.g.SiteID, Key: x.g.Actor, Image: sentBy(t, x.SiteManager, j.ID).Image}
+	for name, wrong := range map[string]func(*agent.CIDeployment){
+		"":      func(*agent.CIDeployment) {},
+		"key":   func(in *agent.CIDeployment) { in.Key = strings.Repeat("d", 64) },
+		"site":  func(in *agent.CIDeployment) { in.Site = uuid.NewString() },
+		"image": func(in *agent.CIDeployment) { in.Image = strings.Replace(in.Image, secondDigest, updateDigest, 1) },
+	} {
+		in := right
+		wrong(&in)
+		if _, _, err := x.BindPush(t.Context(), j.ID, in); (err == nil) != (name == "") || err != nil && err != agent.Refusal("not_found") {
+			t.Error(name, err)
+		}
+	}
+}
+
 func broken(r router) router { return &brokenRoutes{testRoutes: r.(*testRoutes), broken: true} }
 
 func TestPushBackupFails(t *testing.T) {
