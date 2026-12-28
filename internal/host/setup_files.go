@@ -67,7 +67,7 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	} else if !ready {
 		return f, from, folderRefusal(site.FilesUpgrade)
 	}
-	if f.savedFiles, err = formFiles(form); err != nil {
+	if f.nextSettings, err = formFiles(form); err != nil {
 		return f, from, err
 	}
 	const changed = agent.Refusal("prepared_changed")
@@ -101,7 +101,7 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 }
 
 // formFiles are the first folders and commands of a site, before it has any.
-func formFiles(form management.Setup) (f savedFiles, err error) {
+func formFiles(form management.Setup) (f nextSettings, err error) {
 	if _, err = management.WritableFolders(form.Writable, *form.Folder); err != nil {
 		return f, folderRefusal(err)
 	}
@@ -191,7 +191,7 @@ func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site
 
 // savedAgain goes on with the files of a setup. Its folders and commands can have
 // been saved again since then. Changed says so.
-func (m SiteManager) savedAgain(db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm) (_ inventory.PlannedChange, _ plannedForm, saved savedFiles, changed bool, err error) {
+func (m SiteManager) savedAgain(db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm) (_ inventory.PlannedChange, _ plannedForm, saved nextSettings, changed bool, err error) {
 	if f.Tree == nil || s.Revision > 0 {
 		return c, f, saved, false, nil
 	}

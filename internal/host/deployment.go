@@ -313,7 +313,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if next.FromFiles() && in.Prepared == "" {
 				own, e := source.Active.WritableFolders()
 				if e == nil {
-					e = savedFiles{Folders: management.FolderRows(own), commands: next.Tree.Commands}.review(&p)
+					e = nextSettings{Folders: management.FolderRows(own), commands: next.Tree.Commands}.review(&p)
 				}
 				if e != nil {
 					return p, e
@@ -406,7 +406,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		_, p.Release, _ = strings.Cut(image, "@")
-		p.WithoutFiles = in.Backup && next.FromFiles()
+		if in.Backup {
+			var e error
+			if p.WithoutFiles, e = db.HasKeptData(s.ID); e != nil {
+				return p, e
+			}
+		}
 		ready, e := db.SetupsReady()
 		if e != nil {
 			return p, e

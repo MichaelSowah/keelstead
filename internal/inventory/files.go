@@ -180,9 +180,20 @@ func (s *Store) HasFiles(siteID string) (has bool, err error) {
 	return
 }
 
-// RestoreStopped records a site whose files are not in the backup. Visitors get
-// the answer of a stopped site. The container in its record is one of the old
-// server, as in every earlier version, and does not exist here.
+// HasKeptData reports a site whose kept folders hold data, also if they are no
+// longer in the list of its version.
+func (s *Store) HasKeptData(siteID string) (has bool, err error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return false, err
+	}
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM site_folders WHERE site_id=? AND kept=1 AND made_at IS NOT NULL)", siteID).Scan(&has)
+	return
+}
+
+// RestoreStopped records a site that cannot start after a restore, because its
+// kept folders are not in the backup or its version cannot be made ready.
+// Visitors get the answer of a stopped site. The container in its record is one
+// of the old server, as in every earlier version, and does not exist here.
 func (s *Store) RestoreStopped(item site.Site) error {
 	if !item.Recovery || !item.Active.FromFiles() {
 		return errors.New("expected a restored site from files")

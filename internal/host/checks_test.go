@@ -526,8 +526,6 @@ func TestCheckRefusals(t *testing.T) {
 	x.clear(t)
 	refused("lock", "lock_missing", zipped(map[string]string{"composer.json": "{}"}))
 	x.clear(t)
-	refused("composer", "packages_unavailable", zipped(map[string]string{"composer.json": "{}", "composer.lock": "{}"}))
-	x.clear(t)
 	refused("no archive", "archive_refused", management.CheckInput{Source: "files", Upload: x.upload(t, []byte("no archive"))})
 	x.clear(t)
 	in := zipped(map[string]string{"storage": "x"})
@@ -1164,7 +1162,7 @@ func TestPackagesOfAProject(t *testing.T) {
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, project)}
 	var asked packageRequest
 	var secret []byte
-	x.tools.packages = func(ctx context.Context, d *tree.Draft, p packageRequest, step func(string)) (packageReport, error) {
+	x.tools.packages.install = func(ctx context.Context, d *tree.Draft, p packageRequest, step func(string)) (packageReport, error) {
 		asked = p
 		step("download")
 		if a, ok, err := p.Hosts(ctx, "repo.example.com"); err != nil || !ok || a.User != "ada" || string(a.Secret) != registryToken {
@@ -1207,7 +1205,7 @@ func TestPackagesOfAProject(t *testing.T) {
 	}
 	// Without two-factor login the secret stays locked.
 	in.PHP, in.Upload = "8.4", x.upload(t, project)
-	x.tools.packages = func(ctx context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
+	x.tools.packages.install = func(ctx context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
 		_, _, err := p.Hosts(ctx, "repo.example.com")
 		return packageReport{}, err
 	}
@@ -1236,7 +1234,7 @@ func TestPackagesOfAProject(t *testing.T) {
 	}
 	uses(1)
 	// A new site has no ID yet. Its packages still belong to this server.
-	x.tools.packages = func(_ context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
+	x.tools.packages.install = func(_ context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
 		asked = p
 		return packageReport{}, nil
 	}

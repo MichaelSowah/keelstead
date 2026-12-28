@@ -241,6 +241,10 @@ func TestAccessRefusals(t *testing.T) {
 	if _, _, err := x.ManagementDeployment(t.Context(), "", "access-add", composerSecret("repo.example.com", "ada", "")); planCode(err) != "invalid" {
 		t.Fatal(err)
 	}
+	// Composer could not hide such a short one in its output.
+	if _, out := x.change(t, "access-add", composerSecret("repo.example.com", "ada", "short")); out != (agent.Result{State: agent.Failed, Info: "invalid"}) || len(x.saved(t)) != 1 {
+		t.Fatal(out)
+	}
 	noToken(t, labRoot(x.SiteManager), x.saved(t))
 }
 

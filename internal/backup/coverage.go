@@ -113,6 +113,10 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 				}
 			}
 		}
+		if e.Files != "" {
+			// Version 1 of the record does not name the files of a site.
+			t.Incomplete = true
+		}
 		if (t.Timer == "") != (t.Service == "") {
 			return bad
 		}

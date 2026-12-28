@@ -131,9 +131,9 @@ func (r *checkRun) reuse(ctx context.Context) error {
 	root := r.m.host.treeRoot()
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
-	done, err := tree.Use(root, r.rec.Again)
+	done, err := tree.Hold(limit, root, r.rec.Again)
 	if err != nil {
-		return errors.Join(folderRefusal(site.FilesMissing), err)
+		return timed(limit, ctx, errors.Join(folderRefusal(site.FilesMissing), err), unpackTime)
 	}
 	defer done()
 	list, err := tree.Verify(limit, root, r.rec.Again)
@@ -279,6 +279,9 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	draft.Installed()
 	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
 	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
+	for _, code := range got.Notices {
+		r.rec.View.Notices = append(r.rec.View.Notices, management.CheckNotice{Code: code, Items: []string{}})
+	}
 	return nil
 }
 

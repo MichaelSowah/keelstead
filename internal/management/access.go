@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/composer"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -117,7 +118,8 @@ func parseAccess(action string, raw []byte) (in Confirmation, field string, ok b
 		return in, "username", false
 	}
 	if token {
-		if !ValidToken(in.Token) {
+		// The kind is not known for a new token. One of GitHub is always longer.
+		if !ValidToken(in.Token) || composer.CheckSecret([]byte(*in.Token)) != nil {
 			return in, "token", false
 		}
 		// From here on nothing writes it into a text by accident.

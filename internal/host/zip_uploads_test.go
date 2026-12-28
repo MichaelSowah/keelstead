@@ -170,7 +170,7 @@ func TestZipIsCheckedAgain(t *testing.T) {
 	env := x.now().ID
 	zip := x.upload(t, zipFiles(t, map[string]string{"index.php": "one", "composer.json": "{}", "composer.lock": "{}"}))
 	installs := 0
-	x.tools.packages = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
+	x.tools.packages.install = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
 		installs++
 		return packageReport{}, nil
 	}

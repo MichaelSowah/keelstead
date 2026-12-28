@@ -20,15 +20,15 @@ import (
 
 // newFiles is the version that prepared files make.
 type newFiles struct {
-	savedFiles
+	nextSettings
 	prepared inventory.Prepared
 	image    engine.PHPImage
 	tree     site.Tree
 }
 
-// savedFiles are the writable folders of a next version and its commands that
+// nextSettings are the writable folders of a next version and its commands that
 // create files. Set is the number of the saved commands, and 0 if there are none.
-type savedFiles struct {
+type nextSettings struct {
 	Set      int64
 	Approved bool
 	Folders  []management.WritableFolder
@@ -36,7 +36,7 @@ type savedFiles struct {
 }
 
 // nextFiles reads both as they are saved now, see nextTree.
-func nextFiles(db *inventory.Store, s site.Site) (f savedFiles, err error) {
+func nextFiles(db *inventory.Store, s site.Site) (f nextSettings, err error) {
 	if _, f.commands, err = nextTree(db, s); err != nil {
 		return f, err
 	}
@@ -63,7 +63,7 @@ func listedFolders(db *inventory.Store, siteID string) (rows []management.Writab
 	return rows, nil
 }
 
-func (f savedFiles) folders() (list []site.Folder) {
+func (f nextSettings) folders() (list []site.Folder) {
 	for _, w := range f.Folders {
 		list = append(list, site.Folder{Path: w.Path, Kept: w.Kind == management.KeptFolder})
 	}
@@ -71,7 +71,7 @@ func (f savedFiles) folders() (list []site.Folder) {
 }
 
 // leaveOut is what a first version brings for its kept folders.
-func (f savedFiles) leaveOut() map[string][]string {
+func (f nextSettings) leaveOut() map[string][]string {
 	out := map[string][]string{}
 	for _, w := range f.Folders {
 		if w.Kind == management.KeptFolder && w.LeaveOut != nil {
@@ -82,13 +82,13 @@ func (f savedFiles) leaveOut() map[string][]string {
 }
 
 // of gives a version these folders and commands.
-func (f savedFiles) of(t site.Tree) site.Tree {
+func (f nextSettings) of(t site.Tree) site.Tree {
 	t.Folders, t.Commands = site.EncodeFolders(f.folders()), f.commands
 	return t
 }
 
 // review shows them. They come before the other commands, because they run first.
-func (f savedFiles) review(p *management.DeploymentPlan) error {
+func (f nextSettings) review(p *management.DeploymentPlan) error {
 	list, err := site.Tree{Commands: f.commands}.FileCommands()
 	if err != nil {
 		return err
@@ -114,7 +114,7 @@ func (m SiteManager) chosenFiles(ctx context.Context, db *inventory.Store, s sit
 	return m.filesFor(ctx, db, s, id, saved)
 }
 
-func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.Site, id string, saved savedFiles) (f newFiles, err error) {
+func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.Site, id string, saved nextSettings) (f newFiles, err error) {
 	const changed = agent.Refusal("prepared_changed")
 	if err = takesFiles(db, s); err != nil {
 		return f, err
@@ -132,7 +132,7 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 	if which < 0 {
 		return f, changed
 	}
-	f.image, f.savedFiles = images[which], saved
+	f.image, f.nextSettings = images[which], saved
 	if f.prepared, err = m.preparedFor(ctx, db, s, id, f.image, f.folders()); err != nil {
 		return f, err
 	}
@@ -213,7 +213,7 @@ func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site
 		return f, folderRefusal(err)
 	}
 	f.Folders = r.View.Writable
-	return m.filesFor(ctx, db, s, f.prepared.ID, f.savedFiles)
+	return m.filesFor(ctx, db, s, f.prepared.ID, f.nextSettings)
 }
 
 // freeZip removes the ZIP of a check whose files are online now. Call it without

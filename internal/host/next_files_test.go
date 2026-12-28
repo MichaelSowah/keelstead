@@ -4,6 +4,7 @@
 package host
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -136,12 +137,14 @@ func (x *deployLab) goBack(t *testing.T) site.Site {
 }
 
 // saveNow saves commands as the agent does, while another request runs.
-func (x *deployLab) saveNow(t *testing.T, set site.CommandSet) {
+func (x *deployLab) saveNow(t *testing.T, set site.CommandSet) { t.Helper(); x.saveFor(t, x.domain, set) }
+
+func (x *deployLab) saveFor(t *testing.T, domain string, set site.CommandSet) {
 	t.Helper()
 	db, err := inventory.Open(x.host.database(), false)
 	must(t, err)
 	defer db.Close()
-	s, err := db.Site(x.domain)
+	s, err := db.Site(domain)
 	must(t, err)
 	saved, err := db.Commands(s.ID)
 	must(t, err)
@@ -397,4 +400,77 @@ func TestChecksMakeSavedFolders(t *testing.T) {
 	if c = x.checked(t, x.now().ID, management.CheckInput{Source: "online"}); x.prepared(t)[0].Files != s.Active.Tree.Files {
 		t.Fatalf("%+v", c)
 	}
+}
+
+// Whatever comes between reading the saved commands and recording the version
+// would have to write without the lock. The transaction notices that too.
+func TestSaveBeforeTheRecord(t *testing.T) {
+	starts := map[string]func(*testing.T) (*deployLab, string, func() error){
+		"update": func(t *testing.T) (*deployLab, string, func() error) {
+			x := newDeployLab(t, oldCache)
+			j, r := reviewDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+			return x, x.domain, func() error { return asked(x.Execute(t.Context(), j, r, func() bool { return true })) }
+		},
+		"staging": func(t *testing.T) (*deployLab, string, func() error) {
+			x := newDeployLab(t, oldCache)
+			x.staged(t)
+			j, r := reviewDeployment(t, x.SiteManager, x.stage(t), "stage-launch", management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+			return x, filesStage, func() error { return asked(x.Execute(t.Context(), j, r, func() bool { return true })) }
+		},
+		"terminal": func(t *testing.T) (*deployLab, string, func() error) {
+			x := newDeployLab(t, oldCache)
+			c := x.zipped(t, page("two", nil))
+			return x, x.domain, func() error {
+				_, err := x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, x.now().Revision)
+				return err
+			}
+		},
+	}
+	for name, start := range starts {
+		t.Run(name, func(t *testing.T) {
+			refused := 0
+			for at := 1; ; at++ {
+				x, domain, run := start(t)
+				latest := func() site.Candidate {
+					s, err := x.recorded(domain)
+					must(t, err)
+					if s.Candidate.Open() {
+						return s.Candidate
+					}
+					return s.Active
+				}
+				images, calls, before, early := x.tools.images, 0, latest().ID, false
+				x.tools.images = func() []engine.PHPImage {
+					if calls++; calls == at {
+						early = latest().ID == before
+						x.saveFor(t, domain, fileSet(newCache))
+					}
+					return images()
+				}
+				err := run()
+				if calls < at {
+					must(t, err)
+					break
+				}
+				if v := latest(); early && (err != nil) != (v.ID == before) || err == nil && early && v.Tree.Commands != site.EncodeCommands([]site.Command{newCache}) {
+					t.Fatalf("saved at %d: %v %+v", at, err, v)
+				}
+				if early && err != nil {
+					if refused++; err.Error() != "stale_plan" && planCode(err) != "stale_plan" {
+						t.Fatal(err)
+					}
+				}
+			}
+			if refused == 0 {
+				t.Fatal("never refused")
+			}
+		})
+	}
+}
+
+func asked(out agent.Result) error {
+	if out.State != agent.Success {
+		return errors.New(out.Info)
+	}
+	return nil
 }

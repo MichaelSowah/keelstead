@@ -27,6 +27,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
@@ -50,8 +51,11 @@ type Environment struct {
 	// Databases lists all of them, the main one first. Older archives have
 	// one at most and leave this out.
 	Databases []DatabaseCopy `json:",omitempty"`
-	// WithoutFiles says that this site runs files, and that neither they nor
-	// its writable folders are in this archive.
+	// Files names the files that the active version of this site runs. They are
+	// in this archive, see Writer.Files. A finished image has none.
+	Files string `json:",omitempty"`
+	// WithoutFiles says that this site has kept folders with data, and that
+	// they are not in this archive.
 	WithoutFiles bool `json:",omitempty"`
 }
 
@@ -138,6 +142,15 @@ func validName(s string) bool {
 }
 
 func (w *Writer) add(e Entry, r io.Reader) error {
+	return w.write(e, func(dst io.Writer) error {
+		_, err := io.CopyN(dst, r, e.Size)
+		return err
+	})
+}
+
+// write adds an entry whose content comes from fill, exactly e.Size bytes. The
+// tar writer refuses more, and fewer with the next entry.
+func (w *Writer) write(e Entry, fill func(io.Writer) error) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
@@ -153,7 +166,7 @@ func (w *Writer) add(e Entry, r io.Reader) error {
 		return err
 	}
 	hash := sha256.New()
-	if _, err := io.CopyN(io.MultiWriter(w.tar, hash), r, e.Size); err != nil {
+	if err := fill(io.MultiWriter(w.tar, hash)); err != nil {
 		return err
 	}
 	e.SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
@@ -336,6 +349,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			} else if len(m.Environments) != 1 || m.Scope != m.Environments[0].Site.ID || seen["host/inventory.db"] {
 				return m, errors.New("invalid environment scope")
 			}
+			if err := m.checkFiles(seen); err != nil {
+				return m, err
+			}
 			further := 0
 			for name := range seen {
 				if parts := strings.Split(name, "/"); len(parts) > 3 && parts[0] == "sites" && parts[2] == "databases" {
@@ -400,7 +416,14 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			continue
 		}
 		hash := sha256.New()
-		n, err := io.Copy(hash, tr)
+		var n int64
+		if name, ok := strings.CutPrefix(h.Name, filesFolder); ok {
+			var list tree.List
+			list, err = tree.Check(context.Background(), io.TeeReader(tr, hash), name)
+			n = list.StreamSize()
+		} else {
+			n, err = io.Copy(hash, tr)
+		}
 		if err != nil {
 			return m, err
 		}

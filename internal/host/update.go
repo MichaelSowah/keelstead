@@ -52,7 +52,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		return err
 	}
 	next := site.Release{Image: first.Repository + "@" + r.Selection.Digest, Folder: first.Active.Folder, Label: r.Selection.Label, Names: first.Active.Names, Serving: r.Selection.Answers()}
-	var chosen savedFiles
+	var chosen nextSettings
 	if r.Selection.Prepared != "" {
 		// The plan is the reviewed one, so these are the files it showed.
 		f, e := m.chosenFiles(ctx, db, first, r.Selection.Prepared)
@@ -62,7 +62,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		if e != nil {
 			return e
 		}
-		next.Image, next.Tree, next.Saved, chosen = f.image.Image, f.tree, true, f.savedFiles
+		next.Image, next.Tree, next.Saved, chosen = f.image.Image, f.tree, true, f.nextSettings
 	}
 	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.
@@ -478,7 +478,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 			return err
 		}
 	}
-	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others))
+	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err

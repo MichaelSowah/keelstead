@@ -40,7 +40,7 @@ type PromotionPlan struct {
 	// Commands are the saved ones of production, which run in this promotion.
 	Commands management.CommandReview `json:",omitzero"`
 	// Files are the saved folders and file commands of production.
-	Files savedFiles `json:",omitzero"`
+	Files nextSettings `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently

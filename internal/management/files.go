@@ -121,6 +121,19 @@ type CheckRefusal struct {
 	Until  string `json:"until,omitempty"`
 	// Command must be run once as root on the server.
 	Command string `json:"command,omitempty"`
+	// Composer names the host and the package, with the version of a harmful
+	// one. Reason is then a sentence, or for a limit what it counts.
+	Host    string `json:"host,omitempty"`
+	Package string `json:"package,omitempty"`
+	Version string `json:"version,omitempty"`
+	// The project needs this PHP version, or this extension. PHP was tried.
+	Extension string   `json:"extension,omitempty"`
+	Needs     string   `json:"needs,omitempty"`
+	PHP       string   `json:"php,omitempty"`
+	Available []string `json:"available,omitempty"`
+	// Output is the end of what Composer wrote, without secrets.
+	Output    string `json:"output,omitempty"`
+	OutputCut bool   `json:"outputCut,omitempty"`
 	// Text is for the terminal. The dashboard has its own.
 	Text string `json:"-"`
 }
@@ -136,7 +149,7 @@ func (r *CheckRefusal) describe(body map[string]any) {
 	if r == nil {
 		return
 	}
-	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until, "command": r.Command} {
+	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until, "command": r.Command, "host": r.Host, "package": r.Package, "version": r.Version} {
 		if text != "" {
 			body[name] = text
 		}
@@ -216,8 +229,8 @@ type ProjectReview struct {
 	CurrentPHP string `json:"currentPhpVersion,omitempty"`
 	// Writable are the writable folders of the new version.
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
-	// WithoutFiles says that the backup made first has neither the files of the
-	// site nor its kept folders.
+	// WithoutFiles says that the site has kept folders with data, and that the
+	// backup made first does not have them.
 	WithoutFiles bool `json:"backupWithoutFiles,omitempty"`
 }
 

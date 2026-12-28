@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/composer"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -223,6 +224,11 @@ func (m SiteManager) changeAccess(ctx context.Context, db *inventory.Store, op s
 			return site.ErrMissing
 		}
 		kind = list[at].Kind
+	}
+	if kind == inventory.AccessComposer && in.WithToken {
+		if err := composer.CheckSecret(in.Secret); err != nil {
+			return errors.Join(agent.Refusal("invalid"), err)
+		}
 	}
 	if kind == inventory.AccessGitHub {
 		check, cancel := context.WithTimeout(ctx, loginTime)

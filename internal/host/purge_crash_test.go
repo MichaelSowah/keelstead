@@ -127,7 +127,7 @@ func crashChild(t *testing.T, uid int) {
 					return err
 				}
 				c.(sqlite.HookRegisterer).RegisterCommitHook(func() int32 {
-					_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+					killCrashChild()
 					return 1
 				})
 				return nil

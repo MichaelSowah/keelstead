@@ -159,7 +159,7 @@ func TestCleanUpLeavesWhatIsUsed(t *testing.T) {
 	x.kept(t, first, two, three)
 	x.docker.usedErr = nil
 	// Somebody reads it, such as a backup.
-	done, err := tree.Use(x.host.treeRoot(), first.Active.Tree.Files)
+	done, err := tree.Hold(t.Context(), x.host.treeRoot(), first.Active.Tree.Files)
 	must(t, err)
 	clean()
 	x.kept(t, first, two, three)

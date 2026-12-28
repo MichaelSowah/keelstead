@@ -19,7 +19,7 @@ import (
 func (x *sourceLab) composes(t *testing.T) *[]string {
 	t.Helper()
 	var runs []string
-	x.tools.packages = func(_ context.Context, d *tree.Draft, in packageRequest, _ func(string)) (packageReport, error) {
+	x.tools.packages.install = func(_ context.Context, d *tree.Draft, in packageRequest, _ func(string)) (packageReport, error) {
 		text := in.Image.PHP + " " + string(read(t, in.Project+"/composer.lock"))
 		runs = append(runs, text)
 		return packageReport{Count: 1}, d.File("vendor/autoload.php", false, int64(len(text)), strings.NewReader(text))
@@ -87,7 +87,7 @@ func TestAnotherPHPVersion(t *testing.T) {
 // Files that came with vendor, or need none, stay as they are.
 func TestSameFilesForAnotherImage(t *testing.T) {
 	x := newDeployLab(t)
-	x.tools.packages = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
+	x.tools.packages.install = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
 		t.Error("ran Composer")
 		return packageReport{}, nil
 	}

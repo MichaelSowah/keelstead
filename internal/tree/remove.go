@@ -12,46 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Use keeps a tree where it is while somebody reads it outside the locks that a
-// deployment has. The caller runs done at the end.
-func Use(root, name string) (done func(), err error) {
-	app, err := Dir(root, name)
-	if err != nil {
-		return nil, err
-	}
-	f, err := hold(filepath.Dir(app), unix.LOCK_SH)
-	if err != nil {
-		return nil, err
-	}
-	return func() { f.Close() }, nil
-}
-
-// hold locks a folder and makes sure that it still has its name.
-func hold(dir string, how int) (*os.File, error) {
-	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		if err = unix.Flock(int(f.Fd()), how); err != unix.EINTR {
-			break
-		}
-	}
-	if err == nil {
-		var was, now os.FileInfo
-		if was, err = f.Stat(); err == nil {
-			if now, err = os.Lstat(dir); err == nil && !os.SameFile(was, now) {
-				err = os.ErrNotExist
-			}
-		}
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
 // TakeAway gives a tree that no version needs the name of a replaced one, so it
 // is gone at once and can be removed without any lock. It does nothing while
 // somebody uses the tree. The caller has the lock of the store.
@@ -61,11 +21,11 @@ func TakeAway(root, name string) (gone bool, err error) {
 		return false, err
 	}
 	dir := filepath.Dir(app)
-	f, err := hold(dir, unix.LOCK_EX|unix.LOCK_NB)
-	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, os.ErrNotExist) {
+	f, err := locked(dir, true)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if err != nil {
+	if err != nil || f == nil {
 		return false, err
 	}
 	defer f.Close()

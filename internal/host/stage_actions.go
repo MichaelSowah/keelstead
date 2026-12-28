@@ -320,7 +320,10 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
-	p.InternalConfirmation, p.WithoutFiles = plan.Confirmation, plan.Target.FromFiles()
+	p.InternalConfirmation = plan.Confirmation
+	if p.WithoutFiles, e = db.HasKeptData(prod.ID); e != nil {
+		return p, e
+	}
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e
 	}

@@ -42,10 +42,9 @@ type siteTools struct {
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
 	archives func(context.Context) (io.ReadWriteCloser, error)
-	// images are the PHP images of this release, and packages installs the
-	// packages of a project. Only tests set them.
+	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
-	packages func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error)
+	packages packageTools
 	// partial lets a test save or retire a site although its files are not in
 	// a backup yet. It goes away in Step E of v0.4.5.
 	partial bool
@@ -444,7 +443,7 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		if _, e = tree.Read(m.host.treeRoot(), f.Tree.Files); e != nil {
 			return p, errors.Join(agent.Refusal("prepared_changed"), e)
 		}
-		if c, f, files.savedFiles, _, e = m.savedAgain(db, s, c, f); e != nil {
+		if c, f, files.nextSettings, _, e = m.savedAgain(db, s, c, f); e != nil {
 			return p, e
 		}
 	}
@@ -545,7 +544,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 			p.Migrate = e != nil || !empty
 		}
 		p.NoUndo = p.Migrate && s.Database.MySQL()
-		p.WithoutFiles = p.Migrate && f.Tree != nil
+		if p.Migrate {
+			if p.WithoutFiles, e = db.HasKeptData(s.ID); e != nil {
+				return p, e
+			}
+		}
 	}
 	b.Action = ""
 	p.Plan = planHash("setup-continue/v1", b, p, c, s.Repository, s.Active, s.Candidate, s.Database)

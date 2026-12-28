@@ -1091,7 +1091,7 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.tools.partial = false // The backup of a promotion needs no help from the lab.
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
-	if len(p.Commands) != 5 || !p.Commands[0].File || !p.WithoutFiles {
+	if len(p.Commands) != 5 || !p.Commands[0].File || p.WithoutFiles {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
 	}
 	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
@@ -1153,7 +1153,7 @@ func TestPrepareFilesEntry(t *testing.T) {
 
 // Until backups hold files, nothing saves such a site alone and nothing deletes
 // it. A deployment and a promotion begin with a backup that says what it lacks. So
-// does a full one, by name.
+// does a full one, by name: its files are there, its kept folders are not.
 func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
 	other := h.with(t, "plain.test")
@@ -1197,7 +1197,7 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(r)
 	}
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
-	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 {
+	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 || !slices.Equal(savedFiles(m), []string{s.Active.Tree.Files}) {
 		t.Fatal(r, len(m.Environments))
 	}
 	for _, env := range m.Environments {
@@ -1220,8 +1220,11 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(plan.WithoutFiles)
 	}
 	h.docker.creates, h.docker.pulls = 0, 0
-	_, err = run(plan.Confirmation)
+	plan, err = run(plan.Confirmation)
 	must(t, err)
+	if len(plan.NotStarted) != 0 {
+		t.Fatal("tried to start it", plan.NotStarted)
+	}
 	// It needs no image either, so a missing one does not stop the others.
 	if h.docker.creates != 1 || h.docker.pulls != 1 {
 		t.Fatal("containers", h.docker.creates, "images", h.docker.pulls)
@@ -1230,6 +1233,9 @@ func TestBackupWithoutFiles(t *testing.T) {
 	must(t, err)
 	if !back.Stopped || back.Active.Tree.Files != s.Active.Tree.Files {
 		t.Fatal(back)
+	}
+	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), s.Active.Tree.Files); err != nil {
+		t.Fatal("its code is not there", err)
 	}
 	if up, err := target.recorded(other); err != nil || up.Stopped || up.Active.ContainerID == "" {
 		t.Fatal(up, err)

@@ -56,6 +56,8 @@ one(){ # number of the lab
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
+  # The bash of macOS ends with 0 when an input is missing and a trap runs.
+  if grep -qE '\.sh: line [0-9]+: [A-Za-z0-9_]+: ' "$log"; then status=1; fi
   echo "$([[ $status = 0 ]] && echo passed || echo FAILED)  $((SECONDS-begun)) s  $1  $lab"
   return "$status"
 }

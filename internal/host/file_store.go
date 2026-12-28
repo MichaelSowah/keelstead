@@ -341,6 +341,7 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile) error {
 			used = e == nil && time.Since(st.ModTime()) >= waitingTime
 		}
 		if used {
+			// A backup or a restore can hold it. Then the next clean-up does it.
 			_, e := tree.TakeAway(root, name) // cleanVersions removes it.
 			err = errors.Join(err, e)
 		}
