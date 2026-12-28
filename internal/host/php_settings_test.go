@@ -229,15 +229,22 @@ func TestPHPSettingsRefused(t *testing.T) {
 	s = applyDeployment(t, h.SiteManager, s, "runtime", in)
 
 	// No variable of the site can replace the file or the threads.
-	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", "FRANKENPHP_CONFIG", "SERVER_ROOT", "CADDY_GLOBAL_OPTIONS"} {
-		if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{name: {Value: "/app"}}); !errors.Is(err, site.FolderSetting) {
+	refused := func(name string, want error, code agent.Refusal) {
+		t.Helper()
+		if _, err := h.ChangeSettings(h.domain, map[string]site.Setting{name: {Value: "/app"}}); !errors.Is(err, want) {
 			t.Error(name, err)
 		}
 		value := "/app"
 		form := management.Selection{Name: name, Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
-		if _, _, err = h.ManagementDeployment(t.Context(), s.ID, "env-set", form); !errors.Is(err, agent.Refusal(site.FolderSetting)) {
+		if _, _, err := h.ManagementDeployment(t.Context(), s.ID, "env-set", form); !errors.Is(err, code) {
 			t.Error(name, err)
 		}
+	}
+	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC"} {
+		refused(name, site.FilesSetting, agent.Refusal(site.FilesSetting))
+	}
+	for _, name := range []string{"FRANKENPHP_CONFIG", "SERVER_ROOT", "CADDY_GLOBAL_OPTIONS"} {
+		refused(name, site.FolderSetting, agent.Refusal(site.FolderSetting))
 	}
 	// Another memory limit shows the estimate again.
 	for _, tc := range []struct {

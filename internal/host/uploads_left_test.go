@@ -166,6 +166,7 @@ func TestUploadsAreSweptRegularly(t *testing.T) {
 	u.has()
 	stop()
 	<-done
+	must(t, u.cleanVersions(t.Context())) // The other hourly clean-up takes whole folders.
 	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("left a folder that no version has", err)
 	}
