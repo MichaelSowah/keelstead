@@ -251,6 +251,23 @@ func (s *Store) BeginRuntime(item site.Site, v site.Serving) (site.Candidate, er
 	return s.beginCandidate(item, r, item.Revision, "", "", RuntimeOp, nil)
 }
 
+// BeginPHP repeats the running version from files with other settings of PHP,
+// as PHPSettings.Encode writes them. The files stay the same.
+func (s *Store) BeginPHP(item site.Site, settings string) (site.Candidate, error) {
+	if item.Revision == 0 || item.Stopped {
+		return site.Candidate{}, errors.New("expected a running site")
+	}
+	if !item.Active.FromFiles() {
+		return site.Candidate{}, site.PHPImage
+	}
+	if settings == "" {
+		return site.Candidate{}, errors.New("missing PHP settings")
+	}
+	r := item.Active.Release()
+	r.Tree.PHP = settings
+	return s.beginCandidate(item, r, item.Revision, "", "", RuntimeOp, nil)
+}
+
 // RuntimeOutcome reads from the journal how such a change ended. An empty
 // state means that the new version is online and cleanup is still open.
 func (s *Store) RuntimeOutcome(id string) (state, result string, err error) {
