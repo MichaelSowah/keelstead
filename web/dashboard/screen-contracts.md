@@ -117,10 +117,40 @@ half is gone and a failed migration. Site 104 shows completed commands. Site
 
 | Screen | Component and data | Events or callbacks |
 | --- | --- | --- |
-| 10 | CiDeployment opens CiSetup. The site model has kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, settingsURL, localCommand, upgradeCommand, runCommands, lastUse, reason, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, endsAt, lastUse, install and remove. | makeKey or addKey emits only name and publicKey. discard, stop and allow identify a key. setAddress emits host and port. setRunCommands emits a boolean. close returns to Deployments. CiConfirm emits submit with the password when required and close. |
-| 11 | CiAccess with CiKeys reads sites and their ci.keys, plus the server model's loading and error. The Integrations link opens the existing CI access tab. | open(site), stop, allow and discard. Each selected key includes its site. Add opens the same setup for the selected site. |
-| 12 | RuntimeSettings passes phpModel to PhpSettings. rows has threads, scriptMemory, executionTime, inputTime, inputVars, uploadLimit, postLimit, opcache and directives. Each row supplies active, editable, reason, kind and applicable unit, min and max. directives holds name/value pairs. The model provides allowed (name, kind, min, max, unit and options), serverMemory, opcacheMemory, tmpMemory, siteMemory, routeLimit and form status. | edit, editing(boolean), save(values) and routing. RuntimeSettings forwards editPhp, savePhp and routing. Rollback and promotion use phpSettings from the target release with the current site memory. |
+| 10 | CiDeployment opens CiSetup with `curr.ci` keyed by `curr.id`. The page supplies kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, settingsURL, localCommand, upgradeCommand, runCommands, lastUse, reason, manual, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, manual, endsAt, lastUse, install and remove. | makeKey and addKey emit {name, publicKey} and a failure callback. discard, stop and allow carry a key. setAddress sends {host, port} on blur or Enter. setRunCommands sends a boolean. close returns to Deployments. guard supplies the navigation check. |
+| 11 | CiAccess takes sites for the site picker and a separate `keys` list from `s.ci.keys`. Each key includes siteId and siteName. The server model supplies loading, busy and error. The Integrations link opens Server → Settings → CI access. | open(site), stop(site, key), allow(site, key) and discard(site, key). Add opens the same setup for the selected site. |
+| 12 | RuntimeSettings passes `curr.ops.php` as phpModel to PhpSettings. rows has threads, scriptMemory, executionTime, inputTime, inputVars, uploadLimit, postLimit, opcache and directives. Each row supplies active, editable, reason, kind and applicable unit, min and max. The model provides allowed (name, kind, min, max, unit and options), serverMemory, opcacheMemory, tmpMemory, siteMemory, routePath, routeLimitBytes (null for no limit), loading, busy, error and done. | edit, editing(boolean), save(values) and routing. RuntimeSettings forwards editPhp and savePhp to `curr.ops.php.edit()` and `save(values)`. routing opens the site's Routing page. Pass `phpReview: phpFacts(site, target.phpSettings)` to the confirmation for rollback and promotion. PhpReview renders changes and memory (text and over) using today's site limit. |
 | 13 | Release history uses release.ci. CommandResults reads keyName, optional commit, ci_skipped_commands, commands, reason and backupID on the site, job or release. | switch opens CI at the command permission. migration opens Migrations. backup opens the site's backups. |
+
+### Adapter for the connected console
+
+- The site route `#/site/<id>/deployments/ci` sets `s.ci.page` to true. The optional
+  suffix `/commands` sets `s.ci.focus` to true to focus the command switch.
+  `s.ci.open(site, focus = false)` chooses this route. Clear page and focus on exit.
+- `s.ci.generate()` returns {privateKey, publicKey} or a promise of that pair.
+  A missing generator, a generation error or page `manual: true` offers the local
+  command. Key `manual: true` means the operator already has the private half
+  and can still see the install command on a later visit.
+- `s.ci.create(site, {name, publicKey}, manual = false)` sets busy until it
+  supplies created and the matching key in keys, or error on refusal. A rejected
+  promise or false also restores the form. The private half stays in CiSetup.
+  The model may be replaced on refresh. Use ISO 8601 UTC for lastUse and endsAt.
+- `s.ci.setAddress(site, {host, port})` refreshes the host, numeric port and
+  values together. Copy stays disabled while the edited address differs.
+  `s.ci.discard(site, key)` removes a waiting key.
+- `s.ci.confirm(site, action, key?)` opens `s.ci.dialog` using
+  `ciDialog(action, key)` for title, submit, text and password. Add site
+  (display name), busy, error, done and `send({password?})`. CiConfirm emits
+  submit and close. On close set dialog to null. Allow and enable require a
+  password. Stop and disable require confirmation only.
+- CiSetup registers `s.ci.beforeLeave(next)` while mounted. Call it before
+  leaving the route, including browser history navigation. When it returns
+  true, keep the current view until the user confirms and it calls next.
+  A tab close or reload uses the browser's own confirmation.
+- Each model can supply locked (a sentence) and optional lockCommand. PHP
+  directive entries are {name, value}. A switch takes a boolean, a number
+  takes an integer in the specified unit, and a text or choice takes a string.
+  POST limits are in MiB. Routing supplies the path and its byte limit.
 
 The browser generator is an injected function. The review returns a **nonworking**
 example pair. The private example lives only in CiSetup until hidden or the

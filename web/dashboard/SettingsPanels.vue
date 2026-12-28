@@ -71,7 +71,7 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <CiAccess v-if="title==='CI access'" :sites="active" :model="s.ci" @open="s.ci.open($event)" @stop="s.ci.confirm($event.site,'stop',$event)" @allow="s.ci.confirm($event.site,'allow',$event)" @discard="s.ci.discard($event.site,$event)"/>
+    <CiAccess v-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"

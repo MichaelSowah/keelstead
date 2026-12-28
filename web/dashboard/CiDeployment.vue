@@ -1,9 +1,18 @@
 <script setup>
 import { useDashboard } from './context.js'
 import { ciReasons } from './ci.js'
+import LockNotice from './LockNotice.vue'
 import CiSetup from './CiSetup.vue'
 import CopyCommand from './CopyCommand.vue'
 const { s, curr, go } = useDashboard()
+async function submit(payload, failed, manual = false) {
+  try {
+    const result = await s.ci.create(curr.value, payload, manual)
+    if (result === false) failed()
+  } catch {
+    failed()
+  }
+}
 </script>
 <template>
   <CiSetup
@@ -14,8 +23,9 @@ const { s, curr, go } = useDashboard()
     :switch-first="s.ci.focus"
     :generate="s.ci.generate"
     @close="go('Deployments', curr)"
-    @make-key="s.ci.create(curr, $event)"
-    @add-key="s.ci.create(curr, $event, true)"
+    @guard="s.ci.beforeLeave = $event"
+    @make-key="submit"
+    @add-key="(value, failed) => submit(value, failed, true)"
     @set-address="s.ci.setAddress(curr, $event)"
     @stop="s.ci.confirm(curr, 'stop', $event)"
     @allow="s.ci.confirm(curr, 'allow', $event)"
@@ -23,14 +33,22 @@ const { s, curr, go } = useDashboard()
     @set-run-commands="s.ci.confirm(curr, $event ? 'enable' : 'disable')"
   />
   <div v-else class="card pad bottom">
+    <LockNotice :model="curr.ci" />
     <div class="taskRow">
       <strong>Deploy on push</strong>
       <small v-if="!curr.ci">Not connected yet</small>
-      <small v-else-if="curr.ci.reason">{{ ciReasons[curr.ci.reason] }}</small>
-      <UButton class="btn" variant="link" :disabled="!curr.ci || !!curr.ci.reason" @click="s.ci.open(curr)"
+      <small v-else-if="curr.ci.reason && !curr.ci.locked">{{ ciReasons[curr.ci.reason] }}</small>
+      <UButton
+        class="btn"
+        variant="link"
+        :disabled="!s.ci || !curr.ci || !!curr.ci.locked || !!curr.ci.reason"
+        @click="s.ci.open(curr)"
         >Set up CI</UButton
       >
     </div>
-    <CopyCommand v-if="curr.ci?.reason === 'upgrade_needed'" :command="curr.ci.upgradeCommand" />
+    <CopyCommand
+      v-if="curr.ci?.reason === 'upgrade_needed' && !curr.ci.locked"
+      :command="curr.ci.upgradeCommand"
+    />
   </div>
 </template>

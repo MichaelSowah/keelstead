@@ -1,9 +1,9 @@
-import { reactive } from 'vue'
+import { ciDialog } from '../dashboard/ci.js'
+import { reactive, toRaw } from 'vue'
 import { repositoryName } from '../dashboard/project.js'
 import { pending } from './pending.js'
 
-const utc = (offset = 0) =>
-  new Date(Date.now() + offset).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+const utc = (offset = 0) => new Date(Date.now() + offset).toISOString()
 const publicSample = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReviewOnly'
 function workflow(files) {
   return (
@@ -43,6 +43,10 @@ export function reviewCi(s, route) {
     const id = 'key-' + ++sequence
     return {
       id,
+      siteId: a.id,
+      get siteName() {
+        return a.name
+      },
       name,
       state,
       legacy: state === 'old',
@@ -64,6 +68,7 @@ export function reviewCi(s, route) {
         : a.id === 102
           ? [key(a, 'preview', 'stopped', 'went_online'), key(a, 'nightly', 'waiting')]
           : []
+    ci.keys.push(...keys)
     const repository = () => repositoryName(a.project?.repository || a.repo?.Repository)
     a.ci = {
       upgradeCommand: 'keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"',
@@ -72,6 +77,12 @@ export function reviewCi(s, route) {
       host: 'deploy.example.com',
       port: 22,
       localCommand: 'ssh-keygen -t ed25519 -f ~/.ssh/keelstead-ci && cat ~/.ssh/keelstead-ci.pub',
+      get locked() {
+        return ci.upgrade ? 'Run the upgrade on the server first.' : ''
+      },
+      get lockCommand() {
+        return this.upgradeCommand
+      },
       get reason() {
         return ci.upgrade
           ? 'upgrade_needed'
@@ -104,7 +115,7 @@ export function reviewCi(s, route) {
       workflow: workflow(files),
       workflowPath: '.github/workflows/deploy.yml',
       runCommands: false,
-      lastUse: a.id === 101 ? keys[0].lastUse + ' · ' + keys[0].name : ''
+      lastUse: a.id === 101 ? keys[0].lastUse : ''
     }
     if (a.id === 101) {
       const result = {
@@ -126,12 +137,20 @@ export function reviewCi(s, route) {
         keyName: 'production',
         commands: [{ text: 'bin/warm-cache', state: 'done', duration: '2 s', exitCode: 0 }]
       }
-      a.ci.keys.push(key(a, 'production', 'active'))
-      a.ci.lastUse = utc(-180 * 60000) + ' · production'
+      const production = key(a, 'production', 'active')
+      ci.keys.push(production)
+      keys.push(production)
+      a.ci.lastUse = utc(-180 * 60000)
       a.ci.runCommands = true
     }
   }
+  // Polling replaces the page model. Keep the sample's computed properties intact.
+  function refresh(a, patch) {
+    const copy = Object.defineProperties({}, Object.getOwnPropertyDescriptors(toRaw(a.ci)))
+    a.ci = Object.assign(copy, { keys: ci.keys.filter((k) => k.siteId === a.id) }, patch)
+  }
   const ci = reactive({
+    keys: [],
     prepare,
     generate() {
       const token = crypto.randomUUID()
@@ -142,6 +161,11 @@ export function reviewCi(s, route) {
       }
     },
     open(a, focus = false) {
+      if (!a.ci.loaded) {
+        const { host, port } = a.ci
+        refresh(a, { loading: true, host: '', port: '' })
+        setTimeout(() => refresh(a, { loading: false, loaded: true, host, port }), 220)
+      }
       history.pushState(null, '', '#/site/' + a.id + '/deployments/ci' + (focus ? '/commands' : ''))
       route()
     },
@@ -161,69 +185,41 @@ export function reviewCi(s, route) {
           enumerable: true,
           get: () => 'keelstead ci install ' + a.name + " --key='" + v.publicKey + "'"
         })
-        m.keys.unshift(k)
-        m.created = k.id
+        ci.keys.unshift(k)
+        refresh(a, { created: k.id })
         if (!ci.delay)
           setTimeout(() => {
+            const m = a.ci
             const row = m.keys.find((x) => x.id === k.id)
             if (row?.state === 'waiting') {
               if (m.keys.filter((x) => ['active', 'old'].includes(x.state)).length >= 10) {
                 m.error = 'Ten keys are active. Stop one first.'
                 return
               }
-              row.state = 'active'
+              ci.keys = ci.keys.map((x) => (x.id === k.id ? { ...x, state: 'active' } : x))
+              refresh(a, {})
             }
           }, 5500)
       })
     },
     discard(a, k) {
-      a.ci.keys = a.ci.keys.filter((x) => x.id !== k.id || x.state !== 'waiting')
-      a.ci.done = 'Waiting key discarded.'
+      ci.keys = ci.keys.filter((x) => x.siteId !== a.id || x.id !== k.id || x.state !== 'waiting')
+      refresh(a, { done: 'Waiting key discarded.' })
     },
     confirm(a, action, k) {
-      const m = a.ci
-      const [title, submit, text, password] = {
-        stop: [
-          'Stop ' + k?.name + '?',
-          'Stop key',
-          'This key will no longer deploy to this site. You can allow it again.',
-          false
-        ],
-        allow: [
-          'Allow ' + k?.name + ' again?',
-          'Allow key',
-          k?.reason === 'went_online'
-            ? 'A push now reaches every visitor.'
-            : 'This key can deploy to the site again.',
-          true
-        ],
-        enable: [
-          'Let CI run saved commands?',
-          'Turn on',
-          'A push can then change your database without you. This includes commands saved now and later. Keelstead makes a backup before each push that runs data commands, which uses disk space.',
-          true
-        ],
-        disable: [
-          'Stop running data commands?',
-          'Turn off',
-          'CI will skip migrations and saved data commands. File commands still run.',
-          false
-        ]
-      }[action]
+      const spec = ciDialog(action, k)
       ci.dialog = {
-        title,
-        submit,
-        text,
-        password,
+        ...spec,
         site: a.name,
         send({ password: answer }) {
           const d = ci.dialog
-          const valid = !password || !!answer
+          const valid = !spec.password || !!answer
           pending(d, () => {
             if (!valid || ci.refuse) {
               d.error = 'The request was refused. Check your access and try again.'
               return
             }
+            const m = a.ci
             if (k) {
               const row = m.keys.find((x) => x.id === k.id)
               if (

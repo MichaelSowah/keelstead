@@ -29,12 +29,54 @@ export function ciLabel(result) {
     'Deployed by CI · ' + result.keyName + (result.commit ? ', ' + result.commit + ', reported by CI' : '')
   )
 }
+export function ciDialog(action, k) {
+  const [title, submit, text, password] = {
+    stop: [
+      'Stop ' + k?.name + '?',
+      'Stop key',
+      'This key will no longer deploy to this site. You can allow it again.',
+      false
+    ],
+    allow: [
+      'Allow ' + k?.name + ' again?',
+      'Allow key',
+      k?.reason === 'went_online'
+        ? 'A push now reaches every visitor.'
+        : 'This key can deploy to the site again.',
+      true
+    ],
+    enable: [
+      'Let CI run saved commands?',
+      'Turn on',
+      'A push can then change your database without you. This includes commands saved now and later. Keelstead makes a backup before each push that runs data commands, which uses disk space.',
+      true
+    ],
+    disable: [
+      'Stop running data commands?',
+      'Turn off',
+      'CI will skip migrations and saved data commands. File commands still run.',
+      false
+    ]
+  }[action]
+  return { title, submit, text, password }
+}
+
+function ipv6(host) {
+  if (!host.includes(':') || !/^[a-fA-F0-9:.]+$/.test(host)) return false
+  try {
+    return new URL('http://[' + host + ']/').hostname.startsWith('[')
+  } catch {
+    return false
+  }
+}
+
 export function addressErrors(host, port) {
   return {
     host:
       !host ||
       host.length > 253 ||
-      !host.split('.').every((x) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(x))
+      (!ipv6(host) &&
+        !host.split('.').every((x) => /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(x)))
         ? 'Enter the server name or IP address, without a URL.'
         : '',
     port: !(Number.isInteger(+port) && +port >= 1 && +port <= 65535) ? 'Use a port from 1 to 65535.' : ''

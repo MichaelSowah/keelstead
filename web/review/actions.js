@@ -1,6 +1,6 @@
 // Simulated actions for the design review. The installed console never imports this file.
-import {setupPhp, phpFacts, applyPhp} from './php.js'
-import {phpValues} from '../dashboard/php.js'
+import {setupPhp, applyPhp} from './php.js'
+import {phpValues,phpFacts} from '../dashboard/php.js'
 import {reviewCi} from './ci.js'
 import {projects} from './projects.js'
 import {setupOperations} from './operations.js'
@@ -28,7 +28,18 @@ export function reviewActions(ctx) {
   s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
+  let previousHash = location.hash
   function route() {
+    const destination = location.hash
+    if (s.ci.page && previousHash !== destination && !s.login &&
+        s.ci.beforeLeave?.(() => {
+          history.pushState(null, '', destination)
+          route()
+        })) {
+      history.replaceState(null, '', previousHash)
+      return
+    }
+    previousHash = destination
     s.ci.page=false
     s.ci.dialog=null
     fsUI.picking = false
@@ -577,11 +588,11 @@ export function reviewActions(ctx) {
         flow.result(a, 'Promotion complete. Revision r' + a.rev + ' is serving traffic.')
       },
       {
+        phpReview: phpFacts(a,st.phpSettings),
         facts: [
           ['Production', a.name],
           ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
           ...servingChanges(current(a),st.serving),
-          ...phpFacts(a,st.phpSettings),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
           ['Database', st.migration],
@@ -614,11 +625,11 @@ export function reviewActions(ctx) {
         restore()
       },
       {
+        phpReview: phpFacts(a,r.phpSettings),
         facts: [
           ['Current', 'r' + a.rev],
           ['Target', 'r' + r.rev + ' · ' + r.title],
           ...servingChanges(current(a),r,true),
-          ...phpFacts(a,r.phpSettings),
           ...(r.changedVariables?.length ? [['Variables changed since then', r.changedVariables.join(', ')]] : [])
         ]
       }

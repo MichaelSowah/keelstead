@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch, nextTick } from 'vue'
 import {
+  exceedsRoute,
   phpLabels,
   phpValues,
   phpDisplay,
@@ -9,9 +10,11 @@ import {
   memoryLine,
   phpChanges
 } from './php.js'
+import LockNotice from './LockNotice.vue'
 const props = defineProps({ model: Object, extra: Array, blocked: String, project: Object })
 const emit = defineEmits(['save', 'routing', 'edit', 'editing'])
-const draft = ref(null),
+const form = ref(),
+  draft = ref(null),
   list = ref(),
   opener = ref()
 const rows = computed(() => props.model?.rows)
@@ -34,6 +37,7 @@ function start() {
   emit('edit')
   draft.value = phpValues(rows.value)
   emit('editing', true)
+  nextTick(() => form.value?.querySelector('input:enabled')?.focus())
 }
 function cancel() {
   draft.value = null
@@ -46,6 +50,9 @@ watch(
     if (v && draft.value) cancel()
   }
 )
+function visibleProblem(item) {
+  return item.name && item.value !== '' ? itemError(item) : ''
+}
 function choose(item) {
   const r = allowed(item.name)
   item.value = r?.kind === 'switch' ? true : r?.kind === 'choice' ? r.options[0] : ''
@@ -55,11 +62,12 @@ function add() {
   nextTick(() => list.value?.querySelector('.directive:last-of-type select')?.focus())
 }
 function save() {
-  if (!props.blocked && !props.model.busy && !invalid.value) emit('save', draft.value)
+  if (!props.model.locked && !props.blocked && !props.model.busy && !invalid.value) emit('save', draft.value)
 }
 </script>
 <template>
   <section class="phpSettings taskLine">
+    <LockNotice :model="model" />
     <div class="taskRow">
       <strong>PHP settings</strong>
       <UButton
@@ -67,180 +75,198 @@ function save() {
         variant="link"
         ref="opener"
         class="btn"
-        :disabled="!model || model.loading || !rows || !!blocked"
+        :disabled="!project || !model || model.locked || model.loading || !rows || !!blocked"
         @click="start"
         >Edit PHP settings</UButton
       >
     </div>
     <p v-if="model?.loading" role="status">Reading PHP settings…</p>
-    <template v-else-if="!rows">
-      <p class="taskHint">{{ !project ? 'Set by the image · ' : '' }}Not connected yet</p>
+    <template v-else-if="!project || !rows">
+      <p v-if="!project" class="taskHint">Set by the image</p>
+      <p v-else-if="!model" class="taskHint">Not connected yet</p>
       <dl>
         <div v-for="(label, key) in phpLabels" :key="key">
-          <dt>{{ label }}<small v-if="!project">Set by the image</small></dt>
+          <dt>{{ label }}</dt>
           <dd>
             <input
               class="taskInput"
               :aria-label="label"
               disabled
-              :value="extra.find(([k]) => k === label)?.[1] || '—'"
+              :value="extra?.find(([k]) => k === label)?.[1] || '—'"
             />
           </dd>
         </div>
       </dl>
     </template>
-    <form v-else @submit.prevent="save" novalidate>
-      <dl>
-        <template v-for="(label, k) in phpLabels" :key="k">
-          <div v-if="rows[k].kind !== 'list'">
-            <dt>
-              {{ label }}<small v-if="k === 'opcache'">Keeps compiled PHP files in memory.</small
-              ><small v-if="!rows[k].editable">{{ rows[k].reason }}</small>
-            </dt>
-            <dd>
-              <template v-if="draft && rows[k].editable">
-                <div class="taskRow">
-                  <input
-                    v-if="rows[k].kind === 'switch'"
-                    :aria-label="label"
-                    role="switch"
-                    type="checkbox"
-                    v-model="draft[k]"
-                    :disabled="model.busy"
-                  />
-                  <input
-                    v-else
-                    type="number"
-                    class="taskInput"
-                    :aria-label="label"
-                    v-model="draft[k]"
-                    :aria-invalid="!!problem(k)"
-                    :min="rows[k].min"
-                    :max="rows[k].max"
-                    :disabled="model.busy"
-                  />
-                  {{ rows[k].unit }}
-                </div>
-                <small v-if="problem(k)" class="red" role="alert">{{ problem(k) }}</small>
-              </template>
-              <template v-else>{{ phpDisplay(values[k], rows[k].unit) }}</template>
-            </dd>
-          </div>
-          <dd
-            v-if="k === 'scriptMemory' && !problem('threads') && !problem(k)"
-            :class="memory.over ? 'banner' : 'taskHint'"
-            aria-live="polite"
-          >
-            {{ memory.text }}
-          </dd>
-          <dd
-            v-if="k === 'postLimit' && model.routeLimit && values.postLimit > model.routeLimit"
-            class="banner"
-          >
-            The route / allows only {{ model.routeLimit }} MB.
-            <UButton variant="link" class="link" @click="emit('routing')">Routing</UButton>
-          </dd>
-        </template>
-      </dl>
-      <div ref="list" class="taskLine">
-        <div class="taskRow">
-          <strong>PHP directives</strong>
-          <UButton
-            v-if="draft"
-            class="btn smallbtn"
-            variant="link"
-            :disabled="
-              model.busy || !rows.directives.editable || values.directives.length >= model.allowed.length
-            "
-            @click="add"
-            >Add directive</UButton
-          >
-        </div>
-        <p v-if="!values.directives.length" class="taskHint">No directives added.</p>
-        <div v-for="(d, i) in values.directives" :key="i" class="directive">
-          <template v-if="draft">
-            <select
-              class="taskInput"
-              :aria-label="'Directive ' + (i + 1)"
-              v-model="d.name"
-              @change="choose(d)"
-              :disabled="model.busy"
-            >
-              <option value="">Choose a directive</option>
-              <option v-if="d.name && !allowed(d.name)">{{ d.name }}</option>
-              <option
-                v-for="opt in model.allowed"
-                :key="opt.name"
-                :disabled="values.directives.some((other) => other !== d && other.name === opt.name)"
-              >
-                {{ opt.name }}
-              </option>
-            </select>
-            <div v-if="allowed(d.name)" class="taskRow">
-              <select
-                v-if="allowed(d.name).kind === 'choice'"
-                class="taskInput"
-                :aria-label="d.name"
-                :disabled="model.busy"
-                v-model="d.value"
-              >
-                <option v-for="opt in allowed(d.name).options" :key="opt">{{ opt }}</option>
-              </select>
-              <input
-                v-else-if="allowed(d.name).kind === 'switch'"
-                role="switch"
-                type="checkbox"
-                :aria-label="d.name"
-                v-model="d.value"
-                :disabled="model.busy"
-              />
-              <input
-                v-else
-                :type="allowed(d.name).kind === 'number' ? 'number' : 'text'"
-                v-model="d.value"
-                :aria-label="d.name"
-                class="taskInput"
-                :disabled="model.busy"
-              />
-              {{ allowed(d.name).unit }}
+    <form v-else ref="form" @submit.prevent="save" novalidate>
+      <fieldset :disabled="!!model.locked">
+        <dl>
+          <template v-for="(label, k) in phpLabels" :key="k">
+            <div v-if="rows[k].kind !== 'list'">
+              <dt>
+                {{ label }}<small v-if="k === 'opcache'">Keeps compiled PHP files in memory.</small
+                ><small v-if="!rows[k].editable">{{ rows[k].reason }}</small>
+              </dt>
+              <dd>
+                <template v-if="draft && rows[k].editable">
+                  <div class="taskRow">
+                    <input
+                      v-if="rows[k].kind === 'switch'"
+                      :aria-label="label"
+                      role="switch"
+                      type="checkbox"
+                      v-model="draft[k]"
+                      :disabled="model.busy"
+                    />
+                    <input
+                      v-else
+                      type="number"
+                      class="taskInput"
+                      :aria-label="label"
+                      v-model="draft[k]"
+                      :aria-invalid="!!problem(k)"
+                      :aria-describedby="problem(k) ? 'php-error-' + k : undefined"
+                      :min="rows[k].min"
+                      :max="rows[k].max"
+                      :disabled="model.busy"
+                    />
+                    {{ rows[k].unit }}
+                  </div>
+                  <small :id="'php-error-' + k" v-if="problem(k)" class="red" role="alert">{{
+                    problem(k)
+                  }}</small>
+                </template>
+                <template v-else>{{ phpDisplay(values[k], rows[k].unit) }}</template>
+              </dd>
             </div>
-            <UButton
-              class="link red"
-              variant="link"
-              :aria-label="'Remove directive ' + (i + 1)"
-              :disabled="model.busy"
-              @click="draft.directives.splice(i, 1)"
-              >Remove</UButton
+            <dd
+              v-if="k === 'scriptMemory' && !problem('threads') && !problem(k)"
+              :class="memory.over ? 'banner' : 'taskHint'"
+              aria-live="polite"
             >
-            <small v-if="itemError(d)" role="alert" class="red">{{ itemError(d) }}</small>
+              {{ memory.text }}
+            </dd>
+            <dd
+              v-if="k === 'postLimit' && exceedsRoute(values.postLimit, model.routeLimitBytes)"
+              class="banner"
+            >
+              The route {{ model.routePath }} allows only {{ model.routeLimitBytes / 1000000 }} MB.
+              <UButton variant="link" class="link" @click="emit('routing')">Routing</UButton>
+            </dd>
           </template>
-          <template v-else
-            ><strong>{{ d.name }}</strong
-            >{{ phpDisplay(d.value, allowed(d.name)?.unit) }}</template
-          >
+        </dl>
+        <div ref="list" class="taskLine">
+          <div class="taskRow">
+            <strong>PHP directives</strong>
+            <UButton
+              v-if="draft"
+              class="btn smallbtn"
+              variant="link"
+              :disabled="
+                model.busy || !rows.directives.editable || values.directives.length >= model.allowed.length
+              "
+              @click="add"
+              >Add directive</UButton
+            >
+          </div>
+          <p v-if="!values.directives.length" class="taskHint">No directives added.</p>
+          <div v-for="(d, i) in values.directives" :key="i" class="directive">
+            <template v-if="draft">
+              <select
+                class="taskInput"
+                :aria-label="'Directive ' + (i + 1)"
+                :aria-invalid="!!visibleProblem(d)"
+                :aria-describedby="visibleProblem(d) ? 'directive-error-' + i : undefined"
+                v-model="d.name"
+                @change="choose(d)"
+                :disabled="model.busy"
+              >
+                <option value="">Choose a directive</option>
+                <option v-if="d.name && !allowed(d.name)">{{ d.name }}</option>
+                <option
+                  v-for="opt in model.allowed"
+                  :key="opt.name"
+                  :disabled="values.directives.some((other) => other !== d && other.name === opt.name)"
+                >
+                  {{ opt.name }}
+                </option>
+              </select>
+              <div v-if="allowed(d.name)" class="taskRow">
+                <select
+                  v-if="allowed(d.name).kind === 'choice'"
+                  class="taskInput"
+                  :aria-label="d.name"
+                  :aria-invalid="!!visibleProblem(d)"
+                  :aria-describedby="visibleProblem(d) ? 'directive-error-' + i : undefined"
+                  :disabled="model.busy"
+                  v-model="d.value"
+                >
+                  <option v-for="opt in allowed(d.name).options" :key="opt">{{ opt }}</option>
+                </select>
+                <input
+                  v-else-if="allowed(d.name).kind === 'switch'"
+                  role="switch"
+                  type="checkbox"
+                  :aria-label="d.name"
+                  :aria-invalid="!!visibleProblem(d)"
+                  :aria-describedby="visibleProblem(d) ? 'directive-error-' + i : undefined"
+                  v-model="d.value"
+                  :disabled="model.busy"
+                />
+                <input
+                  v-else
+                  :type="allowed(d.name).kind === 'number' ? 'number' : 'text'"
+                  v-model="d.value"
+                  :aria-label="d.name"
+                  :aria-invalid="!!visibleProblem(d)"
+                  :aria-describedby="visibleProblem(d) ? 'directive-error-' + i : undefined"
+                  class="taskInput"
+                  :disabled="model.busy"
+                />
+                {{ allowed(d.name).unit }}
+              </div>
+              <UButton
+                class="link red"
+                variant="link"
+                :aria-label="'Remove directive ' + (i + 1)"
+                :disabled="model.busy"
+                @click="draft.directives.splice(i, 1)"
+                >Remove</UButton
+              >
+              <small :id="'directive-error-' + i" v-if="visibleProblem(d)" role="alert" class="red">{{
+                visibleProblem(d)
+              }}</small>
+            </template>
+            <template v-else
+              ><strong>{{ d.name }}</strong
+              >{{ phpDisplay(d.value, allowed(d.name)?.unit) }}</template
+            >
+          </div>
         </div>
-      </div>
-      <template v-if="draft">
-        <div class="taskReview">
-          <strong>Review PHP settings</strong>
-          <p v-for="[label, change] in !invalid ? changes : []" :key="label">{{ label }} · {{ change }}</p>
-          <p>This starts a new version of the same files. If it does not start, your site stays as it is.</p>
-          <p>File commands run again. Migrations and data commands do not run.</p>
-        </div>
-        <p v-if="blocked" class="banner">{{ blocked }}</p>
-        <div class="taskRow taskGap">
-          <UButton
-            type="submit"
-            variant="link"
-            class="primary"
-            :loading="model.busy"
-            :disabled="!!blocked || model.busy || invalid"
-            >Save and restart</UButton
-          >
-          <UButton class="link" variant="link" :disabled="model.busy" @click="cancel">Cancel</UButton>
-        </div>
-      </template>
-      <p v-if="model.done" role="status" class="taskReview">{{ model.done }}</p>
+        <template v-if="draft">
+          <div class="taskReview">
+            <strong>Review PHP settings</strong>
+            <p v-for="[label, change] in !invalid ? changes : []" :key="label">{{ label }} · {{ change }}</p>
+            <p>
+              This starts a new version of the same files. If it does not start, your site stays as it is.
+            </p>
+            <p>File commands run again. Migrations and data commands do not run.</p>
+          </div>
+          <p v-if="blocked" class="banner">{{ blocked }}</p>
+          <div class="taskRow taskGap">
+            <UButton
+              type="submit"
+              variant="link"
+              class="primary"
+              :loading="model.busy"
+              :disabled="!!blocked || model.busy || invalid"
+              >Save and restart</UButton
+            >
+            <UButton class="link" variant="link" :disabled="model.busy" @click="cancel">Cancel</UButton>
+          </div>
+        </template>
+        <p v-if="model.done" role="status" class="taskReview">{{ model.done }}</p>
+      </fieldset>
     </form>
     <p v-if="model?.error" role="alert" class="red">{{ model.error }}</p>
   </section>

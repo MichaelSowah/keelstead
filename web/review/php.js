@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { phpValues, phpChanges, memoryLine } from '../dashboard/php.js'
+import { phpValues } from '../dashboard/php.js'
 import { pending } from './pending.js'
 import { current } from './runtime.js'
 
@@ -60,8 +60,10 @@ export function setupPhp(a, activate) {
     get siteMemory() {
       return current(a).memory
     },
-    get routeLimit() {
-      return a.ops.routing.history[0].data.limit
+    routePath: '/',
+    get routeLimitBytes() {
+      const limit = a.ops.routing.history[0].data.limit
+      return limit == null ? null : limit * 1000000
     },
     edit() {
       m.error = m.done = ''
@@ -86,9 +88,4 @@ export function setupPhp(a, activate) {
 export function applyPhp(a, values) {
   if (!a.ops?.php || !values) return
   for (const [k, v] of Object.entries(values)) a.ops.php.rows[k].active = v
-}
-export function phpFacts(a, values) {
-  const m = a.ops?.php
-  if (!m || !values) return []
-  return [...phpChanges(m.rows, phpValues(m.rows), values), ['PHP memory', memoryLine(m, values).text]]
 }

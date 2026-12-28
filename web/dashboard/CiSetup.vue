@@ -1,10 +1,13 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ciReasons, addressErrors } from './ci.js'
+import { utcTime } from './project.js'
+import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
 import CopyCommand from './CopyCommand.vue'
 const props = defineProps({ model: Object, generate: Function, switchFirst: Boolean, sample: Boolean })
 const emit = defineEmits([
+  'guard',
   'close',
   'makeKey',
   'addKey',
@@ -14,36 +17,82 @@ const emit = defineEmits([
   'setAddress',
   'setRunCommands'
 ])
-const m = props.model
+const m = computed(() => props.model)
 const name = ref(''),
   publicKey = ref(''),
   privateKey = ref(''),
   current = ref(''),
   manual = ref(false)
 const generating = ref(false)
-let left = false
-onUnmounted(() => {
-  left = true
-  forget()
-})
+const keyBlock = ref(),
+  nameInput = ref(),
+  confirmBlock = ref()
+const failedName = ref(''),
+  submitting = ref(false)
+let left = false,
+  submission
 const heading = ref(),
   toggle = ref()
-onMounted(() => (props.switchFirst ? toggle.value?.$el : heading.value)?.focus())
-const latest = computed(() => m.keys.find((k) => k.id === current.value))
+const latest = computed(() => props.model.keys?.find((k) => k.id === current.value))
+const asking = ref('')
+let proceed
+function ask(action, next) {
+  asking.value = action
+  proceed = next
+  nextTick(() => confirmBlock.value?.focus())
+}
+function beforeLeave(next) {
+  if (!privateKey.value || latest.value?.state !== 'waiting') return false
+  ask('Leave page', next)
+  return true
+}
+function close() {
+  const next = () => emit('close')
+  if (!beforeLeave(next)) next()
+}
+function unloading(event) {
+  if (!privateKey.value || latest.value?.state !== 'waiting') return
+  event.preventDefault()
+  event.returnValue = ''
+}
+function hide() {
+  const next = proceed
+  forget()
+  next?.()
+}
+function stay() {
+  asking.value = ''
+  proceed = null
+  nextTick(() => keyBlock.value?.focus())
+}
+onMounted(() => {
+  emit('guard', beforeLeave)
+  window.addEventListener('beforeunload', unloading)
+  if (!props.model.loading) focusPage()
+})
+function focusPage() {
+  ;(props.switchFirst ? toggle.value?.$el : heading.value)?.focus()
+}
+onBeforeUnmount(() => {
+  left = true
+  window.removeEventListener('beforeunload', unloading)
+  emit('guard', null)
+  forget()
+})
 watch(
-  () => latest.value?.state,
-  (state) => {
-    if (state === 'stopped' || (!state && current.value)) forget()
+  () => [latest.value?.state, props.model.loading],
+  ([state]) => {
+    if (state === 'stopped' || (!state && current.value && !props.model.loading)) forget()
   }
 )
 const limit = computed(() =>
-  m.keys.filter((k) => k.state === 'waiting').length >= 5
+  (props.model.keys || []).filter((k) => k.state === 'waiting').length >= 5
     ? 'Five keys are waiting. Install or discard one first.'
-    : m.keys.filter((k) => ['active', 'old'].includes(k.state)).length >= 10
+    : (props.model.keys || []).filter((k) => ['active', 'old'].includes(k.state)).length >= 10
       ? 'Ten keys are active. Stop a key first.'
       : ''
 )
-const fallback = computed(() => manual.value || !props.generate || m.manual)
+const fallback = computed(() => manual.value || !props.generate || props.model.manual)
 const nameProblem = computed(() =>
   name.value && !/^[a-z0-9-]+$/.test(name.value) ? 'Use lowercase letters, numbers and hyphens.' : ''
 )
@@ -55,8 +104,18 @@ const keyProblem = computed(() =>
     : ''
 )
 async function create() {
-  if (generating.value || !name.value || nameProblem.value || keyProblem.value || m.busy || limit.value)
+  if (
+    generating.value ||
+    submitting.value ||
+    !name.value ||
+    nameProblem.value ||
+    keyProblem.value ||
+    props.model.busy ||
+    props.model.locked ||
+    limit.value
+  )
     return
+  failedName.value = ''
   let pair
   if (!fallback.value) {
     generating.value = true
@@ -69,45 +128,101 @@ async function create() {
       generating.value = false
     }
   }
-  if (left || (!pair && !publicKey.value)) return
-  // The private half is scoped to this view. Only the public half enters the event.
-  privateKey.value = pair?.privateKey || ''
-  current.value = ''
-  emit(pair ? 'makeKey' : 'addKey', {
-    name: name.value,
-    publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
-  })
+  if (left) return
+  if (!fallback.value && (!pair?.publicKey || !pair.privateKey)) {
+    manual.value = true
+    return
+  }
+  if (!pair && !publicKey.value) return
+  // Only the public half enters the event. Wait for the matching accepted row.
+  const attempt = Symbol()
+  submission = { attempt, previous: props.model.created, name: name.value, secret: pair?.privateKey || '' }
+  submitting.value = true
+  emit(
+    pair ? 'makeKey' : 'addKey',
+    {
+      name: name.value,
+      publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
+    },
+    () => {
+      if (submission?.attempt === attempt) refuse()
+    }
+  )
+}
+function refuse() {
+  if (left) return
+  submission = null
+  submitting.value = false
+  failedName.value = props.model.error || 'Could not add the key. Check the name and try again.'
+  nextTick(() => nameInput.value?.focus())
 }
 watch(
-  () => m.created,
-  (id) => {
-    if (!id) return
-    if (!privateKey.value && !publicKey.value) return
-    current.value = id
+  () => [
+    props.model.busy,
+    props.model.error,
+    props.model.created,
+    props.model.loading,
+    latest.value,
+    props.model.keys?.length
+  ],
+  () => {
+    const page = props.model
+    if (!submission || page.busy || page.loading) return
+    if (page.error || page.locked || page.reason) return refuse()
+    if (!page.created || page.created === submission.previous) return refuse()
+    const k = page.keys?.find((k) => k.id === page.created && k.name === submission.name)
+    if (!k) return refuse()
+    current.value = k.id
+    privateKey.value = submission.secret
+    submission = null
+    submitting.value = false
     name.value = publicKey.value = ''
-  }
-)
-watch(
-  () => m.error,
-  (error) => {
-    if (error && !current.value) privateKey.value = ''
-  }
+    nextTick(() => keyBlock.value?.focus())
+  },
+  { flush: 'post' }
 )
 function forget() {
   privateKey.value = ''
+  asking.value = ''
+  proceed = null
+  submission = null
 }
-const host = ref(m.host),
-  port = ref(m.port)
+const host = ref(''),
+  port = ref(''),
+  hostEdited = ref(false),
+  portEdited = ref(false)
 const problems = computed(() => addressErrors(host.value, port.value))
 const invalid = computed(() => problems.value.host || problems.value.port)
-watch([host, port], () => {
-  if (!invalid.value) emit('setAddress', { host: host.value, port: +port.value })
-})
+const changing = computed(() => host.value !== props.model.host || +port.value !== +props.model.port)
+let sent = ''
+watch(
+  () => [props.model.loading, props.model.host, props.model.port, props.model.error],
+  ([loading, h, p, error], previous) => {
+    if (loading) return
+    if (!hostEdited.value || host.value === h) {
+      host.value = h ?? ''
+      hostEdited.value = false
+    }
+    if (!portEdited.value || +port.value === +p) {
+      port.value = p ?? ''
+      portEdited.value = false
+    }
+    if (!changing.value || error) sent = ''
+    if (previous?.[0] && !current.value) nextTick(focusPage)
+  },
+  { immediate: true }
+)
+function address() {
+  const id = host.value + ' ' + port.value
+  if (props.model.locked || invalid.value || !changing.value || sent === id) return
+  sent = id
+  emit('setAddress', { host: host.value, port: +port.value })
+}
 function download() {
-  const url = URL.createObjectURL(new Blob([m.workflow], { type: 'text/yaml' }))
+  const url = URL.createObjectURL(new Blob([props.model.workflow], { type: 'text/yaml' }))
   const a = document.createElement('a')
   a.href = url
-  a.download = m.workflowPath.split('/').pop()
+  a.download = props.model.workflowPath.split('/').pop()
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
@@ -116,35 +231,50 @@ function download() {
   <div class="ci">
     <div class="between">
       <h2 ref="heading" tabindex="-1">Set up CI</h2>
-      <UButton class="link" variant="link" @click="emit('close')">Back to deployments</UButton>
+      <UButton class="link" variant="link" @click="close">Back to deployments</UButton>
     </div>
     <p>GitHub builds and tests your project on its own computers and sends the result here.</p>
     <p v-if="sample" class="taskHint">
       Design review only. Keys, commands and workflow are examples. Do not use them on a server.
     </p>
+    <LockNotice :model="m" />
     <p v-if="m.loading" role="status">Reading CI settings…</p>
-    <div v-else-if="m.reason" class="banner">
+    <div v-else-if="m.reason && !m.locked" class="banner">
       {{ ciReasons[m.reason] }}
       <CopyCommand v-if="m.reason === 'upgrade_needed'" :command="m.upgradeCommand" />
     </div>
-    <template v-else>
+    <fieldset v-else :disabled="!!m.locked" class="ci">
       <section class="card pad">
         <h2>1. Key</h2>
-        <p class="taskHint">Last deployment by CI · {{ m.lastUse || 'Never' }}</p>
+        <p class="taskHint">Last deployment by CI · {{ utcTime(m.lastUse) || 'Never' }}</p>
         <CiKeys
-          :keys="m.keys"
+          :keys="m.keys || []"
           :shown="current"
           :busy="m.busy"
           @stop="emit('stop', $event)"
           @allow="emit('allow', $event)"
           @discard="emit('discard', $event)"
         />
-        <div v-if="latest && (privateKey || latest.state === 'waiting')" class="taskReview">
+        <div
+          v-if="latest && (privateKey || latest.state === 'waiting')"
+          class="taskReview"
+          tabindex="-1"
+          ref="keyBlock"
+        >
           <template v-if="privateKey">
             <strong>Private key · DEPLOY_KEY</strong>
             <p>Shown only now. It was made in this browser and is not stored on your server.</p>
             <CopyCommand :command="privateKey" />
-            <UButton variant="link" class="link taskGap" @click="forget">Hide permanently</UButton>
+            <div v-if="asking" class="banner taskGap" role="group" ref="confirmBlock" tabindex="-1">
+              <p>Copied it to GitHub? It cannot be shown again.</p>
+              <div class="taskRow">
+                <UButton variant="link" class="btn" @click="stay">Keep showing</UButton>
+                <UButton variant="link" class="primary" @click="hide">{{ asking }}</UButton>
+              </div>
+            </div>
+            <UButton v-else variant="link" class="link taskGap" @click="ask('Hide permanently')"
+              >Hide permanently</UButton
+            >
           </template>
           <template v-if="latest.install && latest.state === 'waiting'">
             <p class="taskGap">Run this once as root on the server</p>
@@ -153,33 +283,38 @@ function download() {
         </div>
         <div role="status">{{ latest?.state === 'active' ? 'Installed · ' + latest.name : m.done }}</div>
         <form v-if="!privateKey" @submit.prevent="create">
-          <label class="taskField"
-            >Key name<input
-              aria-label="Key name"
-              class="taskInput"
-              v-model.trim="name"
-              autocomplete="off"
-              placeholder="github-actions"
-              required
-              :disabled="m.busy || generating"
-            />
-            <small :class="{ red: nameProblem }" aria-live="polite">{{
-              nameProblem || 'Letters a to z, numbers and hyphens.'
-            }}</small></label
-          >
+          <label class="taskField" for="ciName">Key name</label>
+          <input
+            id="ciName"
+            ref="nameInput"
+            class="taskInput"
+            v-model.trim="name"
+            autocomplete="off"
+            placeholder="github-actions"
+            required
+            :disabled="m.busy || submitting || generating"
+            @input="failedName = ''"
+            aria-describedby="ciNameHelp"
+            :aria-invalid="!!(nameProblem || failedName)"
+          />
+          <small id="ciNameHelp" :class="{ red: nameProblem || failedName }" aria-live="polite">
+            {{ failedName || nameProblem || 'Letters a to z, numbers and hyphens.' }}
+          </small>
           <template v-if="fallback">
             <p>This browser cannot make a key. Run this on your computer and keep the private key there.</p>
             <CopyCommand :command="m.localCommand" />
-            <label class="taskField"
-              >Public key<textarea
-                aria-label="Public key"
-                class="taskInput"
-                v-model.trim="publicKey"
-                required
-                autocomplete="off"
-              ></textarea
-              ><small v-if="keyProblem" class="red">{{ keyProblem }}</small></label
-            >
+            <label class="taskField" for="ciPublic">Public key</label>
+            <textarea
+              id="ciPublic"
+              class="taskInput"
+              v-model.trim="publicKey"
+              required
+              autocomplete="off"
+              :disabled="m.busy || submitting"
+              :aria-invalid="!!keyProblem"
+              :aria-describedby="keyProblem ? 'ciPublicError' : undefined"
+            ></textarea>
+            <small v-if="keyProblem" id="ciPublicError" class="red">{{ keyProblem }}</small>
           </template>
           <p v-if="limit" class="banner">{{ limit }}</p>
           <UButton
@@ -187,6 +322,7 @@ function download() {
             type="submit"
             variant="link"
             :disabled="
+              submitting ||
               generating ||
               m.busy ||
               !!limit ||
@@ -195,11 +331,11 @@ function download() {
               !!keyProblem ||
               (fallback && !publicKey)
             "
-            :loading="m.busy || generating"
+            :loading="m.busy || generating || submitting"
             >{{ fallback ? 'Add key' : 'Make key' }}</UButton
           >
         </form>
-        <p v-if="m.error" role="alert" class="red">{{ m.error }}</p>
+        <p v-if="m.error && m.error !== failedName" role="alert" class="red">{{ m.error }}</p>
         <details>
           <summary>What the terminal may answer</summary>
           <p>
@@ -217,22 +353,37 @@ function download() {
         <h2>2. Values for GitHub</h2>
         <p>The address that GitHub uses to reach your server.</p>
         <div class="taskGrid">
-          <label
-            >Server address<input class="taskInput" v-model.trim="host" /><small
-              class="red"
-              v-if="problems.host"
-              >{{ problems.host }}</small
-            ></label
-          >
-          <label
-            >SSH port<input class="taskInput" type="number" v-model="port" /><small
-              class="red"
-              v-if="problems.port"
-              >{{ problems.port }}</small
-            ></label
-          >
+          <div>
+            <label for="ciHost">Server address</label>
+            <input
+              id="ciHost"
+              class="taskInput"
+              v-model.trim="host"
+              @input="hostEdited = true"
+              @blur="address"
+              @keydown.enter.prevent="address"
+              :aria-invalid="hostEdited && !!problems.host"
+              :aria-describedby="hostEdited && problems.host ? 'ciHostError' : undefined"
+            />
+            <small v-if="hostEdited && problems.host" id="ciHostError" class="red">{{ problems.host }}</small>
+          </div>
+          <div>
+            <label for="ciPort">SSH port</label>
+            <input
+              id="ciPort"
+              class="taskInput"
+              type="number"
+              v-model="port"
+              @input="portEdited = true"
+              @blur="address"
+              @keydown.enter.prevent="address"
+              :aria-invalid="portEdited && !!problems.port"
+              :aria-describedby="portEdited && problems.port ? 'ciPortError' : undefined"
+            />
+            <small v-if="portEdited && problems.port" id="ciPortError" class="red">{{ problems.port }}</small>
+          </div>
         </div>
-        <div v-if="!invalid" class="taskTable taskGap">
+        <div class="taskTable taskGap">
           <table>
             <thead>
               <tr>
@@ -246,7 +397,11 @@ function download() {
                 <td data-label="Name">{{ row.name }}</td>
                 <td data-label="Kind">{{ row.kind }}</td>
                 <td data-label="Value">
-                  <CopyCommand v-if="row.value" :command="row.value" /><template v-else>{{
+                  <CopyCommand
+                    v-if="row.value"
+                    :command="row.value"
+                    :disabled="!!invalid || changing"
+                  /><template v-else>{{
                     privateKey ? 'Copy the private key in step 1.' : 'Use the private key you saved.'
                   }}</template>
                 </td>
@@ -254,7 +409,13 @@ function download() {
             </tbody>
           </table>
         </div>
-        <a class="link" v-if="m.settingsURL" :href="m.settingsURL" target="_blank" rel="noopener noreferrer"
+        <a
+          class="link"
+          v-if="m.settingsURL"
+          :aria-disabled="!!m.locked"
+          :href="m.locked ? undefined : m.settingsURL"
+          target="_blank"
+          rel="noopener noreferrer"
           >GitHub secrets and variables ↗</a
         >
         <p v-else>In your GitHub repository, open Settings → Secrets and variables → Actions.</p>
@@ -305,11 +466,12 @@ function download() {
           commands makes a backup first.
         </p>
       </section>
-    </template>
+    </fieldset>
   </div>
 </template>
 <style scoped>
 .ci {
+  min-width: 0;
   display: grid;
   gap: 16px;
   grid-template-columns: minmax(0, 1fr);

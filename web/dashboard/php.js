@@ -55,7 +55,7 @@ export function memoryLine(model, v, limit = model.siteMemory) {
       cache +
       ', ' +
       v.threads +
-      ' threads × ' +
+      (Number(v.threads) === 1 ? ' thread × ' : ' threads × ') +
       v.scriptMemory +
       ' MiB, temporary files ' +
       model.tmpMemory +
@@ -79,4 +79,17 @@ export function phpChanges(rows, before, after) {
       changes.push([label, phpDisplay(before[k], rows[k].unit) + ' → ' + phpDisplay(after[k], rows[k].unit)])
   }
   return changes
+}
+
+export function phpFacts(site, target) {
+  const model = site.ops?.php
+  if (!model?.rows || !target) return null
+  return {
+    changes: phpChanges(model.rows, phpValues(model.rows), target),
+    memory: memoryLine(model, target)
+  }
+}
+
+export function exceedsRoute(postLimit, routeLimitBytes) {
+  return routeLimitBytes != null && postLimit * 1048576 > routeLimitBytes
 }

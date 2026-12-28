@@ -8,7 +8,7 @@ defineEmits(['backup','switch','migration'])
 <template>
   <div v-if="result?.commands?.length || result?.ci_skipped_commands || result?.keyName" class="commandResults taskGap">
     <strong v-if="result.keyName&&!result.reason">{{ciLabel(result)}}</strong>
-    <div v-if="result.reason" class="banner">{{ciReasons[result.reason]||result.reason}}
+    <div v-if="result.reason" class="banner"><strong v-if="result.keyName">CI push refused · {{ result.keyName }}. </strong>{{ciReasons[result.reason]||result.reason}}
       <UButton v-if="result.reason==='needs_operator'" class="link" variant="link" @click="$emit('migration')">Review migration</UButton>
     </div>
     <div v-if="result.ci_skipped_commands" class="banner"><template v-if="!result.keyName">This version came from CI. </template>Data commands · Did not run. CI may not run them for this site.

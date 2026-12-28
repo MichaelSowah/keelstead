@@ -6,11 +6,12 @@ import { useDashboard } from './context.js'
 import AuditExport from '../src/live/AuditExport.vue'
 import DeploymentDialog from '../src/live/DeploymentDialog.vue'
 import ApplicationDialog from '../src/live/ApplicationDialog.vue'
+import PhpReview from './PhpReview.vue'
 import CommandResults from './CommandResults.vue'
 import ImageAccess from './ImageAccess.vue'
 import ServingFields from './ServingFields.vue'
 import ReviewPassword from './ReviewPassword.vue'
-export default { components: { CommandResults, ImageAccess, ServingFields, AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
+export default { components: { PhpReview, CommandResults, ImageAccess, ServingFields, AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
     permissions() { return permissions },
     longReview() {
@@ -153,6 +154,7 @@ export default { components: { CommandResults, ImageAccess, ServingFields, Audit
             <p v-if="modal.text" role="status">{{ modal.text }}</p>
             <p v-if="modal.refreshError" role="alert">The page could not refresh. The job result above is unchanged.</p>
             <CommandResults v-if="modal.commandResult" :result="modal.commandResult" :ci="!!s.ci" @switch="s.ci.open(modal.commandSite,true)" @migration="go('Deployments',modal.commandSite,'Migrations')"  @backup="go('Backups',modal.commandSite);closePanel()"/>
+            <PhpReview v-if="modal.phpReview" :facts="modal.phpReview"/>
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">
                 <dt>{{ key }}</dt>
