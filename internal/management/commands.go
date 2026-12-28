@@ -100,6 +100,9 @@ type PlannedCommand struct {
 	Words     []string `json:"words"`
 	Limit     int      `json:"limit"`
 	Include   bool     `json:"include"`
+	// It ended well before with the same code and database. It still runs again,
+	// unless somebody leaves it out.
+	Finished bool `json:"finished,omitempty"`
 	// The version online has no such program. Only the review of a save says so.
 	Missing bool `json:"missing,omitempty"`
 }

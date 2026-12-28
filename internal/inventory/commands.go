@@ -702,6 +702,57 @@ func (s *Store) Tested(siteID string, c site.Candidate, migration site.Command) 
 	return err == nil && slices.Equal(a, b), err
 }
 
+// FinishedCommands returns those of the list that ended well before with the
+// code of this version and the same database. A set can have other numbers by
+// now, so the words decide.
+func (s *Store) FinishedCommands(item site.Site, c site.Candidate, list []site.NumberedCommand) (numbers []int, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < RoutingSchemaVersion {
+		return nil, err
+	}
+	code := "k.image=?3 AND " + filesOf(v, "k") + "=?4"
+	// A promotion migrates before its release exists. Its request knows both.
+	rows, err := s.db.Query(`SELECT DISTINCT c.set_number,c.command FROM command_steps c
+ WHERE c.site_id=?1 AND c.database_id=?2 AND c.state='ok' AND (
+ EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND `+code+`)
+ OR EXISTS(SELECT 1 FROM jobs p JOIN jobs j ON j.request_id=p.request_id JOIN candidates k ON k.job_id=j.id AND k.site_id=c.site_id WHERE p.id=c.version AND `+code+`))`,
+		item.ID, item.Database.ID, c.Image, c.Tree.Files)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ran := map[int64][]int{}
+	for rows.Next() {
+		var set int64
+		var number int
+		if err = rows.Scan(&set, &number); err != nil {
+			return nil, err
+		}
+		ran[set] = append(ran[set], number)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	for number, done := range ran {
+		set, err := s.CommandSet(item.ID, number)
+		if err != nil {
+			return nil, err
+		}
+		used, err := set.List()
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range list {
+			if !slices.Contains(numbers, n.Number) && slices.ContainsFunc(used, func(u site.NumberedCommand) bool {
+				return slices.Contains(done, u.Number) && (u.Number == 0) == (n.Number == 0) && slices.Equal(u.Words, n.Words)
+			}) {
+				numbers = append(numbers, n.Number)
+			}
+		}
+	}
+	return numbers, nil
+}
+
 // CISkipped reports that a release came from CI while the site had commands,
 // and that no later deployment ran them for this code. CI runs none.
 func (s *Store) CISkipped(candidate string) (skipped bool, err error) {

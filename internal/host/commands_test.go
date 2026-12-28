@@ -900,6 +900,55 @@ func (h *setupHost) stageLaunch(t *testing.T, st site.Site, digest string) site.
 	return applyDeployment(t, h.SiteManager, st, "stage-launch", management.Selection{Digest: digest})
 }
 
+// finished lists the commands of a review that ended well before.
+func (h *setupHost) finished(t *testing.T, s site.Site, op string, in management.Selection) (list []int) {
+	t.Helper()
+	p, _, err := h.ManagementDeployment(t.Context(), s.ID, op, in)
+	must(t, err)
+	for _, c := range p.Commands {
+		if c.Finished {
+			list = append(list, c.Position)
+		}
+	}
+	return
+}
+
+// Who deploys a version again sees which commands ended well with this code.
+// They still run, unless they are left out.
+func TestReviewNamesFinishedCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	in := management.Selection{Digest: updateDigest, Backup: true}
+	if list := h.finished(t, s, "update", in); list != nil {
+		t.Fatal("never ran", list)
+	}
+	h.docker.deploy.did = fails(syncLine, ended(3))
+	if _, out := h.update(t, s, in); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	h.docker.deploy.did = nil
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{0, 1}) {
+		t.Fatal(list)
+	}
+	if list := h.finished(t, s, "update", management.Selection{Digest: updateDigest, Omit: []int{0}}); !slices.Equal(list, []int{0, 1}) {
+		t.Fatal("left out", list)
+	}
+	// Other code, and another command in the same place.
+	if list := h.finished(t, s, "update", management.Selection{Digest: secondDigest, Backup: true}); list != nil {
+		t.Fatal(list)
+	}
+	set := projectSet()
+	set.Commands[0], set.Commands[1] = set.Commands[1], set.Commands[0]
+	h.save(t, s.Domain, set)
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{0, 2}) {
+		t.Fatal("moved", list)
+	}
+	set.Migration.Text += " --seed"
+	h.save(t, s.Domain, set)
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{2}) {
+		t.Fatal("another migration", list)
+	}
+}
+
 func onStage(st site.Site, omit ...int) management.Selection {
 	return management.Selection{Candidate: st.Candidate.ID, Visibility: "local", Omit: omit}
 }
@@ -1494,6 +1543,9 @@ func TestPromotionStopsAfterMigration(t *testing.T) {
 			receipt, err := h.ManagementSafety(t.Context(), j.ID)
 			if must(t, err); receipt == "" {
 				t.Fatal("no backup named")
+			}
+			if list := h.finished(t, now, "stage-promote", management.Selection{}); !slices.Equal(list, []int{0}) {
+				t.Fatal("the migration ended well", list)
 			}
 			applyDeployment(t, h.SiteManager, now, "stage-promote", management.Selection{})
 			// Also what an older program or a killed terminal left.

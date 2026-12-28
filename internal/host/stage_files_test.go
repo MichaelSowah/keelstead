@@ -147,6 +147,23 @@ func TestPromotionSaysWhatIsWrong(t *testing.T) {
 	applyDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
 }
 
+// Commands that create files have numbers of their own, and always run.
+func TestReviewNamesNoFileCommand(t *testing.T) {
+	x := newDeployLab(t, oldCache)
+	x.save(t, x.domain, site.CommandSet{Commands: projectSet().Commands, Files: []site.Command{oldCache}})
+	in := management.Selection{Prepared: x.zipped(t, page("two", nil)).ID}
+	applyDeployment(t, x.SiteManager, x.now(), "update", in)
+	p := x.review(t, in)
+	if len(p.Commands) != 3 {
+		t.Fatalf("%+v", p.Commands)
+	}
+	for _, c := range p.Commands {
+		if c.Finished == c.File {
+			t.Fatalf("%+v", c)
+		}
+	}
+}
+
 // Without a check, staging starts like production, and a check that is gone or
 // belongs to another site is refused before anything starts.
 func TestStagingRepeatsFiles(t *testing.T) {
