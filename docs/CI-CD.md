@@ -84,6 +84,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | An answer | `too_many_waiting`, `too_many_keys` | 5 keys wait, or 10 are active. Discard or stop one. | None |
 | An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
 | An answer | `unavailable` | The change was not made. After **Add**: without an entry in the log, no key is added. | `keelstead doctor` |
+| The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
 
 The reasons under `ssh` stop only a new key: `ci install` refuses with the same sentence and changes nothing. Keys that are installed keep working, and the page still lists them, stops them and shows how to remove them. If the settings cannot be read, it looks in root's usual files.
@@ -95,6 +96,21 @@ A key that is already in root's file, in any form, is refused too. SSH uses the 
 Keelstead replaces root's file in one step and checks what it took out, so a change that another program makes at the same moment is not lost. On a file system that cannot swap two files, a file that another program puts there in that same instant can be lost.
 
 The SSH service must stay as it is for this. Keelstead never loosens it. If root may not log in with a key on your server, deploy from the dashboard.
+
+### A site from PHP files
+
+**New in v0.4.6. The last step, putting the version online, is not connected yet and answers `needs_operator`.** The page of such a site has `kind` `files` and its own workflow. There is no image, no `IMAGE_REPOSITORY` and no file to copy except the workflow.
+
+1. At GitHub, make an environment with the name in `environment`, which is the address of the site. Put the four values there. So several sites can come from one repository, and none gets the key of another.
+2. Save the workflow under `workflowPath`, such as `.github/workflows/keelstead-shop.example.com.yml`. Each site has its own file.
+
+On every push to the default branch it installs the packages with the PHP image of the site, runs `npm ci` and `npm run build` if `package.json` has a script `build`, and runs the Composer script `test` if there is one. Tests run in a copy, with the development packages and with `.env.example` as `.env`. What they write is not sent. Commit `composer.lock`, and `package-lock.json` if you have a build script.
+
+**What is sent.** A ZIP of the committed files of the project folder, with `vendor` and the built files, **under its path in the repository**: `apps/shop/index.php`. Keelstead takes the project folder that is saved for the site and refuses an archive without it. So a workflow with the wrong folder cannot put another project online. If you change the folder or the PHP version in Keelstead, copy the workflow again.
+
+**CI never starts Composer on the server.** If the project has a `composer.json`, then `vendor/autoload.php` and `vendor/composer/installed.php` must be in the archive.
+
+The commit is what the workflow says. The dashboard shows it as *reported by CI*.
 
 ## Prepare the host
 
@@ -191,7 +207,51 @@ For a [container preview](CLI.md#preview-a-container-site), launch and activate 
 
 A restricted deployment waits up to ten minutes for the writer, subject to an earlier caller deadline. Keelstead checks the SSH output channel during the wait, at handoff and immediately before recording deployment intent. A timeout or detected disconnect before intent withdraws the request. A lost reply after intent can still mean the deployment ran. After a disconnect, check the site status before submitting a new request.
 
-The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
+The server accepts only `status`, `deploy REVISION IMAGE` and, from v0.4.6, `deploy-files REVISION COMMIT SIZE SHA256`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
+
+### Files over SSH
+
+For a site from PHP files, the archive follows on standard input.
+
+```bash
+ssh -T keelstead-deploy "deploy-files 7 $(git rev-parse HEAD) $(wc -c < release.zip | tr -d ' ') $(sha256sum release.zip | cut -d ' ' -f 1)" < release.zip
+```
+
+Keelstead checks the key, the site, the revision, the size and the free disk before the first byte. **Until the files are complete, a lost connection changes nothing. After that the work goes on without the connection.** Then ask `status`. For such a site it also names:
+
+| Field | Meaning |
+|---|---|
+| `domain` | The address of the site. Compare it before you send, so a mixed-up key does nothing. |
+| `commit`, `sha256` | The commit of the version online, and the SHA-256 of its archive if CI sent it |
+| `last` | The last archive of this key that arrived complete: `id`, the `revision` it expected, `commit`, `sha256`, `state` (`running`, `done` or `failed`), and after a failure `reason` and `message` |
+
+If `last.id` is still the earlier one a minute after the connection was lost, nothing arrived, and you can send again.
+
+| Limit | Value |
+|---|---|
+| Archive | 100 MiB, and 500 MiB with 50,000 files unpacked |
+| Silence of the sender | 30 seconds |
+| The whole transfer | 10 minutes |
+| On their way or waiting | One for each key, four on the whole server |
+| Checks of files from CI | One at a time on the server, in the order in which the files were complete. None starts while the dashboard runs two. The dashboard never waits for CI. |
+| Waiting for that check | 10 minutes, then `busy` |
+
+A refusal is one line with a code and a fixed sentence. It never contains a path, a variable or the output of a command. The reason in detail is on the page of the site, with the check of the files.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `stopped_key` | The key was stopped, also in the middle of the transfer or the check | Allow it again, or make a new key |
+| `wrong_kind` | The site runs an image and got files, or the other way round | Copy the workflow again |
+| `old_revision` | The site, its project folder, PHP version or writable folders changed since | Run the workflow again |
+| `busy` | Another change goes on, or too many files wait | Try later. The workflow tries for 10 minutes. |
+| `too_large` | Over a limit above | Send less |
+| `disk_full` | Not enough room on the server | Make room |
+| `vendor_missing` | `composer.json` without the complete `vendor` | Run `composer install` before you send |
+| `archive_refused` | Another size or SHA-256 than announced, not a ZIP, no project folder, or something in it is not allowed | See the check in the dashboard |
+| `check_failed` | The check took too long | See the check in the dashboard |
+| `needs_operator` | The site is stopped, a version waits, a migration is in doubt, or something is missing on the server | Look at the site in the dashboard |
+| `incomplete` | The files did not arrive in time | Run the workflow again |
+| `interrupted` | The program on the server ended in the middle | Look at the state of the site, then run the workflow again |
 
 | Event | Response |
 |---|---|

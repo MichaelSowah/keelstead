@@ -481,7 +481,7 @@ keelstead ci remove DOMAIN --key='SHA256:...'
 - `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
 - `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. A line for this site goes in any case, also if the key ended before its installation was finished or if the list cannot be written. The command then says what is missing. It also says so if another line with the same key stays, for example one of your own.
 
-Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history.
+Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP files, see [Files over SSH](CI-CD.md#files-over-ssh).
 
 ## Static and proxy candidates
 
@@ -1035,7 +1035,7 @@ Check your sites and take a new full backup. The upgrade restarts no site, reloa
 
 ## Inventory schema 34
 
-**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI and the place where PHP settings are stored. Until then the dashboard shows this command instead.
+**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI, the place where PHP settings are stored, and what became of the files that CI sent. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.4.5 cannot open schema 34.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 
