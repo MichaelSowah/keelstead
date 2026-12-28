@@ -247,3 +247,58 @@ func TestFolderBytesFollowNoLink(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Nor does it lead root out of the folder while it adds what a new version
+// needs, also below a folder that was just made.
+func TestAddFoldersWhileTheyMove(t *testing.T) {
+	ownFolders(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	outside, dir, aside := filepath.Join(base, "outside"), filepath.Join(base, "kept"), filepath.Join(base, "aside")
+	for _, d := range []string{outside, dir} {
+		must(t, os.Mkdir(d, 0755))
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			// Each folder on the way becomes a link and goes away again.
+			for _, way := range []string{"a", "a/b", "a/b/c"} {
+				way = filepath.Join(dir, way)
+				if os.Rename(way, aside) == nil {
+					_ = os.Symlink(outside, way)
+					if i%2 == 0 {
+						_ = os.Remove(way)
+						_ = os.Rename(aside, way)
+					} else {
+						_ = os.RemoveAll(aside)
+						_ = os.Remove(way)
+					}
+				}
+			}
+		}
+	}()
+	added := 0
+	for range 4000 {
+		root, err := os.Open(dir)
+		must(t, err)
+		if addFolder(root, []string{"a", "b", "c", "d"}) == nil {
+			added++
+		}
+		root.Close()
+	}
+	close(stop)
+	<-done
+	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 || added == 0 {
+		t.Fatal(left, err, added)
+	}
+	info, err := os.Stat(outside)
+	if err != nil || info.Mode().Perm() != 0755 {
+		t.Fatal(info, err)
+	}
+}
