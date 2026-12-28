@@ -59,6 +59,13 @@ func TestAnotherPHPVersion(t *testing.T) {
 	c := x.checked(t, id, management.CheckInput{Source: "git"})
 	first := applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID})
 	asked := len(x.hub.Asked())
+	install := x.tools.packages.install
+	x.tools.packages.install = func(ctx context.Context, d *tree.Draft, in packageRequest, say func(string)) (packageReport, error) {
+		if gone, err := tree.TakeAway(x.host.treeRoot(), first.Active.Tree.Files); gone || err != nil {
+			t.Error("the files went away while a check copies them", err)
+		}
+		return install(ctx, d, in, say)
+	}
 	c = x.sameFiles(t, "8.4")
 	if c.PHP != "8.4" || c.Source != "online" || c.Commit == nil || c.Commit.ID != commit || !c.Commit.Online || len(c.Migrations) != 0 || c.Packages == nil || c.Packages.State != "installed" ||
 		!slices.Equal(*runs, []string{"8.5 lock", "8.4 lock"}) || c.Steps[0].State != "skipped" || len(x.hub.Asked()) != asked {
