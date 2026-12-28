@@ -44,7 +44,7 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 - **Limits:** 200,000 files and folders in the kept folders of one backup, or fewer with very long names. A backup of the whole server that reaches it saves each site alone. The size is limited only by the disk, which keeps its usual reserve. After a restore everything in a kept folder belongs to the site.
 - **A site from files cannot be retired or deleted yet:** `files_unsaved`.
 
-If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. Correct the cause and deploy its commit again.
+If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. A full disk, or a Docker that does not answer, stops the restore instead. Correct the cause and run `keelstead site start DOMAIN`, which makes the version ready again. If a command can never work there, add `--empty-folders`: the version then starts without what those commands make. Until the site has started it accepts no deployment.
 
 ### Inventory freshness for schema 26
 

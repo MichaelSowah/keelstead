@@ -118,7 +118,7 @@ var usage = `Keelstead — single-server host management
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
-  keelstead site start DOMAIN [--expected-revision=N]
+  keelstead site start DOMAIN [--expected-revision=N] [--empty-folders]
   keelstead site stop DOMAIN [--expected-revision=N]
   keelstead site restart DOMAIN [--expected-revision=N]
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH

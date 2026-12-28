@@ -56,6 +56,9 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 			}
 		}
 		printKept(out, p.Kept)
+		if p.NoFiles != "" {
+			fmt.Fprintf(out, "Warning: the site was stopped, so the copy gets its data but no version and no files. Afterwards deploy %s. Until then only the archive has its files, so keep it.\n", p.NoFiles)
+		}
 		if *check {
 			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
 		} else if p.Stopped || p.Revision == 0 {
@@ -79,6 +82,7 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	printKept(out, plan.Kept)
 	for _, s := range plan.NotStarted {
 		fmt.Fprintf(out, "Warning: %s is stopped, because its version could not be made ready: %q\n", s.Domain, s.Reason)
+		fmt.Fprintf(out, "Correct the cause, then try again: keelstead site start %s\n", s.Domain)
 	}
 	fmt.Fprintln(out, "Private recovery only. Application schedules and workers are suspended.")
 	if *check {

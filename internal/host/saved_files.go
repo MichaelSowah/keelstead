@@ -54,7 +54,15 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 		seen[name] = true
 		list, err := tree.Verify(ctx, l.treeRoot(), name)
 		if err != nil {
-			return fmt.Errorf("%s: the files of its version: %w", s.Domain, err)
+			if ctx.Err() != nil || storageError(err) {
+				return errors.Join(ctx.Err(), fmt.Errorf("%s: the files of its version: %w", s.Domain, err))
+			}
+			// The same files get the same name and replace what is there.
+			way := "check the same commit"
+			if s.Active.Tree.Origin == "zip" {
+				way = "upload and check the same ZIP"
+			}
+			return fmt.Errorf("%s: the files of its version are missing or damaged; %s again, which replaces them, or deploy another version: %w", s.Domain, way, err)
 		}
 		need += uint64(list.StreamSize())
 	}
@@ -245,18 +253,29 @@ func (l layout) loadTree(ctx context.Context, tmp, name string) (release func(),
 type NotStarted struct{ Domain, Reason string }
 
 // openRestored makes the version of a site ready on a new server. Its own
-// mistake, such as a command that fails, leaves only this site stopped. An
-// error is one of the restore.
+// mistake, such as a command that fails, leaves only this site stopped. A full
+// disk, the inventory or Docker is an error of the restore.
 func (m SiteManager) openRestored(ctx context.Context, db *inventory.Store, s *site.Site, env site.Environment) (*NotStarted, error) {
 	err := m.openVersion(ctx, db, s, env)
 	if err == nil {
 		return nil, nil
 	}
-	if ctx.Err() != nil {
-		return nil, errors.Join(ctx.Err(), err)
+	if ctx.Err() != nil || !ownMistake(err) {
+		return nil, errors.Join(ctx.Err(), fmt.Errorf("the version of %s: %w", s.Domain, err))
 	}
 	if e := db.RestoreStopped(*s); e != nil {
 		return nil, errors.Join(err, e)
 	}
 	return &NotStarted{s.Domain, err.Error()}, nil
+}
+
+// ownMistake reports a version that this site alone cannot run: one of its
+// commands ended badly, or its folders or variables do not fit any more.
+func ownMistake(err error) bool {
+	var folder site.FolderError
+	var folders site.FoldersError
+	if storageError(err) || errors.Is(err, errNotRun) || errors.Is(err, site.FoldersSpace) {
+		return false
+	}
+	return errors.Is(err, site.FilesCommand) || errors.Is(err, site.FilesSetting) || errors.As(err, &folder) || errors.As(err, &folders)
 }

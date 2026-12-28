@@ -151,6 +151,9 @@ type ImportPlan struct {
 	Users []string
 	// Kept is what the backup lacks, see Receipt.
 	Kept []KeptWarning
+	// NoFiles is set for a stopped site from files: the copy starts nothing, so
+	// it gets no version. The commit or the ZIP that it says must come again.
+	NoFiles string
 }
 
 // readRecords reads the rows of one site. Whoever made the archive decides how
@@ -244,6 +247,13 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		plan = ImportPlan{Source: src.Domain, Target: domain, Image: src.Active.Image, Stopped: src.Stopped, Revision: src.Revision,
 			Kept:         keptWarnings(b.Environments),
 			Confirmation: fmt.Sprintf("%x", sha256.Sum256([]byte("site-restore-v1/"+h.ID+"/"+digest+"/"+domain)))}
+		if src.Stopped && env.Files != "" {
+			t := src.Active.Tree
+			plan.NoFiles = fmt.Sprintf("commit %.7s of %s again", t.Revision, t.Name)
+			if t.Origin == "zip" {
+				plan.NoFiles = fmt.Sprintf("the same ZIP again (%q)", t.Name)
+			}
+		}
 		if confirm != "" && confirm != plan.Confirmation {
 			return errors.New("restore input or destination changed")
 		}

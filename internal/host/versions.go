@@ -100,7 +100,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	list, err := tree.Verify(ctx, m.host.treeRoot(), c.Tree.Files)
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.Join(site.FilesMissing, err)
+		return errors.Join(c.Tree.Missing(), err)
 	}
 	if err != nil {
 		return err
@@ -272,8 +272,8 @@ func (m SiteManager) canStartEmpty(db *inventory.Store, s site.Site, c site.Cand
 
 type emptyFoldersKey struct{}
 
-// WithEmptyFolders is for a rollback that failed at a command that creates files.
-// The old version then starts with the files that were sent, without that command.
+// WithEmptyFolders is for a rollback, or a start after a restore, that failed at
+// a command that creates files. The version then starts with the files that were sent, without that command.
 func WithEmptyFolders(ctx context.Context) context.Context {
 	return context.WithValue(ctx, emptyFoldersKey{}, true)
 }

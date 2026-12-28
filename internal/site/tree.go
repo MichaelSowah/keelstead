@@ -412,6 +412,21 @@ func (e FilesError) Error() string {
 	return string(e)
 }
 
+// Missing is the refusal for a version whose files are gone.
+func (t Tree) Missing() error {
+	if t.Origin == "zip" {
+		return zipMissing{}
+	}
+	return FilesMissing
+}
+
+type zipMissing struct{}
+
+func (zipMissing) Error() string {
+	return "the files of this version are no longer on this server; upload and deploy the same ZIP again"
+}
+func (zipMissing) Unwrap() error { return FilesMissing }
+
 // Source says where the next files of a site come from. Without a repository
 // only a ZIP or CI brings them.
 type Source struct {

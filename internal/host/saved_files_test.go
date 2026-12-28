@@ -8,10 +8,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -144,6 +146,136 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), r.Tree.Files); err != nil {
 		t.Fatal("its files are not there", err)
 	}
+
+	// Nothing else works until it is started, and a start says why it fails.
+	here := on(target, h, h.domain)
+	stopped := func(ctx context.Context, want error) {
+		t.Helper()
+		if err := target.Lifecycle(ctx, h.domain, "start", 0); !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+		if back := here.now(); !back.Stopped || back.Active.Tree.Contents != "" || back.Candidate.Open() {
+			t.Fatalf("%+v", back)
+		}
+	}
+	accepts := func() error {
+		return target.withInventory(false, func(db *inventory.Store, server inventory.Server) error {
+			s := here.now()
+			_, err := target.binding(db, server, agent.Request{Operation: "deploy", Domain: h.domain, Mode: "local", ExpectedRevision: s.Revision, Image: r.Image})
+			return err
+		})
+	}
+	if accepts() == nil {
+		t.Fatal("a deployment of a site that is stopped")
+	}
+	stopped(t.Context(), agent.Refusal(site.FilesCommand))
+	stopped(t.Context(), agent.Refusal(site.FilesCommand))
+	// The image is gone too, and then Docker does not create the container.
+	h.docker.deploy.inside = nil
+	h.docker.registry = errors.New("no registry")
+	stopped(t.Context(), h.docker.registry)
+	h.docker.registry = nil
+	port := h.docker.port
+	h.docker.port = 0
+	if err = target.Lifecycle(t.Context(), h.domain, "start", 0); err == nil || here.now().Active.Tree.Contents != "" {
+		t.Fatal("no address", err)
+	}
+	h.docker.port = port
+	creates := h.docker.creates
+	h.docker.stopped = true
+	must(t, target.Lifecycle(t.Context(), h.domain, "start", 0))
+	back := here.now()
+	if back.Stopped || h.docker.creates != creates+1 || back.Active.ContainerID == "" || back.Active.Port != port || !strings.HasPrefix(here.mount(back.Active, "/app/bootstrap/cache"), target.host.sites) {
+		t.Fatalf("%+v", back)
+	}
+	// From now on it is a site like any other.
+	h.started()
+	must(t, target.Lifecycle(t.Context(), h.domain, "stop", 0))
+	h.docker.stopped = true
+	must(t, target.Lifecycle(t.Context(), h.domain, "start", 0))
+	if h.docker.creates != creates+1 || len(h.started()) != 0 {
+		t.Fatal("made ready twice")
+	}
+	must(t, accepts())
+	here.deploy(r) // The same files once more.
+	if s := here.now(); s.Revision != back.Revision+1 || s.Active.Tree.Files != r.Tree.Files {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// A command that never works here must not keep the site down.
+func TestStartWithEmptyFoldersAfterRestore(t *testing.T) {
+	h := newFilesLab(t)
+	r := commitOf(t, h.SiteManager, "one", cacheOnly...)
+	r.Tree.Commands = site.EncodeCommands([]site.Command{{Text: "php artisan optimize", Limit: 5}})
+	r.Tree.Origin, r.Tree.Revision = "zip", ""
+	h.deploy(r)
+	b, _, data := openBackup(t, h.SiteManager, h.key, "")
+	h.docker.deploy.inside = func(*labRun) engine.CommandResult { return ended(1) }
+	target, run := restoreFixture(t, h.SiteManager, b.ID, data)
+	plan, err := run("")
+	must(t, err)
+	plan, err = run(plan.Confirmation)
+	must(t, err)
+	if len(plan.NotStarted) != 1 {
+		t.Fatal(plan)
+	}
+	here := on(target, h, h.domain)
+	// If the files are really gone, it says what to do for a ZIP.
+	root := target.host.treeRoot()
+	must(t, os.Rename(root, root+"-away"))
+	err = target.Lifecycle(t.Context(), h.domain, "start", 0)
+	if !errors.Is(err, agent.Refusal(site.FilesMissing)) || strings.Contains(err.Error(), "commit") || !strings.Contains(err.Error(), "ZIP") {
+		t.Fatal(err)
+	}
+	must(t, os.RemoveAll(root))
+	must(t, os.Rename(root+"-away", root))
+	h.started()
+	h.docker.stopped = true
+	must(t, target.Lifecycle(WithEmptyFolders(t.Context()), h.domain, "start", 0))
+	if s := here.now(); s.Stopped || len(h.started()) != 0 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Only a mistake of the site itself leaves it stopped. Anything else would hit
+// every site after it too.
+func TestRestoreStopsForTheServer(t *testing.T) {
+	for name, change := range map[string]func(*filesLab, *SiteManager){
+		"Docker does not answer": func(h *filesLab, _ *SiteManager) { h.docker.deploy.lost = errors.New("no answer") },
+		"Docker starts nothing": func(h *filesLab, _ *SiteManager) {
+			h.docker.deploy.at = func(step, _ string) {
+				if step == "start" {
+					h.docker.deploy.lost = errors.New("no answer")
+				}
+			}
+		},
+		"full disk": func(h *filesLab, target *SiteManager) {
+			target.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+				return site.Addition{}, fmt.Errorf("added: %w", syscall.ENOSPC)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFilesLab(t)
+			r := commitOf(t, h.SiteManager, "one", cacheOnly...)
+			r.Tree.Commands = site.EncodeCommands([]site.Command{{Text: "php artisan optimize", Limit: 5}})
+			h.deploy(r)
+			b, _, data := openBackup(t, h.SiteManager, h.key, "")
+			target, _ := newServer(t)
+			change(h, &target)
+			target, run := target.withRestore(t, h.SiteManager, b.ID, data)
+			plan, err := run("")
+			must(t, err)
+			plan, err = run(plan.Confirmation)
+			if err == nil || len(plan.NotStarted) != 0 {
+				t.Fatal(plan.NotStarted, err)
+			}
+			if _, err = target.recorded(h.domain); err == nil {
+				t.Fatal("restored in spite of that")
+			}
+		})
+	}
 }
 
 // Whoever stops a restore stops all of it.
@@ -199,6 +331,8 @@ func TestTreesFit(t *testing.T) {
 func TestBackupOfDamagedFiles(t *testing.T) {
 	h := newFilesLab(t)
 	h.with(t, "plain.test")
+	healthy := h.other(t, "healthy.test")
+	healthy.deploy(commitOf(t, h.SiteManager, "two", cacheOnly...))
 	s := h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
 	app, err := tree.Dir(h.host.treeRoot(), s.Active.Tree.Files)
 	must(t, err)
@@ -210,13 +344,44 @@ func TestBackupOfDamagedFiles(t *testing.T) {
 		t.Helper()
 		_, err := h.Backup(t.Context(), "", "test")
 		var partial *PartialBackup
-		if err == nil || !strings.Contains(err.Error(), h.domain) || !strings.Contains(err.Error(), want) || !errors.As(err, &partial) || len(partial.Saved) != 1 {
-			t.Fatal(err)
+		if err == nil || !strings.Contains(err.Error(), h.domain) || !strings.Contains(err.Error(), want) || !errors.As(err, &partial) || len(partial.Saved) != 2 || !slices.Equal(partial.Skipped, []string{h.domain}) {
+			t.Fatal(err, partial)
+		}
+		for _, r := range partial.Saved {
+			manifest, _ := readBackup(t, h.SiteManager, h.key, r)
+			if files := savedFiles(manifest); (len(files) == 1) != (manifest.Environments[0].Site.Domain == healthy.domain) {
+				t.Fatal(manifest.Environments[0].Site.Domain, files)
+			}
 		}
 	}
-	check("the files of its version")
+	check("again, which replaces them")
 	must(t, os.RemoveAll(filepath.Dir(app)))
-	check("the files of its version")
+	check("again, which replaces them")
+}
+
+// What the error says really helps: the same files replace the damaged ones,
+// and the site itself is not deployed again.
+func TestCheckRepairsFilesForTheBackup(t *testing.T) {
+	x := newSourceLab(t)
+	laravel(t, x.docker)
+	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: sourceImage}} }
+	data := laravelZip(t, "<?php", "<?php")
+	s := x.deploy(x.fromZip(t, data))
+	page := filepath.Join(x.host.treeRoot(), s.Active.Tree.Files, "app/public/index.php")
+	must(t, os.Chmod(page, 0600))
+	must(t, os.WriteFile(page, []byte("bad"), 0600))
+	must(t, os.Chmod(page, 0444))
+	_, err := x.Backup(t.Context(), x.domain, "test")
+	if err == nil || !strings.Contains(err.Error(), x.domain) || !strings.Contains(err.Error(), "the same ZIP again") || !strings.Contains(err.Error(), "public/index.php") {
+		t.Fatal(err)
+	}
+	if again := x.fromZip(t, data); again.Tree.Files != s.Active.Tree.Files {
+		t.Fatal("other files")
+	}
+	r, m, _ := openBackup(t, x.SiteManager, x.key, x.domain)
+	if r.ID == "" || !slices.Equal(savedFiles(m), []string{s.Active.Tree.Files}) || x.now().Revision != s.Revision {
+		t.Fatal(savedFiles(m))
+	}
 }
 
 func TestBackupNeedsRoomForFiles(t *testing.T) {
@@ -425,7 +590,9 @@ func TestRestoreOneSiteWithBadRecords(t *testing.T) {
 // A stopped site comes back stopped and without a version, so without files.
 func TestRestoreOneStoppedSite(t *testing.T) {
 	h := newFilesLab(t)
-	h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
+	version := commitOf(t, h.SiteManager, "one", cacheOnly...)
+	version.Tree.Origin, version.Tree.Name, version.Tree.Revision = "zip", "shop.zip", ""
+	h.deploy(version)
 	must(t, h.Lifecycle(t.Context(), h.domain, "stop", h.now().Revision))
 	r, _, data := openBackup(t, h.SiteManager, h.key, h.domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
@@ -436,6 +603,9 @@ func TestRestoreOneStoppedSite(t *testing.T) {
 	}
 	plan, err := restore("")
 	must(t, err)
+	if plan.NoFiles != `the same ZIP again ("shop.zip")` {
+		t.Fatal(plan.NoFiles)
+	}
 	_, err = restore(plan.Confirmation)
 	must(t, err)
 	if back, err := target.recorded("copy.test"); err != nil || back.Revision != 0 {
