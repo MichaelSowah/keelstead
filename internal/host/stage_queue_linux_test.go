@@ -228,7 +228,7 @@ func TestDashboardPromotionBackupCrash(t *testing.T) {
 		t.Fatal(ev)
 	}
 	a, stop := labAgent(t, m)
-	a.wait(id, agent.Review)
+	a.wait(id, agent.Failed)
 	stop()
 	for range 2 {
 		must(t, m.Reconcile(ctx))
@@ -237,7 +237,7 @@ func TestDashboardPromotionBackupCrash(t *testing.T) {
 	must(t, e)
 	live, e := m.recorded(s.Domain)
 	must(t, e)
-	if ev.State != agent.Review || len(ev.Jobs) != 0 || live.Revision != s.Revision || live.Active.ID != s.Active.ID {
+	if ev.State != agent.Failed || len(ev.Jobs) != 0 || live.Revision != s.Revision || live.Active.ID != s.Active.ID {
 		t.Fatal(ev, live.Revision)
 	}
 }
