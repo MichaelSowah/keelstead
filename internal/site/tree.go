@@ -307,6 +307,7 @@ const (
 	FilesType    FilesError = "files_type"
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
+	FilesCommand FilesError = "file_command_failed"
 	FilesUnsaved FilesError = "files_unsaved"
 	FilesSetting FilesError = "files_setting"
 )
@@ -329,6 +330,8 @@ func (e FilesError) Error() string {
 		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
+	case FilesCommand:
+		return "a command that creates files did not end well, so this version did not start; the result of the change shows its output"
 	}
 	return string(e)
 }

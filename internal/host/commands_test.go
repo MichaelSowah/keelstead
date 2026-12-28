@@ -38,9 +38,12 @@ type commandLab struct {
 	// engine, so a test can stop the agent between any two records.
 	did func(line string) engine.CommandResult
 	at  func(step, line string)
+	// inside does what the program of a command would do in its container.
+	inside func(r *labRun) engine.CommandResult
 }
 type labRun struct {
 	engine.CommandRun
+	site   site.Site
 	env    site.Environment
 	image  string
 	result engine.CommandResult
@@ -67,8 +70,11 @@ func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string
 
 func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
 	l := &d.deploy
-	r := &labRun{CommandRun: run, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
+	r := &labRun{CommandRun: run, site: s, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
 	l.step("create", r.line())
+	if run.Args[0] == l.missing {
+		return engine.ErrProgramMissing
+	}
 	if l.runs == nil {
 		l.runs = map[string]*labRun{}
 	}
@@ -105,6 +111,9 @@ func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.C
 		end := ended(0)
 		if l.did != nil {
 			end = l.did(r.line())
+		}
+		if l.inside != nil {
+			end = l.inside(r)
 		}
 		r.result = end
 	}
@@ -145,13 +154,14 @@ func (d *setupDocker) RemoveCommand(_ context.Context, _ site.Site, run engine.C
 }
 
 func (d *setupDocker) LeftCommands(context.Context, string) (left []engine.LeftCommand, err error) {
-	for id := range d.deploy.runs {
-		left = append(left, engine.LeftCommand{ID: id, Container: id, Use: deployUse})
+	for id, r := range d.deploy.runs {
+		left = append(left, engine.LeftCommand{ID: id, Container: id, SiteID: r.site.ID, Use: r.Use})
 	}
 	return left, d.deploy.lost
 }
 
 func (d *setupDocker) EndCommand(_ context.Context, l engine.LeftCommand) error {
+	d.deploy.step("end", l.ID)
 	delete(d.deploy.runs, l.ID)
 	return nil
 }

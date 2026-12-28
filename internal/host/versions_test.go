@@ -270,9 +270,6 @@ func TestVersionNeedsItsFiles(t *testing.T) {
 	r.Tree.Files, err = d.Publish(t.Context())
 	must(t, err)
 	refused("a program that the site can write", r, agent.Refusal(site.FoldersAddress))
-	r = good
-	r.Tree.Commands = cacheCommands
-	refused("commands of Step D", r, site.FilesBuild)
 	app, err := tree.Dir(h.host.treeRoot(), good.Tree.Files)
 	must(t, err)
 	must(t, os.Chmod(filepath.Join(app, "public"), 0755|os.ModeSetgid))
@@ -948,6 +945,16 @@ func TestAdditionToVersions(t *testing.T) {
 	}
 }
 
+// madeFromFiles makes the online site of a lab one from files. The labs set up
+// sites from images.
+func (h *setupHost) madeFromFiles(t *testing.T, s site.Site, r site.Release) {
+	t.Helper()
+	app, err := tree.Dir(h.host.treeRoot(), r.Tree.Files)
+	must(t, err)
+	labSQL(t, h.SiteManager, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,key,contents) VALUES('"+s.Active.ID+"','"+r.Tree.Files+"','"+r.Tree.Folders+"','','zip','','"+strings.Repeat("a", 64)+"','"+
+		site.Contents{Mounts: []site.Mount{{Source: app, Target: "/app"}}}.Encode()+"')")
+}
+
 // A site that serves files goes to staging and back. The staging copy and
 // production have the same image all the time.
 func TestStagingAndPromotionFromFiles(t *testing.T) {
@@ -965,11 +972,7 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	}
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
 	one.Image, two.Image = prod.Active.Image, prod.Active.Image
-	// The lab sets up sites from images. Make this one a site from files.
-	app, err := tree.Dir(h.host.treeRoot(), one.Tree.Files)
-	must(t, err)
-	labSQL(t, h.SiteManager, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,key,contents) VALUES('"+prod.Active.ID+"','"+one.Tree.Files+"','"+one.Tree.Folders+"','','zip','','"+strings.Repeat("a", 64)+"','"+
-		site.Contents{Mounts: []site.Mount{{Source: app, Target: "/app"}}}.Encode()+"')")
+	h.madeFromFiles(t, prod, one)
 	prod = lab.now()
 
 	in := management.Selection{StageDomain: stageTarget}

@@ -151,6 +151,10 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		return err
 	}
 	if !again {
+		// One that nobody waits for may still write into the old folders.
+		if err = m.endFileCommands(ctx, *s); err != nil {
+			return err
+		}
 		if err = x.make(ctx, key, folders); err != nil {
 			return err
 		}
@@ -327,48 +331,6 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	h.Write([]byte("folders-per-version/v1\n"))
 	h.Write(data)
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-// fileRun is one run of the commands that create files. The folders of the
-// version in site.Candidate exist and are on its saved list, and nothing of it
-// has started.
-type fileRun struct {
-	site site.Site
-	env  site.Environment
-	// job is open in the journal for as long as the commands run: the start of
-	// the version, or a job of its own if that start is not a job. Step D records
-	// each command with its number, its output and its end for this job, and ends
-	// a container without such a record.
-	job string
-	// commands have their words and their limits. The context ends after all
-	// limits together.
-	commands []site.NumberedCommand
-}
-
-// createFiles is where the commands that create files run. An error stops the
-// start, and the folders are made anew next time. Running them is Step D of
-// v0.4.5. Until then a version that has such commands is refused.
-func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s site.Site, env site.Environment) (err error) {
-	run := fileRun{site: s, env: env, job: s.Candidate.ID}
-	if run.commands, err = s.Candidate.Tree.FileCommands(); err != nil || len(run.commands) == 0 {
-		return err
-	}
-	if m.tools.fileCommands == nil {
-		return site.FilesBuild
-	}
-	starts := s.Candidate.Step == "creating"
-	if !starts {
-		if run.job, err = db.BeginFiles(s); err != nil {
-			return err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.Candidate.Tree.CommandTime())
-	defer cancel()
-	err = m.tools.fileCommands(ctx, db, run)
-	if !starts {
-		err = errors.Join(err, db.EndFiles(run.job, err == nil))
-	}
-	return err
 }
 
 // addToVersion is the one place where a version gets more than its code and its
