@@ -137,7 +137,10 @@ func (x *deployLab) goBack(t *testing.T) site.Site {
 }
 
 // saveNow saves commands as the agent does, while another request runs.
-func (x *deployLab) saveNow(t *testing.T, set site.CommandSet) { t.Helper(); x.saveFor(t, x.domain, set) }
+func (x *deployLab) saveNow(t *testing.T, set site.CommandSet) {
+	t.Helper()
+	x.saveFor(t, x.domain, set)
+}
 
 func (x *deployLab) saveFor(t *testing.T, domain string, set site.CommandSet) {
 	t.Helper()

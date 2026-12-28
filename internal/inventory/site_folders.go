@@ -177,6 +177,16 @@ func (s *Store) folderJob(item site.Site, op string, save func(*sql.Tx) error) e
 	return s.commitOperation(tx, job)
 }
 
+// foldersSettled reports whether the list belongs to the site: a version was
+// online, or somebody saved it. Until then a new version brings its own list.
+func foldersSettled(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, siteID string) (settled bool, err error) {
+	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&settled)
+	return
+}
+
 // firstFolders makes the folders of a version the settings of the site, until one
 // is online or somebody saves the list. A first version that failed is often
 // tried again with another list. A kept folder that already has data of the site
@@ -224,14 +234,6 @@ func firstFolders(tx *sql.Tx, siteID string, c site.Candidate, leaveOut map[stri
 // FoldersSettled says that a next version has to take the saved list: one is
 // online, or somebody saved it.
 func (s *Store) FoldersSettled(siteID string) (bool, error) { return foldersSettled(s.db, siteID) }
-
-func foldersSettled(q interface {
-	QueryRow(string, ...any) *sql.Row
-}, siteID string) (yes bool, err error) {
-	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
- OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&yes)
-	return
-}
 
 // missingFolders returns those of a version that the site never had. A version
 // from staging can bring some. A kept one must fit beside the list, or the next
