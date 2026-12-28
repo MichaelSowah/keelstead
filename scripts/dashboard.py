@@ -104,7 +104,7 @@ def build_once(work, cache, rev, source):
 
 def build():
     rev = revision()
-    source = os.environ.get("KEELSTEAD_SOURCE", "https://github.com/MichaelSowah/keelstead/tree").rstrip("/") + "/" + rev
+    source = os.environ.get("KEELSTEAD_SOURCE", "https://github.com/keelstead/keelstead/tree").rstrip("/") + "/" + rev
     url = urlparse(source)
     if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
         raise ValueError("expected an HTTPS source tree URL")

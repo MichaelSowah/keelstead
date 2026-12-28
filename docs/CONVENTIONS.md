@@ -18,7 +18,7 @@ Use `example.com` and its subdomains for hosted sites in examples. Keep the proj
 
 ## Source and images
 
-The Go module path is in use. The GitHub organization, public repository and registry below are intended publishing locations. Verify project control before publishing packages or directing users to them.
+The Go module path, the GitHub organization and the repository are in use. The registry holds the PHP images below.
 
 | Purpose | Name |
 |---|---|
@@ -26,9 +26,9 @@ The Go module path is in use. The GitHub organization, public repository and reg
 | Main repository | `keelstead/keelstead` |
 | Go module | `github.com/keelstead/keelstead` |
 | Container registry namespace | `ghcr.io/keelstead` |
-| FrankenPHP runtime images | `ghcr.io/keelstead/frankenphp` |
+| PHP images for sites from files | `ghcr.io/keelstead/php`, with a tag for each PHP version such as `8.5` |
 
-Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
+Hosted Go applications keep their own module paths. The PHP images run the code of [sites from files](../packaging/php/Dockerfile) and are [published by hand](CONTRIBUTING.md#publishing-the-php-images). They are no base for your own image. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
 
 ## Commands and services
 
