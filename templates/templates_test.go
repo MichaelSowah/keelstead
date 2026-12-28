@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -80,6 +81,16 @@ func TestDeploymentStep(t *testing.T) {
 	image := "ghcr.io/team/shop@sha256:" + strings.Repeat("a", 64)
 	before := `{"revision":7,"image":"ghcr.io/team/shop@sha256:` + strings.Repeat("b", 64) + `","job":"x","state":"public-active"}`
 	after := `{"revision":8,"image":"` + image + `","job":"y","state":"public-active"}`
+	starting := strings.Replace(before, `"state"`, `"candidate":"y","state"`, 1)
+	other := strings.Replace(before, `"revision":7`, `"revision":8`, 1)
+	// The server lets a deployment wait 10 minutes for its turn and work for 7.
+	const polls = 80
+	lost := "status\ndeploy 7 " + image + "\n"
+	// after the lost connection, the server gives the first answer n times
+	answers := func(first string, n int, then string) string {
+		return `status) if [ ! -f sent ]; then echo '` + before + `'; else echo x >> polls; if [ $(wc -l < polls) -le ` + strconv.Itoa(n) + ` ]; then ` + first + `; else ` + then + `; fi; fi;; deploy*) touch sent; exit 255;;`
+	}
+	say := func(text string) string { return "echo '" + text + "'" }
 	for _, c := range []struct {
 		name, script, server string
 		env                  []string
@@ -93,6 +104,17 @@ func TestDeploymentStep(t *testing.T) {
 		{"no answer", site, `*) exit 255;;`, nil, false, "::error::Keelstead did not answer", "status\n"},
 		{"lost answer", site, `status) if [ -f sent ]; then echo '` + after + `'; else echo '` + before + `'; fi;; deploy*) touch sent; exit 255;;`, nil, true, `"revision":8`, "status\ndeploy 7 " + image + "\nstatus\n"},
 		{"refused version", site, `status) echo '` + before + `';; *) exit 1;;`, nil, false, "::error::The version did not go online", "status\ndeploy 7 " + image + "\nstatus\n"},
+		{"refused beside a draft", site, `status) echo '` + starting + `';; *) exit 1;;`, nil, false, "::error::The version did not go online. The site still runs the earlier one.", lost + "status\n"},
+		{"slow version", site, answers(say(starting), 70, say(after)), nil, true, `"revision":8`, lost + strings.Repeat("status\n", 71)},
+		{"waits for its turn", site, answers(say(before), 50, say(after)), nil, true, `"revision":8`, lost + strings.Repeat("status\n", 51)},
+		{"lost for a while", site, answers("exit 255", 3, say(after)), nil, true, `"revision":8`, lost + strings.Repeat("status\n", 4)},
+		{"failed version", site, answers(say(starting), 2, say(before)), nil, false, "::error::The version did not go online. The site still runs the earlier one.", lost + strings.Repeat("status\n", 3)},
+		{"never started", site, answers(say(before), 999, "exit 9"), nil, false, "::error::The version did not go online. The site still runs the earlier one.", lost + strings.Repeat("status\n", polls)},
+		{"still starting", site, answers(say(starting), 999, "exit 9"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
+		{"server away", site, answers("exit 255", 999, "exit 9"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
+		{"away after the start", site, answers(say(before), 2, "exit 255"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
+		{"another version", site, answers(say(other), 999, "exit 9"), nil, false, "::error::The version did not go online. Another change came first.", lost + "status\n"},
+		{"stopped while it starts", site, answers(say(starting), 1, "echo 'stopped_key: x' >&2; exit 1"), nil, false, "::error::This key was stopped", lost + strings.Repeat("status\n", 2)},
 		{"wrong port", site, `*) exit 9;;`, []string{"PORT=22 -o ProxyCommand=id"}, false, "::error::Check the variables", ""},
 		{"wrong host", site, `*) exit 9;;`, []string{"HOST=-oProxyCommand=id"}, false, "::error::Check the variables", ""},
 		{"no secret", site, `*) exit 9;;`, []string{"KEY="}, false, "::error::Set the secrets", ""},
@@ -103,6 +125,9 @@ func TestDeploymentStep(t *testing.T) {
 			dir := t.TempDir()
 			fake := "#!/bin/bash\ncd " + dir + "\nprintf '%s\\n' \"$*\" >> args\nlast=${!#}\nprintf '%s\\n' \"$last\" >> asked\ncase \"$last\" in " + c.server + " esac\n"
 			if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 15 ]\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", "-e", "-c", step(t, c.script))

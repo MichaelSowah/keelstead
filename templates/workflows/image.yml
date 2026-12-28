@@ -103,14 +103,16 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
           unset KEY KNOWN_HOSTS
           ask() {
-            if ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            local code=0
+            ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=20 -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" \
-              "root@$HOST" "$1" > "$tmp/answer" 2> "$tmp/errors"; then return 0; fi
+              "root@$HOST" "$1" > "$tmp/answer" 2> "$tmp/errors" || code=$?
+            if ((code == 0)); then return 0; fi
             cat "$tmp/errors" >&2
             if grep -q '^stopped_key:' "$tmp/errors"; then
               fail "This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI."
             fi
-            return 1
+            return "$code"
           }
           online() {
             jq -e --arg image "$IMAGE" --argjson old "$revision" \
@@ -119,13 +121,27 @@ jobs:
           ask status || fail "Keelstead did not answer. Check DEPLOY_HOST, DEPLOY_PORT, DEPLOY_KEY and DEPLOY_KNOWN_HOSTS."
           revision=$(jq -er '.revision|numbers' "$tmp/answer")
           if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
-          if ! ask "deploy $revision $IMAGE"; then
-            # The connection can end after the server began. Never send twice.
-            for wait in {1..20}; do
-              ask status || fail "The connection ended. Look at the site in Keelstead before you run this again."
-              if online || [[ $(jq -r '.candidate // ""' "$tmp/answer") == "" ]]; then break; fi
-              sleep 15
+          code=0
+          ask "deploy $revision $IMAGE" || code=$?
+          if ((code != 0)); then
+            # Any code but 255 is the answer of the server, and it is done. After
+            # a lost connection it may go on: it waits up to 10 minutes for its
+            # turn and then works up to 7. Never send twice.
+            known= started=
+            for wait in {1..80}; do
+              if ((wait > 1)); then sleep 15; fi
+              known=
+              ask status || continue
+              known=yes
+              if online || [[ $(jq -r .revision "$tmp/answer") != "$revision" || $code != 255 ]]; then break; fi
+              if [[ $(jq -r '.candidate // ""' "$tmp/answer") != "" ]]; then
+                known= started=yes
+              elif [[ $started ]]; then
+                break
+              fi
             done
+            [[ $known ]] || fail "Not known yet: the server does not answer, or the version is still starting. Look at the site in Keelstead before you run this again."
+            [[ $(jq -r .revision "$tmp/answer") == "$revision" ]] || online || fail "The version did not go online. Another change came first. Look at it in Keelstead."
           fi
           online || fail "The version did not go online. The site still runs the earlier one. Look at it in Keelstead."
           cat "$tmp/answer"
