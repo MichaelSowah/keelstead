@@ -445,7 +445,7 @@ func TestSetupFilesChanged(t *testing.T) {
 		}
 	})
 	for _, name := range x.trees(t) { // So that the next check writes them again.
-		must(t, removeTree(filepath.Join(x.host.treeRoot(), name)))
+		must(t, os.RemoveAll(filepath.Join(x.host.treeRoot(), name)))
 	}
 	late("another PHP image", func(*management.Setup) {
 		images := labImages()
@@ -644,7 +644,7 @@ func TestRollbackOfFiles(t *testing.T) {
 	if !p.Eligible {
 		t.Fatalf("%+v", p)
 	}
-	must(t, removeTree(filepath.Join(x.host.treeRoot(), p.TargetCode.Files)))
+	must(t, os.RemoveAll(filepath.Join(x.host.treeRoot(), p.TargetCode.Files)))
 	before := x.now()
 	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || x.now().Active != before.Active || x.now().Revision != 3 {
 		t.Fatal(out)

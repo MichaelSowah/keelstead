@@ -497,6 +497,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if result.State == agent.Success && r.Selection != nil {
 		m.freeZip(ctx, *r.Selection)
 	}
+	m.cleanSoon(r.Operation)
 	return result
 }
 

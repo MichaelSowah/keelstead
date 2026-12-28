@@ -127,6 +127,7 @@ type fileWork struct {
 	// php has the PHP versions whose image is on its way, and those that failed.
 	php     map[string]string
 	pending sync.WaitGroup
+	clean   chan struct{}
 }
 
 type backgroundCheck struct {
@@ -137,7 +138,7 @@ type backgroundCheck struct {
 var fileWorks sync.Map
 
 func (m SiteManager) work() *fileWork {
-	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}})
+	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}, clean: make(chan struct{}, 1)})
 	return v.(*fileWork)
 }
 

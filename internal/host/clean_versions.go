@@ -1,0 +1,225 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// cleanWait is how long the clean-up waits for the server. The next one comes
+// after the next deployment, or an hour later. Only tests change it.
+var cleanWait = 5 * time.Second
+
+// needed is what versions and containers can still ask for.
+type needed struct {
+	files []string
+	used  []engine.UsedFolder
+}
+
+func (n needed) has(dir string) bool {
+	return slices.ContainsFunc(n.used, func(u engine.UsedFolder) bool { return u.Path == dir || strings.HasPrefix(u.Path, dir+"/") })
+}
+
+// cleanVersions removes files and folders of old versions. Of each site and
+// staging copy it keeps the two newest different sets of files, a version that
+// waits, and whatever a container has. A rollback goes to one of these two.
+//
+// Under the locks it only takes away the names. Removing thousands of files comes
+// afterwards, when other work can go on.
+func (m SiteManager) cleanVersions(ctx context.Context) error {
+	l := m.host
+	root := l.treeRoot()
+	if _, err := os.Lstat(root); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		return err
+	}
+	short, cancel := context.WithTimeout(ctx, cleanWait)
+	defer cancel()
+	done, err := l.lockTrees(short)
+	if err != nil {
+		return later(ctx, err)
+	}
+	var gone []string
+	err = m.inventoryContext(short, true, func(db *inventory.Store, h inventory.Server) error {
+		if ready, err := db.FilesReady(); err != nil || !ready {
+			return err
+		}
+		// Nobody is then between reading which version is online and the
+		// container of a cron job.
+		starts, err := l.lockRuns(short, true)
+		if err != nil {
+			return err
+		}
+		defer starts.Close()
+		gone, err = m.takeAway(short, db, h)
+		return err
+	})
+	done()
+	for _, dir := range gone {
+		err = errors.Join(err, os.RemoveAll(dir))
+	}
+	return later(ctx, err)
+}
+
+// later forgets that the server had no time.
+func later(ctx context.Context, err error) error {
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	return err
+}
+
+func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h inventory.Server) (gone []string, err error) {
+	d, err := m.connect()
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	var n needed
+	if n.used, err = d.UsedFolders(ctx); err != nil {
+		return nil, err
+	}
+	sites, err := db.Sites()
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sites {
+		if s.ServerID != h.ID || !s.Container() {
+			continue
+		}
+		versions, err := db.NeededVersions(ctx, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range append(versions, s.Active, s.Candidate) {
+			n.files = append(n.files, v.Tree.Files)
+		}
+		left, err := m.host.oldFolders(s, append(versions, s.Active, s.Candidate), n)
+		if gone = append(gone, left...); err != nil {
+			return gone, err
+		}
+		if err = m.sweepTemporary(db, s); err != nil {
+			return gone, err
+		}
+	}
+	trees, err := m.oldTrees(ctx, db, n)
+	return append(gone, trees...), err
+}
+
+// oldTrees takes away the files of versions that nobody needs. Files without any
+// version belong to a check, see cleanTrees.
+func (m SiteManager) oldTrees(ctx context.Context, db *inventory.Store, n needed) (gone []string, err error) {
+	root := m.host.treeRoot()
+	open, err := db.OpenTrees(ctx)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := m.host.checks()
+	if err != nil {
+		return nil, err
+	}
+	n.files = append(n.files, open...)
+	for _, c := range checks {
+		n.files = append(n.files, c.rec.Files, c.rec.Again)
+	}
+	versions, err := db.NamedTrees(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range versions {
+		if dir := filepath.Join(root, name); !slices.Contains(n.files, name) && !n.has(dir) {
+			if _, e := tree.TakeAway(root, name); e != nil {
+				err = errors.Join(err, e)
+			}
+		}
+	}
+	old, e := tree.Replaced(root)
+	if err = errors.Join(err, e); err != nil {
+		return nil, err
+	}
+	for _, name := range old {
+		was, at, e := tree.ReplacedTree(root, name)
+		if e != nil {
+			err = errors.Join(err, e)
+			continue
+		}
+		app := filepath.Join(root, was)
+		// Docker still shows the old name for the container that has these.
+		if !slices.ContainsFunc(n.used, func(u engine.UsedFolder) bool {
+			return strings.HasPrefix(u.Path, app+"/") && !u.Created.After(at)
+		}) {
+			gone = append(gone, filepath.Join(root, name))
+		}
+	}
+	return gone, err
+}
+
+// oldFolders takes away the folders per version, and added files, that no
+// version of the site can start with. Kept folders are data and stay.
+func (l layout) oldFolders(s site.Site, versions []site.Candidate, n needed) (gone []string, err error) {
+	var wanted []string
+	for _, v := range versions {
+		if v.Tree.Key == "" {
+			continue
+		}
+		list, e := v.SavedContents()
+		if e != nil {
+			return nil, e
+		}
+		wanted = append(wanted, filepath.Join(l.sites, s.ApplicationID, s.ID, madeFolders, v.Tree.Key))
+		for _, mount := range list.Mounts {
+			wanted = append(wanted, mount.Source)
+		}
+	}
+	for _, store := range []string{madeFolders, addedFiles} {
+		parent := filepath.Join(l.sites, s.ApplicationID, s.ID, store)
+		entries, e := os.ReadDir(parent)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			err = errors.Join(err, e)
+		}
+		for _, entry := range entries {
+			dir := filepath.Join(parent, entry.Name())
+			if strings.HasPrefix(entry.Name(), unmade) {
+				gone = append(gone, dir) // The start that made it is over.
+				continue
+			}
+			if n.has(dir) || slices.ContainsFunc(wanted, func(w string) bool { return w == dir || strings.HasPrefix(w, dir+"/") }) {
+				continue
+			}
+			aside := filepath.Join(parent, unmade+uuid.NewString())
+			if e = os.Rename(dir, aside); e != nil {
+				err = errors.Join(err, e)
+				continue
+			}
+			gone = append(gone, aside)
+		}
+	}
+	return gone, err
+}
+
+// cleanSoon tells the agent that a deployment left something behind.
+func (m SiteManager) cleanSoon(op string) {
+	if management.StageVerb(op) != op || slices.Contains([]string{"update", "activate", "discard", "rollback", "runtime", "setup", "setup-continue"}, op) {
+		select {
+		case m.work().clean <- struct{}{}:
+		default:
+		}
+	}
+}

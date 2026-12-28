@@ -409,8 +409,8 @@ func Trees(root string) (trees, drafts []string, err error) {
 	return
 }
 
-// Replaced lists damaged trees that were replaced. One can go once no container
-// started before that runs any more. That is part of Step E of v0.4.5.
+// Replaced lists trees that lost their name: damaged ones, and those that nobody
+// needs. One can go once no container started before that runs any more.
 func Replaced(root string) (old []string, err error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {

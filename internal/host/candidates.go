@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -34,6 +35,7 @@ type candidateEngine interface {
 	Inspect(context.Context, site.Site) (site.Runtime, error)
 	Stop(context.Context, site.Site) error
 	Logs(context.Context, site.Site, int, bool, io.Writer, []string) error
+	UsedFolders(context.Context) ([]engine.UsedFolder, error)
 	Close() error
 }
 

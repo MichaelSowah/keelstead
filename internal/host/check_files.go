@@ -128,6 +128,11 @@ func (r *checkRun) reuse(ctx context.Context) error {
 	root := r.m.host.treeRoot()
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
+	done, err := tree.Use(root, r.rec.Again)
+	if err != nil {
+		return errors.Join(folderRefusal(site.FilesMissing), err)
+	}
+	defer done()
 	list, err := tree.Verify(limit, root, r.rec.Again)
 	if err != nil {
 		return timed(limit, ctx, errors.Join(folderRefusal(site.FilesMissing), err), unpackTime)

@@ -341,22 +341,14 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile) error {
 			used = e == nil && time.Since(st.ModTime()) >= waitingTime
 		}
 		if used {
-			err = errors.Join(err, removeTree(filepath.Join(root, name)))
+			_, e := tree.TakeAway(root, name) // cleanVersions removes it.
+			err = errors.Join(err, e)
 		}
 	}
 	return errors.Join(err, tree.Sweep(root))
 }
 
-// removeTree takes the list away first, so that a tree which is only half
-// there can never count as complete.
-func removeTree(dir string) error {
-	if err := os.Remove(filepath.Join(dir, "list.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.RemoveAll(dir)
-}
-
-// serveFiles cleans up every hour, and stops all checks with the agent.
+// serveFiles cleans up every hour and after each deployment, and stops all checks with the agent.
 func (m SiteManager) serveFiles(ctx context.Context, tick <-chan time.Time) {
 	w := m.work()
 	base := func(ctx context.Context) { w.mu.Lock(); defer w.mu.Unlock(); w.base = ctx }
@@ -364,7 +356,9 @@ func (m SiteManager) serveFiles(ctx context.Context, tick <-chan time.Time) {
 	defer base(nil)
 	for {
 		_ = m.cleanFiles(ctx)
+		_ = m.cleanVersions(ctx)
 		select {
+		case <-w.clean:
 		case <-ctx.Done():
 			w.pending.Wait()
 			return
