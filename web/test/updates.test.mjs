@@ -384,6 +384,22 @@ test('put online says when the saved commands are newer', async (t) => {
   assert.match(x.update.results[shop].text, /The new commands run with the next deployment\.$/)
 })
 
+test('a job that is followed is not read again when the source of the site arrives', async (t) => {
+  const x = await openConsole(t)
+  x.site.ops = { source: { loading: true, unread: false } }
+  x.server.candidate = a
+  x.job(update, 'update', 'failed', interrupted)
+  await x.router.push({ hash: '#deploy-update/' + update })
+  await x.visit('update')
+  await until(() => x.update.view?.actions.includes('continue'), 'no choice offered')
+  const { fetch } = globalThis
+  let reads = 0
+  globalThis.fetch = (...args) => { reads++; return fetch(...args) }
+  x.site.ops.source.loading = false
+  await new Promise((done) => setTimeout(done, 50))
+  assert.equal(reads, 0)
+})
+
 // A site from files. Its commits, checks and folders are plain data too.
 const [checkID, zipID] = [7, 8].map(uuid)
 const commit = (letter, message) => ({ id: letter.repeat(40), shortId: letter.repeat(7), message, author: 'Sam', at: '2026-12-27T10:00:00Z', url: '', online: false })

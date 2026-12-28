@@ -203,7 +203,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     flow.plan?.project?.close()
     flow.plan = null
   }
-  const source = () => curr.value?.ops?.source
+  // Only the form asks for it. A job that is followed is not read again for it.
+  const source = () => route.hash.includes('/') ? undefined : curr.value?.ops?.source
   watch(() => [s.login, s.area, route.hash, curr.value, source()?.loading, source()?.unread], async (_, __, cleanup) => {
     const site = curr.value
     if (s.area !== 'update' || s.login) return dropPlan()
