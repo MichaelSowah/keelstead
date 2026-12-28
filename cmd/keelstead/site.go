@@ -390,6 +390,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if public {
 				mode = "public"
 			}
+			if s, err := manager.Status(domain); err == nil && s.Candidate.ID == id && s.Candidate.FromFiles() {
+				fmt.Fprintln(out, noBackup)
+			}
 			err = manager.Activate(ctx, domain, id, mode, *revision)
 		}
 		if err != nil {
@@ -464,6 +467,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			fmt.Fprintln(out, noBackup, "Commands that create files do run.")
 			c, err := manager.LaunchPrepared(ctx, domain, *prepared, root, *expected)
 			if err != nil {
 				fmt.Fprintln(errs, refusalText(err))
@@ -619,6 +623,9 @@ func showServed(out io.Writer, c site.Candidate, n static.Served, removed bool) 
 		fmt.Fprintln(out, "Files served first: none")
 	}
 }
+
+// noBackup stands before what a terminal does with checked files.
+const noBackup = "No backup is made, and no migration or data command runs."
 
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)

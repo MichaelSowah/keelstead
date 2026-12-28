@@ -753,7 +753,7 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 
 - **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
 - **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
-- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
+- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not. Commands that create files are different: [every start of a version from files](#php-files) runs them.
 - **After a restore** the commands wait until you save them again.
 
 ## PHP files
@@ -774,12 +774,14 @@ keelstead site deploy orders.example.com --prepared=ID --private --expected-revi
 keelstead site activate orders.example.com --candidate=CANDIDATE_ID --public --expected-revision=3
 ```
 
+Neither `site deploy --prepared` nor `site activate` makes a backup or runs a migration or a data command. Both say so before they start. Commands that create files run when the version starts, so with `site deploy --prepared`.
+
 | Command | What it does |
 |---|---|
 | `keelstead site files prepare DOMAIN` | Get the files, unpack and check them, install packages and print what was found. Press Ctrl-C to stop. |
 | `keelstead site files list DOMAIN` | Print the source of the site and its checks. |
 | `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
-| `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. Makes no backup and runs no deployment commands, as with an image. |
+| `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
 - `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too.

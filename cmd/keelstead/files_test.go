@@ -118,6 +118,9 @@ func TestDeployPreparedFiles(t *testing.T) {
 		return out.String()
 	}
 	out := run(0, "--prepared="+id, "--private", "--expected-revision=3", "--root=public")
+	if !strings.HasPrefix(out, "No backup is made, and no migration or data command runs. Commands that create files do run.\n") {
+		t.Fatal(out)
+	}
 	for _, want := range []string{"Candidate: files", "Prepared files: digest", "Commit: " + id + " of acme/shop", "No public route created."} {
 		if !strings.Contains(out, want) {
 			t.Fatal(out)
@@ -128,4 +131,14 @@ func TestDeployPreparedFiles(t *testing.T) {
 	run(2, "--prepared="+id, "--private", "--image=x")
 	run(2, "--prepared="+id, "--private", "--dir=/srv")
 	run(1, "--prepared="+id, "--private")
+
+	// The commands that create files ran at the start of the version.
+	m.item.Candidate = site.Candidate{ID: id, Step: "ready", Tree: site.Tree{Files: "digest"}}
+	for _, files := range []bool{true, false} {
+		var text, errs bytes.Buffer
+		if got := siteCommand([]string{"activate", "shop.test", "--candidate=" + id, "--local"}, &text, &errs, m); got != 0 || strings.HasPrefix(text.String(), "No backup is made, and no migration or data command runs.\n") != files {
+			t.Fatal(got, text.String(), errs.String())
+		}
+		m.item.Candidate, m.item.Revision = site.Candidate{ID: id, Step: "ready"}, 0
+	}
 }
