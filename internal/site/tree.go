@@ -270,3 +270,12 @@ func (e FilesError) Error() string {
 	}
 	return string(e)
 }
+
+// Source says where the next files of a site come from. Without a repository
+// only a ZIP or CI brings them.
+type Source struct {
+	Repository string `json:"repository,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	// Folder is the project inside the repository or ZIP, empty at the top.
+	Folder string `json:"projectFolder,omitempty"`
+}

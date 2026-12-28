@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
 )
 
 // Credential is a saved registry login without its token.
@@ -70,7 +71,7 @@ func (s *Store) AddCredential(ctx context.Context, key []byte, c Credential, tok
 		if err := change(tx, "INSERT INTO credentials(id,registry,path,username,checked_at,result) VALUES(?,?,?,?,CURRENT_TIMESTAMP,?)", c.ID, c.Registry, c.Path, c.Username, CredentialOK); err != nil {
 			return err
 		}
-		return sealToken(tx, key, c.ID, token)
+		return sealToken(tx, key, CredentialScope(c.ID), c.ID, []byte(token))
 	})
 }
 
@@ -81,7 +82,7 @@ func (s *Store) ReplaceCredential(ctx context.Context, key []byte, id, username,
 		if err := oneCredential(tx.Exec("UPDATE credentials SET username=?,changed_at=CURRENT_TIMESTAMP,checked_at=CURRENT_TIMESTAMP,result=? WHERE id=?", username, CredentialOK, id)); err != nil {
 			return err
 		}
-		return sealToken(tx, key, id, token)
+		return sealToken(tx, key, CredentialScope(id), id, []byte(token))
 	})
 }
 
@@ -106,12 +107,11 @@ func oneCredential(r sql.Result, err error) error {
 	return nil
 }
 
-func sealToken(tx *sql.Tx, key []byte, id, token string) error {
-	if uuid.Validate(id) != nil || token == "" {
+func sealToken(tx *sql.Tx, key []byte, scope vault.Scope, id string, token []byte) error {
+	if uuid.Validate(id) != nil || len(token) == 0 {
 		return errors.New("invalid credential")
 	}
-	scope := CredentialScope(id)
-	r, err := seal(tx, key, scope, []byte(token))
+	r, err := seal(tx, key, scope, token)
 	if err != nil {
 		return err
 	}
