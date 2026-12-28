@@ -18,7 +18,8 @@ import (
 )
 
 // allowed asks the list of keys. A server without one knows only old lines. A
-// key that is not in the list can only be an old one, too.
+// key that is not in the list can only be an old one, too. Those from before a
+// restore are over.
 func (g Grant) allowed(db *inventory.Store) error {
 	ready, err := db.CIReady()
 	if err != nil {
@@ -28,11 +29,11 @@ func (g Grant) allowed(db *inventory.Store) error {
 		if g.Listed {
 			return db.TooOld(inventory.CIUpgrade)
 		}
-		return nil
+		return g.unlisted(db)
 	}
 	k, err := db.CIKey(g.SiteID, g.Actor)
 	if errors.Is(err, inventory.CIKeyMissing) && !g.Listed {
-		return nil
+		return g.unlisted(db)
 	}
 	if err != nil && !errors.Is(err, inventory.CIKeyMissing) {
 		return err
@@ -41,6 +42,14 @@ func (g Grant) allowed(db *inventory.Store) error {
 		return inventory.CIStoppedKey
 	}
 	return nil
+}
+
+func (g Grant) unlisted(db *inventory.Store) error {
+	ended, err := db.CILineEnded(g.SiteID, g.Actor)
+	if err == nil && ended {
+		err = inventory.CIStoppedKey
+	}
+	return err
 }
 
 // ListedCI finds what the line of a new key may do now. It only reads, and

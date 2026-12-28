@@ -32,8 +32,9 @@ func sshProblem(err error) string {
 }
 
 // ciKeys joins the list with the lines in root's file. A removed key is not
-// shown, even if its line came back, because it can never deploy again.
-func ciKeys(s site.Site, rows []inventory.CIKey, look sshkeys.View) []management.CIKey {
+// shown, even if its line came back, because it can never deploy again. The same
+// is true for a line without an entry once a restore ended them.
+func ciKeys(s site.Site, rows []inventory.CIKey, look sshkeys.View, ended bool) []management.CIKey {
 	works, dead := map[string]bool{}, map[string]bool{}
 	var unknown []string
 	for _, e := range look.Entries {
@@ -45,7 +46,7 @@ func ciKeys(s site.Site, rows []inventory.CIKey, look sshkeys.View) []management
 		} else {
 			dead[e.Fingerprint] = true
 		}
-		if !slices.Contains(unknown, e.Fingerprint) && !slices.ContainsFunc(rows, func(k inventory.CIKey) bool { return k.Fingerprint == e.Fingerprint }) {
+		if !ended && !slices.Contains(unknown, e.Fingerprint) && !slices.ContainsFunc(rows, func(k inventory.CIKey) bool { return k.Fingerprint == e.Fingerprint }) {
 			unknown = append(unknown, e.Fingerprint)
 		}
 	}
@@ -98,6 +99,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	out := management.CIAccess{Kind: "image", Keys: []management.CIKey{}, Values: []management.CIValue{}}
 	var s site.Site
 	var rows []inventory.CIKey
+	var ended bool
 	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		if s = found; s.Direct() {
 			out.Reason = s.Type
@@ -115,6 +117,9 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		if rows, err = db.CIKeys(s.ID); err != nil {
 			return err
 		}
+		if ended, err = db.CILinesEnded(s.ID); err != nil {
+			return err
+		}
 		if out.RunCommands, err = db.CICommands(s.ID); err != nil {
 			return err
 		}
@@ -127,7 +132,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	}
 	look := m.ssh().Look(ctx)
 	out.SSH = sshProblem(look.Problem)
-	out.Keys = ciKeys(s, rows, look)
+	out.Keys = ciKeys(s, rows, look, ended)
 	for _, k := range rows {
 		out.LastUse = max(out.LastUse, utc(k.LastUse))
 	}
@@ -204,6 +209,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 	out := management.CIKeyList{Items: []management.SiteCIKey{}}
 	var sites []site.Site
 	var rows []inventory.CIKey
+	ended := map[string]bool{}
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		ready, err := db.CIReady()
 		if err != nil {
@@ -218,6 +224,11 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 		}
 		sites, err = db.Sites()
 		sites = slices.DeleteFunc(sites, func(s site.Site) bool { return s.ServerID != h.ID || s.Direct() })
+		for _, s := range sites {
+			if err == nil {
+				ended[s.ID], err = db.CILinesEnded(s.ID)
+			}
+		}
 		return err
 	})
 	if err != nil || out.Upgrade != "" {
@@ -227,7 +238,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 	out.SSH = sshProblem(look.Problem)
 	for _, s := range sites {
 		mine := slices.DeleteFunc(slices.Clone(rows), func(k inventory.CIKey) bool { return k.SiteID != s.ID })
-		for _, k := range ciKeys(s, mine, look) {
+		for _, k := range ciKeys(s, mine, look, ended[s.ID]) {
 			out.Items = append(out.Items, management.SiteCIKey{EnvironmentID: s.ID, Domain: s.Domain, CIKey: k})
 		}
 	}
@@ -329,7 +340,11 @@ func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Sit
 		if err != nil {
 			return p, err
 		}
-		keys := ciKeys(s, rows, m.ssh().Look(ctx))
+		ended, err := db.CILinesEnded(s.ID)
+		if err != nil {
+			return p, err
+		}
+		keys := ciKeys(s, rows, m.ssh().Look(ctx), ended)
 		i := slices.IndexFunc(keys, func(v management.CIKey) bool { return v.ID == in.CIKey })
 		if i < 0 || keys[i].State != inventory.KeyStopped {
 			return p, ciRefusal(inventory.CIKeyMissing)

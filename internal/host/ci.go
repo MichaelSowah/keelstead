@@ -51,14 +51,26 @@ func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
 	if err = g.check(s); err != nil {
 		return g, err
 	}
-	return g, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-		if listed, e := db.ListedCIKey(actor); e != nil {
-			return e
-		} else if listed {
-			return inventory.CIKeyKnown
+	ended := false
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		listed, e := db.ListedCIKey(actor)
+		if e == nil && listed {
+			e = inventory.CIKeyKnown
 		}
-		return g.allowed(db)
-	})
+		if e != nil {
+			return e
+		}
+		// A key without an entry on a restored site: its earlier line is over,
+		// and this one is new.
+		if _, e = db.CIKey(s.ID, actor); e == nil {
+			return g.allowed(db)
+		}
+		ended, e = db.CILineEnded(s.ID, actor)
+		return e
+	}); err != nil || !ended {
+		return g, err
+	}
+	return g, m.atOnce(context.Background(), func(db *inventory.Store) error { return db.WriteCILine(s.ID, actor) })
 }
 
 // Read back only the committed identity and candidate job after a dropped

@@ -251,10 +251,48 @@ func (s *Store) blockCIKey(siteID, fingerprint, state string, line bool) error {
 	})
 }
 
-// knownCIKey gives an old key its entry, when it has none.
+// knownCIKey gives an old key its entry, when it has none. After a restore it
+// is one of a line that is over.
 func knownCIKey(tx *sql.Tx, siteID, fingerprint string) error {
-	_, err := tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed) VALUES(?,?,'','','active',1,1)
+	_, err := tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed)
+ VALUES(?1,?2,'','',CASE WHEN EXISTS(SELECT 1 FROM jobs WHERE operation='`+ciEnded+`' AND target=?1) THEN 'removed' ELSE 'active' END,1,1)
  ON CONFLICT(site_id,fingerprint) DO NOTHING`, siteID, fingerprint)
+	return err
+}
+
+// CILinesEnded reports that a restore ended the earlier lines of a site.
+func (s *Store) CILinesEnded(siteID string) (ended bool, err error) {
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE operation=? AND target=?)", ciEnded, siteID).Scan(&ended)
+	return
+}
+
+// CILineEnded reports it for a line without an entry in the list.
+func (s *Store) CILineEnded(siteID, fingerprint string) (bool, error) {
+	ended, err := s.CILinesEnded(siteID)
+	if err != nil || !ended {
+		return false, err
+	}
+	var written bool
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE operation=? AND target=?)", ciWritten, siteID+"/"+fingerprint).Scan(&written)
+	return !written, err
+}
+
+// WriteCILine lets the line work that root writes for a restored site. Before
+// schema 34 only the journal can say so, and the upgrade reads it.
+func (s *Store) WriteCILine(siteID, fingerprint string) error {
+	ready, err := s.CIReady()
+	if err != nil {
+		return err
+	}
+	if ready {
+		return s.changeCI(func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed) VALUES(?,?,'','','active',1,1)
+ ON CONFLICT(site_id,fingerprint) DO NOTHING`, siteID, fingerprint)
+			return err
+		})
+	}
+	_, err = s.db.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ?1,?2,?3,'complete',CURRENT_TIMESTAMP
+ WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE operation=?2 AND target=?3)`, uuid.NewString(), ciWritten, siteID+"/"+fingerprint)
 	return err
 }
 

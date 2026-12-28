@@ -19,7 +19,8 @@ const CISchemaVersion = 34
 //
 // The upgrade fills in the old keys from the requests they made. A key that was
 // never used has no request. Its line is found in root's file. Actors that are
-// no fingerprint come from tests and imports.
+// no fingerprint come from tests and imports. Earlier lines of a restored site
+// are over. See endCILines.
 //
 // went_online stops a key of a private site: until then a push reached only its
 // owner. public_key is what the operator installs and is no secret.
@@ -48,9 +49,12 @@ CREATE TABLE ci_keys(
 ) STRICT;
 CREATE UNIQUE INDEX one_ci_key ON ci_keys(fingerprint) WHERE old=0;
 INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed,last_use)
- SELECT c.site_id,r.actor,'','',CASE WHEN s.domain LIKE '@%' THEN 'removed' ELSE 'active' END,1,1,max(j.started_at)
+ SELECT c.site_id,r.actor,'','',CASE WHEN s.domain LIKE '@%' OR EXISTS(SELECT 1 FROM jobs e WHERE e.operation='ci.end' AND e.target=s.id) THEN 'removed' ELSE 'active' END,1,1,max(j.started_at)
  FROM ci_requests r JOIN candidates c ON c.job_id=r.job_id JOIN jobs j ON j.id=r.job_id JOIN sites s ON s.id=c.site_id
  WHERE length(r.actor)=64 AND r.actor NOT GLOB '*[^0-9a-f]*' GROUP BY c.site_id,r.actor;
+INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed)
+ SELECT s.id,substr(j.target,38),'','','active',1,1 FROM jobs j JOIN sites s ON s.id=substr(j.target,1,36) WHERE j.operation='ci.key' AND s.domain NOT LIKE '@%'
+ ON CONFLICT(site_id,fingerprint) DO UPDATE SET state='active';
 CREATE TABLE ci_commands(
  site_id TEXT PRIMARY KEY REFERENCES sites(id),
  allowed INTEGER NOT NULL CHECK(allowed IN (0,1))
@@ -69,11 +73,30 @@ PRAGMA user_version=34;`
 // removeCIKeys keeps the rows, so that these keys stay blocked.
 const removeCIKeys = "UPDATE ci_keys SET state='removed',reason='',ends_at=NULL"
 
-// suspendCI ends every key: they belong to the old server and its address. The
-// old lines are not in the SSH file of this one. Commands wait for a password.
+// These journal entries need no newer schema. ciEnded names a site whose lines
+// from before a restore are over, and ciWritten a line that root wrote for it
+// since, as the ID of the site and the fingerprint.
+const (
+	ciEnded   = "ci.end"
+	ciWritten = "ci.key"
+)
+
+// endCILines ends every line that is in root's file now. The restored server
+// can be the same machine, with the same file. The backup does not know what
+// was stopped since, nor a key that was never used, and before schema 34 it
+// knows no stop at all.
+func endCILines(tx *sql.Tx) error {
+	_, err := tx.Exec(`DELETE FROM jobs WHERE operation='` + ciWritten + `';
+INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ` + newUUID + `,'` + ciEnded + `',id,'complete',CURRENT_TIMESTAMP FROM sites s
+ WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE operation='` + ciEnded + `' AND target=s.id)`)
+	return err
+}
+
+// suspendCI ends every key: they belong to the old server and its address.
+// Commands wait for a password.
 func suspendCI(tx *sql.Tx, version int) error {
-	if version < CISchemaVersion {
-		return nil
+	if err := endCILines(tx); err != nil || version < CISchemaVersion {
+		return err
 	}
 	_, err := tx.Exec(removeCIKeys + "; DELETE FROM ci_commands; DELETE FROM ci_address")
 	return err
