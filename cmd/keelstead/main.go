@@ -123,6 +123,7 @@ var usage = `Keelstead — single-server host management
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --private [--expected-revision=0]
+  keelstead site deploy DOMAIN --prepared=ID [--root=FOLDER] --private [--expected-revision=N]
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]

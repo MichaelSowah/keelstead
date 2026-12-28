@@ -98,3 +98,27 @@ func TestFilesCommand(t *testing.T) {
 		run(2, args, "keelstead site files prepare DOMAIN")
 	}
 }
+
+func TestDeployPreparedFiles(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000009"
+	m := &testSites{item: site.Site{Spec: site.Spec{Domain: "shop.test", Type: "php"}}}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var out, errs bytes.Buffer
+		if got := siteCommand(append([]string{"deploy", "shop.test"}, args...), &out, &errs, m); got != want {
+			t.Fatal(args, got, out.String(), errs.String())
+		}
+		return out.String()
+	}
+	out := run(0, "--prepared="+id, "--private", "--expected-revision=3", "--root=public")
+	for _, want := range []string{"Candidate: files", "Prepared files: digest", "Commit: " + id + " of acme/shop", "No public route created."} {
+		if !strings.Contains(out, want) {
+			t.Fatal(out)
+		}
+	}
+	run(2, "--prepared="+id, "--dry-run")
+	run(2, "--prepared=one", "--private")
+	run(2, "--prepared="+id, "--private", "--image=x")
+	run(2, "--prepared="+id, "--private", "--dir=/srv")
+	run(1, "--prepared="+id, "--private")
+}

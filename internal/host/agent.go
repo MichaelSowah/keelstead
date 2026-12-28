@@ -288,6 +288,16 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
 	}
 
+	if r.Operation == "setup" && r.Selection.Setup.Prepared != "" {
+		free, err := m.holdCheck(ctx, r.Selection.Setup.Prepared)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return agent.Result{State: "waiting"}
+		}
+		if err != nil {
+			return deploymentRefusal(err)
+		}
+		defer free()
+	}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.checkBinding(db, h, r, &j.Binding)
 		if err != nil {
@@ -484,8 +494,8 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReserved)) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
-	if result.State == agent.Success && r.Selection != nil && r.Selection.Prepared != "" {
-		m.freeZip(ctx, r.Selection.Prepared)
+	if result.State == agent.Success && r.Selection != nil {
+		m.freeZip(ctx, *r.Selection)
 	}
 	return result
 }

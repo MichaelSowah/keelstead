@@ -18,6 +18,10 @@ type PlannedChange struct {
 	Stages                                   []PlannedStage
 	// Commands are saved together with a new site.
 	Commands *site.CommandSet
+	// Source is where its files came from, and Access are the package hosts that
+	// they needed.
+	Source site.Source
+	Access []string
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -109,6 +113,16 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 		}
 		item := site.Site{ID: c.SiteID, Spec: spec}
 		if _, err = s.insertCommands(tx, item, *c.Commands, 0, true); err != nil {
+			return err
+		}
+	}
+	if c.Source != (site.Source{}) {
+		if err = change(tx, "INSERT INTO file_sources(site_id,repository,branch,folder) VALUES(?,?,?,?)", c.SiteID, c.Source.Repository, c.Source.Branch, c.Source.Folder); err != nil {
+			return err
+		}
+	}
+	if len(c.Access) > 0 {
+		if err = useAccess(tx, c.SiteID, c.Access); err != nil {
 			return err
 		}
 	}

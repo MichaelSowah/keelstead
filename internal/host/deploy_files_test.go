@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -99,7 +101,7 @@ func TestDeployFiles(t *testing.T) {
 	must(t, err)
 	want := x.prepared(t)[0]
 	if p.Release != strings.Split(image.Image, "@")[1] || p.CurrentPHP != "8.5" || v.PHP != "8.5" || !p.WithoutFiles ||
-		p.CurrentCode.Files != x.first.Active.Tree.Files || *p.TargetCode != (management.Code{Files: want.Files, Origin: "zip", Name: "shop.zip"}) ||
+		p.CurrentCode.Files != x.first.Active.Tree.Files || *p.TargetCode != (management.Code{Files: want.Files, Origin: "zip", Name: "shop.zip", PHP: "8.5"}) ||
 		!slices.Equal(p.Folders, []management.WritableFolder{{Path: "bootstrap/cache", Kind: "version"}, {Path: "storage", Kind: "kept"}}) {
 		t.Fatalf("%+v", p)
 	}
@@ -295,4 +297,412 @@ func TestTwoDeploymentsAtOnce(t *testing.T) {
 	if s := x.now(); s.Revision != 2 || s.Active.Tree.Files != ready[won].Files || s.Candidate.Open() {
 		t.Fatalf("%v %+v", outs, s)
 	}
+}
+
+// filesForm is the form of a new site, after its files were checked.
+func (x *sourceLab) filesForm(t *testing.T, files map[string]string) *management.Setup {
+	t.Helper()
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))}
+	c := x.checked(t, "", in)
+	if c.State != "ready" {
+		t.Fatalf("%+v", c.Refusal)
+	}
+	return newSiteForm(c)
+}
+
+func newSiteForm(c management.FileCheck) *management.Setup {
+	f := laravelForm()
+	f.Image, f.Digest = "", ""
+	f.Prepared = c.ID
+	f.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}
+	return f
+}
+
+// site reads the one that the form made.
+func (x *sourceLab) made(t *testing.T, id string) site.Site {
+	t.Helper()
+	s, err := x.recorded("shop.test")
+	must(t, err)
+	if s.ID != id {
+		t.Fatal(s)
+	}
+	return s
+}
+
+func TestSetupFromFiles(t *testing.T) {
+	x := newSourceLab(t)
+	x.hub.Repo("acme/shop", false)
+	commit := x.hub.Push("acme/shop", "one", page("one", map[string]string{"database/migrations/1.php": "x", ".env.example": "APP_KEY=\nMAIL_PASSWORD=\nMAIL_HOST=\n"}))
+	c := x.checked(t, "", management.CheckInput{Source: "git", Repository: "acme/shop"})
+	if c.State != "ready" {
+		t.Fatalf("%+v", c.Refusal)
+	}
+	form := newSiteForm(c)
+	form.Domain = "shop.test"
+	id := uuid.NewString()
+	p, j, r := x.review(t, id, "setup", form)
+	image, err := x.phpImage("8.5")
+	must(t, err)
+	repository, digest, _ := strings.Cut(image.Image, "@")
+	v := p.Project
+	if v == nil || v.ID != c.ID || v.PHP != "8.5" || v.Commit.ID != commit || !slices.Equal(v.Migrations, []string{"database/migrations/1.php"}) || !slices.Equal(noticeOf(*v, "variables_missing"), []string{"MAIL_HOST"}) {
+		t.Fatalf("%+v", v)
+	}
+	if p.Repository != repository || p.Release != digest || p.WithoutFiles || !slices.Equal(p.Folders, form.Writable) ||
+		p.TargetCode == nil || p.TargetCode.Revision != commit || p.TargetCode.Name != "acme/shop" || p.CurrentCode != nil {
+		t.Fatalf("%+v", p)
+	}
+	out := x.Execute(t.Context(), j, r, func() bool { return true })
+	if out != (agent.Result{State: agent.Success, Info: "complete"}) || x.Recover(j) != out {
+		t.Fatal(out, x.Recover(j))
+	}
+	if got, next := x.stages(t, j, out); got != allDone || next != "" {
+		t.Fatal(got, next)
+	}
+	s := x.made(t, id)
+	want := site.Tree{Files: s.Active.Tree.Files, Folders: site.EncodeFolders(twoFolders), Origin: "github", Revision: commit, Name: "acme/shop"}
+	if s.Revision != 1 || s.Active.Image != image.Image || s.Active.Folder != "public" || s.Active.Tree.Choice() != want || !slices.Equal(x.trees(t), []string{want.Files}) {
+		t.Fatalf("%+v", s.Active)
+	}
+	// Later checks start with the source of the form, which GitHub completed.
+	files, err := x.ManagementFiles(t.Context(), id)
+	if err != nil || files.Source != (site.Source{Repository: "acme/shop", Branch: "main"}) {
+		t.Fatalf("%+v %v", files, err)
+	}
+	if on, err := x.WasOnlineHere(t, id, commit); err != nil || !on {
+		t.Fatal(on, err)
+	}
+	if got := envValue(t, x.docker.env, "VIEW_COMPILED_PATH"); got != "/app/bootstrap/cache/views" {
+		t.Fatal(got)
+	}
+	// The site is an ordinary one from files now.
+	next := x.hub.Push("acme/shop", "two", page("two", nil))
+	again := x.checked(t, id, management.CheckInput{Source: "git"})
+	if s = applyDeployment(t, x.SiteManager, s, "update", management.Selection{Prepared: again.ID}); s.Active.Tree.Revision != next || s.Active.Tree.Folders != want.Folders {
+		t.Fatalf("%+v", s.Active.Tree)
+	}
+}
+
+func (x *sourceLab) WasOnlineHere(t *testing.T, id, commit string) (on bool, err error) {
+	t.Helper()
+	err = x.inventoryContext(t.Context(), false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		on, e = db.WasOnline(t.Context(), id, "acme/shop", commit)
+		return
+	})
+	return
+}
+
+// What the form showed is what the site gets, or there is no site.
+func TestSetupFilesChanged(t *testing.T) {
+	x := newSourceLab(t)
+	files := page("one", nil)
+	refused := func(name, code string, change func(*management.Setup)) {
+		t.Helper()
+		form := x.filesForm(t, files)
+		form.Domain, form.Environment = "shop.test", uuid.NewString()
+		change(form)
+		if _, _, err := x.ManagementDeployment(t.Context(), form.Environment, "setup", management.Selection{Draft: uuid.NewString(), Setup: form}); planCode(err) != code {
+			t.Fatal(name, err)
+		}
+	}
+	refused("nobody's check", "prepared_changed", func(f *management.Setup) { f.Prepared = uuid.NewString() })
+	refused("the check of a site", "prepared_changed", func(f *management.Setup) {
+		_, err := x.Create(site.Spec{Domain: "old.test", Type: "php", Health: "/", Port: 8080})
+		must(t, err)
+		old, err := x.recorded("old.test")
+		must(t, err)
+		f.Prepared = x.checked(t, old.ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))}).ID
+	})
+	refused("another root folder", string(site.FolderMissing), func(f *management.Setup) { folder := "web"; f.Folder = &folder })
+	refused("a folder that is not there", string(site.FoldersMissing), func(f *management.Setup) {
+		f.Writable = append(f.Writable, management.WritableFolder{Path: "var", Kind: "kept"})
+	})
+	late := func(name string, change func(*management.Setup)) {
+		t.Helper()
+		form := x.filesForm(t, files)
+		form.Domain = "shop.test"
+		_, j, r := x.review(t, uuid.NewString(), "setup", form)
+		change(form)
+		if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || out.Info != "prepared_changed" || x.Recover(j).State != agent.Failed {
+			t.Fatal(name, out)
+		}
+		if _, err := x.recorded("shop.test"); !errors.Is(err, site.ErrMissing) {
+			t.Fatal(name, err)
+		}
+	}
+	late("two newer checks", func(*management.Setup) {
+		for _, text := range []string{"two", "three", "four"} {
+			x.filesForm(t, page(text, nil))
+		}
+		must(t, x.cleanFiles(t.Context()))
+	})
+	late("a day later", func(f *management.Setup) { x.age(t, checkPrefix+f.Prepared) })
+	late("a changed file", func(*management.Setup) {
+		for _, name := range x.trees(t) {
+			file := filepath.Join(x.host.treeRoot(), name, "app", "public", "index.php")
+			must(t, os.Chmod(file, 0600))
+			must(t, os.WriteFile(file, []byte("bad"), 0600))
+		}
+	})
+	for _, name := range x.trees(t) { // So that the next check writes them again.
+		must(t, removeTree(filepath.Join(x.host.treeRoot(), name)))
+	}
+	late("another PHP image", func(*management.Setup) {
+		images := labImages()
+		images[1].Image = images[0].Image
+		x.tools.images = func() []engine.PHPImage { return images }
+	})
+}
+
+// A setup that failed keeps its files for as long as it can be continued, also
+// when the check is long gone. Another check can take their place.
+func TestContinueSetupFromFiles(t *testing.T) {
+	x := newSourceLab(t)
+	form := x.filesForm(t, page("one", nil))
+	form.Domain = "shop.test"
+	x.docker.starting = func() error { return errors.New("the page fails") }
+	id := uuid.NewString()
+	j, out := x.run(t, id, "setup", form)
+	if out.State != agent.Failed || out.Info != "start_failed" || x.Recover(j) != out {
+		t.Fatal(out)
+	}
+	first := x.oneTree(t)
+	x.docker.starting = nil
+	for range 3 {
+		x.filesForm(t, page("other sites", nil))
+	}
+	if _, err := x.ManagementCheck(t.Context(), form.Prepared); !errors.Is(err, site.ErrMissing) {
+		t.Fatal("its check is still there", err)
+	}
+	past := time.Now().Add(-2 * waitingTime)
+	must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), first), past, past))
+	must(t, x.cleanFiles(t.Context()))
+	if !slices.Contains(x.trees(t), first) {
+		t.Fatal("the files of an open setup are gone")
+	}
+	// The developer corrects the project and checks it for the site that exists.
+	c := x.checked(t, id, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("two", nil)))})
+	next := &management.Setup{Prepared: c.ID}
+	p, j, r := x.review(t, id, "setup-continue", next)
+	if p.Project == nil || p.Project.ID != c.ID || p.TargetCode.Files == first || !slices.Contains(p.Stages, "check") {
+		t.Fatalf("%+v", p)
+	}
+	if out = x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || x.Recover(j) != out {
+		t.Fatal(out)
+	}
+	s := x.made(t, id)
+	if s.Active.Tree.Files != x.prepared(t)[0].Files || s.Active.Tree.Folders != site.EncodeFolders(twoFolders) {
+		t.Fatalf("%+v", s.Active.Tree)
+	}
+}
+
+// Continue without another check uses the files that the form had.
+func TestContinueWithTheSameFiles(t *testing.T) {
+	x := newSourceLab(t)
+	form := x.filesForm(t, page("one", nil))
+	form.Domain = "shop.test"
+	x.docker.starting = func() error { return errors.New("a wrong variable") }
+	id := uuid.NewString()
+	if _, out := x.run(t, id, "setup", form); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	first := x.oneTree(t)
+	x.docker.starting = nil
+	p, j, r := x.review(t, id, "setup-continue", nil)
+	if p.Project != nil || p.TargetCode == nil || p.TargetCode.Files != first {
+		t.Fatalf("%+v", p)
+	}
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	if s := x.made(t, id); s.Active.Tree.Files != first || s.Active.Tree.Name != "shop.zip" {
+		t.Fatalf("%+v", s.Active.Tree)
+	}
+}
+
+// The agent is stopped in each stage. The files stay, and the setup goes on with
+// them, although their check is gone by then.
+func TestSetupFromFilesCrash(t *testing.T) {
+	die := func() error { panic("killed") }
+	for name, arm := range map[string]func(*sourceLab){
+		"database": func(x *sourceLab) { x.pg.fail = die }, "check": func(x *sourceLab) { x.docker.pull = die },
+		"start": func(x *sourceLab) { x.docker.starting = die }, "migrate": func(x *sourceLab) { x.docker.migrated = die },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newSourceLab(t)
+			form := x.filesForm(t, page("one", nil))
+			form.Domain = "shop.test"
+			first := x.oneTree(t)
+			id := uuid.NewString()
+			_, j, r := x.review(t, id, "setup", form)
+			arm(x)
+			func() {
+				defer func() {
+					if recover() != "killed" {
+						t.Fatal("not killed")
+					}
+				}()
+				x.Execute(t.Context(), j, r, func() bool { return true })
+			}()
+			x.pg.fail, x.docker.pull, x.docker.starting, x.docker.migrated = nil, nil, nil, nil
+			if out := x.Recover(j); out != (agent.Result{State: agent.Failed, Info: "setup_interrupted"}) || x.Recover(j) != out {
+				t.Fatal(out)
+			}
+			x.age(t, checkPrefix+form.Prepared)
+			past := time.Now().Add(-2 * waitingTime)
+			must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), first), past, past))
+			must(t, x.cleanFiles(t.Context()))
+			var again *management.Setup
+			if name == "database" {
+				again = &management.Setup{Variables: form.Variables}
+			}
+			// Tables may exist after a migration. The backup before the next one lacks
+			// the files, and says so.
+			p, _, _ := x.review(t, id, "setup-continue", again)
+			if p.Migrate != (name == "migrate") || p.WithoutFiles != p.Migrate {
+				t.Fatalf("%+v", p)
+			}
+			if _, out := x.run(t, id, "setup-continue", again); out.State != agent.Success {
+				t.Fatal(out)
+			}
+			if s := x.made(t, id); s.Active.Tree.Files != first || s.Active.Tree.Name != "shop.zip" {
+				t.Fatalf("%+v", s.Active.Tree)
+			}
+		})
+	}
+}
+
+// A clean-up that begins while the form is accepted finds the check held.
+func TestCleanUpWaitsForANewSite(t *testing.T) {
+	x := newSourceLab(t)
+	form := x.filesForm(t, page("one", nil))
+	form.Domain = "shop.test"
+	first := x.oneTree(t)
+	id := uuid.NewString()
+	_, j, r := x.review(t, id, "setup", form)
+	images, cleaned := x.tools.images, false
+	x.tools.images = func() []engine.PHPImage {
+		if !cleaned {
+			cleaned = true
+			x.age(t, checkPrefix+form.Prepared)
+			past := time.Now().Add(-2 * waitingTime)
+			must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), first), past, past))
+			must(t, x.cleanFiles(t.Context()))
+		}
+		return images()
+	}
+	_ = x.Execute(t.Context(), j, r, func() bool { return true })
+	if !cleaned || !slices.Contains(x.trees(t), first) {
+		t.Fatal("removed the files under the hand of the setup")
+	}
+	// Two forms are not two running checks.
+	for range 3 {
+		x.filesForm(t, page("other", nil))
+	}
+}
+
+// A rollback puts the older files online again. Once they are gone it is
+// refused before anything happens, and the history says so in its row.
+func TestRollbackOfFiles(t *testing.T) {
+	x := newDeployLab(t)
+	id := x.first.ID
+	applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+	history := func() []management.Release {
+		t.Helper()
+		list, err := x.ManagementReleases(t.Context(), id, 25)
+		must(t, err)
+		return list
+	}
+	list := history()
+	want := management.Code{Files: x.first.Active.Tree.Files, Origin: "zip", Name: "shop.zip", PHP: "8.5"}
+	if len(list) != 2 || list[1].Code == nil || *list[1].Code != want || !*list[0].Kept || !*list[1].Kept {
+		t.Fatalf("%+v", list)
+	}
+	back := func() (management.RollbackPlan, agent.Job, agent.Request) {
+		t.Helper()
+		p, b, err := x.ManagementRollback(t.Context(), id)
+		must(t, err)
+		r := agent.Request{ID: uuid.NewString(), Operation: "rollback", Domain: x.domain, ExpectedRevision: p.CurrentRevision, PlanDigest: p.Digest}
+		return p, agent.Job{ID: r.ID, Domain: x.domain, Binding: b, Operation: "rollback", ExpectedRevision: p.CurrentRevision}, r
+	}
+	p, j, r := back()
+	if !p.Eligible || *p.TargetCode != want {
+		t.Fatalf("%+v", p)
+	}
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || x.Recover(j) != out {
+		t.Fatal(out)
+	}
+	now := x.now()
+	if now.Revision != 3 || now.Active.Tree.Choice() != x.first.Active.Tree.Choice() {
+		t.Fatalf("%+v", now.Active)
+	}
+	// Its files go away between the review and the rollback, then for good.
+	p, j, r = back()
+	if !p.Eligible {
+		t.Fatalf("%+v", p)
+	}
+	must(t, removeTree(filepath.Join(x.host.treeRoot(), p.TargetCode.Files)))
+	before := x.now()
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || x.now().Active != before.Active || x.now().Revision != 3 {
+		t.Fatal(out)
+	}
+	if p, _, _ = back(); p.Eligible || p.Refusal != string(site.FilesMissing) || p.TargetCode == nil {
+		t.Fatalf("%+v", p)
+	}
+	if list = history(); *list[1].Kept || !*list[0].Kept || !*list[2].Kept {
+		t.Fatalf("%+v", list)
+	}
+	// Whoever deploys the ZIP again gets the same files back.
+	applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+	if list = history(); !*list[2].Kept {
+		t.Fatalf("%+v", list)
+	}
+}
+
+// In a terminal, root starts checked files privately and activates them, as an
+// image.
+func TestLaunchPrepared(t *testing.T) {
+	x := newDeployLab(t)
+	c := x.zipped(t, page("two", nil))
+	if _, err := x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, 4); err == nil {
+		t.Fatal("started with another revision")
+	}
+	v, err := x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, 1)
+	must(t, err)
+	if s := x.now(); s.Revision != 1 || s.Candidate.ID != v.ID || v.Step != "ready" || v.Tree.Name != "shop.zip" || v.Tree.Files == x.first.Active.Tree.Files || v.Folder != "public" {
+		t.Fatalf("%+v", v)
+	}
+	must(t, x.Activate(t.Context(), x.domain, v.ID, "local", 1))
+	if s := x.now(); s.Revision != 2 || s.Active.ID != v.ID {
+		t.Fatalf("%+v", s.Active)
+	}
+	if _, err = x.LaunchPrepared(t.Context(), x.domain, uuid.NewString(), nil, 2); planCode(err) != "prepared_changed" {
+		t.Fatal(err)
+	}
+}
+
+// The first version of a site that a terminal registered has no folders yet. It
+// gets those of the check.
+func TestLaunchPreparedFirst(t *testing.T) {
+	x := newSourceLab(t)
+	_, err := x.Create(site.Spec{Domain: "shop.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	image, err := x.phpImage("8.5")
+	must(t, err)
+	repository, _, _ := strings.Cut(image.Image, "@")
+	must(t, x.Authorize("shop.test", repository))
+	s, err := x.recorded("shop.test")
+	must(t, err)
+	c := x.checked(t, s.ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("one", nil))), Writable: []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}})
+	if _, err = x.LaunchPrepared(t.Context(), "shop.test", c.ID, nil, 0); !errors.Is(err, site.FilesType) {
+		t.Fatal(err)
+	}
+	root := "public"
+	v, err := x.LaunchPrepared(t.Context(), "shop.test", c.ID, &root, 0)
+	must(t, err)
+	if v.Folder != root || v.Tree.Folders != site.EncodeFolders(twoFolders) {
+		t.Fatalf("%+v", v)
+	}
+	must(t, x.Activate(t.Context(), "shop.test", v.ID, "local", 0))
+	x.made(t, s.ID)
 }

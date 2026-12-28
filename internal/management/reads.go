@@ -113,6 +113,10 @@ type Release struct {
 	Live        bool   `json:"live"`
 	Folder      string `json:"folder"`
 	Label       string `json:"label"`
+	// Code is where a version from files came from. Kept says whether its files
+	// are still here. Without them, only a new deployment brings it back.
+	Code *Code `json:"code,omitempty"`
+	Kept *bool `json:"kept,omitempty"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.

@@ -38,6 +38,7 @@ type siteManager interface {
 	Preview(string, string, *string) (site.Plan, error)
 	Authorize(string, string) error
 	LaunchFolder(context.Context, string, string, *string, int64) (site.Candidate, error)
+	LaunchPrepared(context.Context, string, string, *string, int64) (site.Candidate, error)
 	ChangeFolder(context.Context, string, string, int64) (host.Prepared, error)
 	Discard(string, string) error
 	Activate(context.Context, string, string, string, int64) error
@@ -437,6 +438,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		origin := flags.String("upstream", "", "upstream URL")
 		folder, files := folderFlags(flags), fileFlags(flags)
 		image := flags.String("image", "", "digest-pinned image")
+		prepared := flags.String("prepared", "", "ID of checked files")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
 		expected := flags.Int64("expected-revision", 0, "expected active revision")
@@ -450,6 +452,21 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		root, valid := folder()
 		if !valid {
 			return invalid()
+		}
+		if has("prepared") {
+			if has("image") || has("dir") || has("upstream") || has("files") || has("no-files") || has("default-root") || !*private || uuid.Validate(*prepared) != nil {
+				return invalid()
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			c, err := manager.LaunchPrepared(ctx, domain, *prepared, root, *expected)
+			if err != nil {
+				fmt.Fprintln(errs, refusalText(err))
+				return 1
+			}
+			showCandidate(out, c)
+			fmt.Fprintln(out, "Private readiness passed. No public route created.")
+			return 0
 		}
 		if has("dir") || has("upstream") {
 			if has("image") || has("dir") == has("upstream") {
@@ -611,6 +628,14 @@ func showCandidate(out io.Writer, c site.Candidate) {
 		return
 	}
 	fmt.Fprintln(out, "Image:", c.Image)
+	if c.FromFiles() {
+		fmt.Fprintln(out, "Prepared files:", c.Tree.Files)
+		if c.Tree.Revision != "" {
+			fmt.Fprintf(out, "Commit: %s of %s\n", c.Tree.Revision, c.Tree.Name)
+		} else {
+			fmt.Fprintln(out, "ZIP:", c.Tree.Name)
+		}
+	}
 	if c.Runtime != "" {
 		fmt.Fprintln(out, "Candidate runtime:", c.Runtime)
 	}

@@ -966,7 +966,7 @@ func TestSetupDatabaseFromElsewhere(t *testing.T) {
 	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 		s, e := db.Site(form.Domain)
 		must(t, e)
-		return setupRun{m: h.SiteManager, db: db, form: *form}.database(t.Context(), s)
+		return setupRun{m: h.SiteManager, db: db, form: plannedForm{Setup: *form}}.database(t.Context(), s)
 	}))
 	p, j, r := h.review(t, id, "setup-continue", &management.Setup{Variables: form.Variables})
 	if !slices.Equal(management.Requires(p), []string{"password"}) {

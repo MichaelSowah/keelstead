@@ -344,8 +344,8 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	}
 	going := 0
 	for _, c := range all {
-		if !c.live {
-			continue
+		if !c.live || c.rec.View.State != "running" {
+			continue // A finished one can be held for a new site.
 		}
 		if going++; o.site.ID != "" && c.rec.View.Site == o.site.ID {
 			return nil, agent.Refusal("check_running")
@@ -709,9 +709,14 @@ func (r *checkRun) record(ctx context.Context) error {
 		if err = takesFiles(db, s); err != nil {
 			return err
 		}
-		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Name: ready.name(), Folder: ready.From.Folder, Image: ready.Image,
-			Size: ready.Size, SHA256: ready.SHA256, Files: ready.Files, Report: string(report), Access: ready.Access})
+		return db.SavePrepared(s, ready.prepared(string(report)))
 	})
+}
+
+// prepared is the row of a finished check.
+func (r checkRecord) prepared(report string) inventory.Prepared {
+	return inventory.Prepared{ID: r.View.ID, Origin: r.Origin, Revision: r.Revision, Name: r.name(), Folder: r.From.Folder, Image: r.Image,
+		Size: r.Size, SHA256: r.SHA256, Files: r.Files, Report: report, Access: r.Access}
 }
 
 func (l layout) lockTrees(ctx context.Context) (func(), error) {

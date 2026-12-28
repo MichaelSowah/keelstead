@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"path/filepath"
 	"slices"
 
@@ -30,6 +29,14 @@ type newFiles struct {
 // chosenFiles finds the files of a review again. Call it under the lock of the
 // server, see preparedFor, and record the version before that lock ends.
 func (m SiteManager) chosenFiles(ctx context.Context, db *inventory.Store, s site.Site, id string) (f newFiles, err error) {
+	folders, commands, err := nextFolders(s)
+	if err != nil {
+		return f, err
+	}
+	return m.filesFor(ctx, db, s, id, folders, commands)
+}
+
+func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.Site, id string, folders []site.Folder, commands string) (f newFiles, err error) {
 	const changed = agent.Refusal("prepared_changed")
 	if err = takesFiles(db, s); err != nil {
 		return f, err
@@ -47,11 +54,7 @@ func (m SiteManager) chosenFiles(ctx context.Context, db *inventory.Store, s sit
 	if which < 0 {
 		return f, changed
 	}
-	f.image = images[which]
-	var commands string
-	if f.folders, commands, err = nextFolders(s); err != nil {
-		return f, err
-	}
+	f.image, f.folders = images[which], folders
 	if f.prepared, err = m.preparedFor(ctx, db, s, id, f.image, f.folders); err != nil {
 		return f, err
 	}
@@ -60,9 +63,48 @@ func (m SiteManager) chosenFiles(ctx context.Context, db *inventory.Store, s sit
 	return f, nil
 }
 
+// LaunchPrepared starts checked files privately, for root in a terminal. The
+// site keeps its own variables and folders, and activates it like an image. The
+// first version gets the folders of the check.
+func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, folder *string, expected int64) (c site.Candidate, err error) {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		f, e := m.chosenFiles(ctx, db, s, id)
+		if e == nil && s.Active.ID == "" {
+			f, e = m.firstFiles(ctx, db, s, f)
+		}
+		if e == nil {
+			e = f.verified(ctx, m)
+		}
+		if e == nil {
+			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree}, expected, "")
+		}
+		return e
+	})
+	return
+}
+
+func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site.Site, f newFiles) (newFiles, error) {
+	var r checkRecord
+	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
+		return f, err
+	}
+	folders, err := management.WritableFolders(r.View.Writable)
+	if err != nil {
+		return f, folderRefusal(err)
+	}
+	return m.filesFor(ctx, db, s, f.prepared.ID, folders, "")
+}
+
 // freeZip removes the ZIP of a check whose files are online now. Call it without
 // the lock of the server. If it fails, the ZIP goes after a day or for a new one.
-func (m SiteManager) freeZip(ctx context.Context, check string) {
+func (m SiteManager) freeZip(ctx context.Context, in management.Selection) {
+	check := in.Prepared
+	if in.Setup != nil {
+		check = in.Setup.Prepared
+	}
+	if check == "" {
+		return
+	}
 	if c, err := readCheck(filepath.Join(m.host.incoming(), checkPrefix+check)); err == nil && c.rec.Upload != "" {
 		_ = m.UploadCancel(ctx, c.rec.Upload)
 	}
@@ -88,8 +130,8 @@ func (f newFiles) verified(ctx context.Context, m SiteManager) error {
 }
 
 // reviewFiles adds to a review what the check found, compared with the site as it
-// is now.
-func (m SiteManager) reviewFiles(db *inventory.Store, s site.Site, f newFiles, p *management.DeploymentPlan) error {
+// is now. Names are the variables that it will have.
+func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *management.DeploymentPlan) error {
 	var r checkRecord
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return err
@@ -98,11 +140,7 @@ func (m SiteManager) reviewFiles(db *inventory.Store, s site.Site, f newFiles, p
 	if err != nil {
 		return errors.Join(agent.Refusal("prepared_changed"), err)
 	}
-	names, err := db.Settings(s, s.Config, nil)
-	if err != nil {
-		return err
-	}
-	run := checkRun{m: m, checkOrder: checkOrder{site: s, rec: r, names: slices.Collect(maps.Keys(names))}}
+	run := checkRun{m: m, checkOrder: checkOrder{site: s, rec: r, names: names}}
 	v := &run.rec.View
 	v.Notices = slices.DeleteFunc(v.Notices, func(n management.CheckNotice) bool { return n.Code == "variables_missing" })
 	run.compare(list)

@@ -757,7 +757,7 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 
 ## PHP files
 
-**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. They put nothing online.
+**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. Only `site activate` puts them online.
 
 ```bash
 # The newest commit of the saved repository and branch
@@ -766,6 +766,9 @@ keelstead site files prepare orders.example.com
 keelstead site files prepare orders.example.com --commit=FULL_COMMIT_ID
 keelstead site files prepare orders.example.com --zip=/root/orders.zip --php=8.5 --keep=storage --writable=bootstrap/cache
 keelstead site files list orders.example.com
+# Start what a check found, look at it, and put it online
+keelstead site deploy orders.example.com --prepared=ID --private --expected-revision=3
+keelstead site activate orders.example.com --candidate=CANDIDATE_ID --public --expected-revision=3
 ```
 
 | Command | What it does |
@@ -773,6 +776,7 @@ keelstead site files list orders.example.com
 | `keelstead site files prepare DOMAIN` | Get the files, unpack and check them, install packages and print what was found. Press Ctrl-C to stop. |
 | `keelstead site files list DOMAIN` | Print the source of the site and its checks. |
 | `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
+| `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. Makes no backup and runs no deployment commands, as with an image. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
 - A check ends after 24 hours. A site keeps its two newest finished ones.

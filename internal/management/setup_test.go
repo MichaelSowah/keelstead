@@ -291,3 +291,55 @@ func TestSetupDatabaseFields(t *testing.T) {
 		}
 	}
 }
+
+// A form for files names their check. That says which image and which commit.
+func TestSetupFromFiles(t *testing.T) {
+	const check = "11111111-1111-4111-8111-111111111111"
+	folders := []map[string]any{{"path": "storage", "kind": "kept"}, {"path": "bootstrap/cache", "kind": "version"}}
+	files := func(change map[string]any) []byte {
+		all := map[string]any{"image": nil, "digest": nil, "preparedId": check, "writableFolders": folders}
+		for k, v := range change {
+			all[k] = v
+		}
+		return setupForm(all)
+	}
+	in, ok := ParseDeployment("setup_preview", files(nil))
+	if !ok || in.Setup.Prepared != check || len(in.Setup.Writable) != 2 || in.Setup.Writable[0] != (WritableFolder{"storage", "kept"}) {
+		t.Fatal(in.Setup, ok)
+	}
+	in.Setup.Environment = check
+	if !in.Setup.Sealed(true, "shop.example.com") {
+		t.Fatal("not accepted from the queue")
+	}
+	if _, ok = ParseDeployment("setup_preview", files(map[string]any{"writableFolders": nil, "folder": "."})); !ok {
+		t.Fatal("a project without writable folders")
+	}
+	for name, change := range map[string]map[string]any{
+		"an image too": {"image": "ghcr.io/team/shop:1.0", "digest": setupDigest}, "only a digest": {"digest": setupDigest},
+		"no ID": {"preparedId": "newest"}, "no check": {"preparedId": nil}, "no root folder": {"folder": nil},
+		"folder kind":       {"writableFolders": []map[string]any{{"path": "storage", "kind": "x"}}},
+		"folder outside":    {"writableFolders": []map[string]any{{"path": "../x", "kind": "kept"}}},
+		"folder in another": {"writableFolders": []map[string]any{{"path": "a", "kind": "kept"}, {"path": "a/b", "kind": "kept"}}},
+		"the root folder":   {"writableFolders": []map[string]any{{"path": "public", "kind": "kept"}}},
+	} {
+		if _, ok = ParseDeployment("setup_preview", files(change)); ok {
+			t.Error("accepted", name)
+		}
+	}
+	if e := SetupRefusal("setup_preview", files(map[string]any{"writableFolders": []map[string]any{{"path": "public", "kind": "kept"}}})); e.Field != FieldWritable {
+		t.Error(e)
+	}
+	if _, ok = ParseDeployment("setup_preview", setupForm(map[string]any{"writableFolders": folders})); ok {
+		t.Error("accepted folders of an image")
+	}
+	// Continue takes another check, alone or with what it asks for again.
+	in, ok = ParseDeployment("setup-continue_preview", []byte(`{"preparedId":"`+check+`","writableFolders":[{"path":"storage","kind":"kept"}]}`))
+	if !ok || in.Setup == nil || in.Setup.Prepared != check || !in.Setup.Sealed(false, "") {
+		t.Fatal(in.Setup, ok)
+	}
+	for _, raw := range []string{`{"writableFolders":[]}`, `{"preparedId":""}`, `{"preparedId":"x"}`, `{"preparedId":"` + check + `","folder":"public"}`} {
+		if _, ok = ParseDeployment("setup-continue_preview", []byte(raw)); ok {
+			t.Error("accepted", raw)
+		}
+	}
+}

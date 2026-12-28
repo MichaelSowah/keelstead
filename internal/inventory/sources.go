@@ -187,10 +187,11 @@ func (s *Store) DropPrepared(ids ...string) error {
 	return nil
 }
 
-// NamedTrees are the digests of all files that a version, a migration or a
-// finished check needs.
+// NamedTrees are the digests of all files that a version, a migration, a
+// finished check or a setup that can go on needs.
 func (s *Store) NamedTrees(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT files FROM release_files UNION SELECT files FROM migration_files UNION SELECT files FROM prepared_files WHERE files<>''")
+	rows, err := s.db.QueryContext(ctx, `SELECT files FROM release_files UNION SELECT files FROM migration_files UNION SELECT files FROM prepared_files WHERE files<>''
+ UNION SELECT json_extract(options,'$.tree.Files') FROM planned_changes WHERE finished_at IS NULL AND json_valid(options) AND json_extract(options,'$.tree.Files')<>''`)
 	if err != nil {
 		return nil, err
 	}

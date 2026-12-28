@@ -5,6 +5,8 @@ package host
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -13,6 +15,7 @@ import (
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
@@ -92,11 +95,27 @@ func releaseDigest(c site.Candidate) string {
 }
 
 // codeOf is nil for a finished image, whose digest says it all.
-func codeOf(c site.Candidate) *management.Code {
+func (m SiteManager) codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
+	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
+	for _, p := range m.phpImages() {
+		if p.Image == c.Image {
+			code.PHP = p.PHP
+		}
+	}
+	return code
+}
+
+// hasFiles says whether the prepared files of a version are still here. An
+// image has its own.
+func (m SiteManager) hasFiles(t site.Tree) bool {
+	if t.Files == "" {
+		return true
+	}
+	_, err := tree.Read(m.host.treeRoot(), t.Files)
+	return err == nil
 }
 
 func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {
@@ -323,14 +342,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		image := s.Repository + "@" + in.Digest
 		if in.Prepared != "" {
 			f, e := m.chosenFiles(ctx, db, s, in.Prepared)
+			var saved map[string]site.Setting
 			if e == nil {
-				e = m.reviewFiles(db, s, f, &p)
+				saved, e = db.Settings(s, s.Config, nil)
+			}
+			if e == nil {
+				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
 			}
 			if e != nil {
 				return p, e
 			}
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
-			p.CurrentCode, p.TargetCode = codeOf(s.Active), codeOf(next)
+			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 		}
 		if e := updateReview(s, image); e != nil {
 			return p, e
