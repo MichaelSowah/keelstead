@@ -664,7 +664,7 @@ func (m SiteManager) stoppedInCommands(request string) (stopped bool) {
 }
 
 // StillRuns reports that a command of this job goes on although its agent
-// stopped, or that Docker does not say.
+// stopped, or that Docker does not say. Then its end has to wait, too.
 func (m SiteManager) StillRuns(j agent.Job) (runs bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -683,7 +683,7 @@ func (m SiteManager) StillRuns(j agent.Job) (runs bool) {
 		runs = err != nil || r.State == engine.CommandRunning
 		return err
 	})
-	return
+	return runs || m.needsDocker(ctx, j)
 }
 
 // lateStep returns the command of a job that has no recorded end.
@@ -706,6 +706,7 @@ func lateStep(db *inventory.Store, j agent.Job) (site.Site, string, error) {
 // deployment did. If this agent stops too, it reports false and the next one
 // waits again.
 func (m SiteManager) WaitLate(ctx context.Context, j agent.Job) (agent.Result, bool) {
+	m.waitForDocker(ctx, j)
 	for ctx.Err() == nil {
 		err := m.inventoryContext(asCaller(ctx, agentWriter), true, func(db *inventory.Store, _ inventory.Server) error {
 			s, job, err := lateStep(db, j)

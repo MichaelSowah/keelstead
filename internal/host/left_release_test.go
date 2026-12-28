@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -115,6 +117,8 @@ type awayDocker struct {
 	at      string
 	away    bool
 	removed int // Attempts to remove a web container.
+	back    int // After so many questions it answers again.
+	asked   func()
 }
 
 var errAway = errors.New("cannot connect to Docker")
@@ -147,6 +151,12 @@ func (d *awayDocker) StopCommand(ctx context.Context, s site.Site, r engine.Comm
 	return d.setupDocker.StopCommand(ctx, s, r)
 }
 func (d *awayDocker) LeftCommands(ctx context.Context, server string) ([]engine.LeftCommand, error) {
+	if d.away && d.asked != nil {
+		d.asked()
+	}
+	if d.back--; d.back == 0 {
+		d.away = false
+	}
 	if err := d.gone(""); err != nil {
 		return nil, err
 	}
@@ -241,6 +251,87 @@ func TestReleaseIsRemovedLater(t *testing.T) {
 		if s = applyDeployment(t, h.SiteManager, s, "update", next); s.Revision != 3 {
 			t.Fatal(at, s.Revision)
 		}
+	}
+}
+
+// The agent was killed, and Docker is not back yet when it starts again. The
+// request waits for it without holding the host, and then ends as if Docker had
+// been there. After the limit somebody has to look.
+func TestAgentStartsBeforeDocker(t *testing.T) {
+	wait, poll := dockerWait, dockerPoll
+	t.Cleanup(func() { dockerWait, dockerPoll = wait, poll })
+	dockerPoll = time.Millisecond
+	command := site.Command{Text: "php make.php", Limit: 1}
+	h := newDeployLab(t, command)
+	h.SiteManager = h.forAgent()
+	applyDeployment(t, h.SiteManager, h.now(), "update", management.Selection{Prepared: h.zipped(t, page("two", nil)).ID})
+	next := management.Selection{Prepared: h.zipped(t, page("three", nil)).ID}
+	docker := &awayDocker{setupDocker: h.docker}
+	h.connect = func() (candidateEngine, error) { return docker, nil }
+	s := h.now()
+	kill := func(op, at string) agent.Job {
+		t.Helper()
+		must(t, os.RemoveAll(filepath.Join(h.host.sites, s.ID, s.ID, madeFolders)))
+		var j agent.Job
+		var r agent.Request
+		switch op {
+		case "rollback":
+			j, r = h.reviewRollback(t, s)
+		case "restart":
+			j, r = reviewDeployment(t, h.SiteManager, s, op, management.Selection{})
+		default:
+			j, r = reviewDeployment(t, h.SiteManager, s, op, next)
+		}
+		if at == "web server" {
+			h.docker.starting = func() error { panic("killed") }
+		} else {
+			h.docker.deploy.at = func(step, _ string) {
+				if step == "start" {
+					panic("killed")
+				}
+			}
+		}
+		h.killed(t, j, r)
+		h.docker.starting, h.docker.deploy.at = nil, nil
+		return j
+	}
+	for _, op := range []string{"update", "restart", "rollback"} {
+		for _, at := range []string{"file command", "web server"} {
+			name := op + " " + at
+			j := kill(op, at)
+			if h.StillRuns(j) {
+				t.Fatal(name, "waits although Docker answers")
+			}
+			docker.away, docker.back = true, 0
+			if !h.StillRuns(j) {
+				t.Fatal(name, "does not wait")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			if out, done := h.WaitLate(ctx, j); done {
+				t.Fatal(name, "the next agent waits again", out)
+			}
+			cancel()
+			docker.back, docker.asked = 3, func() {
+				free, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				must(t, h.inventoryContext(free, true, func(*inventory.Store, inventory.Server) error { return nil }))
+			}
+			started := len(h.docker.deploy.started)
+			out, done := h.WaitLate(t.Context(), j)
+			docker.asked = nil
+			if now := h.now(); !done || out.State != agent.Failed || now.Candidate.Open() || now.Active != s.Active || len(h.docker.deploy.runs) != 0 || len(h.docker.deploy.started) != started {
+				t.Fatalf("%s: %v %+v", name, out, now.Candidate)
+			}
+			if h.StillRuns(j) {
+				t.Fatal(name, "it has ended")
+			}
+		}
+	}
+	dockerWait = 10 * time.Millisecond
+	j := kill("restart", "web server")
+	docker.away, docker.back = true, 0
+	if out, done := h.WaitLate(t.Context(), j); !done || out.State != agent.Review {
+		t.Fatal(out, done)
 	}
 }
 

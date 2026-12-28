@@ -81,6 +81,41 @@ func (m SiteManager) answers(ctx context.Context, server string) error {
 	return err
 }
 
+// A request that its agent did not end waits so long for Docker. The queue keeps
+// its place meanwhile.
+var dockerWait, dockerPoll = 2 * time.Minute, time.Second
+
+// needsDocker reports that the end of a request can only be found with Docker,
+// and that Docker does not answer. After a start it can still be on its way.
+func (m SiteManager) needsDocker(ctx context.Context, j agent.Job) bool {
+	server := ""
+	if m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		s, err := db.Site(j.Domain)
+		if err != nil || !s.Container() {
+			return err
+		}
+		if state, _, err := db.RequestOutcome(j.ID); err != nil || state != "started" {
+			return err
+		}
+		server = h.ID
+		return nil
+	}) != nil || server == "" {
+		return false
+	}
+	return m.answers(ctx, server) != nil
+}
+
+// waitForDocker returns when Docker answers, or when it is time to give up.
+func (m SiteManager) waitForDocker(ctx context.Context, j agent.Job) {
+	for until := time.Now().Add(dockerWait); time.Now().Before(until) && m.needsDocker(ctx, j); {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(dockerPoll):
+		}
+	}
+}
+
 // clearedNow tries it for somebody who looks at the site. If it takes longer, it
 // goes on and the next look finds the result.
 func (m SiteManager) clearedNow(ctx context.Context) bool {
