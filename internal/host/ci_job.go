@@ -365,13 +365,13 @@ func pushEnd(db *inventory.Store, id string, out agent.Result, command string, k
 // pushReason is for a push that ran no command that can change data.
 func pushReason(code string, killed, made bool) CIReason {
 	switch code {
-	case "stopped_key":
+	case string(CIStopped):
 		return CIStopped
-	case "stale_plan", "prepared_changed", "rolled_back":
+	case string(CIOldRevision), "stale_plan", "prepared_changed", "rolled_back":
 		return CIOldRevision
 	case "storage", "disk_full":
 		return CIDiskFull
-	case "backup_failed":
+	case string(CIBackupFailed):
 		return CIBackupFailed
 	case "job_running", "change_pending", "busy":
 		return CIBusy

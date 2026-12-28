@@ -30,19 +30,20 @@ type CIResult struct {
 	Job       string `json:"job"`
 	State     string `json:"state"`
 	Candidate string `json:"candidate,omitempty"`
-	// Commands is ci_skipped_commands if the site has saved ones. CI never runs
-	// them, since its key must not reach more than a new version.
+	// Commands is ci_skipped_commands if the site has saved ones that CI left out,
+	// because nobody turned on its switch.
 	Commands string `json:"commands,omitempty"`
 	// The address tells a workflow that it has the key of another site.
 	Domain string `json:"domain,omitempty"`
-	// A site from files also has the commit of its version, the SHA-256 if CI
-	// sent it, and what became of the last files that this key sent.
+	// A site from files also has the commit of its version and the SHA-256 if CI
+	// sent it. Last is what became of what this key sent last, for an image only
+	// if a job of the agent put it online.
 	Commit string       `json:"commit,omitempty"`
 	SHA256 string       `json:"sha256,omitempty"`
 	Last   *CILastFiles `json:"last,omitempty"`
 }
 
-// CILastFiles are files that arrived complete. Revision is the one of the site
+// CILastFiles are files that arrived complete, or the image of a job. Revision is the one of the site
 // that their sender expected. State is running, done or failed, and only then
 // it has a Reason, with its sentence as the Message.
 type CILastFiles struct {
@@ -111,6 +112,8 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); err != nil {
 		return CIResult{}, err
 	}
+	// Without the agent, a job counts as running.
+	_, _ = m.pushRuns(context.Background(), s.ID)
 	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State(), Domain: s.Domain}
 	if s.Candidate.Open() {
 		result.Candidate = s.Candidate.ID
@@ -139,7 +142,7 @@ func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r 
 		return err
 	}
 	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, Image: v.Image, State: v.State, Reason: CIReason(v.Reason), Message: ciSentences[CIReason(v.Reason)], Job: v.Job}
-	if v.State == inventory.CIFilesRunning && !m.host.works(v.ID) {
+	if v.State == inventory.CIFilesRunning && !v.Handed && !m.host.works(v.ID) {
 		// It can have ended between the two looks.
 		if v, err = db.LastCIFiles(s.ID, g.Actor); err == nil && v.ID == r.Last.ID && v.State == inventory.CIFilesRunning {
 			r.Last.State, r.Last.Reason, r.Last.Message = inventory.CIFilesFailed, CIInterrupted, ciSentences[CIInterrupted]
@@ -170,6 +173,12 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 	// A stopped key does not even wait for its turn. It is checked again then.
 	if e := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); errors.Is(e, inventory.CIStoppedKey) {
 		return result, e
+	}
+	if job, e := m.pushesImage(ctx, g, image, expected); e != nil || job {
+		if e != nil {
+			return result, e
+		}
+		return m.pushImage(ctx, g, image, expected)
 	}
 	err = m.updateSite(asCaller(ctx, ciWriter), g.Domain, false, func(db *inventory.Store, s site.Site) error {
 		if e := g.check(s); e != nil {

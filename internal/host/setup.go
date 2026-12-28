@@ -48,6 +48,8 @@ type siteTools struct {
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools
+	// agent answers in place of the running one. Only tests set it.
+	agent func(agent.Message) (agent.Reply, error)
 }
 
 func (t siteTools) scheduler() scheduler {

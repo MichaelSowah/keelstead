@@ -466,7 +466,6 @@ func (x *pushLab) filesJob(t *testing.T, g Grant, text string) (agent.Job, agent
 // Commands that create files always run. The others wait for the switch.
 func TestPushFiles(t *testing.T) {
 	x := newPushLab(t)
-	x.ownImages()
 	s := x.now()
 	set := site.CommandSet{Files: []site.Command{{Text: "php cache.php", Limit: 1}}, Commands: []site.Command{{Text: clearLine, Limit: 5}}}
 	x.save(t, x.domain, set)
@@ -518,7 +517,6 @@ func TestPushFiles(t *testing.T) {
 // The commands and folders of the job are the saved ones, as with Deploy update.
 func TestPushTakesSavedCommands(t *testing.T) {
 	x := newPushLab(t)
-	x.ownImages()
 	j, r := x.filesJob(t, x.g, "two")
 	x.save(t, x.domain, site.CommandSet{Files: []site.Command{{Text: "php new.php", Limit: 1}}})
 	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {

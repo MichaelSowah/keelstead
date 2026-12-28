@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -36,8 +38,19 @@ func newPushLab(t *testing.T) *pushLab {
 	x.connectFiles(t, &x.SiteManager)
 	c := withSSH(t, x.SiteManager, nil)
 	x.SiteManager = c.SiteManager
-	s := x.deploy(commitOf(t, x.SiteManager, "one"))
-	return &pushLab{x, c, c.grant(t, s)}
+	p := &pushLab{sourceLab: x, ci: c}
+	p.ownImages()
+	withAgent(t, &x.SiteManager)
+	c.SiteManager = x.SiteManager
+	p.g = c.grant(t, x.deploy(commitOf(t, x.SiteManager, "one")))
+	return p
+}
+
+// withAgent starts a real agent when CI asks for it the first time.
+func withAgent(t *testing.T, m *SiteManager) {
+	host := *m
+	start := sync.OnceValue(func() string { a, _ := labAgent(t, host); return a.path })
+	m.tools.agent = func(in agent.Message) (agent.Reply, error) { return agent.Call(start(), in) }
 }
 
 // grant installs a new key for a site and looks it up like a request.
@@ -124,8 +137,10 @@ func TestReceiveCI(t *testing.T) {
 	if got := x.last(t); got == nil || *got != want {
 		t.Fatalf("%+v", got)
 	}
-	// The connection is gone, and its context with it. The files are good, and
-	// only the last step refuses until versions can be made from them.
+	// Without the agent, the last step refuses. The files are good.
+	short(t, &ciHandOver, 0)
+	x.tools.agent = func(agent.Message) (agent.Reply, error) { return agent.Reply{}, errors.New("no such file") }
+	r.m = x.SiteManager
 	_, err := r.Deploy(t.Context())
 	wantReason(t, err, CINeedsOperator)
 	want.State, want.Reason, want.Message = "failed", CINeedsOperator, ciSentences[CINeedsOperator]
@@ -357,7 +372,7 @@ func TestReceiveCIBesideOthers(t *testing.T) {
 	r, err := x.ReceiveCI(t.Context(), g, x.at(t, g, data), bytes.NewReader(data))
 	must(t, err)
 	_, err = r.Deploy(t.Context())
-	wantReason(t, err, CINeedsOperator)
+	must(t, err)
 
 	// Four places on the whole server.
 	for _, domain := range []string{"c.test", "d.test"} {
@@ -451,7 +466,7 @@ func TestCIFilesWaitForTheirTurn(t *testing.T) {
 	ended := make(chan string, 2)
 	push := func(name string, r *CIReceived) {
 		_, err := r.Deploy(t.Context())
-		if ciCode(err) != CINeedsOperator {
+		if err != nil {
 			name += " " + err.Error()
 		}
 		ended <- name

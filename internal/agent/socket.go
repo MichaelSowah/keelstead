@@ -200,7 +200,16 @@ func Call(path string, m Message) (Reply, error) {
 		return reply, errors.New("CLI and agent versions differ")
 	}
 	if reply.Error != "" {
-		return reply, errors.New(reply.Error)
+		return reply, Answer(reply.Error)
 	}
 	return reply, nil
 }
+
+// Answer is an error that the agent itself sent. After every other error of Call
+// nobody knows if it did what it was asked.
+type Answer string
+
+func (a Answer) Error() string { return string(a) }
+
+// UnknownJob is its Answer for an ID that it never had.
+const UnknownJob = Answer("sql: no rows in result set")

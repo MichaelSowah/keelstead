@@ -18,7 +18,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -144,7 +146,10 @@ func (m SiteManager) ReceiveCI(ctx context.Context, g Grant, in CIRequest, body 
 	}
 	watched, stop := m.watchKey(ctx, g)
 	defer stop()
-	if err = r.receive(watched, body); err == nil {
+	if err = m.noPushRuns(ctx, g.SiteID); err == nil {
+		err = r.receive(watched, body)
+	}
+	if err == nil {
 		err = m.atOnce(watched, func(db *inventory.Store) error {
 			return db.BeginCIFiles(inventory.CIFiles{ID: r.ID, SiteID: g.SiteID, Fingerprint: g.Actor, Expected: in.Revision, Revision: in.Commit, SHA256: in.SHA256})
 		})
@@ -377,59 +382,66 @@ func (m SiteManager) watchKey(ctx context.Context, g Grant) (context.Context, fu
 	return ctx, func() { cancel(nil) }
 }
 
-// Deploy checks the files like a ZIP and puts them online. It needs no
-// connection any more. The error is a CIReason, or inventory.CIStoppedKey.
+// Deploy checks the files like a ZIP and hands them to the agent, which puts them
+// online. It needs no connection any more. The error is a CIReason, or
+// inventory.CIStoppedKey.
 func (r *CIReceived) Deploy(ctx context.Context) (out CIResult, err error) {
 	watched, stop := r.m.watchKey(ctx, r.g)
 	defer stop()
-	files, err := r.prepare(watched)
-	if err == nil {
-		out, err = r.accept(watched, files)
-	}
+	check, err := r.prepare(watched)
 	if err != nil && watched.Err() != nil {
 		err = context.Cause(watched)
 	}
-	err = ciError(ctx, err)
 	stop()
+	if err != nil {
+		return out, r.fail(ctx, err)
+	}
+	r.tell(ctx, check)
+	return r.push(ctx, agent.CIDeployment{Site: r.g.SiteID, Key: r.g.Actor, Files: check.ID})
+}
+
+// fail records why no job began.
+func (r *CIReceived) fail(ctx context.Context, err error) error {
+	err = ciError(ctx, err)
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	// Without this row, status says interrupted once the folder is gone.
 	_ = r.m.atOnce(end, func(db *inventory.Store) error {
-		return db.EndCIFiles(r.ID, inventory.CIEnd{Job: out.Job, Reason: string(ciCode(err))})
+		return db.EndCIFiles(r.ID, inventory.CIEnd{Reason: string(ciCode(err))})
 	})
 	_ = r.close()
-	return out, err
+	return err
 }
 
 // prepare waits for its turn. CI has one check at a time on the whole server,
 // in the order in which files were complete, and none while the dashboard uses
 // both of its own.
-func (r *CIReceived) prepare(ctx context.Context) (files PreparedFiles, err error) {
+func (r *CIReceived) prepare(ctx context.Context) (check management.FileCheck, err error) {
 	turn, cancel := context.WithTimeoutCause(ctx, ciTurn, CIBusy)
 	defer cancel()
 	for {
 		first, err := r.first(turn)
 		if err != nil {
-			return files, err
+			return check, err
 		}
 		if first {
 			if err = r.takes(ctx); err != nil {
-				return files, err
+				return check, err
 			}
 			body, e := os.Open(filepath.Join(r.dir, sentFile))
 			if e != nil {
-				return files, e
+				return check, e
 			}
-			files, err = r.m.PrepareFiles(ctx, r.g.Domain, r.in.source(), body)
+			check, err = r.m.PrepareArchive(ctx, r.g.Domain, r.in.source(), body, management.CheckInput{}, "", nil)
 			body.Close()
 			if code := resultCode(err); code != "check_limit" && code != "check_running" {
 				r.rec.Checked = true
 				_ = r.save() // Otherwise the next one waits for the end.
-				return files, err
+				return check, err
 			}
 		}
 		if sleep(turn, ciLook) != nil {
-			return files, context.Cause(turn)
+			return check, context.Cause(turn)
 		}
 	}
 }
@@ -455,51 +467,4 @@ func (r *CIReceived) takes(ctx context.Context) error {
 		_, err := takesCI(db, r.g, r.in.Revision)
 		return err
 	})
-}
-
-// accept asks everything once more under the lock of the server, because the
-// check held none.
-func (r *CIReceived) accept(ctx context.Context, files PreparedFiles) (out CIResult, err error) {
-	m := r.m
-	err = m.updateSite(asCaller(ctx, ciWriter), r.g.Domain, false, func(db *inventory.Store, _ site.Site) error {
-		s, err := takesCI(db, r.g, r.in.Revision)
-		if err != nil {
-			return err
-		}
-		if s.Candidate.Open() {
-			return CINeedsOperator // Nobody works on it now.
-		}
-		if doubt, err := db.MigrationDoubt(s.ID); err != nil || doubt {
-			return errors.Join(err, CINeedsOperator)
-		}
-		if err = m.requireServices(); err != nil {
-			return errors.Join(CINeedsOperator, err)
-		}
-		image, err := m.phpImage(m.phpVersion(s))
-		if err != nil {
-			return err
-		}
-		folders, err := s.Active.WritableFolders()
-		if err != nil {
-			return err
-		}
-		ready, err := m.preparedFor(ctx, db, s, files.ID, image, folders)
-		if err != nil {
-			return err
-		}
-		out, err = m.putCIFilesOnline(ctx, db, s, r.g, ready, folders)
-		out.Domain, out.Commit, out.SHA256 = s.Domain, r.in.Commit, r.in.SHA256
-		return err
-	})
-	return out, err
-}
-
-// putCIFilesOnline is the last step: the prepared files become a version and go
-// online like those of the dashboard. It refuses until that is built.
-//
-// The version must get its row in ci_files in the same transaction, so that
-// status names its SHA-256 after a kill, and the key is asked once more before
-// the switch, as in DeployCI.
-func (m SiteManager) putCIFilesOnline(context.Context, *inventory.Store, site.Site, Grant, inventory.Prepared, []site.Folder) (CIResult, error) {
-	return CIResult{}, CINeedsOperator
 }

@@ -67,10 +67,19 @@ func ciFilesRequest(raw string) (r host.CIRequest, ok bool) {
 	return r, r.Revision >= 0 && r.Size > 0
 }
 
+// withoutConnection lets the program write its answer after the other side is
+// gone. Go ends a program at the first such write otherwise.
+func withoutConnection() func() {
+	lost := make(chan os.Signal, 1)
+	signal.Notify(lost, syscall.SIGPIPE)
+	return func() { signal.Stop(lost) }
+}
+
 // ciFiles takes the files and deploys them. Until they are complete, a lost
 // connection ends everything. After that the work goes on without it, and
 // status has the result.
-func ciFiles(g host.Grant, r host.CIRequest, in io.Reader, m host.SiteManager) (host.CIResult, error) {
+func ciFiles(g host.Grant, r host.CIRequest, in io.Reader, errs io.Writer, m host.SiteManager) (host.CIResult, error) {
+	defer withoutConnection()()
 	receiving, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 	defer stop()
 	files, err := m.ReceiveCI(receiving, g, r, in)
@@ -80,7 +89,13 @@ func ciFiles(g host.Grant, r host.CIRequest, in io.Reader, m host.SiteManager) (
 	// Only the first context hears about a lost connection.
 	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer end()
-	return files.Deploy(ctx)
+	return files.Deploy(ciSteps(ctx, errs))
+}
+
+// ciSteps prints each step. A workflow takes only a line like "busy: ..." for a
+// reason, so none of these can be one.
+func ciSteps(ctx context.Context, errs io.Writer) context.Context {
+	return host.WithPushReport(ctx, func(line string) { fmt.Fprintln(errs, "Keelstead: "+line) })
 }
 
 func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
@@ -152,12 +167,13 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 	} else if raw == "status" {
 		r, err = m.CIStatus(g)
 	} else if sends {
-		r, err = ciFiles(g, files, in, m)
+		r, err = ciFiles(g, files, in, errs, m)
 	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
+		defer withoutConnection()()
 		ctx = host.WithWaitReporter(ctx, func(string) error { return checkOutput(out) })
-		r, err = m.DeployCI(ctx, g, image, expected)
+		r, err = m.DeployCI(ciSteps(ctx, errs), g, image, expected)
 		if errors.Is(err, host.ErrAdmissionTimeout) {
 			fmt.Fprintln(errs, "CI timed out waiting for the host writer. Deployment did not start.")
 			return 1
