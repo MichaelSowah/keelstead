@@ -18,9 +18,9 @@ defineEmits(['include', 'backup', 'review'])
     <UCheckbox
       v-for="(cmd, i) in commands"
       :key="i"
-      :disabled="!approved"
+      :disabled="!approved||cmd.fileCommand"
       :model-value="cmd.include"
-      :label="(cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
+      :label="(cmd.fileCommand?'File command '+cmd.position:cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
       @update:model-value="$emit('include', i, $event)"
     />
     <UCheckbox

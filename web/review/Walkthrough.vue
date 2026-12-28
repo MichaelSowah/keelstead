@@ -45,7 +45,7 @@ function retry() {
             :key="repo"
             class="link"
             variant="link"
-            @click="flow.form.repo = repo"
+            @click="flow.form.type===0?flow.form.repository=repo:flow.form.repo=repo"
           >
             {{ repo.split('/')[1] }}
           </UButton>

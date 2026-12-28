@@ -92,7 +92,7 @@ export function setupRequest(f, digest) {
     migrate: !saved && laravel && f.database && f.migrate,
     ...(saved?.length && {
       commandSet: {
-        migration: f.commandSet.migration.text.trim() ? plain(f.commandSet.migration) : null,
+        ...(f.commandSet.fileCommands?{fileCommands:f.commandSet.fileCommands.map(plain)}:{}),migration: f.commandSet.migration.text.trim() ? plain(f.commandSet.migration) : null,
         commands: f.commandSet.commands.map(plain)
       }
     }),
@@ -146,7 +146,7 @@ export function siteDraft(previewAddress) {
 }
 
 export function sourceName(f) {
-  return { git: f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+  return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 export function selectPreset(f, preset) {
@@ -194,7 +194,7 @@ export function validateDraft(f, checkDomain) {
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'
-  if (f.source === 'git' && !f.branch.trim()) return 'Enter a branch to deploy.'
+  if (f.source === 'git' && f.type!==0 && !f.branch.trim()) return 'Enter a branch to deploy.'
   if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
     return 'Include an image tag or SHA-256 digest.'
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
