@@ -4,6 +4,7 @@
 import { jobResult, waitReasons } from './presentation.ts'
 import { Failure, validID, type Job } from './api.ts'
 import { privateName } from './preview.ts'
+import { pushView } from './commandResults.ts'
 
 // Only a form with a field for the code may accept a plan that needs one.
 export function needs(requires: unknown, code = false) {
@@ -35,13 +36,23 @@ const labels = {
 }
 export const notes: Record<string, string> = { pending: '', running: 'Working…', done: 'Done', failed: 'Failed', skipped: 'Not run', unknown: 'Unknown' }
 export interface Stage { id: keyof typeof labels; state: string; code?: string }
-export const validStages = (x: unknown): x is Stage[] => Array.isArray(x) &&
-  Object.keys(labels).filter(id => id !== 'migrate' || x.some(s => s?.id === id)).join() === x.map(s => s?.id).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
+// Nobody makes a backup of a staging copy before a push of CI.
+export const validStages = (x: unknown, copy = false): x is Stage[] => Array.isArray(x) &&
+  Object.keys(labels).filter(id => (id !== 'migrate' && (id !== 'backup' || !copy)) || x.some(s => s?.id === id)).join() === x.map(s => s?.id).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
 
 export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number; safetyBackup?: string }
 export function updateView(job: UpdateJob, name: string) {
+  const view = jobView(job, name)
+  const push = pushView(job.push)
+  if (!push) return view
+  // The dashboard has nothing to send again. CI does it, or Deploy update.
+  const actions = view.actions.filter(action => action !== 'again')
+  if (job.state !== 'failed' || !push.message) return { ...view, actions }
+  return { ...view, actions, text: push.message + (actions.includes('continue') ? ' The new version passed its private check and waits. Continue with it or keep the current version.' : '') }
+}
+function jobView(job: UpdateJob, name: string) {
   const own = privateName(name)
-  const all = validStages(job.stages) ? job.stages : []
+  const all = validStages(job.stages, !!job.push) ? job.stages : []
   const steps = all.filter(s => s.id !== 'backup' || s.state !== 'skipped')
     .map(s => ({ id: s.id, state: s.state, label: own && s.id === 'switch' ? 'Updating the preview' : labels[s.id], note: notes[s.state] }))
   const view = (kind: string, title: string, text: string, actions: string[] = []) =>

@@ -162,6 +162,8 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'ci-allow': 'Allow CI key',
+  'ci-commands-on': 'Let CI run data commands',
   'credential-add': 'Add registry credential',
   'credential-replace': 'Replace registry credential',
   'credential-remove': 'Remove registry credential',
@@ -229,7 +231,7 @@ export function jobName(job: { operation: string; scope: string }) {
   if (job.operation === 'backup' && job.scope === 'server') return 'Full backup'
   return Object.hasOwn(operations, job.operation) ? operations[job.operation] : 'Other job'
 }
-export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : 'Unknown'
+export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : source === 'ci' ? 'CI' : 'Unknown'
 export const jobTarget = (job: { operation?: string; state?: string; scope: string; siteActive: boolean; domain: string }) =>
   job.siteActive ? job.domain : ['register', 'setup'].includes(job.operation!) && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
 export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
@@ -266,6 +268,14 @@ const auditActions: Record<string, string> = {
   'files.check': 'Check of files started',
   'files.stop': 'Check of files stopped',
   'files.php': 'PHP version download started',
+  'ci.key_add': 'CI key added',
+  'ci.key_discard': 'CI key discarded',
+  'ci.key_stop': 'CI key stopped',
+  'ci.address': 'Server address for CI changed',
+  'ci.commands_off': 'CI may no longer run data commands',
+  'ci.install': 'CI key installed',
+  'ci.remove': 'CI key removed from the server',
+  'ci.key': 'CI key made on the server',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']

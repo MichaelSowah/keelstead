@@ -3,6 +3,8 @@
 const folder = 'Choose a folder inside the project, outside vendor.'
 export const fileMessages: Record<string, string> = {
   files_upgrade: 'Upgrade the server’s inventory first. Refresh to see the command.',
+  php_upgrade: 'These PHP settings need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
+  php_image: 'The image of this site sets PHP. Only a site from files has these settings.',
   files_only: 'This site runs files on an image of Keelstead. Deploy files, not a finished image.',
   files_image: 'A site made from an image stays one. Create a new site to use files.',
   files_type: 'Only a PHP site can run files, and it needs a root folder such as public.',
