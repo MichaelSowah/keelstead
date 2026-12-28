@@ -1068,6 +1068,7 @@ func TestPromotionCommandStops(t *testing.T) {
 			t.Fatal(name, now)
 		}
 	}
+	ran := false
 	for i, line := range []string{migrateLine, clearLine, syncLine} {
 		h.docker.deploy = commandLab{did: fails(line, ended(3))}
 		j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
@@ -1098,6 +1099,11 @@ func TestPromotionCommandStops(t *testing.T) {
 				t.Fatal(line, step, out, h.results(t, j.ID))
 			}
 			unchanged(line + " " + step)
+			// Also a migration whose promotion never got as far as a release.
+			if list := h.finished(t, prod, "stage-promote", management.Selection{}); slices.Contains(list, 0) != (i > 0 || want == "migrated_not_switched" || ran) {
+				t.Fatal(line, step, "the next review names", list)
+			}
+			ran = ran || want == "migrated_not_switched"
 			if h.planned(t) != 0 {
 				t.Fatal(line, step, "left commands planned")
 			}

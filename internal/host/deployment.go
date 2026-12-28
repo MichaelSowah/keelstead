@@ -431,7 +431,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if !ready && (in.Label != "" || in.Migrate) {
 			return p, agent.Refusal("setup_upgrade")
 		}
-		set, e := reviewCommands(db, s, site.Candidate{Image: image, Tree: next.Tree}, &p, in.Omit)
+		set, e := reviewCommands(db, s, site.Candidate{Image: image, Tree: next.Tree}, "", &p, in.Omit)
 		if e != nil {
 			return p, e
 		}

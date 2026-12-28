@@ -90,8 +90,9 @@ func (m SiteManager) planVersion(db *inventory.Store, s, running site.Site, cand
 
 // reviewCommands adds the saved commands to the review of a deployment, and
 // refuses what could not run. It returns the set, which is empty if there is
-// nothing to run or to leave out. Next is the version that they would run in.
-func reviewCommands(db *inventory.Store, s site.Site, next site.Candidate, p *management.DeploymentPlan, omit []int) (inventory.SavedCommands, error) {
+// nothing to run or to leave out. Next is the version that they would run in,
+// and stage the copy that a promotion takes it from.
+func reviewCommands(db *inventory.Store, s site.Site, next site.Candidate, stage string, p *management.DeploymentPlan, omit []int) (inventory.SavedCommands, error) {
 	set, err := db.Commands(s.ID)
 	if err != nil {
 		return set, err
@@ -111,7 +112,7 @@ func reviewCommands(db *inventory.Store, s site.Site, next site.Candidate, p *ma
 	if runs := listCommands(p, set, list, omit); runs && !set.Approved {
 		return set, errUnapproved
 	}
-	finished, err := db.FinishedCommands(s, next, list)
+	finished, err := db.FinishedCommands(s, next, stage, list)
 	if err != nil {
 		return set, err
 	}
@@ -426,7 +427,7 @@ func reviewActivation(db *inventory.Store, s site.Site, p *management.Deployment
 		return err
 	}
 	if runs {
-		if _, err = reviewCommands(db, s, s.Candidate, p, in.Omit); err != nil {
+		if _, err = reviewCommands(db, s, s.Candidate, "", p, in.Omit); err != nil {
 			return err
 		}
 		// A first migration of a copy asks for nothing. RetryMigration tells the
@@ -480,7 +481,7 @@ func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Can
 	if !prod.Container() || target.SameCode(prod.Active) {
 		return p.CommandReview, nil // Only another root folder, port or health path.
 	}
-	set, err := reviewCommands(db, prod, target, &p, nil)
+	set, err := reviewCommands(db, prod, target, stage.ID, &p, nil)
 	if err != nil {
 		if errors.Is(err, errUnapproved) {
 			err = errors.Join(err, errors.New("confirm the saved commands of production with your password first"))

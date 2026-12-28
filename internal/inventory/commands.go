@@ -704,19 +704,22 @@ func (s *Store) Tested(siteID string, c site.Candidate, migration site.Command) 
 
 // FinishedCommands returns those of the list that ended well before with the
 // code of this version and the same database. A set can have other numbers by
-// now, so the words decide.
-func (s *Store) FinishedCommands(item site.Site, c site.Candidate, list []site.NumberedCommand) (numbers []int, err error) {
+// now, so the words decide. Stage is the copy that a promotion takes it from.
+func (s *Store) FinishedCommands(item site.Site, c site.Candidate, stage string, list []site.NumberedCommand) (numbers []int, err error) {
 	v, err := s.schemaVersion()
 	if err != nil || v < RoutingSchemaVersion {
 		return nil, err
 	}
 	code := "k.image=?3 AND " + filesOf(v, "k") + "=?4"
-	// A promotion migrates before its release exists. Its request knows both.
+	// A promotion migrates before its release exists. If it got one, its request
+	// knows it. Otherwise it took what the copy had online, and still has.
 	rows, err := s.db.Query(`SELECT DISTINCT c.set_number,c.command FROM command_steps c
  WHERE c.site_id=?1 AND c.database_id=?2 AND c.state='ok' AND (
  EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND `+code+`)
- OR EXISTS(SELECT 1 FROM jobs p JOIN jobs j ON j.request_id=p.request_id JOIN candidates k ON k.job_id=j.id AND k.site_id=c.site_id WHERE p.id=c.version AND `+code+`))`,
-		item.ID, item.Database.ID, c.Image, c.Tree.Files)
+ OR EXISTS(SELECT 1 FROM jobs p JOIN jobs j ON j.request_id=p.request_id JOIN candidates k ON k.job_id=j.id AND k.site_id=c.site_id WHERE p.id=c.version AND `+code+`)
+ OR ?5<>'' AND NOT EXISTS(SELECT 1 FROM release_commands r WHERE r.version=c.version)
+ AND (SELECT p.rowid FROM jobs p WHERE p.id=c.version)>(SELECT MAX(j.rowid) FROM route_changes o JOIN jobs j ON j.id=o.job_id WHERE o.site_id=?5 AND o.committed=1))`,
+		item.ID, item.Database.ID, c.Image, c.Tree.Files, stage)
 	if err != nil {
 		return nil, err
 	}
