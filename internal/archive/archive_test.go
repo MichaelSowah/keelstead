@@ -6,6 +6,7 @@ package archive
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -520,6 +521,18 @@ func TestHostileHelper(t *testing.T) {
 				t.Fatal("left", files)
 			}
 		})
+	}
+}
+
+func TestHelperWithoutRoom(t *testing.T) {
+	x := newLab(t)
+	x.helper = func(in io.Reader, out io.Writer) error {
+		_, err := io.CopyN(io.Discard, in, 9+4)
+		s := sender{bufio.NewWriter(out)}
+		return errors.Join(err, s.send(msgRefused, []byte("disk\x00")), s.out.Flush())
+	}
+	if _, _, err := x.unpack(t.Context(), []byte("data"), Options{}); !Full(err) {
+		t.Fatal(err)
 	}
 }
 

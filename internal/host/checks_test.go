@@ -393,6 +393,16 @@ func TestCheckNeedsRoom(t *testing.T) {
 	if len(x.trees(t)) != 0 {
 		t.Fatal("files stay")
 	}
+	// GitHub does not say the size before, so every allowed archive has to fit.
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	free = reserve + maxArchive - 1
+	x.hub.Answer = func(q *http.Request) *http.Response {
+		t.Error("asked GitHub before the disk")
+		return testutil.Reply(q, 503, nil)
+	}
+	if _, err = x.CheckFiles(ctx, x.domain, management.CheckInput{Source: "git"}, nil); resultOf(err).Code != "disk_full" {
+		t.Fatal(err)
+	}
 }
 
 // slowArchives holds a check while it unpacks.

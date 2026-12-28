@@ -37,16 +37,19 @@ func help(in *bufio.Reader, s sender, dir string) error {
 	if size > MaxSent {
 		return errProtocol
 	}
-	f, err := os.CreateTemp(dir, "archive-")
+	sent := &io.LimitedReader{R: in, N: int64(size)}
+	f, err := keep(dir, sent)
+	if Full(err) {
+		// The agent hears the reason only after it has sent everything.
+		_, err = io.Copy(io.Discard, sent)
+		err = errors.Join(err, refuse(noRoom, ""))
+	}
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if err = os.Remove(f.Name()); err != nil {
-		return err
-	}
-	if _, err = io.CopyN(f, in, int64(size)); err != nil {
-		return err
+	if sent.N != 0 {
+		return io.ErrUnexpectedEOF
 	}
 	var a source
 	switch head[0] {
@@ -72,6 +75,23 @@ func help(in *bufio.Reader, s sender, dir string) error {
 		return err
 	}
 	return s.send(msgDone, nil)
+}
+
+// keep writes the archive into a file that ends with this process.
+func keep(dir string, in io.Reader) (*os.File, error) {
+	f, err := os.CreateTemp(dir, "archive-")
+	if err != nil {
+		return nil, err
+	}
+	err = os.Remove(f.Name())
+	if err == nil {
+		_, err = io.Copy(f, in)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 // source is an archive that can be read twice: its list, and then some files.

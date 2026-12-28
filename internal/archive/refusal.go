@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"syscall"
 	"unicode"
 )
 
@@ -42,6 +43,9 @@ const (
 	Files         = "files"
 	Levels        = "levels"
 )
+
+// noRoom is what the helper says when it cannot keep the archive.
+const noRoom = "disk"
 
 // Refusal says why files cannot be used. Entry is a name from the archive.
 type Refusal struct {
@@ -114,6 +118,8 @@ func helperRefusal(text []byte) error {
 		return refuse(r, string(name))
 	case Files:
 		return large(Files, maxListed+1, maxListed)
+	case noRoom:
+		return fmt.Errorf("the archive helper has no room: %w", syscall.ENOSPC)
 	case UnpackedBytes:
 		return large(UnpackedBytes, maxUnpacked+1, maxUnpacked)
 	}
