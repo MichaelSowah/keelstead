@@ -333,7 +333,7 @@ export function createModel(source) {
           .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?' · Files no longer kept. Deploy this commit again.':'')).trim()),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?' · Files no longer kept.':'')).trim()),
                 site.name,
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
@@ -364,7 +364,8 @@ export function createModel(source) {
               ),
               s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
-                : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r)
+                : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r),
+              r.kept===false && (r.file||r.commit) && act(r.file?'Send this ZIP again':'Deploy this commit again',()=>deploy(site,r),'','deploy')
             )
           ),
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null

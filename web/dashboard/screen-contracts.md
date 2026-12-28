@@ -79,10 +79,26 @@ server lists. Pass busy, loading, done and error with each applicable model.
 | 3 | WritableFolders takes root, modelValue rows (path, kind, leaveOut, bytes, used, public) and model.unused in Settings. | update:modelValue in Add site. save(rows), deleteData({path, password}) and close in Settings. |
 | 4 | CommandFields, CommandList, Commands and CommandResults add fileCommands to the saved set. Execution rows are marked fileCommand and appear before migration and data commands. | update:modelValue and save on the existing form, with one password. File commands are required on deployment. |
 | 5 | DeployUpdate uses plan.project, form.commit, commits, checked, refresh state, result and the existing command and backup plan. The history uses release.commit, file and kept. | refresh plus screen 1 and 2 events, flow.deploy and clone with prepared files. ProjectDialogs uses recovery.output and empty() for file_command_failed. |
-| 6 | ReleaseSource takes project.source, repository, branch, projectFolder and model. | edit, save with source fields and password. |
-| 7 | RuntimeSettings and Dashboard use project, version and newerImage (from, to). ProjectDialogs uses versionDialog.form and model with screen 2. | version opens the form. check, stop, apply(false) for Deploy or apply(true) for staging. |
+| 6 | ReleaseSource takes project.source, repository, branch, projectFolder and model with edit(), done and error. | edit, save with source fields and password. |
+| 7 | RuntimeSettings and Dashboard use project, version and newerImage (from, to). ProjectDialogs uses versionDialog.form and model with screen 2. | version opens the form. check, stop, apply(stage, {prepared}) for Deploy or Try in staging. |
 | 8 | AccessSecrets takes enabled, github and composer rows, plus dialog with kind, action, row and error. | open, enable, close, submit(kind, action, fields). Fields contain id, owner or host, optional username and token, password and code. |
 | 9 | PhpRuntimes takes rows with version, supportUntil, imageDate, sites and state plus the available site choices. | install(version), use(siteId, version). |
+
+All project forms can receive locked (a sentence) and lockCommand (optional).
+Keep the existing Runtimes table when the projects adapter is missing. Use
+ISO 8601 UTC for commit.at, retryAt, lastCheck and checked. Limits and measured
+sizes are bytes, durations are seconds. FileCheck uses result.notices keyed by
+notice name. suggestions.folders and suggestions.fileCommands apply to any
+preset. upload.error belongs to the transfer. The prepared field in submit,
+deploy, apply and the final clone argument is result.id. For missing variables,
+call project.addVariables(names) or projects.addVariables(site, names).
+
+Keep versionDialog.model while checking. busy covers the check, applying
+covers the switch and applyError explains a refused switch. A recovery job
+can reopen RollbackRecovery with output, busy, error and done. Its empty
+event is the confirmation. AccessSecrets supplies onlyHost: true for a
+downloads-only Composer entry. Release history passes the old release as
+deploy(site, release) to select a commit or ask for a replacement ZIP.
 
 The plan uses 100 MiB for the ZIP cap and PHP 8.5 by default. File commands
 rebuild missing or changed caches. A rollback can reuse existing folders.

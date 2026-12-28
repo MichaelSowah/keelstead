@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 import { submitted } from './access.js'
@@ -47,6 +48,8 @@ watch(
 </script>
 <template>
   <div class="folders taskGap">
+    <LockNotice :model="model"/>
+    <fieldset :disabled="!!model?.locked">
     <div class="taskRow">
       <strong>Writable folders</strong>
       <UButton
@@ -54,7 +57,7 @@ watch(
         class="btn smallbtn"
         variant="link"
         :disabled="!model || model.loading"
-        @click="set([...rows])"
+        @click="emit('close');set([...rows])"
         >Edit{{ model ? '' : ' · Not connected yet' }}</UButton
       >
     </div>
@@ -85,7 +88,7 @@ watch(
                     placeholder="storage"
                     @input="change(i, { path: $event.target.value })"
                   /><code v-else>{{ r.path }}</code>
-                  <p v-if="folderProblem(r, rows, root)" class="red" role="alert">
+                  <p v-if="r.path && folderProblem(r, rows, root)" class="red" role="alert">
                     {{ folderErrors[folderProblem(r, rows, root)] }}
                   </p>
                 </td>
@@ -170,7 +173,7 @@ watch(
         <p v-if="model.error && !removing" role="alert" class="red">
           {{ folderErrors[model.error] || model.error }}
         </p>
-        <p v-if="model.done && !removing" role="status">{{ model.done }}</p>
+        <p v-if="model.done && !removing && !editing" role="status">{{ model.done }}</p>
         <div v-for="r in model.unused" class="taskRow taskGap">
           <strong>{{ r.path }}</strong> No longer used · {{ fileSize(r.bytes)
           }}<UButton
@@ -187,7 +190,7 @@ watch(
           danger
           submit="Delete data"
           :busy="model.busy"
-          :done="model.done"
+          :disabled="!!model.locked" :done="model.done"
           :error="folderErrors[model.error] || model.error"
           @close="close"
           @submit="remove"
@@ -198,6 +201,7 @@ watch(
         </TaskDialog>
       </template>
     </template>
+    </fieldset>
   </div>
 </template>
 <style scoped>

@@ -23,7 +23,7 @@ export function reviewActions(ctx) {
   s.flow = flow
   s.access=sampleAccess(s)
   s.runtime=reviewRuntime(s,activate)
-  s.projects=projects(s,{go,clone,activate,confirm})
+  s.projects=projects(s,{go,clone,activate,job})
   for(const site of s.sites)setupOperations(site,s,exists)
   s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
@@ -337,6 +337,10 @@ export function reviewActions(ctx) {
     return s.jobs[0]
   }
   function taskDetails(j) {
+    if(j.code==='file_command_failed'&&j.recovery){
+      s.projects.recovery=j.recovery
+      return
+    }
     const deployment = flow.runs.find(r => r.task.id === j.id)
     if (deployment) return flow.progress(deployment)
     const modes = {
@@ -620,12 +624,12 @@ export function reviewActions(ctx) {
       }
     )
   }
-  function deploy(a) {
+  function deploy(a,release) {
     if (!a) {
       choose('Deploy an application', deploy)
       return
     }
-    flow.update(a)
+    flow.update(a,release)
   }
   function backup(a) {
     if (a && !a.all) return startBackup(a)

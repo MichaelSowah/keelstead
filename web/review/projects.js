@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { pending } from './pending.js'
 import { line } from '../dashboard/commands.js'
-import { ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
+import { laravelFolders, ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
 export const failures = [
   'php_unsupported',
   'extension_missing',
@@ -22,9 +22,9 @@ export const failures = [
 ]
 function refusal(code, owner) {
   const limit = {
-    too_large: ['500 MiB', '536 MiB'],
-    disk_full: ['320 MiB free', '470 MiB'],
-    time_limit: ['10 minutes', '11 minutes']
+    too_large: [500 * 1048576, 536 * 1048576],
+    disk_full: [320 * 1048576, 470 * 1048576],
+    time_limit: [600, 660]
   }[code]
   return {
     code,
@@ -37,7 +37,7 @@ function refusal(code, owner) {
     reason: 'Two entries have this name.',
     limit: limit?.[0],
     measured: limit?.[1],
-    retryAt: '14:20',
+    retryAt: new Date(Date.now() + 120000).toISOString(),
     command: code === 'network_policy' ? 'keelstead network protect --apply' : '',
     output:
       code === 'composer_failed'
@@ -45,17 +45,6 @@ function refusal(code, owner) {
         : ''
   }
 }
-export const laravelFolders = () => [
-  {
-    path: 'storage',
-    kind: 'kept',
-    leaveOut: ['framework/sessions', 'framework/cache', 'logs'],
-    bytes: 0,
-    used: true,
-    public: true
-  },
-  { path: 'bootstrap/cache', kind: 'version', bytes: 0, leaveOut: [], used: true }
-]
 export const discover = () => line('php artisan package:discover')
 export const commits = (repo) =>
   ['Add gift cards', 'Fix the total in the cart'].map((message, i) => {
@@ -65,7 +54,7 @@ export const commits = (repo) =>
       id,
       shortId,
       author: 'Sam Lee',
-      at: '2026-12-27 1' + (3 - i) + ':20',
+      at: '2026-12-27T1' + (3 - i) + ':20:00Z',
       url: 'https://github.com/' + repositoryName(repo) + '/commit/' + id,
       message,
       online: false
@@ -77,8 +66,11 @@ export function preparation(s, form, site, same = false) {
     lost = false
   const m = reactive({
     form,
+    addVariables(names) {
+      s.projects.addVariables(site, names)
+    },
     commits: site ? commits(form.repository) : [],
-    checked: 'Checked 4 minutes ago',
+    checked: new Date(Date.now() - 240000).toISOString(),
     get privateMissing() {
       return (
         form.source === 'git' &&
@@ -88,7 +80,7 @@ export function preparation(s, form, site, same = false) {
     },
     reset() {
       clearInterval(timer)
-      Object.assign(m, { busy: false, error: null, stopped: false, result: null })
+      Object.assign(m, { busy: false, error: null, stopped: false, result: null, applyError: '', done: '' })
     },
     stop() {
       m.reset()
@@ -109,6 +101,13 @@ export function preparation(s, form, site, same = false) {
       }
       const u = m.upload
       if (!u) return
+      u.error = ''
+      if (s.projects.uploadRefused) {
+        s.projects.uploadRefused = false
+        u.error = 'The upload stopped. The server has no free space.'
+        u.state = 'lost'
+        return
+      }
       u.state = 'sending'
       clearInterval(uploadTimer)
       uploadTimer = setInterval(() => {
@@ -127,7 +126,7 @@ export function preparation(s, form, site, same = false) {
       setTimeout(() => {
         m.commits = s.projects.noChanges ? [] : commits(form.repository)
         form.commit = m.commits[0]?.id || ''
-        m.checked = 'Checked just now'
+        m.checked = new Date().toISOString()
         m.refreshing = false
       }, 380)
     },
@@ -153,26 +152,30 @@ export function preparation(s, form, site, same = false) {
           : form.source === 'git'
             ? m.commits.find((c) => c.id === form.commit) || commits(form.repository)[0]
             : null
-        const plain = /plain|docs/i.test(form.source==='git'?form.repository:form.file)
-        const vendor = form.source==='files' && !!form.file?.includes('vendor')
+        const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
+        const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
-          id,
+          id: crypto.randomUUID(),
           commit,
-          file: same ? site.releases[0].file : form.source==='files'?form.file:'',
+          file: same ? site.releases[0].file : form.source === 'files' ? form.file : '',
           count: 14812,
           bytes: 139250000,
           packages: 87,
           vendor,
           migrations: ['2026_12_27_create_gift_cards.php'],
-          left_out: ['.git', 'node_modules', '.env'],
-          plugins_skipped: vendor ? [] : ['post-autoload-dump'],
-          assets_missing: s.projects.warnings,
-          lfs: s.projects.warnings,
-          submodules: s.projects.warnings,
-          variables_missing: ['MAIL_HOST', 'MAIL_PORT'].filter(
-            (name) => !(site?.vars || form.vars || []).some((v) => v.name === name)
-          ),
+          notices: {
+            left_out: ['.git', 'node_modules', '.env'],
+            plugins_skipped: vendor ? [] : ['post-autoload-dump'],
+            assets_missing: s.projects.warnings,
+            lfs: s.projects.warnings,
+            submodules: s.projects.warnings,
+            variables_missing: ['MAIL_HOST', 'MAIL_PORT'].filter(
+              (name) => !(site?.vars || form.vars || []).some((v) => v.name === name)
+            )
+          },
           suggestions: {
+            folders: plain ? [] : laravelFolders(),
+            fileCommands: plain ? [] : [discover()],
             preset: plain ? 'Generic PHP' : 'Laravel',
             root: plain ? '.' : 'public',
             version: '8.5',
@@ -250,12 +253,17 @@ export function initProject(a, s) {
     })
   )
   if (a.initialFile) delete a.releases[0].commit
-  a.ops.source = {}
+  a.ops.source = {
+    edit() {
+      this.done = this.error = ''
+    }
+  }
   a.ops.folders = folders(a)
   if (a.id === 101) a.newerImage = { from: '8.4.9', to: '8.4.10' }
   a.ops.commands.fileCommands = a.initialCommands?.fileCommands || [discover()]
 }
-export function projects(s, { go, clone, activate, confirm }) {
+export function projects(s, { go, clone, activate, job }) {
+  const versions = new Map()
   const p = reactive({
     github: [],
     composer: [],
@@ -266,14 +274,13 @@ export function projects(s, { go, clone, activate, confirm }) {
       p.dialog = {
         kind,
         name: row?.owner || row?.host || name,
-        only: row?.only || only,
+        onlyHost: row?.onlyHost || only,
         action: row && action === 'add' ? 'replace' : action,
         row
       }
     },
-    submit(kind, action, { id, owner, host, username, password, code, token }) {
-      const d = p.dialog,
-        only = !!host && !token
+    submit(kind, action, { id, owner, host, username, password, code, token, onlyHost = false }) {
+      const d = p.dialog
       const error =
         !s.access.enabled || password === 'wrong' || code !== '123456'
           ? 'login'
@@ -298,9 +305,9 @@ export function projects(s, { go, clone, activate, confirm }) {
             owner,
             host,
             username,
-            only,
+            onlyHost,
             createdAt: new Date().toISOString(),
-            lastCheck: 'OK',
+            lastCheck: new Date().toISOString(),
             sites: s.sites
               .filter((a) => a.project && ownerOf(a.project.repository) === owner)
               .map((a) => a.name)
@@ -323,43 +330,76 @@ export function projects(s, { go, clone, activate, confirm }) {
         a.ops.source.done = 'Source saved. Your online version is unchanged.'
       })
     },
-    version(a, version) {
-      const f = reactive({ ...a.project, version: version || a.version, file: a.releases[0].file })
-      p.versionDialog = { a, form: f, model: preparation(s, f, a, true) }
+    addVariables(a, names) {
+      go('Settings', a, 'Environment')
+      s.flow.variable = { site: a, names }
     },
-    apply(stage) {
-      const { a, form, model } = p.versionDialog
-      if (!model.result) return
-      if (stage) {
-        p.versionDialog = null
-        clone(a, null, 'PHP ' + form.version, false, {}, '', { ...a.releases[0], version: form.version })
+    version(a, version) {
+      const previous = versions.get(a.id)
+      if (
+        previous &&
+        previous.revision === a.rev &&
+        (!version || version === previous.form.version) &&
+        !previous.model.done
+      ) {
+        p.versionDialog = previous
         return
       }
-      pending(model, () => {
+
+      const f = reactive({ ...a.project, version: version || a.version, file: a.releases[0].file })
+      p.versionDialog = { a, revision: a.rev, form: f, model: preparation(s, f, a, true) }
+      versions.set(a.id, p.versionDialog)
+    },
+    apply(stage, { prepared }) {
+      const { a, form, model, revision } = p.versionDialog
+      if (!model.result || model.applying || model.busy || model.locked) return
+      model.applying = true
+      model.applyError = ''
+      setTimeout(() => {
+        model.applying = false
+        if (s.projects.stale || revision !== a.rev || prepared !== model.result?.id) {
+          s.projects.stale = false
+          model.applyError = 'The site or prepared files changed. Check the files again.'
+          model.result = null
+          return
+        }
+        versions.delete(a.id)
+        if (stage) {
+          p.versionDialog = null
+          clone(a, null, 'PHP ' + form.version, false, {}, '', {
+            ...a.releases[0],
+            version: form.version,
+            prepared
+          })
+          return
+        }
         activate(a, 'Updated PHP image', form.version)
         delete a.newerImage
         model.done = 'PHP ' + form.version + ' is online.'
-      })
+      }, 340)
     },
     recovery: null,
     recover(a, r, run) {
-      p.recovery = {
+      const failed = job('Rollback to r' + r.rev, a.name, 'Failed')
+      failed.code = 'file_command_failed'
+      failed.recovery = {
         a,
         r,
         run,
-        code: 'file_command_failed',
+        revision: a.rev,
         output: 'php artisan package:discover\nCannot write cache.'
       }
+      p.recovery = failed.recovery
     },
     empty() {
-      const { run } = p.recovery
-      p.recovery = null
-      confirm(
-        'Start with empty folders?',
-        'The version starts without its cache.',
-        'Start with empty folders',
-        run
-      )
+      const m = p.recovery
+      if (!m || m.busy || m.done || m.locked) return
+      pending(m, () => {
+        if (m.a.rev !== m.revision || s.flow.pending(m.a))
+          return (m.error = 'The site changed. Review rollback again.')
+        m.run()
+        m.done = 'Rollback complete. The version started without its cache.'
+      })
     },
     runtimes: {
       get sites() {

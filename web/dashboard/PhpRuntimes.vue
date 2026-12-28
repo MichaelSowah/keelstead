@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 defineProps({ model: Object })
 const emit = defineEmits(['install', 'use'])
@@ -16,6 +17,7 @@ function close() {
 </script>
 <template>
   <div class="pad">
+    <LockNotice :model="model" />
     <p>A site downloads its version by itself. This only makes the first deployment faster.</p>
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading">Reading PHP runtimes…</p>
@@ -50,18 +52,27 @@ function close() {
               }}
             </td>
             <td data-label="Sites">{{ r.sites?.join(', ') || '—' }}</td>
-            <td data-label="State">{{ r.state }}</td>
+            <td data-label="State">
+              {{
+                { available: 'Available', installing: 'Installing…', installed: 'Installed' }[r.state] ||
+                r.state
+              }}<small v-if="r.error" class="red" role="alert">{{ r.error }}</small>
+            </td>
             <td>
               <div class="taskRow">
                 <UButton
                   class="btn smallbtn"
                   variant="link"
                   :loading="r.state === 'installing'"
-                  :disabled="!model || r.state !== 'available'"
+                  :disabled="!model || !!model.locked || r.state !== 'available'"
                   @click="emit('install', r.version)"
                   >Install</UButton
                 >
-                <UButton class="link" variant="link" :disabled="!model" @click="version = r.version"
+                <UButton
+                  class="link"
+                  variant="link"
+                  :disabled="!model || !!model.locked"
+                  @click="version = r.version"
                   >Use version</UButton
                 >
               </div>
@@ -74,7 +85,7 @@ function close() {
       v-if="version"
       :title="'Use PHP ' + version"
       submit="Open PHP version"
-      :disabled="!site"
+      :disabled="!site || !!model.locked"
       @close="close"
       @submit="use"
     >

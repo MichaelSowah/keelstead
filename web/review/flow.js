@@ -1,6 +1,6 @@
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
-import {preparation,laravelFolders} from './projects.js'
+import {preparation} from './projects.js'
 import {setupOperations,domains} from './operations.js'
 import {execution,inspect,commandSteps,runCommand} from './commands.js'
 import { dataMessages } from '../src/dataMessages.ts'
@@ -166,11 +166,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       (name) => exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
     )
   }
-  function submit({password}={}) {
+  function submit({password,prepared}={}) {
     if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
     if(f.type===0&&f.source!=='image'){
-      if(!flow.project?.result)return flow.error='Check the files first.'
+      if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
     }
     flow.error = validateDraft(f, checkDomain)
@@ -240,7 +240,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       : 'Resolve the stopped update before rolling back.'
   }
 
-  function update(a) {
+  function update(a,release) {
     setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
@@ -276,12 +276,20 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     }
     if(a.project){
       const f=reactive({...a.project,file:'',version:a.version})
+      if(release?.file)f.source='files'
+      else if(release?.commit)f.source='git'
+      flow.plan.kind=f.source
       flow.plan.project=preparation(s,f,a)
+      if(release?.commit && !release.file){
+        f.commit=release.commit.id
+        const m=flow.plan.project
+        m.commits=[{...release.commit,online:false},...m.commits.filter(c=>c.id!==f.commit)]
+      }
     }
     show('update', a.id)
   }
 
-  function deploy({password}={}) {
+  function deploy({password,prepared}={}) {
     const p = flow.plan
     if(p.migrate&&p.a.retryMigration&&!password)return p.error='Confirm your password before retrying the migration.'
     if(password==='wrong')return p.error='The password is not correct.'
@@ -289,7 +297,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if(p.project){
       const r=p.project.result
       if(!r)return p.error='Check the files first.'
-      if(s.projects.stale){s.projects.stale=false;p.project.result=null;p.project.error={code:'prepared_changed'};return}
+      if(s.projects.stale||prepared!==r.id){s.projects.stale=false;p.project.result=null;p.project.error={code:'prepared_changed'};return}
       p.title=r.file||r.commit.message
       p.source=r.file||p.project.form.repository
     }
@@ -562,7 +570,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       return { available: true }
     },
     page: '',
-    projects:{laravelFolders},commands:{inspect},form: defaults(),
+    commands:{inspect},form: defaults(),
     expanded: {},
     runs: [],
     run: null,

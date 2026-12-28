@@ -1,10 +1,20 @@
 <script setup>
+import {watch} from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 const { s, curr } = useDashboard()
 const flow = s.flow
+const projects = s.projects
+watch(()=>s.tab,(tab)=>{if(tab!=='Runtimes'&&!s.projects)s.projects=projects})
+function legacyRuntimes(event) {
+  s.projects=event.target.checked?null:projects
+}
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
+    <details v-if="s.area==='server'&&s.tab==='Runtimes'" class="reviewScenarios">
+      <summary>Runtime scenarios</summary>
+      <label><input type="checkbox" :checked="!s.projects" @change="legacyRuntimes"/> Original runtime list</label>
+    </details>
     <details v-if="s.ci && s.page==='Deployments'" class="reviewScenarios">
       <summary>CI scenarios</summary>
       <label><input type="checkbox" v-model="s.ci.manual"/> Browser cannot make a key</label>
@@ -16,6 +26,7 @@ const flow = s.flow
       <summary>File scenarios</summary>
       <label>Next check<select class="taskInput" v-model="s.projects.failure"><option value="">Successful</option><option v-for="code in s.projects.failures">{{code}}</option></select></label>
       <label><input type="checkbox" v-model="s.projects.warnings"/> Show file warnings</label>
+      <label><input type="checkbox" v-model="s.projects.uploadRefused"/> Refuse the next upload</label>
       <label><input type="checkbox" v-model="s.projects.lose"/> Lose connection during upload</label>
       <label><input type="checkbox" v-model="s.projects.noChanges"/> No new commits on refresh</label>
       <label><input type="checkbox" v-model="s.projects.stale"/> Change settings after check</label>

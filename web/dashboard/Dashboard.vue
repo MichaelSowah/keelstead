@@ -111,7 +111,7 @@ export default {
             <CiDeployment v-if="s.page==='Deployments'"/>
             <template v-if="!s.ci?.page">
             <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
-            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer PHP image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" @click="s.projects.version(curr)">Update</UButton></div>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer PHP image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="!!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
             <DomainSettings />
             <DeploymentPanel
               v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"

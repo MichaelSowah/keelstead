@@ -49,12 +49,13 @@ export default {
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="title==='CI access'?null:title==='Runtimes'?s.projects?.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
   >
     <template #action>
+      <UButton v-if="title==='Runtimes' && !s.projects?.runtimes" class="btn smallbtn" variant="link" disabled>Install · Not connected yet</UButton>
       <UButton
         variant="link"
         color="neutral"
@@ -71,8 +72,8 @@ export default {
       {{ recs.add.attrs.title }}
     </p>
     <CiAccess v-if="title==='CI access'" :sites="active" :model="s.ci" @open="s.ci.open($event)" @stop="s.ci.confirm($event.site,'stop',$event)" @allow="s.ci.confirm($event.site,'allow',$event)" @discard="s.ci.discard($event.site,$event)"/>
-    <PhpRuntimes v-else-if="title==='Runtimes'" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
-    <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source={}" @save="s.projects.source(curr,$event)"/>
+    <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
+    <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
     <Commands v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
@@ -150,7 +151,7 @@ export default {
         </div>
       </dl>
     </div>
-    <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">A site made from an image stays one. Create a new site to use files.<UButton class="btn" variant="link" disabled>Edit release source · Not connected yet</UButton></div>
+    <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">A site made from an image stays one. Create a new site to use files.<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config">
       <RuntimeSettings :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"

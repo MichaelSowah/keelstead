@@ -1,6 +1,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { fileIdentity, fileSize, ownerOf, repositoryProblem, projectProblem } from './project.js'
+import {
+  checkedTime,
+  utcTime,
+  fileIdentity,
+  fileSize,
+  ownerOf,
+  repositoryProblem,
+  projectProblem
+} from './project.js'
 import RepositoryFields from './RepositoryFields.vue'
 import FileCheck from './FileCheck.vue'
 const props = defineProps({ form: Object, model: Object, update: Boolean })
@@ -14,12 +22,20 @@ const emit = defineEmits([
   'upload',
   'reset'
 ])
+const retry = ref()
+watch(
+  () => props.model.error?.code,
+  (code) => {
+    if (code === 'prepared_changed') retry.value?.$el.focus()
+  },
+  { flush: 'post' }
+)
 const invalid = ref('')
 const zip = computed(() => props.form.source === 'files')
 const u = computed(() => props.model.upload)
 const problem = computed(() =>
   zip.value
-    ? invalid.value || !props.form.file || u.value?.state !== 'done'
+    ? !!u.value?.error || !props.form.file || u.value?.state !== 'done'
     : repositoryProblem(props.form.repository) ||
       projectProblem(props.form.projectFolder) ||
       props.model.privateMissing ||
@@ -33,21 +49,23 @@ function choose(e) {
   const file = e.target.files[0]
   e.target.value = ''
   if (!file) return
-  emit('cancelUpload')
   invalid.value =
     !file.name.toLowerCase().endsWith('.zip') || !file.size
       ? 'Choose a non-empty ZIP archive.'
       : file.size > 100 * 1048576
         ? 'Choose a ZIP of at most 100 MiB.'
         : ''
-  if (!invalid.value) emit('upload', file)
+  if (!invalid.value) {
+    if (u.value) emit('cancelUpload')
+    emit('upload', file)
+  }
 }
 </script>
 <template>
   <div class="filesForm">
     <p v-if="model.loading">Reading project…</p>
     <template v-else>
-      <fieldset :disabled="model.busy">
+      <fieldset :disabled="model.busy || !!model.locked">
         <template v-if="!zip">
           <RepositoryFields v-if="!update" :form="form" />
           <template v-else>
@@ -60,14 +78,14 @@ function choose(e) {
                 :loading="model.refreshing"
                 @click="$emit('refresh')"
                 >Check for changes</UButton
-              ><small>{{ model.checked }}</small>
+              ><small>{{ checkedTime(model.checked) }}</small>
             </div>
             <p v-if="!model.commits.some((c) => !c.online)">No changes since the version that is online.</p>
             <div class="commitList">
               <label v-for="c in model.commits.filter((c) => !c.online).slice(0, 100)" :key="c.id">
                 <input type="radio" v-model="form.commit" :value="c.id" name="commit" />
                 <span
-                  >{{ c.message }}<small>{{ c.shortId }} · {{ c.author }} · {{ c.at }} UTC</small></span
+                  >{{ c.message }}<small>{{ c.shortId }} · {{ c.author }} · {{ utcTime(c.at) }}</small></span
                 >
               </label>
             </div>
@@ -89,6 +107,7 @@ function choose(e) {
           /></label>
           <small>Up to 100 MiB. Sent only to your server. Removed after 24 hours if you do not use it.</small>
           <p v-if="invalid" class="red" role="alert">{{ invalid }}</p>
+          <p v-if="u?.error" class="red" role="alert">{{ u.error.message || u.error }}</p>
           <div v-if="u" class="taskGap">
             <div
               class="flowTrack"
@@ -102,7 +121,7 @@ function choose(e) {
             <div class="taskRow">
               <small>{{ fileSize(u.sent) }} of {{ fileSize(u.size) }}</small>
               <template v-if="u.state === 'lost'"
-                >Connection lost.
+                ><span v-if="!u.error">Connection lost.</span>
                 <UButton class="link" variant="link" @click="$emit('upload')">Continue</UButton></template
               >
               <UButton class="link" variant="link" @click="$emit('cancelUpload')">{{
@@ -112,6 +131,7 @@ function choose(e) {
           </div>
         </template>
         <UButton
+          ref="retry"
           v-if="!model.busy"
           variant="link"
           class="btn taskGap"

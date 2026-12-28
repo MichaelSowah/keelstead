@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
+import LockNotice from './LockNotice.vue'
 import OperatorFields from './OperatorFields.vue'
 import CommandFields from './CommandFields.vue'
 import { commandForm, setError } from './commands.js'
@@ -19,7 +20,7 @@ function load() {
   emit('edit')
 }
 function save(e) {
-  if (setError(form.value.draft) || form.value.newer || props.model.busy) return
+  if (props.model.locked || setError(form.value.draft) || form.value.newer || props.model.busy) return
   const { set, migration, commands } = form.value.draft
   form.value.sent.push(form.value.draft)
   emit('save', { set, ...(form.value.draft.fileCommands?{fileCommands:form.value.draft.fileCommands}:{}),migration: migration.text.trim() ? migration : null, commands, ...submitted(e) })
@@ -35,7 +36,7 @@ function save(e) {
       <p v-if="!model.approved" class="banner">
         Confirm these commands with your password before they run again.
       </p>
-      <p v-if="model.locked" class="banner" role="status">{{ model.locked }}</p>
+      <LockNotice :model="model"/>
       <fieldset :disabled="model.busy || !!model.locked">
         <CommandFields v-model="form.draft" :no-database="noDatabase" :inspect="model.inspect" />
         <OperatorFields :sample="sample" />

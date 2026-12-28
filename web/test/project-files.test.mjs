@@ -85,3 +85,11 @@ test('All check refusals have a message and interrupted uploads resume from the 
   m.cancelUpload()
   assert.equal(f.file, '')
 })
+
+test('Unfamiliar or partial file refusals never leak missing values', () => {
+  assert.equal(fileRefusal({ code: 'unexpected', message: 'Try later.' }), 'Try later.')
+  assert.match(fileRefusal({ code: 'unexpected' }), /check failed/)
+  for (const code of [...failures, 'toString']) assert.doesNotMatch(fileRefusal({ code }), /undefined|null/i)
+  assert.match(fileRefusal({ code: 'disk_full', limit: 1048576, measured: 2097152 }), /1 MiB.*2 MiB/)
+  assert.match(fileRefusal({ code: 'rate_limited', retryAt: '2026-12-28T10:20:30Z' }), /10:20 UTC/)
+})

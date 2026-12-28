@@ -1,7 +1,7 @@
 <script setup>
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
-import {phpVersions,folderProblem} from './project.js'
+import {phpVersions,folderProblem,laravelFolders} from './project.js'
 import { computed, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
@@ -21,7 +21,7 @@ watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
 const project=computed(()=>f.value.type===0&&['git','files'].includes(f.value.source)?flow.project:null)
-const needCheck=computed(()=>project.value&&(!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root))))
+const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
@@ -35,7 +35,7 @@ function preset(value){
  const d=f.value
  if(project.value){
    if(!d.customRoot)d.root=value==='Laravel'?'public':'.'
-   if(!d.customFolders)d.folders=value==='Laravel'?flow.projects.laravelFolders():[]
+   if(!d.customFolders)d.folders=value==='Laravel'?laravelFolders():[]
    if(!d.customCommands&&d.commandSet)d.commandSet.fileCommands=value==='Laravel'?[line('php artisan package:discover')]:[]
  }
  selectPreset(d,value)
@@ -43,10 +43,13 @@ function preset(value){
 watch(()=>project.value?.result,r=>{
  if(!r)return
  const d=f.value
- if(!d.customPreset)preset(r.suggestions.preset)
- if(!d.customVersion&&r.suggestions.version)d.version=r.suggestions.version
- if(!d.customRoot&&!d.customPreset)d.root=r.suggestions.root
- if(!d.customHealth&&!d.customPreset)d.health=r.suggestions.health
+ const hints=r.suggestions||{}
+ if(!d.customPreset&&hints.preset)preset(hints.preset)
+ if(!d.customVersion&&hints.version)d.version=hints.version
+ if(!d.customRoot&&!d.customPreset&&hints.root)d.root=hints.root
+ if(!d.customHealth&&!d.customPreset&&hints.health)d.health=hints.health
+ if(!d.customFolders&&hints.folders)d.folders=hints.folders.map(row=>({...row,leaveOut:[...(row.leaveOut||[])]}))
+ if(!d.customCommands&&d.commandSet&&hints.fileCommands)d.commandSet.fileCommands=hints.fileCommands.map(c=>typeof c==='string'?line(c):{...c})
 })
 watch(project,(p,old)=>{
  const d=f.value
@@ -61,7 +64,7 @@ const wordpress = computed(() => isWordPress(f.value))
 const unavailable = computed(() => s.live && wordpress.value)
 // A finished image already decides these.
 const byImage = computed(() =>
-  flow.connected || (f.value.type===0&&f.value.source==='image') ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {}
+  f.value.type===0&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
 )
 const chooseDatabase = computed(()=>!!flow.mysql && f.value.type===0 && !wordpress.value)
 const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
@@ -112,8 +115,9 @@ async function submit(event) {
     const field=event.currentTarget.elements.password
     const password=field?.value
     if(field)field.value=''
-    await flow.submit({password})
-  }else await flow.submit()
+    await flow.submit({password,...(project.value?{prepared:project.value.result.id}:{})})
+  }else if(project.value)await flow.submit({prepared:project.value.result.id})
+  else await flow.submit()
   if (flow.error) document.querySelector('.flowSummary')?.scrollIntoView({ block: 'nearest' })
 }
 </script>
@@ -317,7 +321,7 @@ async function submit(event) {
           </template>
           <details v-if="f.commandSet">
             <summary>Commands</summary>
-            <CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/>
+            <fieldset :disabled="!!project?.locked"><CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
           </details>
           <template v-else>
             <UButton variant="link" class="btn" disabled :title="flow.commandsNote || 'Not connected yet'">Commands{{ flow.commandsNote ? '' : ' · Not connected yet' }}</UButton>
@@ -365,7 +369,7 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project" :model-value="f.folders" :root="f.root" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -497,7 +501,7 @@ async function submit(event) {
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
-        <p v-if="needCheck" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
+        <p v-if="needCheck&&!project.locked" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>

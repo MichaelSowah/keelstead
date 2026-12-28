@@ -1,17 +1,26 @@
 <script setup>
+import { computed } from 'vue'
+import RollbackRecovery from './RollbackRecovery.vue'
 import TaskDialog from './TaskDialog.vue'
 import AccessSecrets from './AccessSecrets.vue'
 import FileCheck from './FileCheck.vue'
 import { phpVersions } from './project.js'
 import { useDashboard } from './context.js'
-const { s, go } = useDashboard()
-const p = s.projects
+const { s } = useDashboard()
+const p = computed(() => s.projects)
 function enable() {
   s.access.open('enable')
 }
-function variables(a) {
-  p.versionDialog = null
-  go('Settings', a, 'Environment')
+const check = computed(() => p.value?.versionDialog?.model)
+function apply(stage) {
+  const m = check.value
+  if (!m || m.busy || m.locked || m.applying) return
+  if (m.result) p.value.apply(stage, { prepared: m.result.id })
+  else m.check()
+}
+function variables(a, names) {
+  p.value.versionDialog = null
+  p.value.addVariables(a, names)
 }
 </script>
 <template>
@@ -19,18 +28,20 @@ function variables(a) {
     <TaskDialog
       v-if="p.versionDialog"
       title="PHP version"
-      :busy="p.versionDialog.model.busy"
+      :busy="check.applying"
+      :disabled="!!check.locked || check.busy"
+      :error="check.applyError"
       :done="p.versionDialog.model.done"
       :submit="p.versionDialog.model.result ? 'Deploy' : 'Check files'"
       @close="p.versionDialog = null"
-      @submit="p.versionDialog.model.result ? p.apply(false) : p.versionDialog.model.check()"
+      @submit="apply(false)"
     >
       <p>{{ p.versionDialog.a.name }} · Prepare the same files with this PHP image.</p>
       <label class="taskField"
         >PHP version<select
           class="taskInput"
           v-model="p.versionDialog.form.version"
-          :disabled="p.versionDialog.model.busy"
+          :disabled="check.busy || check.applying || !!check.locked"
           @change="p.versionDialog.model.reset"
         >
           <option v-for="v in phpVersions">{{ v }}</option>
@@ -40,9 +51,14 @@ function variables(a) {
         :model="p.versionDialog.model"
         @stop="p.versionDialog.model.stop"
         @add-token="p.open"
-        @add-variables="variables(p.versionDialog.a)"
+        @add-variables="variables(p.versionDialog.a, $event)"
       />
-      <UButton v-if="p.versionDialog.model.result" class="btn taskGap" variant="link" @click="p.apply(true)"
+      <UButton
+        v-if="p.versionDialog.model.result"
+        class="btn taskGap"
+        variant="link"
+        :disabled="check.applying || !!check.locked"
+        @click="apply(true)"
         >Try in staging</UButton
       >
     </TaskDialog>
@@ -55,15 +71,6 @@ function variables(a) {
       @submit="p.submit"
       @enable="enable"
     />
-    <TaskDialog
-      v-if="p.recovery"
-      title="Rollback stopped"
-      submit="Start with empty folders"
-      @submit="p.empty()"
-      @close="p.recovery = null"
-    >
-      <p>Your site is unchanged. The old version could not make its files again.</p>
-      <pre>{{ p.recovery.output }}</pre>
-    </TaskDialog>
+    <RollbackRecovery v-if="p.recovery" :model="p.recovery" @empty="p.empty()" @close="p.recovery = null" />
   </template>
 </template>
