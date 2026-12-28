@@ -43,6 +43,9 @@ const (
 	patience = 100
 )
 
+// noBytes is the SHA-256 of nothing, which an archive has for each folder.
+const noBytes = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 // KeptFolder is one that a site keeps for all its versions. Its files are
 // sites/ID/kept/NAME, see site.Folder.
 type KeptFolder struct {
@@ -144,6 +147,16 @@ func KeptMember(siteID, folder string) string {
 	return "sites/" + siteID + "/kept/" + KeptFolder{Path: folder}.folder()
 }
 
+// KeptEntries lists what Kept writes of a folder that nobody changes any more,
+// without an archive. hash returns the size and SHA-256 of an open file, or what
+// HashKept has for it.
+func KeptEntries(ctx context.Context, siteID string, f *KeptFolder, dir string, hash func(*os.File) (Entry, error)) ([]Entry, error) {
+	f.Named, f.Count, f.Changed = nil, 0, 0
+	walk := keptWalk{ctx: ctx, f: f, sizes: &Sizes{}, site: siteID, prefix: KeptMember(siteID, f.Path), hash: hash}
+	err := walk.open(dir)
+	return walk.list, err
+}
+
 type keptWalk struct {
 	ctx     context.Context
 	f       *KeptFolder
@@ -152,9 +165,12 @@ type keptWalk struct {
 	prefix  string
 	dev     uint64
 	changed int
-	// Without an archive it only measures.
+	// Without an archive and hash it only measures.
 	out     *Writer
 	scratch io.ReadWriteSeeker
+	// With hash it lists the entries, see KeptEntries.
+	hash func(*os.File) (Entry, error)
+	list []Entry
 }
 
 func (k *keptWalk) open(name string) error {
@@ -239,7 +255,7 @@ func (k *keptWalk) child(dir *os.File, name, at string, depth int) error {
 	}
 	if kind == unix.S_IFREG {
 		k.sizes.add(k.site, k.f.Path, 0, 0, takes(&st))
-		return k.file(dir, name, at)
+		return k.file(dir, &st, name, at)
 	}
 	next, err := inspect.Child(dir, name)
 	if err != nil {
@@ -294,7 +310,7 @@ func plain(name string) (n int) {
 }
 
 func (k *keptWalk) folder(st *unix.Stat_t, at string) error {
-	if k.out == nil {
+	if k.out == nil && k.hash == nil {
 		return nil
 	}
 	return k.add(Entry{Directory: true, UID: int(st.Uid), GID: int(st.Gid), Mode: int(st.Mode & 0777)}, at)
@@ -302,10 +318,30 @@ func (k *keptWalk) folder(st *unix.Stat_t, at string) error {
 
 func (k *keptWalk) add(e Entry, at string) error {
 	e.Name = path.Join(k.prefix, at)
-	return k.out.add(e, k.scratch)
+	if k.hash == nil {
+		return k.out.add(e, k.scratch)
+	}
+	if e.Directory {
+		e.SHA256 = noBytes
+	}
+	k.list = append(k.list, e)
+	return nil
 }
 
-func (k *keptWalk) file(dir *os.File, name, at string) error {
+func (k *keptWalk) file(dir *os.File, st *unix.Stat_t, name, at string) error {
+	if k.hash != nil {
+		f, err := inspect.Child(dir, name)
+		if err != nil {
+			return k.lost(at, err)
+		}
+		defer f.Close()
+		e, err := k.hash(f)
+		if err != nil {
+			return err
+		}
+		e.UID, e.GID, e.Mode = int(st.Uid), int(st.Gid), int(st.Mode&0777)
+		return k.add(e, at)
+	}
 	if k.out == nil {
 		return nil
 	}

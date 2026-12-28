@@ -65,8 +65,40 @@ func TestCoverageV1(t *testing.T) {
 	if err = c.project(&m, m.Entries); err != nil || c.Targets[0].Incomplete {
 		t.Fatal(err)
 	}
-	m.Environments[0].Files = strings.Repeat("a", 64)
-	if err = c.project(&m, m.Entries); err != nil || !c.Targets[0].Incomplete {
-		t.Fatal("proof for files that the record does not name", err)
+	// A site from files needs its files and every kept folder, and no member of
+	// a kept folder may be missing.
+	env := &m.Environments[0]
+	env.Files, env.Kept = strings.Repeat("a", 64), []KeptFolder{{Path: "storage/app", LeaveOut: []string{"cache"}}}
+	kept := Entry{Name: prefix + "kept/storage+app", Directory: true, Mode: 0700, UID: 65532, SHA256: noBytes}
+	stream := Entry{Name: filesFolder + env.Files, Mode: 0600, Size: 9, SHA256: strings.Repeat("5", 64)}
+	for _, entries := range [][]Entry{m.Entries, append(slices.Clone(m.Entries), kept), append(slices.Clone(m.Entries), stream)} {
+		if c.project(&m, entries) == nil {
+			t.Fatal("proof without the files or a folder")
+		}
+	}
+	before := c.Targets[0]
+	all := append(slices.Clone(m.Entries), stream, kept)
+	if err = c.project(&m, all); err != nil || c.Targets[0].Incomplete {
+		t.Fatal(err)
+	}
+	full := c.Targets[0]
+	if full.Files != env.Files || full.Kept == "" || full.Fingerprint() == before.Fingerprint() {
+		t.Fatalf("%+v", full)
+	}
+	for what, change := range map[string]func(){
+		"path":      func() { env.Kept[0].LeaveOut = nil },
+		"leave out": func() { env.Kept = []KeptFolder{{Path: "storage/app", LeaveOut: []string{"cache", "tmp"}}} },
+		"a file":    func() { all = append(all, Entry{Name: kept.Name + "/x", Mode: 0600, SHA256: noBytes}) },
+	} {
+		oldKept, oldAll := []KeptFolder{{Path: "storage/app", LeaveOut: []string{"cache"}}}, slices.Clone(all)
+		change()
+		if err = c.project(&m, all); err != nil || c.Targets[0].Fingerprint() == full.Fingerprint() {
+			t.Fatal(what, err)
+		}
+		env.Kept, all = oldKept, oldAll
+	}
+	env.Kept[0].Count = 1
+	if err = c.project(&m, all); err != nil || !c.Targets[0].Incomplete {
+		t.Fatal("proof although an entry is missing", err)
 	}
 }

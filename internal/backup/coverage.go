@@ -36,6 +36,11 @@ type TargetV1 struct {
 	DatabaseOID, AppOID, DDLOID                                        uint32
 	HBABlock, Timer, Service, Members                                  string
 	Incomplete                                                         bool
+	// Only a site from files has these two. Without them a record keeps the
+	// bytes that earlier versions wrote. Files is the digest of its active
+	// version, Kept that of its kept folders with what each leaves out. What is
+	// in a kept folder is part of Members.
+	Files, Kept string `json:",omitempty"`
 }
 
 func coverageHash(v any) string {
@@ -114,9 +119,17 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 				}
 			}
 		}
-		if e.Files != "" {
-			// Version 1 of the record does not name the files of a site.
-			t.Incomplete = true
+		if e.Files != "" && index[filesFolder+e.Files].Size == 0 {
+			return bad
+		}
+		t.Files, t.Kept = e.Files, keptDigest(e.Kept)
+		for _, f := range e.Kept {
+			if !index[KeptMember(s.ID, f.Path)].Directory {
+				return bad
+			}
+			if f.Count > 0 {
+				t.Incomplete = true // It does not hold everything, see Named.
+			}
 		}
 		if (t.Timer == "") != (t.Service == "") {
 			return bad
@@ -227,6 +240,18 @@ func (t *TargetV1) CompareMembers(env Environment, records any, entries []Entry)
 		appendJSON("node.json", b)
 	}
 	t.Application, t.Domain, t.Kind, t.Type, t.Uploads = s.ApplicationID, s.Domain, s.EnvironmentName, s.Type, s.Uploads
+	t.Files, t.Kept = env.Files, keptDigest(env.Kept)
 	t.Members = memberDigest(prefix, entries)
 	return nil
+}
+
+func keptDigest(kept []KeptFolder) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	var list [][]any
+	for _, f := range kept {
+		list = append(list, []any{f.Path, append([]string{}, f.LeaveOut...)})
+	}
+	return coverageHash(list)
 }

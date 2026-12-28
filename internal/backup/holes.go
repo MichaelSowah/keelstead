@@ -146,11 +146,18 @@ func stageFile(ctx context.Context, scratch io.ReadWriteSeeker, f *os.File, st *
 // HashUpload is what an archive has of an upload with holes, without its name. It
 // reports nothing for any other file: that one is saved as it is.
 func HashUpload(ctx context.Context, f *os.File) (*Entry, error) {
+	return hashHoles(ctx, f, uploadHoles)
+}
+
+// HashKept is the same for a file in a kept folder.
+func HashKept(ctx context.Context, f *os.File) (*Entry, error) { return hashHoles(ctx, f, 0) }
+
+func hashHoles(ctx context.Context, f *os.File, least int64) (*Entry, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
 		return nil, err
 	}
-	if holes, err := hasHoles(f, &st, uploadHoles); err != nil || !holes {
+	if holes, err := hasHoles(f, &st, least); err != nil || !holes {
 		return nil, err
 	}
 	sum := sha256.New()
