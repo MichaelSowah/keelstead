@@ -520,6 +520,39 @@ func TestContinueWithTheSameFiles(t *testing.T) {
 	}
 }
 
+// Other files need their own check and migration, even if those of the first ones
+// are done. The first ones can go on only while they are there.
+func TestContinueRepeatsForOtherFiles(t *testing.T) {
+	x := newSourceLab(t)
+	form := x.filesForm(t, page("one", nil))
+	form.Domain = "shop.test"
+	routes := &brokenRoutes{testRoutes: x.router.(*testRoutes), broken: true}
+	x.router = routes
+	id := uuid.NewString()
+	if _, out := x.run(t, id, "setup", form); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	routes.broken = false
+	if p, _, _ := x.review(t, id, "setup-continue", nil); slices.Contains(p.Stages, "migrate") || len(p.Stages) == 0 {
+		t.Fatalf("%+v", p)
+	}
+	must(t, os.RemoveAll(filepath.Join(x.host.treeRoot(), x.oneTree(t))))
+	if _, _, err := x.ManagementDeployment(t.Context(), id, "setup-continue", management.Selection{}); planCode(err) != "prepared_changed" {
+		t.Fatal(err)
+	}
+	c := x.checked(t, id, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("two", nil)))})
+	p, j, r := x.review(t, id, "setup-continue", &management.Setup{Prepared: c.ID})
+	for _, stage := range []string{"check", "migrate", "online"} {
+		if !slices.Contains(p.Stages, stage) {
+			t.Fatalf("no %s in %q", stage, p.Stages)
+		}
+	}
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	x.made(t, id)
+}
+
 // The agent is stopped in each stage. The files stay, and the setup goes on with
 // them, although their check is gone by then.
 func TestSetupFromFilesCrash(t *testing.T) {
@@ -681,6 +714,15 @@ func TestLaunchPrepared(t *testing.T) {
 	}
 	if _, err = x.LaunchPrepared(t.Context(), x.domain, uuid.NewString(), nil, 2); planCode(err) != "prepared_changed" {
 		t.Fatal(err)
+	}
+	// Damaged files are refused before anything is recorded.
+	c = x.zipped(t, page("three", nil))
+	file := filepath.Join(x.host.treeRoot(), x.prepared(t)[0].Files, "app", "public", "index.php")
+	must(t, os.Chmod(file, 0600))
+	must(t, os.WriteFile(file, []byte("bad"), 0600))
+	before := x.now()
+	if _, err = x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, 2); err == nil || x.now().Candidate != before.Candidate {
+		t.Fatal(err, x.now().Candidate)
 	}
 }
 
