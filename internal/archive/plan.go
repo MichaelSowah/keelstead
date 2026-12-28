@@ -60,8 +60,6 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 		switch {
 		case e.kind != kindFile && e.kind != kindFolder && e.kind != kindLink:
 			return Plan{}, refuse(Special, e.name)
-		case e.size < 0:
-			return Plan{}, refuse(WrongSize, e.name)
 		case unwanted(name):
 			continue
 		}

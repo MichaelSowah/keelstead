@@ -419,6 +419,8 @@ func TestArchiveBomb(t *testing.T) {
 	z, err := gzip.NewWriterLevel(&b, gzip.BestSpeed)
 	check(t, err)
 	w := tar.NewWriter(z)
+	// All of it is in a folder that nobody wants, so only the helper notices.
+	check(t, w.WriteHeader(&tar.Header{Name: "index.php", Typeflag: tar.TypeReg, Mode: 0644}))
 	check(t, w.WriteHeader(&tar.Header{Name: "node_modules/a", Typeflag: tar.TypeReg, Size: 3 << 30, Mode: 0644}))
 	zero := make([]byte, 1<<20)
 	for range 3 << 10 {
@@ -429,6 +431,25 @@ func TestArchiveBomb(t *testing.T) {
 	check(t, z.Close())
 	_, _, err = newLab(t).unpack(t.Context(), b.Bytes(), Options{Format: TarGz})
 	if r := Reason(err); r == nil || r.Code != TooLarge || r.Reason != UnpackedBytes {
+		t.Fatal(err)
+	}
+}
+
+// A ZIP keeps its list in one piece. A long one must not fill the memory of the
+// helper, however few files it names.
+func TestLongZIPList(t *testing.T) {
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	extra := make([]byte, 60000)
+	binary.LittleEndian.PutUint16(extra, 0xcafe)
+	binary.LittleEndian.PutUint16(extra[2:], uint16(len(extra)-4))
+	for n := range maxNames/len(extra) + 2 {
+		_, err := w.CreateHeader(&zip.FileHeader{Name: fmt.Sprint(n), Extra: extra})
+		check(t, err)
+	}
+	check(t, w.Close())
+	_, _, err := newLab(t).unpack(t.Context(), b.Bytes(), Options{})
+	if r := Reason(err); r == nil || r.Reason != Files {
 		t.Fatal(err)
 	}
 }
@@ -455,6 +476,18 @@ func TestHostileHelper(t *testing.T) {
 		_, err := out.Write([]byte{0xff, 0xff, 0xff, 0xff, 'e'})
 		return err
 	}
+	endless := func(in io.Reader, out io.Writer) error {
+		go io.Copy(io.Discard, in)
+		text := append([]byte("e"), file(strings.Repeat("a", 60000), 1)...)
+		message := append(binary.BigEndian.AppendUint32(nil, uint32(len(text))), text...)
+		for sent := 0; sent < 2*maxNames; sent += len(message) {
+			if _, err := out.Write(message); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	reasons := map[string]string{"more content": WrongSize, "less content": WrongSize, "never ends a file": WrongSize, "a list without end": Files}
 	for name, h := range map[string]func(io.Reader, io.Writer) error{
 		"says nothing":        say(),
 		"a huge message":      bigLength,
@@ -470,13 +503,18 @@ func TestHostileHelper(t *testing.T) {
 		"stops in a file":     say('e', file("a", 2), 'l', none, 'p', []byte("a")),
 		"an entry as content": say('e', file("a", 1), 'l', none, 'e', file("b", 1)),
 		"no end":              say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none),
+		"a list without end":  endless,
 		"more after the end":  say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'p', []byte("a")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			x := newLab(t)
 			x.helper = h
-			if _, _, err := x.unpack(t.Context(), []byte("data"), Options{}); err == nil {
+			_, _, err := x.unpack(t.Context(), []byte("data"), Options{})
+			if err == nil {
 				t.Fatal("accepted")
+			}
+			if want := reasons[name]; want != "" && (Reason(err) == nil || Reason(err).Reason != want) {
+				t.Fatal(err)
 			}
 			if files := left(t, x.root); len(files) != 0 {
 				t.Fatal("left", files)
@@ -503,6 +541,20 @@ func TestUnpackStops(t *testing.T) {
 	}
 	if files := append(left(t, x.root), left(t, x.temp)...); len(files) != 0 {
 		t.Fatal("left", files)
+	}
+	// Also while the helper says nothing.
+	silent, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stop()
+	x.helper = func(in io.Reader, _ io.Writer) error { _, err := io.Copy(io.Discard, in); return err }
+	ended := make(chan error, 1)
+	go func() { _, _, err := x.unpack(silent, data, Options{}); ended <- err }()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("waits for a silent helper")
 	}
 	if _, err := Unpack(t.Context(), nopConn{}, nil, Options{Size: MaxSent + 1}); Reason(err) == nil || Reason(err).Reason != SentBytes {
 		t.Fatal(err)
