@@ -235,7 +235,16 @@ type SiteFiles struct {
 	Upgrade string      `json:"upgrade,omitempty"`
 	PHP     []string    `json:"phpVersions"`
 	Version string      `json:"phpVersion"`
-	Checks  []FileCheck `json:"checks"`
+	// Newer is there when this release has a newer image of the same PHP version.
+	Newer  *NewerImage `json:"newerImage,omitempty"`
+	Checks []FileCheck `json:"checks"`
+}
+
+// NewerImage has the exact PHP versions of both images. They can be the same,
+// because an image also has other programs.
+type NewerImage struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 var phpVersion = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
@@ -261,8 +270,15 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "", false
 	}
 	take := func(name string) bool { found := f[name]; delete(f, name); return found }
-	if !take("source") || in.Source != "git" && in.Source != "files" {
+	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" {
 		return in, "", false
+	}
+	if in.Source == "online" {
+		// The files of the version that is online, for another PHP image.
+		if version := take("phpVersion"); version && !phpVersion.MatchString(in.PHP) {
+			return in, "phpVersion", false
+		}
+		return in, "", saved && len(f) == 0
 	}
 	git := in.Source == "git"
 	upload, commit := take("uploadId"), take("commit")

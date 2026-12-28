@@ -765,6 +765,8 @@ keelstead site files prepare orders.example.com
 # One commit, or a ZIP that is on this server
 keelstead site files prepare orders.example.com --commit=FULL_COMMIT_ID
 keelstead site files prepare orders.example.com --zip=/root/orders.zip --php=8.5 --keep=storage --writable=bootstrap/cache
+# The files that are online, for another PHP version
+keelstead site files prepare orders.example.com --online --php=8.6
 keelstead site files list orders.example.com
 # Start what a check found, look at it, and put it online
 keelstead site deploy orders.example.com --prepared=ID --private --expected-revision=3
@@ -779,6 +781,7 @@ keelstead site activate orders.example.com --candidate=CANDIDATE_ID --public --e
 | `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. Makes no backup and runs no deployment commands, as with an image. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
+- `--online` uses the files of the version that is online again. It asks GitHub for nothing. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.

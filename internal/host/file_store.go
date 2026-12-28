@@ -40,22 +40,33 @@ func (m SiteManager) ManagementCheck(ctx context.Context, id string) (out manage
 			return e
 		}
 		sources, e := db.FileSources(ctx)
-		out = m.checkView(c, list, sources)
+		if e != nil {
+			return e
+		}
+		out, e = m.checkView(ctx, db, c, list, sources)
 		return e
 	})
 	return out, err
 }
 
 // checkView completes what a stopped process could not write any more.
-func (m SiteManager) checkView(c checkFile, ready []inventory.Prepared, sources map[string]site.Source) management.FileCheck {
+func (m SiteManager) checkView(ctx context.Context, db *inventory.Store, c checkFile, ready []inventory.Prepared, sources map[string]site.Source) (management.FileCheck, error) {
 	r := c.rec
 	if r.View.State == "running" && !c.live {
 		r = endedCheck(r, ready)
 	}
 	if r.View.State == "ready" && r.View.Site != "" {
-		r.View.Changed = r.changed(sources[r.View.Site], m.imageNames())
+		online := ""
+		if r.Again != "" {
+			s, err := db.ActiveEnvironment(ctx, r.View.Site)
+			if err != nil {
+				return r.View, err
+			}
+			online = s.Active.Tree.Files
+		}
+		r.View.Changed = r.changed(sources[r.View.Site], online, m.imageNames())
 	}
-	return r.View
+	return r.View, nil
 }
 
 func (m SiteManager) imageNames() (names []string) {
@@ -83,12 +94,27 @@ func endedCheck(r checkRecord, ready []inventory.Prepared) checkRecord {
 	return r
 }
 
+// newerImage finds a newer image of the PHP version that a site runs.
+func (m SiteManager) newerImage(s site.Site) *management.NewerImage {
+	all := m.phpImages()
+	at := slices.IndexFunc(all, func(p engine.PHPImage) bool { return p.Image == s.Active.Image })
+	if at < 0 || !s.Active.FromFiles() {
+		return nil
+	}
+	if now, err := m.phpImage(all[at].PHP); err == nil && now.Image != s.Active.Image {
+		return &management.NewerImage{From: all[at].Version, To: now.Version}
+	}
+	return nil
+}
+
 // ManagementFiles is the page of a site: where files come from, which PHP
 // versions there are, and its checks.
 func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out management.SiteFiles, err error) {
 	out.PHP, out.Checks = []string{}, []management.FileCheck{}
 	for _, p := range m.phpImages() {
-		out.PHP = append(out.PHP, p.PHP)
+		if !slices.Contains(out.PHP, p.PHP) {
+			out.PHP = append(out.PHP, p.PHP)
+		}
 	}
 	checks, err := m.host.checks()
 	if err != nil {
@@ -111,14 +137,18 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 		if e != nil {
 			return e
 		}
-		out.Source = sources[s.ID]
+		out.Source, out.Newer = sources[s.ID], m.newerImage(s)
 		ready, e := db.PreparedFiles(ctx, s.ID)
 		if e != nil {
 			return e
 		}
 		for _, c := range checks {
 			if !c.bad && !c.old() && c.rec.View.Site == s.ID {
-				out.Checks = append(out.Checks, m.checkView(c, ready, sources))
+				v, e := m.checkView(ctx, db, c, ready, sources)
+				if e != nil {
+					return e
+				}
+				out.Checks = append(out.Checks, v)
 			}
 		}
 		return nil
@@ -151,7 +181,7 @@ func (m SiteManager) preparedFor(ctx context.Context, db *inventory.Store, s sit
 	if err = json.Unmarshal([]byte(p.Report), &r); err != nil {
 		return p, err
 	}
-	if made, _ := time.Parse(time.DateTime, p.Created); time.Since(made) >= waitingTime || p.Image != image.Image || r.changed(source, m.imageNames()) != "" {
+	if made, _ := time.Parse(time.DateTime, p.Created); time.Since(made) >= waitingTime || p.Image != image.Image || r.changed(source, s.Active.Tree.Files, m.imageNames()) != "" {
 		return p, agent.Refusal("prepared_changed")
 	}
 	list, err := tree.Read(m.host.treeRoot(), p.Files)

@@ -67,10 +67,17 @@ type checkRecord struct {
 	// Upload is the ZIP that waits for another check until these files are
 	// deployed.
 	Upload string `json:",omitempty"`
+	// Again is the tree of the version that was online, if the check used its
+	// files for another image. Name is where those came from.
+	Again string `json:",omitempty"`
+	Name  string `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
 func (r checkRecord) name() string {
+	if r.Again != "" {
+		return r.Name
+	}
 	if r.Origin == "github" {
 		return r.From.Repository
 	}
@@ -223,6 +230,9 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		o.writable = append([]site.Folder{}, o.writable...)
 	}
 	o.rec.View.Source = in.Source
+	if in.Source == "online" {
+		return m.sameFiles(o)
+	}
 	if in.Source == "git" {
 		if o.rec.From.Repository == "" {
 			return o, agent.Refusal("no_repository")
@@ -239,6 +249,23 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	}
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
 	o.zip, o.upload, o.rec.Upload = filepath.Join(u.dir, sentFile), u.ID, u.ID
+	return o, nil
+}
+
+// sameFiles is an order for the files that are online, with all that is known
+// about them. Nobody sends them again.
+func (m SiteManager) sameFiles(o checkOrder) (checkOrder, error) {
+	v := o.site.Active.Tree
+	if !m.hasFiles(v) || v.Files == "" {
+		return o, folderRefusal(site.FilesMissing)
+	}
+	r := &o.rec
+	r.Again, r.Origin, r.Revision, r.Name = v.Files, v.Origin, v.Revision, v.Name
+	if v.Origin == "zip" {
+		r.View.File = v.Name
+	} else {
+		r.View.Commit = &management.Commit{ID: v.Revision, ShortID: v.Revision[:min(7, len(v.Revision))], Online: true}
+	}
 	return o, nil
 }
 
@@ -464,11 +491,16 @@ func (r *checkRun) run(ctx context.Context) error {
 func (r *checkRun) steps(ctx context.Context) error {
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()
-	if err := r.get(limit); err != nil {
+	if r.rec.Again != "" {
+		r.skip("get")
+	} else if err := r.get(limit); err != nil {
 		return timed(limit, ctx, err, getTime)
 	}
 	if done, err := r.again(ctx); done || err != nil {
 		return err
+	}
+	if r.rec.Again != "" {
+		return r.reuse(ctx)
 	}
 	return r.unpack(ctx)
 }
@@ -625,7 +657,7 @@ func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 	}
 	for _, c := range all {
 		o := c.rec
-		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
+		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Again != r.rec.Again || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
 			r.rec.Origin != "github" && o.SHA256 != r.rec.SHA256 {
 			continue
 		}

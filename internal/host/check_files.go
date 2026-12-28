@@ -107,17 +107,110 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	} else {
 		r.skip("packages")
 	}
-	list, err := tree.List{}, error(nil)
-	err = r.keep(ctx, func(ctx context.Context) (string, error) {
+	return r.publish(ctx, draft)
+}
+
+func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
+	return r.keep(ctx, func(ctx context.Context) (string, error) {
 		name, err := draft.Publish(ctx)
 		if err != nil {
 			return "", err
 		}
-		list, err = tree.Read(r.m.host.treeRoot(), name)
+		list, err := tree.Read(r.m.host.treeRoot(), name)
 		r.compare(list)
 		return name, err
 	})
-	return err
+}
+
+// reuse makes a new version of the files that are online. They stay as they are
+// unless Composer made their vendor folder: its packages are for one PHP version.
+func (r *checkRun) reuse(ctx context.Context) error {
+	root := r.m.host.treeRoot()
+	limit, cancel := context.WithTimeout(ctx, unpackTime)
+	defer cancel()
+	list, err := tree.Verify(limit, root, r.rec.Again)
+	if err != nil {
+		return timed(limit, ctx, errors.Join(folderRefusal(site.FilesMissing), err), unpackTime)
+	}
+	v := &r.rec.View
+	var names []string
+	for _, e := range list.Entries {
+		if e.Kind == "" {
+			names = append(names, e.Path)
+		}
+	}
+	v.Files, v.Bytes, v.Packages = len(names), list.Bytes, &management.Packages{State: "none"}
+	if !list.Installed {
+		if slices.ContainsFunc(names, inVendor) {
+			v.Packages.State, v.Packages.Count = "sent", packagesIn(names)
+		}
+		r.skip("unpack")
+		r.skip("packages")
+		r.compare(list)
+		return r.keep(ctx, func(context.Context) (string, error) {
+			_, err := tree.Read(root, r.rec.Again)
+			return r.rec.Again, err
+		})
+	}
+	if err = r.step("unpack"); err != nil {
+		return err
+	}
+	if err = roomFor(ctx, filepath.Dir(r.dir), 2*(list.Bytes+int64(len(list.Entries))*fileCost)); err != nil {
+		return err
+	}
+	draft, err := tree.Begin(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = draft.Discard() }()
+	project, err := newProject(draft, r.project())
+	if err != nil {
+		return err
+	}
+	defer project.root.Close()
+	if err = copyProject(limit, root, r.rec.Again, list, project); err != nil {
+		return timed(limit, ctx, err, unpackTime)
+	}
+	if err = r.install(ctx, draft); err != nil {
+		return err
+	}
+	return r.publish(ctx, draft)
+}
+
+func inVendor(name string) bool { return name == "vendor" || strings.HasPrefix(name, "vendor/") }
+
+// copyProject copies a verified tree without the packages.
+func copyProject(ctx context.Context, root, name string, list tree.List, to *projectCopy) error {
+	app, err := tree.Dir(root, name)
+	if err != nil {
+		return err
+	}
+	from, err := os.OpenRoot(app)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	for _, e := range list.Entries {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		switch {
+		case inVendor(e.Path):
+		case e.Kind == tree.Folder:
+			err = to.Folder(e.Path)
+		case e.Kind == tree.Link:
+			err = to.Link(e.Path, e.Target)
+		default:
+			var f *os.File
+			if f, err = from.Open(e.Path); err == nil {
+				err = errors.Join(to.File(e.Path, e.Executable, e.Bytes, f), f.Close())
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *checkRun) skip(step string) {
@@ -163,6 +256,7 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	if err != nil {
 		return err
 	}
+	draft.Installed()
 	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
 	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
 	return nil
@@ -245,9 +339,17 @@ func built(res archive.Result) bool {
 
 // sentPackages counts the folders vendor/<owner>/<name>.
 func sentPackages(res archive.Result) int {
-	seen := map[string]bool{}
+	names := make([]string, 0, len(res.Files))
 	for _, f := range res.Files {
-		if parts := strings.SplitN(f.Name, "/", 4); len(parts) == 4 && parts[0] == "vendor" && parts[1] != "bin" && parts[1] != "composer" {
+		names = append(names, f.Name)
+	}
+	return packagesIn(names)
+}
+
+func packagesIn(names []string) int {
+	seen := map[string]bool{}
+	for _, name := range names {
+		if parts := strings.SplitN(name, "/", 4); len(parts) == 4 && parts[0] == "vendor" && parts[1] != "bin" && parts[1] != "composer" {
 			seen[parts[1]+"/"+parts[2]] = true
 		}
 	}
@@ -339,8 +441,16 @@ func (p *projectCopy) Link(name, target string) error {
 	return p.root.Symlink(target, name)
 }
 
-// changed says why a finished check cannot be deployed any more.
-func (r checkRecord) changed(now site.Source, images []string) string {
+// changed says why a finished check cannot be deployed any more. Online is the
+// tree of the version that is online.
+func (r checkRecord) changed(now site.Source, online string, images []string) string {
+	if r.Again != "" {
+		// These files, and not where the next ones come from.
+		if r.Again != online || !slices.Contains(images, r.Image) {
+			return "prepared_changed"
+		}
+		return ""
+	}
 	from := r.From
 	if r.Origin != "github" {
 		from.Repository, from.Branch, now.Repository, now.Branch = "", "", "", ""

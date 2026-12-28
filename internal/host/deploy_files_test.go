@@ -595,10 +595,13 @@ func TestCleanUpWaitsForANewSite(t *testing.T) {
 	if !cleaned || !slices.Contains(x.trees(t), first) {
 		t.Fatal("removed the files under the hand of the setup")
 	}
-	// Two forms are not two running checks.
-	for range 3 {
-		x.filesForm(t, page("other", nil))
+	// Two forms that are accepted at the moment are not two running checks.
+	for range maxChecks {
+		free, err := x.holdCheck(t.Context(), x.filesForm(t, page("other", nil)).Prepared)
+		must(t, err)
+		defer free()
 	}
+	x.filesForm(t, page("other", nil))
 }
 
 // A rollback puts the older files online again. Once they are gone it is

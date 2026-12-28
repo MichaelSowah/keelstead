@@ -11,8 +11,9 @@ import (
 // PHPImage is one of Keelstead's own images, which run the code of versions
 // from files.
 type PHPImage struct {
-	PHP   string // Such as 8.5.
-	Image string // Repository and digest.
+	PHP     string // Such as 8.5.
+	Image   string // Repository and digest.
+	Version string // The exact one, such as 8.5.10.
 }
 
 // PLACEHOLDERS: no image is published yet. An entry without a digest is no
@@ -26,7 +27,8 @@ var phpImages = []PHPImage{
 	{PHP: "8.6"},
 }
 
-// PHPImages lists the published images of this release.
+// PHPImages lists the published images of this release. The first one of a PHP
+// version is the newest. The later ones are only for what runs already.
 func PHPImages() []PHPImage {
 	return slices.DeleteFunc(slices.Clone(phpImages), func(p PHPImage) bool { return !strings.Contains(p.Image, "@sha256:") })
 }

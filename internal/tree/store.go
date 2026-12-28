@@ -140,6 +140,9 @@ func sweep(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// Installed records that Composer made vendor.
+func (d *Draft) Installed() { d.list.Installed = true }
+
 // Discard removes what was written. After Publish it does nothing.
 func (d *Draft) Discard() error {
 	if d.dir == "" {

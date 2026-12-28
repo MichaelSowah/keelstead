@@ -47,6 +47,9 @@ type Entry struct {
 type List struct {
 	Entries []Entry
 	Bytes   int64
+	// Installed says that Composer made the vendor folder for one PHP version. A
+	// project that came with its own keeps that.
+	Installed bool `json:",omitempty"`
 }
 
 func (l List) encode() []byte {
