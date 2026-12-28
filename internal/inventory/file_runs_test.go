@@ -104,16 +104,41 @@ func TestFileRuns(t *testing.T) {
 	if p, err := s.PendingCommand(); err != nil || p.ID != "" {
 		t.Fatal(p, err)
 	}
-	// Only the newest runs keep their text.
-	for range fileOutputs - 1 {
-		job, err = s.BeginFiles(shop)
+	// Only the newest run that failed keeps its text, and one that is still open.
+	run := func(states ...string) string {
+		t.Helper()
+		job, err := s.BeginFiles(shop)
 		workerCheck(t, err)
-		workerCheck(t, s.PlanFileRuns(shop.ID, job, key, list[:1]))
-		workerCheck(t, s.EndFiles(job, true))
+		workerCheck(t, s.PlanFileRuns(shop.ID, job, key, list))
+		for i, state := range states {
+			id, err := s.BeginFileRun(job, i+1)
+			workerCheck(t, err)
+			workerCheck(t, s.FinishFileRun(id, state, i, "text", true))
+		}
+		return job
 	}
-	var texts int
-	workerCheck(t, s.db.QueryRow("SELECT count(*) FROM file_command_runs WHERE output<>''").Scan(&texts))
-	if texts != 0 {
-		t.Fatal("old output stays", texts)
+	texts := func(job string) (n int) {
+		t.Helper()
+		workerCheck(t, s.db.QueryRow("SELECT count(*) FROM file_command_runs WHERE output<>'' AND cut=1 AND job_id=?", job).Scan(&n))
+		return
+	}
+	failed := run(StepOK, StepFailed)
+	workerCheck(t, s.EndFiles(failed, false))
+	half := run(StepOK)
+	if texts(failed) != 2 || texts(half) != 1 {
+		t.Fatal("dropped too early", texts(failed), texts(half))
+	}
+	workerCheck(t, s.EndFiles(half, false))
+	good := run(StepOK, StepOK, StepOK)
+	if texts(failed) != 2 || texts(half) != 0 || texts(good) != 0 || states(good) != "ok ok ok" {
+		t.Fatal(texts(failed), texts(half), texts(good), states(good))
+	}
+	workerCheck(t, s.EndFiles(good, true))
+	again := run(StepTimedOut)
+	if texts(failed) != 0 || texts(again) != 1 || states(failed) != "ok failed skipped" {
+		t.Fatal(texts(failed), texts(again), states(failed))
+	}
+	if runs, err = s.FileRuns(failed); err != nil || *runs[1].Exit != 1 || runs[1].Cut {
+		t.Fatalf("%+v %v", runs, err)
 	}
 }

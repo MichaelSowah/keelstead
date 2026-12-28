@@ -104,8 +104,31 @@ func TestFileCommandsRun(t *testing.T) {
 		t.Fatalf("%+v", runs)
 	}
 	for i, r := range runs {
-		if r.Number != i+1 || r.State != inventory.StepOK || r.Exit == nil || *r.Exit != 0 || r.Folders != s.Active.Tree.Key || r.Finished == "" ||
-			!strings.Contains(r.Output, "ran "+r.Command) || !strings.Contains(r.Output, "[redacted]") || strings.Contains(r.Output, "hidden-token") {
+		if r.Number != i+1 || r.State != inventory.StepOK || r.Exit == nil || *r.Exit != 0 || r.Folders != s.Active.Tree.Key || r.Finished == "" || r.Output != "" {
+			t.Fatalf("%+v", r)
+		}
+	}
+	// Only a run that failed keeps what the commands printed, without secrets.
+	inside := h.docker.deploy.inside
+	h.docker.deploy.inside = func(r *labRun) engine.CommandResult {
+		if end := inside(r); r.line() != viewLine {
+			return end
+		}
+		return ended(3)
+	}
+	var failed string
+	h.docker.deploy.at = func(string, string) { failed = h.now().Candidate.ID }
+	r = commitOf(t, h.SiteManager, "two")
+	r.Tree.Commands = cacheCommands
+	if _, err = h.launch(r); !errors.Is(err, agent.Refusal(site.FilesCommand)) {
+		t.Fatal(err)
+	}
+	h.docker.deploy.at = nil
+	if runs = h.runs(failed); len(runs) != 2 || runs[0].State != inventory.StepOK || runs[1].State != inventory.StepFailed {
+		t.Fatalf("%+v", runs)
+	}
+	for _, r := range runs {
+		if !strings.Contains(r.Output, "ran "+r.Command) || !strings.Contains(r.Output, "[redacted]") || strings.Contains(r.Output, "hidden-token") {
 			t.Fatalf("%+v", r)
 		}
 	}
