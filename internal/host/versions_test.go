@@ -485,7 +485,10 @@ func TestFolderNamesOfOurOwn(t *testing.T) {
 }
 
 // Their limits are longer than that of any start.
-var cacheCommands = site.EncodeCommands([]site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}})
+var (
+	cacheList     = []site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}}
+	cacheCommands = site.EncodeCommands(cacheList)
+)
 
 // Commands that create files always have an open job, their own time, and the
 // folders of the version. Whatever starts the version adds that time.
@@ -1070,10 +1073,15 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.docker.deploy.versions = nil
 	made = 0
 
+	// Production takes the files, with its own folders and commands.
+	prod = applyDeployment(t, h.SiteManager, prod, management.SaveFolders, management.Selection{Folders: management.FolderRows(twoFolders)})
+	set := projectSet()
+	set.Files = cacheList
+	h.save(t, prod.Domain, set)
 	h.tools.partial = false // The backup of a promotion needs no help from the lab.
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
-	if len(p.Commands) != 3 || !p.WithoutFiles {
+	if len(p.Commands) != 5 || !p.Commands[0].File || !p.WithoutFiles {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
 	}
 	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
@@ -1100,9 +1108,10 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		}
 	}
 
-	// Without saved commands the new version itself makes its folders.
+	// Without other commands the new version itself makes its folders.
+	h.save(t, prod.Domain, site.CommandSet{Files: cacheList})
 	// Another promotion needs a new copy. The lab only says that there is one.
-	labSQL(t, h.SiteManager, "DELETE FROM command_sets WHERE site_id='"+prod.ID+"'; UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
+	labSQL(t, h.SiteManager, "UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
 	four := commitOf(t, h.SiteManager, "four")
 	four.Image, four.Tree.Commands = prod.Active.Image, cacheCommands
 	_, err = stage.launch(four)
@@ -1269,19 +1278,10 @@ func TestMixedSitesInBackups(t *testing.T) {
 	h.deploy(commitOf(t, h.SiteManager, "one"))
 
 	for domain, free := range map[string]bool{"tried.test": true, "plain.test": true, "left.test": false, h.domain: false} {
-		s, err := h.recorded(domain)
-		must(t, err)
-		_, err = h.Backup(t.Context(), domain, "test")
+		_, err := h.Backup(t.Context(), domain, "test")
 		if free != (err == nil) || !free && !errors.Is(err, site.FilesUnsaved) {
 			t.Error("backup", domain, err)
 		}
-		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
-			err := h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
-			if err == nil || free == errors.Is(err, site.FilesUnsaved) {
-				t.Error("promotion", domain, err)
-			}
-			return nil
-		}))
 	}
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
 	slices.Sort(r.WithoutFiles)

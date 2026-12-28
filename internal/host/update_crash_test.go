@@ -231,6 +231,16 @@ func repairEngine(m *SiteManager, d *testDocker) {
 	m.connect = func() (candidateEngine, error) { return full, nil }
 }
 
+// repairRunner also runs commands. It takes the names of crashEngine.
+type repairRunner struct{ *setupDocker }
+
+func (d repairRunner) Create(ctx context.Context, s site.Site, e site.Environment) (string, error) {
+	return d.replicaDocker.Create(ctx, s, e)
+}
+func (d repairRunner) Remove(ctx context.Context, s site.Site) error {
+	return d.replicaDocker.Remove(ctx, s)
+}
+
 // crashUpdate kills one update and names the row of the recovery table it
 // ended in. Any other state fails the test.
 func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point int, in management.Selection, image string) string {
@@ -256,6 +266,12 @@ func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point 
 
 	if in.Prepared == "" {
 		repairEngine(&m, d)
+	} else {
+		connect := m.connect
+		m.connect = func() (candidateEngine, error) {
+			d, err := connect()
+			return repairRunner{d.(*setupDocker)}, err
+		}
 	}
 	got := m.Recover(j)
 	if again := m.Recover(j); again != got {
