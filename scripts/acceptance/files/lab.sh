@@ -7,7 +7,8 @@
 #   LAB_CADDY    the Caddy of a real installation
 #   APP_IMAGE    a local image with a Laravel application in /app, with vendor
 #   PHP_IMAGES   the name of the images of packaging/php, tags 8.4, 8.5 and 8.6
-# Arguments: 'files.py whole', 'files.py composer', 'files.py many', 'files.py kill N'.
+# Arguments: 'files.py whole', 'files.py composer', 'files.py many', 'files.py kill N',
+# 'files.py promote N'.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # Checked before the trap: the bash of macOS ends with 0 when an input is
@@ -67,9 +68,9 @@ return new class extends Migration
 """})
 pack('glueful.zip', here / 'project')
 P
-cp "$here/files.py" "$tmp/extra/"
+cp "$here/files.py" "$here/project/glueful" "$tmp/extra/"
 export GOFLAGS="${GOFLAGS:-} -overlay=$tmp/overlay.json"
-if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py composer' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3'; fi
+if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py composer' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3' 'files.py promote 0' 'files.py promote 1' 'files.py promote 2' 'files.py promote 3'; fi
 parts=()
 for p in "$@"; do parts+=("extra/$p"); done
 LAB_EXTRA=$tmp/extra bash "$here/../folder/sites.sh" "${parts[@]}"
