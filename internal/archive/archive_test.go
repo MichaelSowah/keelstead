@@ -1,0 +1,530 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package archive
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// item is one entry of a test archive. A name that ends with a slash is a
+// folder, and a target makes it a link.
+type item struct {
+	name, text, target string
+	mode               fs.FileMode
+}
+
+func zipOf(t *testing.T, items ...item) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for _, i := range items {
+		h := &zip.FileHeader{Name: i.name, Method: zip.Deflate}
+		mode, text := i.mode, i.text
+		if mode == 0 {
+			mode = 0644
+		}
+		if strings.HasSuffix(i.name, "/") {
+			mode, h.Method = fs.ModeDir|0755, zip.Store
+		}
+		if i.target != "" {
+			mode, text = fs.ModeSymlink|0777, i.target
+		}
+		h.SetMode(mode)
+		f, err := w.CreateHeader(h)
+		check(t, err)
+		_, err = io.WriteString(f, text)
+		check(t, err)
+	}
+	check(t, w.Close())
+	return b.Bytes()
+}
+
+const commit = "1f0c9a7e5b3d2468ace013579bdf02468ace1357"
+
+func tarHead(i item) *tar.Header {
+	h := &tar.Header{Name: i.name, Typeflag: tar.TypeReg, Mode: 0644, Size: int64(len(i.text))}
+	switch {
+	case i.mode != 0:
+		h.Mode = int64(i.mode.Perm())
+	case strings.HasSuffix(i.name, "/"):
+		h.Typeflag, h.Mode = tar.TypeDir, 0755
+	case i.target != "":
+		h.Typeflag, h.Linkname = tar.TypeSymlink, i.target
+	}
+	return h
+}
+
+func tarOf(t *testing.T, id string, items ...item) []byte {
+	t.Helper()
+	heads := make([]*tar.Header, len(items))
+	for n, i := range items {
+		heads[n] = tarHead(i)
+	}
+	return tarWith(t, id, heads, func(n int) string { return items[n].text })
+}
+
+func tarWith(t *testing.T, id string, heads []*tar.Header, text func(int) string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	w := tar.NewWriter(z)
+	if id != "" {
+		check(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": id}}))
+	}
+	for n, h := range heads {
+		check(t, w.WriteHeader(h))
+		if h.Typeflag == tar.TypeReg {
+			_, err := io.WriteString(w, text(n))
+			check(t, err)
+		}
+	}
+	check(t, w.Close())
+	check(t, z.Close())
+	return b.Bytes()
+}
+
+// lab unpacks into a store of its own, which lies beside a file that no archive
+// may touch.
+type lab struct {
+	t          *testing.T
+	root, temp string
+	began      bool
+	helper     func(io.Reader, io.Writer) error
+}
+
+func newLab(t *testing.T) *lab {
+	x := &lab{t: t, root: t.TempDir(), temp: t.TempDir()}
+	x.helper = func(in io.Reader, out io.Writer) error { return Helper(in, out, x.temp) }
+	return x
+}
+
+func (x *lab) unpack(ctx context.Context, data []byte, o Options) (Result, string, error) {
+	x.t.Helper()
+	agent, helper := net.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- x.helper(helper, helper)
+		helper.Close()
+	}()
+	o.Size = int64(len(data))
+	if o.Format == 0 {
+		o.Format = ZIP
+	}
+	var d *tree.Draft
+	x.began = false
+	begin := o.Begin
+	o.Begin = func(p Plan) (Sink, error) {
+		x.began = true
+		if begin != nil {
+			if _, err := begin(p); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		d, err = tree.Begin(filepath.Join(x.root, "files"))
+		return d, err
+	}
+	res, err := Unpack(ctx, agent, bytes.NewReader(data), o)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		x.t.Fatal("the helper still runs")
+	}
+	digest := ""
+	if err == nil {
+		digest, err = d.Publish(ctx)
+	}
+	if err != nil && d != nil {
+		check(x.t, d.Discard())
+	}
+	return res, digest, err
+}
+
+// left names every file below a folder.
+func left(t *testing.T, root string) (names []string) {
+	t.Helper()
+	check(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, path)
+		}
+		return err
+	}))
+	return names
+}
+
+func names(l tree.List) (out []string) {
+	for _, e := range l.Entries {
+		name := e.Path
+		switch {
+		case e.Kind == tree.Folder:
+			name += "/"
+		case e.Kind == tree.Link:
+			name += "@" + e.Target
+		case e.Executable:
+			name += "*"
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+func TestUnpack(t *testing.T) {
+	x := newLab(t)
+	key := "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
+	items := []item{
+		{name: "shop-main/"}, {name: "shop-main/public/index.php", text: "<?php"},
+		{name: "shop-main/composer.json", text: "{}"},
+		{name: "shop-main/vendor/bin/tool", text: "#!/bin/sh", mode: 0755},
+		{name: "shop-main/vendor/big", text: strings.Repeat("0123456789", 20000)},
+		{name: "shop-main/public/storage", target: "../storage/app/public/"},
+		{name: "shop-main/.env", text: "SECRET=1"}, {name: "shop-main/.env.example", text: "A="}, {name: "shop-main/.env.production", text: "SECRET=2"},
+		{name: "shop-main/.git/config", text: "x"}, {name: "shop-main/node_modules/a/index.js", text: "x"},
+		{name: "shop-main/web/node_modules/a/index.js", text: "x"},
+		{name: "shop-main/auth.json", text: "{}"}, {name: "shop-main/lang/en/auth.json", text: "{}"}, {name: "shop-main/.npmrc", text: "x"},
+		{name: "shop-main/deploy", text: key}, {name: "shop-main/tls/chain.pem", text: "-----BEGIN CERTIFICATE-----\nx\n-----BEGIN PRIVATE KEY-----\n"},
+		{name: "shop-main/src/Key.php", text: "<?php // -----BEGIN PRIVATE KEY-----"}, {name: "shop-main/ca.pem", text: "-----BEGIN CERTIFICATE-----\nx"},
+		{name: "shop-main/.DS_Store", text: "x"}, {name: "__MACOSX/shop-main/._a", text: "x"},
+	}
+	want := []string{".env.example", "bootstrap/", "bootstrap/cache/", "ca.pem", "composer.json", "lang/", "lang/en/", "lang/en/auth.json", "public/", "public/index.php", "public/storage@../storage/app/public",
+		"src/", "src/Key.php", "storage/", "tls/", "vendor/", "vendor/big", "vendor/bin/", "vendor/bin/tool*"}
+	behind := []string{".env", ".env.production", ".git", ".npmrc", "auth.json", "deploy", "node_modules", "tls/chain.pem", "web/node_modules"}
+	digests := map[string]bool{}
+	for format, data := range map[byte][]byte{ZIP: zipOf(t, items...), TarGz: tarOf(t, commit, items...)} {
+		o := Options{Format: format, Writable: []string{"storage", "bootstrap/cache"}, Read: []string{".env.example", "missing"}}
+		if format == TarGz {
+			o.Commit = commit
+		}
+		res, digest, err := x.unpack(t.Context(), data, o)
+		check(t, err)
+		l, err := tree.Verify(t.Context(), filepath.Join(x.root, "files"), digest)
+		check(t, err)
+		slices.Sort(res.LeftOut)
+		if got := names(l); !slices.Equal(got, want) || !slices.Equal(res.LeftOut, behind) {
+			t.Fatalf("%c\n%q\n%q", format, got, res.LeftOut)
+		}
+		if len(res.Files) != 8 || res.Bytes != l.Bytes || len(res.Texts) != 1 || string(res.Texts[".env.example"]) != "A=" || res.Pointers {
+			t.Fatal(len(res.Files), res.Bytes, l.Bytes, res.Texts)
+		}
+		digests[digest] = true
+	}
+	if len(digests) != 1 || len(left(t, x.temp)) != 0 {
+		t.Fatal("another result, or a file of the helper stayed", digests)
+	}
+
+	// The project folder. What is beside it does not arrive.
+	res, digest, err := x.unpack(t.Context(), zipOf(t, item{name: "r/README", text: "x"}, item{name: "r/apps/shop/index.php", text: "version https://git-lfs.github.com/spec/v1\n"}), Options{Folder: "apps/shop"})
+	check(t, err)
+	l, err := tree.Read(filepath.Join(x.root, "files"), digest)
+	check(t, err)
+	if got := names(l); !slices.Equal(got, []string{"index.php"}) || !res.Pointers {
+		t.Fatal(got, res.Pointers)
+	}
+}
+
+// raw changes bytes of a ZIP that the library would never write.
+func raw(data []byte, change func([]byte)) []byte {
+	data = slices.Clone(data)
+	change(data)
+	return data
+}
+
+func patch(old, new string) func([]byte) {
+	if len(old) != len(new) {
+		panic("sizes differ")
+	}
+	return func(b []byte) {
+		for i := bytes.Index(b, []byte(old)); i >= 0; i = bytes.Index(b, []byte(old)) {
+			copy(b[i:], new)
+		}
+	}
+}
+
+// inDirectory sets a field in the central directory entry of the first file.
+func inDirectory(offset int, value ...byte) func([]byte) {
+	return func(b []byte) { copy(b[bytes.Index(b, []byte("PK\x01\x02"))+offset:], value) }
+}
+
+// storedZIP has one file whose declared and real size can differ.
+func storedZIP(t *testing.T, text string, declared uint64) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	f, err := w.CreateRaw(&zip.FileHeader{Name: "a", Method: zip.Store, CRC32: crc32.ChecksumIEEE([]byte(text)), CompressedSize64: uint64(len(text)), UncompressedSize64: declared})
+	check(t, err)
+	_, err = io.WriteString(f, text)
+	check(t, err)
+	check(t, w.Close())
+	return b.Bytes()
+}
+
+func special(kind byte, link string) *tar.Header {
+	return &tar.Header{Name: "a", Typeflag: kind, Linkname: link, Mode: 0644}
+}
+
+func many(n int, name func(int) string) []item {
+	out := make([]item, n)
+	for i := range out {
+		out[i].name = name(i)
+	}
+	return out
+}
+
+type hostile struct {
+	name   string
+	format byte
+	data   []byte
+	want   Refusal
+}
+
+func hostileArchives(t *testing.T) []hostile {
+	one := item{name: "a", text: "x"}
+	good := zipOf(t, one)
+	bad := func(reason, entry string) Refusal { return Refusal{Code: Refused, Reason: reason, Entry: entry} }
+	z := func(name string, want Refusal, items ...item) hostile {
+		return hostile{name, ZIP, zipOf(t, items...), want}
+	}
+	g := func(name string, want Refusal, heads ...*tar.Header) hostile {
+		return hostile{name, TarGz, tarWith(t, "", heads, func(int) string { return "" }), want}
+	}
+	x := func(format byte, name string, want Refusal, data []byte) hostile {
+		return hostile{name, format, data, want}
+	}
+	deep := strings.Repeat("d/", tree.MaxDepth) + "a"
+	packed := tarOf(t, "", one)
+	return []hostile{
+		z("above", bad(UnsafeName, "../a"), item{name: "../a", text: "x"}),
+		z("above from a folder", bad(UnsafeName, "b/../../a"), item{name: "b/../../a", text: "x"}),
+		z("dots inside", bad(UnsafeName, "b/../a"), item{name: "b/../a", text: "x"}),
+		z("absolute", bad(UnsafeName, "/etc/cron.d/a"), item{name: "/etc/cron.d/a", text: "x"}),
+		z("Windows path", bad(UnsafeName, `..\..\a`), item{name: `..\..\a`, text: "x"}),
+		z("drive", bad(UnsafeName, `C:\a`), item{name: `C:\a`, text: "x"}),
+		z("control character", bad(UnsafeName, "a?[31mb"), item{name: "a\x1b[31mb", text: "x"}),
+		z("zero byte", bad(UnsafeName, "a.php?.txt"), item{name: "a.php\x00.txt", text: "x"}),
+		z("not UTF-8", bad(UnsafeName, "a?"), item{name: "a\xff", text: "x"}),
+		z("empty part", bad(UnsafeName, "a//b"), item{name: "a//b", text: "x"}),
+		z("long name", bad(UnsafeName, Shown(strings.Repeat("a", 256))), item{name: strings.Repeat("a", 256), text: "x"}),
+		z("above in what is left out", bad(UnsafeName, "node_modules/../../a"), one, item{name: "node_modules/../../a", text: "x"}),
+		z("too deep", Refusal{Code: TooLarge, Reason: Levels, Limit: tree.MaxDepth, Found: tree.MaxDepth + 1}, one, item{name: deep, text: "x"}),
+		z("twice", bad(Twice, "b"), one, item{name: "b", text: "1"}, item{name: "b", text: "2"}),
+		z("a folder twice", bad(Twice, "b"), one, item{name: "b/"}, item{name: "b/"}),
+		z("only capitals", bad(Capitals, "READme"), one, item{name: "README"}, item{name: "READme"}),
+		z("capitals of a folder", bad(Capitals, "SRC/b"), item{name: "src/a"}, item{name: "SRC/b"}),
+		z("file and folder", bad(FileAndFolder, "b"), one, item{name: "b"}, item{name: "b/c"}),
+		z("folder and file", bad(FileAndFolder, "b"), one, item{name: "b/c"}, item{name: "b"}),
+		z("through a link", bad(FileAndFolder, "b"), one, item{name: "b", target: "/etc"}, item{name: "b/cron.d/x", text: "x"}),
+		z("through a good link", bad(FileAndFolder, "b"), item{name: "c/a"}, item{name: "b", target: "c"}, item{name: "b/x", text: "x"}),
+		z("link out", bad(LinkOutside, "c/b"), one, item{name: "c/b", target: "../../etc"}),
+		z("absolute link", bad(LinkOutside, "b"), one, item{name: "b", target: "/etc/passwd"}),
+		z("link out through a link", bad(LinkOutside, "e"), one, item{name: "c/d", target: "."}, item{name: "e", target: "c/d/../../../x"}),
+		z("links in a circle", bad(LinkOutside, "b"), one, item{name: "b", target: "c"}, item{name: "c", target: "b"}),
+		z("a file for a writable folder", bad(FolderBlocked, "storage"), one, item{name: "storage", text: "x"}),
+		z("a link for a writable folder", bad(FolderBlocked, "storage"), item{name: "b/a"}, item{name: "storage", target: "b"}),
+		z("no files", bad(NoFiles, "")),
+		z("only what is left out", bad(NoFiles, ""), item{name: ".env", text: "x"}, item{name: ".git/config"}),
+		x(ZIP, "device", bad(Special, "a"), zipOf(t, item{name: "a", mode: fs.ModeDevice | 0644})),
+		x(ZIP, "encrypted", bad(Encrypted, "a"), raw(good, inDirectory(8, 1))),
+		x(ZIP, "unknown compression", bad(Compression, "a"), raw(good, inDirectory(10, 14))),
+		x(ZIP, "more than declared", bad(WrongSize, "a"), storedZIP(t, strings.Repeat("x", 1000), 10)),
+		x(ZIP, "less than declared", bad(WrongSize, "a"), storedZIP(t, "x", 1000)),
+		x(ZIP, "500 MiB declared", Refusal{Code: TooLarge, Reason: UnpackedBytes, Limit: tree.MaxBytes, Found: tree.MaxBytes + 1}, storedZIP(t, "x", tree.MaxBytes+1)),
+		x(ZIP, "impossible size", bad(WrongSize, "a"), storedZIP(t, "x", 1<<63)),
+		x(ZIP, "damaged content", bad(Unreadable, "a"), raw(storedZIP(t, "good", 4), patch("good", "evil"))),
+		x(ZIP, "no ZIP", bad(Unreadable, ""), []byte("<html>not found</html>")),
+		x(ZIP, "cut off", bad(Unreadable, ""), good[:len(good)-30]),
+		// The writable folder counts too.
+		x(ZIP, "50,001 files", Refusal{Code: TooLarge, Reason: Files, Limit: tree.MaxFiles, Found: tree.MaxFiles + 2}, zipOf(t, many(tree.MaxFiles+1, func(i int) string { return fmt.Sprintf("a%d", i) })...)),
+		g("hard link", bad(Special, "a"), special(tar.TypeLink, "/etc/shadow")),
+		g("character device", bad(Special, "a"), special(tar.TypeChar, "")),
+		g("block device", bad(Special, "a"), special(tar.TypeBlock, "")),
+		g("pipe", bad(Special, "a"), special(tar.TypeFifo, "")),
+		x(TarGz, "tar above", bad(UnsafeName, "../a"), tarOf(t, "", item{name: "../a"})),
+		x(TarGz, "tar absolute", bad(UnsafeName, "/a"), tarOf(t, "", item{name: "/a"})),
+		x(TarGz, "tar link out", bad(LinkOutside, "b"), tarOf(t, "", one, item{name: "b", target: "../x"})),
+		x(TarGz, "cut off tar", bad(Unreadable, ""), packed[:len(packed)-12]),
+		x(TarGz, "no gzip", bad(Unreadable, ""), []byte("PK\x03\x04")),
+	}
+}
+
+// 40 hostile archives and some more. Each has its reason, nothing of it stays
+// and nothing is written outside.
+func TestHostileArchives(t *testing.T) {
+	all := hostileArchives(t)
+	if len(all) < 40 {
+		t.Fatal(len(all))
+	}
+	for _, h := range all {
+		t.Run(h.name, func(t *testing.T) {
+			x := newLab(t)
+			_, _, err := x.unpack(t.Context(), h.data, Options{Format: h.format, Writable: []string{"storage"}})
+			if r := Reason(err); r == nil || *r != h.want {
+				t.Fatalf("%v, want %+v", err, h.want)
+			}
+			if files := append(left(t, x.root), left(t, x.temp)...); len(files) != 0 {
+				t.Fatal("left", files)
+			}
+			if x.began && h.want.Reason != WrongSize && h.want.Reason != Unreadable {
+				t.Fatal("wrote before all names were checked")
+			}
+		})
+	}
+}
+
+func TestOtherCommit(t *testing.T) {
+	x := newLab(t)
+	for _, id := range []string{"", strings.Repeat("0", 40)} {
+		_, _, err := x.unpack(t.Context(), tarOf(t, id, item{name: "a", text: "x"}), Options{Format: TarGz, Commit: commit})
+		if r := Reason(err); r == nil || r.Reason != OtherCommit || x.began {
+			t.Fatal(err)
+		}
+	}
+	_, _, err := x.unpack(t.Context(), zipOf(t, item{name: "a/b", text: "x"}), Options{Folder: "c"})
+	if r := Reason(err); r == nil || r.Reason != NoProject || r.Entry != "c" {
+		t.Fatal(err)
+	}
+}
+
+// One small archive that unpacks to more than the helper reads.
+func TestArchiveBomb(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads 2 GiB")
+	}
+	var b bytes.Buffer
+	z, err := gzip.NewWriterLevel(&b, gzip.BestSpeed)
+	check(t, err)
+	w := tar.NewWriter(z)
+	check(t, w.WriteHeader(&tar.Header{Name: "node_modules/a", Typeflag: tar.TypeReg, Size: 3 << 30, Mode: 0644}))
+	zero := make([]byte, 1<<20)
+	for range 3 << 10 {
+		_, err = w.Write(zero)
+		check(t, err)
+	}
+	check(t, w.Close())
+	check(t, z.Close())
+	_, _, err = newLab(t).unpack(t.Context(), b.Bytes(), Options{Format: TarGz})
+	if r := Reason(err); r == nil || r.Code != TooLarge || r.Reason != UnpackedBytes {
+		t.Fatal(err)
+	}
+}
+
+// A helper that an archive took over can send anything.
+func TestHostileHelper(t *testing.T) {
+	file := func(name string, size int64) []byte { return entry{kind: kindFile, name: name, size: size}.encode() }
+	say := func(messages ...any) func(io.Reader, io.Writer) error {
+		return func(in io.Reader, out io.Writer) error {
+			go io.Copy(io.Discard, in)
+			for i := 0; i < len(messages); i += 2 {
+				text := messages[i+1].([]byte)
+				head := binary.BigEndian.AppendUint32(nil, uint32(1+len(text)))
+				if _, err := out.Write(append(append(head, byte(messages[i].(rune))), text...)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	var none []byte
+	bigLength := func(in io.Reader, out io.Writer) error {
+		go io.Copy(io.Discard, in)
+		_, err := out.Write([]byte{0xff, 0xff, 0xff, 0xff, 'e'})
+		return err
+	}
+	for name, h := range map[string]func(io.Reader, io.Writer) error{
+		"says nothing":        say(),
+		"a huge message":      bigLength,
+		"an unknown message":  say('?', none),
+		"a short entry":       say('e', []byte("abc")),
+		"a name too long":     say('e', append(file("a", 1)[:entryHead-1], 200), 'l', none),
+		"an unsafe name":      say('e', file("../a", 1), 'l', none),
+		"an unknown kind":     say('e', entry{kind: 'q', name: "a"}.encode(), 'l', none),
+		"an unknown reason":   say('x', []byte("root wrote this\x00a")),
+		"more content":        say('e', file("a", 1), 'l', none, 'p', []byte("ab"), 'f', none, 'd', none),
+		"less content":        say('e', file("a", 2), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
+		"never ends a file":   say('e', file("a", 100000), 'l', none, 'p', make([]byte, 60000), 'p', make([]byte, 40000), 'p', []byte("x")),
+		"stops in a file":     say('e', file("a", 2), 'l', none, 'p', []byte("a")),
+		"an entry as content": say('e', file("a", 1), 'l', none, 'e', file("b", 1)),
+		"no end":              say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none),
+		"more after the end":  say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'p', []byte("a")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newLab(t)
+			x.helper = h
+			if _, _, err := x.unpack(t.Context(), []byte("data"), Options{}); err == nil {
+				t.Fatal("accepted")
+			}
+			if files := left(t, x.root); len(files) != 0 {
+				t.Fatal("left", files)
+			}
+		})
+	}
+}
+
+func TestUnpackStops(t *testing.T) {
+	x := newLab(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	full := errors.New("no room")
+	data := zipOf(t, item{name: "a", text: strings.Repeat("x", 1<<20)})
+	if _, _, err := x.unpack(ctx, data, Options{Begin: func(p Plan) (Sink, error) {
+		if p.Bytes != 1<<20 || !p.Has("a") {
+			t.Error(p)
+		}
+		return nil, full
+	}}); !errors.Is(err, full) {
+		t.Fatal(err)
+	}
+	if _, _, err := x.unpack(ctx, data, Options{Begin: func(Plan) (Sink, error) { cancel(); return nil, nil }}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if files := append(left(t, x.root), left(t, x.temp)...); len(files) != 0 {
+		t.Fatal("left", files)
+	}
+	if _, err := Unpack(t.Context(), nopConn{}, nil, Options{Size: MaxSent + 1}); Reason(err) == nil || Reason(err).Reason != SentBytes {
+		t.Fatal(err)
+	}
+	// Nothing of what the agent sends makes the helper read or write more.
+	for name, in := range map[string][]byte{"no size": {'z', 1}, "too large": {'z', 0, 0, 0, 1, 0, 0, 0, 0}, "unknown format": {'q', 0, 0, 0, 0, 0, 0, 0, 0}} {
+		var out bytes.Buffer
+		if err := Helper(bytes.NewReader(in), &out, x.temp); err == nil || out.Len() != 0 {
+			t.Error(name, err, out.Len())
+		}
+	}
+}
+
+type nopConn struct{ io.ReadWriter }
+
+func (nopConn) Close() error { return nil }
+
+func TestShown(t *testing.T) {
+	if got := Shown(strings.Repeat("ä", 500) + "\u202e\n\xff"); len([]rune(got)) != 200 || strings.ContainsAny(got, "\u202e\n") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat("testdata"); err == nil {
+		t.Fatal("no archive belongs in the repository")
+	}
+}

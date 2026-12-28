@@ -263,3 +263,18 @@ func (l List) Visitors(root string, writable []string) ([]string, error) {
 	slices.Sort(out)
 	return out, nil
 }
+
+// BadLink returns the first of these links that leads out of the project, has
+// an unsupported form or goes in a circle with others.
+func BadLink(links []Entry) string {
+	all := List{Entries: links}.index()
+	for _, e := range links {
+		if validTarget(e.Path, e.Target) != nil {
+			return e.Path
+		}
+		if _, err := all.resolve(e.Path); err != nil {
+			return e.Path
+		}
+	}
+	return ""
+}
