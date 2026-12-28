@@ -16,9 +16,11 @@ module.exports = async function files(lab) {
     await rollback(lab, git)
     await updateZip(lab, zipped)
     await sourceAndFolders(lab, zipped)
+    await finishedCommand(lab, zipped)
+    await hostileNames(lab, zipped)
     await phpVersion(lab, zipped)
     await staging(lab, git)
-    await keptWarnings(lab)
+    await keptWarnings(lab, zipped)
   } finally {
     if (existsSync(hold)) unlinkSync(hold)
   }
@@ -242,29 +244,8 @@ async function updateGit(lab, site) {
   assert(await form.getByRole('radio', { name: /Add reviews/ }).isChecked())
   assert.deepEqual(sent().slice(from).filter((path) => !path.endsWith('/files/commits')), [])
 
-  // A data command that already finished with this version runs again only
-  // after the form said so. Its text is the owner's and stays text.
-  const file = { text: 'php artisan package:discover', limit: 5 }, data = { text: 'php artisan <b>sync</b>', limit: 5 }
-  await p.route('**/environments/*/commands', (r) => r.fulfill({ json: { set: 9, approved: true, fileCommands: [file], commands: [data] } }), { times: 1 })
-  await p.route('**/update/preview', (r) => r.fulfill({ json: { action: 'update', domain: 'git.example.test', revision: 1, requires: [], publish: false, planDigest: 'c'.repeat(64), set: 9,
-    project: { id: r.request().postDataJSON().preparedId }, writableFolders: [{ path: 'storage', kind: 'kept' }, { path: 'bootstrap/cache', kind: 'version' }],
-    commands: [{ ...file, position: 1, fileCommand: true, include: true }, { ...data, position: 1, include: true, finished: true }] } }), { times: 1 })
-  await p.locator('.backLink').click()
-  await open()
-  await form.getByLabel('Command 1 · php artisan <b>sync</b>', { exact: true }).waitFor()
-  from = sent().length
-  await button('Deploy').click()
-  await form.getByText('Already finished for this version: php artisan <b>sync</b>. It runs again with this deployment. Leave it out if it must not run twice.').waitFor()
-  assert(sent().slice(from).every((path) => path.endsWith('/update/preview')))
-  await sizes('files-update-finished', async () => {})
-  await form.getByLabel('Command 1 · php artisan <b>sync</b>', { exact: true }).uncheck()
-  assert.equal(await form.getByText('Already finished for this version').count(), 0)
-  await p.locator('.backLink').click()
-  await open()
-  await form.getByText('Files checked', { exact: true }).waitFor()
-
   // The site changed after the check: only another check goes on.
-  await p.route('**/update/preview', (r) => r.fulfill({ status: 409, json: { code: 'prepared_changed' } }), { times: 1 })
+  writeFileSync('/tmp/refuse-update', 'prepared_changed')
   await button('Deploy').click()
   await button('Check again').waitFor()
   await p.waitForFunction(() => document.activeElement?.textContent.trim() === 'Check again')
@@ -409,6 +390,79 @@ async function sourceAndFolders(lab, site) {
   await folders.getByText('No longer used').waitFor({ state: 'detached' })
 }
 
+// A data command that already finished with this version runs again only after
+// the form said so. Its text is the owner's and stays text.
+async function finishedCommand(lab, site) {
+  const { p, base, sizes } = lab
+  const { form, button, sent, open, online } = updating(lab, site)
+  await p.goto(base + site + '#deployments')
+  const commands = await openCard(p, 'commands')
+  const inside = (name) => commands.getByRole('button', { name, exact: true })
+  for (const [n, text] of ['php artisan <b>sync</b>', 'false'].entries()) {
+    await inside('Add command').click()
+    await commands.getByLabel('Command ' + (n + 1), { exact: true }).fill(text)
+  }
+  await commands.getByLabel('Operator password').fill('fixture long password')
+  await inside('Save commands').click()
+  await commands.getByText('Commands saved. Nothing ran.').waitFor()
+
+  const first = form.getByLabel('Command 1 · php artisan <b>sync</b>', { exact: true })
+  const said = form.getByText('Already finished for this version: php artisan <b>sync</b>. It runs again with this deployment. Leave it out if it must not run twice.')
+  await open()
+  await button('Check files').click()
+  await form.getByText('Files checked', { exact: true }).waitFor()
+  await first.waitFor()
+  assert.equal(await form.getByText('Already finished for this version').count(), 0)
+  await button('Deploy').click()
+  await p.getByText(/Command 2 failed with exit code 1/).waitFor({ timeout: 20000 })
+  // Another check of the same files finds the same version.
+  await open()
+  await button('Check files').click()
+  await form.getByText('Files checked', { exact: true }).waitFor()
+  await first.waitFor()
+  const from = sent().length
+  await button('Deploy').click()
+  await said.waitFor()
+  assert.deepEqual([...new Set(sent().slice(from))], ['environments/ID/update/preview'])
+  await sizes('files-update-finished', async () => {})
+  // The migration of this site finished too. It stays in the form.
+  await first.uncheck()
+  await said.waitFor({ state: 'detached' })
+  await form.getByText('Already finished for this version: php artisan migrate --force.', { exact: false }).waitFor()
+  await form.getByLabel('Command 2 · false', { exact: true }).uncheck()
+  await button('Deploy').click()
+  await online(/^Revision r\d+ is online\./)
+}
+
+// The name of a file is only text, also where it is refused, and the server gets
+// the name that it has. A long author leaves the choice of a commit alone.
+async function hostileNames(lab, site) {
+  const { p } = lab
+  const { draft, open } = addSite(lab)
+  await open('Upload files')
+  const file = draft.getByLabel('Choose ZIP archive')
+  await file.setInputFiles(zip('shop-\u202efdp.zip', 0))
+  await draft.getByRole('alert').filter({ hasText: 'shop-\ufffdfdp.zip · Choose a non-empty ZIP archive.' }).waitFor()
+  const begun = p.waitForRequest((r) => r.url().endsWith('/files/uploads'))
+  await file.setInputFiles(zip('shop-\u202efdp.zip'))
+  assert.equal((await begun).postDataJSON().name, 'shop-\u202efdp.zip')
+  await draft.getByText('shop-\ufffdfdp.zip', { exact: true }).waitFor()
+  await draft.getByRole('button', { name: 'Remove ZIP', exact: true }).click()
+
+  const x = 'x'.repeat(200)
+  await p.route('**/files/commits', async (r) => r.fulfill({ json: { repository: 'team/shop', branch: 'main', checkedAt: new Date().toISOString(), items: [
+    { id: '9'.repeat(40), shortId: '9999999', message: x, author: x, at: '2026-12-27T14:20:00Z', url: '', online: false }] } }))
+  const size = p.viewportSize()
+  await p.setViewportSize({ width: 375, height: 844 })
+  const update = updating(lab, site)
+  await update.open()
+  const radio = await update.form.locator('.commitList input').first().boundingBox()
+  assert(radio.width >= 12 && radio.height >= 12, JSON.stringify(radio))
+  assert(await update.form.locator('.commitList').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await p.setViewportSize(size)
+  await p.unrouteAll()
+}
+
 // Another PHP version of a site, and the PHP images of the server.
 async function phpVersion(lab, site) {
   const { p, base, sizes, check } = lab
@@ -438,7 +492,7 @@ async function phpVersion(lab, site) {
   await check('files-php-version')
 
   // The site changed after the check. The window stays, and so does the focus.
-  await p.route('**/update/preview', (r) => r.fulfill({ status: 409, json: { code: 'prepared_changed' } }), { times: 1 })
+  writeFileSync('/tmp/refuse-update', 'prepared_changed')
   await button('Deploy').click()
   await dialog.getByText('The site or prepared files changed. Check the files again.').waitFor()
   await p.waitForFunction(() => document.activeElement?.textContent.trim() === 'Check files')
@@ -447,7 +501,7 @@ async function phpVersion(lab, site) {
   const review = p.waitForRequest((r) => r.url().endsWith('/update/preview'))
   await button('Deploy').click()
   const body = (await review).postDataJSON()
-  assert.deepEqual([Object.keys(body).sort(), body.label, body.omit], [['label', 'omit', 'preparedId'], 'Updated PHP image', [0]])
+  assert.deepEqual([Object.keys(body).sort(), body.label, body.omit], [['label', 'omit', 'preparedId'], 'Updated PHP image', [0, 1, 2]])
   await dialog.getByText('PHP 8.6 is online.').waitFor({ timeout: 20000 })
   assert.deepEqual(sent().slice(from).filter((path) => !path.startsWith('files/')), ['environments/ID/update/preview', 'environments/ID/update'])
   await p.keyboard.press('Escape')
@@ -456,56 +510,52 @@ async function phpVersion(lab, site) {
   assert.equal(await p.getByText('Newer PHP image available').count(), 0)
 }
 
-// Checked files in a staging copy, and a copy of a kept folder. The copy itself
-// is simulated in the browser: the lab has none for a new site.
+// Checked files in a staging copy that first takes the data of a kept folder,
+// and their promotion.
 async function staging(lab, site) {
   const { p, sizes, base, check } = lab
   const { form, button } = updating(lab, site)
   const dialog = p.getByRole('dialog')
   const within = (name) => dialog.getByRole('button', { name, exact: true })
+  const action = (name) => p.getByRole('button', { name, exact: true }).first().click()
   const checked = async (check) => {
     await p.goto(base + site)
-    await p.getByRole('button', { name: 'Deploy', exact: true }).first().click()
+    await action('Deploy')
     await form.getByRole('radio', { name: /Add reviews/ }).check()
     if (check) await button('Check files').click()
     await form.getByText('Files checked', { exact: true }).waitFor()
   }
+  const confirm = async (name) => {
+    await within(name).waitFor()
+    if (await dialog.getByLabel('Operator password').count()) await dialog.getByLabel('Operator password').fill('fixture long password')
+    await within(name).click()
+    await dialog.getByText(/Succeeded/).first().waitFor({ timeout: 20000 })
+  }
+  const done = async () => {
+    await within('Done').click()
+    await dialog.waitFor({ state: 'detached' })
+  }
+  const tab = async (path = site) => {
+    await p.goto(base + path + '#staging')
+    await p.reload()
+  }
   // Without a copy the Staging tab opens with the review of a new one.
   await checked(true)
   await button('Try in staging').click()
-  await dialog.getByLabel('Staging domain').waitFor()
+  await dialog.getByLabel('Staging domain').fill('stage-git.test')
   assert.equal(new URL(p.url()).hash, '#staging')
-  await p.keyboard.press('Escape')
-
-  const id = site.split('/').at(-1), copy = '77777777-7777-4777-8777-777777777777'
-  const domain = 'stage.git.example.test', plan = { domain, revision: 2, requires: [], publish: false, planDigest: 'c'.repeat(64), config: 1, memoryMiB: 256, workers: 0, scheduler: false }
-  let revision = 2
-  const summary = () => ({ id: copy, domain, type: 'php', revision })
-  await p.route('**/environments/' + id + '/staging*', (r) => r.fulfill({ json: { environment: 'production', production: null, facts: { revision, config: 1, ledger: 'aligned', egress: 'blocked' },
-    copy: { ...summary(), clonedFrom: 3, productionChanged: false, database: 'separate', uploads: false } } }))
-  await p.route('**/environments/' + copy + '/sources', (r) => r.fulfill({ json: { environmentId: copy, repository: 'docker.io/keelstead/php', origins: [], truncated: false } }))
-  // The check is still there, so nobody checks again.
-  await checked(false)
-  await button('Try in staging').click()
-  await dialog.getByText('9999999 · PHP 8.5').waitFor()
-  assert.equal(await dialog.getByLabel('Image digest').count(), 0)
-  assert.equal(await dialog.getByLabel('Folder', { exact: true }).count(), 0)
-  await p.route('**/environments/' + copy + '/stage-launch/preview', (r) => r.fulfill({ json: { ...plan, action: 'stage-launch', targetCode: { files: '7'.repeat(64), origin: 'github', name: 'team/shop', revision: '9'.repeat(40), phpVersion: '8.5' } } }))
-  const asked = p.waitForRequest((r) => r.url().endsWith('/stage-launch/preview'))
   await within('Review').click()
-  assert.deepEqual(Object.keys((await asked).postDataJSON()), ['preparedId'])
-  await dialog.getByText('team/shop · 9999999 · PHP 8.5').waitFor()
-  await sizes('files-staging', async () => {})
-  await p.keyboard.press('Escape')
+  await confirm('Prepare staging')
+  await done()
+  await tab()
+  await action('Create private copy')
+  await confirm('Create private copy')
+  await done()
 
-  // An unused copy can get the data of a kept folder.
-  revision = 0
-  let found = { entries: 3, bytes: 4096, refusal: 'writable_link', path: 'app/<b>current</b>' }
-  await p.route('**/environments/' + copy + '/stage-copy-uploads/preview', (r) => r.fulfill({ json: { ...plan, action: 'stage-copy-uploads', revision: 0, stageDomain: 'git.example.test', stageRevision: 3, copy: found } }))
-  await p.goto(base + site + '#staging')
-  await p.reload()
+  // An unused copy can get the data of a kept folder, once production is stopped.
+  await tab()
   const copies = p.waitForRequest((r) => r.url().endsWith('/stage-copy-uploads/preview'))
-  await p.getByRole('button', { name: 'Copy private files of storage', exact: true }).click()
+  await action('Copy private files of storage')
   assert.deepEqual((await copies).postDataJSON(), { path: 'storage' })
   await dialog.getByText('This folder has a link. A copy never follows or keeps one. Nothing was copied.').waitFor()
   await dialog.getByText('app/<b>current</b>').waitFor()
@@ -513,39 +563,104 @@ async function staging(lab, site) {
   assert(await dialog.locator('button[type=submit]').isDisabled())
   await check('files-staging-refused')
   await p.keyboard.press('Escape')
-  found = { entries: 100000, bytes: 1 << 30, unfinished: true }
-  await p.getByRole('button', { name: 'Copy private files of storage', exact: true }).click()
+  await action('Copy private files of storage')
+  await dialog.getByRole('alert').filter({ hasText: /Stop production/i }).waitFor()
+  assert(await dialog.locator('button[type=submit]').isDisabled())
+  await p.keyboard.press('Escape')
+  await p.goto(base + site + '#settings')
+  await action('Stop site')
+  await confirm('Stop site')
+  await done()
+  await tab()
+  await action('Copy private files of storage')
   await dialog.getByText(/This folder is large, so Keelstead has not looked at all of it yet/).waitFor()
   await dialog.getByLabel(/I agree to copy/).check()
-  assert(await dialog.locator('button[type=submit]').isEnabled())
   await sizes('files-staging-copy', async () => {})
+  await confirm('Copy private uploads')
+  await dialog.getByText('Private files copied. Production stays stopped until you start it again.').waitFor()
+  await done()
+  await p.goto(base + site + '#settings')
+  await action('Start site')
+  await p.getByRole('button', { name: 'Stop site', exact: true }).waitFor({ timeout: 20000 })
+
+  // The check is still there, so nobody checks again, and nobody approves the
+  // image that production already runs.
+  await checked(false)
+  await button('Try in staging').click()
+  await dialog.getByText('9999999 · PHP 8.5').waitFor()
+  assert.equal(await dialog.getByLabel('Image digest').count(), 0)
+  assert.equal(await dialog.getByLabel('Folder', { exact: true }).count(), 0)
+  const asked = p.waitForRequest((r) => r.url().endsWith('/stage-launch/preview'))
+  await within('Review').click()
+  assert.deepEqual(Object.keys((await asked).postDataJSON()), ['preparedId'])
+  const copy = (await asked).url().split('/').at(-3)
+  await dialog.getByText('team/shop · 9999999 · PHP 8.5').waitFor()
+  await sizes('files-staging', async () => {})
+  await confirm('Staging · Deploy privately')
+  await done()
+  await p.goto(base + '/environments/' + copy + '#settings')
+  await action('Test in staging')
+  await within('Review').click()
+  await confirm('Staging · Activate locally')
+  await done()
+
+  // What the server says when a promotion cannot begin, and when it stopped.
+  const run = async () => {
+    await tab()
+    await action('Run checks')
+  }
+  const reasons = { prepared_changed: 'The files of the staging copy changed. Nothing was promoted.', removal_pending: 'Docker has not yet removed a version that failed.' }
+  for (const [code, text] of Object.entries(reasons)) {
+    writeFileSync('/tmp/refuse-stage-promote', code)
+    await run()
+    await dialog.getByRole('alert').filter({ hasText: text }).waitFor()
+    await within('Cancel').click()
+    await dialog.waitFor({ state: 'detached' })
+  }
+  const promote = async () => {
+    await run()
+    await within('Review promotion').click()
+    await dialog.getByText('team/shop · 9999999 · PHP 8.5').first().waitFor()
+    await dialog.getByRole('checkbox', { name: /^I confirm/ }).check()
+    for (const [name, text] of [[/^Type .* to confirm/, 'git.example.test'], ['Operator password', 'fixture long password']])
+      if (await dialog.getByLabel(name).count()) await dialog.getByLabel(name).fill(text)
+    await within('Promote release').click()
+  }
+  for (const [code, text] of Object.entries(reasons)) {
+    writeFileSync('/tmp/fail-stage-promote', code)
+    await promote()
+    await dialog.getByText(text, { exact: false }).first().waitFor({ timeout: 20000 })
+    assert.equal(await dialog.getByText(code).count(), 0)
+    if (code === 'removal_pending') await sizes('files-promotion-waits', async () => {})
+    await done()
+  }
+  await promote()
+  await dialog.getByText(/Succeeded/).first().waitFor({ timeout: 20000 })
+  await done()
+
+  // What stays of a site from files after it is retired.
+  await p.goto(base + '/environments/' + copy + '#settings')
+  await action('Retire site')
+  await dialog.getByText(/The online version, kept folders, databases, history and backups remain\. Earlier versions, and checked files that were never deployed, are removed later\./).waitFor()
+  await sizes('files-retire', async () => {})
   await p.keyboard.press('Escape')
-  await p.unrouteAll()
 }
 
 // Backups that lack files of kept folders. A site chooses their names.
-async function keptWarnings({ p, base, site, sizes }) {
-  const kept = [{ site: 'northline.app', folder: 'storage', count: 5, notSaved: 3, changed: 2, files: [
-    { path: 'app/<img src=x>', reason: 'link', text: 'not saved: a link', saved: false }, { path: 'app.log', reason: 'changed', text: 'saved while it changed', saved: true }] }]
-  const point = (n, more) => ({ id: String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12), completedAt: '2026-12-28T02:15:09Z', sizeBytes: 5 << 20, offsite: false, check: 'passed', ...more })
-  const list = { items: [point(1, { kept }), point(2)], schedule: null }
-  await p.route('**/api/v1/environments/*/backups', (r) => r.fulfill({ json: list }))
-  const retired = [{ id: point(3).id, domain: 'old.example.test', type: 'php', environment: 'production', retiredAt: '2026-12-10T09:00:00Z', purgePending: false, kept: ['storage', 'app/<b>data</b>'] }]
-  await p.route('**/api/v1/server/backups', (r) => r.fulfill({ json: { ...list, offsite: 'missing', retired } }))
-  for (const [path, name] of [[site + '#backups', 'storage/app/<img src=x>'], ['/server#storage-backups/server-recovery-points', 'northline.app · storage/app/<img src=x>']]) {
+async function keptWarnings({ p, base, sizes }, site) {
+  for (const [path, name] of [[site + '#backups', 'storage/app/<img src=x>'], ['/server#storage-backups/server-recovery-points', 'zip.example.test · storage/app/<img src=x>']]) {
     await p.goto(base + path)
     if (path.startsWith('/env')) await openCard(p, 'recovery-points')
     await p.getByText('3 files were not saved', { exact: true }).click()
     await p.getByText(name, { exact: true }).waitFor()
     await p.getByText('2 files more').waitFor()
     await p.getByText('2 files changed while they were saved', { exact: true }).waitFor()
+    // One backup lacks files, the other shows nothing.
     assert.equal(await p.locator('.keptFiles').count(), 2)
   }
-  // One backup lacks files, the other shows nothing.
   await sizes('files-backup-warnings', async () => {})
   await p.goto(base + '/server#storage-backups/retired-sites')
-  await p.getByRole('button', { name: 'Purge review', exact: true }).click()
+  await p.locator('tr').filter({ hasText: 'stage.old.test' }).getByRole('button', { name: 'Purge review', exact: true }).click()
   await p.getByRole('dialog').getByText(/Kept folders with data: storage, app\/<b>data<\/b>\./).waitFor()
   await p.keyboard.press('Escape')
-  await p.unrouteAll()
 }

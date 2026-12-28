@@ -37,6 +37,7 @@ async function run(engine) {
   }
   const check = async (screen, capture = true) => {
     await p.waitForTimeout(200)
+    for (const box of await p.locator('.ksModal').all()) assert.equal(await box.getAttribute('aria-modal'),'true',screen)
     // The preview's sample fields never belong here.
     assert.equal(await p.getByText('Design review only').count()+await p.getByPlaceholder('Use a test password').count(),0,screen)
     // Inventory every unavailable button on each loaded screen. Synthetic

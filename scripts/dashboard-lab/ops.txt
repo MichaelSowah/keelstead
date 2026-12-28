@@ -37,10 +37,11 @@ var ops = struct {
 	commands map[string]*management.CommandState
 	planned  map[string][]management.PlannedCommand
 	results  map[string][]management.CommandResult
+	ended    map[string]bool // Data commands that finished with these files, although the deployment failed.
 	cron     map[string][]*labCron
 	workers  map[string]map[string]management.ProcessGroup
 }{names: map[string][]management.Domain{}, routing: map[string]*labRouting{}, commands: map[string]*management.CommandState{},
-	planned: map[string][]management.PlannedCommand{}, results: map[string][]management.CommandResult{}, cron: map[string][]*labCron{},
+	planned: map[string][]management.PlannedCommand{}, results: map[string][]management.CommandResult{}, ended: map[string]bool{}, cron: map[string][]*labCron{},
 	workers: map[string]map[string]management.ProcessGroup{}}
 
 // A stand-in with another shape would be ignored without a word.
@@ -249,6 +250,9 @@ func (h demoHost) opsPlan(p *management.DeploymentPlan, id, op string, in manage
 			return nil
 		}
 		planCommands(id, p, labSet(v), v.Set, v.Approved, in.Omit)
+		for i, c := range p.Commands {
+			p.Commands[i].Finished = ops.ended[labVersion(in.Prepared)+c.Text]
+		}
 		runs := slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Include })
 		if runs && !v.Approved {
 			return Refusal("commands_unapproved")
@@ -384,6 +388,9 @@ func (h demoHost) opsFinish(job, id, op string) (out Result) {
 				}
 			}
 			ops.results[job] = append(ops.results[job], r)
+		}
+		for _, r := range ops.results[job] {
+			ops.ended[labVersion(in.Prepared)+r.Text] = in.Prepared != "" && r.State == "done" && !r.File && out.State == Failed
 		}
 	case "rollback":
 		if rows, done := ops.results[job]; !done {

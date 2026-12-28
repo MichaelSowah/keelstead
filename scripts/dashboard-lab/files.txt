@@ -240,6 +240,7 @@ type labSite struct {
 	tried    bool
 	last     string // The last job that ended.
 	unmade   bool   // The last rollback could not make its files.
+	stopped  bool
 	folders  []management.FolderRow
 	unused   []management.UnusedFolder
 	releases []management.Release // The oldest first.
@@ -264,18 +265,34 @@ func labFolder(w management.WritableFolder) management.FolderRow {
 	return r
 }
 
-// add makes the files of a check the ones that are online. The server keeps
-// those of two versions.
-func (s *labSite) add(c *labCheck, label string) {
-	code := management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP}
+func (c *labCheck) code() *management.Code {
+	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP}
 	if c.Commit != nil {
 		code.Origin, code.Name, code.Revision = "github", c.Repository, c.Commit.ID
 	}
+	return code
+}
+
+// labVersion are the files of a check. Another check can find the same ones.
+func labVersion(check string) string {
+	sent.Lock()
+	defer sent.Unlock()
+	if c := sent.checks[check]; c != nil {
+		code := c.code()
+		return code.Name + code.Revision
+	}
+	return ""
+}
+
+// add makes the files of a check the ones that are online. The server keeps
+// those of two versions.
+func (s *labSite) add(c *labCheck, label string) {
+	code := c.code()
 	s.php, s.commit = c.PHP, code.Revision
 	for i := range s.releases {
 		s.releases[i].Live, s.releases[i].Kept = false, new(i == len(s.releases)-1)
 	}
-	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: "deploy", Visibility: "public", Source: "operator", Live: true, Label: label, Code: &code, Kept: new(true)})
+	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: "deploy", Visibility: "public", Source: "operator", Live: true, Label: label, Code: code, Kept: new(true)})
 }
 
 // labRollback is a rollback to the version before. The first one always stops
@@ -326,6 +343,7 @@ func labFilesPlan(id, op string, in management.Selection, p *management.Deployme
 	sent.Lock()
 	defer sent.Unlock()
 	c, s := sent.checks[in.Prepared], fileSites.m[id]
+	owner, copied := copyOf(id)
 	switch op {
 	case management.SaveSource:
 		old := s.source
@@ -348,11 +366,14 @@ func labFilesPlan(id, op string, in management.Selection, p *management.Deployme
 	if in.Prepared == "" {
 		return nil
 	}
-	if s == nil || c == nil || c.Site != id || c.now().State != "ready" || c.Changed != "" {
+	if s == nil || c == nil || c.Site != owner || c.now().State != "ready" || c.Changed != "" {
 		return Refusal("prepared_changed")
 	}
 	v := c.now()
 	p.Project, p.CurrentPHP, p.Release, p.Repository, p.Writable = &v, s.php, "sha256:"+strings.Repeat("8", 64), "docker.io/keelstead/php", []management.WritableFolder{}
+	if copied != nil {
+		p.TargetCode, p.CurrentPHP = c.code(), ""
+	}
 	for _, f := range s.folders {
 		p.Writable = append(p.Writable, f.WritableFolder)
 	}
@@ -368,7 +389,10 @@ func labFilesDone(job, id, op string, in management.Selection) {
 		return
 	}
 	s.last = job
+	labCopyDone(id, op, in)
 	switch op {
+	case "stop", "start":
+		s.stopped = op == "stop"
 	case "update":
 		if c != nil {
 			s.add(c, in.Label)
@@ -389,6 +413,127 @@ func labFilesDone(job, id, op string, in management.Selection) {
 	case management.DeleteFolder:
 		s.unused = slices.DeleteFunc(s.unused, func(f management.UnusedFolder) bool { return f.Path == in.Path })
 	}
+}
+
+// A staging copy of a site from files. Until a version was tried in it, it can
+// take the data of a kept folder.
+type labCopy struct {
+	id, domain, baseline string
+	candidate            *management.PrivateCandidate
+	check                *labCheck // What the candidate and the version online there came from.
+	looks                int
+}
+
+// By the site that was copied. The lock of the checks guards them too.
+var copies = map[string]*labCopy{}
+
+// copyOf finds the site of a copy. Every other site is its own.
+func copyOf(id string) (string, *labCopy) {
+	for prod, c := range copies {
+		if c.id == id {
+			return prod, c
+		}
+	}
+	return id, nil
+}
+
+func (h demoHost) labStaging(id string) *management.Staging {
+	sent.Lock()
+	defer sent.Unlock()
+	summary := func(id string) management.Summary {
+		return management.Summary{ID: id, Domain: created[id].Domain, Type: "php", Revision: int64(len(fileSites.m[id].releases))}
+	}
+	prod, c := copyOf(id)
+	out := &management.Staging{Environment: "staging"}
+	if c == nil {
+		if c = copies[id]; c == nil {
+			return nil
+		}
+		if out.Environment = "production"; c.id == "" {
+			out.BaselineID, out.StageDomain = c.baseline, c.domain
+			return out
+		}
+		out.Copy = &management.StageCopy{Summary: summary(c.id), ClonedFrom: summary(id).Revision, Database: "separate"}
+	} else {
+		out.Production = new(summary(prod))
+	}
+	out.Facts = &management.StageFacts{Revision: summary(c.id).Revision, Config: 1, Memory: 256, Ledger: "aligned", Egress: "blocked", Candidate: c.candidate}
+	if c.check != nil && out.Facts.Revision > 0 {
+		out.Facts.Release = &management.Artifact{Kind: "image", Digest: "sha256:" + strings.Repeat("8", 64), Folder: "public"}
+	}
+	return out
+}
+
+// labCopyPlan is what the review of a site from files and of its copy says about
+// the other one of the two.
+func labCopyPlan(id, op string, in management.Selection, p *management.DeploymentPlan, b *Binding) error {
+	sent.Lock()
+	defer sent.Unlock()
+	prod, c := copyOf(id)
+	if c == nil {
+		c = copies[id]
+	}
+	s := fileSites.m[prod]
+	if s == nil || c == nil || op == "stage-prepare" || !strings.HasPrefix(op, "stage-") {
+		return nil
+	}
+	live, from := int64(len(s.releases)), fileSites.m[c.id]
+	pair := &Pair{Version: 1, Production: prod, Stage: c.id, ProductionRevision: live, Baseline: c.baseline}
+	p.StageDomain, p.Baseline, b.Pair = created[prod].Domain, c.baseline, pair
+	if op == "stage-create" {
+		pair.Stage, pair.Claim, p.StageDomain = uuid.NewString(), in.StageDomain, in.StageDomain
+		return nil
+	}
+	pair.StageRevision, p.StageRevision, p.Visibility = int64(len(from.releases)), live, "local"
+	switch op {
+	case "stage-promote":
+		p.StageDomain, p.StageRevision, p.CurrentCode, p.TargetCode = c.domain, pair.StageRevision, s.releases[live-1].Code, c.check.code()
+		p.CurrentFolder, p.Folder = new("public"), new("public")
+	case "stage-copy-uploads":
+		b.Pair, b.Source = nil, &UploadSource{Version: 1, Production: prod, ProductionRevision: live, Baseline: c.baseline}
+		p.Copy = &management.FolderCopy{Entries: 100000, Bytes: 1 << 30, Unfinished: true}
+		if in.ReviewedPlan != "" {
+			return nil
+		}
+		if c.looks++; c.looks == 1 {
+			p.Copy = &management.FolderCopy{Entries: 3, Bytes: 4096, Refusal: "writable_link", Path: "app/<b>current</b>"}
+		} else if !s.stopped {
+			p.Copy = &management.FolderCopy{Entries: 40, Bytes: 5 << 20, Refusal: string(site.FoldersRunning)}
+		}
+	}
+	return nil
+}
+
+// labCopyDone does the same for a finished job.
+func labCopyDone(id, op string, in management.Selection) {
+	_, c := copyOf(id)
+	switch op {
+	case "stage-prepare":
+		copies[id] = &labCopy{domain: in.StageDomain, baseline: uuid.NewString()}
+	case "stage-create":
+		c, s := copies[id], fileSites.m[id]
+		c.id = uuid.NewString()
+		created[c.id] = management.Setup{Domain: c.domain, Type: "php"}
+		made := &labSite{source: s.source, folders: slices.Clone(s.folders), unused: []management.UnusedFolder{}}
+		for i := range made.folders {
+			made.folders[i].Bytes, made.folders[i].Used = new(int64), false
+		}
+		fileSites.m[c.id] = made
+	case "stage-launch":
+		c.check = sent.checks[in.Prepared]
+		c.candidate = &management.PrivateCandidate{ID: uuid.NewString(), Step: "ready", Artifact: management.Artifact{Kind: "image", Digest: "sha256:" + strings.Repeat("8", 64), Folder: "public"}}
+	case "stage-activate":
+		c.candidate, finished[id] = nil, true
+		fileSites.m[id].add(c.check, "")
+	case "stage-promote":
+		fileSites.m[id].add(copies[id].check, "")
+	}
+}
+
+// labKept are the kept folders in which a backup left something out.
+func labKept(name string) management.KeptWarnings {
+	return management.KeptWarnings{Kept: []management.KeptWarning{{Site: name, Folder: "storage", Count: 5, NotSaved: 3, Changed: 2, Files: []management.KeptFile{
+		{Path: "app/<img src=x>", Reason: "link", Text: "not saved: a link"}, {Path: "app.log", Reason: "changed", Text: "saved while it changed", Saved: true}}}}}
 }
 
 func (h demoHost) ManagementCommits(_ context.Context, id string, now, secrets bool) (management.CommitList, error) {
