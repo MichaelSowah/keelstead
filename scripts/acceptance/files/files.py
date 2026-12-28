@@ -1,0 +1,426 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Runs as root inside the disposable guest of ../folder/sites.sh only. PHP
+# projects go online from ZIP files, as the dashboard sends them.
+#   files.py whole    a small framework and a Laravel application, unchanged:
+#                     setup, updates, another PHP version, staging, promotion
+#                     and rollback, beside a site with a finished image
+#   files.py many     twenty deployments with steady disk use, and the clean-up
+#                     while a cron job and a container use an old version
+#   files.py kill N   kill the agent at every 4th write of an update, from N
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+import zipfile
+
+import setup
+import sites
+from setup import *
+
+STORE = pathlib.Path('/srv/keelstead/files')
+MIGRATE, SYNC = 'php glueful migrate:run --force', 'php glueful mail:sync-templates'
+WRITABLE = [{'path': 'storage', 'kind': 'kept'}, {'path': 'bootstrap/cache', 'kind': 'version'}]
+# An update without a backup must leave out the migration.
+QUICK = {'backup': False, 'omit': [0]}
+REPORT = 'php glueful report:long %d'
+
+
+class Large(Tagged):
+    """The PHP images stay in their files: together they are 750 MB."""
+
+    def do_GET(self):
+        found = sites.files.get(self.path.split('/')[-1])
+        if not found or not isinstance(found[1], tuple):
+            return super().do_GET()
+        media, (path, at, size) = found
+        self.send_response(200)
+        for name, value in [('Content-Type', media), ('Content-Length', str(size)), ('Docker-Content-Digest', self.path.split('/')[-1])]:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != 'HEAD':
+            with open(path, 'rb') as f:
+                f.seek(at)
+                while size:
+                    data = f.read(min(size, 1 << 20))
+                    self.wfile.write(data)
+                    size -= len(data)
+    do_HEAD = do_GET
+
+
+def offer(version):
+    path = LAB / 'extra' / ('php-%s.tar' % version)
+    with tarfile.open(path) as t:
+        blobs = {m.name: m for m in t if m.isfile()}
+
+        def text(name):
+            return t.extractfile(blobs[name]).read()
+        [entry] = json.loads(text('index.json'))['manifests']
+        body = text('blobs/' + entry['digest'].replace(':', '/'))
+        parsed = json.loads(body)
+        for v in [parsed['config'], *parsed['layers']]:
+            m = blobs['blobs/' + v['digest'].replace(':', '/')]
+            sites.files[v['digest']] = (v['mediaType'], (path, m.offset_data, m.size))
+        sites.files[entry['digest']] = (parsed.get('mediaType') or entry['mediaType'], body)
+
+
+class Console(Browser):
+    def __init__(self):
+        super().__init__()
+        run('systemctl', 'enable', '--now', 'keelstead-archive.socket')
+
+    def piece(self, path, data):
+        """One piece of a ZIP."""
+        name = self.host.split(':')[0]
+        sock = ssl.create_default_context(cafile=CA).wrap_socket(socket.create_connection(('127.0.0.1', 9443), timeout=20), server_hostname=name)
+        c = http.client.HTTPConnection(name, 9443)
+        c.sock = sock
+        c.request('POST', '/api/v1/' + path, data, {'Host': self.host, 'Cookie': '; '.join('%s=%s' % i for i in self.cookies.items()),
+                                                  'Origin': 'https://' + self.host, 'X-CSRF-Token': self.proof, 'Content-Type': 'application/octet-stream'})
+        r = c.getresponse()
+        body = r.read()
+        sock.close()
+        assert r.status == 200, (path, r.status, body[:300])
+
+    def upload(self, name, data):
+        status, up = self.call('POST', 'files/uploads', {'name': name, 'size': len(data)})
+        assert status == 200, (status, up)
+        size = up['pieceSize']
+        for n in range(0, len(data), size):
+            self.piece('files/uploads/%s/pieces/%d' % (up['id'], n // size), data[n:n + size])
+        status, up = self.call('POST', 'files/uploads/%s/finish' % up['id'], {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+        assert status == 200, (status, up)
+        return up['id']
+
+    def check(self, choice, env=None, wanted='ready'):
+        path = 'environments/%s/files/check' % env if env else 'files/checks'
+        status, got = self.call('POST', path, choice)
+        assert status == 200, (status, got)
+        for _ in range(1200):
+            if got['state'] in ('ready', 'refused', 'failed', 'stopped'):
+                break
+            time.sleep(.1)
+            status, got = self.call('GET', 'files/checks/' + got['id'])
+            assert status == 200, (status, got)
+        assert got['state'] == wanted, got
+        return got
+
+    def zipped(self, name, data=None, env=None, **more):
+        """Upload a ZIP and check it."""
+        if data is None:
+            data = (LAB / 'extra' / name).read_bytes()
+        return self.check({'source': 'files', 'uploadId': self.upload(name, data), **more}, env)
+
+
+def changed(release, more={}):
+    """The small project again, with another release and other files."""
+    out = io.BytesIO()
+    more = {'release.txt': '%s\n' % release, **more}
+    with zipfile.ZipFile(LAB / 'extra/glueful.zip') as old, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as new:
+        for i in old.infolist():
+            if i.filename not in more:
+                new.writestr(i.filename, old.read(i))
+        for path, body in more.items():
+            new.writestr(path, body)
+    return out.getvalue()
+
+
+def add(web, domain, check, **change):
+    """The form of a new site, sent as the page does."""
+    form = {**FORM, 'domain': domain, 'preparedId': check['id'], 'writableFolders': WRITABLE, 'workers': 0, 'scheduler': False, 'dailyBackup': '', 'memoryMiB': 256, **change}
+    form = {k: v for k, v in form.items() if v is not None}
+    status, plan = web.call('POST', 'environments/setup/preview', form)
+    assert status == 200 and plan['project']['id'] == check['id'], (status, plan)
+    assert SECRET not in json.dumps(plan)
+    return finish(web, 'environments/setup', 'setup', plan)
+
+
+def finish(web, path, op, plan):
+    key = str(uuid.uuid4())
+    if 'password' in plan['requires']:
+        status, reply = web.call('POST', 'reauth', {'environmentId': plan['environmentId'], 'operation': op, 'planDigest': plan['planDigest'], 'password': web.password}, key)
+        assert status == 204, (status, reply)
+    return send(web, path, plan, key=key)
+
+
+def small(web, domain, check, **change):
+    commands = {'migration': {'text': MIGRATE, 'limit': 5}, 'commands': [{'text': SYNC, 'limit': 5}]}
+    env, job = add(web, domain, check, preset='generic php', healthPath='/health', encryptionKey=None, migrate=False, commandSet=commands, **change)
+    assert job['state'] == 'succeeded' and job['committedRevision'] == 1, job
+    return env
+
+
+def act(web, op, env, choice={}, more={}):
+    _, job = web.submit(op, env, choice, more, 0)
+    assert job['state'] == 'succeeded', (op, job)
+    return job
+
+
+def page(domain, path='/'):
+    code, body = get(domain, path)
+    assert code == 200, (domain, path, code, body[-1500:])
+    got = json.loads(body)
+    assert (got['tool'], got['code']) == ('tool', 'closed'), got
+    return got
+
+
+def shows(domain, **want):
+    got = page(domain)
+    assert {k: got[k] for k in want} == want, (want, got)
+    return got
+
+
+def trees():
+    """The stored versions, without what is being made or on its way out."""
+    return sorted(p.name for p in STORE.iterdir() if not p.name.startswith('.'))
+
+
+def folders(env):
+    """What holds the files of a running container."""
+    ids = run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + env).stdout.split()
+    return [{m['Destination']: (m['Source'], m['RW']) for m in c['Mounts']} for c in json.loads(run('docker', 'inspect', *ids).stdout)]
+
+
+def deployment(domain):
+    return re.search(r'^Active deployment: (\S+)', ks('site', 'status', domain), re.M)[1]
+
+
+def steady(what, check, limit=60):
+    end = time.time() + limit
+    while time.time() < end:
+        got = check()
+        if got:
+            return got
+        time.sleep(.5)
+    raise SystemExit('FAIL never: %s: %r' % (what, trees()))
+
+
+def neighbor(web):
+    """A site with a finished image, as every release before this one made it."""
+    tags['bare'] = sites.publish('php', 1).split('@')[1]
+    env, job = create(web, 'image.test', 'bare', preset='generic php', healthPath='/', encryptionKey=None, database=False, migrate=False, workers=0, scheduler=False)
+    assert job['state'] == 'succeeded', job
+    return env
+
+
+def untouched(env):
+    status = re.sub(r'(?m)^Uptime:.*\n', '', ks('site', 'status', 'image.test'))
+    [[places]] = [[sorted(m) for m in folders(env)]]
+    return status, get('image.test'), places, run('docker', 'ps', '-q', '--no-trunc', '--filter', 'label=dev.keelstead.site=' + env).stdout
+
+
+def whole(web):
+    image = neighbor(web)
+    before = untouched(image)
+    first = web.zipped('shop.zip', changed(1), writableFolders=WRITABLE)
+    assert first['phpVersion'] == '8.5' and [p.split('/')[-1] for p in first['migrations']] == ['001_create_visits.php'], first
+    env = small(web, 'shop.test', first)
+    shows('shop.test', release='1', php='8.5', visits=0, templates=['1'])
+    assert page('shop.test', '/visit')['logged'] == 1
+    for path in ['/composer.json', '/../src/app.php', '/glueful', '/.env.example', '/storage/templates.txt', '/%2e%2e/release.txt']:
+        code, body = get('shop.test', path)
+        assert 'acme' not in body and 'namespace' not in body and '#!/usr' not in body, (path, code, body[:200])
+    [mounts] = folders(env)
+    assert not mounts['/app'][1] and mounts['/app/storage'][1] and mounts['/app/bootstrap/cache'][1] and mounts['/app'][0].startswith(str(STORE)), mounts
+    ok('a small framework from a ZIP to online, unchanged: migration, command, kept and own folders, closed code')
+
+    more = {'.env.example': 'APP_NAME=\nMAIL_HOST=\nMAIL_PASSWORD=\n', 'database/migrations/002_note.php': "<?php\nreturn 'alter table visits add note text';\n"}
+    second = web.zipped('shop.zip', changed(2, more), env)
+    status, plan = web.call('POST', 'environments/%s/update/preview' % env, {'preparedId': second['id'], 'backup': True})
+    assert status == 200 and [p.split('/')[-1] for p in plan['project']['migrations']] == ['002_note.php'], (status, plan)
+    said = json.dumps(plan['project']['notices'])
+    assert 'MAIL_HOST' in said and 'MAIL_PASSWORD' not in said, said
+    job = act(web, 'update', env, {'preparedId': second['id'], 'backup': True})
+    assert job['safetyBackup'], job
+    shows('shop.test', release='2', visits=1, logged=1, templates=['1', '2'])
+    ok('an update shows its new migration and the missing variable, and keeps the data and the kept folder')
+
+    other = web.check({'source': 'online', 'phpVersion': '8.6'}, env)
+    act(web, 'update', env, {'preparedId': other['id'], 'backup': True})
+    shows('shop.test', release='2', php='8.6', visits=1, logged=1)
+    act(web, 'rollback', env)
+    shows('shop.test', release='2', php='8.5', visits=1, logged=1)
+    # As with images, a second one returns to where the first one came from.
+    act(web, 'rollback', env)
+    shows('shop.test', release='2', php='8.6', visits=1, logged=1)
+    ok('the same files on PHP 8.6, and a rollback of the PHP version alone')
+
+    act(web, 'stage-prepare', env, {'stageDomain': 'stage.test'})
+    status, body = web.call('GET', 'environments/%s/staging' % env)
+    assert status == 200, body
+    act(web, 'stage-create', env, {'stageDomain': 'stage.test', 'baselineId': body['baselineId']})
+    stage = Site('stage.test').id()
+    third = web.zipped('shop.zip', changed(3, more), env)
+    act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
+    [[digest]] = query("select substr(image,instr(image,'@')+1) from candidates where job_id=?", deployment('shop.test'))
+    for choice in [{'digest': digest}, {'preparedId': third['id']}]:
+        act(web, 'stage-launch', stage, choice)
+        act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+    shows('stage.test', release='3', visits=0, logged=0)
+    shows('shop.test', release='2', visits=1, logged=1)
+    act(web, 'stage-promote', env, {}, {'schemaUnchanged': True})
+    shows('shop.test', release='3', visits=1, logged=1)
+    act(web, 'rollback', env)
+    shows('shop.test', release='2', visits=1, logged=1)
+    ok('a staging copy tries other files with its own data, and the promotion brings only the files')
+
+    laravel = web.zipped('laravel-1.zip', writableFolders=WRITABLE, phpVersion='8.4')
+    assert laravel['detected']['preset'] == 'laravel', laravel
+    env2, job = add(web, 'laravel.test', laravel, workers=1, scheduler=True, dailyBackup='02:00', memoryMiB=512)
+    assert job['state'] == 'succeeded', job
+    got = works('laravel.test', env2)
+    assert got['php'].startswith('8.4'), got
+    print('     Laravel %(laravel)s on PHP %(php)s' % got, flush=True)
+    check = web.zipped('laravel-2.zip', env=env2)
+    act(web, 'update', env2, {'preparedId': check['id'], 'label': 'Second', 'backup': True, 'migrate': True})
+    after = works('laravel.test', env2, '2', True)
+    assert after['key'] == got['key'] and after['migrations'] == got['migrations'] + 1, (got, after)
+    act(web, 'rollback', env2)
+    assert works('laravel.test', env2, '1', True)['php'].startswith('8.4')
+    act(web, 'rollback', env2)
+    check = web.check({'source': 'online', 'phpVersion': '8.5'}, env2)
+    act(web, 'update', env2, {'preparedId': check['id'], 'backup': True})
+    assert works('laravel.test', env2, '2', True)['php'].startswith('8.5')
+    act(web, 'rollback', env2)
+    assert works('laravel.test', env2, '2', True)['php'].startswith('8.4')
+    ok('a Laravel application from a ZIP to online, unchanged: migrations, worker, scheduler, update, PHP version, rollback')
+
+    status, body = web.call('GET', 'server/services')
+    assert status == 200, body
+    found = {v['phpVersion']: (v['state'], sorted(s['domain'] for s in v['sites'])) for v in body['phpVersions']}
+    assert found['8.6'] == ('installed', []) and {'shop.test', 'stage.test'} <= set(found['8.5'][1]) and found['8.4'][1] == ['laravel.test'], found
+    assert untouched(image) == before, (before, untouched(image))
+    ok('the page of runtimes names each site, and the site with a finished image is exactly as before')
+    silent()
+
+
+def used():
+    """Everything that a deployment can leave behind, in bytes."""
+    return sum(int(run('du', '-sxB1', str(p)).stdout.split()[0]) for p in [STORE, '/srv/keelstead/sites', '/var/lib/keelstead', '/var/lib/docker'] if os.path.exists(p))
+
+
+def many(web):
+    image = neighbor(web)
+    before = untouched(image)
+
+    def version(n):
+        # Eight megabytes that no other version has.
+        return changed(n, {'public/large.bin': os.urandom(8 << 20)})
+    env = small(web, 'shop.test', web.zipped('shop.zip', version(1), writableFolders=WRITABLE))
+    page('shop.test', '/visit')
+    # The check of the form keeps its files for a day.
+    [form_files] = trees()
+
+    def versions():
+        return [t for t in trees() if t != form_files]
+    sizes = []
+    for n in range(2, 22):
+        act(web, 'update', env, {'preparedId': web.zipped('shop.zip', version(n), env)['id'], **QUICK})
+        shows('shop.test', release=str(n), visits=1, logged=1)
+        steady('two versions after update %d' % n, lambda: len(versions()) == min(n - 1, 2))
+        sizes.append(used())
+    print('     MiB after each: ' + ' '.join(str(s >> 20) for s in sizes), flush=True)
+    assert max(sizes[4:]) - min(sizes[4:]) < 24 << 20 and sizes[-1] - sizes[4] < 12 << 20, sizes
+    waiting = [p for p in pathlib.Path('/srv/keelstead/sites').glob('*/*/*/*') if p.name.startswith('.')]
+    assert not waiting, waiting
+    act(web, 'rollback', env)
+    shows('shop.test', release='20')
+    ok('twenty deployments: two versions stay, and the disk use is steady')
+
+    # Another program still has an old version open, as a cron job or a backup.
+    [mounts] = folders(env)
+    old = mounts['/app'][0]
+    php = json.loads(run('docker', 'inspect', *run('docker', 'ps', '-q', '--filter', 'label=dev.keelstead.site=' + env).stdout.split()).stdout)[0]['Config']['Image']
+    held = run('docker', 'run', '-d', '--network=none', '-v', old + ':/app:ro', '-w', '/app', php, 'sleep', '3600').stdout.strip()
+    # A cron job that is still busy when the next version is deployed.
+    form = {'name': 'Report', 'schedule': '* * * * *', 'command': {'text': REPORT % 25, 'limit': 5}, 'on': True}
+    status, plan = web.call('POST', 'environments/%s/cron-save/preview' % env, {'cron': form})
+    assert status == 200, (status, plan)
+    key, body = str(uuid.uuid4()), {'cron': form, 'expectedRevision': plan.get('revision', 0), 'planDigest': plan['planDigest']}
+    if 'password' in plan['requires']:
+        assert web.call('POST', 'reauth', {'environmentId': env, 'operation': 'cron-save', 'planDigest': plan['planDigest'], 'password': web.password}, key)[0] == 204
+    status, reply = web.call('POST', 'environments/%s/cron-save' % env, body, key)
+    assert status in (200, 202) and ended(web, reply['jobId'])['state'] == 'succeeded', (status, reply)
+    for n in (30, 31, 32):
+        check = web.zipped('shop.zip', version(n), env)
+        now = page('shop.test')['release']
+        steady('a cron job of release ' + now, lambda: page('shop.test')['long'] == now, 130)
+        act(web, 'update', env, {'preparedId': check['id'], **QUICK})
+        got = shows('shop.test', release=str(n))
+        assert got['long'] in ('%s tool done' % now, str(n)), got
+        assert run('docker', 'exec', held, 'cat', '/app/release.txt').stdout == '20\n'
+    steady('the open version and two others', lambda: len(versions()) == 3)
+    assert os.path.exists(old)
+    ok('a deployment waits for the cron job of the old version, and the clean-up leaves what a container uses')
+    run('docker', 'rm', '-f', held)
+    act(web, 'update', env, {'preparedId': web.zipped('shop.zip', version(33), env)['id'], **QUICK})
+    steady('two versions', lambda: len(versions()) == 2)
+    assert not os.path.exists(old)
+    assert untouched(image) == before, (before, untouched(image))
+    ok('without the container the old version goes, and the site with a finished image is exactly as before')
+
+
+def killed(web, first):
+    image = neighbor(web)
+    before = untouched(image)
+    env = small(web, 'kill.test', web.zipped('shop.zip', changed('a'), writableFolders=WRITABLE))
+    [form_files] = trees()
+    page('kill.test', '/visit')
+    now, templates, hits, at, counts = 'a', ['a'], 0, first + 1, {}
+    while True:
+        new = 'r%d' % at
+        check = web.zipped('shop.zip', changed(new), env)
+        dead, job = web.submit('update', env, {'preparedId': check['id'], **({'backup': True} if at % 8 < 4 else QUICK)}, {}, at)
+        hits += dead
+        found = '%s/%s' % (job['state'], job['resultCode'])
+        counts[found] = counts.get(found, 0) + 1
+        for _ in range(300):
+            if not query('select 1 from jobs where finished_at is null'):
+                break
+            time.sleep(.2)
+        if job['state'] in ('succeeded', 'switched'):
+            now = new
+        else:
+            assert job['state'] == 'failed', (at, job)
+        settle(job, {})
+        got = shows('kill.test', release=now, visits=1, logged=1)
+        # The command that changes data ran once at most, for this version.
+        assert got['templates'][:len(templates)] == templates and got['templates'][len(templates):] in ([], [new]), (at, templates, got)
+        assert now != new or got['templates'][-1] == new, (at, got)
+        templates = got['templates']
+        waiting = record(Site('kill.test'))[3]
+        if waiting:
+            counts['left private'] = counts.get('left private', 0) + 1
+            ks('site', 'discard', 'kill.test', '--candidate=' + waiting[1])
+        [mounts] = folders(env)
+        assert pathlib.Path(mounts['/app'][0], 'release.txt').read_text().strip() == now, (at, mounts)
+        assert not run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.command').stdout, at
+        if not dead:
+            break
+        at += 4
+    act(web, 'update', env, {'preparedId': web.zipped('shop.zip', changed('last'), env)['id'], **QUICK})
+    steady('two versions after all stops', lambda: len([t for t in trees() if t != form_files]) == 2)
+    act(web, 'rollback', env)
+    shows('kill.test', release=now, visits=1, logged=1)
+    assert untouched(image) == before, (before, untouched(image))
+    print('     ' + '\n     '.join('%s: %d' % i for i in sorted(counts.items())), flush=True)
+    assert hits > 5, hits
+    ok('agent killed at %d writes from write %d: one version is online, whole, and its command ran once' % (hits, first + 1))
+
+
+def main():
+    mode = sys.argv[1]
+    # The other labs stop the first start at every moment.
+    sites.interrupted = lambda _: None
+    install('overlay2', True)
+    listen(5015, Large)
+    for version in ['8.4', '8.5', '8.6'] if mode == 'whole' else ['8.5']:
+        offer(version)
+    web = setup.operator = Console()
+    {'whole': whole, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    ks('site', 'reconcile')
+    ks('doctor')
+    print('FILES-OK')
+
+
+if __name__ == '__main__':
+    main()
