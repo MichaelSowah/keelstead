@@ -315,7 +315,9 @@ func (m SiteManager) sweepLeft(ctx context.Context, db *inventory.Store, h inven
 		return err
 	}
 	// A leftover, or a container that somebody changed, must not stop a repair.
-	_ = m.sweepUsed(ctx, list, time.Now())
+	walks := sweepWalks{}
+	defer walks.keep(nil)
+	_ = m.sweepUsed(ctx, list, time.Now(), walks)
 	return nil
 }
 

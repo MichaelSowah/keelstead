@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/activity"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // uploads is a site whose version has a folder for uploads, and what is in it.
@@ -241,5 +243,123 @@ func TestSweepBesideAnUpload(t *testing.T) {
 			return
 		default:
 		}
+	}
+}
+
+// passLimit ends after so many questions, like a pass whose time is over.
+type passLimit struct {
+	context.Context
+	left int
+}
+
+func (s *passLimit) Err() error {
+	if s.left--; s.left < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// Many new files come before the old ones, in the folder itself and in one
+// below it. Every pass looks at a part, and together they reach everything.
+func TestPassesReachEveryUpload(t *testing.T) {
+	u := newUploads(t)
+	old, empty := []string{}, []string{}
+	for i := range 40 {
+		old = append(old, fmt.Sprintf("old%02d", i), fmt.Sprintf("below/deep/old%02d", i))
+		empty = append(empty, fmt.Sprintf("gone%02d/x", i))
+	}
+	for _, name := range append(slices.Clone(old), empty...) {
+		u.put(name)
+	}
+	time.Sleep(30 * time.Millisecond)
+	before := time.Now()
+	time.Sleep(30 * time.Millisecond)
+	want := []string{"below", "below/deep"}
+	for i := range 1500 {
+		for _, name := range []string{fmt.Sprintf("new%04d", i), fmt.Sprintf("below/deep/new%04d", i)} {
+			u.put(name)
+			want = append(want, name)
+		}
+	}
+	walk := &sweepWalk{}
+	passes := 0
+	// While files are removed, macOS can leave some out of the list of names. So
+	// the whole folder is walked more than once.
+	for rounds := 0; rounds < 4; passes++ {
+		if passes > 60 {
+			t.Fatal("no end")
+		}
+		if len(*walk) == 0 {
+			dir, err := os.Open(u.dir)
+			must(t, err)
+			*walk = sweepWalk{{dir: dir}}
+			rounds++
+		}
+		if err := walk.pass(&passLimit{t.Context(), 400}, before); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		for _, l := range *walk {
+			if len(l.names) > uploadNames {
+				t.Fatal("read", len(l.names), "names at once")
+			}
+		}
+	}
+	walk.close()
+	u.has(want...)
+}
+
+// Between two passes the site can use a folder that was old.
+func TestFolderUsedBetweenTwoPasses(t *testing.T) {
+	for _, used := range []bool{false, true} {
+		u := newUploads(t)
+		u.put("work/one")
+		u.put("work/two")
+		time.Sleep(30 * time.Millisecond)
+		before := time.Now()
+		time.Sleep(30 * time.Millisecond)
+		dir, err := os.Open(u.dir)
+		must(t, err)
+		walk := &sweepWalk{{dir: dir}}
+		// Two steps for the names and the folder, two for its names and one file.
+		if err := walk.pass(&passLimit{t.Context(), 4}, before); !errors.Is(err, context.DeadlineExceeded) || len(*walk) != 2 {
+			t.Fatal(err, len(*walk))
+		}
+		want := []string{}
+		if used {
+			u.put("work/three")
+			must(t, os.Remove(filepath.Join(u.dir, "work/three")))
+			want = append(want, "work")
+		}
+		must(t, walk.pass(t.Context(), before))
+		u.has(want...)
+	}
+}
+
+// The agent remembers where it stopped until the version is gone.
+func TestWalksOfVersions(t *testing.T) {
+	u := newUploads(t)
+	u.put("phpNow")
+	u.docker.started = time.Now()
+	s := u.now()
+	s.Candidate = s.Active
+	dir, err := os.Open(u.dir)
+	must(t, err)
+	walks := sweepWalks{s.Active.ID: {{dir: dir, names: []string{"gone"}}}}
+	d, err := u.connect()
+	must(t, err)
+	must(t, sweepUsedFolder(&passLimit{t.Context(), 1 << 20}, d, s, u.dir, time.Now().Add(-time.Hour), walks))
+	if len(walks) != 0 {
+		t.Fatal("a finished walk stays")
+	}
+	dir, err = os.Open(u.dir)
+	must(t, err)
+	walks[s.Active.ID] = &sweepWalk{{dir: dir}}
+	walks.keep([]site.Site{s})
+	if len(walks) != 1 {
+		t.Fatal("forgot a walk")
+	}
+	walks.keep(nil)
+	if err := dir.Close(); len(walks) != 0 || !errors.Is(err, os.ErrClosed) {
+		t.Fatal(walks, err)
 	}
 }

@@ -6,8 +6,11 @@ package host
 import (
 	"context"
 	"errors"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -20,17 +23,22 @@ import (
 // clock was set back meanwhile, and none takes this long.
 var uploadRest = time.Hour
 
+// sweepWalks are the walks that a pass did not finish, by version.
+type sweepWalks map[string]*sweepWalk
+
 // keepUploadsShort removes at every tick what uploads left. PHP removes the
 // file of an upload at the end of its request, but not when its container is
 // killed, and Docker then starts the same container with the same folder.
 func (m SiteManager) keepUploadsShort(ctx context.Context, tick <-chan time.Time) {
+	walks := sweepWalks{}
+	defer walks.keep(nil)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-tick:
 			m.sweepUnused(ctx)
-			_ = m.sweepUploads(ctx, now)
+			_ = m.goOnSweeping(ctx, now, walks)
 		}
 	}
 }
@@ -58,6 +66,14 @@ func (m SiteManager) sweepUnused(ctx context.Context) {
 // sweepUploads empties the folders in use. It needs no lock, because it only
 // removes what an earlier run of the same container left.
 func (m SiteManager) sweepUploads(ctx context.Context, now time.Time) error {
+	walks := sweepWalks{}
+	defer walks.keep(nil)
+	return m.goOnSweeping(ctx, now, walks)
+}
+
+// goOnSweeping does the same and leaves in walks what the next pass goes on
+// with.
+func (m SiteManager) goOnSweeping(ctx context.Context, now time.Time, walks sweepWalks) error {
 	if _, err := os.Lstat(m.host.treeRoot()); err != nil {
 		return nil
 	}
@@ -68,7 +84,8 @@ func (m SiteManager) sweepUploads(ctx context.Context, now time.Time) error {
 	}); err != nil {
 		return err
 	}
-	return m.sweepUsed(ctx, list, now)
+	walks.keep(list)
+	return m.sweepUsed(ctx, list, now, walks)
 }
 
 // withUploads lists the versions with a web container and a folder for uploads.
@@ -93,11 +110,22 @@ func withUploads(db *inventory.Store, h inventory.Server) (list []site.Site, err
 	return list, err
 }
 
-func (m SiteManager) sweepUsed(ctx context.Context, list []site.Site, now time.Time) (err error) {
+// keep ends the walks of all other versions.
+func (w sweepWalks) keep(list []site.Site) {
+	maps.DeleteFunc(w, func(id string, walk *sweepWalk) bool {
+		gone := !slices.ContainsFunc(list, func(s site.Site) bool { return s.Candidate.ID == id })
+		if gone {
+			walk.close()
+		}
+		return gone
+	})
+}
+
+func (m SiteManager) sweepUsed(ctx context.Context, list []site.Site, now time.Time, walks sweepWalks) (err error) {
 	var d candidateEngine
 	for _, s := range list {
 		dir := filepath.Join(m.host.sites, s.ApplicationID, s.ID, temporaries, s.Candidate.ID)
-		if entries, e := os.ReadDir(dir); e != nil || len(entries) == 0 {
+		if !hasEntries(dir) {
 			continue
 		}
 		if d == nil {
@@ -106,12 +134,22 @@ func (m SiteManager) sweepUsed(ctx context.Context, list []site.Site, now time.T
 			}
 			defer d.Close()
 		}
-		err = errors.Join(err, sweepUsedFolder(ctx, d, s, dir, now))
+		err = errors.Join(err, sweepUsedFolder(ctx, d, s, dir, now, walks))
 	}
 	return err
 }
 
-func sweepUsedFolder(ctx context.Context, d candidateEngine, s site.Site, dir string, now time.Time) error {
+func hasEntries(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	names, _ := f.Readdirnames(1)
+	return len(names) > 0
+}
+
+func sweepUsedFolder(ctx context.Context, d candidateEngine, s site.Site, dir string, now time.Time, walks sweepWalks) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	live, err := d.Inspect(ctx, s)
@@ -122,53 +160,116 @@ func sweepUsedFolder(ctx context.Context, d candidateEngine, s site.Site, dir st
 	if live.StartedAt.Before(before) {
 		before = live.StartedAt
 	}
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return nil
-	} else if err != nil {
-		return err
+	walk := walks[s.Candidate.ID]
+	if walk == nil {
+		fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		walk = &sweepWalk{{dir: os.NewFile(uintptr(fd), dir)}}
+		walks[s.Candidate.ID] = walk
 	}
-	return removeBefore(ctx, os.NewFile(uintptr(fd), dir), before, 0)
+	if err = walk.pass(ctx, before); len(*walk) == 0 {
+		delete(walks, s.Candidate.ID)
+	}
+	return err
 }
 
-// removeBefore removes what did not change since then. The site can write to
-// this folder at any moment, so every step starts at an open folder and follows
-// no link, and a folder with something newer in it stays.
-func removeBefore(ctx context.Context, dir *os.File, before time.Time, depth int) error {
-	defer dir.Close()
-	names, err := dir.Readdirnames(-1)
-	if errors.Is(err, unix.ENOENT) {
-		return nil // A request removed this folder meanwhile.
+// sweepWalk goes through a folder for uploads: the folder itself, and below it
+// the one that the walk is in. A pass has a limit, and the next one goes on
+// where it stopped. Otherwise many new files at the beginning would keep old
+// ones behind them for good.
+type sweepWalk []*sweepLevel
+
+type sweepLevel struct {
+	dir   *os.File
+	name  string
+	names []string // Read, but not looked at yet.
+	// old says that this folder can go once it is empty.
+	old bool
+	// left is its last change when a pass stopped.
+	left time.Time
+}
+
+// uploadNames is how many names are read at once. A site can have millions.
+const uploadNames = 1024
+
+func (w *sweepWalk) close() {
+	for _, l := range *w {
+		l.dir.Close()
 	}
-	if depth > 50 {
-		return err // No upload makes this. It goes with its version.
+	*w = nil
+}
+
+func (l *sweepLevel) changed() time.Time {
+	var st unix.Stat_t
+	if unix.Fstat(int(l.dir.Fd()), &st) != nil {
+		return time.Time{}
 	}
-	at := int(dir.Fd())
-	for _, name := range names {
+	return time.Unix(st.Ctim.Unix())
+}
+
+// pass removes what did not change since then. The site can write to this
+// folder at any moment, so every step starts at an open folder and follows no
+// link, and a folder with something newer in it stays.
+func (w *sweepWalk) pass(ctx context.Context, before time.Time) (err error) {
+	for _, l := range *w {
+		l.old = l.old && l.changed().Equal(l.left)
+	}
+	for len(*w) > 0 {
+		last := len(*w) - 1
+		l := (*w)[last]
 		if e := ctx.Err(); e != nil {
+			for _, l := range *w {
+				l.left = l.changed()
+			}
 			return errors.Join(err, e)
 		}
+		if len(l.names) == 0 {
+			var e error
+			if l.names, e = l.dir.Readdirnames(uploadNames); len(l.names) > 0 {
+				continue
+			}
+			// A request can also have removed this folder meanwhile.
+			if e != io.EOF && !errors.Is(e, unix.ENOENT) {
+				err = errors.Join(err, e)
+			}
+			l.dir.Close()
+			if *w = (*w)[:last]; l.old && last > 0 {
+				err = errors.Join(err, (*w)[last-1].remove(l.name, unix.AT_REMOVEDIR))
+			}
+			continue
+		}
+		name := l.names[0]
+		l.names = l.names[1:]
 		var st unix.Stat_t
-		if e := unix.Fstatat(at, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
+		if unix.Fstatat(int(l.dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 			continue // Gone meanwhile.
 		}
 		// Every write sets this time. A program can choose the other one.
 		old := time.Unix(st.Ctim.Unix()).Before(before)
-		flag := 0
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-			flag = unix.AT_REMOVEDIR
-			fd, e := unix.Openat(at, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-			if e != nil {
-				continue
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			if old {
+				err = errors.Join(err, l.remove(name, 0))
 			}
-			err = errors.Join(err, removeBefore(ctx, os.NewFile(uintptr(fd), name), before, depth+1))
-		}
-		if !old {
 			continue
 		}
-		if e := unix.Unlinkat(at, name, flag); e != nil && !errors.Is(e, unix.ENOENT) && !errors.Is(e, unix.ENOTEMPTY) && !errors.Is(e, unix.EEXIST) {
-			err = errors.Join(err, e)
+		if last > 50 {
+			continue // No upload makes this. It goes with its version.
 		}
+		if fd, e := unix.Openat(int(l.dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); e == nil {
+			*w = append(*w, &sweepLevel{dir: os.NewFile(uintptr(fd), name), name: name, old: old})
+		}
+	}
+	return err
+}
+
+func (l *sweepLevel) remove(name string, flag int) error {
+	err := unix.Unlinkat(int(l.dir.Fd()), name, flag)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+		return nil
 	}
 	return err
 }
