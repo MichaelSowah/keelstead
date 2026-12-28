@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func TestCIFiles(t *testing.T) {
@@ -69,4 +71,70 @@ func TestCIFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	last(two, other)
+}
+
+// Another version of the files that CI sent keeps their SHA-256. Otherwise the
+// next run of the workflow sends files that are online already.
+func TestCIFilesOfALaterVersion(t *testing.T) {
+	s, _, old := setupFixture(t, 34)
+	approvedSite(t, s, old.ServerID, "shop.test")
+	approvedSite(t, s, old.ServerID, "other.test")
+	key := strings.Repeat("1", 64)
+	r := rows{t, s}
+	of := func(c site.Candidate, want string) {
+		t.Helper()
+		if got, err := s.CIFilesOf(c.ID); err != nil || got != want {
+			t.Fatalf("%q, want %q, %v", got, want, err)
+		}
+	}
+	// ci makes a version from files that CI sent, and record says so.
+	ci := func(domain, digit, revision string) site.Site {
+		t.Helper()
+		v := commit(digit)
+		v.Tree.Origin, v.Tree.Revision = "ci", revision
+		item := reload(t, s, domain)
+		var err error
+		item.Candidate, err = s.BeginRelease(item, v, item.Revision)
+		workerCheck(t, err)
+		return switchedTo(t, s, readied(t, s, item))
+	}
+	record := func(item site.Site, sum string) string {
+		t.Helper()
+		v := CIFiles{ID: uuid.NewString(), SiteID: item.ID, Fingerprint: key, Expected: item.Revision, Revision: item.Active.Tree.Revision, SHA256: strings.Repeat(sum, 64)}
+		workerCheck(t, s.BeginCIFiles(v))
+		workerCheck(t, s.EndCIFiles(v.ID, item.Active.ID, ""))
+		return v.SHA256
+	}
+	one, two := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	shop := ci("shop.test", "a", one)
+	r.must(addKey, shop.ID, key, "active", 1, nil)
+	of(shop.Active, "")
+	sent := record(shop, "5")
+	of(shop.Active, sent)
+	shop = restarted(t, s, "shop.test", phpText(4))
+	of(shop.Active, sent)
+
+	// A promotion brings them from the staging copy, and back.
+	b, err := s.CloneBaseline(shop, "copy.test", 2, "")
+	workerCheck(t, err)
+	stage, err := s.AllocateStaging(shop, "copy.test", b.ID)
+	workerCheck(t, err)
+	workerCheck(t, s.Authorize(stage, "registry.test/shop"))
+	stage = reload(t, s, "copy.test")
+	stage.Candidate, err = s.BeginRelease(stage, shop.Active.Release(), 0)
+	workerCheck(t, err)
+	stage = switchedTo(t, s, readied(t, s, stage))
+	of(stage.Active, sent)
+
+	// The same files of another commit, or from somewhere else, or on another
+	// site are not what CI sent here.
+	of(ci("shop.test", "a", two).Active, "")
+	of(switchedTo(t, s, begun(t, s, "shop.test", "a")).Active, "")
+	of(ci("other.test", "a", one).Active, "")
+	// Sent again for this commit, the newest counts.
+	shop = ci("shop.test", "a", one)
+	of(shop.Active, sent)
+	again := record(shop, "6")
+	of(shop.Active, again)
+	of(restarted(t, s, "shop.test", phpText(5)).Active, again)
 }
