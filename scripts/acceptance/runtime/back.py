@@ -56,6 +56,12 @@ def swap(web, kept):
         now = c.rows()
     assert now == rows, ('rows changed by the start', [k for k in rows if rows[k] != now.get(k)])
     assert schemas() == [31, 7], schemas()
+    if kept == NEW:
+        # As docs/UPGRADE-v0.4.5.md says: one new warning, until this command.
+        first = not os.path.exists('/etc/keelstead-composer.nft')
+        warned = [line for line in run('keelstead', 'doctor', ok=False).stdout.splitlines() if line.startswith(('WARN', 'FAIL'))]
+        assert len(warned) == first and all('Composer cannot run on this server' in line for line in warned), warned
+        ks('network', 'protect', '--apply')
     assert 'WARN' not in ks('doctor')
     ks('agent', 'resume')
     signed_in(web)
