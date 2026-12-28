@@ -6,6 +6,9 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +16,36 @@ import (
 
 	"github.com/keelstead/keelstead/internal/host"
 )
+
+// The program goes on when the SSH connection is gone, also if it prints a step.
+func TestCIGoesOnWithoutItsConnection(t *testing.T) {
+	const fixture = "KEELSTEAD_LOST_CONNECTION"
+	if path := os.Getenv(fixture); path != "" {
+		defer withoutConnection()()
+		for range 3 {
+			_, _ = os.Stderr.WriteString("a step\n")
+			_, _ = os.Stdout.WriteString("an answer\n")
+		}
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "done")
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.Close()
+	defer write.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), fixture+"="+path)
+	cmd.Stdout, cmd.Stderr = write, write
+	_ = cmd.Run() // The test program cannot print its result either.
+	if _, err = os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCIRequest(t *testing.T) {
 	image := "ghcr.io/demo/api@sha256:" + strings.Repeat("a", 64)

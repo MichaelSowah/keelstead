@@ -75,6 +75,14 @@ func TestCIJobRequest(t *testing.T) {
 	if validSealed(Request{ID: id, Operation: "update", Domain: "one.test", ExpectedRevision: 3, CI: &in}, l.queue.id(t)) {
 		t.Fatal("sealed for the operator")
 	}
+	for op, want := range map[string]bool{"update": true, "restart": false, "rollback": false} {
+		if validSealed(Request{ID: id, Operation: op, Domain: "one.test", ExpectedRevision: 3, CI: &in}, CIActor) != want {
+			t.Fatal(op)
+		}
+	}
+	if validSealed(Request{ID: id, Operation: "update", Domain: "one.test", ExpectedRevision: 3}, CIActor) {
+		t.Fatal("sealed without what CI sent")
+	}
 	for _, m := range []Message{
 		{Version: "v0.4.5", Action: "ci", ID: id, CI: &in}, {Version: Version, Action: "ci", ID: id},
 		{Version: Version, Action: "ci", CI: &in}, {Version: Version, Action: "get", ID: id, CI: &in},
@@ -188,6 +196,12 @@ func TestCIJobBesideTheDashboard(t *testing.T) {
 	if j.State != "queued" {
 		t.Fatal(j)
 	}
+	// Two deployments of the dashboard leave room for a push too.
+	next.Key, next.Target = uuid.NewString(), uuid.NewString()
+	l.check(next, "accepted")
+	other := in
+	other.Site = uuid.NewString()
+	l.pushed(other)
 }
 
 // Jobs, the activity of a site and the audit log say that CI did it, and with

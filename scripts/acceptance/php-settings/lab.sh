@@ -135,7 +135,8 @@ for image in $IMAGES; do
   is "upload below the limit" "$(send 19)" "0 19922944 /keelstead/tmp tmp=0 disk=1 raw=0 fields=0"
   is "upload at the limit" "$(send 20)" "0 20971520 /keelstead/tmp tmp=0 disk=1 raw=0 fields=0"
   is "upload one byte above" "$(send 20+1)" "1 0 /- tmp=0 disk=0 raw=0 fields=0"
-  is "request above the POST limit" "$(send 23 | grep -o 'exceeds the limit of 23068672 bytes\|none 0.*' | tr '\n' ' ')" "exceeds the limit of 23068672 bytes none 0 - tmp=0 disk=0 raw=0 fields=0 "
+  # The image never shows a visitor what PHP says before the script begins.
+  is "request above the POST limit" "$(send 23)" "none 0 - tmp=0 disk=0 raw=0 fields=0"
   is "a large request without a form" "$(page -H 'Content-Type: application/octet-stream' --data-binary @/data/21 'http://127.0.0.1:8080/page.php?do=raw')" "none 0 - tmp=0 disk=1 raw=22020096 fields=0"
   is "nothing stays on the disk" "$(ls -A "$tmp")" ""
   inside curl -s -m 60 --limit-rate 6M -o /dev/null -F file=@/data/20 http://127.0.0.1:8080/page.php &

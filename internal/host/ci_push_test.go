@@ -368,6 +368,23 @@ func TestImagesWithoutTheSwitch(t *testing.T) {
 	} {
 		wantReason(t, try(x.now()), want)
 	}
+	wrong := x.g
+	wrong.Mode = "public"
+	if _, err = x.DeployCI(t.Context(), wrong, s.Repository+"@"+thirdDigest, 2); err == nil || !strings.Contains(err.Error(), "grant does not match") {
+		t.Fatal(err)
+	}
+	// A second image of the same key must not take the place of a running job.
+	short(t, &ciFollow, 200*time.Millisecond)
+	q := &pushQueue{}
+	x.tools.agent = q.call
+	_, err = x.DeployCI(t.Context(), x.g, s.Repository+"@"+thirdDigest, 2)
+	wantReason(t, err, CIStillRunning)
+	first := x.newest()
+	_, err = x.DeployCI(t.Context(), x.g, s.Repository+"@"+updateDigest, 2)
+	wantReason(t, err, CIBusy)
+	if x.newest() != first || sentBy(t, x.SiteManager, first).State != inventory.CIFilesRunning {
+		t.Fatal("lost the running job")
+	}
 	x.stopKey()
 	if _, err = x.DeployCI(t.Context(), x.g, s.Repository+"@"+thirdDigest, 2); !errors.Is(err, inventory.CIStoppedKey) {
 		t.Fatal(err)
