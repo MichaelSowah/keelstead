@@ -183,13 +183,13 @@ func (m SiteManager) openKeptFolders(db *inventory.Store, st site.Site, path str
 }
 
 // makeRoom moves away what a copy left that stopped before its record. No version
-// ever ran in this staging site, so it is nobody's data. sweepDrafts removes it.
+// ever ran in this staging site, so it is nobody's data. removeAway removes it.
 func (r *uploadRoots) makeRoom() error {
 	if r.folder == "" {
 		return nil
 	}
 	fd := int(r.place.Fd())
-	err := unix.Renameat(fd, r.name, fd, unmade+uuid.NewString())
+	err := unix.Renameat(fd, r.name, fd, away+uuid.NewString())
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}

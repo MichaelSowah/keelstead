@@ -6,14 +6,12 @@ package host
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -235,10 +233,11 @@ func (m SiteManager) unusedFolder(ctx context.Context, db *inventory.Store, s si
 	return list[i], err
 }
 
-// deleteFolder moves the data away, forgets it, and returns where it is now. The
-// caller removes it once the lock is free, because that can take long. After a
-// stop at any point the same deletion works again or the sweep ends it.
-func (m SiteManager) deleteFolder(ctx context.Context, db *inventory.Store, r agent.Request) (res agent.Result, moved string) {
+// deleteFolder puts the data away and forgets it. The caller removes it once the
+// lock is free, because that can take long. After a stop at any point the same
+// deletion works again.
+func (m SiteManager) deleteFolder(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+	moved := false
 	finish := func(res agent.Result) agent.Result {
 		if db.FinishRequest(res.State, res.Info) != nil {
 			return interrupted
@@ -251,24 +250,22 @@ func (m SiteManager) deleteFolder(ctx context.Context, db *inventory.Store, r ag
 			return folderRefusal(err)
 		}
 		dir := m.keptPath(s, f.Folder)
-		to := filepath.Join(filepath.Dir(dir), unmade+uuid.NewString())
-		if err = os.Rename(dir, to); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err = putAway(dir); err != nil {
 			return err
-		} else if err == nil {
-			moved = to
-			if err = syncFile(filepath.Dir(dir)); err != nil {
-				return err
-			}
+		}
+		moved = true
+		if err = syncFile(filepath.Dir(dir)); err != nil {
+			return err
 		}
 		return db.ForgetFolder(s, f.Path)
 	})
 	if err != nil {
-		if moved == "" {
-			return finish(deploymentRefusal(err)), ""
+		if !moved {
+			return finish(deploymentRefusal(err))
 		}
-		return interrupted, "" // The data is out of the site's way. Do not guess.
+		return interrupted // The data is out of the site's way. Do not guess.
 	}
-	return finish(agent.Result{State: agent.Success, Info: "complete"}), moved
+	return finish(agent.Result{State: agent.Success, Info: "complete"})
 }
 
 const (
@@ -309,38 +306,27 @@ func bytesBelow(ctx context.Context, dir *os.File, depth int) (total int64, err 
 	if depth > measureDepth {
 		return 0, errors.New("too many folders inside each other")
 	}
-	for {
-		names, end := dir.Readdirnames(256)
-		for _, name := range names {
-			if err = ctx.Err(); err != nil {
-				return 0, err
-			}
-			var st unix.Stat_t
-			if unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
-				continue // It is gone.
-			}
-			switch st.Mode & unix.S_IFMT {
-			case unix.S_IFREG:
-				total += int64(st.Blocks) * 512
-			case unix.S_IFDIR:
-				next, err := inspect.Child(dir, name)
-				if err != nil {
-					continue // The site moved it in this moment.
-				}
-				n, err := bytesBelow(ctx, next, depth+1)
-				next.Close()
-				if err != nil {
-					return 0, err
-				}
-				total += n
-			}
+	err = eachName(ctx, dir, func(name string) error {
+		var st unix.Stat_t
+		if unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return nil // It is gone.
 		}
-		if end == io.EOF {
-			return total, nil
-		} else if end != nil {
-			return 0, end
+		switch st.Mode & unix.S_IFMT {
+		case unix.S_IFREG:
+			total += int64(st.Blocks) * 512
+		case unix.S_IFDIR:
+			next, err := inspect.Child(dir, name)
+			if err != nil {
+				return nil // The site moved it in this moment.
+			}
+			defer next.Close()
+			n, err := bytesBelow(ctx, next, depth+1)
+			total += n
+			return err
 		}
-	}
+		return nil
+	})
+	return total, err
 }
 
 // ManagementFolders reads the writable folders of a site with their sizes.

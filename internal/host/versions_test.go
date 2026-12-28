@@ -478,7 +478,7 @@ func TestFolderNamesOfOurOwn(t *testing.T) {
 		}
 	}
 	kept := filepath.Join(h.host.sites, second.ID, second.ID, keptFolders)
-	must(t, sweepDrafts(kept))
+	must(t, sweepDrafts(t.Context(), kept))
 	if left, _ := os.ReadDir(kept); len(left) != 2 {
 		t.Fatal(left)
 	}
@@ -804,6 +804,7 @@ func TestFoldersStop(t *testing.T) {
 	again("a folder is gone", false)
 	must(t, os.RemoveAll(filepath.Join(base, madeFolders, key)))
 	again("nothing", false)
+	must(t, h.host.removeAway(t.Context(), time.Minute))
 	if left, _ := os.ReadDir(filepath.Join(base, madeFolders)); len(left) != 0 {
 		t.Fatal("left a draft", left)
 	}
