@@ -63,6 +63,7 @@ const (
 	NamedMount    = "mount"
 	NamedDeep     = "deep"
 	NamedName     = "name"
+	NamedReplaced = "replaced"
 	NamedChanged  = "changed"
 )
 
@@ -81,6 +82,8 @@ func (n Named) Text() string {
 		return "not saved: too many folders inside each other, or a very long path"
 	case NamedName:
 		return "not saved: its name is not valid text"
+	case NamedReplaced:
+		return "not saved: it became something else while the backup read it"
 	case NamedChanged:
 		return "saved while it changed, so it may be damaged; leave it out if it can be made again"
 	}
@@ -246,7 +249,7 @@ func (k *keptWalk) lost(at string, err error) error {
 	case errors.As(err, &code) && !slices.Contains([]unix.Errno{unix.ELOOP, unix.EXDEV, unix.EAGAIN, unix.ENOTDIR}, code):
 		return err
 	}
-	k.f.name(at, NamedChanged)
+	k.f.name(at, NamedReplaced)
 	return nil
 }
 
@@ -332,7 +335,7 @@ func (k *keptWalk) stage(dir *os.File, name, at string) (e *Entry, same bool, er
 		return nil, false, err
 	}
 	if before.Mode&unix.S_IFMT != unix.S_IFREG {
-		k.f.name(at, NamedChanged)
+		k.f.name(at, NamedReplaced)
 		return nil, false, nil
 	}
 	n, holes, short, err := stageFile(k.ctx, k.scratch, f, &before, 0)

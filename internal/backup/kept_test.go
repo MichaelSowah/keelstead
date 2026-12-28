@@ -160,10 +160,10 @@ func TestKeptFolderDuringCopy(t *testing.T) {
 			return errors.Join(os.WriteFile(file+".new", []byte("replaced"), 0600), os.Rename(file+".new", file))
 		}, 2, "replaced", nil},
 		"deleted":         {func(file string, _ int) error { return os.Remove(file) }, 1, "", nil},
-		"becomes a link":  {func(file string, _ int) error { return errors.Join(os.Remove(file), os.Symlink("/etc/passwd", file)) }, 1, "", []Named{{"sub/file", NamedChanged}}},
-		"becomes a pipe":  {func(file string, _ int) error { return errors.Join(os.Remove(file), unix.Mkfifo(file, 0600)) }, 1, "", []Named{{"sub/file", NamedChanged}}},
-		"becomes a dir":   {func(file string, _ int) error { return errors.Join(os.Remove(file), os.Mkdir(file, 0700)) }, 1, "", []Named{{"sub/file", NamedChanged}}},
-		"another name":    {func(file string, copies int) error { return os.Link(file, fmt.Sprint(file, copies)) }, 1, "", []Named{{"sub/file", NamedChanged}}},
+		"becomes a link":  {func(file string, _ int) error { return errors.Join(os.Remove(file), os.Symlink("/etc/passwd", file)) }, 1, "", []Named{{"sub/file", NamedReplaced}}},
+		"becomes a pipe":  {func(file string, _ int) error { return errors.Join(os.Remove(file), unix.Mkfifo(file, 0600)) }, 1, "", []Named{{"sub/file", NamedReplaced}}},
+		"becomes a dir":   {func(file string, _ int) error { return errors.Join(os.Remove(file), os.Mkdir(file, 0700)) }, 1, "", []Named{{"sub/file", NamedReplaced}}},
+		"another name":    {func(file string, copies int) error { return os.Link(file, fmt.Sprint(file, copies)) }, 1, "", []Named{{"sub/file", NamedReplaced}}},
 		"its folder goes": {func(file string, _ int) error { return os.RemoveAll(filepath.Dir(file)) }, 1, "", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
