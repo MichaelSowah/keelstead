@@ -178,7 +178,7 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 				"access_secrets ORDER BY id", "access_uses ORDER BY site_id,access_id")
 		}
 		if version >= inventory.CISchemaVersion {
-			orders = append(orders, "ci_keys ORDER BY site_id,fingerprint", "ci_commands ORDER BY site_id", "ci_address ORDER BY singleton", "release_php ORDER BY job_id")
+			orders = append(orders, "ci_keys ORDER BY site_id,fingerprint", "ci_commands ORDER BY site_id", "ci_address ORDER BY singleton", "release_php ORDER BY job_id", "ci_files ORDER BY id")
 		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {

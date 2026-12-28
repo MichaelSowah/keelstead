@@ -26,6 +26,7 @@ func retirementRules(version int) map[string]retirementRule {
 	rules := map[string]retirementRule{
 		"ci_keys":             {34, "delete", "site_id=sites.id", site},
 		"ci_commands":         {34, "delete", "site_id=sites.id", site},
+		"ci_files":            {34, "delete", "site_id=sites.id job_id=candidates.job_id", site},
 		"ci_address":          {34, "keep", "", ""},
 		"release_php":         {34, "delete", "job_id=candidates.job_id", candidate},
 		"access_secrets":      {33, "keep", "", ""},

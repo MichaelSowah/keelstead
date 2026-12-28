@@ -33,6 +33,11 @@ const NewestVersion = CISchemaVersion
 //
 // release_php belongs to a version, like its port. No row means that the image
 // decides, as before this schema.
+//
+// ci_files are the files that CI sent completely: what the sender says about
+// them, and what became of them. status answers from it after a lost
+// connection. A row stays with its version. Without one, a key keeps only its
+// newest.
 const ciKeysSchema = `
 CREATE TABLE ci_keys(
  site_id TEXT NOT NULL REFERENCES sites(id),
@@ -71,6 +76,18 @@ CREATE TABLE release_php(
  job_id TEXT PRIMARY KEY REFERENCES candidates(job_id),
  settings TEXT NOT NULL CHECK(json_valid(settings) AND length(CAST(settings AS BLOB))<=16384)
 ) STRICT;
+CREATE TABLE ci_files(
+ id TEXT PRIMARY KEY CHECK(length(id)=36),
+ site_id TEXT NOT NULL REFERENCES sites(id),
+ fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64 AND fingerprint NOT GLOB '*[^0-9a-f]*'),
+ expected_revision INTEGER NOT NULL CHECK(expected_revision>=0),
+ revision TEXT NOT NULL CHECK(length(revision) IN (40,64) AND revision NOT GLOB '*[^0-9a-f]*'),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+ state TEXT NOT NULL CHECK(state IN ('running','done','failed')),
+ reason TEXT NOT NULL DEFAULT '' CHECK(length(reason)<=32 AND reason NOT GLOB '*[^a-z_]*'),
+ job_id TEXT UNIQUE REFERENCES candidates(job_id),
+ CHECK((reason<>'')=(state='failed')), CHECK(state<>'done' OR job_id IS NOT NULL)
+) STRICT;
 PRAGMA user_version=34;`
 
 // removeCIKeys keeps the rows, so that these keys stay blocked.
@@ -101,7 +118,7 @@ func suspendCI(tx *sql.Tx, version int) error {
 	if err := endCILines(tx); err != nil || version < CISchemaVersion {
 		return err
 	}
-	_, err := tx.Exec(removeCIKeys + "; DELETE FROM ci_commands; DELETE FROM ci_address")
+	_, err := tx.Exec(removeCIKeys + "; DELETE FROM ci_commands; DELETE FROM ci_address; DELETE FROM ci_files WHERE job_id IS NULL")
 	return err
 }
 

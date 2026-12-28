@@ -20,7 +20,7 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
-var ciTables = []string{"ci_keys", "ci_commands", "ci_address", "release_php"}
+var ciTables = []string{"ci_keys", "ci_commands", "ci_address", "release_php", "ci_files"}
 
 // before34 is the last inventory that exists before this upgrade.
 func before34(t *testing.T) (*Store, string, site.Site) {
@@ -208,6 +208,8 @@ func TestCIUpgradeCrash(t *testing.T) {
 
 const addKey = "INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed,ends_at) VALUES(?,?,'laptop','ssh-ed25519 x',?,0,?,?)"
 
+const addFiles = "INSERT INTO ci_files(id,site_id,fingerprint,expected_revision,revision,sha256,state,job_id) VALUES(?,?,?,0,'0123456789012345678901234567890123456789','0123456789012345678901234567890123456789012345678901234567890123','running',?)"
+
 func TestCITablesRefuse(t *testing.T) {
 	s, _, old := setupFixture(t, 34)
 	a, b := earlierSite(t, s, old.ServerID, "a.test"), earlierSite(t, s, old.ServerID, "b.test")
@@ -216,6 +218,10 @@ func TestCITablesRefuse(t *testing.T) {
 	r.must(addKey, a.ID, one, "active", 1, nil)
 	r.must(addKey, a.ID, two, "waiting", 0, "2026-01-01T00:00:00Z")
 	version := ciRequest(t, s, a.ID, "actor", "local", "2026-01-01 00:00:00")
+	for range 2 {
+		r.must(addFiles, uuid.NewString(), a.ID, one, nil)
+	}
+	sent := func(change string) error { return r.add("UPDATE ci_files SET " + change) }
 	set := func(change string) error {
 		return r.add("UPDATE ci_keys SET "+change+" WHERE fingerprint=?", one)
 	}
@@ -236,6 +242,15 @@ func TestCITablesRefuse(t *testing.T) {
 		"a second address":           r.add("INSERT INTO ci_address(singleton,host,port) VALUES(2,'a',22)"),
 		"settings that are no JSON":  r.add("INSERT INTO release_php(job_id,settings) VALUES(?,'x')", version),
 		"settings of no version":     r.add("INSERT INTO release_php(job_id,settings) VALUES('x','{}')"),
+		"files of a missing site":    sent("site_id='x'"),
+		"files with a short commit":  sent("revision='abc'"),
+		"files without a SHA-256":    sent("sha256=''"),
+		"files with another state":   sent("state='online'"),
+		"a failure without a reason": sent("state='failed'"),
+		"a reason while it runs":     sent("reason='busy'"),
+		"a reason with a path":       sent("state='failed',reason='/etc'"),
+		"done without a version":     sent("state='done'"),
+		"two files for one version":  r.add("UPDATE ci_files SET job_id=?", version),
 		"commands of a missing site": r.add("INSERT INTO ci_commands(site_id,allowed) VALUES('x',1)"),
 	} {
 		if err == nil {
@@ -258,6 +273,7 @@ func fillCI(t *testing.T, s *Store, item site.Site, fingerprint string) {
 	job := r.job(item.ID, false)
 	r.must("INSERT INTO candidates(job_id,site_id,expected_revision,image) VALUES(?,?,0,'x')", job, item.ID)
 	r.must(`INSERT INTO release_php(job_id,settings) VALUES(?,'{"threads":2}')`, job)
+	r.must(addFiles, uuid.NewString(), item.ID, fingerprint, job)
 }
 
 func countCI(t *testing.T, db rowReader, table, id string) (n int) {
@@ -290,7 +306,7 @@ func TestCITablesPurge(t *testing.T) {
 	if versions != 1 || address != 1 {
 		t.Fatal(versions, address)
 	}
-	for _, name := range []string{"ci_keys", "ci_commands", "release_php"} {
+	for _, name := range []string{"ci_keys", "ci_commands", "release_php", "ci_files"} {
 		if gone, kept := countCI(t, tx, name, old.ID), countCI(t, tx, name, other.ID); gone != 0 || kept != 1 {
 			t.Errorf("%s: %d rows of the removed site, %d of the other", name, gone, kept)
 		}
@@ -303,9 +319,14 @@ func TestDeletedSiteBlocksCIKeys(t *testing.T) {
 	shop := earlierSite(t, s, old.ServerID, "shop.test")
 	fillCI(t, s, shop, strings.Repeat("1", 64))
 	rows{t, s}.must(addKey, shop.ID, strings.Repeat("2", 64), "waiting", 0, "2026-01-01T00:00:00Z")
+	rows{t, s}.must(addFiles, uuid.NewString(), shop.ID, strings.Repeat("1", 64), nil)
 	p, err := s.BeginRetirement(shop)
 	workerCheck(t, err)
 	workerCheck(t, s.Archive(p))
+	// A check that ends later must not change what a backup has saved.
+	if countCI(t, s.db, "ci_files", shop.ID) != 1 {
+		t.Fatal("a request without a version stays")
+	}
 	got := ciRows(t, s)
 	if len(got) != 2 || got[0].state != "removed" || got[1].state != "removed" || countCI(t, s.db, "ci_commands", shop.ID) != 0 {
 		t.Fatal(got)
@@ -321,10 +342,14 @@ func TestRestoreEndsCI(t *testing.T) {
 	r.must(addKey, shop.ID, strings.Repeat("2", 64), "waiting", 0, "2026-01-01T00:00:00Z")
 	r.must("INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,reason,old,installed) VALUES(?,?,'','','stopped','went_online',1,1)", shop.ID, strings.Repeat("3", 64))
 	r.must("INSERT INTO ci_address(singleton,host,port) VALUES(1,'203.0.113.4',22)")
+	r.must(addFiles, uuid.NewString(), shop.ID, strings.Repeat("1", 64), nil)
 	target, err := s.Server()
 	workerCheck(t, err)
 	target.ID, target.Job = uuid.NewString(), uuid.NewString()
 	workerCheck(t, s.Rebind(target, 1, key, vault.Generate(), uuid.NewString()))
+	if countCI(t, s.db, "ci_files", shop.ID) != 1 {
+		t.Fatal("a request of the old server stays")
+	}
 	got := ciRows(t, s)
 	if len(got) != 3 {
 		t.Fatal(got)
