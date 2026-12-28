@@ -88,6 +88,11 @@ func TestPurgeSiteFromFiles(t *testing.T) {
 	must(t, x.cleanVersions(t.Context()))
 	x.has(t, x.tree(files), true)
 	id := x.saves(t)
+	page, err := x.ManagementServerBackups(t.Context())
+	must(t, err)
+	if len(page.Retired) != 1 || !slices.Equal(page.Retired[0].Kept, []string{"storage/app"}) {
+		t.Fatalf("%+v", page.Retired)
+	}
 	p, err := x.purge.check(t.Context(), x.s.ID, id)
 	must(t, err)
 	shown := strings.Join(append(p.Preview.Resources, p.Remaining...), "\n")

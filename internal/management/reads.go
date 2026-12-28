@@ -520,14 +520,16 @@ type ServerBackups struct {
 }
 
 // RetiredSite is a retired environment kept for review. Environment is
-// production or staging; PurgePending is true while a purge is unfinished.
+// production or staging; PurgePending is true while a purge is unfinished. Kept
+// are the paths of the kept folders that still have data of a site from files.
 type RetiredSite struct {
-	ID           string `json:"id"`
-	Domain       string `json:"domain"`
-	Type         string `json:"type"`
-	Environment  string `json:"environment"`
-	RetiredAt    string `json:"retiredAt"`
-	PurgePending bool   `json:"purgePending"`
+	ID           string   `json:"id"`
+	Domain       string   `json:"domain"`
+	Type         string   `json:"type"`
+	Environment  string   `json:"environment"`
+	RetiredAt    string   `json:"retiredAt"`
+	PurgePending bool     `json:"purgePending"`
+	Kept         []string `json:"kept,omitempty"`
 }
 
 // DiskUsage splits the data disk into fixed categories: images, backups,

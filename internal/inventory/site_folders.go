@@ -48,6 +48,27 @@ const (
 	keptWithData = foldersOf + " AND kept=1 AND made_at IS NOT NULL ORDER BY path"
 )
 
+// RetiredKept has the paths of the kept folders with data of every retired site.
+func (s *Store) RetiredKept() (map[string][]string, error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT f.site_id,f.path FROM site_folders f JOIN archived_sites a ON a.site_id=f.site_id WHERE f.kept=1 AND f.made_at IS NOT NULL ORDER BY f.path")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kept := map[string][]string{}
+	for rows.Next() {
+		var id, path string
+		if err = rows.Scan(&id, &path); err != nil {
+			return nil, err
+		}
+		kept[id] = append(kept[id], path)
+	}
+	return kept, rows.Err()
+}
+
 func scanFolders(rows *sql.Rows) (list []SiteFolder, err error) {
 	for rows.Next() {
 		var f SiteFolder
