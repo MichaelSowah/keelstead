@@ -257,6 +257,14 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     void s.projects.load()
   }
   const omitted = (commands) => (commands || []).filter((x) => !x.include && !x.fileCommand).map((x) => x.position)
+  // A data command that already finished with this version still runs again.
+  // The form says so before it does, once for each command.
+  function repeats(listed, reviewed) {
+    const again = (listed || []).filter((row) => !row.fileCommand && row.include && !row.finished &&
+      reviewed.some((x) => !x.fileCommand && x.position === row.position && x.finished === true))
+    for (const row of again) row.finished = true
+    return again.length > 0
+  }
   const lineOf = (x) => [!!x.fileCommand, !!x.migration, x.text, x.limit]
   const folderOf = (x) => x.path + ' ' + x.kind
   const folders = (rows) => (rows || []).map(folderOf).sort().join('\n')
@@ -319,7 +327,11 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id } : { digest: resolved }), ...(label && { label }), ...serving.values,
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
         // Nothing runs that this form does not show.
-        { check: (x) => (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set) })
+        { check(x) {
+          const same = (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set)
+          if (same && repeats(listed, x.commands || [])) throw new Failure(409, 'commands_finished')
+          return same
+        } })
       stop()
       if (files) {
         // The site has its own copy now. Try again finds the same check.
@@ -334,6 +346,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       // The last migration failed or nobody knows how it ended. That is the
       // only reason why a saved command needs the password again.
       if (e.code === 'review_required' && e.plan?.retryMigration) return (plan.retryMigration = true)
+      if (e.code === 'commands_finished') return
       if (files && !plan.retry && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) return plan.project.expire(e.code)
       if (e.code === 'stale_plan' && !plan.retry) {
         const { signal } = new AbortController()

@@ -308,6 +308,17 @@ test('a migration after an unclear one asks for the password, once', async (t) =
   assert.equal(server.updates.length, 3)
   assert(!JSON.stringify([server.updates, plan]).includes('typed'))
 })
+test('a command that finished with this version is named before it runs again', async (t) => {
+  const { server, plan, update } = await openCommands(t)
+  server.plan = (action, body) => { const x = listed(action, body); for (const c of x.commands) c.finished = c.position > 0; return x }
+  plan.commands[2].include = false
+  await update.deploy({})
+  assert.deepEqual([server.updates.length, plan.error, update.busy], [1, '', false])
+  assert.deepEqual(plan.commands.map((x) => !!x.finished), [false, true, false])
+  // The next try goes on with the same choice.
+  await update.deploy({})
+  assert.deepEqual([server.updates.length, server.updates[2].omit], [3, [2]])
+})
 test('an older inventory keeps its own migration choice and names the upgrade', async (t) => {
   const { plan } = await openCommands(t, { set: 0, migration: null, commands: [], upgrade: 'keelstead inventory upgrade --to=32' })
   assert.deepEqual([plan.commands, plan.canSave], [undefined, false])

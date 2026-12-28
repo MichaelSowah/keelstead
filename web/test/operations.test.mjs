@@ -121,6 +121,10 @@ test('the result of a job names what happened', () => {
 })
 
 test('a promotion that stopped after its migration says what stays and why', () => {
+  // The files of a promotion were checked for its staging copy.
+  assert.match(jobResult('failed', 'prepared_changed', 'stage-promote'), /staging copy changed\. Nothing was promoted/)
+  assert.match(jobResult('failed', 'file_command_failed', 'stage-promote'), /nothing was promoted/)
+  assert.match(jobResult('failed', 'prepared_changed', 'update'), /Check the files again/)
   const said = (more) => jobResult('failed', 'migrated_not_switched', 'stage-promote', more)
   const main = 'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. '
   const backup = 'A verified backup was made before the migration. Find it under Backups.'

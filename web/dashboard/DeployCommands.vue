@@ -15,14 +15,15 @@ defineEmits(['include', 'backup', 'review'])
       <UButton type="button" variant="link" class="link" @click="$emit('review')">Open Deployments → Commands</UButton>
     </p>
     <p v-if="!commands.length">No commands saved.</p>
+    <template v-for="(cmd, i) in commands" :key="i">
     <UCheckbox
-      v-for="(cmd, i) in commands"
-      :key="i"
       :disabled="!approved||cmd.fileCommand"
       :model-value="cmd.include"
       :label="(cmd.fileCommand?'File command '+cmd.position:cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
       @update:model-value="$emit('include', i, $event)"
     />
+    <small v-if="cmd.finished" role="status">Already finished with this version. It runs again unless you leave it out.</small>
+    </template>
     <UCheckbox
       label="Back up first"
       :disabled="commands.some((c) => c.migration && c.include)"

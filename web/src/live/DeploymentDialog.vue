@@ -11,6 +11,7 @@ import { folderName, folderProblem, folderReview, upgradeCommand } from '../fold
 import { typeIndex } from '../../dashboard/data.js'
 import { nextDaily } from '../presentation'
 import { needs } from '../update'
+import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
 import { codeLabel, validCode } from '../files'
 import { folderCopy } from './folderCopy.js'
@@ -348,7 +349,7 @@ async function submit() {
     if (given && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) model.dropFiles()
     if (model.access && action === 'launch') locked.value = refusedAccess(e, approved.value)
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
-      : servingRefusal(e) || errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
+      : servingRefusal(e) || (Object.hasOwn(siteMessages(verb), e.code) ? siteMessages(verb)[e.code] : errors[e.code]) || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
   } finally {
     busy.value = model.sending = false
   }

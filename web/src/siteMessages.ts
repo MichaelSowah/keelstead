@@ -90,8 +90,14 @@ export const sourceMessages: Record<string, string> = {
 export const folderMessages: Record<string, string> = {
   invalid: 'The server did not accept these folders. Check each path.', not_found: 'This folder has no data any more. Refresh the page.', ...changed
 }
+// A promotion takes files that were checked for its staging copy.
+const promotionMessages: Record<string, string> = {
+  prepared_changed: 'The files of the staging copy changed. Nothing was promoted. Deploy them to staging again.',
+  file_command_failed: 'A command that creates files failed, so nothing was promoted. Production still runs its old version. The output says why.'
+}
 export function siteMessages(operation: string): Record<string, string> {
-  return /^(domain|certificate)-/.test(operation) ? domainMessages
+  return operation === 'stage-promote' ? promotionMessages
+    : /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages
       : operation === 'commands-save' ? commandMessages
         : operation.startsWith('cron') ? cronMessages
