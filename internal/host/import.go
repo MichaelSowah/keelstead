@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -152,6 +153,23 @@ type ImportPlan struct {
 	Kept []KeptWarning
 }
 
+// readRecords reads the rows of one site. Whoever made the archive decides how
+// many there are, so it refuses more than any site has.
+func readRecords(path string) ([]byte, error) {
+	st, err := os.Lstat(path)
+	if err == nil && st.Size() > 64<<20 {
+		err = errors.New("too large")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the records of the site: %w", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = inspect.FewValues(raw, 500_000)
+	}
+	return raw, err
+}
+
 func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
 	hidden := site.PreviewHost(domain)
 	if err = site.CheckCustomerDomain(domain); err != nil && !hidden {
@@ -290,7 +308,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 		}
-		raw, e := os.ReadFile(filepath.Join(sitePayload(tmp, src), "records.json"))
+		raw, e := readRecords(filepath.Join(sitePayload(tmp, src), "records.json"))
 		if e != nil {
 			return e
 		}

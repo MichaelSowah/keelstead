@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/keelstead/keelstead/internal/inspect"
 )
 
 // A backup keeps a tree as one stream: its list on the first line, then the
@@ -79,8 +81,16 @@ func readList(in *bufio.Reader, name string) (l List, err error) {
 		}
 	}
 	line = line[:len(line)-1]
-	if json.Unmarshal(line, &l) != nil || l.Digest() != name || !bytes.Equal(line, l.encode()) {
-		return List{}, errors.New("the list does not belong to these files")
+	other := errors.New("the list does not belong to these files")
+	if fmt.Sprintf("%x", sha256.Sum256(line)) != name {
+		return l, other
+	}
+	// Anybody can name a list of their own correctly, so count before decoding.
+	if inspect.FewValues(line, MaxFiles+1) != nil {
+		return l, fmt.Errorf("more than %d files and folders", MaxFiles)
+	}
+	if json.Unmarshal(line, &l) != nil || !bytes.Equal(line, l.encode()) {
+		return List{}, other
 	}
 	return l, l.check()
 }

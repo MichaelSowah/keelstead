@@ -6,12 +6,15 @@ package tree
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +168,36 @@ func TestLongList(t *testing.T) {
 	src := &endless{}
 	if _, err := Check(t.Context(), src, strings.Repeat("0", 64)); err == nil || src.read > listSize+1<<20 {
 		t.Fatal("read on without an end", src.read, err)
+	}
+}
+
+// A list costs little memory until it is known to be a small one.
+func TestForgedListInMemory(t *testing.T) {
+	sum := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	lists := map[string]string{
+		"empty entries": `{"Entries":[` + strings.Repeat("{},", (listSize-100)/3) + `{}],"Bytes":0}`,
+		"no entries":    `{"Entries":[` + strings.Repeat("null,", (listSize-100)/5) + `null],"Bytes":0}`,
+	}
+	for what, line := range lists {
+		for name, known := range map[string]string{"its name": sum(line), "another name": sum("x")} {
+			var before, after runtime.MemStats
+			src := strings.NewReader(line + "\n")
+			runtime.ReadMemStats(&before)
+			_, err := ReadList(src, known)
+			runtime.ReadMemStats(&after)
+			// All of it together, so the peak was lower.
+			if got := (after.TotalAlloc - before.TotalAlloc) >> 20; err == nil || got > 200 {
+				t.Error(what, name, got, "MiB", err)
+			}
+		}
+	}
+	// As many as there can be are still read.
+	var l List
+	for i := range MaxFiles {
+		l.Entries = append(l.Entries, Entry{Path: fmt.Sprintf("%05d,[{}", i), Kind: Folder})
+	}
+	if _, err := ReadList(bytes.NewReader(append(l.encode(), '\n')), l.Digest()); err != nil {
+		t.Fatal(err)
 	}
 }
 

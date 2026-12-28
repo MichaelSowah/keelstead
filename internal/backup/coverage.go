@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
 
@@ -175,6 +176,9 @@ func (m *Manifest) checkCoverage(data []byte) error {
 		return nil
 	}
 	var c CoverageV1
+	if err := inspect.FewValues(data, maxValues); err != nil {
+		return fmt.Errorf("malformed retirement coverage: %w", err)
+	}
 	if err := json.Unmarshal(data, &c); err != nil {
 		return errors.New("missing or malformed retirement coverage")
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
@@ -33,6 +34,10 @@ import (
 
 const maxManifest = 64 << 20
 const maxEntries = 250000
+
+// maxValues is what the lists of a manifest can have beside its members, such
+// as sites, versions and left-out folders.
+const maxValues = 100000
 const Archive = "archive.tar.age"
 
 type Revision struct {
@@ -325,6 +330,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			b, err := io.ReadAll(tr)
 			if err != nil {
 				return m, err
+			}
+			if err = inspect.FewValues(b, len(entries)+maxValues); err != nil {
+				return m, fmt.Errorf("invalid manifest: %w", err)
 			}
 			if err = json.Unmarshal(b, &m); err != nil {
 				return m, err
