@@ -1065,7 +1065,7 @@ Check your sites and take a new full backup. The upgrade restarts no site, reloa
 
 ## Inventory schema 34
 
-**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI, the place where PHP settings are stored, and what became of the files that CI sent. Until then the dashboard shows this command instead.
+**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI, the place where PHP settings are stored, the switch for the commands of CI, and what became of what CI sent. The queue stays at schema 7. If you return to v0.4.5 with the set from before the upgrade while a deployment of CI waits in the queue, the earlier agent does not run it and you can cancel it. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.4.5 cannot open schema 34.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 

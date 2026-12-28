@@ -48,7 +48,7 @@ A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not cou
 | State | Meaning |
 |---|---|
 | `waiting` | Not installed yet. It ends after 24 hours. You can discard it. |
-| `active` | It can read the status and deploy an image from the approved repository. |
+| `active` | It can read the status and deploy an image from the approved repository, or files to a site from files. |
 | `stopped` | It is refused at once with `stopped_key`, also in the middle of a deployment. If visitors are just being switched, they go back to the earlier version. |
 | `old` | It has a line made with `ci key`. It works as before, and you can stop it. With the reason `no_line`, it deployed before, but its line is gone. |
 
@@ -58,7 +58,7 @@ A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not cou
 - **Remove** a key as root with the command that the page shows. The key is blocked for good first, then its line is taken out. If someone puts the line back by hand, it opens nothing. The command also takes out a line that the list does not know, for example after an interrupted installation. If one half fails, it does the other half and says so.
 - **The log** in the dashboard names the fingerprint of the key for every change. A key is not added or installed if its entry cannot be written.
 - **A restore of the server ends every key**, also those made with `ci key` and also when the backup is older than schema 34. The lines can still be in root's file if it is the same machine, but they open nothing. Add new keys, or run `ci key` again and use the line it prints. That line works at once, so the command writes it to the log first, and prints none if it cannot. A single site that you import gets a new ID, so earlier lines never fit it. This needs a restore done with v0.4.6 or later. An older version does not know what was stopped since, so take the lines out of root's file yourself before you restore with it.
-- **Run saved commands** can be switched on for a site, with a password. This version only stores the choice.
+- **Run saved commands** can be switched on for a site, with a password. See [commands that change data](#commands-that-change-data).
 
 ### Where the values belong at GitHub
 
@@ -127,7 +127,7 @@ The SSH service must stay as it is for this. Keelstead never loosens it. If root
 
 ### A site from PHP files
 
-**New in v0.4.6. The last step, putting the version online, is not connected yet and answers `needs_operator`.** The page of such a site has `kind` `files` and its own workflow. There is no image, no `IMAGE_REPOSITORY` and no file to copy except the workflow.
+**New in v0.4.6.** The page of such a site has `kind` `files` and its own workflow. There is no image, no `IMAGE_REPOSITORY` and no file to copy except the workflow.
 
 1. At GitHub, make the environment with the name in `environment`, which is the address of the site, and **restrict it to the branch that deploys**, because anybody who can push another branch could otherwise read `DEPLOY_KEY`. Put the four values there. A private repository on GitHub Free has no environments and uses the [secrets of the repository](#where-the-values-belong-at-github). Both ways keep several sites in one repository apart, and none gets the key of another by mistake.
 2. Save the workflow under `workflowPath`, such as `.github/workflows/keelstead-shop.example.com.yml`. Each site has its own file. For an address of 242 characters or more, the file name has only its beginning and a hash of the whole address, because no file name can be longer than 255 bytes. **Add the workflow file to the branch that deploys, because a push works only with the file on that branch, and to the default branch as well if you want the button Run workflow, which GitHub shows only then.**
@@ -141,6 +141,29 @@ On every push to this branch it installs the packages with the PHP image of the 
 **CI never starts Composer on the server.** If the project has a `composer.json`, then `vendor/autoload.php` and `vendor/composer/installed.php` must be in the archive.
 
 The commit is what the workflow says. The dashboard shows it as *reported by CI*.
+
+### Commands that change data
+
+**New in v0.4.6.** A site can have [saved commands](DEPLOYMENT.md#saved-commands). Those that create files always run, also for CI, because they belong to the new version. **Those that can change data run for CI only while the switch on the page is on.** It is off by default, and turning it on needs the password, because then everybody who can deploy decides what runs on the data of the site. **A migration of a MySQL database cannot be undone.** If one fails halfway, the database stays as it is then, and only the backup has the state from before.
+
+- **With the switch off,** CI leaves them out, and its answer has `"commands":"ci_skipped_commands"`. A site from images works exactly as before.
+- **With the switch on,** a deployment of CI does what **Deploy update** does: an encrypted backup on the server, a private start with the health check, the migration, the other commands and then the switch of the visitors. No backup is made if nothing saved can change data. It is a job of Keelstead, so a lost connection or an ended workflow does not stop it. The dashboard shows it like every other job.
+- **CI prints each step,** such as `Keelstead: Command 1 of 3 finished.`, and waits for up to 60 minutes. The text of a command and its output are only in the dashboard. What the check of the files found is printed as a code, and so is `partial_backup`, for a backup that lacks some files, and `newer_php_image`, if the new version gets another PHP image than the one online. None of them stops the deployment.
+- **What needs a person is refused before anything changes,** with `needs_operator`: commands that nobody approved since a restore, commands that already finished with exactly this version, a migration that failed or whose result is unknown, a version that waits, and a database that is not complete. The page **Set up CI** and the job name the exact reason and, if it is about one, the command.
+- **Stopping the key** also stops its job. The key is asked again right before each of these commands and before the switch. A command that already runs ends normally. After it, nothing else starts, and the version does not go online.
+- **If all commands finished but the version did not go online,** it can wait in the dashboard, where you put it online or discard it.
+- **A site without saved commands** never migrates through CI, also not with the older choice **Run database migrations** of Laravel.
+
+**A staging copy** takes deployments of CI too, from images and from files, but without the commands that can change data. Its switch cannot be turned on, with the reason `staging_copy`, because Keelstead makes no backup of a copy before its commands. Run them in the dashboard, with **Try in staging**.
+
+**Workflows from before.** A workflow for images that you copied earlier keeps working, also with the switch on. But if it loses its connection, it gives up after 20 minutes, while the job goes on. `status` still names the job then. Copy the workflow again, or change one line in it:
+
+| Workflow | Line | Change it to |
+|---|---|---|
+| From the page Set up CI | `for wait in {1..80}; do` | `for wait in {1..280}; do` |
+| [deploy.yml](../templates/ci/deploy.yml) of the templates | `-o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key"` | `-o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key"` |
+
+The second one never asks again after a lost connection. Without the change, a firewall can close a connection on which nothing is sent for some minutes.
 
 ## Prepare the host
 
@@ -164,7 +187,7 @@ Create a dedicated Ed25519 key pair for this site. Transfer **only the public ke
 
 **New in v0.4.1.** A site created from **Add site** already has its approved repository, so skip `site create` and `site authorize`. Create only its key with `ci key`.
 
-CI never runs migrations or [saved commands](DEPLOYMENT.md#saved-commands). If the site has saved some, the answer contains `"commands":"ci_skipped_commands"`, and the dashboard shows the same. Use **Deploy update** in the dashboard for a release that needs them, and enter the digest from the release artifact. While the first migration of a new site is unfinished, CI cannot put a release online. Choose **Continue** on the site first.
+CI runs [saved commands](DEPLOYMENT.md#saved-commands) that can change data only with [the switch](#commands-that-change-data). If it left some out, the answer contains `"commands":"ci_skipped_commands"`, and the dashboard shows the same. Use **Deploy update** in the dashboard for a release that needs them, and enter the digest from the release artifact. While the first migration of a new site is unfinished, CI cannot put a release online. Choose **Continue** on the site first.
 
 ## Configure GitHub Actions
 
@@ -252,7 +275,7 @@ Keelstead checks the key, the site, the revision, the size and the free disk bef
 | Field | Meaning |
 |---|---|
 | `commit`, `sha256` | The commit of the version online, and the SHA-256 of its archive if CI sent it |
-| `last` | The last archive of this key that arrived complete: `id`, the `revision` it expected, `commit`, `sha256`, `state` (`running`, `done` or `failed`), and after a failure `reason` and `message` |
+| `last` | The last archive of this key that arrived complete: `id`, the `revision` it expected, `commit`, `sha256`, `state` (`running`, `done` or `failed`), and after a failure `reason` and `message`. After success, `job` is the version that went online. A site from images has it too, with `image`, for a deployment with the switch for commands on. |
 
 If `last.id` is still the earlier one a minute after the connection was lost, nothing arrived, and you can send again.
 
@@ -278,18 +301,25 @@ A refusal is one line with a code and a fixed sentence. It never contains a path
 | `vendor_missing` | `composer.json` without the complete `vendor` | Run `composer install` before you send |
 | `archive_refused` | Another size or SHA-256 than announced, not a ZIP, no project folder, or something in it is not allowed | See the check in the dashboard |
 | `check_failed` | The check took too long | See the check in the dashboard |
-| `needs_operator` | The site is stopped, a version waits, a migration is in doubt, or something is missing on the server | Look at the site in the dashboard |
+| `needs_operator` | The site is stopped, a version waits, a migration is in doubt, commands are not approved or already finished with this version, or something is missing on the server. Nothing was changed. | Look at the site in the dashboard. The page **Set up CI** has the exact reason. |
 | `incomplete` | The files did not arrive in time | Run the workflow again |
-| `interrupted` | The program on the server ended in the middle | Look at the state of the site, then run the workflow again |
+| `interrupted` | The program on the server ended in the middle, before any command that can change data | Look at the state of the site, then run the workflow again |
+| `backup_failed` | The backup before the commands failed. Nothing was changed. | See the job in the dashboard |
+| `start_failed` | The new version did not start, or a check or a command that creates files failed. The earlier version is online, and no command that can change data has run. | See the job in the dashboard |
+| `command_failed` | A command that can change data failed, or nobody knows how it ended. **The database may have changed.** The earlier version is online. | Look at the site before you run this again |
+| `not_switched` | Commands that can change data have finished, but the version did not go online. **The database may have changed already.** The earlier version is online. | Look at the site before you run this again |
+| `still_running` | The job still runs after 60 minutes, or the program that waited for it was ended. Keelstead goes on. | Look at the site. `status` has the end. |
+
+These reasons also come for an image, if the switch for commands is on.
 
 | Event | Response |
 |---|---|
 | Tests, smoke check or publication fail | Stop before SSH. Keep the previous image active. |
 | Unauthorized repository, floating tag or stale revision | Reject before pulling. Review the site policy and current revision. |
 | Candidate fails readiness | Keep the existing route. Inspect `keelstead site status DOMAIN` and `keelstead ci history DOMAIN` on the host. |
-| Connection lost | The workflow of the page asks for up to 20 minutes, which is longer than a deployment can wait and work. If the version still starts then, it says **Not known yet**. By hand, read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
+| Connection lost | The workflow of the page asks for up to 70 minutes, which is longer than a deployment can work. If it still goes on then, it says **Not known yet**. By hand, read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
 | `stopped_key` | Someone stopped the key, or the site went online. Allow it again on the page **Set up CI**. After a restore of the server, make a new key. |
-| An open candidate remains | The operator verifies its identity and either activates or discards it. An SSH grant cannot manage a pending candidate or run migrations. |
+| An open candidate remains | The operator verifies its identity and either activates or discards it. An SSH grant cannot manage a pending candidate, and runs migrations only with [the switch](#commands-that-change-data). |
 | A healthy deployment needs reversing | Use the operator's [rollback command](CLI.md#routing-and-rollback) with a reviewed revision. |
 
 Static output and reverse proxies use the [operator-controlled paths](CLI.md#static-and-proxy-candidates). The deployment-only key covers PHP, Go and generic image sites.
