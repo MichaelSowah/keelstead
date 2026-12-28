@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -123,6 +124,19 @@ func TestSameFilesForAnotherImage(t *testing.T) {
 	}
 }
 
+// Files that somebody changed on the server are no version for another image.
+func TestDamagedFilesForAnotherImage(t *testing.T) {
+	x := newDeployLab(t)
+	app, err := tree.Dir(x.host.treeRoot(), x.first.Active.Tree.Files)
+	must(t, err)
+	must(t, os.Chmod(app+"/public/index.php", 0644))
+	must(t, os.WriteFile(app+"/public/index.php", []byte("evil"), 0644))
+	c := x.checked(t, x.now().ID, management.CheckInput{Source: "online", PHP: "8.4"})
+	if c.State == "ready" || c.Refusal == nil || c.Refusal.Code != string(site.FilesMissing) {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+}
+
 // After an update of Keelstead there can be a newer image of the same version.
 // The older one stays in the list, because versions and backups need it.
 func TestNewerPHPImage(t *testing.T) {
@@ -141,6 +155,13 @@ func TestNewerPHPImage(t *testing.T) {
 		t.Fatalf("%+v %v", page, err)
 	}
 	c := x.sameFiles(t, "")
+	images := x.tools.images
+	x.tools.images = func() []engine.PHPImage { return old } // An older Keelstead came back.
+	if got, err := x.ManagementCheck(t.Context(), c.ID); err != nil || got.Changed != "prepared_changed" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	x.refused(t, management.Selection{Prepared: c.ID}, "prepared_changed")
+	x.tools.images = images
 	next := applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID})
 	if next.Active.Image != newer.Image || next.Active.Tree.Choice() != x.first.Active.Tree.Choice() {
 		t.Fatalf("%+v", next.Active)

@@ -141,7 +141,7 @@ func (m SiteManager) oldTrees(ctx context.Context, db *inventory.Store, checks [
 	}
 	n.files = append(n.files, open...)
 	for _, c := range checks {
-		n.files = append(n.files, c.rec.Files, c.rec.Again)
+		n.files = append(n.files, c.rec.Files)
 	}
 	versions, err := db.NamedTrees(ctx)
 	if err != nil {

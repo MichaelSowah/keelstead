@@ -202,6 +202,21 @@ func TestCleanUpLeavesWhatIsUsed(t *testing.T) {
 	}
 }
 
+// A new site can have the files of an old version here. Only its check says so.
+func TestCleanUpLeavesTheCheckOfANewSite(t *testing.T) {
+	x := newCleanLab(t)
+	first := x.now()
+	two, three := x.next(t, "two"), x.next(t, "three")
+	if c := x.checked(t, "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("one", nil)))}); c.State != "ready" {
+		t.Fatalf("%+v", c)
+	}
+	must(t, x.cleanVersions(t.Context()))
+	x.kept(t, first, two, three)
+	x.forget(t)
+	must(t, x.cleanVersions(t.Context()))
+	x.kept(t, two, three)
+}
+
 // Damaged files got another name when the same ones came again. A container that
 // started before that runs with them.
 func TestCleanUpOfReplacedFiles(t *testing.T) {
