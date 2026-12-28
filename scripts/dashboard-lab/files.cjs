@@ -530,7 +530,8 @@ async function keptWarnings({ p, base, site, sizes }) {
   const point = (n, more) => ({ id: String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12), completedAt: '2026-12-28T02:15:09Z', sizeBytes: 5 << 20, offsite: false, check: 'passed', ...more })
   const list = { items: [point(1, { kept }), point(2)], schedule: null }
   await p.route('**/api/v1/environments/*/backups', (r) => r.fulfill({ json: list }))
-  await p.route('**/api/v1/server/backups', (r) => r.fulfill({ json: { ...list, offsite: 'missing', retired: [] } }))
+  const retired = [{ id: point(3).id, domain: 'old.example.test', type: 'php', environment: 'production', retiredAt: '2026-12-10T09:00:00Z', purgePending: false, kept: ['storage', 'app/<b>data</b>'] }]
+  await p.route('**/api/v1/server/backups', (r) => r.fulfill({ json: { ...list, offsite: 'missing', retired } }))
   for (const [path, name] of [[site + '#backups', 'storage/app/<img src=x>'], ['/server#storage-backups/server-recovery-points', 'northline.app · storage/app/<img src=x>']]) {
     await p.goto(base + path)
     if (path.startsWith('/env')) await openCard(p, 'recovery-points')
@@ -542,5 +543,9 @@ async function keptWarnings({ p, base, site, sizes }) {
   }
   // One backup lacks files, the other shows nothing.
   await sizes('files-backup-warnings', async () => {})
+  await p.goto(base + '/server#storage-backups/retired-sites')
+  await p.getByRole('button', { name: 'Purge review', exact: true }).click()
+  await p.getByRole('dialog').getByText(/Kept folders with data: storage, app\/<b>data<\/b>\./).waitFor()
+  await p.keyboard.press('Escape')
   await p.unrouteAll()
 }

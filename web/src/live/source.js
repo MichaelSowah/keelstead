@@ -8,7 +8,7 @@ import { Failure, historyRanges, request, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
-import { keptLines } from '../keptFiles'
+import { keptFolders, keptLines } from '../keptFiles'
 import { openPreview } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
@@ -910,7 +910,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       rev: 0,
       lineage: lineageOf(r),
       command: 'keelstead site purge ' + r.id,
-      reason: 'A read-only preview: it lists what a purge would remove and any blockers. It never removes anything.'
+      reason: 'A read-only preview: it lists what a purge would remove and any blockers. It never removes anything.' + keptFolders(r)
     }))
   })
   watch(c.storage, (usage) => (s.disk = diskFrom(usage || null)))

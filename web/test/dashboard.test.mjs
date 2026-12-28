@@ -230,7 +230,8 @@ test('accept server backups and disk usage only with fixed codes', () => {
     retired: [{ id, domain: 'old.test', type: 'static', environment: 'production', retiredAt: '2026-12-18T09:00:00Z', purgePending: false }]
   }
   assert.equal(validServerBackups(x), true)
-  for (const bad of [{ offsite: 'https://store.example' }, { retired: [{ ...x.retired[0], environment: 'qa' }] },
+  assert.equal(validServerBackups({ ...x, retired: [{ ...x.retired[0], kept: ['storage'] }] }), true)
+  for (const bad of [{ offsite: 'https://store.example' }, { retired: [{ ...x.retired[0], kept: 'storage' }] }, { retired: [{ ...x.retired[0], kept: [1] }] }, { retired: [{ ...x.retired[0], environment: 'qa' }] },
     { retired: [{ ...x.retired[0], domain: 'Old Site' }] }, { items: [{ ...x.items[0], check: 'ok' }] }])
     assert.equal(validServerBackups({ ...x, ...bad }), false, JSON.stringify(bad).slice(0, 80))
   const names = ['images', 'backups', 'static', 'uploads', 'postgresql', 'other']

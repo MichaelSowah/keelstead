@@ -6,6 +6,10 @@ import { asText } from './files'
 export interface KeptLine { text: string; files: { path: string; text: string }[]; more: string }
 const files = (n: number) => n.toLocaleString('en') + (n === 1 ? ' file' : ' files')
 
+// The folders of a retired site that a removal would take too.
+export const keptFolders = ({ kept = [] }: { kept?: string[] }) =>
+  kept.length ? ' Kept folders with data: ' + kept.map(path => asText(path)).join(', ') + '.' : ''
+
 export function keptLines({ kept = [], keptMore = 0 }: Pick<RecoveryPoint, 'kept' | 'keptMore'>, server = false): KeptLine[] {
   const line = (saved: boolean, end: (n: number) => string) => {
     const total = kept.reduce((n, k) => n + (saved ? k.changed : k.notSaved), 0)

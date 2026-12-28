@@ -6,7 +6,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 const { validBackupList, validRecoveryPoint } = await vite.ssrLoadModule('/src/api.ts')
-const { keptLines } = await vite.ssrLoadModule('/src/keptFiles.ts')
+const { keptFolders, keptLines } = await vite.ssrLoadModule('/src/keptFiles.ts')
 
 const point = { id: '11111111-1111-4111-8111-111111111111', completedAt: '2026-12-28T10:00:00Z', sizeBytes: 5, offsite: false, check: 'passed' }
 const file = (path, saved = false) => ({ path, reason: saved ? 'changed' : 'link', text: saved ? 'saved while it changed' : 'not saved: a link', saved })
@@ -32,4 +32,9 @@ test('numbers and names of such files are checked like the rest of a backup', ()
   for (const kept of [null, {}, [null], [folder({ notSaved: -1 })], [folder({ changed: '2' })], [folder({ files: null })], [folder({ files: [null] })],
     [folder({ files: [{ ...file('x'), saved: 'no' }] })], [folder({ files: [{ ...file('x'), path: 5 }] })], [folder({ folder: undefined })], [folder({ site: 1 })]]) assert(!list(kept))
   assert(!list([], { keptMore: -1 }))
+})
+test('the kept folders of a retired site are named as text, and never as uploads', () => {
+  assert.equal(keptFolders({}), '')
+  assert.equal(keptFolders({ kept: [] }), '')
+  assert.equal(keptFolders({ kept: ['storage', 'app/\u202edata'] }), ' Kept folders with data: storage, app/\ufffddata.')
 })

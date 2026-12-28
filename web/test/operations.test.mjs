@@ -102,8 +102,8 @@ test('every reason that the server names for a job has its sentence', async () =
   const codes = [...list.matchAll(/"([a-z_0-9]+)"/g), ...(await go('site/tree.go')).matchAll(/F(?:ile|older)sError = "([a-z_]+)"/g)].map((m) => m[1])
   assert(codes.length > 90)
   for (const code of codes) {
-    // This one leaves with the next server part.
-    if (code === 'writable_slow') continue
+    // These leave with the next server part.
+    if (['writable_slow', 'files_unsaved'].includes(code)) continue
     const said = jobResult('failed', code, '')
     assert(said !== unnamed && / .*[.:]/.test(said) && !(code.includes('_') && said.includes(code)), code + ': ' + said)
   }

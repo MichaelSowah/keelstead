@@ -261,14 +261,16 @@ export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.i
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
     Number.isSafeInteger(e.count) && e.count >= 0)
 // Whole-server backups, the off-site state and retired sites.
-export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean }
+export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean
+  // Kept folders that still have data of a site from files.
+  kept?: string[] }
 export interface ServerBackups extends BackupList { offsite: 'configured' | 'missing' | 'invalid'; retired: RetiredSite[] }
 export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x) &&
   ['configured', 'missing', 'invalid'].includes(x.offsite) && Array.isArray(x.retired) && x.retired.length <= 1000 &&
   x.retired.every((r) => !!r && validID(r.id) && typeof r.domain === 'string' && /^[a-z0-9.-]{1,253}$/.test(r.domain) &&
     typeof r.type === 'string' && /^[a-z]{1,16}$/.test(r.type) && ['production', 'staging'].includes(r.environment) &&
     typeof r.retiredAt === 'string' && (r.retiredAt === '' || !Number.isNaN(Date.parse(r.retiredAt))) &&
-    typeof r.purgePending === 'boolean')
+    typeof r.purgePending === 'boolean' && (r.kept === undefined || Array.isArray(r.kept) && r.kept.every((path) => typeof path === 'string')))
 // The data disk by category; null where a category was not measured in time.
 export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'mysql' | 'other'
 export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }

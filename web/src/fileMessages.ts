@@ -8,7 +8,6 @@ export const fileMessages: Record<string, string> = {
   files_type: 'Only a PHP site can run files, and it needs a root folder such as public.',
   files_missing: 'Files no longer kept. Deploy this commit again.',
   files_unavailable: 'This is not possible for a site from files yet.',
-  files_unsaved: 'A backup of this site does not hold its kept folders yet, so this is not possible. A backup of the whole server has its files, database and settings.',
   files_setting: 'Keelstead sets this variable for a site from files. Remove it from the environment first.',
   file_command_failed: 'A command that creates files failed, so the new version did not start. The output says why.',
   removal_pending: 'Docker has not yet removed a version that failed. Keelstead tries again every 15 seconds; then you can go on.',
