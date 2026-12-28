@@ -493,7 +493,9 @@ func TestUnfinishedRestoreOfOneSite(t *testing.T) {
 	lost, own := uuid.NewString(), target.now()
 	put(t, filepath.Join(target.host.sites, lost, lost, keptFolders, ".new-x"), map[string]string{"photo.jpg": "half"})
 	put(t, filepath.Join(target.host.sites, own.ApplicationID, own.ID, keptFolders, "storage"), map[string]string{"photo.jpg": "own"})
-	tmp := []string{killed(lost), killed(own.ID), killed("../../" + lost), killed("")}
+	outside := filepath.Join(target.host.sites, "../../outside")
+	must(t, os.Mkdir(outside, 0700))
+	tmp := []string{killed(lost), killed(own.ID), killed("../../outside"), killed("")}
 	must(t, target.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 		return target.sweepLeft(t.Context(), db, h, ticketScope{})
 	}))
@@ -501,6 +503,9 @@ func TestUnfinishedRestoreOfOneSite(t *testing.T) {
 		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 			t.Error("left", dir, err)
 		}
+	}
+	if _, err = os.Lstat(outside); err != nil {
+		t.Fatal("took a folder away that is not of a site", err)
 	}
 	if got := read(t, filepath.Join(target.host.sites, own.ApplicationID, own.ID, keptFolders, "storage", "photo.jpg")); string(got) != "own" {
 		t.Fatal(string(got))
