@@ -38,6 +38,10 @@ type Command struct {
 type CommandSet struct {
 	Migration *Command  `json:"migration"`
 	Commands  []Command `json:"commands"`
+	// Files are the commands that create files, of a site from files only. They
+	// are saved and approved with the others, but run whenever the folders of a
+	// version are made. Nil says nothing about them, so the saved ones stay.
+	Files []Command `json:"fileCommands,omitzero"`
 }
 
 // NumberedCommand has the number under which its result is recorded. The
@@ -50,11 +54,21 @@ type NumberedCommand struct {
 
 func (c Command) Duration() time.Duration { return time.Duration(c.Limit) * time.Minute }
 
+// Empty reports that nothing runs with a deployment. See Files for the others.
 func (c CommandSet) Empty() bool { return c.Migration == nil && len(c.Commands) == 0 }
 
 func (c CommandSet) Valid() error {
 	_, err := c.List()
+	if err == nil {
+		_, err = c.FileList()
+	}
 	return err
+}
+
+// FileList returns the commands that create files. They follow the rules of the
+// deploy commands and start at number 1.
+func (c CommandSet) FileList() ([]NumberedCommand, error) {
+	return CommandSet{Commands: c.Files}.List()
 }
 
 // List returns the commands in the order in which they run.

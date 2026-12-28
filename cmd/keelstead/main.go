@@ -106,6 +106,7 @@ var usage = `Keelstead — single-server host management
   keelstead site commands show DOMAIN
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
+  keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]

@@ -749,6 +749,7 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 | `keelstead site commands set DOMAIN [--migration=LINE] [--command=LINE]...` | Show the new set and print a token. Nothing is saved yet. |
 | `keelstead site commands set DOMAIN ... --confirm=TOKEN` | Save exactly the set of that preview. Nothing runs. |
 | `keelstead site commands set DOMAIN --none` | Run no commands from now on. |
+| `keelstead site commands set DOMAIN ... --file-command=LINE` | For a site from files: a command that creates files, such as `php artisan package:discover`. Without this option the saved ones stay. `--no-file-commands` removes them. |
 
 - **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
 - **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.

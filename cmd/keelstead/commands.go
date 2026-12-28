@@ -47,7 +47,11 @@ func commandsCommand(args []string, out, errs io.Writer, m commandsManager) int 
 		if err != nil {
 			return operationError(errs, err)
 		}
-		if len(list) == 0 {
+		files, err := saved.FileList()
+		if err != nil {
+			return operationError(errs, err)
+		}
+		if len(list)+len(files) == 0 {
 			fmt.Fprintln(out, domain, "runs no commands with a deployment.")
 			return 0
 		}
@@ -55,6 +59,7 @@ func commandsCommand(args []string, out, errs io.Writer, m commandsManager) int 
 		if !saved.Approved {
 			fmt.Fprintln(out, "They came from a backup and do not run before you confirm them. Save them again in the dashboard or with site commands set.")
 		}
+		showFileCommands(out, files)
 		showCommands(out, list)
 		return 0
 	case "set":
@@ -62,7 +67,7 @@ func commandsCommand(args []string, out, errs io.Writer, m commandsManager) int 
 		if !ok {
 			return invalid()
 		}
-		if !set.Empty() {
+		if !set.Empty() || len(set.Files) > 0 {
 			if err := set.Valid(); err != nil {
 				fmt.Fprintln(errs, err)
 				return 2
@@ -86,6 +91,10 @@ func commandsCommand(args []string, out, errs io.Writer, m commandsManager) int 
 			fmt.Fprintf(out, "Preview only: every deployment of %s will run\n", p.Domain)
 			showCommands(out, p.Commands)
 		}
+		if len(p.Files) > 0 {
+			fmt.Fprintln(out, "Before each new version of its files starts, and after a changed variable, these commands create files:")
+			showFileCommands(out, p.Files)
+		}
 		if p.Database != "" {
 			fmt.Fprintf(out, "The migration can change every table of the database %s. A backup is made first.\n", p.Database)
 		}
@@ -103,6 +112,12 @@ func showCommands(out io.Writer, list []site.NumberedCommand) {
 			name = "Migration"
 		}
 		fmt.Fprintf(out, "%s (at most %d min): %q\n", name, c.Limit, c.Words)
+	}
+}
+
+func showFileCommands(out io.Writer, list []site.NumberedCommand) {
+	for _, c := range list {
+		fmt.Fprintf(out, "Creates files %d (at most %d min): %q\n", c.Number, c.Limit, c.Words)
 	}
 }
 
@@ -129,6 +144,12 @@ func commandFlags(args []string) (set site.CommandSet, confirm string, ok bool) 
 		last = &set.Commands[len(set.Commands)-1]
 		return nil
 	})
+	flags.Func("file-command", "command that creates files, of a site from files", func(text string) error {
+		set.Files = append(set.Files, site.Command{Text: text, Limit: 5})
+		last = &set.Files[len(set.Files)-1]
+		return nil
+	})
+	noFiles := flags.Bool("no-file-commands", false, "run no commands that create files")
 	flags.Func("limit", "minutes for the command before it", func(text string) error {
 		n, err := strconv.Atoi(text)
 		if err != nil || last == nil || n < 1 {
@@ -139,6 +160,12 @@ func commandFlags(args []string) (set site.CommandSet, confirm string, ok bool) 
 	})
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return set, "", false
+	}
+	if *noFiles {
+		if set.Files != nil {
+			return set, "", false
+		}
+		set.Files = []site.Command{}
 	}
 	return set, confirm, *none == set.Empty()
 }

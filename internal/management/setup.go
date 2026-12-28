@@ -108,7 +108,7 @@ func (s Setup) Valid() SetupError {
 	if bad := s.validDatabase(); bad.Code != "" {
 		return bad
 	}
-	if s.Commands != nil && (s.Migrate || s.Commands.Empty() || s.Commands.Valid() != nil) {
+	if s.Commands != nil && (s.Migrate || s.Commands.Empty() || s.Commands.Files != nil || s.Commands.Valid() != nil) {
 		return SetupError{Code: "invalid", Field: FieldCommands}
 	}
 	migration := s.Commands != nil && s.Commands.Migration != nil
@@ -296,7 +296,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if !ok {
 			return nil, SetupError{Code: "invalid", Field: FieldCommands}
 		}
-		if !set.Empty() {
+		if !set.Empty() || set.Files != nil {
 			s.Commands = &set
 		}
 	}

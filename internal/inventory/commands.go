@@ -110,6 +110,9 @@ func (s *Store) commandSet(siteID string, number int64) (c SavedCommands, err er
 	if err = json.Unmarshal([]byte(raw), &c.CommandSet); err == nil {
 		err = c.Valid()
 	}
+	if err == nil {
+		err = s.loadFileCommands(siteID, &c)
+	}
 	if err != nil {
 		return SavedCommands{}, fmt.Errorf("saved command set %d: %w", c.Number, err)
 	}
@@ -142,6 +145,8 @@ func (s *Store) insertCommands(tx *sql.Tx, item site.Site, set site.CommandSet, 
 	if err := set.Valid(); err != nil {
 		return "", err
 	}
+	files := set.Files
+	set.Files = nil // They have a table of their own.
 	raw, err := json.Marshal(set)
 	if err != nil {
 		return "", err
@@ -160,7 +165,10 @@ func (s *Store) insertCommands(tx *sql.Tx, item site.Site, set site.CommandSet, 
 	if err = s.linkJob(tx, job); err != nil {
 		return "", err
 	}
-	return job, change(tx, "INSERT INTO command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, expected+1, job, string(raw), approved)
+	if err = change(tx, "INSERT INTO command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, expected+1, job, string(raw), approved); err != nil {
+		return "", err
+	}
+	return job, saveFileCommands(tx, item, job, files, expected+1, approved)
 }
 
 // copyCommands gives a new staging copy the set of production, once.
@@ -170,7 +178,8 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 	}
 	var raw string
 	var approved bool
-	err := tx.QueryRow("SELECT commands,approved FROM command_sets WHERE site_id=? ORDER BY number DESC LIMIT 1", source.ID).Scan(&raw, &approved)
+	var number int64
+	err := tx.QueryRow("SELECT commands,approved,number FROM command_sets WHERE site_id=? ORDER BY number DESC LIMIT 1", source.ID).Scan(&raw, &approved, &number)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -178,7 +187,10 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 		return err
 	}
 	var set site.CommandSet
-	if err = json.Unmarshal([]byte(raw), &set); err != nil || set.Empty() {
+	if err = json.Unmarshal([]byte(raw), &set); err != nil {
+		return err
+	}
+	if set.Files, err = savedFileCommands(tx, version, source.ID, number); err != nil || set.Empty() && len(set.Files) == 0 {
 		return err
 	}
 	_, err = s.insertCommands(tx, target, set, 0, approved)

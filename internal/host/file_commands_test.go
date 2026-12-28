@@ -383,3 +383,86 @@ func TestCachesFollowTheSite(t *testing.T) {
 		t.Fatal("the cache has the private address", got)
 	}
 }
+
+// One password saves these commands with the others of the site. The page shows
+// both, and the result of a request shows what they did.
+func TestSaveFileCommands(t *testing.T) {
+	ownFolders(t)
+	h, s := commandsLabAt(t, 33)
+	lines := []site.Command{{Text: configLine, Limit: 5}, {Text: `php "two words"`, Limit: 30}}
+	set := site.CommandSet{Commands: []site.Command{{Text: "php glueful cache:clear", Limit: 5}}, Files: lines}
+	in := management.Selection{CommandSet: &set}
+	if state, err := h.ManagementCommands(t.Context(), s.ID); err != nil || state.Files != nil {
+		t.Fatal(state, err)
+	}
+	// This site runs finished images.
+	var code agent.Refusal
+	if _, _, err := h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in); !errors.As(err, &code) || code != "files_image" {
+		t.Fatal(err)
+	}
+	if _, err := h.PreviewCommandSet(s.Domain, set); !errors.Is(err, site.FilesImage) {
+		t.Fatal(err)
+	}
+	r := commitOf(t, h.SiteManager, "one")
+	h.madeFromFiles(t, s, r)
+	s = byID(t, h.SiteManager, s.ID)
+	state, err := h.ManagementCommands(t.Context(), s.ID)
+	if err != nil || state.Files == nil || len(state.Files) != 0 {
+		t.Fatal(state, err)
+	}
+	p, _, err := h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in)
+	must(t, err)
+	if !slices.Equal(management.Requires(p), []string{"password"}) || len(p.Commands) != 3 || !p.Commands[0].File || p.Commands[0].Position != 1 ||
+		!p.Commands[1].File || !slices.Equal(p.Commands[1].Words, []string{"php", "two words"}) || p.Commands[2].File || p.Commands[2].Position != 1 {
+		t.Fatalf("%+v", p.Commands)
+	}
+	applyDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	if state, err = h.ManagementCommands(t.Context(), s.ID); err != nil || !state.Approved || len(state.Files) != 2 || state.Files[1].Limit != 30 || len(state.Commands) != 1 {
+		t.Fatalf("%+v %v", state, err)
+	}
+	if h.docker.deploy.started != nil {
+		t.Fatal("saving ran", h.docker.deploy.started)
+	}
+	// Whoever does not name them approves them as they are, and sees them.
+	set.Files = nil
+	if p, _, err = h.ManagementDeployment(t.Context(), s.ID, management.SaveCommands, in); err != nil || len(p.Commands) != 3 {
+		t.Fatal(p.Commands, err)
+	}
+	labSQL(t, h.SiteManager, "UPDATE command_sets SET approved=0;UPDATE file_command_sets SET approved=0")
+	if state, err = h.ManagementCommands(t.Context(), s.ID); err != nil || state.Approved {
+		t.Fatal(state, err)
+	}
+	applyDeployment(t, h.SiteManager, s, management.SaveCommands, in)
+	if state, err = h.ManagementCommands(t.Context(), s.ID); err != nil || !state.Approved || len(state.Files) != 2 {
+		t.Fatalf("%+v %v", state, err)
+	}
+	// After a deploy command the folders belong to the site, so this one starts
+	// anew and a changed variable makes its caches again.
+	r.Image, r.Tree.Commands = s.Active.Image, site.EncodeCommands(lines)
+	lab := &filesLab{h, t, s.Domain}
+	c, err := lab.launch(r)
+	must(t, err)
+	must(t, h.Activate(t.Context(), s.Domain, c.ID, s.Mode, s.Revision))
+	if _, err = h.ChangeSettings(s.Domain, map[string]site.Setting{"APP_NAME": {Value: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	s = lab.now()
+	h.docker.deploy.inside = func(r *labRun) engine.CommandResult { return ended(3) }
+	j, q := reviewDeployment(t, h.SiteManager, s, "restart", management.Selection{})
+	out := h.Execute(t.Context(), j, q, func() bool { return true })
+	results, err := h.ManagementCommandResults(t.Context(), j.ID)
+	if err != nil || out.State != agent.Failed || out.Info != string(site.FilesCommand) || len(results) != 2 {
+		t.Fatalf("%+v %+v %v", out, results, err)
+	}
+	for i, r := range results {
+		if !r.File || r.Position != i+1 || r.Text != lines[i].Text {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if r := results[0]; r.State != "command_failed" || r.ExitCode == nil || *r.ExitCode != 3 || r.StartedAt == "" || r.Duration == nil || !strings.Contains(r.Output, "ran "+configLine) || results[1].State != "skipped" {
+		t.Fatalf("%+v", results)
+	}
+	if lab.now().Active.ID != s.Active.ID {
+		t.Fatal("another version is online")
+	}
+}
