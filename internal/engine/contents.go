@@ -23,7 +23,8 @@ import (
 
 // The folders of a container from files decide which code runs in it. They come
 // from the list saved with its version, in every kind of container, and every
-// place that starts, adopts or checks a container compares them again. A
+// place that starts, adopts or checks a container compares them again. What
+// only stops a container, or reads how it ended, checks its owner alone. A
 // finished image has no such list, and nothing here applies to it.
 
 // ErrContents is a container that does not match its version.

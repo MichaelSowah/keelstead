@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -230,7 +231,6 @@ func TestChangedContainerNeverStarts(t *testing.T) {
 	}
 	meminfo = memory
 	t.Cleanup(func() { meminfo = real })
-	run := oneRun()
 	for name, apply := range tampered {
 		f := &changedDocker{T: t, container: made("web", o)}
 		srv := httptest.NewServer(f)
@@ -253,20 +253,55 @@ func TestChangedContainerNeverStarts(t *testing.T) {
 		if state, err := d.Inspect(t.Context(), s); err == nil {
 			t.Errorf("reported %q with %s", state.State, name)
 		}
-		// The same for a command that an earlier agent started.
-		c := runOptions(s, run, site.Environment{}, "none")
-		if err = applyContents(s, &c); err != nil {
-			t.Fatal(err)
-		}
-		f.container = made("run", c)
-		if _, err = d.InspectCommand(t.Context(), s, run); err != nil {
-			t.Fatal(err)
-		}
-		apply(&f.container)
-		if _, err = d.InspectCommand(t.Context(), s, run); !errors.Is(err, errCommandOwner) {
-			t.Errorf("followed a command with %s: %v", name, err)
-		}
 		srv.Close()
+	}
+}
+
+// The end of a run belongs to its record. Whoever reads it or stops the run may
+// know only the site, and that has another version waiting by then.
+func TestRunOfAnotherVersion(t *testing.T) {
+	f, d, s := newCommandDocker(t)
+	files := filesSite()
+	s.Type, s.Candidate.Folder, s.Candidate.Tree = "php", "public", files.Candidate.Tree
+	waiting := s
+	waiting.Candidate = site.Candidate{ID: "waiting", Image: s.Candidate.Image, ImageID: "other", Folder: "public",
+		Tree: site.Tree{Files: strings.Repeat("2", 64), Folders: "[]", Contents: site.Contents{Mounts: []site.Mount{{Source: "/srv/files/two/app", Target: "/app"}}}.Encode()}}
+	begin := func() CommandRun {
+		t.Helper()
+		run := oneRun()
+		o := runOptions(s, run, pathOnly, "bridge-id")
+		if err := applyContents(s, &o); err != nil {
+			t.Fatal(err)
+		}
+		id := "id-" + o.Name
+		c := made(id, o)
+		c.State.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		f.live[id], f.end[id] = &c, make(chan struct{})
+		return run
+	}
+	run := begin()
+	if r, err := d.InspectCommand(t.Context(), waiting, run); err != nil || r.State != CommandRunning {
+		t.Fatal(r, err)
+	}
+	if r, err := d.StopCommand(t.Context(), waiting, run); err != nil || r.State != CommandDone {
+		t.Fatal(r, err)
+	}
+	if r, err := d.WaitCommand(t.Context(), waiting, run); err != nil || r.State != CommandDone {
+		t.Fatal(r, err)
+	}
+	if _, _, err := d.CommandOutput(t.Context(), waiting, run, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RemoveCommand(t.Context(), waiting, run); err != nil || len(f.live) != 0 {
+		t.Fatal(err, f.live)
+	}
+	run = begin()
+	waiting.ID = "another"
+	if _, err := d.InspectCommand(t.Context(), waiting, run); !errors.Is(err, errCommandOwner) {
+		t.Fatal(err)
+	}
+	if _, err := d.StopCommand(t.Context(), waiting, run); !errors.Is(err, errCommandOwner) || !f.live["id-keelstead-"+run.ID].State.Running {
+		t.Fatal(err)
 	}
 }
 
