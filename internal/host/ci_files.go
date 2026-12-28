@@ -394,7 +394,9 @@ func (r *CIReceived) Deploy(ctx context.Context) (out CIResult, err error) {
 	end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	// Without this row, status says interrupted once the folder is gone.
-	_ = r.m.atOnce(end, func(db *inventory.Store) error { return db.EndCIFiles(r.ID, inventory.CIEnd{Job: out.Job, Reason: string(ciCode(err))}) })
+	_ = r.m.atOnce(end, func(db *inventory.Store) error {
+		return db.EndCIFiles(r.ID, inventory.CIEnd{Job: out.Job, Reason: string(ciCode(err))})
+	})
 	_ = r.close()
 	return out, err
 }
