@@ -22,9 +22,12 @@ extensions="pdo_pgsql pgsql pdo_mysql mysqli redis-6.4.0 intl gd zip bcmath pcnt
 # The official image of 8.6 comes without it.
 [ "$php" != 8.6 ] || extensions="$extensions mbstring"
 # The licences of Keelstead's files, FrankenPHP and PHP. The packages of the
-# system have their own in /usr/share/doc.
+# system have their own in /usr/share/doc. PHP has another licence since 8.6
+# (LICENSE in /usr/src/php.tar.xz), but its extension redis keeps the old one.
+licenses="AGPL-3.0-only AND MIT AND PHP-3.01"
+[ "$php" != 8.6 ] || licenses="AGPL-3.0-only AND MIT AND BSD-3-Clause AND PHP-3.01"
 docker build --file packaging/php/Dockerfile --tag "keelstead-php:$php" \
   --label "org.opencontainers.image.source=${SOURCE:-}" --label "org.opencontainers.image.revision=${REVISION:-}" \
-  --label "org.opencontainers.image.licenses=AGPL-3.0-only AND MIT AND PHP-3.01" \
+  --label "org.opencontainers.image.licenses=$licenses" \
   --build-arg "BASE=docker.io/dunglas/frankenphp@$digest" --build-arg "EXTENSIONS=$extensions" .
 packaging/php/test.sh "keelstead-php:$php" "$php"
