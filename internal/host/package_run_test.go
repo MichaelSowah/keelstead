@@ -194,6 +194,9 @@ func TestPackagesInstalled(t *testing.T) {
 		if _, err := os.Lstat(c.m.host.packageMemory() + "/secrets"); !errors.Is(err, os.ErrNotExist) {
 			t.Error("the secret outlives the download")
 		}
+		if strings.Contains(c.rules[len(c.rules)-1], "add") {
+			t.Error("still open after the download")
+		}
 		must(t, os.WriteFile(app+"/vendor/autoload.php", []byte("b"), 0755))
 		must(t, os.Symlink("../../packages/local/", app+"/vendor/acme/local"))
 		return engine.PackageResult{}
@@ -322,8 +325,8 @@ func TestPackagesRefused(t *testing.T) {
 			f := maps.Clone(files)
 			tc.prep(c, f)
 			_, _, err := c.install(f)
-			if len(c.fake.runs) > 3 {
-				t.Error("tried again")
+			if strings.Contains(fmt.Sprint(c.rules), "93.184.215.13") {
+				t.Error("opened a host that nobody allowed")
 			}
 			if r := c.refusal(err, tc.code); tc.look != nil && !tc.look(r) {
 				t.Fatalf("%+v", r)
