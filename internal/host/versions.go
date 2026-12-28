@@ -243,7 +243,7 @@ func (m SiteManager) sweepVersions(db *inventory.Store, h inventory.Server, busy
 	}
 	for _, s := range items {
 		if s.ServerID == h.ID && s.Container() && !busy.has(s.Domain) {
-			err = errors.Join(err, m.sweepTemporary(db, s))
+			err = errors.Join(err, m.sweepTemporary(db, s), sweepDrafts(filepath.Join(m.host.sites, s.ApplicationID, s.ID, keptFolders)))
 		}
 	}
 	return err
@@ -530,6 +530,9 @@ func (x folderMaker) ready(key string) error {
 // writer of the site.
 func sweepDrafts(parent string) error {
 	entries, err := os.ReadDir(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), unmade) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(parent, e.Name())))

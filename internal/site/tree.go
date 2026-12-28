@@ -22,6 +22,7 @@ const (
 	VisitorVariable = "KEELSTEAD_VISITOR_FILES"
 	// WritableFolders is how many a version can have.
 	WritableFolders = 8
+	maxLeaveOut     = 32
 )
 
 // Tree is what a version from files has beside its image. All of it is empty for
@@ -140,6 +141,9 @@ const (
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
 	FoldersAddress FoldersError = "writable_address"
+	FoldersFile    FoldersError = "writable_file"
+	FoldersUsed    FoldersError = "writable_used"
+	FoldersUnsafe  FoldersError = "writable_unsafe"
 )
 
 func (e FoldersError) known() bool {
@@ -158,6 +162,12 @@ func (e FoldersError) Error() string {
 		return "vendor holds the code of packages and cannot be writable"
 	case FoldersAddress:
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
+	case FoldersFile:
+		return "the project has a file or a link at this path, not a folder"
+	case FoldersUsed:
+		return "a version that can still start, a container or the list of writable folders needs this folder"
+	case FoldersUnsafe:
+		return "this folder has a link, a special file, more than 10,000 files or more than 1 GiB, or it changed during the copy"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -191,6 +201,20 @@ func ValidFolders(list []Folder, root string) error {
 			if other := strings.ToLower(o.Path); inside(name, other) || inside(other, name) {
 				return FoldersNested
 			}
+		}
+	}
+	return nil
+}
+
+// ValidLeaveOut checks the subfolders that backups and copies leave out. Their
+// paths start inside the kept folder.
+func ValidLeaveOut(list []string) error {
+	if len(list) > maxLeaveOut {
+		return FoldersInvalid
+	}
+	for i, name := range list {
+		if name == "." || ValidFolder(name) != nil || slices.Contains(list[:i], name) {
+			return FoldersInvalid
 		}
 	}
 	return nil

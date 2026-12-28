@@ -200,6 +200,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Code = r.Action
 	case "commands":
 		res.Commands, err = commandState(ctx, reader, r.Target)
+	case "folders":
+		res.Folders, err = folderState(ctx, reader, r.Target)
 	case "databases":
 		var list management.DatabaseList
 		list.Items, err = reader.ManagementDatabases(ctx, r.Target)

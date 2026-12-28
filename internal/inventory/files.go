@@ -55,6 +55,9 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
 	}
+	if err := firstFolders(tx, item.ID, c); err != nil {
+		return err
+	}
 	return change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision) VALUES(?,?,?,?,?,?)",
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision)
 }
@@ -205,7 +208,8 @@ func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
 	return
 }
 
-const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,1,CURRENT_TIMESTAMP)
+// A folder without a row is not on the list for the next version, see firstFolders.
+const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,0,CURRENT_TIMESTAMP)
  ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`
 
 // RecordKeptFolder says that a kept folder has data of the site. Whoever copies

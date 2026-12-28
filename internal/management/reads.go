@@ -439,6 +439,8 @@ var AuditEvents = map[string]bool{
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
 	"stage-promote.accepted": true, "stage-promote.transition": true,
 	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
+	"folders-save.accepted": true, "folders-save.transition": true,
+	"folder-delete.accepted": true, "folder-delete.transition": true,
 	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
 	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
 	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,
@@ -798,7 +800,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

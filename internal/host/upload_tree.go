@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inspect"
@@ -57,6 +58,7 @@ type uploadWalk struct {
 	files     map[string]uploadEntry
 	remaining int64
 	buf       []byte
+	leaveOut  []string // Paths in the source that are not copied.
 }
 
 func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
@@ -132,6 +134,9 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 }
 
 func (w *uploadWalk) child(parent, out *os.File, rel, name string, depth int) error {
+	if slices.Contains(w.leaveOut, filepath.Join(rel, name)) {
+		return nil
+	}
 	child, e := inspect.Child(parent, name)
 	if e != nil {
 		return e
@@ -175,16 +180,16 @@ func (w *uploadWalk) child(parent, out *os.File, rel, name string, depth int) er
 	return w.visit(child, dst, filepath.Join(rel, name), depth+1)
 }
 
-func treePass(ctx context.Context, src, dst *os.File) (map[string]uploadEntry, error) {
+func treePass(ctx context.Context, src, dst *os.File, leaveOut []string) (map[string]uploadEntry, error) {
 	if _, e := src.Seek(0, 0); e != nil {
 		return nil, e
 	}
-	w := uploadWalk{ctx: ctx, files: map[string]uploadEntry{}, remaining: uploadBytes, buf: make([]byte, 256<<10)}
+	w := uploadWalk{ctx: ctx, files: map[string]uploadEntry{}, remaining: uploadBytes, buf: make([]byte, 256<<10), leaveOut: leaveOut}
 	defer clear(w.buf)
 	return w.files, w.visit(src, dst, "", 0)
 }
-func verifyUpload(ctx context.Context, src, dst *os.File, first map[string]uploadEntry) error {
-	copied, e := treePass(ctx, dst, nil)
+func verifyUpload(ctx context.Context, src, dst *os.File, first map[string]uploadEntry, leaveOut []string) error {
+	copied, e := treePass(ctx, dst, nil, nil)
 	if e != nil || len(copied) != len(first) {
 		return errUpload
 	}
@@ -195,7 +200,7 @@ func verifyUpload(ctx context.Context, src, dst *os.File, first map[string]uploa
 			return errUpload
 		}
 	}
-	last, e := treePass(ctx, src, nil)
+	last, e := treePass(ctx, src, nil, leaveOut)
 	if e != nil || !maps.Equal(last, first) {
 		return errUpload
 	}
