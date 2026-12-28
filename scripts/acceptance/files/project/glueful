@@ -1,0 +1,36 @@
+#!/usr/bin/env php
+<?php
+require __DIR__ . '/vendor/autoload.php';
+
+switch ($argv[1] ?? '') {
+    case 'migrate:run':
+        $db = database();
+        $db->exec('create table if not exists done(name text primary key)');
+        foreach (glob(__DIR__ . '/database/migrations/*.php') as $file) {
+            $done = $db->prepare('select 1 from done where name=?');
+            $done->execute([basename($file)]);
+            if (!$done->fetchColumn()) {
+                $db->exec(require $file);
+                $db->prepare('insert into done values(?)')->execute([basename($file)]);
+                echo 'Migrated ', basename($file), PHP_EOL;
+            }
+        }
+        break;
+    case 'mail:sync-templates':
+        file_put_contents(__DIR__ . '/storage/templates.txt', release() . PHP_EOL, FILE_APPEND);
+        echo 'Templates of release ', release(), PHP_EOL;
+        break;
+    case 'extensions:cache':
+        file_put_contents(__DIR__ . '/bootstrap/cache/extensions.php', '<?php return ' . var_export(release(), true) . ';');
+        echo 'Cached', PHP_EOL;
+        break;
+    case 'report:long':
+        // A cron job that is still busy when newer versions are online.
+        file_put_contents(__DIR__ . '/storage/long.txt', release());
+        sleep((int) ($argv[2] ?? 60));
+        file_put_contents(__DIR__ . '/storage/long.txt', release() . ' ' . tool() . ' done');
+        break;
+    default:
+        fwrite(STDERR, "Unknown command\n");
+        exit(1);
+}

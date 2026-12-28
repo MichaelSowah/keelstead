@@ -18,7 +18,8 @@ const savedSet = `{"migration":{"text":"php artisan migrate --force","limit":15}
 func TestParseCommandSet(t *testing.T) {
 	big := fmt.Sprintf(`{"text":"php %s","limit":5}`, strings.Repeat("a", 4000))
 	full := `{"migration":null,"commands":[` + strings.TrimSuffix(strings.Repeat(big+",", 10), ",") + `]}`
-	for _, set := range []string{savedSet, full, `{"migration":null,"commands":[]}`} {
+	for _, set := range []string{savedSet, full, `{"migration":null,"commands":[]}`, `{"migration":null,"commands":[],"fileCommands":[]}`,
+		`{"migration":null,"commands":[{"text":"php a","limit":5}],"fileCommands":[{"text":"php artisan package:discover","limit":30}]}`} {
 		body := []byte(`{"commandSet":` + set + `}`)
 		in, ok := ParseDeployment(SaveCommands+"_preview", body)
 		if !ok || in.CommandSet == nil {
@@ -33,6 +34,7 @@ func TestParseCommandSet(t *testing.T) {
 		}
 	}
 	line := func(text string) string { return `{"migration":null,"commands":[` + text + `]}` }
+	file := func(text string) string { return `{"migration":null,"commands":[],"fileCommands":` + text + `}` }
 	for name, set := range map[string]string{
 		"null":        `null`,
 		"no list":     `{"migration":null}`,
@@ -51,6 +53,10 @@ func TestParseCommandSet(t *testing.T) {
 		"empty":       line(`{"text":" ","limit":5}`),
 		"eleven":      line(strings.TrimSuffix(strings.Repeat(`{"text":"php a","limit":5},`, 11), ",")),
 		"big line":    line(`{"text":"` + strings.Repeat("a", 4097) + `","limit":5}`),
+		"null files":  file(`null`),
+		"file limit":  file(`[{"text":"php a","limit":31}]`),
+		"file words":  file(`[{"text":"php a","limit":5,"words":["sh"]}]`),
+		"file eleven": file(`[` + strings.TrimSuffix(strings.Repeat(`{"text":"php a","limit":5},`, 11), ",") + `]`),
 		"long migrat": `{"migration":{"text":"php a","limit":61},"commands":[]}`,
 	} {
 		if _, ok := ParseDeployment(SaveCommands+"_preview", []byte(`{"commandSet":`+set+`}`)); ok {
@@ -121,7 +127,10 @@ func TestSetupCommands(t *testing.T) {
 		"no database":    {func(f *Setup) { f.Database = false }, "migration_target", FieldCommands},
 		"own connection": {func(f *Setup) { f.Variables = []SetupVariable{{Name: "DB_HOST", Value: "x"}} }, "migration_target", ""},
 		"empty":          {func(f *Setup) { f.Commands = &site.CommandSet{} }, "invalid", FieldCommands},
-		"broken":         {func(f *Setup) { f.Commands = &site.CommandSet{Commands: []site.Command{{Text: "'", Limit: 5}}} }, "invalid", FieldCommands},
+		"files": {func(f *Setup) {
+			f.Commands = &site.CommandSet{Commands: set.Commands, Migration: set.Migration, Files: []site.Command{}}
+		}, "invalid", FieldCommands},
+		"broken": {func(f *Setup) { f.Commands = &site.CommandSet{Commands: []site.Command{{Text: "'", Limit: 5}}} }, "invalid", FieldCommands},
 	} {
 		f := form()
 		tc.change(&f)

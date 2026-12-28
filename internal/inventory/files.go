@@ -47,7 +47,7 @@ func validTree(item site.Site, c site.Candidate) error {
 }
 
 // Save the files in the transaction that creates their candidate.
-func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
+func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) error {
 	if err := treeChoice(item, c); err != nil || !c.FromFiles() {
 		return err
 	}
@@ -57,6 +57,14 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
 	}
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
+	}
+	if r.Saved {
+		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
+			return err
+		}
+	}
+	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
+		return err
 	}
 	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil || c.Tree.PHP == "" {
@@ -167,19 +175,23 @@ func (s *Store) HasOpenWork(siteID string) (open bool, err error) {
 	return
 }
 
-// HasFiles reports a site that had a version from files, online or not. Its
-// kept folders can hold data.
-func (s *Store) HasFiles(siteID string) (has bool, err error) {
-	if ready, err := s.FilesReady(); err != nil || !ready {
-		return false, err
-	}
-	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM release_files f JOIN jobs j ON j.id=f.job_id WHERE j.target=?)", siteID).Scan(&has)
+// fromFiles reports a site that ever had a version from files, or its folders.
+const fromFiles = `SELECT EXISTS(SELECT 1 FROM site_folders WHERE site_id=?1)
+ OR EXISTS(SELECT 1 FROM release_files f JOIN candidates c ON c.job_id=f.job_id WHERE c.site_id=?1)`
+
+// finishedImage leaves out the versions from files among candidates.
+const finishedImage = "job_id NOT IN (SELECT job_id FROM release_files)"
+
+// HasSite reports a site with this ID, also a retired one.
+func (s *Store) HasSite(id string) (has bool, err error) {
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM sites WHERE id=?)", id).Scan(&has)
 	return
 }
 
-// RestoreStopped records a site whose files are not in the backup. Visitors get
-// the answer of a stopped site. The container in its record is one of the old
-// server, as in every earlier version, and does not exist here.
+// RestoreStopped records a site that cannot start after a restore, because its
+// version cannot be made ready.
+// Visitors get the answer of a stopped site. The container in its record is one
+// of the old server, as in every earlier version, and does not exist here.
 func (s *Store) RestoreStopped(item site.Site) error {
 	if !item.Recovery || !item.Active.FromFiles() {
 		return errors.New("expected a restored site from files")
@@ -204,21 +216,52 @@ func (s *Store) KeptFolder(siteID, path string) (made bool, err error) {
 // that fails, because visitors may have come. So does the first command: it can
 // write a file, such as a key, and is not repeated for the next version.
 func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1)
- OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND started_at IS NOT NULL)
- OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation IN ('site.run','site.migrate'))`, siteID).Scan(&owned)
+	err = s.db.QueryRow(ownsFolders, siteID).Scan(&owned)
 	return
 }
 
-const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,1,CURRENT_TIMESTAMP)
- ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`
+const ownsFolders = `SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1)
+ OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND started_at IS NOT NULL)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation IN ('site.run','site.migrate'))`
+
+func keptFolder(tx *sql.Tx, siteID, path string) error {
+	return change(tx, "UPDATE site_folders SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP) WHERE site_id=? AND path=? AND kept=1", siteID, path)
+}
 
 // RecordKeptFolder says that a kept folder has data of the site. Whoever copies
 // or restores one must call it before the first version of the site starts, or
 // that version replaces the data.
 func (s *Store) RecordKeptFolder(siteID, path string) error {
-	_, err := s.db.Exec(keptFolder, siteID, path)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	f := site.Folder{Path: path, Kept: true}
+	if err = addToList(tx, siteID, "", f); err != nil {
+		return err
+	}
+	if err = keptFolder(tx, siteID, path); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// OwnFolders says so for every kept folder of the version in Candidate, before a
+// command of it starts.
+func (s *Store) OwnFolders(item site.Site) error {
+	if !item.Candidate.FromFiles() {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = ownFolders(tx, item.ID, item.Candidate); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ownFolders does so for a version that is about to go online.
@@ -227,12 +270,20 @@ func ownFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
 		return nil
 	}
 	list, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	if err = addToList(tx, siteID, c.Folder, list...); err != nil {
+		return err
+	}
 	for _, f := range list {
-		if err == nil && f.Kept {
-			_, err = tx.Exec(keptFolder, siteID, f.Path)
+		if f.Kept {
+			if err = keptFolder(tx, siteID, f.Path); err != nil {
+				return err
+			}
 		}
 	}
-	return err
+	return nil
 }
 
 // filesOf selects the digest of the files of a candidate, empty for a finished

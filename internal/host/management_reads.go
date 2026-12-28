@@ -301,7 +301,7 @@ func (m SiteManager) ManagementReleases(ctx context.Context, id string, limit in
 	}
 	out = []management.Release{}
 	for _, r := range rows {
-		out = append(out, release(r, s.Revision))
+		out = append(out, m.history(r, s.Revision))
 	}
 	return out, nil
 }
@@ -474,9 +474,19 @@ func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (o
 	out = []management.SiteRelease{}
 	for _, r := range rows {
 		s := sites[r.SiteID]
-		out = append(out, management.SiteRelease{EnvironmentID: s.ID, Domain: s.Domain, Type: s.Type, Release: release(r, s.Revision)})
+		out = append(out, management.SiteRelease{EnvironmentID: s.ID, Domain: s.Domain, Type: s.Type, Release: m.history(r, s.Revision)})
 	}
 	return out, nil
+}
+
+// history is one row of the history, with the code of a version from files.
+func (m SiteManager) history(r inventory.Release, live int64) management.Release {
+	v := release(r, live)
+	if v.Code = m.codeOf(site.Candidate{Image: r.Image, Tree: r.Tree}); v.Code != nil {
+		kept := m.hasFiles(r.Tree)
+		v.Kept = &kept
+	}
+	return v
 }
 
 // release maps an inventory record to the fixed codes of the public contract.

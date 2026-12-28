@@ -28,6 +28,10 @@ func TestFilesPaths(t *testing.T) {
 		{"files/checks", `{"source":"git","repository":"https://github.com/acme/shop","branch":"main","projectFolder":"app","phpVersion":"8.5","writableFolders":[{"path":"storage","kind":"kept"}]}`, CheckBegin, "", nil},
 		{"files/checks", `{"source":"files","uploadId":"` + filesID + `","projectFolder":"app"}`, CheckBegin, "", nil},
 		{"files/checks/" + filesID + "/stop", `{}`, CheckStop, filesID, nil},
+		{"files/php", `{"phpVersion":"8.6"}`, PHPInstall, "", nil},
+		{"files/php", `{"phpVersion":"7.4"}`, "invalid_post", "", nil},
+		{"files/php", `{"phpVersion":"8.6","image":"x"}`, "invalid_post", "", nil},
+		{"files/php", `{}`, "invalid_post", "", nil},
 		{"environments/" + filesID + "/files/check", `{"source":"git","commit":"` + strings.Repeat("a", 40) + `"}`, CheckBegin, filesID, nil},
 		{"environments/" + filesID + "/files/commits", `{"now":true}`, CommitsLookup, filesID, nil},
 		{"environments/" + filesID + "/files/commits", `{}`, CommitsLookup, filesID, nil},
@@ -42,6 +46,12 @@ func TestFilesPaths(t *testing.T) {
 		{"files/uploads", `{"name":"a/b.zip","size":12}`, "invalid_post", "", nil},
 		{"files/uploads", `{"name":"a.zip","size":12,"x":1}`, "invalid_post", "", nil},
 		{"files/uploads/" + filesID + "/finish", `{"size":12,"sha256":"` + strings.ToUpper(sum) + `"}`, "invalid_post", "", nil},
+		{"environments/" + filesID + "/files/check", `{"source":"online","phpVersion":"8.6"}`, CheckBegin, filesID, nil},
+		{"environments/" + filesID + "/files/check", `{"source":"online"}`, CheckBegin, filesID, nil},
+		{"environments/" + filesID + "/files/check", `{"source":"online","uploadId":"` + filesID + `"}`, "invalid_post", "", nil},
+		{"environments/" + filesID + "/files/check", `{"source":"online","commit":"` + strings.Repeat("a", 40) + `"}`, "invalid_post", "", nil},
+		{"environments/" + filesID + "/files/check", `{"source":"online","writableFolders":[]}`, "invalid_post", "", nil},
+		{"files/checks", `{"source":"online"}`, "invalid_post", "", nil},
 		{"files/checks", `{"source":"image"}`, "invalid_post", "", nil},
 		{"files/checks", `{"source":"git"}`, "invalid_post", "", nil},
 		{"files/checks", `{"source":"git","repository":"acme/shop","uploadId":"` + filesID + `"}`, "invalid_post", "", nil},
@@ -93,7 +103,7 @@ func TestFilesFields(t *testing.T) {
 		`{"source":"git","repository":"a/b","branch":"a..b"}`:                                           "branch",
 		`{"source":"git","repository":"a/b","projectFolder":"../x"}`:                                    "projectFolder",
 		`{"source":"git","repository":"a/b","phpVersion":"7.4"}`:                                        "phpVersion",
-		`{"source":"git","repository":"a/b","writableFolders":[{"path":"vendor","kind":"kept"}]}`:       "writableFolders",
+		`{"source":"git","repository":"a/b","writableFolders":[{"path":"storage"}]}`:                    "writableFolders",
 		`{"source":"git","repository":"a/b","writableFolders":[{"path":"storage","kind":"both"}]}`:      "writableFolders",
 		`{"source":"files","uploadId":"17d50b48-8983-429e-baeb-7ec122d43c75","projectFolder":"/etc/x"}`: "projectFolder",
 	} {
@@ -112,6 +122,14 @@ func TestFilesFields(t *testing.T) {
 		if w.Code != 400 || !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
 			t.Error(source, w.Code, w.Body)
 		}
+	}
+	// Which rule a folder breaks is for the check, which has a code for each.
+	in, _, ok := ParseCheck([]byte(`{"source":"git","repository":"a/b","writableFolders":[{"path":"vendor","kind":"kept","leaveOut":["x"]}]}`), false)
+	if !ok || len(in.Writable) != 1 || len(in.Writable[0].LeaveOut) != 1 {
+		t.Error(in, ok)
+	}
+	if _, _, ok = ParseCheck([]byte(`{"source":"git","repository":"a/b","writableFolders":[{"path":"a","kind":"kept","bytes":1}]}`), false); ok {
+		t.Error("took an unknown field")
 	}
 	if _, ok := ParseDeployment("source-save_preview", []byte(`{"source":{"repository":"","branch":"","projectFolder":"app"}}`)); !ok {
 		t.Error("back to ZIP files is refused")

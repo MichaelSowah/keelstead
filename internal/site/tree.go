@@ -6,6 +6,7 @@ package site
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	VisitorVariable = "KEELSTEAD_VISITOR_FILES"
 	// WritableFolders is how many a version can have.
 	WritableFolders = 8
+	maxLeaveOut     = 32
 )
 
 // Tree is what a version from files has beside its image. All of it is empty for
@@ -111,6 +113,14 @@ func (c Candidate) Reserves(name string) bool {
 	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
 }
 
+// SettingTaken refuses a variable that a version reserves, by its name.
+func SettingTaken(name string) error {
+	if ServerVariable(name) {
+		return fmt.Errorf("%w: %s", FolderSetting, name)
+	}
+	return fmt.Errorf("%w: %s", FilesSetting, name)
+}
+
 // Folder is a writable folder inside the project. A kept one belongs to the
 // site, like its uploads. Any other belongs to one version.
 type Folder struct {
@@ -136,6 +146,30 @@ const (
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
 	FoldersAddress FoldersError = "writable_address"
+	FoldersFile    FoldersError = "writable_file"
+	FoldersUsed    FoldersError = "writable_used"
+	FoldersUnsafe  FoldersError = "writable_unsafe"
+	// FoldersConflict is for a version of another site, such as staging.
+	FoldersConflict FoldersError = "writable_conflict"
+	// FoldersWaiting is the same for a new list while such a version waits.
+	FoldersWaiting FoldersError = "writable_waiting"
+)
+
+// Why the data of a kept folder cannot be copied to staging.
+const (
+	FoldersRunning  FoldersError = "writable_running"
+	FoldersLink     FoldersError = "writable_link"
+	FoldersHardLink FoldersError = "writable_hard_link"
+	FoldersSpecial  FoldersError = "writable_special"
+	FoldersOwner    FoldersError = "writable_owner"
+	FoldersMount    FoldersError = "writable_mount"
+	FoldersDeep     FoldersError = "writable_deep"
+	FoldersEntries  FoldersError = "writable_entries"
+	FoldersLarge    FoldersError = "writable_large"
+	FoldersWatches  FoldersError = "writable_watches"
+	FoldersSpace    FoldersError = "writable_space"
+	FoldersTime     FoldersError = "writable_time"
+	FoldersChanged  FoldersError = "writable_changed"
 )
 
 func (e FoldersError) known() bool {
@@ -154,6 +188,42 @@ func (e FoldersError) Error() string {
 		return "vendor holds the code of packages and cannot be writable"
 	case FoldersAddress:
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
+	case FoldersFile:
+		return "the project has a file or a link at this path, not a folder"
+	case FoldersUsed:
+		return "a version that can still start, a container or the list of writable folders needs this folder"
+	case FoldersUnsafe:
+		return "this folder could not be copied safely"
+	case FoldersConflict:
+		return "a kept folder of this version does not fit beside the writable folders of the site; change that list first"
+	case FoldersWaiting:
+		return "a version that waits has a kept folder that does not fit beside this list; put it online or discard it first"
+	case FoldersRunning:
+		return "this folder can be copied, but production must be stopped first"
+	case FoldersLink:
+		return "this folder has a link, and a copy never follows or keeps one"
+	case FoldersHardLink:
+		return "this folder has a file with a second name"
+	case FoldersSpecial:
+		return "this folder has something that is no file and no folder"
+	case FoldersOwner:
+		return "this folder has something that belongs to another user"
+	case FoldersMount:
+		return "another disk is mounted in this folder"
+	case FoldersDeep:
+		return "this folder has more than 32 folders inside each other"
+	case FoldersEntries:
+		return "this folder has more than 200,000 files and folders"
+	case FoldersLarge:
+		return "this folder has more than 20 GiB"
+	case FoldersWatches:
+		return "this folder has more subfolders than this server can watch for changes"
+	case FoldersSpace:
+		return "there is not enough free disk space for the copy and the reserve"
+	case FoldersTime:
+		return "the copy took longer than two hours"
+	case FoldersChanged:
+		return "this folder changed during the copy"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -187,6 +257,20 @@ func ValidFolders(list []Folder, root string) error {
 			if other := strings.ToLower(o.Path); inside(name, other) || inside(other, name) {
 				return FoldersNested
 			}
+		}
+	}
+	return nil
+}
+
+// ValidLeaveOut checks the subfolders that backups and copies leave out. Their
+// paths start inside the kept folder.
+func ValidLeaveOut(list []string) error {
+	if len(list) > maxLeaveOut {
+		return FoldersInvalid
+	}
+	for i, name := range list {
+		if name == "." || ValidFolder(name) != nil || slices.Contains(list[:i], name) {
+			return FoldersInvalid
 		}
 	}
 	return nil
@@ -303,7 +387,8 @@ const (
 	FilesType    FilesError = "files_type"
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
-	FilesUnsaved FilesError = "files_unsaved"
+	FilesCommand FilesError = "file_command_failed"
+	FilesSetting FilesError = "files_setting"
 	PHPUpgrade   FilesError = "php_upgrade"
 	PHPImage     FilesError = "php_image"
 )
@@ -320,17 +405,34 @@ func (e FilesError) Error() string {
 		return "only a PHP site can run files, and it needs a root folder such as public"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
-	case FilesUnsaved:
-		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
 	case PHPUpgrade:
 		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
 	case PHPImage:
 		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
+	case FilesSetting:
+		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
+	case FilesCommand:
+		return "a command that creates files did not end well, so this version did not start; the result of the change shows its output"
 	}
 	return string(e)
 }
+
+// Missing is the refusal for a version whose files are gone.
+func (t Tree) Missing() error {
+	if t.Origin == "zip" {
+		return zipMissing{}
+	}
+	return FilesMissing
+}
+
+type zipMissing struct{}
+
+func (zipMissing) Error() string {
+	return "the files of this version are no longer on this server; upload and deploy the same ZIP again"
+}
+func (zipMissing) Unwrap() error { return FilesMissing }
 
 // Source says where the next files of a site come from. Without a repository
 // only a ZIP or CI brings them.

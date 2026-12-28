@@ -407,7 +407,7 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 		// or a worker still has, and one that cannot be removed, waits for the
 		// next sweep.
 		if now, e := db.Site(s.Domain); e == nil {
-			_ = m.sweepTemporary(db, now)
+			_ = m.sweepTemporary(ctx, db, now)
 		}
 	}
 	return err
@@ -497,7 +497,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
-			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")

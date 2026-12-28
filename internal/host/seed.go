@@ -83,6 +83,9 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			}
 		}
 		stage, e := db.AllocateStaging(prod, target, baseline)
+		if e == nil {
+			e = m.approveOwnImage(db, prod, &stage)
+		}
 		if e != nil {
 			return e
 		}

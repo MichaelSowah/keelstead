@@ -88,7 +88,7 @@ func (m SiteManager) ManagementRelease(ctx context.Context, id string, revision 
 			return e
 		}
 		out.EnvironmentID = id
-		out.Release = release(r, s.Revision)
+		out.Release = m.history(r, s.Revision)
 		out.Artifact, e = m.artifact(s, c)
 		out.Folder = out.Artifact.Folder
 		return e

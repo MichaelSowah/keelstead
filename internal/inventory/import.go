@@ -64,8 +64,14 @@ type siteRecords struct {
 		ID    string `json:"job_id"`
 		Files string `json:"files"`
 	} `json:"migration_files"`
-	Commands []commandRecord `json:"command_sets"`
-	Cron     []cronRecord    `json:"cron_jobs"`
+	Sources []struct {
+		Site                       string `json:"site_id"`
+		Repository, Branch, Folder string
+	} `json:"file_sources"`
+	Writable     []folderRecord  `json:"site_folders"`
+	Commands     []commandRecord `json:"command_sets"`
+	FileCommands []commandRecord `json:"file_command_sets"`
+	Cron         []cronRecord    `json:"cron_jobs"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -135,10 +141,16 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 	if err := s.importLimits(item, source, records); err != nil {
 		return err
 	}
+	if err := s.importSource(item, source, records); err != nil {
+		return err
+	}
+	if err := s.importFolders(item, source, records.Writable); err != nil {
+		return err
+	}
 	if err := importServing(source, records); err != nil {
 		return err
 	}
-	if err := s.importCommands(item, source, records.Commands); err != nil {
+	if err := s.importCommands(item, source, records.Commands, records.FileCommands); err != nil {
 		return err
 	}
 	if err := s.importCron(item, source, records.Cron); err != nil {
@@ -207,6 +219,27 @@ func (s *Store) importLimits(item, source site.Site, records siteRecords) error 
 			continue
 		}
 		if _, err = s.db.Exec("INSERT INTO site_limits(site_id,grace_seconds) VALUES(?,?)", item.ID, l.Grace); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// importSource keeps where the next files come from. The site needs an access
+// secret of this server for a private repository: a site backup has none.
+func (s *Store) importSource(item, source site.Site, records siteRecords) error {
+	for _, r := range records.Sources {
+		if r.Site != source.ID || len(records.Sources) > 1 {
+			return errors.New("foreign source of the files")
+		}
+		ready, err := s.FilesReady()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return s.TooOld(site.FilesUpgrade)
+		}
+		if _, err = s.db.Exec("INSERT INTO file_sources(site_id,repository,branch,folder) VALUES(?,?,?,?)", item.ID, r.Repository, r.Branch, r.Folder); err != nil {
 			return err
 		}
 	}

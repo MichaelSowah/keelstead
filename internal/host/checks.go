@@ -66,10 +66,20 @@ type checkRecord struct {
 	Example []string `json:",omitempty"`
 	// Access are the IDs of the package hosts that Composer asked for.
 	Access []string `json:",omitempty"`
+	// Upload is the ZIP that waits for another check until these files are
+	// deployed.
+	Upload string `json:",omitempty"`
+	// Again is the tree of the version that was online, if the check used its
+	// files for another image. Name is where those came from.
+	Again string `json:",omitempty"`
+	Name  string `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
 func (r checkRecord) name() string {
+	if r.Again != "" {
+		return r.Name
+	}
 	if r.Origin == "github" {
 		return r.From.Repository
 	}
@@ -84,7 +94,11 @@ type checkOrder struct {
 	rec  checkRecord
 	// writable is nil if nobody has chosen folders yet.
 	writable []site.Folder
-	image    engine.PHPImage
+	// saved are the folders of the next version of the site, and also is every
+	// other one that must be there: those of its staging copy can be different.
+	saved []management.WritableFolder
+	also  []string
+	image engine.PHPImage
 	// commit was chosen by hand. Otherwise it is the newest.
 	commit string
 	// names are the variables that the site has.
@@ -118,7 +132,10 @@ type fileWork struct {
 	mu      sync.Mutex
 	base    context.Context
 	running map[string]*backgroundCheck
+	// php has the PHP versions whose image is on its way, and those that failed.
+	php     map[string]string
 	pending sync.WaitGroup
+	clean   chan struct{}
 }
 
 type backgroundCheck struct {
@@ -129,7 +146,7 @@ type backgroundCheck struct {
 var fileWorks sync.Map
 
 func (m SiteManager) work() *fileWork {
-	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}})
+	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}, clean: make(chan struct{}, 1)})
 	return v.(*fileWork)
 }
 
@@ -186,8 +203,26 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 			return e
 		}
 		o.names = slices.Collect(maps.Keys(names))
-		o.rec.From, e = db.FileSource(o.site.ID)
-		return e
+		if o.rec.From, e = db.FileSource(o.site.ID); e != nil {
+			return e
+		}
+		if o.saved, e = listedFolders(db, o.site.ID); e != nil {
+			return e
+		}
+		also := o.saved
+		if stage, _, ok, e := db.StagingCopy(ctx, o.site); e != nil {
+			return e
+		} else if ok {
+			more, e := listedFolders(db, stage.ID)
+			if e != nil {
+				return e
+			}
+			also = append(slices.Clone(also), more...)
+		}
+		for _, w := range also {
+			o.also = append(o.also, w.Path)
+		}
+		return nil
 	})
 	if err != nil {
 		return o, err
@@ -198,6 +233,25 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	o.image, err = m.phpImage(version)
 	o.rec.Image, o.rec.View.PHP, o.rec.View.Site = o.image.Image, version, o.site.ID
 	return o, err
+}
+
+// choose takes the folders of the form, with the rules and codes of the settings
+// of a site. Without any it takes the saved ones.
+func (o *checkOrder) choose(rows []management.WritableFolder) (err error) {
+	if rows == nil {
+		rows = o.saved
+	}
+	if rows == nil {
+		return nil
+	}
+	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder); err != nil {
+		return folderRefusal(err)
+	}
+	o.rec.View.Writable = []management.WritableFolder{}
+	for i, f := range o.writable {
+		o.rec.View.Writable = append(o.rec.View.Writable, management.NewFolder(f, rows[i].LeaveOut))
+	}
+	return nil
 }
 
 func withID(id string) func(*inventory.Store) (site.Site, error) {
@@ -217,13 +271,13 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if find == nil {
 		o.rec.From = site.Source{Repository: in.Repository, Branch: in.Branch, Folder: in.Folder}
 	}
-	if in.Writable != nil {
-		if o.writable, err = management.WritableFolders(in.Writable); err != nil {
-			return o, folderRefusal(err)
-		}
-		o.writable = append([]site.Folder{}, o.writable...)
+	if err = o.choose(in.Writable); err != nil {
+		return o, err
 	}
 	o.rec.View.Source = in.Source
+	if in.Source == "online" {
+		return m.sameFiles(o)
+	}
 	if in.Source == "git" {
 		if o.rec.From.Repository == "" {
 			return o, agent.Refusal("no_repository")
@@ -239,7 +293,24 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		return o, agent.Refusal("not_ready")
 	}
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
-	o.zip, o.upload = filepath.Join(u.dir, sentFile), u.ID
+	o.zip, o.upload, o.rec.Upload = filepath.Join(u.dir, sentFile), u.ID, u.ID
+	return o, nil
+}
+
+// sameFiles is an order for the files that are online, with all that is known
+// about them. Nobody sends them again.
+func (m SiteManager) sameFiles(o checkOrder) (checkOrder, error) {
+	v := o.site.Active.Tree
+	if !m.hasFiles(v) || v.Files == "" {
+		return o, folderRefusal(site.FilesMissing)
+	}
+	r := &o.rec
+	r.Again, r.Origin, r.Revision, r.Name = v.Files, v.Origin, v.Revision, v.Name
+	if v.Origin == "zip" {
+		r.View.File = v.Name
+	} else {
+		r.View.Commit = &management.Commit{ID: v.Revision, ShortID: v.Revision[:min(7, len(v.Revision))], Online: true}
+	}
 	return o, nil
 }
 
@@ -345,8 +416,8 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	}
 	going, same := 0, 0 // All, and those that also come from CI or also do not.
 	for _, c := range all {
-		if !c.live {
-			continue
+		if !c.live || c.rec.View.State != "running" {
+			continue // A finished one can be held for a new site.
 		}
 		if going++; c.rec.ci() != o.rec.ci() {
 			continue
@@ -363,7 +434,10 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	v.ID, v.State = uuid.NewString(), "running"
 	v.StartedAt, v.ExpiresAt = now.Format(time.RFC3339Nano), now.Add(waitingTime).Format(time.RFC3339)
 	v.Steps = []management.CheckStep{{ID: "get", State: "running"}, {ID: "unpack", State: "waiting"}, {ID: "packages", State: "waiting"}}
-	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, management.FolderRows(o.writable)
+	v.Migrations, v.Notices = []string{}, []management.CheckNotice{}
+	if v.Writable == nil {
+		v.Writable = management.FolderRows(o.writable)
+	}
 	v.Repository, v.Branch, v.Folder = o.rec.From.Repository, o.rec.From.Branch, o.rec.From.Folder
 	if v.Source != "git" {
 		v.Repository, v.Branch = "", ""
@@ -453,11 +527,10 @@ func (r *checkRun) run(ctx context.Context) error {
 	// A full disk can also refuse this record. The next read then finds what
 	// happened by itself.
 	saved := r.save()
-	if err == nil && r.upload != "" && r.site.ID != "" {
-		// The files are in the store now, so the ZIP makes room for another one.
-		// After a refusal it stays: it can be checked with other choices. The form
-		// of a new site has no other place for it, so that form cancels it.
-		gone = errors.Join(gone, r.m.UploadCancel(context.WithoutCancel(ctx), r.upload))
+	if r.upload != "" && v.State != "stopped" {
+		// The ZIP stays, because it can be checked again with other choices. A new
+		// one may take its place from now on.
+		gone = errors.Join(gone, r.m.uploadChecked(context.WithoutCancel(ctx), r.upload))
 	}
 	r.tell()
 	if err != nil {
@@ -469,11 +542,16 @@ func (r *checkRun) run(ctx context.Context) error {
 func (r *checkRun) steps(ctx context.Context) error {
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()
-	if err := r.get(limit); err != nil {
+	if r.rec.Again != "" {
+		r.skip("get")
+	} else if err := r.get(limit); err != nil {
 		return timed(limit, ctx, err, getTime)
 	}
 	if done, err := r.again(ctx); done || err != nil {
 		return err
+	}
+	if r.rec.Again != "" {
+		return r.reuse(ctx)
 	}
 	return r.unpack(ctx)
 }
@@ -630,7 +708,7 @@ func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 	}
 	for _, c := range all {
 		o := c.rec
-		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
+		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Again != r.rec.Again || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
 			r.rec.Origin != "github" && o.SHA256 != r.rec.SHA256 {
 			continue
 		}
@@ -643,7 +721,18 @@ func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 }
 
 func (r *checkRun) fits(list tree.List) bool {
-	return !slices.ContainsFunc(r.writable, func(f site.Folder) bool { return !list.HasFolder(f.Path) })
+	return !slices.ContainsFunc(r.folders(), func(name string) bool { return !list.HasFolder(name) })
+}
+
+// folders are all that the files must have.
+func (o checkOrder) folders() []string {
+	all := slices.Clone(o.also)
+	for _, f := range o.writable {
+		if !slices.Contains(all, f.Path) {
+			all = append(all, f.Path)
+		}
+	}
+	return all
 }
 
 // again uses the files of an earlier check instead of making the same ones.
@@ -714,9 +803,14 @@ func (r *checkRun) record(ctx context.Context) error {
 		if err = takesFiles(db, s); err != nil {
 			return err
 		}
-		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Name: ready.name(), Folder: ready.From.Folder, Image: ready.Image,
-			Size: ready.Size, SHA256: ready.SHA256, Files: ready.Files, Report: string(report), Access: ready.Access})
+		return db.SavePrepared(s, ready.prepared(string(report)))
 	})
+}
+
+// prepared is the row of a finished check.
+func (r checkRecord) prepared(report string) inventory.Prepared {
+	return inventory.Prepared{ID: r.View.ID, Origin: r.Origin, Revision: r.Revision, Name: r.name(), Folder: r.From.Folder, Image: r.Image,
+		Size: r.Size, SHA256: r.SHA256, Files: r.Files, Report: report, Access: r.Access}
 }
 
 func (l layout) lockTrees(ctx context.Context) (func(), error) {

@@ -303,7 +303,7 @@ CREATE TABLE spill(id INTEGER PRIMARY KEY, data BLOB);
 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<80)
 INSERT INTO spill SELECT i,zeroblob(8192) FROM n;`)
 		must(t, err)
-		t.Fatal(syscall.Kill(os.Getpid(), syscall.SIGKILL))
+		killCrashChild()
 	}
 	m, key := backupFixture(t)
 	must(t, m.UpgradeWorkers(t.Context()))

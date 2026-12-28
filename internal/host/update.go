@@ -26,9 +26,9 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-func updateReview(s site.Site, digest string) error {
+func updateReview(s site.Site, image string) error {
 	switch {
-	case !s.Container() || digest == "" || s.Allows(s.Repository+"@"+digest) != nil:
+	case !s.Container() || s.Allows(image) != nil:
 		return agent.Refusal("invalid")
 	case s.Revision == 0:
 		return agent.Refusal("deployment_required")
@@ -51,7 +51,19 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	if err != nil {
 		return err
 	}
-	image := first.Repository + "@" + r.Selection.Digest
+	next := site.Release{Image: first.Repository + "@" + r.Selection.Digest, Folder: first.Active.Folder, Label: r.Selection.Label, Names: first.Active.Names, Serving: r.Selection.Answers()}
+	var chosen nextSettings
+	if r.Selection.Prepared != "" {
+		// The plan is the reviewed one, so these are the files it showed.
+		f, e := m.chosenFiles(ctx, db, first, r.Selection.Prepared)
+		if e == nil {
+			e = f.verified(ctx, m)
+		}
+		if e != nil {
+			return e
+		}
+		next.Image, next.Tree, next.Saved, chosen = f.image.Image, f.tree, true, f.nextSettings
+	}
 	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.
 	stage := func(name string, run func() error) error { return run() }
@@ -65,7 +77,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		if !saved.Empty() {
 			options = inventory.CommandOptions
 		}
-		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: image, Options: options, Digest: r.PlanDigest,
+		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: next.Image, Options: options, Digest: r.PlanDigest,
 			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
 		if err = db.PlanChange(c); err != nil {
 			return err
@@ -81,7 +93,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		}
 	}
 	// Another change may have used the gap between two stages.
-	next := func(candidate string) error {
+	unchanged := func(candidate string) error {
 		if e := guard.takeTurn(ctx, m.host.data); e != nil {
 			if guard.writer == nil {
 				e = errors.Join(errLostHost, e)
@@ -114,21 +126,35 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 			}
 			return err
 		}
-		if err = next(""); err != nil {
+		if err = unchanged(""); err != nil {
 			return err
 		}
 	}
 	var c site.Candidate
 	err = stage("check", func() error {
 		return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) (e error) {
-			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: image, Folder: s.Active.Folder, Label: r.Selection.Label, Names: s.Active.Names, Serving: r.Selection.Answers()}, r.ExpectedRevision, "")
-			return
+			if next.Tree.Files != "" {
+				// Newer checks can have come during the backup, which gives the lock
+				// away. From here on it stays until the version is recorded.
+				f, e := m.chosenFiles(ctx, db, s, r.Selection.Prepared)
+				if e != nil {
+					return e
+				}
+				if f.Set != chosen.Set || f.of(site.Tree{}) != chosen.of(site.Tree{}) {
+					return agent.Refusal("stale_plan")
+				}
+				if f.tree != next.Tree || f.image.Image != next.Image {
+					return agent.Refusal("prepared_changed")
+				}
+			}
+			c, e = m.launchPrivate(ctx, db, s, next, r.ExpectedRevision, "")
+			return e
 		})
 	})
 	if err != nil {
 		return err
 	}
-	if err = next(c.ID); errors.Is(err, errLostHost) {
+	if err = unchanged(c.ID); errors.Is(err, errLostHost) {
 		return err
 	} else if err != nil {
 		return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
@@ -140,7 +166,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 				return e
 			}
 			if !saved.Empty() {
-				return m.deployCommands(ctx, db, s, saved, r.Selection.Omit, func() error { return next(c.ID) })
+				return m.deployCommands(ctx, db, s, saved, r.Selection.Omit, func() error { return unchanged(c.ID) })
 			}
 			// The password was given for exactly this after the new backup.
 			return m.migrateLaravel(ctx, db, s, c, "update-"+r.ID, true)
@@ -151,7 +177,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		if err != nil {
 			return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
 		}
-		if err = next(c.ID); err != nil {
+		if err = unchanged(c.ID); err != nil {
 			return err
 		}
 	}
@@ -452,7 +478,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 			return err
 		}
 	}
-	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others))
+	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err
@@ -486,10 +512,10 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if err != nil {
 		return nil, "", "", err
 	}
-	saved := false
+	tried, saved := false, false
 	for _, a := range attempts {
 		if a.RequestID == id {
-			backup, saved = true, a.State == "complete"
+			backup, tried, saved = true, true, a.State == "complete"
 		}
 	}
 	tested := u.Step == "ready" || u.Step == "discarded" || u.Switched
@@ -503,6 +529,11 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if !backup {
 		stages[0].State = "skipped"
 	}
+	if u.Candidate == "" && !tried && beforeStages(state, code) {
+		for i := range stages {
+			stages[i].State = "skipped"
+		}
+	}
 	stageStates(stages, reached, state, code)
 	if state == agent.Failed || state == agent.Cancelled {
 		if waiting {
@@ -513,6 +544,12 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 		}
 	}
 	return stages, "", "", nil
+}
+
+// beforeStages reports a refusal that comes from the check of the reviewed plan.
+// If no stage has left a record by then, none of them failed.
+func beforeStages(state, code string) bool {
+	return state == agent.Failed && slices.Contains([]string{"stale_plan", "prepared_changed", "candidate_pending", "removal_pending", "site_stopped"}, code)
 }
 
 // stageStates completes the stages of a joined request from what it reached

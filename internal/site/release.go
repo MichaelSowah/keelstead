@@ -21,6 +21,14 @@ type Release struct {
 	Serving              Serving
 	// Tree is empty for a finished image.
 	Tree Tree
+	// Saved says that this is a next version, so the folders and commands in
+	// Tree are the ones that are saved for the site. The transaction that records
+	// it checks that. Otherwise it repeats a version with its own.
+	Saved bool
+	// LeaveOut is what backups and copies leave out of each kept folder, by its
+	// path. Only the first version of a site brings it, see inventory.SaveFolders
+	// for the later ones.
+	LeaveOut map[string][]string
 	// repeated says that this is an earlier version again. See Site.Inherit.
 	repeated bool
 }
@@ -28,7 +36,7 @@ type Release struct {
 // Release repeats a version. Its port and health path belong to its image. The
 // limits belong to the site, so they are those of today.
 func (c Candidate) Release() Release {
-	return Release{c.Image, c.Folder, c.Label, c.Names, Serving{Port: c.Serving.Port, Health: c.Serving.Health}, c.Tree.Choice(), true}
+	return Release{Image: c.Image, Folder: c.Folder, Label: c.Label, Names: c.Names, Serving: Serving{Port: c.Serving.Port, Health: c.Serving.Health}, Tree: c.Tree.Choice(), repeated: true}
 }
 
 var (

@@ -6,6 +6,7 @@ package management
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -52,6 +53,11 @@ type Setup struct {
 	Daily     string          `json:"dailyBackup,omitempty"`
 	// The first set of saved commands. It replaces Migrate.
 	Commands *site.CommandSet `json:"commandSet,omitempty"`
+
+	// Prepared is the check of the files that the site starts with, in place of
+	// an image: its record says which PHP image they need and where they are from.
+	Prepared string           `json:"preparedId,omitempty"`
+	Writable []WritableFolder `json:"writableFolders,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -89,14 +95,42 @@ func (s Setup) validDatabase() SetupError {
 	return SetupError{}
 }
 
+// FieldWritable names the writable folders of a form in a refusal.
+const FieldWritable = "writableFolders"
+
+// validCode checks what the site will run: an image, or files with their folders.
+func (s Setup) validCode() SetupError {
+	if s.Prepared == "" {
+		image, err := site.ParseImage(s.Image)
+		if err != nil || image.Digest != "" && image.Digest != s.Digest || site.Image(image.Repository+"@"+s.Digest) != nil || s.Writable != nil {
+			return badSetup
+		}
+		return SetupError{}
+	}
+	if !backup.ValidID(s.Prepared) || s.Image+s.Digest != "" || s.Folder == nil || *s.Folder == "" {
+		return badSetup
+	}
+	return s.validFolders(*s.Folder)
+}
+
+func (s Setup) validFolders(root string) SetupError {
+	_, err := WritableFolders(s.Writable, root)
+	var code site.FoldersError
+	if errors.As(err, &code) {
+		return SetupError{Code: string(code), Field: FieldWritable}
+	}
+	if err != nil {
+		return badSetup
+	}
+	return SetupError{}
+}
+
 // Valid checks a form the way the browser sent it or the queue sealed it.
 func (s Setup) Valid() SetupError {
-	image, err := site.ParseImage(s.Image)
 	laravel := s.Preset == Laravel
 	switch {
 	case s.Type != "php", !laravel && s.Preset != GenericPHP,
 		s.Spec().Validate() != nil, !s.validAddress(),
-		err != nil, image.Digest != "" && image.Digest != s.Digest, site.Image(image.Repository+"@"+s.Digest) != nil,
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
 		s.Migrate && !(laravel && s.Database),
@@ -105,10 +139,13 @@ func (s Setup) Valid() SetupError {
 		s.Daily != "" && !dailyTime(s.Daily):
 		return badSetup
 	}
+	if bad := s.validCode(); bad.Code != "" {
+		return bad
+	}
 	if bad := s.validDatabase(); bad.Code != "" {
 		return bad
 	}
-	if s.Commands != nil && (s.Migrate || s.Commands.Empty() || s.Commands.Valid() != nil) {
+	if c := s.Commands; c != nil && (s.Migrate || c.Empty() && len(c.Files) == 0 || c.Files != nil && s.Prepared == "" || c.Valid() != nil) {
 		return SetupError{Code: "invalid", Field: FieldCommands}
 	}
 	migration := s.Commands != nil && s.Commands.Migration != nil
@@ -149,8 +186,20 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 		return backup.ValidID(s.Environment) && s.Domain == domain && v.Valid().Code == ""
 	}
 	rest := v
-	rest.Key, rest.Variables = nil, nil
-	return reflect.DeepEqual(rest, Setup{}) && v.values().Code == ""
+	rest.Key, rest.Variables, rest.Prepared, rest.Writable = nil, nil, "", nil
+	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
+}
+
+// again checks what Continue may send: values that were asked for, and another
+// check if the first files were wrong.
+func (s Setup) again() SetupError {
+	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
+		return badSetup
+	}
+	if bad := s.validFolders(""); bad.Code != "" {
+		return bad
+	}
+	return s.values()
 }
 
 // WithoutValues keeps everything about a form that may be compared or
@@ -273,14 +322,24 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		}
 		s.Variables = append(s.Variables, v)
 	}
+	files := take("preparedId")
+	if files && s.Prepared == "" {
+		return nil, badSetup
+	}
+	if take("writableFolders") {
+		var ok bool
+		if s.Writable, ok = parseFolders(raw, FieldWritable); !ok {
+			return nil, badSetup
+		}
+	}
 	if action == "setup-continue_preview" {
 		if len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 {
+		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil {
 			return nil, SetupError{}
 		}
-		return &s, s.values()
+		return &s, s.again()
 	}
 	// A private site has a reserved address where a public one has a domain.
 	name := "domain"
@@ -296,11 +355,11 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if !ok {
 			return nil, SetupError{Code: "invalid", Field: FieldCommands}
 		}
-		if !set.Empty() {
+		if !set.Empty() || len(set.Files) > 0 || set.Files != nil && !files {
 			s.Commands = &set
 		}
 	}
-	if !take("type", "preset", "access", name, "image", "digest", "port", "healthPath", "folder", "memoryMiB",
+	if !files && !take("image", "digest") || !take("type", "preset", "access", name, "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup
 	}

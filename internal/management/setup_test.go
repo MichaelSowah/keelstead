@@ -6,9 +6,12 @@ package management
 import (
 	"encoding/base64"
 	"encoding/json"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 var setupDigest = "sha256:" + strings.Repeat("a", 64)
@@ -288,6 +291,98 @@ func TestSetupDatabaseFields(t *testing.T) {
 		in, ok := ParseDeployment("setup_preview", setupForm(c.change))
 		if ok != (c.want == SetupError{}) || ok && c.change["databaseEngine"] == "mysql" && in.Setup.NewDatabase().Engine != "mysql" {
 			t.Errorf("%s: %v %+v", what, ok, in.Setup)
+		}
+	}
+}
+
+// A form for files names their check. That says which image and which commit.
+func TestSetupFromFiles(t *testing.T) {
+	const check = "11111111-1111-4111-8111-111111111111"
+	folders := []map[string]any{{"path": "storage", "kind": "kept"}, {"path": "bootstrap/cache", "kind": "version"}}
+	files := func(change map[string]any) []byte {
+		all := map[string]any{"image": nil, "digest": nil, "preparedId": check, "writableFolders": folders}
+		for k, v := range change {
+			all[k] = v
+		}
+		return setupForm(all)
+	}
+	in, ok := ParseDeployment("setup_preview", files(nil))
+	if !ok || in.Setup.Prepared != check || len(in.Setup.Writable) != 2 || !reflect.DeepEqual(in.Setup.Writable[0], NewFolder(site.Folder{Path: "storage", Kept: true}, nil)) {
+		t.Fatal(in.Setup, ok)
+	}
+	in.Setup.Environment = check
+	if !in.Setup.Sealed(true, "shop.example.com") {
+		t.Fatal("not accepted from the queue")
+	}
+	// The queue checks the same again.
+	empty := ""
+	for name, change := range map[string]func(*Setup){
+		"an image too":  func(s *Setup) { s.Image, s.Digest = "ghcr.io/team/shop:1.0", setupDigest },
+		"only a digest": func(s *Setup) { s.Digest = setupDigest }, "no root folder": func(s *Setup) { s.Folder = &empty },
+	} {
+		s := *in.Setup
+		if change(&s); s.Sealed(true, "shop.example.com") {
+			t.Error("accepted from the queue", name)
+		}
+	}
+	if _, ok = ParseDeployment("setup_preview", files(map[string]any{"writableFolders": nil, "folder": "."})); !ok {
+		t.Fatal("a project without writable folders")
+	}
+	for name, change := range map[string]map[string]any{
+		"an image too": {"image": "ghcr.io/team/shop:1.0", "digest": setupDigest}, "only a digest": {"digest": setupDigest},
+		"no ID": {"preparedId": "newest"}, "no check": {"preparedId": nil}, "no root folder": {"folder": nil},
+		"folder kind":       {"writableFolders": []map[string]any{{"path": "storage", "kind": "x"}}},
+		"folder and more":   {"writableFolders": []map[string]any{{"path": "storage", "kind": "kept", "bytes": 1}}},
+		"folder left out":   {"writableFolders": []map[string]any{{"path": "storage", "kind": "version", "leaveOut": []string{"cache"}}}},
+		"folder outside":    {"writableFolders": []map[string]any{{"path": "../x", "kind": "kept"}}},
+		"folder in another": {"writableFolders": []map[string]any{{"path": "a", "kind": "kept"}, {"path": "a/b", "kind": "kept"}}},
+		"the root folder":   {"writableFolders": []map[string]any{{"path": "public", "kind": "kept"}}},
+	} {
+		if _, ok = ParseDeployment("setup_preview", files(change)); ok {
+			t.Error("accepted", name)
+		}
+	}
+	if e := SetupRefusal("setup_preview", files(map[string]any{"writableFolders": []map[string]any{{"path": "public", "kind": "kept"}}})); e.Field != FieldWritable {
+		t.Error(e)
+	}
+	if _, ok = ParseDeployment("setup_preview", setupForm(map[string]any{"writableFolders": folders})); ok {
+		t.Error("accepted folders of an image")
+	}
+	leave := []map[string]any{{"path": "storage", "kind": "kept", "leaveOut": []string{"framework/cache"}}}
+	if in, ok = ParseDeployment("setup_preview", files(map[string]any{"writableFolders": leave})); !ok || !reflect.DeepEqual(in.Setup.Writable[0].LeaveOut, []string{"framework/cache"}) {
+		t.Fatal(in.Setup, ok)
+	}
+	// The commands that create files come with the others, or alone. No command at
+	// all is no set. A finished image has none.
+	set := func(files ...string) map[string]any {
+		list := []map[string]any{}
+		for _, text := range files {
+			list = append(list, map[string]any{"text": text, "limit": 1})
+		}
+		return map[string]any{"migrate": false, "commandSet": map[string]any{"migration": nil, "commands": []any{}, "fileCommands": list}}
+	}
+	if in, ok = ParseDeployment("setup_preview", files(set("php cache.php"))); !ok || in.Setup.Commands == nil || len(in.Setup.Commands.Files) != 1 {
+		t.Fatal(in.Setup, ok)
+	}
+	if in, ok = ParseDeployment("setup_preview", files(set())); !ok || in.Setup.Commands != nil {
+		t.Fatal(in.Setup, ok)
+	}
+	if e := SetupRefusal("setup_preview", files(set("php \"cache.php"))); e.Field != FieldCommands {
+		t.Error(e)
+	}
+	for _, change := range []map[string]any{set("php cache.php"), set()} {
+		if e := SetupRefusal("setup_preview", setupForm(change)); e.Field != FieldCommands {
+			t.Error("an image took file commands", e)
+		}
+	}
+	// Continue takes another check, alone or with what it asks for again.
+	in, ok = ParseDeployment("setup-continue_preview", []byte(`{"preparedId":"`+check+`","writableFolders":[{"path":"storage","kind":"kept"}]}`))
+	if !ok || in.Setup == nil || in.Setup.Prepared != check || !in.Setup.Sealed(false, "") {
+		t.Fatal(in.Setup, ok)
+	}
+	for _, raw := range []string{`{"writableFolders":[]}`, `{"preparedId":""}`, `{"preparedId":"x"}`, `{"preparedId":"` + check + `","folder":"public"}`} {
+		if _, ok = ParseDeployment("setup-continue_preview", []byte(raw)); ok {
+			t.Error("accepted", raw)
 		}
 	}
 }

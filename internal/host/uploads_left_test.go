@@ -200,10 +200,10 @@ func TestUploadsOfAReplacedVersion(t *testing.T) {
 
 	// So does a worker that finishes its last work.
 	labSQL(t, u.SiteManager, "INSERT INTO schedulers(environment_id,generation,argv,grace_seconds,enabled,draining) VALUES('"+s.ID+"','"+uuid.NewString()+"','[\"php\"]',10,0,1)")
-	u.sweepUnused(t.Context())
+	must(t, u.cleanVersions(t.Context()))
 	gone(second, false)
 	labSQL(t, u.SiteManager, "DELETE FROM schedulers")
-	u.sweepUnused(t.Context())
+	must(t, u.cleanVersions(t.Context()))
 	gone(second, true)
 	gone(u.mount(s.Active, "/keelstead/tmp"), false)
 	// A rollback gets a new one.
@@ -299,7 +299,7 @@ func TestPassesReachEveryUpload(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, l := range *walk {
-			if len(l.names) > uploadNames {
+			if len(l.names) > readNames {
 				t.Fatal("read", len(l.names), "names at once")
 			}
 		}

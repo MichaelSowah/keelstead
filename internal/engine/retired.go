@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/moby/moby/client"
 )
@@ -71,6 +72,26 @@ func (d *Docker) inspectRetired(ctx context.Context, id string, candidates, targ
 	return blockers, nil
 }
 
+// UsedFolder is a folder of the server that a container has, running or not.
+type UsedFolder struct {
+	Path    string
+	Created time.Time // Of the container.
+}
+
+// UsedFolders lists those of all containers, whoever made them.
+func (d *Docker) UsedFolders(ctx context.Context) (used []UsedFolder, err error) {
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range list.Items {
+		for _, m := range c.Mounts {
+			used = append(used, UsedFolder{m.Source, time.Unix(c.Created, 0)})
+		}
+	}
+	return used, nil
+}
+
 // UploadsIdle accepts only the known stopped web container. Any additional
 // matching process, unknown mount owner or ambiguous runtime state vetoes a copy.
 func UploadsIdle(ctx context.Context, production, stage, web, source, destination string) error {
@@ -103,4 +124,21 @@ func UploadsIdle(ctx context.Context, production, stage, web, source, destinatio
 		return fmt.Errorf("stopped web container missing")
 	}
 	return nil
+}
+
+// Mounted reports whether any container, also a stopped one, has a folder of the
+// server or a part of it. One that sees the whole disk does not need the folder.
+func (d *Docker) Mounted(ctx context.Context, folder string) (bool, error) {
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return false, err
+	}
+	for _, c := range list.Items {
+		for _, m := range c.Mounts {
+			if strings.HasPrefix(filepath.Clean(m.Source)+"/", folder+"/") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }

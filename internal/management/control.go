@@ -181,6 +181,7 @@ type Response struct {
 	Logs           *LogPage          `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
 	Commands       *CommandState     `json:",omitempty"`
+	Folders        *FolderState      `json:",omitempty"`
 	Cron           *CronState        `json:",omitempty"`
 	CronRuns       *CronRuns         `json:",omitempty"`
 	CronRun        *CronRun          `json:",omitempty"`
@@ -217,6 +218,7 @@ type Response struct {
 	Check      *FileCheck      `json:",omitempty"`
 	Files      *SiteFiles      `json:",omitempty"`
 	Commits    *CommitList     `json:",omitempty"`
+	PHP        *PHPImage       `json:",omitempty"`
 	// Refusal has the limits, names and times of a refusal about files.
 	Refusal *CheckRefusal `json:",omitempty"`
 	// Command is what root has to run on the server first.

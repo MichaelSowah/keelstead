@@ -5,6 +5,8 @@ const states = ['waiting', 'running', 'done', 'skipped', 'command_failed', 'comm
 export interface CommandRow {
   position: number
   migration: boolean
+  // It created files before the version started. These have their own numbers.
+  fileCommand?: boolean
   text: string
   words: string[]
   state: string
@@ -22,7 +24,7 @@ const valid = (c: any): c is CommandRow => !!c && Number.isSafeInteger(c.positio
 export type CommandJob = Partial<Job> & { operation: string; revision?: number; safetyBackup?: string; commands?: unknown }
 export function commandResult(job: CommandJob) {
   const rows = job.commands
-  if (!Array.isArray(rows) || !rows.length || rows.length > 11 || !rows.every(valid)) return null
+  if (!Array.isArray(rows) || !rows.length || rows.length > 21 || !rows.every(valid)) return null
   return {
     commands: rows.map(c => ({ ...c, duration: seconds(c.duration) })),
     // Nothing was online before that a failure could have kept.
@@ -31,4 +33,4 @@ export function commandResult(job: CommandJob) {
   }
 }
 // The deployments that can run the saved commands of a site.
-export const runsCommands = ['update', 'setup', 'setup-continue', 'activate', 'stage-activate', 'stage-promote']
+export const runsCommands = ['update', 'setup', 'setup-continue', 'activate', 'stage-activate', 'stage-promote', 'rollback']

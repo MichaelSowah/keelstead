@@ -46,11 +46,14 @@ type Selection struct {
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
 	Digest       string `json:"digest,omitempty"`
-	Candidate    string `json:"candidateId,omitempty"`
-	Visibility   string `json:"visibility,omitempty"`
-	Repository   string `json:"repository,omitempty"`
-	Origin       string `json:"origin,omitempty"`
-	Memory       int64  `json:"memoryMiB,omitempty"`
+	// Prepared is the finished check whose files go online. It takes the place of
+	// Digest: the check knows its PHP image.
+	Prepared   string `json:"preparedId,omitempty"`
+	Candidate  string `json:"candidateId,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Memory     int64  `json:"memoryMiB,omitempty"`
 	// Nil keeps the active folder and an empty value selects the default. The
 	// wire format writes the default as null and never as an empty string.
 	Folder *string `json:"folder,omitempty"`
@@ -65,6 +68,10 @@ type Selection struct {
 	Omit []int `json:"omit,omitempty"`
 	// The commands to save.
 	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
+	// The writable folders to save. Path is the one whose data is deleted, or
+	// copied to staging in place of the uploads.
+	Folders []WritableFolder `json:"folders,omitzero"`
+	Path    string           `json:"path,omitempty"`
 	// The scheduled job to save, or the ID of the one to change.
 	Cron    *CronInput `json:"cron,omitempty"`
 	CronJob string     `json:"jobId,omitempty"`
@@ -240,9 +247,16 @@ type DeploymentPlan struct {
 	CurrentSource *site.Source `json:"currentSource,omitempty"`
 	Source        *site.Source `json:"source,omitempty"`
 	Sites         []string     `json:"sites,omitempty"`
+	ProjectReview
 
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
+	// The writable folders after a save, and those whose data stays on the
+	// server without being on the list. Or the one that a deletion or a copy is
+	// about.
+	Folders []FolderRow    `json:"folders,omitempty"`
+	Unused  []UnusedFolder `json:"unusedFolders,omitempty"`
+	Copy    *FolderCopy    `json:"copy,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
@@ -386,8 +400,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron, SaveSource, AllowCI, CICommandsOn:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
 		domain = false
+	case SaveFolders:
+		domain, password = false, false
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -431,7 +447,7 @@ func NeedsCode(op string) bool {
 func CodeWhileOn(op string) bool { return op == RemoveAccess }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || CIAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -595,6 +611,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
+		// Without a path it copies the uploads.
+		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -620,6 +638,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = ok && (!take("restart") || in.Restart)
 	case SaveCommands:
 		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
+	case SaveFolders:
+		if ok = take("folders"); ok {
+			in.Folders, ok = parseFolders(raw, "folders")
+		}
+	case DeleteFolder:
+		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
 	case SaveCron:
 		ok = take("cron")
 		if ok {
@@ -712,12 +736,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 				ok = folder() && ok
 			}
 			ok = answers() && ok
+		} else if stage && take("preparedId") {
+			ok = backup.ValidID(in.Prepared) && answers()
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil && answers() && in.Port == 0
 		}
 	case "update":
-		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		if take("preparedId") {
+			ok = backup.ValidID(in.Prepared)
+		} else {
+			ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		}
 		ok = answers() && ok
 		take("backup")
 		ok = ok && (!take("omit") || validOmit(in.Omit))

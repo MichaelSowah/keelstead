@@ -59,9 +59,7 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if r.rec.Origin == "github" {
 		o.Format, o.Commit = archive.TarGz, r.rec.Revision
 	}
-	for _, f := range r.writable {
-		o.Writable = append(o.Writable, f.Path)
-	}
+	o.Writable = r.folders()
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
 		if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
@@ -92,7 +90,7 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
-	r.found(res)
+	preset := r.found(res)
 	if d := r.rec.View.Detected; r.writable == nil {
 		// The form gets these folders filled in, so they have to be there.
 		for _, w := range d.Writable {
@@ -103,6 +101,10 @@ func (r *checkRun) unpack(ctx context.Context) error {
 			}
 		}
 	}
+	// They are part of the files, so what somebody reviews is what goes online.
+	if err = preset.AddLinks(func(name string) bool { return res.HasFolder(name) || res.Has(name) }, draft.Link); err != nil {
+		return err
+	}
 	if packages {
 		if err = r.install(ctx, draft); err != nil {
 			return err
@@ -110,17 +112,128 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	} else {
 		r.skip("packages")
 	}
-	list, err := tree.List{}, error(nil)
-	err = r.keep(ctx, func(ctx context.Context) (string, error) {
+	return r.publish(ctx, draft)
+}
+
+func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
+	return r.keep(ctx, func(ctx context.Context) (string, error) {
 		name, err := draft.Publish(ctx)
 		if err != nil {
 			return "", err
 		}
-		list, err = tree.Read(r.m.host.treeRoot(), name)
+		list, err := tree.Read(r.m.host.treeRoot(), name)
 		r.compare(list)
 		return name, err
 	})
-	return err
+}
+
+// reuse makes a new version of the files that are online. They stay as they are
+// unless Composer made their vendor folder, because its packages are for one PHP
+// version, or the site now needs a folder that they do not have.
+func (r *checkRun) reuse(ctx context.Context) error {
+	root := r.m.host.treeRoot()
+	limit, cancel := context.WithTimeout(ctx, unpackTime)
+	defer cancel()
+	done, err := tree.Hold(limit, root, r.rec.Again)
+	if err != nil {
+		return timed(limit, ctx, errors.Join(folderRefusal(site.FilesMissing), err), unpackTime)
+	}
+	defer done()
+	list, err := tree.Verify(limit, root, r.rec.Again)
+	if err != nil {
+		return timed(limit, ctx, errors.Join(folderRefusal(site.FilesMissing), err), unpackTime)
+	}
+	v := &r.rec.View
+	var names []string
+	for _, e := range list.Entries {
+		if e.Kind == "" {
+			names = append(names, e.Path)
+		}
+	}
+	v.Files, v.Bytes, v.Packages = len(names), list.Bytes, &management.Packages{State: "none"}
+	if !list.Installed {
+		if slices.ContainsFunc(names, inVendor) {
+			v.Packages.State, v.Packages.Count = "sent", packagesIn(names)
+		}
+		if r.fits(list) {
+			r.skip("unpack")
+			r.skip("packages")
+			r.compare(list)
+			return r.keep(ctx, func(context.Context) (string, error) {
+				_, err := tree.Read(root, r.rec.Again)
+				return r.rec.Again, err
+			})
+		}
+	}
+	if err = r.step("unpack"); err != nil {
+		return err
+	}
+	if err = roomFor(ctx, filepath.Dir(r.dir), 2*(list.Bytes+int64(len(list.Entries))*fileCost)); err != nil {
+		return err
+	}
+	draft, err := tree.Begin(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = draft.Discard() }()
+	project, err := newProject(draft, r.project())
+	if err != nil {
+		return err
+	}
+	defer project.root.Close()
+	if err = copyProject(limit, root, r.rec.Again, list, project); err != nil {
+		return timed(limit, ctx, err, unpackTime)
+	}
+	for _, name := range r.folders() {
+		if i := slices.IndexFunc(list.Entries, func(e tree.Entry) bool { return e.Kind != tree.Folder && strings.HasPrefix(name+"/", e.Path+"/") }); i >= 0 {
+			return &management.CheckRefusal{Code: string(site.FoldersFile), Entry: list.Entries[i].Path, Text: "a file or a link is where a writable folder must be"}
+		}
+		if err = project.Folder(name); err != nil {
+			return err
+		}
+	}
+	if !list.Installed {
+		r.skip("packages")
+	} else if err = r.install(ctx, draft); err != nil {
+		return err
+	}
+	return r.publish(ctx, draft)
+}
+
+func inVendor(name string) bool { return name == "vendor" || strings.HasPrefix(name, "vendor/") }
+
+// copyProject copies a verified tree without the packages that Composer made.
+func copyProject(ctx context.Context, root, name string, list tree.List, to *projectCopy) error {
+	app, err := tree.Dir(root, name)
+	if err != nil {
+		return err
+	}
+	from, err := os.OpenRoot(app)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	for _, e := range list.Entries {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		switch {
+		case list.Installed && inVendor(e.Path):
+		case e.Kind == tree.Folder:
+			err = to.Folder(e.Path)
+		case e.Kind == tree.Link:
+			err = to.Link(e.Path, e.Target)
+		default:
+			var f *os.File
+			if f, err = from.Open(e.Path); err == nil {
+				err = errors.Join(to.File(e.Path, e.Executable, e.Bytes, f), f.Close())
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *checkRun) skip(step string) {
@@ -166,8 +279,12 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	if err != nil {
 		return err
 	}
+	draft.Installed()
 	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
 	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
+	for _, code := range got.Notices {
+		r.rec.View.Notices = append(r.rec.View.Notices, management.CheckNotice{Code: code, Items: []string{}})
+	}
 	return nil
 }
 
@@ -197,8 +314,9 @@ func exampleNames(data []byte) (names []string) {
 	return names
 }
 
-// found describes the project before anything is added to it.
-func (r *checkRun) found(res archive.Result) {
+// found describes the project before anything is added to it. It returns the
+// preset whose values it suggests.
+func (r *checkRun) found(res archive.Result) (preset site.Preset) {
 	v := &r.rec.View
 	v.Files, v.Bytes = len(res.Files), res.Bytes
 	v.Packages = &management.Packages{State: "none"}
@@ -219,7 +337,7 @@ func (r *checkRun) found(res archive.Result) {
 		r.notice("lfs", []string{".gitattributes"})
 	}
 	r.rec.Example = exampleNames(res.Texts[".env.example"])
-	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []string{}, Health: "/"}
+	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/"}
 	if res.Has("public/index.php") {
 		d.Root = "public"
 	}
@@ -227,11 +345,24 @@ func (r *checkRun) found(res archive.Result) {
 		Require map[string]any `json:"require"`
 	}
 	if json.Unmarshal(res.Texts["composer.json"], &composer) == nil && composer.Require["laravel/framework"] != nil && res.Has("artisan") {
-		d.Preset, d.Root, d.Health = "laravel", "public", "/up"
-		d.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}
-		d.Commands = []string{"php artisan package:discover"}
+		preset = site.LaravelPreset()
+		d.Preset, d.Root, d.Health = management.Laravel, preset.Root, preset.Health
+		for _, f := range preset.Folders {
+			d.Writable = append(d.Writable, management.NewFolder(f.Folder, f.LeaveOut))
+		}
+		for _, c := range preset.Files {
+			d.Commands = append(d.Commands, suggested(c))
+		}
+		line := suggested(*preset.Migration)
+		d.Migration = &line
 	}
 	v.Detected = d
+	return preset
+}
+
+func suggested(c site.Command) management.CommandLine {
+	words, _ := site.CommandWords(c.Text) // A test checks every preset.
+	return management.CommandLine{Text: c.Text, Words: words, Limit: c.Limit}
 }
 
 // built finds what the usual front-end tools write.
@@ -248,9 +379,17 @@ func built(res archive.Result) bool {
 
 // sentPackages counts the folders vendor/<owner>/<name>.
 func sentPackages(res archive.Result) int {
-	seen := map[string]bool{}
+	names := make([]string, 0, len(res.Files))
 	for _, f := range res.Files {
-		if parts := strings.SplitN(f.Name, "/", 4); len(parts) == 4 && parts[0] == "vendor" && parts[1] != "bin" && parts[1] != "composer" {
+		names = append(names, f.Name)
+	}
+	return packagesIn(names)
+}
+
+func packagesIn(names []string) int {
+	seen := map[string]bool{}
+	for _, name := range names {
+		if parts := strings.SplitN(name, "/", 4); len(parts) == 4 && parts[0] == "vendor" && parts[1] != "bin" && parts[1] != "composer" {
 			seen[parts[1]+"/"+parts[2]] = true
 		}
 	}
@@ -342,8 +481,16 @@ func (p *projectCopy) Link(name, target string) error {
 	return p.root.Symlink(target, name)
 }
 
-// changed says why a finished check cannot be deployed any more.
-func (r checkRecord) changed(now site.Source, images []string) string {
+// changed says why a finished check cannot be deployed any more. Online is the
+// tree of the version that is online.
+func (r checkRecord) changed(now site.Source, online string, images []string) string {
+	if r.Again != "" {
+		// These files, and not where the next ones come from.
+		if r.Again != online || !slices.Contains(images, r.Image) {
+			return "prepared_changed"
+		}
+		return ""
+	}
 	from := r.From
 	if r.Origin != "github" {
 		from.Repository, from.Branch, now.Repository, now.Branch = "", "", "", ""

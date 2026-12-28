@@ -327,7 +327,12 @@ func TestUpdateStageRead(t *testing.T) {
 	check(m, j.ID, true, "queued", "", "backup pending, download pending, test pending, switch pending", "")
 	check(m, j.ID, false, "queued", "", "backup skipped, download pending, test pending, switch pending", "")
 	check(m, j.ID, true, agent.Failed, "", "backup failed, download skipped, test skipped, switch skipped", "deploy")
-	check(m, j.ID, false, agent.Failed, "stale_plan", "backup skipped, download failed stale_plan, test skipped, switch skipped", "deploy")
+	// Nothing began, so no stage failed. The result says what did.
+	for _, code := range []string{"stale_plan", "prepared_changed", "candidate_pending", "removal_pending", "site_stopped"} {
+		check(m, j.ID, true, agent.Failed, code, "backup skipped, download skipped, test skipped, switch skipped", "deploy")
+		check(m, j.ID, false, agent.Failed, code, "backup skipped, download skipped, test skipped, switch skipped", "deploy")
+	}
+	check(m, j.ID, true, agent.Failed, "backup_failed", "backup failed backup_failed, download skipped, test skipped, switch skipped", "deploy")
 	d.pull = func() error {
 		check(m, j.ID, true, "background", "", "backup done, download running, test pending, switch pending", "")
 		return nil

@@ -189,10 +189,25 @@ func (s *Store) DropPrepared(ids ...string) error {
 	return nil
 }
 
-// NamedTrees are the digests of all files that a version, a migration or a
-// finished check needs.
+// NamedTrees are the digests of all files that a version, a migration, a
+// finished check or a setup that can go on needs.
 func (s *Store) NamedTrees(ctx context.Context) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT files FROM release_files UNION SELECT files FROM migration_files UNION SELECT files FROM prepared_files WHERE files<>''")
+	return s.texts(ctx, "SELECT files FROM release_files UNION SELECT files FROM migration_files UNION SELECT files FROM prepared_files WHERE files<>'' UNION "+setupTrees)
+}
+
+const setupTrees = `SELECT json_extract(options,'$.tree.Files') FROM planned_changes WHERE finished_at IS NULL AND json_valid(options) AND json_extract(options,'$.tree.Files')<>''`
+
+// SiteTrees are the files of all versions and migrations of one site.
+func (s *Store) SiteTrees(ctx context.Context, siteID string) ([]string, error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return nil, err
+	}
+	return s.texts(ctx, `SELECT f.files FROM release_files f JOIN candidates c ON c.job_id=f.job_id WHERE c.site_id=?1
+ UNION SELECT f.files FROM migration_files f JOIN migrations m ON m.job_id=f.job_id WHERE m.environment_id=?1`, siteID)
+}
+
+func (s *Store) texts(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -207,4 +222,40 @@ func (s *Store) NamedTrees(ctx context.Context) ([]string, error) {
 	}
 	slices.Sort(list)
 	return list, rows.Err()
+}
+
+// NeededVersions are the newest published versions of a site with two different
+// sets of files, and of folders. Another image or setting makes no other files,
+// but can make other folders.
+func (s *Store) NeededVersions(ctx context.Context, siteID string) (list []site.Candidate, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.job_id,t.files,t.key,t.contents FROM route_changes r JOIN release_files t ON t.job_id=r.candidate_id
+ WHERE r.site_id=? AND r.committed=1 ORDER BY r.revision DESC`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	files, keys := map[string]bool{}, map[string]bool{}
+	for rows.Next() {
+		var c site.Candidate
+		if err = rows.Scan(&c.ID, &c.Tree.Files, &c.Tree.Key, &c.Tree.Contents); err != nil {
+			return nil, err
+		}
+		if files[c.Tree.Files] = true; len(files) > 2 {
+			break
+		}
+		if keys[c.Tree.Key] = true; len(keys) > 2 && len(list) > 0 {
+			c.Tree.Key, c.Tree.Contents = "", "" // Its folders are made again if it comes back.
+		}
+		list = append(list, c)
+	}
+	return list, rows.Err()
+}
+
+// OpenTrees are the files of a check, of a setup that can go on, and of a version
+// or migration that has not ended.
+func (s *Store) OpenTrees(ctx context.Context) (list []string, err error) {
+	return s.texts(ctx, `SELECT files FROM prepared_files WHERE files<>''
+ UNION SELECT t.files FROM release_files t JOIN jobs j ON j.id=t.job_id WHERE j.finished_at IS NULL
+ UNION SELECT t.files FROM migration_files t JOIN jobs j ON j.id=t.job_id WHERE j.finished_at IS NULL
+ UNION `+setupTrees)
 }

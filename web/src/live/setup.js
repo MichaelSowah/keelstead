@@ -5,15 +5,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
 import { commandResult } from '../commandResults'
-import { commandsReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
-import { nextStep, upgradeNote } from '../siteMessages'
+import { commandsReady, filesReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
+import { filesStep, nextStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
-import { setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
+import { fromFiles, harmless, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
+import { preparation } from './files.js'
 import { imageLookup } from './image.js'
 import { errors } from './refusals.js'
 
 const isSetup = (operation) => operation === 'setup' || operation === 'setup-continue'
+const rows = (list) => JSON.stringify((list || []).map((r) => [r.path, r.kind, [...(r.leaveOut || [])].sort()]).sort())
 const same = (a, b) => [...(a || [])].sort().join() === [...b].sort().join()
 
 export function siteSetup({ s, c, go }) {
@@ -23,9 +25,19 @@ export function siteSetup({ s, c, go }) {
   const flow = reactive({
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
-    busy: false, problem: '', field: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
+    busy: false, problem: '', code: '', field: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
     // Saved commands need a newer inventory. Until then a site has none.
     commands: null, commandsNote: '',
+    // The same for files. Null until the server said it.
+    files: null, filesNote: '', filesCommand: '',
+    // The files of a form, checked before the site exists.
+    project: (f) => {
+      void s.projects.load()
+      return preparation(c, f, {
+        slot: 'new', kept: () => harmless(f), secret: s.projects.secret,
+        known: () => [...f.vars.map((v) => v.name), ...suppliedNames(f)]
+      })
+    },
     create, edited, choose, proceed, reserve
   })
   s.setup = flow
@@ -48,6 +60,9 @@ export function siteSetup({ s, c, go }) {
       flow.ready = setupsReady(x.inventorySchema)
       flow.commands = commandsReady(x.inventorySchema) ? {} : null
       flow.commandsNote = flow.commands ? '' : upgradeNote(nextStep(x.inventorySchema))
+      flow.files = filesReady(x.inventorySchema)
+      flow.filesCommand = flow.files ? '' : nextStep(x.inventorySchema)
+      flow.filesNote = upgradeNote(flow.filesCommand, filesStep)
     } catch (e) {
       // The server still refuses what it cannot save.
       if (!flight.signal.aborted) c.lookupFailure(e)
@@ -57,7 +72,7 @@ export function siteSetup({ s, c, go }) {
   // Leaving the page never cancels an accepted request, only this view of it.
   async function submit(work) {
     if (flow.busy) return
-    Object.assign(flow, { busy: true, problem: '', field: '' })
+    Object.assign(flow, { busy: true, problem: '', code: '', field: '' })
     const flight = new AbortController()
     const stop = watch(() => [s.login, s.area], () => flight.abort(), { flush: 'sync' })
     try {
@@ -75,6 +90,7 @@ export function siteSetup({ s, c, go }) {
         return
       }
       flow.field = e.field || ''
+      flow.code = e.code || ''
       flow.problem = reason({ ...e, message: e.message, uncertain: flow.retry })
     } finally {
       stop()
@@ -87,22 +103,23 @@ export function siteSetup({ s, c, go }) {
     const address = await reserveAddress(c.applicationRequest, signal)
     f.previewAddress ||= address
   }
-  function create(f, password = '') {
+  // Prepared is the check of the files. Without it the image is looked up.
+  function create(f, password = '', prepared = '') {
     if (flow.ready === false) return (flow.problem = setupProblem(new Failure(409, 'setup_upgrade')))
     return submit(async (signal) => {
       if (!flow.retry) {
         if (f.private && !f.previewAddress) await reserve(f, signal)
         const name = f.private ? f.previewAddress.split(':')[0] : f.domain
-        const found = await flow.image.resolve(sourceName(f), signal)
+        const files = fromFiles(f), found = files ? { digest: prepared } : await flow.image.resolve(sourceName(f), signal)
         const names = suppliedNames(f)
         const selection = setupRequest(f, found.digest), set = selection.commandSet
-        const texts = set ? [set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
+        const texts = set ? [...(set.fileCommands || []), set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
         asked = {
           id: '', action: 'setup', selection, password,
           // A new site has no address yet, so its review names it.
           target: (p) => p.environmentId,
           accept: (p) => p.action === 'setup' && JSON.stringify((p.commands || []).map((x) => x.text)) === JSON.stringify(texts) && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
-            p.release === found.digest && p.repository === found.repository && same(p.supplied, names),
+            (files ? p.project?.id === prepared && rows(p.writableFolders) === rows(selection.writableFolders) : p.release === found.digest && p.repository === found.repository) && same(p.supplied, names),
           body: (p) => ({ draftId: p.draftId, planDigest: p.planDigest })
         }
         open = reviewed(c.applicationRequest, asked)

@@ -179,7 +179,7 @@ func TestRoutingUpgradeCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), RoutingSchemaVersion, uuid.NewString(), func(_ *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_ROUTING_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))

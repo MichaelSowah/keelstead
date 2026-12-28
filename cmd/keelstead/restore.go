@@ -55,6 +55,10 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 				fmt.Fprintln(out, " ", u)
 			}
 		}
+		host.PrintKept(out, p.Kept, 0)
+		if p.NoFiles != "" {
+			fmt.Fprintf(out, "Warning: the site was stopped, so the copy gets its data but no version and no files. Afterwards deploy %s. Until then only the archive has its files, so keep it.\n", p.NoFiles)
+		}
 		if *check {
 			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
 		} else if p.Stopped || p.Revision == 0 {
@@ -75,8 +79,10 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	for _, s := range plan.Sites {
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}
-	for _, name := range plan.WithoutFiles {
-		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup. It comes back stopped, with its database and settings.\n", name)
+	host.PrintKept(out, plan.Kept, 0)
+	for _, s := range plan.NotStarted {
+		fmt.Fprintf(out, "Warning: %s is stopped, because its version could not be made ready: %q\n", s.Domain, s.Reason)
+		fmt.Fprintf(out, "Correct the cause, then try again: keelstead site start %s\n", s.Domain)
 	}
 	fmt.Fprintln(out, "Private recovery only. Application schedules and workers are suspended.")
 	if *check {

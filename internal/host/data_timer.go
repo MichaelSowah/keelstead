@@ -198,11 +198,6 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 		if s.Recovery || s.ServerID != h.ID {
 			return p, b, agent.Refusal("unavailable")
 		}
-		if op == "site-schedule" {
-			if e = m.checkSaved(db, id); e != nil {
-				return p, b, e
-			}
-		}
 		p.Domain, p.Revision, p.Config = s.Domain, s.Revision, s.Config
 		b.Config = s.Config
 	} else {

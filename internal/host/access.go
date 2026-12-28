@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/composer"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -82,11 +83,10 @@ func (m SiteManager) ManagementAccess(ctx context.Context) (out management.Acces
 				row.CheckedAt = utc(a.Checked)
 			}
 			if a.Kind == inventory.AccessComposer {
-				user, token, e := m.accessLogin(db, a)
+				// One that cannot be decrypted any more is only without its user name,
+				// so that it can still be replaced or removed.
+				user, token, _ := m.accessLogin(db, a)
 				clear(token)
-				if e != nil {
-					return e
-				}
 				row.Username = user
 			}
 			out.Items = append(out.Items, row)
@@ -224,6 +224,11 @@ func (m SiteManager) changeAccess(ctx context.Context, db *inventory.Store, op s
 			return site.ErrMissing
 		}
 		kind = list[at].Kind
+	}
+	if kind == inventory.AccessComposer && in.WithToken {
+		if err := composer.CheckSecret(in.Secret); err != nil {
+			return errors.Join(agent.Refusal("invalid"), err)
+		}
 	}
 	if kind == inventory.AccessGitHub {
 		check, cancel := context.WithTimeout(ctx, loginTime)

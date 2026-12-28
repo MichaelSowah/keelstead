@@ -6,13 +6,13 @@ package host
 import (
 	"context"
 	"errors"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"golang.org/x/sys/unix"
@@ -37,30 +37,9 @@ func (m SiteManager) keepUploadsShort(ctx context.Context, tick <-chan time.Time
 		case <-ctx.Done():
 			return
 		case now := <-tick:
-			m.sweepUnused(ctx)
 			_ = m.goOnSweeping(ctx, now, walks)
 		}
 	}
-}
-
-// sweepUnused removes the folders that no version has any more. A busy server
-// comes first. The next tick is early enough.
-func (m SiteManager) sweepUnused(ctx context.Context) {
-	if _, err := os.Lstat(m.host.treeRoot()); err != nil {
-		return // This server has no files.
-	}
-	short, cancel := context.WithTimeout(asCaller(ctx, agentWriter), 5*time.Second)
-	defer cancel()
-	_ = m.inventoryContext(short, true, func(db *inventory.Store, h inventory.Server) error {
-		if ready, err := db.FilesReady(); err != nil || !ready {
-			return err
-		}
-		busy, err := m.host.reservations(short)
-		if err != nil {
-			return err
-		}
-		return m.sweepTemporaries(db, h, busy)
-	})
 }
 
 // sweepUploads empties the folders in use. It needs no lock, because it only
@@ -162,13 +141,13 @@ func sweepUsedFolder(ctx context.Context, d candidateEngine, s site.Site, dir st
 	}
 	walk := walks[s.Candidate.ID]
 	if walk == nil {
-		fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if errors.Is(err, unix.ENOENT) {
+		top, err := inspect.Open(dir)
+		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		} else if err != nil {
 			return err
 		}
-		walk = &sweepWalk{{dir: os.NewFile(uintptr(fd), dir)}}
+		walk = &sweepWalk{{dir: top}}
 		walks[s.Candidate.ID] = walk
 	}
 	if err = walk.pass(ctx, before); len(*walk) == 0 {
@@ -192,9 +171,6 @@ type sweepLevel struct {
 	// left is its last change when a pass stopped.
 	left time.Time
 }
-
-// uploadNames is how many names are read at once. A site can have millions.
-const uploadNames = 1024
 
 func (w *sweepWalk) close() {
 	for _, l := range *w {
@@ -229,11 +205,10 @@ func (w *sweepWalk) pass(ctx context.Context, before time.Time) (err error) {
 		}
 		if len(l.names) == 0 {
 			var e error
-			if l.names, e = l.dir.Readdirnames(uploadNames); len(l.names) > 0 {
+			if l.names, e = l.dir.Readdirnames(readNames); len(l.names) > 0 {
 				continue
 			}
-			// A request can also have removed this folder meanwhile.
-			if e != io.EOF && !errors.Is(e, unix.ENOENT) {
+			if !lastName(e) {
 				err = errors.Join(err, e)
 			}
 			l.dir.Close()
@@ -256,20 +231,22 @@ func (w *sweepWalk) pass(ctx context.Context, before time.Time) (err error) {
 			}
 			continue
 		}
-		if last > 50 {
+		if last > removeDepth {
 			continue // No upload makes this. It goes with its version.
 		}
-		if fd, e := unix.Openat(int(l.dir.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); e == nil {
-			*w = append(*w, &sweepLevel{dir: os.NewFile(uintptr(fd), name), name: name, old: old})
+		if dir, e := childOrGone(l.dir, name); dir != nil {
+			*w = append(*w, &sweepLevel{dir: dir, name: name, old: old})
+		} else {
+			err = errors.Join(err, e)
 		}
 	}
 	return err
 }
 
 func (l *sweepLevel) remove(name string, flag int) error {
-	err := unix.Unlinkat(int(l.dir.Fd()), name, flag)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
-		return nil
+	err := unlinkAt(l.dir, name, flag)
+	if errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+		return nil // Something new came meanwhile.
 	}
 	return err
 }

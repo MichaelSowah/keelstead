@@ -71,8 +71,8 @@ const schema29Hash = "721247a3c39c1beb212e5205a42591c873888ca7fbfcc48c87f103d2a8
 const schema30Hash = "b50ebd96f104c95b05ecd41da92bf72e55d2a07d0126aec9917ee9ca71db04e3"
 const schema31Hash = "adaf7c8f1cc7a418bac302000a2cdb92a0f8b9ccf331f99e770889df0dcf9044"
 const schema32Hash = "41d3f73541a5a13ced975491819f15c8b5e0128db2946d9176374db705bf41be"
-const schema33Hash = "043cdfa4a891a3294a9bdf154ae0d4c9cf1ed656b52a79b9ac2d68f4f54803d3"
-const schema34Hash = "4d4435e16bf6c5ec8b7c9e925ca92cf7eef712ec1f74d9956cac5aae86c7c29e"
+const schema33Hash = "b599ed2dcb14774cdc71bd2955636e5c04988847302ddb70e615aeff46ff99de"
+const schema34Hash = "f0d79990ad79abcb303f9872c4b2bd8b33b5b575f2c0823659744dfa1a6c9240"
 
 var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash}
 
@@ -116,7 +116,7 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema, CISchemaVersion: ciKeysSchema}
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema}
 
 // These opt-in upgrades only add tables, then record the archive that can
 // undo them. Each accepts exactly the schema before it.

@@ -82,8 +82,8 @@ func (s *Store) RecordExit(id string, code int) error {
 	return nil
 }
 
-// OpenCommands holds the IDs of all jobs and command steps that are not
-// finished. The container of a command has the ID of one of them.
+// OpenCommands holds the IDs of all jobs, command steps and commands that create
+// files that are not finished. The container of a command has the ID of one of them.
 func (s *Store) OpenCommands() (map[string]bool, error) {
 	v, err := s.schemaVersion()
 	if err != nil {
@@ -92,6 +92,9 @@ func (s *Store) OpenCommands() (map[string]bool, error) {
 	query := "SELECT id FROM jobs WHERE finished_at IS NULL"
 	if v >= RoutingSchemaVersion {
 		query += " UNION SELECT job_id FROM command_steps WHERE state='started'"
+	}
+	if v >= FilesSchemaVersion {
+		query += " UNION SELECT r.id FROM file_command_runs r JOIN jobs j ON j.id=r.job_id WHERE r.state='started' AND j.finished_at IS NULL"
 	}
 	rows, err := s.db.Query(query)
 	if err != nil {

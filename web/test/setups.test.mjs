@@ -265,3 +265,41 @@ test('an unfinished setup is found again from its site', async (t) => {
   await new Promise((done) => setTimeout(done, 60))
   assert.equal(x.s.update.results[site], undefined)
 })
+
+test('a site from files sends its check, and nothing about an image', async (t) => {
+  const x = await openConsole(t, { schema: 33 })
+  const prepared = uuid(6), folders = [{ path: 'storage', kind: 'kept', leaveOut: ['logs'], bytes: 0, used: true }]
+  Object.assign(x.f, { source: 'files', file: 'shop.zip', folders,
+    commandSet: { fileCommands: [{ text: 'php artisan package:discover', limit: 5 }], migration: { text: 'php artisan migrate --force', limit: 15 }, commands: [{ text: 'php sync', limit: 5 }] } })
+  const { release, repository, ...plan } = x.server.plan
+  const mine = { ...plan, requires: ['password'], project: { id: prepared }, writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }],
+    commands: [{ text: 'php artisan package:discover', fileCommand: true }, { text: 'php artisan migrate --force' }, { text: 'php sync' }] }
+  for (const other of [{ project: { id: uuid(7) } }, { project: undefined }, { writableFolders: [] }, { commands: mine.commands.slice(1) }]) {
+    x.server.plan = { ...mine, ...other }
+    await x.setup.create(x.f, 'typed', prepared)
+    assert.match(x.setup.problem, /something else/, JSON.stringify(other))
+  }
+  x.server.plan = mine
+  x.server.sent.length = 0
+  await x.setup.create(x.f, 'typed', prepared)
+  assert.equal(x.setup.problem, '')
+  assert.equal(x.server.lookups, 0)
+  const [asked, , submitted] = x.server.sent
+  assert.equal(asked.body.preparedId, prepared)
+  assert.deepEqual(asked.body.writableFolders, mine.writableFolders)
+  assert.deepEqual(asked.body.commandSet.fileCommands, [{ text: 'php artisan package:discover', limit: 5 }])
+  for (const key of ['image', 'digest', 'files', 'git']) assert(!(key in asked.body), key)
+  assert.deepEqual(submitted.body, { draftId: draft, planDigest: 'd'.repeat(64) })
+  assert.equal(x.hash(), '#add-site/progress/' + first)
+})
+test('a check that is out of date is named, and files wait for the inventory', async (t) => {
+  const x = await openConsole(t, { schema: 32 })
+  assert.equal(x.setup.files, false)
+  assert.equal(x.setup.filesCommand, 'keelstead inventory upgrade --to=33')
+  assert.match(x.setup.filesNote, /--to=33 on the server to use this here/)
+  Object.assign(x.f, { source: 'git', repository: 'team/shop', folders: [] })
+  x.server.fail = () => new Failure(409, 'prepared_changed')
+  await x.setup.create(x.f, '', uuid(6))
+  assert.equal(x.setup.code, 'prepared_changed')
+  assert.match(x.setup.problem, /changed since this check/)
+})

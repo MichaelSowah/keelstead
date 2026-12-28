@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// run.sh puts this file beside the host tests of both versions.
+package host
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestOldArchives(t *testing.T) {
+	list, _ := filepath.Glob(os.Getenv("KS_ARCHIVES") + "/*.tar")
+	if len(list) == 0 {
+		t.Fatal("no archives")
+	}
+	for _, f := range list {
+		base := filepath.Base(f)
+		id := strings.TrimSuffix(base[len(base)-40:], ".tar")
+		t.Run(base, func(t *testing.T) {
+			key := read(t, strings.TrimSuffix(f, ".tar")+".key")
+			src := setupHostLab(t, SCHEMA)
+			if os.Getenv("KS_FIXED_RUNTIME") == "" {
+				// The Docker of these tests is not real and always answers with the
+				// same runtime. Here it answers with the one in the backup.
+				data := string(read(t, f))
+				for _, part := range strings.Split(data, `"Runtime":"`)[1:] {
+					if text, _, _ := strings.Cut(part, `"`); text != "" {
+						src.docker.runtime = text
+					}
+				}
+			}
+			if strings.Contains(base, "-host-") {
+				target, _ := restoreFixture(t, src.SiteManager, id, read(t, f))
+				do := func(c string) (RestorePlan, error) { return target.Restore(t.Context(), id, f, c, bytes.NewReader(key)) }
+				p, err := do("")
+				must(t, err)
+				_, err = do(p.Confirmation)
+				must(t, err)
+				for _, s := range p.Sites {
+					_, err := target.recorded(s.Domain)
+					must(t, err)
+				}
+				return
+			}
+			do := func(c string) (ImportPlan, error) { return src.RestoreSite(t.Context(), id, f, "copy.test", c, bytes.NewReader(key)) }
+			p, err := do("")
+			must(t, err)
+			_, err = do(p.Confirmation)
+			must(t, err)
+			_, err = src.recorded("copy.test")
+			must(t, err)
+		})
+	}
+}

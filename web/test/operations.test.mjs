@@ -2,13 +2,14 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
+import { readFile } from 'node:fs/promises'
+import { commandForm, databaseNote, finishedNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
-import { auditAction, jobName, jobResult } from '../src/presentation.ts'
+import { auditAction, jobName, jobResult, unnamed } from '../src/presentation.ts'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const key = '22222222-2222-4222-8222-222222222222'
@@ -95,11 +96,22 @@ test('a refusal can point at a row, and keeps nothing else', () => {
   assert.deepEqual(refusalDetails({ area: 'rules', row: 2, field: 'path', other: 'x' }), { area: 'rules', row: 2 })
   assert.deepEqual(refusalDetails({ area: '<b>', row: -1 }), {})
 })
+test('every reason that the server names for a job has its sentence', async () => {
+  const go = (path) => readFile(new URL('../../internal/' + path, import.meta.url), 'utf8')
+  const list = (await go('agent/reads.go')).split('switch reason {')[1].split('if migrated {')[0]
+  const codes = [...list.matchAll(/"([a-z_0-9]+)"/g), ...(await go('site/tree.go')).matchAll(/F(?:ile|older)sError = "([a-z_]+)"/g)].map((m) => m[1])
+  assert(codes.length > 90)
+  for (const code of codes) {
+    const said = jobResult('failed', code, '')
+    assert(said !== unnamed && / .*[.:]/.test(said) && !(code.includes('_') && said.includes(code)), code + ': ' + said)
+  }
+})
 test('the result of a job names what happened', () => {
   for (const code of ['command_failed', 'command_timeout', 'command_unknown', 'program_missing', 'commands_unapproved', 'migration_untested', 'migration_needs_deployment', 'job_running',
     'cron_unapproved', 'cron_limit', 'domain_failed', 'needs_32', 'domain_limit', 'certificate_waiting', 'key_mismatch', 'not_covered', 'expired', 'chain_broken', 'key_protected',
     'covers_other_site', 'still_listed', 'draft_changed', 'route_failed', 'rule_health', 'rule_overlap', 'rule_loop', 'not_connected', 'routing_too_large', 'definition_missing', 'not_online', 'not_running'])
     assert.match(jobResult('failed', code, 'update'), /^[A-Z`].* .*\.$|--to=32$/, code)
+  assert.equal(jobResult('failed', 'some_new_code', 'update'), unnamed)
   // The same code means another thing on another screen.
   assert.match(jobResult('failed', 'name_taken', 'domain-add'), /domain/)
   assert.match(jobResult('failed', 'name_taken', 'cron-save'), /job/)
@@ -107,6 +119,11 @@ test('the result of a job names what happened', () => {
 })
 
 test('a promotion that stopped after its migration says what stays and why', () => {
+  for (const operation of ['update', 'rollback', 'stage-promote', 'restart']) assert.match(jobResult('failed', 'removal_pending', operation), /^Docker has not yet removed a version that failed\./)
+  // The files of a promotion were checked for its staging copy.
+  assert.match(jobResult('failed', 'prepared_changed', 'stage-promote'), /staging copy changed\. Nothing was promoted/)
+  assert.match(jobResult('failed', 'file_command_failed', 'stage-promote'), /nothing was promoted/)
+  assert.match(jobResult('failed', 'prepared_changed', 'update'), /Check the files again/)
   const said = (more) => jobResult('failed', 'migrated_not_switched', 'stage-promote', more)
   const main = 'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. '
   const backup = 'A verified backup was made before the migration. Find it under Backups.'
@@ -175,6 +192,8 @@ test('needs attention takes the fresher answer about failing jobs', () => {
   assert.deepEqual(failingJobs({}), [])
 })
 test('the update names the database only when the commands get it', () => {
+  assert.equal(finishedNote('php a', { choose: true }), 'Already finished for this version: php a. It runs again with this deployment. Leave it out if it must not run twice.')
+  assert.equal(finishedNote('php a', { promotion: true }), 'Already finished for this version: php a. Promoting again runs it again.')
   assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
   assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
 })

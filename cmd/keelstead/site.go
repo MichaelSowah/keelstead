@@ -38,6 +38,7 @@ type siteManager interface {
 	Preview(string, string, *string) (site.Plan, error)
 	Authorize(string, string) error
 	LaunchFolder(context.Context, string, string, *string, int64) (site.Candidate, error)
+	LaunchPrepared(context.Context, string, string, *string, int64) (site.Candidate, error)
 	ChangeFolder(context.Context, string, string, int64) (host.Prepared, error)
 	Discard(string, string) error
 	Activate(context.Context, string, string, string, int64) error
@@ -221,11 +222,18 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 	case "start", "stop", "restart":
 		revision := flags.Int64("expected-revision", 0, "guard against a stale deployment")
-		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || (flags.NFlag() > 0 && *revision == 0) {
+		var empty bool
+		if args[0] == "start" {
+			flags.BoolVar(&empty, "empty-folders", false, "skip the commands that create files if one failed after a restore")
+		}
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || has("expected-revision") && *revision == 0 {
 			return invalid()
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		if empty {
+			ctx = host.WithEmptyFolders(ctx)
+		}
 		if err := manager.Lifecycle(ctx, domain, args[0], *revision); err != nil {
 			return failed(err)
 		}
@@ -359,8 +367,10 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	case "activate", "rollback":
 		revision := flags.Int64("expected-revision", 0, "current active revision")
 		var id string
-		var local, public bool
-		if args[0] == "activate" {
+		var local, public, empty bool
+		if args[0] == "rollback" {
+			flags.BoolVar(&empty, "empty-folders", false, "skip the commands that create files if one failed in the last rollback")
+		} else {
 			flags.StringVar(&id, "candidate", "", "ready candidate ID")
 			flags.BoolVar(&local, "local", false, "loopback TLS for .test")
 			flags.BoolVar(&public, "public", false, "public HTTPS")
@@ -374,6 +384,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if *revision < 2 {
 				return invalid()
 			}
+			if empty {
+				ctx = host.WithEmptyFolders(ctx)
+			}
 			ctx = host.WithCapacityWarning(ctx, func(w string) { fmt.Fprintln(errs, "Warning:", w) })
 			err = manager.Rollback(host.WithWaitReporter(ctx, rollbackReporter(errs)), domain, *revision)
 		} else {
@@ -383,6 +396,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			mode := "local"
 			if public {
 				mode = "public"
+			}
+			if s, err := manager.Status(domain); err == nil && s.Candidate.ID == id && s.Candidate.FromFiles() {
+				fmt.Fprintln(out, noBackup)
 			}
 			err = manager.Activate(ctx, domain, id, mode, *revision)
 		}
@@ -437,6 +453,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		origin := flags.String("upstream", "", "upstream URL")
 		folder, files := folderFlags(flags), fileFlags(flags)
 		image := flags.String("image", "", "digest-pinned image")
+		prepared := flags.String("prepared", "", "ID of checked files")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
 		expected := flags.Int64("expected-revision", 0, "expected active revision")
@@ -450,6 +467,22 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		root, valid := folder()
 		if !valid {
 			return invalid()
+		}
+		if has("prepared") {
+			if has("image") || has("dir") || has("upstream") || has("files") || has("no-files") || has("default-root") || !*private || uuid.Validate(*prepared) != nil {
+				return invalid()
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			fmt.Fprintln(out, noBackup, "Commands that create files do run.")
+			c, err := manager.LaunchPrepared(ctx, domain, *prepared, root, *expected)
+			if err != nil {
+				fmt.Fprintln(errs, refusalText(err))
+				return 1
+			}
+			showCandidate(out, c)
+			fmt.Fprintln(out, "Private readiness passed. No public route created.")
+			return 0
 		}
 		if has("dir") || has("upstream") {
 			if has("image") || has("dir") == has("upstream") {
@@ -598,6 +631,9 @@ func showServed(out io.Writer, c site.Candidate, n static.Served, removed bool) 
 	}
 }
 
+// noBackup stands before what a terminal does with checked files.
+const noBackup = "No backup is made, and no migration or data command runs."
+
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
 	if c.Digest != "" {
@@ -611,6 +647,14 @@ func showCandidate(out io.Writer, c site.Candidate) {
 		return
 	}
 	fmt.Fprintln(out, "Image:", c.Image)
+	if c.FromFiles() {
+		fmt.Fprintln(out, "Prepared files:", c.Tree.Files)
+		if c.Tree.Revision != "" {
+			fmt.Fprintf(out, "Commit: %s of %s\n", c.Tree.Revision, c.Tree.Name)
+		} else {
+			fmt.Fprintln(out, "ZIP:", c.Tree.Name)
+		}
+	}
 	if c.Runtime != "" {
 		fmt.Fprintln(out, "Candidate runtime:", c.Runtime)
 	}

@@ -115,11 +115,11 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 // tooMany says one more than allowed: nobody counts further.
 func tooMany() error { return large(Files, tree.MaxFiles+1, tree.MaxFiles) }
 
-// safe is the rule for every name in the archive, also of what is left out.
-// The package tree checks the final names again.
+// safe is the rule for every name in the archive, also of what is left out. The
+// names that stay follow tree.ValidName as well.
 func safe(name string) bool {
 	for part := range strings.SplitSeq(name, "/") {
-		if part == "" || tree.ValidName(part) != nil {
+		if part == "" || tree.SafePath(part) != nil {
 			return false
 		}
 	}
@@ -209,6 +209,9 @@ func (p *Plan) add(all []named) error {
 	for _, n := range all {
 		if levels := 1 + strings.Count(n.name, "/"); levels > tree.MaxDepth {
 			return large(Levels, int64(levels), tree.MaxDepth)
+		}
+		if tree.ValidName(n.name) != nil {
+			return refuse(UnsafeName, n.name)
 		}
 		if listed[n.name] {
 			return refuse(Twice, n.name)

@@ -29,6 +29,7 @@ const (
 	CheckBegin    = "check_begin"
 	CheckStop     = "check_stop"
 	CommitsLookup = "commits_lookup"
+	PHPInstall    = "php_install"
 	// SaveSource is the queued change of where the files of a site come from.
 	SaveSource = "source-save"
 )
@@ -43,7 +44,7 @@ const (
 
 // FilesAction reports a direct request about files.
 func FilesAction(action string) bool {
-	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup}, action)
+	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup, PHPInstall}, action)
 }
 
 // FilesRead reports a read of an upload, a check, the files of a site or the
@@ -70,13 +71,6 @@ type UploadInput struct {
 	Name   string `json:"name"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
-}
-
-// WritableFolder is one row of the screen Writable folders. Kind is "kept" or
-// "version".
-type WritableFolder struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
 }
 
 // CheckInput asks for a check. A site that exists has its source saved, so only
@@ -127,6 +121,19 @@ type CheckRefusal struct {
 	Until  string `json:"until,omitempty"`
 	// Command must be run once as root on the server.
 	Command string `json:"command,omitempty"`
+	// Composer names the host and the package, with the version of a harmful
+	// one. Reason is then a sentence, or for a limit what it counts.
+	Host    string `json:"host,omitempty"`
+	Package string `json:"package,omitempty"`
+	Version string `json:"version,omitempty"`
+	// The project needs this PHP version, or this extension. PHP was tried.
+	Extension string   `json:"extension,omitempty"`
+	Needs     string   `json:"needs,omitempty"`
+	PHP       string   `json:"php,omitempty"`
+	Available []string `json:"available,omitempty"`
+	// Output is the end of what Composer wrote, without secrets.
+	Output    string `json:"output,omitempty"`
+	OutputCut bool   `json:"outputCut,omitempty"`
 	// Text is for the terminal. The dashboard has its own.
 	Text string `json:"-"`
 }
@@ -142,7 +149,7 @@ func (r *CheckRefusal) describe(body map[string]any) {
 	if r == nil {
 		return
 	}
-	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until, "command": r.Command} {
+	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until, "command": r.Command, "host": r.Host, "package": r.Package, "version": r.Version} {
 		if text != "" {
 			body[name] = text
 		}
@@ -173,13 +180,15 @@ type Packages struct {
 	Count int    `json:"count"`
 }
 
-// Detected are values that the project suggests for the form.
+// Detected are values that the project suggests for the form. Commands are those
+// that create files, and Migration is null if there is none.
 type Detected struct {
-	Preset   string           `json:"preset"`
-	Root     string           `json:"rootFolder"`
-	Writable []WritableFolder `json:"writableFolders"`
-	Commands []string         `json:"commands"`
-	Health   string           `json:"healthPath"`
+	Preset    string           `json:"preset"`
+	Root      string           `json:"rootFolder"`
+	Writable  []WritableFolder `json:"writableFolders"`
+	Commands  []CommandLine    `json:"fileCommands"`
+	Migration *CommandLine     `json:"migration"`
+	Health    string           `json:"healthPath"`
 }
 
 // FileCheck is a check that goes on, or its result. State is "running",
@@ -212,6 +221,17 @@ type FileCheck struct {
 	Changed    string           `json:"changed,omitempty"`
 }
 
+// ProjectReview is what the review of a deployment says about files. All of it
+// is in the digest of the plan, so exactly this goes online.
+type ProjectReview struct {
+	// Project is the check whose files go online, as it is now.
+	Project *FileCheck `json:"project,omitempty"`
+	// CurrentPHP is the version that the site runs now.
+	CurrentPHP string `json:"currentPhpVersion,omitempty"`
+	// Writable are the writable folders of the new version.
+	Writable []WritableFolder `json:"writableFolders,omitempty"`
+}
+
 // SiteFiles is the page of a site that runs files. Reason says why it cannot,
 // and Upgrade is then the command that has to run first.
 type SiteFiles struct {
@@ -220,10 +240,44 @@ type SiteFiles struct {
 	Upgrade string      `json:"upgrade,omitempty"`
 	PHP     []string    `json:"phpVersions"`
 	Version string      `json:"phpVersion"`
-	Checks  []FileCheck `json:"checks"`
+	// Newer is there when this release has a newer image of the same PHP version.
+	Newer  *NewerImage `json:"newerImage,omitempty"`
+	Checks []FileCheck `json:"checks"`
+}
+
+// NewerImage has the exact PHP versions of both images. They can be the same,
+// because an image also has other programs.
+type NewerImage struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// PHPImage is a PHP version of this release. State is "available", "installing"
+// or "installed" for its newest image, or "unknown" if Docker does not answer.
+// Reason is "install_failed" if the last attempt since the start of the agent
+// did not work.
+type PHPImage struct {
+	PHP          string    `json:"phpVersion"`
+	Version      string    `json:"version,omitempty"`
+	SupportUntil string    `json:"supportUntil,omitempty"`
+	ImageDate    string    `json:"imageDate,omitempty"`
+	State        string    `json:"state"`
+	Reason       string    `json:"reason,omitempty"`
+	Sites        []PHPSite `json:"sites"`
+}
+
+// PHPSite is a site or staging copy whose version from files runs on one of the
+// images. Newer says that there is a newer one of the same PHP version.
+type PHPSite struct {
+	ID     string `json:"id"`
+	Domain string `json:"domain"`
+	Newer  bool   `json:"newerImage,omitempty"`
 }
 
 var phpVersion = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
+
+// PHPVersion reports a version such as 8.5.
+func PHPVersion(v string) bool { return phpVersion.MatchString(v) }
 
 // ParseUpload reads the body of upload_begin and upload_finish.
 func ParseUpload(action string, raw []byte) (in UploadInput, ok bool) {
@@ -246,8 +300,15 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "", false
 	}
 	take := func(name string) bool { found := f[name]; delete(f, name); return found }
-	if !take("source") || in.Source != "git" && in.Source != "files" {
+	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" {
 		return in, "", false
+	}
+	if in.Source == "online" {
+		// The files of the version that is online, for another PHP image.
+		if version := take("phpVersion"); version && !phpVersion.MatchString(in.PHP) {
+			return in, "phpVersion", false
+		}
+		return in, "", saved && len(f) == 0
 	}
 	git := in.Source == "git"
 	upload, commit := take("uploadId"), take("commit")
@@ -281,37 +342,20 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "phpVersion", false
 	}
 	if writable {
-		if _, err := WritableFolders(in.Writable); err != nil {
+		if in.Writable, ok = parseFolders(raw, "writableFolders"); !ok {
 			return in, "writableFolders", false
 		}
 	}
 	return in, "", true
 }
 
-// WritableFolders reads the rows of a form. The folder that visitors see is not
-// known yet, so the deployment checks the list once more.
-func WritableFolders(rows []WritableFolder) ([]site.Folder, error) {
-	var list []site.Folder
-	for _, w := range rows {
-		if w.Kind != "kept" && w.Kind != "version" {
-			return nil, site.FoldersInvalid
-		}
-		list = append(list, site.Folder{Path: w.Path, Kept: w.Kind == "kept"})
+// ParsePHPInstall reads which PHP version to bring to the server.
+func ParsePHPInstall(raw []byte) (version string, ok bool) {
+	var in struct {
+		PHP string `json:"phpVersion"`
 	}
-	return list, site.ValidFolders(list, "")
-}
-
-// FolderRows is the way back.
-func FolderRows(list []site.Folder) []WritableFolder {
-	rows := []WritableFolder{}
-	for _, f := range list {
-		kind := "version"
-		if f.Kept {
-			kind = "kept"
-		}
-		rows = append(rows, WritableFolder{f.Path, kind})
-	}
-	return rows
+	f := exactObject(raw, &in)
+	return in.PHP, len(f) == 1 && phpVersion.MatchString(in.PHP)
 }
 
 func validProject(folder string) bool { return folder != "." && site.ValidFolder(folder) == nil }
@@ -379,6 +423,8 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 			action = UploadBegin
 		case tail == "checks":
 			action = CheckBegin
+		case tail == "php":
+			action = PHPInstall
 		case len(parts) == 3 && parts[0] == "uploads" && (parts[2] == "finish" || parts[2] == "cancel"):
 			action, id = "upload_"+parts[2], parts[1]
 		case len(parts) == 3 && parts[0] == "checks" && parts[2] == "stop":
@@ -400,7 +446,7 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 		}
 		mine = action != ""
 	}
-	if action == "" || strings.Contains(r.URL.Path, "/"+files) || id != "" && !backup.ValidID(id) || id == "" && action != UploadBegin && action != CheckBegin ||
+	if action == "" || strings.Contains(r.URL.Path, "/"+files) || id != "" && !backup.ValidID(id) || id == "" && action != UploadBegin && action != CheckBegin && action != PHPInstall ||
 		len(r.Header.Values("Idempotency-Key")) != 0 || len(r.Header.Values("Content-Type")) != 1 {
 		return
 	}
@@ -423,6 +469,8 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 		ok = EmptyBody(data)
 	case CommitsLookup:
 		_, ok = ParseCommits(data)
+	case PHPInstall:
+		_, ok = ParsePHPInstall(data)
 	case CheckBegin:
 		var field string
 		if _, field, ok = ParseCheck(data, id != ""); field != "" {

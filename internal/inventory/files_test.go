@@ -6,6 +6,7 @@ package inventory
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,13 +146,13 @@ func TestReservedOnFiles(t *testing.T) {
 	workerCheck(t, err) // Today's sites keep this freedom.
 	image = reload(t, s, "image.test")
 	c := site.Candidate{Image: commit("a").Image, Folder: "public", Tree: commit("a").Tree}
-	if err = s.CheckFolder(image, c); !errors.Is(err, site.FolderSetting) {
+	if err = s.CheckFolder(image, c); !errors.Is(err, site.FilesSetting) {
 		t.Fatal(err)
 	}
 	approvedSite(t, s, old.ServerID, "shop.test")
 	shop := switchedTo(t, s, begun(t, s, "shop.test", "a"))
-	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", site.VisitorVariable, "SERVER_ROOT"} {
-		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, site.FolderSetting) {
+	for name, want := range map[string]error{"PHP_INI_SCAN_DIR": site.FilesSetting, "PHPRC": site.FilesSetting, site.VisitorVariable: site.FolderSetting, "SERVER_ROOT": site.FolderSetting} {
+		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, want) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
 	}
@@ -257,7 +258,14 @@ func TestMigrationBelongsToFiles(t *testing.T) {
 	// The same command, applied by another commit in production, conflicts.
 	other, err := begin(prod, "b")
 	workerCheck(t, err)
+	// Until a migration ends, the clean-up leaves its files.
+	if open, err := s.OpenTrees(t.Context()); err != nil || !slices.Equal(open, []string{digestOf("b")}) {
+		t.Fatal(open, err)
+	}
 	workerCheck(t, s.FinishCommand(other, 0))
+	if open, err := s.OpenTrees(t.Context()); err != nil || len(open) != 0 {
+		t.Fatal(open, err)
+	}
 	if _, err = s.ReconcileMigrations(prod, stage); err == nil || !strings.Contains(err.Error(), "conflicting") {
 		t.Fatal(err)
 	}
@@ -281,6 +289,11 @@ func TestStagingPinsTheCommit(t *testing.T) {
 		t.Fatal(stage.Active.Tree)
 	}
 	stage = switchedTo(t, s, begun(t, s, "copy.test", "b"))
+	other := stage.Active
+	other.Tree.Files = digestOf("a")
+	if _, err = s.BeginPromotion(shop, other, Promotion{Stage: stage, BackupID: uuid.NewString(), Confirmation: digestOf("c"), Schema: "none"}); err == nil || err.Error() != "untested files" {
+		t.Fatal(err)
+	}
 	c, err := s.BeginPromotion(shop, stage.Active, Promotion{Stage: stage, BackupID: uuid.NewString(), Confirmation: digestOf("c"), Schema: "none"})
 	workerCheck(t, err)
 	if c.Tree != stage.Active.Tree.Choice() || c.Tree.Files != digestOf("b") {

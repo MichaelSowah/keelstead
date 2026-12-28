@@ -626,7 +626,7 @@ func TestCIKeysWhenASiteGoesOnline(t *testing.T) {
 		"closing":   func(r *hookRoutes) { r.closing = die },
 	} {
 		t.Run(name, func(t *testing.T) {
-			h, routes, s := privateSiteAt(t, laravelForm(), 34)
+			h, routes, s := privateSiteAt(t, 34, laravelForm())
 			c := withSSH(t, h.SiteManager, h.docker.testDocker)
 			h.tools = c.tools
 			k, old, waiting := c.install(t, s, "github"), ciTestKey(t), ciTestKey(t)

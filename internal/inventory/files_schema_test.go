@@ -20,7 +20,7 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
-var filesTables = []string{"file_sources", "release_files", "migration_files", "prepared_files", "site_folders", "file_command_sets", "access_secrets", "access_uses"}
+var filesTables = []string{"file_sources", "release_files", "migration_files", "prepared_files", "site_folders", "file_command_sets", "access_secrets", "access_uses", "file_command_runs"}
 
 var (
 	treeA, treeB = strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -32,6 +32,7 @@ const (
 	addPrepared     = "INSERT INTO prepared_files(id,site_id,origin,revision,name,folder,image,size,sha256,state) VALUES(?,?,'zip','','shop.zip','','x',10,'',?)"
 	addFolder       = "INSERT INTO site_folders(site_id,path,kept,listed) VALUES(?,?,?,1)"
 	addFileCommands = "INSERT INTO file_command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,'{}',1)"
+	addFileRun      = "INSERT INTO file_command_runs(id,job_id,site_id,folders,number,command,state) VALUES(?,?,?,?,?,'php one',?)"
 	addAccess       = "INSERT INTO access_secrets(id,kind,name) VALUES(?,?,?)"
 )
 
@@ -47,6 +48,7 @@ func fillFiles(t *testing.T, s *Store, item site.Site) string {
 	r.must(addPrepared, uuid.NewString(), item.ID, "preparing")
 	r.must(addFolder, item.ID, "storage", 1)
 	r.must(addFileCommands, item.ID, 1, job)
+	r.must(addFileRun, uuid.NewString(), job, item.ID, treeB, 1, "planned")
 	host := uuid.NewString()
 	r.must(addAccess, host, "composer", host)
 	r.must("INSERT INTO access_uses(site_id,access_id) VALUES(?,?)", item.ID, host)
@@ -168,7 +170,7 @@ func TestFilesUpgradeCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), FilesSchemaVersion, uuid.NewString(), func(_ *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_FILES_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))
@@ -221,6 +223,11 @@ func TestFilesTablesRefuse(t *testing.T) {
 		"the same folder twice":             r.add(addFolder, a.ID, "storage", 1),
 		"a version folder that is recorded": r.add("UPDATE site_folders SET kept=0,made_at='t'"),
 		"the same list twice":               r.add(addFileCommands, a.ID, 1, job),
+		"the same command twice":            r.add(addFileRun, uuid.NewString(), job, a.ID, treeB, 1, "planned"),
+		"a result that never started":       r.add(addFileRun, uuid.NewString(), job, a.ID, treeB, 2, "ok"),
+		"an unknown state":                  r.add(addFileRun, uuid.NewString(), job, a.ID, treeB, 2, "done"),
+		"a migration that creates files":    r.add(addFileRun, uuid.NewString(), job, a.ID, treeB, 0, "planned"),
+		"too much output":                   r.add("UPDATE file_command_runs SET output=?", strings.Repeat("é", 32769)),
 		"a second token of one owner":       r.add(addAccess, uuid.NewString(), "github", "shop"),
 		"a check of a token without a date": r.add("UPDATE access_secrets SET result='ok'"),
 		"a sentence as the result":          r.add("UPDATE access_secrets SET checked_at='t',result='GitHub said no'"),
@@ -288,7 +295,7 @@ func TestRestoreSuspendsFiles(t *testing.T) {
 	}
 	var approved, waiting int
 	var files, contents, folderKey string
-	workerCheck(t, s.db.QueryRow("SELECT (SELECT count(*) FROM file_command_sets WHERE approved=1),(SELECT count(*) FROM prepared_files)").Scan(&approved, &waiting))
+	workerCheck(t, s.db.QueryRow("SELECT (SELECT count(*) FROM file_command_sets WHERE approved=1),(SELECT count(*) FROM prepared_files)+(SELECT count(*) FROM file_command_runs)").Scan(&approved, &waiting))
 	workerCheck(t, s.db.QueryRow("SELECT files,contents,key FROM release_files WHERE job_id=?", job).Scan(&files, &contents, &folderKey))
 	if approved+waiting != 0 || files != treeA || contents != "" || folderKey != "" {
 		t.Fatal(approved, waiting, files, contents, folderKey)
@@ -303,7 +310,7 @@ func TestFilesRecords(t *testing.T) {
 	records, err := s.BackupRecords(t.Context(), shop)
 	workerCheck(t, err)
 	for _, name := range filesTables {
-		local := name == "prepared_files" || name == "access_secrets" || name == "access_uses" || name == "migration_files"
+		local := name == "prepared_files" || name == "access_secrets" || name == "access_uses" || name == "file_command_runs" || name == "migration_files"
 		if len(records[name]) == 1 == local {
 			t.Error(name, len(records[name]))
 		}

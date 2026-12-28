@@ -30,6 +30,8 @@ type Code struct {
 	Revision string `json:"revision,omitempty"`
 	// Name is the ZIP, or the repository of the commit.
 	Name string `json:"name,omitempty"`
+	// PHP is empty if no release of Keelstead had this image.
+	PHP string `json:"phpVersion,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
@@ -61,10 +63,13 @@ type RollbackPlan struct {
 	PHP *PHPReview `json:"php,omitempty"`
 	// Variables changed since the target release. The site keeps the values
 	// it runs with now.
-	Changed  []string `json:"changedVariables,omitempty"`
-	Eligible bool     `json:"eligible"`
-	Refusal  string   `json:"refusal"`
-	Digest   string   `json:"planDigest"`
+	Changed []string `json:"changedVariables,omitempty"`
+	// EmptyFolders offers a start without the commands that create files,
+	// because one of them failed when the site last went back to this release.
+	EmptyFolders bool   `json:"emptyFolders,omitempty"`
+	Eligible     bool   `json:"eligible"`
+	Refusal      string `json:"refusal"`
+	Digest       string `json:"planDigest"`
 }
 type Application struct {
 	Type   string `json:"type"`
@@ -84,9 +89,10 @@ type RegistrationPlan struct {
 type ActionInput struct {
 	Publish bool `json:"publish,omitempty"`
 	Application
-	Revision    int64  `json:"expectedRevision,omitempty"`
-	TypedDomain string `json:"typedDomain,omitempty"`
-	Digest      string `json:"planDigest,omitempty"`
+	Revision     int64  `json:"expectedRevision,omitempty"`
+	EmptyFolders bool   `json:"emptyFolders,omitempty"`
+	TypedDomain  string `json:"typedDomain,omitempty"`
+	Digest       string `json:"planDigest,omitempty"`
 }
 
 func (a Application) Spec() site.Spec {
@@ -148,6 +154,12 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 				return in, false
 			}
 			delete(fields, "publish")
+		}
+		if fields["emptyFolders"] {
+			if !in.EmptyFolders {
+				return in, false
+			}
+			delete(fields, "emptyFolders")
 		}
 		if fields["typedDomain"] {
 			name, e := site.Domain(in.TypedDomain)

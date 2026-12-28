@@ -44,6 +44,9 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 				return e
 			}
 		} else {
+			if s.Active.FromFiles() && s.Active.Tree.Contents == "" {
+				return errors.New("this version was never ready on this server; start the site and stop it again first")
+			}
 			d, e = m.connect()
 			if e != nil {
 				return e

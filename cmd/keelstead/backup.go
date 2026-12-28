@@ -48,16 +48,7 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 		if e != nil {
 			return operationError(errs, e)
 		}
-		for _, a := range log {
-			detail := "attempt=" + a.ID
-			if a.Reason != "" {
-				detail += " reason=" + a.Reason
-			}
-			if a.RetryOf != "" {
-				detail += " retry-of=" + a.RetryOf
-			}
-			fmt.Fprintln(out, a.Started.Format(time.RFC3339), a.Kind, a.Scope, a.State, a.Archive, strings.Join(a.Skipped, ","), detail)
-		}
+		showHistory(out, log, m.BackupWarnings)
 		return 0
 	}
 	if len(args) == 3 && args[0] == "prune" && strings.HasPrefix(args[1], "--keep=") {
@@ -175,6 +166,7 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 		if errors.As(err, &partial) {
 			for _, site := range partial.Saved {
 				fmt.Fprintln(out, "Fallback site backup:", site.ID, site.Scope, site.SHA256)
+				host.PrintKept(out, site.Kept, site.KeptMore)
 				if offsite {
 					pushBackup(ctx, m, site.ID, out, errs)
 				}
@@ -183,9 +175,7 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Backup: %s\nScope: %s\nCompleted: %s\nBytes: %d\nSHA256: %s\n", r.ID, r.Scope, r.Completed.Format(time.RFC3339), r.Size, r.SHA256)
-	for _, name := range r.WithoutFiles {
-		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup yet. Its database and settings are.\n", name)
-	}
+	host.PrintKept(out, r.Kept, r.KeptMore)
 	if offsite {
 		return pushBackup(ctx, m, r.ID, out, errs)
 	}
@@ -198,4 +188,25 @@ func pushBackup(ctx context.Context, m host.SiteManager, id string, out, errs io
 	}
 	fmt.Fprintln(out, "Verified off-site archive and receipt:", id)
 	return 0
+}
+
+// showHistory also has what each backup that is still there lacks.
+func showHistory(out io.Writer, log []host.Attempt, warnings func(string) ([]host.KeptWarning, int)) {
+	for _, a := range log {
+		detail := "attempt=" + a.ID
+		if a.Reason != "" {
+			detail += " reason=" + a.Reason
+		}
+		if a.Blame != "" {
+			detail += " largest=" + strconv.Quote(a.Blame)
+		}
+		if a.RetryOf != "" {
+			detail += " retry-of=" + a.RetryOf
+		}
+		fmt.Fprintln(out, a.Started.Format(time.RFC3339), a.Kind, a.Scope, a.State, a.Archive, strings.Join(a.Skipped, ","), detail)
+		if a.Archive != "" && a.Kind != "verify" && a.Kind != "offsite" {
+			kept, more := warnings(a.Archive)
+			host.PrintKept(out, kept, more)
+		}
+	}
 }

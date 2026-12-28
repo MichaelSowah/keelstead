@@ -25,13 +25,19 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
-const maxManifest = 64 << 20
+const maxManifest = 96 << 20
 const maxEntries = 250000
+
+// maxValues is what the lists of a manifest can have beside its members, such
+// as sites, versions and left-out folders.
+const maxValues = 100000
 const Archive = "archive.tar.age"
 
 type Revision struct {
@@ -50,9 +56,12 @@ type Environment struct {
 	// Databases lists all of them, the main one first. Older archives have
 	// one at most and leave this out.
 	Databases []DatabaseCopy `json:",omitempty"`
-	// WithoutFiles says that this site runs files, and that neither they nor
-	// its writable folders are in this archive.
-	WithoutFiles bool `json:",omitempty"`
+	// Files names the files that the active version of this site runs. They are
+	// in this archive, see Writer.Files. A finished image has none.
+	Files string `json:",omitempty"`
+	// Kept are the kept folders with data of this site. They are in this
+	// archive too, see Writer.Kept.
+	Kept []KeptFolder `json:",omitempty"`
 }
 
 // DatabaseCopy describes one database in an archive. Each is consistent by
@@ -119,6 +128,9 @@ type Entry struct {
 	UID, GID, Mode int
 	Size           int64
 	SHA256         string
+	// Holes says that the member has only the data of the file, see saveParts.
+	Holes bool  `json:",omitempty"`
+	disk  int64 // See Takes.
 }
 
 type Writer struct {
@@ -126,7 +138,13 @@ type Writer struct {
 	tar     *tar.Writer
 	entries []Entry
 	names   map[string]bool
+	// text is what the entries take in the manifest.
+	text  int
+	sizes Sizes
 }
+
+// errMany stops at the entry that does not fit, not after the last one.
+var errMany = errors.New("too many files, or very long names, for one backup")
 
 func ValidID(id string) bool {
 	u, err := uuid.Parse(id)
@@ -138,22 +156,37 @@ func validName(s string) bool {
 }
 
 func (w *Writer) add(e Entry, r io.Reader) error {
+	return w.write(e, func(dst io.Writer) error {
+		_, err := io.CopyN(dst, r, e.Size)
+		return err
+	})
+}
+
+// write adds an entry whose content comes from fill, exactly e.Size bytes. The
+// tar writer refuses more, and fewer with the next entry.
+func (w *Writer) write(e Entry, fill func(io.Writer) error) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	if !validName(e.Name) || w.names[e.Name] || len(w.entries) >= maxEntries {
-		return errors.New("invalid, duplicate or excessive backup entries")
+	if !validName(e.Name) || w.names[e.Name] {
+		return errors.New("invalid or duplicate backup entries")
+	}
+	// The manifest also has the records of the sites, and a member of its own.
+	if w.text += entryText(e.Name); w.text > maxManifest-8<<20 || len(w.entries) >= maxEntries-1 {
+		return errMany
 	}
 	w.names[e.Name] = true
 	h := &tar.Header{Name: e.Name, Typeflag: tar.TypeReg, Size: e.Size, Mode: int64(e.Mode), Uid: e.UID, Gid: e.GID, Format: tar.FormatPAX}
 	if e.Directory {
 		h.Typeflag = tar.TypeDir
+	} else if e.Holes {
+		h.Typeflag = typeHoles
 	}
 	if err := w.tar.WriteHeader(h); err != nil {
 		return err
 	}
 	hash := sha256.New()
-	if _, err := io.CopyN(io.MultiWriter(w.tar, hash), r, e.Size); err != nil {
+	if err := fill(io.MultiWriter(w.tar, hash)); err != nil {
 		return err
 	}
 	e.SHA256 = fmt.Sprintf("%x", hash.Sum(nil))
@@ -264,7 +297,7 @@ func Encrypt(ctx context.Context, dst io.Writer, recipient age.Recipient, m *Man
 	}
 	w := Writer{ctx: ctx, tar: tar.NewWriter(enc), names: map[string]bool{}}
 	if err = capture(&w); err != nil {
-		return err
+		return w.sizes.Blame(err)
 	}
 	m.Format = 1
 	m.Completed = time.Now().UTC()
@@ -291,6 +324,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 	var m Manifest
 	tr := tar.NewReader(src)
 	var entries []Entry
+	disk := map[int]int64{} // Of members with holes.
 	seen := map[string]bool{}
 	var coverage []byte
 	nodeRecords := map[string]string{}
@@ -299,7 +333,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if err != nil {
 			return m, fmt.Errorf("incomplete backup: %w", err)
 		}
-		if !validName(h.Name) || seen[h.Name] || len(entries) >= maxEntries || h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
+		if !validName(h.Name) || seen[h.Name] || len(entries) >= maxEntries || h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir && (h.Typeflag != typeHoles || !mayHaveHoles(h.Name)) {
 			return m, errors.New("unexpected backup member")
 		}
 		seen[h.Name] = true
@@ -310,6 +344,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			b, err := io.ReadAll(tr)
 			if err != nil {
 				return m, err
+			}
+			if err = inspect.FewValues(b, len(entries)+maxValues); err != nil {
+				return m, fmt.Errorf("invalid manifest: %w", err)
 			}
 			if err = json.Unmarshal(b, &m); err != nil {
 				return m, err
@@ -326,6 +363,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if m.Format != 1 || !ValidID(m.ID) || !ValidID(m.ServerID) || m.ID != id || m.Schema < 1 || m.KeyVersion < 1 || m.Started.IsZero() || m.Completed.Before(m.Started) || !slices.Equal(entries, m.Entries) {
 				return m, errors.New("backup identity, format or member mismatch")
 			}
+			for i, n := range disk {
+				m.Entries[i].disk = n
+			}
 			if m.Schema > inventory.NewestVersion {
 				return m, fmt.Errorf("unsupported backup inventory schema %d", m.Schema)
 			}
@@ -335,6 +375,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				}
 			} else if len(m.Environments) != 1 || m.Scope != m.Environments[0].Site.ID || seen["host/inventory.db"] {
 				return m, errors.New("invalid environment scope")
+			}
+			if err := errors.Join(m.checkFiles(seen), m.checkKept(entries)); err != nil {
+				return m, err
 			}
 			further := 0
 			for name := range seen {
@@ -396,11 +439,21 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if err != nil {
 				return m, err
 			}
-			entries = append(entries, Entry{h.Name, false, h.Uid, h.Gid, int(h.Mode), h.Size, fmt.Sprintf("%x", sha256.Sum256(coverage))})
+			entries = append(entries, Entry{Name: h.Name, UID: h.Uid, GID: h.Gid, Mode: int(h.Mode), Size: h.Size, SHA256: fmt.Sprintf("%x", sha256.Sum256(coverage))})
 			continue
 		}
 		hash := sha256.New()
-		n, err := io.Copy(hash, tr)
+		var n int64
+		if name, ok := strings.CutPrefix(h.Name, filesFolder); ok {
+			var list tree.List
+			list, err = tree.Check(context.Background(), io.TeeReader(tr, hash), name)
+			n = list.StreamSize()
+		} else if h.Typeflag == typeHoles {
+			n = h.Size
+			disk[len(entries)], err = checkParts(io.TeeReader(tr, hash))
+		} else {
+			n, err = io.Copy(hash, tr)
+		}
 		if err != nil {
 			return m, err
 		}
@@ -408,6 +461,6 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if strings.HasSuffix(h.Name, "/node.json") && strings.Count(h.Name, "/") == 2 && strings.HasPrefix(h.Name, "sites/") {
 			nodeRecords[h.Name] = digest
 		}
-		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest})
+		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest, h.Typeflag == typeHoles, 0})
 	}
 }

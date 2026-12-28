@@ -18,6 +18,12 @@ type PlannedChange struct {
 	Stages                                   []PlannedStage
 	// Commands are saved together with a new site.
 	Commands *site.CommandSet
+	// Source is where its files came from, and Access are the package hosts that
+	// they needed.
+	Source site.Source
+	Access []string
+	// Folders become its writable folders, unless they are nil.
+	Folders []SiteFolder
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -112,6 +118,19 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 			return err
 		}
 	}
+	if c.Source != (site.Source{}) {
+		if err = change(tx, "INSERT INTO file_sources(site_id,repository,branch,folder) VALUES(?,?,?,?)", c.SiteID, c.Source.Repository, c.Source.Branch, c.Source.Folder); err != nil {
+			return err
+		}
+	}
+	if len(c.Access) > 0 {
+		if err = useAccess(tx, c.SiteID, c.Access); err != nil {
+			return err
+		}
+	}
+	if err = listFolders(tx, c.SiteID, c.Folders); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -195,6 +214,9 @@ func (s *Store) ReplaceImage(c PlannedChange) error {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE planned_stages SET state='planned' WHERE change_id=? AND stage IN ('check','migrate','online')`, c.ID); err != nil {
+		return err
+	}
+	if err = listFolders(tx, c.SiteID, c.Folders); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -296,7 +318,7 @@ func (s *Store) SetupOutcome(request string) (state, result string, err error) {
 		return "failed", "unavailable", nil
 	}
 	var open bool
-	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=? AND finished_at IS NULL AND operation<>'database.create')`, request).Scan(&open); err != nil {
+	if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=? AND `+openJobs+` AND operation<>'database.create')`, request).Scan(&open); err != nil {
 		return "", "", err
 	}
 	switch {

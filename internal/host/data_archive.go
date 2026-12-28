@@ -63,11 +63,6 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 		if s.ServerID != h.ID || s.Recovery {
 			return v, agent.Refusal("unavailable")
 		}
-		if in.Archive == "" {
-			if e = m.checkSaved(db, id); e != nil {
-				return v, e
-			}
-		}
 		v.domain, v.scope = s.Domain, id
 		v.binding.Config = s.Config
 		v.plan.Domain, v.plan.Revision, v.plan.Config = s.Domain, s.Revision, s.Config

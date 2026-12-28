@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -49,6 +50,8 @@ const (
 	// Beside it are the folders of the version, whose names have no such sign
 	// at their start, and none starts with a dot.
 	madeReady = "+ready"
+	// madeEmpty is there instead after WithEmptyFolders.
+	madeEmpty = "+empty"
 	unmade    = ".new-"
 	// noVisitorFiles is the default of the server in our images.
 	noVisitorFiles = "/.keelstead-none"
@@ -97,7 +100,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	list, err := tree.Verify(ctx, m.host.treeRoot(), c.Tree.Files)
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.Join(site.FilesMissing, err)
+		return errors.Join(c.Tree.Missing(), err)
 	}
 	if err != nil {
 		return err
@@ -116,11 +119,14 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		}
 		writable = append(writable, f.Path)
 	}
-	addresses, err := list.Visitors(c.Folder, writable)
+	added, err := m.addition(*s, *c)
 	if err != nil {
-		return fmt.Errorf("%w: %w", site.FoldersAddress, err)
+		return err
 	}
-	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}, Values: []string{visitorFiles(addresses)}}
+	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}}
+	if contents.Values, err = versionValues(list, *c, writable, added); err != nil {
+		return err
+	}
 	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {
 		if wanted {
 			contents.Mounts = append(contents.Mounts, site.Mount{Source: folder, Target: folder})
@@ -129,18 +135,27 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if env.UploadDir != "" {
 		contents.Mounts = append(contents.Mounts, site.Mount{Source: env.UploadDir, Target: "/uploads", Writable: true})
 	}
-	if err = m.addToVersion(*s, *c, &contents); err != nil {
+	if err = m.addToVersion(*s, *c, added, &contents); err != nil {
 		return err
 	}
 	for _, v := range env.Values {
 		if name, _, _ := strings.Cut(v, "="); contents.Sets(name) {
-			return fmt.Errorf("%w: %s", site.FolderSetting, name)
+			return site.SettingTaken(name)
 		}
 	}
 	x := folderMaker{m.host, *s, app, list}
 	key, err := m.madeKey(*c, append(slices.Clone(env.Values), contents.Values...))
 	if err != nil {
 		return err
+	}
+	empty := false
+	if c.Tree.Commands != "" && ctx.Value(emptyFoldersKey{}) != nil {
+		// Only for the very folders whose commands failed.
+		failed, err := db.FailedFolders(s.ID, *c)
+		if err != nil {
+			return err
+		}
+		empty = failed == key
 	}
 	again, err := x.madeBefore(key, folders)
 	if err == nil && again && c.Tree.Commands != "" {
@@ -151,9 +166,16 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		return err
 	}
 	if !again {
+		// One that nobody waits for may still write into the old folders.
+		if err = m.endFileCommands(ctx, *s); err != nil {
+			return err
+		}
 		if err = x.make(ctx, key, folders); err != nil {
 			return err
 		}
+	}
+	if err = x.dropUnowned(ctx, db, folders); err != nil {
+		return err
 	}
 	for _, f := range folders {
 		var dir string
@@ -177,10 +199,83 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil || again {
 		return err
 	}
-	if err = m.createFiles(ctx, db, *s, env); err != nil {
-		return err
+	if empty {
+		return x.ready(key, madeEmpty)
 	}
-	return x.ready(key)
+	if c.Tree.Commands != "" {
+		dir, err := m.host.siteStore(*s, madeFolders, key)
+		if err != nil {
+			return err
+		}
+		// The mark must not reach the disk before what the commands wrote.
+		if err = written(dir, func() error { return m.createFiles(ctx, db, *s, env) }); err != nil {
+			return err
+		}
+	}
+	return x.ready(key, madeReady)
+}
+
+// versionValues are the variables that a version gets beside those of the site.
+func versionValues(list tree.List, c site.Candidate, writable []string, added site.Addition) ([]string, error) {
+	addresses, err := list.Visitors(c.Folder, writable)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", site.FoldersAddress, err)
+	}
+	return append([]string{visitorFiles(addresses)}, added.Values...), nil
+}
+
+// canStartEmpty reports whether a rollback to an earlier version would start
+// without its commands, see WithEmptyFolders. It would only do so for the very
+// folders whose commands failed, and other variables need other folders.
+func (m SiteManager) canStartEmpty(db *inventory.Store, s site.Site, c site.Candidate) (bool, error) {
+	if c.Tree.Commands == "" {
+		return false, nil
+	}
+	failed, err := db.FailedFolders(s.ID, c)
+	if err != nil || failed == "" {
+		return false, err
+	}
+	names, err := db.UsesNames(s)
+	if err != nil {
+		return false, err
+	}
+	// As in switchSite: earlier files with the variables that are online.
+	c.ID, c.Config, c.Names = "", s.Active.Config, s.Active.Names || names
+	s.Config, s.Candidate = s.Active.Config, c
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return false, err
+	}
+	var writable []string
+	for _, f := range folders {
+		writable = append(writable, f.Path)
+	}
+	list, err := tree.Read(m.host.treeRoot(), c.Tree.Files)
+	if err != nil {
+		return false, err
+	}
+	added, err := m.addition(s, c)
+	if err != nil {
+		return false, err
+	}
+	values, err := versionValues(list, c, writable, added)
+	if err != nil {
+		return false, err
+	}
+	env, err := m.environment(db, s, c)
+	if err != nil {
+		return false, err
+	}
+	key, err := m.madeKey(c, append(env.Values, values...))
+	return key == failed, err
+}
+
+type emptyFoldersKey struct{}
+
+// WithEmptyFolders is for a rollback, or a start after a restore, that failed at
+// a command that creates files. The version then starts with the files that were sent, without that command.
+func WithEmptyFolders(ctx context.Context) context.Context {
+	return context.WithValue(ctx, emptyFoldersKey{}, true)
 }
 
 // openCommands does the same for commands that run before their version exists,
@@ -206,65 +301,65 @@ func (m SiteManager) openCommands(ctx context.Context, db *inventory.Store, d ca
 	return func() { m.host.dropTemporary(*s, next.Candidate.ID) }, err
 }
 
-// dropTemporary removes the temporary folder of a version whose containers are
-// gone. What it cannot remove, sweepTemporaries tries again.
+// dropTemporary puts the temporary folder of a version away whose containers are
+// gone. If that fails, sweepVersions tries again.
 //
 // The folders in made/ and added/ stay. A later version or a rollback can use
 // them again, and finding those that none can use is part of the clean-up in
 // Step E of v0.4.5.
 func (l layout) dropTemporary(s site.Site, version string) {
 	if uuid.Validate(version) == nil {
-		_ = os.RemoveAll(filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, version))
+		_ = putAway(filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, version))
 	}
 }
 
 // emptyTemporary removes what uploads left in the folder of a version whose
 // container is about to start again. The folder stays, because the container
-// has it.
-func (l layout) emptyTemporary(s site.Site) error {
-	dir := filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, s.Candidate.ID)
-	entries, err := os.ReadDir(dir)
+// has it. What it does not remove in time, keepUploadsShort does.
+func (l layout) emptyTemporary(ctx context.Context, s site.Site) error {
+	dir, err := inspect.Open(filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, s.Candidate.ID))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	for _, e := range entries {
-		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
-	}
-	return err
+	short, cancel := context.WithTimeout(ctx, removeBudget)
+	defer cancel()
+	return later(ctx, emptyTree(short, dir))
 }
 
-// sweepVersions removes what a program left that stopped while it got a version
-// ready: temporary folders that no container has, and drafts of the store. The
-// caller has the writer lock, and has ended the commands that nobody waits for.
-func (m SiteManager) sweepVersions(db *inventory.Store, h inventory.Server, busy ticketScope) error {
+// sweepVersions puts away what a program left that stopped while it got a version
+// ready: temporary folders that no container has, and drafts. The caller has the
+// writer lock, and has ended the commands that nobody waits for. What a site
+// could write is removed later, see removeAway.
+func (m SiteManager) sweepVersions(ctx context.Context, db *inventory.Store, h inventory.Server, busy ticketScope) error {
 	if ready, err := db.FilesReady(); err != nil || !ready {
 		return err
 	}
-	return errors.Join(tree.Sweep(m.host.treeRoot()), m.sweepTemporaries(db, h, busy))
-}
-
-// sweepTemporaries does it only for the folders of versions.
-func (m SiteManager) sweepTemporaries(db *inventory.Store, h inventory.Server, busy ticketScope) error {
-	items, err := db.Sites()
-	if err != nil {
-		return err
+	err := errors.Join(tree.Sweep(m.host.treeRoot()), m.host.sweepImports(db))
+	items, e := db.Sites()
+	if e != nil {
+		return errors.Join(err, e)
 	}
 	for _, s := range items {
 		if s.ServerID == h.ID && s.Container() && !busy.has(s.Domain) {
-			err = errors.Join(err, m.sweepTemporary(db, s))
+			err = errors.Join(err, m.sweepTemporary(ctx, db, s))
+			for _, store := range []string{keptFolders, madeFolders} {
+				err = errors.Join(err, sweepDrafts(ctx, filepath.Join(m.host.sites, s.ApplicationID, s.ID, store)))
+			}
 		}
 	}
 	return err
 }
 
-func (m SiteManager) sweepTemporary(db *inventory.Store, s site.Site) error {
-	entries, err := os.ReadDir(filepath.Join(m.host.sites, s.ApplicationID, s.ID, temporaries))
-	if len(entries) == 0 {
-		if errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
+func (m SiteManager) sweepTemporary(ctx context.Context, db *inventory.Store, s site.Site) error {
+	dir, err := os.Open(filepath.Join(m.host.sites, s.ApplicationID, s.ID, temporaries))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
 	}
+	defer dir.Close()
 	// A command, a cron run or a worker that still drains can have the folder
 	// of an older version. Then all wait for the next time.
 	if open, err := db.HasOpenWork(s.ID); err != nil || open {
@@ -282,12 +377,12 @@ func (m SiteManager) sweepTemporary(db *inventory.Store, s site.Site) error {
 	for _, p := range processes {
 		used = append(used, p.DeploymentID)
 	}
-	for _, e := range entries {
-		if !slices.Contains(used, e.Name()) {
-			m.host.dropTemporary(s, e.Name())
+	return eachName(ctx, dir, func(name string) error {
+		if !slices.Contains(used, name) {
+			m.host.dropTemporary(s, name)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // sweepAtStart does it for the agent before it takes any work. If Docker or the
@@ -307,7 +402,7 @@ func (m SiteManager) sweepLeft(ctx context.Context, db *inventory.Store, h inven
 	if err := m.sweepFolderChecks(ctx, db, h, busy); err != nil {
 		return err
 	}
-	if err := m.sweepVersions(db, h, busy); err != nil {
+	if err := m.sweepVersions(ctx, db, h, busy); err != nil {
 		return err
 	}
 	list, err := withUploads(db, h)
@@ -357,63 +452,22 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// fileRun is one run of the commands that create files. The folders of the
-// version in site.Candidate exist and are on its saved list, and nothing of it
-// has started.
-type fileRun struct {
-	site site.Site
-	env  site.Environment
-	// job is open in the journal for as long as the commands run: the start of
-	// the version, or a job of its own if that start is not a job. Step D records
-	// each command with its number, its output and its end for this job, and ends
-	// a container without such a record.
-	job string
-	// commands have their words and their limits. The context ends after all
-	// limits together.
-	commands []site.NumberedCommand
-}
-
-// createFiles is where the commands that create files run. An error stops the
-// start, and the folders are made anew next time. Running them is Step D of
-// v0.4.5. Until then a version that has such commands is refused.
-func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s site.Site, env site.Environment) (err error) {
-	run := fileRun{site: s, env: env, job: s.Candidate.ID}
-	if run.commands, err = s.Candidate.Tree.FileCommands(); err != nil || len(run.commands) == 0 {
-		return err
-	}
-	if m.tools.fileCommands == nil {
-		return site.FilesBuild
-	}
-	starts := s.Candidate.Step == "creating"
-	if !starts {
-		if run.job, err = db.BeginFiles(s); err != nil {
-			return err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.Candidate.Tree.CommandTime())
-	defer cancel()
-	err = m.tools.fileCommands(ctx, db, run)
-	if !starts {
-		err = errors.Join(err, db.EndFiles(run.job, err == nil))
-	}
-	return err
-}
-
-// addToVersion is the one place where a version gets more than its code and its
+// addition is the one place where a version gets more than its code and its
 // writable folders: a read-only file, variables and a temporary folder. These
 // are its PHP settings.
-func (m SiteManager) addToVersion(s site.Site, c site.Candidate, out *site.Contents) error {
+func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, err error) {
 	add := phpAddition
 	if m.tools.additions != nil {
 		add = m.tools.additions
 	}
-	a, err := add(s, c)
-	if err == nil {
+	if a, err = add(s, c); err == nil {
 		err = a.Validate()
 	}
-	if err != nil {
-		return err
-	}
+	return
+}
+
+// addToVersion writes what an addition has beside its variables.
+func (m SiteManager) addToVersion(s site.Site, c site.Candidate, a site.Addition, out *site.Contents) error {
 	if a.Name != "" {
 		dir, err := m.host.addedFile(s, a)
 		if err != nil {
@@ -430,12 +484,11 @@ func (m SiteManager) addToVersion(s site.Site, c site.Candidate, out *site.Conte
 			return err
 		}
 		dir := filepath.Join(parent, c.ID)
-		if err = errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0700), os.Lchown(dir, siteUser, -1)); err != nil {
+		if err = errors.Join(putAway(dir), os.Mkdir(dir, 0700), os.Lchown(dir, siteUser, -1)); err != nil {
 			return err
 		}
 		out.Mounts = append(out.Mounts, site.Mount{Source: dir, Target: a.Temporary, Writable: true})
 	}
-	out.Values = append(out.Values, a.Values...)
 	return nil
 }
 
@@ -526,7 +579,12 @@ func (x folderMaker) madeBefore(key string, folders []site.Folder) (bool, error)
 	} else if err != nil {
 		return false, err
 	}
-	if err = private(filepath.Join(dir, madeReady), false); errors.Is(err, os.ErrNotExist) {
+	err = private(filepath.Join(dir, madeReady), false)
+	if errors.Is(err, os.ErrNotExist) && key == x.site.Active.Tree.Key {
+		// The version online went there without its commands. It can start again.
+		err = private(filepath.Join(dir, madeEmpty), false)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
 		return false, err
@@ -548,7 +606,7 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 	if err != nil {
 		return err
 	}
-	if err = sweepDrafts(parent); err != nil {
+	if err = sweepDrafts(ctx, parent); err != nil {
 		return err
 	}
 	draft := filepath.Join(parent, unmade+uuid.NewString())
@@ -567,11 +625,11 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 		return nil
 	})
 	if err != nil {
-		return errors.Join(err, os.RemoveAll(draft))
+		return errors.Join(err, putAway(draft))
 	}
 	// Nothing runs with an incomplete one, so nobody uses what goes away.
 	dir := filepath.Join(parent, key)
-	if err = os.RemoveAll(dir); err != nil {
+	if err = putAway(dir); err != nil {
 		return err
 	}
 	if err = os.Rename(draft, dir); err != nil {
@@ -581,28 +639,34 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 }
 
 // ready marks the folders of a key as complete.
-func (x folderMaker) ready(key string) error {
+func (x folderMaker) ready(key, mark string) error {
 	dir, err := x.host.siteStore(x.site, madeFolders, key)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, madeReady), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(filepath.Join(dir, mark), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
 	return errors.Join(f.Sync(), f.Close(), syncFile(dir))
 }
 
-// sweepDrafts removes what a stopped program left. The caller is the only
+// sweepDrafts puts away what a stopped program left. The caller is the only
 // writer of the site.
-func sweepDrafts(parent string) error {
-	entries, err := os.ReadDir(parent)
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), unmade) {
-			err = errors.Join(err, os.RemoveAll(filepath.Join(parent, e.Name())))
-		}
+func sweepDrafts(ctx context.Context, parent string) error {
+	dir, err := os.Open(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
 	}
-	return err
+	defer dir.Close()
+	return eachName(ctx, dir, func(name string) error {
+		if strings.HasPrefix(name, unmade) {
+			return putAway(filepath.Join(parent, name))
+		}
+		return nil
+	})
 }
 
 // keep returns a kept folder of the site. Each version that starts fills it
@@ -643,23 +707,58 @@ func (x folderMaker) keep(ctx context.Context, db *inventory.Store, f site.Folde
 	return dir, db.RecordKeptFolder(x.site.ID, f.Path)
 }
 
+// dropUnowned puts away the kept folders of an earlier version that never got
+// online and that this one does not have. Nobody wrote there, and a later version
+// would take its files for data of the site.
+func (x folderMaker) dropUnowned(ctx context.Context, db *inventory.Store, folders []site.Folder) error {
+	if owned, err := db.OwnsFolders(x.site.ID); err != nil || owned {
+		return err
+	}
+	list, err := db.Folders(x.site.ID)
+	if err != nil {
+		return err
+	}
+	stay := map[string]bool{}
+	for _, f := range folders {
+		stay[f.Name()] = f.Kept
+	}
+	for _, f := range list {
+		stay[f.Name()] = stay[f.Name()] || f.Made
+	}
+	parent, err := x.host.siteStore(x.site, keptFolders)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(parent)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return eachName(ctx, dir, func(name string) error {
+		if stay[name] || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		return putAway(filepath.Join(parent, name))
+	})
+}
+
 // fillKept puts the files that were sent in place of what an earlier version
 // brought. That version is gone, so nothing has the old folder open. Killed
 // between the two moves, the next start fills the folder again.
 func (x folderMaker) fillKept(ctx context.Context, parent, dir string, f site.Folder, there bool) error {
-	if err := sweepDrafts(parent); err != nil {
+	if err := sweepDrafts(ctx, parent); err != nil {
 		return err
 	}
-	draft, old := filepath.Join(parent, unmade+uuid.NewString()), filepath.Join(parent, unmade+uuid.NewString())
+	draft := filepath.Join(parent, unmade+uuid.NewString())
 	if err := written(parent, func() error { return x.fill(ctx, draft, f) }); err != nil {
-		return errors.Join(err, os.RemoveAll(draft))
+		return errors.Join(err, putAway(draft))
 	}
 	if there {
-		if err := os.Rename(dir, old); err != nil {
-			return errors.Join(err, os.RemoveAll(draft))
+		if err := putAway(dir); err != nil {
+			return errors.Join(err, putAway(draft))
 		}
 	}
-	return errors.Join(os.Rename(draft, dir), syncFile(parent), os.RemoveAll(old))
+	return errors.Join(os.Rename(draft, dir), syncFile(parent))
 }
 
 // below calls fn for each entry of the version inside a folder, parents first.
@@ -726,6 +825,13 @@ func (x folderMaker) fill(ctx context.Context, dir string, f site.Folder) error 
 }
 
 func copyInto(from, to string, mode os.FileMode) error {
+	return putFile(from, to, mode, func(dst, src *os.File) error {
+		_, err := dst.ReadFrom(src)
+		return err
+	})
+}
+
+func putFile(from, to string, mode os.FileMode, fill func(dst, src *os.File) error) error {
 	src, err := os.OpenFile(from, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -736,7 +842,7 @@ func copyInto(from, to string, mode os.FileMode) error {
 		return err
 	}
 	defer dst.Close()
-	if _, err = dst.ReadFrom(src); err != nil {
+	if err = fill(dst, src); err != nil {
 		return err
 	}
 	return errors.Join(dst.Chmod(mode), dst.Chown(siteUser, siteGroup))
@@ -781,7 +887,7 @@ func addFolder(root *os.File, parts []string) error {
 			next.Close()
 			return err
 		}
-		if made && int(st.Uid) == os.Geteuid() {
+		if int(st.Uid) == os.Geteuid() && (made || leftByStop(next, st)) {
 			if err = errors.Join(next.Chmod(0755), next.Chown(siteUser, siteGroup)); err != nil {
 				next.Close()
 				return err
@@ -793,4 +899,15 @@ func addFolder(root *os.File, parts []string) error {
 		at = next
 	}
 	return nil
+}
+
+// leftByStop finds a folder that addFolder made before it was stopped: still of
+// root, and empty, because nobody else can write there. inspect.Child refuses a
+// mount point. Anything else of root is not from Keelstead and stays as it is.
+func leftByStop(dir *os.File, st unix.Stat_t) bool {
+	if st.Mode&07777&^0755 != 0 {
+		return false
+	}
+	_, err := dir.Readdirnames(1)
+	return err == io.EOF
 }

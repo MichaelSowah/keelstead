@@ -110,7 +110,7 @@ Keelstead copies migration history, generates new database credentials, applies 
 
 ### Preview a container site
 
-On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Check the [managed staging controls](#staging-integration-controls) and configure application-specific test adapters before starting the image.
+On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Only the staging copy of a [site from files](milestones/v0.4.5-plan.md#owner-decisions) takes production's approval by itself, and only if production runs one of Keelstead's own PHP images. Check the [managed staging controls](#staging-integration-controls) and configure application-specific test adapters before starting the image.
 
 ```bash
 SOURCE=orders.example.com
@@ -429,7 +429,7 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 | `site deploy DOMAIN --image=IMAGE --root=FOLDER --private` | Launch the image in a [folder of the release](#release-folders). |
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
-Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`. From v0.4.5 the agent also retries it every 15 seconds while Docker answers.
 
 ## Release folders
 
@@ -519,7 +519,7 @@ Read the current revision and candidate ID with `site status`. First activation 
 |---|---|
 | `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
 | `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
-| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires matching configuration revisions. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
+| `keelstead site rollback DOMAIN --expected-revision=N [--empty-folders]` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires matching configuration revisions. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. `--empty-folders` is for a site from files whose rollback failed at a command that creates files: that version starts with the files that were sent, without those commands. |
 | `keelstead site reconcile` | Check for a [running one-off command](#one-off-application-commands) first. Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
 Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The operator controls DNS and inbound firewall rules. Public routes redirect HTTP on port 80 to the registered HTTPS hostname with status 308, preserving path and query. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
@@ -673,7 +673,7 @@ These commands work with all three container types. Status and list observe the 
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
 | `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. |
-| `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
+| `keelstead site start DOMAIN [--empty-folders]` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. If a restore of the server could not make the version of a site from files ready, this makes it ready first: it runs the commands that create files again and creates the container. `--empty-folders` skips those commands if one of them failed the last time. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 
 Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
@@ -782,15 +782,16 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 | `keelstead site commands set DOMAIN [--migration=LINE] [--command=LINE]...` | Show the new set and print a token. Nothing is saved yet. |
 | `keelstead site commands set DOMAIN ... --confirm=TOKEN` | Save exactly the set of that preview. Nothing runs. |
 | `keelstead site commands set DOMAIN --none` | Run no commands from now on. |
+| `keelstead site commands set DOMAIN ... --file-command=LINE` | For a site from files: a command that creates files, such as `php artisan package:discover`. Without this option the saved ones stay. `--no-file-commands` removes them. |
 
 - **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
 - **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
-- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
+- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not. Commands that create files are different: [every start of a version from files](#php-files) runs them.
 - **After a restore** the commands wait until you save them again.
 
 ## PHP files
 
-**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. They put nothing online.
+**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. Only `site activate` puts them online.
 
 ```bash
 # The newest commit of the saved repository and branch
@@ -798,16 +799,27 @@ keelstead site files prepare orders.example.com
 # One commit, or a ZIP that is on this server
 keelstead site files prepare orders.example.com --commit=FULL_COMMIT_ID
 keelstead site files prepare orders.example.com --zip=/root/orders.zip --php=8.5 --keep=storage --writable=bootstrap/cache
+# The files that are online, for another PHP version
+keelstead site files prepare orders.example.com --online --php=8.6
 keelstead site files list orders.example.com
+# Start what a check found, look at it, and put it online
+keelstead site deploy orders.example.com --prepared=ID --private --expected-revision=3
+keelstead site activate orders.example.com --candidate=CANDIDATE_ID --public --expected-revision=3
 ```
+
+Neither `site deploy --prepared` nor `site activate` makes a backup or runs a migration or a data command. Both say so before they start. Commands that create files run when the version starts, so with `site deploy --prepared`.
 
 | Command | What it does |
 |---|---|
 | `keelstead site files prepare DOMAIN` | Get the files, unpack and check them, install packages and print what was found. Press Ctrl-C to stop. |
 | `keelstead site files list DOMAIN` | Print the source of the site and its checks. |
 | `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
+| `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
-- `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
+- `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
+- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too.
+- `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
+- For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
@@ -901,7 +913,8 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Resource | Default result |
 |---|---|
 | Local or public route, containers and bridges | Remove or stop after confirmation |
-| Managed database, uploads and persistent storage | Retain under the original site ID with application access disabled |
+| Managed database, uploads, kept folders and the files of the online version | Retain under the original site ID with application access disabled |
+| Files of earlier versions, and files that were checked but never deployed | Remove with the next clean-up, unless something else still uses them |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
@@ -1033,6 +1046,23 @@ keelstead doctor
 
 Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
 
+## Inventory schema 33
+
+**New in v0.4.5.** Installing v0.4.5 changes no data. A server on schema 32 keeps every feature it had and can still [return to v0.4.4](UPGRADE-v0.4.5.md#return-to-v044). Schema 33 adds [sites from PHP files](#php-files) with Composer packages, other PHP versions and writable folders, and [access secrets](SECURITY.md#access-secrets) for private repositories and packages. Until then the dashboard and `keelstead site files` show this command instead.
+
+**This upgrade is one-way. v0.4.4 cannot open schema 33.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 32 upgrade](#inventory-schema-32) first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.5 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=33 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and does not turn a site from a finished image into one from files. The queue stays at schema 7. An interrupted upgrade leaves 32 or 33 complete. Repeat the command to see which.
+
 ## Inventory schema 34
 
 **New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI, the place where PHP settings are stored, and what became of the files that CI sent. Until then the dashboard shows this command instead.
@@ -1088,6 +1118,8 @@ Confirmation repeats the hashes before taking the writer lock. Under the lock, K
 
 4. If you intend permanent removal, run the printed `--confirm=TOKEN` command within ten minutes. Type the archived domain exactly and enter the full SHA-256 of the verified off-host ciphertext. This is your attestation of off-host verification. Keep the token private. Changed plans require a fresh preview.
 5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Keelstead removes the target and its private holding directory. Empty shared parents such as `sites/<application-uuid>/` and `.purge/` can remain by design. Expect no Docker image cleanup or secure media erasure.
+
+**A site from files** also has its kept folders, the folders of its versions and what Composer downloaded for it. The preview lists each kept folder by its path, with its size and what the backup leaves out. **The sizes are those at the check.** What is written afterwards into a left-out folder or a folder of a version goes too. With `--waive-backup` the same holds for the kept folders. The removal takes one folder at a time and lets other work go on in between. The files of its versions go as well, unless another site, a staging copy, a check or a container still has them. [Access secrets](SECURITY.md#access-secrets) stay, because they belong to the server. Damaged files of a retired site stop the backup of the whole server. The error then names the command that removes the site.
 
 **Waiving recovery can permanently lose data.** Retired PostgreSQL environments have no coverage proof in this release, even if their dumps verify. Leave them retired unless the operator deliberately accepts that loss. The separate `--check --waive-backup` choice requires the domain and then the exact phrase `PURGE WITHOUT BACKUP`. All ownership, dependency, capacity and service checks still apply. Never use this option for the VPS trial.
 

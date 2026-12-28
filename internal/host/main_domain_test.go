@@ -24,10 +24,7 @@ const (
 )
 
 // moveLab is an online Laravel site with workers, a database and a further name.
-func moveLab(t *testing.T) (*setupHost, *routeLab, site.Site) {
-	t.Helper()
-	return moveLabAt(t, 32)
-}
+func moveLab(t *testing.T) (*setupHost, *routeLab, site.Site) { return moveLabAt(t, 32) }
 
 func moveLabAt(t *testing.T, schema int) (*setupHost, *routeLab, site.Site) {
 	t.Helper()

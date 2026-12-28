@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
+
+	"github.com/keelstead/keelstead/internal/archive"
 )
 
 // Unpack reads a verified private snapshot twice. Only regular files and
@@ -28,6 +31,16 @@ func UnpackSite(ctx context.Context, src io.Reader, id, dir string) (Manifest, s
 
 func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manifest, string, error) {
 	var empty Manifest
+	if file, ok := src.(*os.File); ok {
+		// It is copied and then unpacked beside the copy.
+		st, err := file.Stat()
+		if err == nil {
+			err = CheckSpace(ctx, SpaceNeed{Path: dir, Bytes: 2 * uint64(st.Size())})
+		}
+		if err != nil {
+			return empty, "", err
+		}
+	}
 	f, err := os.CreateTemp(dir, ".verified-*")
 	if err != nil {
 		return empty, "", err
@@ -46,12 +59,16 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 			return empty, "", errors.New("expected one site backup")
 		}
 		for _, e := range m.Entries {
-			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") {
+			// Verify has compared the files of a version with the site.
+			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") && !strings.HasPrefix(e.Name, filesFolder) {
 				return empty, "", errors.New("unexpected sibling or host payload")
 			}
 		}
 	} else if m.Scope != "host" {
 		return empty, "", errors.New("fresh-server restore requires a whole-host backup")
+	}
+	if err = m.roomFor(ctx, dir); err != nil {
+		return empty, "", err
 	}
 	if _, err = f.Seek(0, 0); err != nil {
 		return empty, "", err
@@ -77,31 +94,55 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 				return empty, "", errors.New("invalid host member")
 			}
 		default:
+			if strings.HasPrefix(name, filesFolder) {
+				break // Verify has read this file, and only package tree unpacks it.
+			}
 			parts := strings.SplitN(name, "/", 4)
 			if len(parts) == 4 && parts[0] == "sites" && ValidID(parts[1]) && parts[2] == "databases" && furtherDump(parts[3]) && !entry.Directory {
 				break
 			}
-			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump" && parts[2] != "node.json")) {
+			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "kept" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump" && parts[2] != "node.json")) {
 				return empty, "", errors.New("unexpected restore member")
 			}
 		}
-		if err = root.MkdirAll(path.Dir(name), 0700); err != nil {
-			return empty, "", err
-		}
-		if entry.Directory {
-			if err = root.Mkdir(name, 0700); err != nil {
-				return empty, "", err
-			}
-			continue
-		}
-		out, e := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return empty, "", e
-		}
-		_, e = io.CopyN(out, tr, h.Size)
-		if err = errors.Join(e, out.Close()); err != nil {
-			return empty, "", err
+		if err = entry.unpack(root, tr); err != nil {
+			return empty, "", entry.Failed(err)
 		}
 	}
 	return m, fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+func (e Entry) unpack(root *os.Root, src io.Reader) error {
+	if err := root.MkdirAll(path.Dir(e.Name), 0700); err != nil {
+		return err
+	}
+	if e.Directory {
+		return root.Mkdir(e.Name, 0700)
+	}
+	out, err := root.OpenFile(e.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.CopyN(out, src, e.Size)
+	return errors.Join(err, out.Close())
+}
+
+// Failed says at which member a restore stopped. The system repeats the whole
+// name, which can be very long.
+func (e Entry) Failed(err error) error {
+	var at *fs.PathError
+	if errors.As(err, &at) {
+		err = at.Err
+	}
+	return fmt.Errorf("cannot restore %q: %w", archive.Shown(e.Name), err)
+}
+
+// roomFor checks once more when all members are known. Many small files take
+// more than their bytes.
+func (m Manifest) roomFor(ctx context.Context, dir string) error {
+	var need uint64
+	for _, e := range m.Entries {
+		need += uint64(e.Size) + 4096
+	}
+	return CheckSpace(ctx, SpaceNeed{Path: dir, Bytes: need})
 }

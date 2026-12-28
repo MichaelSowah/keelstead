@@ -90,9 +90,9 @@ func protectReloads(path, live string) error {
 }
 
 // networkFiles are the files behind keelstead network protect.
-type networkFiles struct{ policy, unit, reload, live string }
+type networkFiles struct{ policy, unit, reload, live, packages, packagesUnit string }
 
-var productionNetwork = networkFiles{policyPath, unitPath, reloadPath, reloadLive}
+var productionNetwork = networkFiles{policyPath, unitPath, reloadPath, reloadLive, packagePolicyPath, packageUnitPath}
 
 // conflicts looks for everything that would stop protect half way, and changes
 // nothing. A fresh server has none of the files. An existing one may have those
@@ -105,6 +105,8 @@ func (f networkFiles) conflicts(fresh bool) error {
 		{f.policy, []string{textDigest(bridgeRules), priorBridgeSHA256}},
 		{f.unit, []string{textDigest(bridgeUnit)}},
 		{f.reload, []string{textDigest(reloadSetting)}},
+		{f.packages, []string{textDigest(packageRules)}},
+		{f.packagesUnit, []string{textDigest(packageUnit)}},
 	} {
 		if err := safeInstallDir(filepath.Dir(m.path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -185,7 +187,7 @@ func installBridgeRules(path string) error {
 func NetworkProtection(out io.Writer, apply bool) error {
 	if !apply {
 		// Keep the preview a file that nft accepts.
-		_, err := io.WriteString(out, bridgeRules+"# "+reloadPath+"\n# "+strings.ReplaceAll(strings.TrimSpace(reloadSetting), "\n", "\n# ")+"\n")
+		_, err := io.WriteString(out, packageRules+bridgeRules+"# "+reloadPath+"\n# "+strings.ReplaceAll(strings.TrimSpace(reloadSetting), "\n", "\n# ")+"\n")
 		return err
 	}
 	if err := Supported(); err != nil {
@@ -195,19 +197,22 @@ func NetworkProtection(out io.Writer, apply bool) error {
 	if err := productionNetwork.conflicts(false); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(policyPath); errors.Is(err, os.ErrNotExist) {
+	for path, table := range map[string]string{policyPath: "table inet keelstead_apps", packagePolicyPath: "table inet " + packageTable} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		tables, err := exec.Command("/usr/sbin/nft", "list", "tables").Output()
 		if err != nil {
 			return err
 		}
-		if bytes.Contains(tables, []byte("table inet keelstead_apps")) {
-			return errors.New("application policy table already exists without a managed rules file")
+		if bytes.Contains(tables, []byte(table+"\n")) {
+			return fmt.Errorf("%s already exists without a managed rules file", table)
 		}
 	}
 	if err := productionNetwork.protect(out, system); err != nil {
 		return err
 	}
-	return networkReady()
+	return errors.Join(networkReady(), productionNetwork.packagesReady(context.Background(), nft))
 }
 
 // protect checks again, so nothing is written next to a file somebody changed.
@@ -232,6 +237,9 @@ func (f networkFiles) protect(out io.Writer, run func(io.Writer, string, ...stri
 	}
 	active := probe("/usr/bin/systemctl", "is-active", "--quiet", "keelstead-network.service") == nil
 	if err := applyBridge(out, active, run); err != nil {
+		return err
+	}
+	if err := f.protectPackages(out, run); err != nil {
 		return err
 	}
 	return protectReloads(f.reload, f.live)

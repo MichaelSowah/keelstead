@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { statuses } from './data.js'
+import KeptFiles from './KeptFiles.vue'
 const props = defineProps({ records: Object, editIndex: Number })
 const fields = computed(() =>
   props.records.headers.map((header, index) => ({
@@ -40,6 +41,7 @@ const columns = computed(() =>
         <span v-else-if="v?.name">
           <strong>{{ v.name }}</strong>
           <small>{{ v.sub }}</small>
+          <KeptFiles v-if="v.kept?.length" :lines="v.kept" />
         </span>
         <span v-else>{{ v }}</span>
       </template>

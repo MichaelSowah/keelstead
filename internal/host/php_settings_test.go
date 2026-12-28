@@ -14,13 +14,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
-	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // newPHPLab has a private site for files on schema 34.
@@ -58,7 +58,7 @@ func (h *filesLab) ini(c site.Candidate) string {
 func TestPHPSettingsOfAVersion(t *testing.T) {
 	h := newPHPLab(t)
 	made := 0
-	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { made++; return nil }
+	h.makingFiles(t, func(fileRun, time.Time) error { made++; return nil })
 	one := commitOf(t, h.SiteManager, "one")
 	one.Tree.Commands = cacheCommands
 	first := h.deploy(one)
@@ -156,7 +156,7 @@ func TestPHPSettingsOfAVersion(t *testing.T) {
 func TestPHPSettingsMakeTheFoldersAgain(t *testing.T) {
 	h := newPHPLab(t)
 	made := 0
-	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { made++; return nil }
+	h.makingFiles(t, func(fileRun, time.Time) error { made++; return nil })
 	one := commitOf(t, h.SiteManager, "one")
 	one.Tree.Commands = cacheCommands
 	s := applyDeployment(t, h.SiteManager, h.deploy(one), "runtime", choosing(otherPHP(4)))
@@ -316,14 +316,9 @@ func TestPHPSettingsNeedTheUpgrade(t *testing.T) {
 func TestPHPSettingsInStaging(t *testing.T) {
 	ownFolders(t)
 	h, prod := commandsLabAt(t, 34)
-	h.tools.partial = true
 	lab, stage := &filesLab{h, t, prod.Domain}, &filesLab{h, t, stageTarget}
 	one := commitOf(t, h.SiteManager, "one")
-	app, err := tree.Dir(h.host.treeRoot(), one.Tree.Files)
-	must(t, err)
-	// The lab sets up sites from images. Make this one a site from files.
-	labSQL(t, h.SiteManager, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,key,contents) VALUES('"+prod.Active.ID+"','"+one.Tree.Files+"','"+one.Tree.Folders+"','','zip','','"+strings.Repeat("a", 64)+"','"+
-		site.Contents{Mounts: []site.Mount{{Source: app, Target: "/app"}}}.Encode()+"')")
+	h.madeFromFiles(t, prod, one)
 	prod = applyDeployment(t, h.SiteManager, lab.now(), "runtime", choosing(otherPHP(4)))
 
 	in := management.Selection{StageDomain: stageTarget}

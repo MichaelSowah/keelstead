@@ -140,6 +140,9 @@ func sweep(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// Installed records that Composer made vendor.
+func (d *Draft) Installed() { d.list.Installed = true }
+
 // Discard removes what was written. After Publish it does nothing.
 func (d *Draft) Discard() error {
 	if d.dir == "" {
@@ -157,6 +160,9 @@ func (d *Draft) close() {
 	}
 }
 
+// Size is what the draft holds until now.
+func (d *Draft) Size() (entries int, bytes int64) { return len(d.list.Entries), d.list.Bytes }
+
 // add checks an entry before anything of it is on the disk, and makes the
 // folders above it. A failed draft accepts nothing more.
 func (d *Draft) add(e Entry) (string, error) {
@@ -171,9 +177,9 @@ func (d *Draft) add(e Entry) (string, error) {
 	}
 	if other, ok := d.seen[strings.ToLower(e.Path)]; ok {
 		if other == e.Path {
-			return "", fmt.Errorf("%q is there twice", e.Path)
+			return "", fmt.Errorf("%q is there twice", Shown(e.Path))
 		}
-		return "", fmt.Errorf("%q and %q differ only in capital letters", other, e.Path)
+		return "", fmt.Errorf("%q and %q differ only in capital letters", Shown(other), Shown(e.Path))
 	}
 	if dir := path.Dir(e.Path); dir != "." {
 		if err := d.Folder(dir); err != nil {
@@ -202,7 +208,7 @@ func (d *Draft) Folder(name string) error {
 		if d.folders[name] {
 			return nil
 		}
-		return d.fail(fmt.Errorf("%q is a file and a folder", name))
+		return d.fail(fmt.Errorf("%q is a file and a folder", Shown(name)))
 	}
 	dir, err := d.add(Entry{Path: name, Kind: Folder})
 	if err == nil {
@@ -229,7 +235,7 @@ func (d *Draft) File(name string, executable bool, size int64, src io.Reader) er
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(src, size+1))
 	if err == nil && n != size {
-		err = fmt.Errorf("%q does not have the size that was announced", name)
+		err = fmt.Errorf("%q does not have the size that was announced", Shown(name))
 	}
 	if err == nil {
 		err = out.Chmod(mode(executable))
@@ -406,8 +412,8 @@ func Trees(root string) (trees, drafts []string, err error) {
 	return
 }
 
-// Replaced lists damaged trees that were replaced. One can go once no container
-// started before that runs any more. That is part of Step E of v0.4.5.
+// Replaced lists trees that lost their name: damaged ones, and those that nobody
+// needs. One can go once no container started before that runs any more.
 func Replaced(root string) (old []string, err error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -461,7 +467,7 @@ func verify(ctx context.Context, dir string, l List) error {
 			if want.Kind == Folder {
 				err = walk(child, name)
 			} else {
-				err = sameFile(child, want)
+				err = sameFile(child, want, io.Discard)
 			}
 			child.Close()
 			if err != nil {
@@ -480,7 +486,7 @@ func verify(ctx context.Context, dir string, l List) error {
 }
 
 func changed(name string, err error) error {
-	return errors.Join(fmt.Errorf("the prepared files were changed at %q", name), err)
+	return errors.Join(fmt.Errorf("the prepared files were changed at %q", Shown(name)), err)
 }
 
 func readLink(dir *os.File, name string) (string, error) {
@@ -503,12 +509,13 @@ func same(f *os.File, perm os.FileMode, kind uint32) error {
 	return nil
 }
 
-func sameFile(f *os.File, e Entry) error {
+// sameFile compares a file with its entry and copies it.
+func sameFile(f *os.File, e Entry, dst io.Writer) error {
 	if err := same(f, mode(e.Executable), unix.S_IFREG); err != nil {
 		return changed(e.Path, err)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(f, e.Bytes+1))
+	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(f, e.Bytes+1))
 	if err != nil {
 		return err
 	}

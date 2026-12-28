@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -67,7 +68,13 @@ func TestPreparedFiles(t *testing.T) {
 	if len(list) != PreparedPerSite || list[0].ID != ids[2] || list[1].ID != ids[1] || list[0].Files != digestOf("c") || list[0].Created == "" {
 		t.Fatal(list)
 	}
-	begun(t, s, shop.Domain, "d")
+	starts := reload(t, s, shop.Domain)
+	starts.Candidate, err = s.BeginRelease(starts, commit("d"), 0)
+	workerCheck(t, err)
+	if open, err := s.OpenTrees(ctx); err != nil || !slices.Equal(open, []string{digestOf("b"), digestOf("c"), digestOf("d")}) {
+		t.Fatal(open, err)
+	}
+	readied(t, s, starts)
 	names, err := s.NamedTrees(ctx)
 	workerCheck(t, err)
 	if want := []string{digestOf("b"), digestOf("c"), digestOf("d")}; !slices.Equal(names, want) {
@@ -117,4 +124,38 @@ func TestWasOnline(t *testing.T) {
 	_, err = s.db.Exec("UPDATE route_changes SET committed=1 WHERE job_id=?", route)
 	workerCheck(t, err)
 	want(true)
+}
+
+func TestImportSource(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	key := hostKey(t, s)
+	shop, target := approvedSite(t, s, old.ServerID, "shop.test"), approvedSite(t, s, old.ServerID, "new.test")
+	from := site.Source{Repository: "a/b", Branch: "main", Folder: "api"}
+	workerCheck(t, s.SaveSource(shop, from, site.Source{}))
+	export := func(change func([]map[string]any) []map[string]any) []byte {
+		records, err := s.BackupRecords(t.Context(), shop)
+		workerCheck(t, err)
+		records["file_sources"] = change(records["file_sources"])
+		raw, err := json.Marshal(records)
+		workerCheck(t, err)
+		return raw
+	}
+	good := export(func(r []map[string]any) []map[string]any { return r })
+	workerCheck(t, s.ImportRecords(target, shop, good, key, key))
+	if got, err := s.FileSource(target.ID); err != nil || got != from {
+		t.Fatal(got, err)
+	}
+	third := approvedSite(t, s, old.ServerID, "third.test")
+	for name, change := range map[string]func([]map[string]any) []map[string]any{
+		"another site": func(r []map[string]any) []map[string]any { r[0]["site_id"] = target.ID; return r },
+		"two":          func(r []map[string]any) []map[string]any { return append(r, r[0]) },
+	} {
+		if err := s.ImportRecords(third, shop, export(change), key, key); err == nil || !strings.Contains(err.Error(), "foreign source") {
+			t.Error("imported", name, err)
+		}
+	}
+	older, _, o := setupFixture(t, 32)
+	if err := older.ImportRecords(approvedSite(t, older, o.ServerID, "shop.test"), shop, good, hostKey(t, older), hostKey(t, older)); !errors.Is(err, site.FilesUpgrade) {
+		t.Fatal("lost the source of a backup", err)
+	}
 }

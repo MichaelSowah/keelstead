@@ -68,7 +68,7 @@ function submit(e) {
     @close="emit('close')"
   >
     <template v-if="d.error === 'credentials_stored'">
-      <p>Remove these registry credentials first</p>
+      <p>Remove these registry credentials and access secrets first</p>
       <p v-for="name in d.names">{{ name }}</p>
       <UButton class="link" variant="link" @click="emit('action', 'registry')">Registry credentials</UButton>
     </template>

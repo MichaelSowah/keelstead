@@ -1,7 +1,8 @@
 <script setup>
-// Drafts live only in this authenticated view. Leaving it discards all input.
-// A PHP site from an image is created on the server. Other choices stay
-// a local draft until their milestone.
+// Drafts live only in this authenticated view. Leaving it discards all input,
+// except the check of files that runs or is ready, with harmless values.
+// A PHP site from an image or from files is created on the server. Other
+// choices stay a local draft until their milestone.
 // The separate registration dialog keeps its existing admission and retry path.
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -10,10 +11,12 @@ import { types, versions } from '../../dashboard/data.js'
 import CreateSite from '../../dashboard/CreateSite.vue'
 import SetupProgress from './SetupProgress.vue'
 import { creates } from '../setup'
+import { leftCheck } from './leftChecks'
 import {
   databaseNameProblem,
   domainError,
-  isLaravel,
+  fillAgain,
+  fromFiles,
   isWordPress,
   selectType,
   siteDraft,
@@ -43,6 +46,7 @@ const flow = reactive({
   }),
   connected,
   mysql: computed(() => s.flow.mysql),
+  project: null,
   image: computed(() => (connected.value ? setup.image : null)),
   busy: computed(() => connected.value && setup.busy),
   retry: computed(() => connected.value && setup.retry),
@@ -51,20 +55,42 @@ const flow = reactive({
   locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
-    if (selectType(flow.form, name)) show('configure')
+    if (!selectType(flow.form, name)) return
+    if (flow.form.type !== 0) dropProject()
+    else if (!flow.project) {
+      Object.assign(flow.form, { version: '8.5', repository: '', branch: '', projectFolder: '', folders: [] })
+      flow.project = setup.project(flow.form)
+    }
+    show('configure')
   },
-  submit({ password } = {}) {
+  async submit({ password, prepared } = {}) {
     if (isWordPress(flow.form)) return
     const wrong = validateDraft(flow.form, checkDomain)
     if (wrong) {
       if (wrong === databaseNameProblem(flow.form)) flow.expanded.advanced = true
       flow.error = wrong
     }
-    else if (connected.value) return setup.create(flow.form, password)
+    else if (connected.value) {
+      await setup.create(flow.form, password, prepared)
+      // These files no longer fit the form. It asks for another check.
+      if (prepared && ['prepared_changed', 'writable_missing', 'files_missing'].includes(setup.code)) flow.project?.expire(setup.code)
+    }
     else show('summary')
   }
 })
 const f = flow.form
+// Files need a newer inventory. The other sources do not. Presets that are
+// not connected send nothing.
+const filesNote = computed(() => setup.filesNote || (connected.value ? '' : flow.form.preset + ' · Not connected yet. Choose Laravel or Generic PHP.'))
+watch(() => [flow.project, filesNote.value], ([project, note]) => {
+  if (project) Object.assign(project, { locked: note, lockCommand: setup.filesCommand })
+}, { immediate: true })
+// The server keeps no ZIP for a form that is gone.
+function dropProject() {
+  flow.project?.discard()
+  flow.project = null
+  delete f.repository
+}
 const supplied = computed(() => suppliedNames(f))
 const address = computed(() => (f.private ? f.previewAddress : f.domain))
 const container = computed(() => ![2, 4].includes(f.type))
@@ -103,9 +129,19 @@ function syncStep(hash) {
     heading.value?.focus({ preventScroll: true })
   })
 }
+const left = !route.hash.startsWith('#add-site/progress/') && leftCheck('new')
+if (left) {
+  fillAgain(f, left.form)
+  flow.project = setup.project(f)
+  void flow.project.resume()
+  if (route.hash === steps.new) void router.replace({ hash: steps.configure })
+}
 watch(() => route.hash, syncStep, { immediate: true })
-watch(() => (connected.value ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
-onUnmounted(() => setup.image.type(''))
+watch(() => (connected.value && f.source === 'image' ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
+onUnmounted(() => {
+  setup.image.type('')
+  flow.project?.close()
+})
 // Show the field the server refused.
 watch(() => setup.field, (field) => { if (field === 'databaseName') flow.expanded.advanced = true })
 // Creating the site asks again when this could not get an address.
@@ -117,7 +153,10 @@ watch(() => flow.page === 'configure' && f.private && !f.previewAddress, (need, 
 }, { immediate: true })
 // Once the site exists, Continue asks for anything it still needs.
 watch(() => setup.registered, (registered) => {
-  if (registered) Object.assign(f, siteDraft(''), { choice: undefined, customPort: false, customHealth: false })
+  if (!registered) return
+  dropProject()
+  const mine = ['Port', 'Health', 'Root', 'Version', 'Preset', 'Folders', 'Commands'].map((name) => ['custom' + name, false])
+  Object.assign(f, siteDraft(''), { choice: undefined, commandSet: undefined, savedFileCommands: undefined, ...Object.fromEntries(mine) })
 })
 function publish() {
   confirm(
@@ -147,7 +186,7 @@ function publish() {
       <template #registration>
         <UButton variant="link" class="btn" @click="registerOnly">Register only</UButton>
       </template>
-      <template v-if="connected" #notice>{{ f.private
+      <template v-if="connected || fromFiles(f)" #notice>{{ f.private
         ? 'Only you can open it, while you are signed in to Keelstead.'
         : 'Keelstead checks the site privately before visitors can reach it.' }}</template>
     </CreateSite>
@@ -243,24 +282,6 @@ function publish() {
               <dt>Your variables</dt>
               <dd>{{ f.vars.map((v) => v.name).join(', ') }}</dd>
             </div>
-            <template v-if="isLaravel(f)">
-              <div>
-                <dt>Encryption key</dt>
-                <dd>{{ f.keyMode === 'existing' ? 'Use existing' : 'Generate automatically' }}</dd>
-              </div>
-              <div v-if="f.database">
-                <dt>Migrations</dt>
-                <dd>{{ f.migrate ? 'Run before launch' : 'Skip' }}</dd>
-              </div>
-              <div>
-                <dt>Queue workers</dt>
-                <dd>{{ f.workers }}</dd>
-              </div>
-              <div>
-                <dt>Scheduler</dt>
-                <dd>{{ f.scheduler ? 'On' : 'Off' }}</dd>
-              </div>
-            </template>
           </template>
           <div>
             <dt>Backups</dt>

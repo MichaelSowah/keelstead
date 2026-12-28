@@ -113,6 +113,10 @@ type Release struct {
 	Live        bool   `json:"live"`
 	Folder      string `json:"folder"`
 	Label       string `json:"label"`
+	// Code is where a version from files came from. Kept says whether its files
+	// are still here. Without them, only a new deployment brings it back.
+	Code *Code `json:"code,omitempty"`
+	Kept *bool `json:"kept,omitempty"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -208,8 +212,38 @@ type RecoveryPoint struct {
 	SizeBytes   int64  `json:"sizeBytes"`
 	Offsite     bool   `json:"offsite"`
 	Check       string `json:"check"`
-	// WithoutFiles names the sites whose files are not in it.
-	WithoutFiles []string `json:"withoutFiles,omitempty"`
+	// Kept has the kept folders in which something needs a look.
+	KeptWarnings
+}
+
+// KeptWarnings has the first kept folders of a backup with such warnings.
+// KeptMore is the number of the others.
+type KeptWarnings struct {
+	Kept     []KeptWarning `json:"kept,omitempty"`
+	KeptMore int           `json:"keptMore,omitempty"`
+}
+
+// KeptWarning is a kept folder in a backup that lacks some of its files, or has
+// them only as they were while they changed. NotSaved and Changed are the
+// numbers of all, and Count is their sum. Files has the first of both kinds.
+type KeptWarning struct {
+	Site     string     `json:"site"`
+	Folder   string     `json:"folder"`
+	Count    int        `json:"count"`
+	NotSaved int        `json:"notSaved"`
+	Changed  int        `json:"changed"`
+	Files    []KeptFile `json:"files"`
+}
+
+// KeptFile is one entry. Saved is true only for the Reason changed. The others
+// are not in the backup: link, hard_link, special, mount, deep, name and
+// replaced. Text says it for each of them. The site chose the path, so only show
+// it. It is cut if it is long.
+type KeptFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Text   string `json:"text"`
+	Saved  bool   `json:"saved"`
 }
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
@@ -417,7 +451,7 @@ var AuditEvents = map[string]bool{
 	"access-replace.accepted": true, "access-replace.transition": true,
 	"access-remove.accepted": true, "access-remove.transition": true,
 	"source-save.accepted": true, "source-save.transition": true,
-	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true,
+	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true, "files.php": true,
 	"domain-add.accepted": true, "domain-add.transition": true,
 	"domain-edit.accepted": true, "domain-edit.transition": true,
 	"domain-remove.accepted": true, "domain-remove.transition": true,
@@ -450,6 +484,8 @@ var AuditEvents = map[string]bool{
 	"stage-retire.accepted": true, "stage-retire.transition": true, "retire.accepted": true, "retire.transition": true,
 	"stage-promote.accepted": true, "stage-promote.transition": true,
 	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
+	"folders-save.accepted": true, "folders-save.transition": true,
+	"folder-delete.accepted": true, "folder-delete.transition": true,
 	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
 	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
 	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,
@@ -490,14 +526,16 @@ type ServerBackups struct {
 }
 
 // RetiredSite is a retired environment kept for review. Environment is
-// production or staging; PurgePending is true while a purge is unfinished.
+// production or staging; PurgePending is true while a purge is unfinished. Kept
+// are the paths of the kept folders that still have data of a site from files.
 type RetiredSite struct {
-	ID           string `json:"id"`
-	Domain       string `json:"domain"`
-	Type         string `json:"type"`
-	Environment  string `json:"environment"`
-	RetiredAt    string `json:"retiredAt"`
-	PurgePending bool   `json:"purgePending"`
+	ID           string   `json:"id"`
+	Domain       string   `json:"domain"`
+	Type         string   `json:"type"`
+	Environment  string   `json:"environment"`
+	RetiredAt    string   `json:"retiredAt"`
+	PurgePending bool     `json:"purgePending"`
+	Kept         []string `json:"kept,omitempty"`
 }
 
 // DiskUsage splits the data disk into fixed categories: images, backups,
@@ -513,14 +551,15 @@ type DiskCategory struct {
 	SizeBytes *int64 `json:"sizeBytes"`
 }
 
-// ServiceList is the services Keelstead installs and the runtimes its sites
-// use. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// ServiceList is the services Keelstead installs, the runtimes its sites use and
+// the PHP versions for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
 // or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
 	Services        []Service        `json:"services"`
 	Runtimes        []RuntimeUse     `json:"runtimes"`
+	PHPVersions     []PHPImage       `json:"phpVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
 }
 
@@ -646,14 +685,20 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
-	CanCancel         bool     `json:"canCancel,omitempty"`
-	Archive           string   `json:"archiveId,omitempty"`
-	SafetyBackup      string   `json:"safetyBackup,omitempty"`
+	CanCancel    bool   `json:"canCancel,omitempty"`
+	Archive      string `json:"archiveId,omitempty"`
+	SafetyBackup string `json:"safetyBackup,omitempty"`
+	// These are about the backup that this job made, also one before an update
+	// or a promotion.
+	KeptWarnings
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
 	// Registry is where the image is that a job could not download.
-	Registry           string `json:"registry,omitempty"`
+	Registry string `json:"registry,omitempty"`
+	// ResultPath is the file that a copy to staging stopped at. The site chose
+	// its name, so only show it.
+	ResultPath         string `json:"resultPath,omitempty"`
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
@@ -817,7 +862,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

@@ -178,12 +178,12 @@ func TestRetirementUploads(t *testing.T) {
 	p.Application = s.ID
 	p.Uploads = true
 	must(t, os.WriteFile(dir+"/file", []byte("hello"), 0600))
-	must(t, p.inspectUploads(t.Context(), m.host.sites, r.uploadUID))
+	must(t, p.inspectUploads(t.Context(), m.host.sites, r.uploadUID, true))
 	if p.Bytes != 5 {
 		t.Fatal(p)
 	}
 	must(t, os.Link(dir+"/file", dir+"/other"))
-	if p.inspectUploads(t.Context(), m.host.sites, r.uploadUID) == nil {
+	if p.inspectUploads(t.Context(), m.host.sites, r.uploadUID, true) == nil {
 		t.Fatal("accepted hard link")
 	}
 }

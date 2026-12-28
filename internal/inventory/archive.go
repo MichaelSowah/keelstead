@@ -102,6 +102,13 @@ func (s *Store) Archive(p Retirement) error {
 			return err
 		}
 	}
+	if v >= FilesSchemaVersion {
+		// Nobody deploys its checked files any more, and it asks no package host.
+		// The tokens are those of the server and stay.
+		if _, err = tx.Exec("DELETE FROM prepared_files WHERE site_id=?1; DELETE FROM access_uses WHERE site_id=?1", p.SiteID); err != nil {
+			return err
+		}
+	}
 	if v >= CISchemaVersion {
 		// Its lines may still be in root's file. They never open anything again.
 		if _, err = tx.Exec(removeCIKeys+" WHERE site_id=?1; DELETE FROM ci_commands WHERE site_id=?1; DELETE FROM ci_files WHERE site_id=?1 AND job_id IS NULL", p.SiteID); err != nil {

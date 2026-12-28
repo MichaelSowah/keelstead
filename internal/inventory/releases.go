@@ -21,6 +21,9 @@ type Release struct {
 	Folder    string
 	Label     string
 	Published time.Time
+	// Image and Tree are those of a version from files, else empty.
+	Image string
+	Tree  site.Tree
 }
 
 // Releases lists the newest committed revisions of a site, newest first.
@@ -66,8 +69,13 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 	if v >= SetupSchemaVersion {
 		label = "COALESCE((SELECT d.label FROM release_details d WHERE d.job_id=r.candidate_id),'')"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,`+label+`,COALESCE(j.finished_at,j.started_at)
- FROM route_changes r JOIN jobs j ON j.id=r.job_id WHERE r.committed=1 AND `+where, args...)
+	code, files := "'','','','',''", ""
+	if v >= FilesSchemaVersion {
+		code = "COALESCE(c.image,''),COALESCE(t.files,''),COALESCE(t.origin,''),COALESCE(t.revision,''),COALESCE(t.name,'')"
+		files = " LEFT JOIN release_files t ON t.job_id=r.candidate_id LEFT JOIN candidates c ON c.job_id=t.job_id"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,`+label+`,COALESCE(j.finished_at,j.started_at),`+code+`
+ FROM route_changes r JOIN jobs j ON j.id=r.job_id`+files+` WHERE r.committed=1 AND `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +83,8 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 	for rows.Next() {
 		var r Release
 		var stamp string
-		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &r.Folder, &r.Label, &stamp); err != nil {
+		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &r.Folder, &r.Label, &stamp,
+			&r.Image, &r.Tree.Files, &r.Tree.Origin, &r.Tree.Revision, &r.Tree.Name); err != nil {
 			return nil, err
 		}
 		// SQLite CURRENT_TIMESTAMP is UTC without a zone.

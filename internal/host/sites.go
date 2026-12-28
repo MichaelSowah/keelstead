@@ -114,6 +114,10 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 		if err != nil {
 			return err
 		}
+		if !m.settles {
+			// Without the lock.
+			defer commandRemoval.spend(func(limit time.Duration) { _ = l.removeAway(ctx, limit) })
+		}
 		defer guard.Close()
 		if owner, ok := ctx.Value(captureKey{}).(*captureOwner); ok {
 			owner.file, owner.guard = guard.owner, guard

@@ -39,6 +39,12 @@ type testDocker struct {
 	folderErr               error
 	checked, swept          []string
 	command                 site.Site
+	used                    []engine.UsedFolder
+	usedErr                 error
+}
+
+func (d *testDocker) UsedFolders(context.Context) ([]engine.UsedFolder, error) {
+	return d.used, d.usedErr
 }
 
 func (d *testDocker) CheckFolder(_ context.Context, s site.Site) (string, error) {

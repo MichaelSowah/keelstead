@@ -514,7 +514,9 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
 
   // An older inventory shows everything, closed, with the way to open it.
   const writes = report.writes.length
-  const upgrade = /keelstead inventory upgrade --to=32/
+  const upgrade = /keelstead inventory upgrade --to=32/, settings = '**/api/v1/server/settings'
+  const inventory = n => p.route(settings,r => r.fulfill({json:{version:'v0.4.4',recovery:'confirmed',inventorySchema:n,queueSchema:7}}))
+  await inventory(31)
   await open(3,'#domains-ssl')
   const old = await card('domains')
   await old.getByText(upgrade).waitFor()
@@ -540,8 +542,8 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await sizes('ops-older-workers',async () => {})
   await button('Cancel',dialog()).click()
   // Two steps away, only the first command is named.
-  const settings = '**/api/v1/server/settings'
-  await p.route(settings,r => r.fulfill({json:{version:'v0.4.4',recovery:'confirmed',inventorySchema:30,queueSchema:7}}))
+  await p.unroute(settings)
+  await inventory(30)
   for (const [hash,name] of [['#domains-ssl','domains'],['#deployments','commands'],['#workers-cron','cron-jobs']]) {
     await open(3,hash)
     const scope = await card(name)

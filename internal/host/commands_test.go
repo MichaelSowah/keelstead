@@ -34,15 +34,20 @@ type commandLab struct {
 	versions []site.Candidate
 	missing  string // A program that the image does not have.
 	lost     error  // Docker does not answer.
+	refused  error  // Docker makes the container, but does not start it.
 	// did decides how a command ends. at is called before each step of the
 	// engine, so a test can stop the agent between any two records.
 	did func(line string) engine.CommandResult
 	at  func(step, line string)
+	// inside does what the program of a command would do in its container.
+	inside func(r *labRun) engine.CommandResult
 }
 type labRun struct {
 	engine.CommandRun
+	site   site.Site
 	env    site.Environment
 	image  string
+	until  time.Time // When its context ends.
 	result engine.CommandResult
 }
 
@@ -52,6 +57,28 @@ func (d *commandLab) step(step, line string) {
 	if d.at != nil {
 		d.at(step, line)
 	}
+}
+
+// run is the container of a command, if there is one. A scheduled job that starts
+// looks for left containers while a deployment makes and removes them.
+func (d *setupDocker) run(id string) *labRun {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	return d.deploy.runs[id]
+}
+
+// keep adds the container of a command, or removes it.
+func (d *setupDocker) keep(id string, r *labRun) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	delete(d.deploy.runs, id)
+	if r == nil {
+		return
+	}
+	if d.deploy.runs == nil {
+		d.deploy.runs = map[string]*labRun{}
+	}
+	d.deploy.runs[id] = r
 }
 
 func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string) string {
@@ -65,18 +92,22 @@ func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string
 	return ""
 }
 
-func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
+func (d *setupDocker) StartCommand(ctx context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
 	l := &d.deploy
-	r := &labRun{CommandRun: run, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
+	r := &labRun{CommandRun: run, site: s, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
+	r.until, _ = ctx.Deadline()
 	l.step("create", r.line())
-	if l.runs == nil {
-		l.runs = map[string]*labRun{}
+	if run.Args[0] == l.missing {
+		return engine.ErrProgramMissing
 	}
-	if l.runs[run.ID] != nil {
+	if d.run(run.ID) != nil {
 		return errors.New("container exists")
 	}
-	l.runs[run.ID] = r
+	d.keep(run.ID, r)
 	l.step("start", r.line())
+	if l.refused != nil {
+		return l.refused
+	}
 	r.result.State, r.result.Started = engine.CommandRunning, time.Now()
 	l.started = append(l.started, r.line())
 	l.versions = append(l.versions, s.Candidate)
@@ -84,7 +115,7 @@ func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Envi
 }
 
 func (d *setupDocker) InspectCommand(_ context.Context, _ site.Site, run engine.CommandRun) (engine.CommandResult, error) {
-	r := d.deploy.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil {
 		return engine.CommandResult{State: engine.CommandMissing, Code: -1}, d.deploy.lost
 	}
@@ -93,7 +124,7 @@ func (d *setupDocker) InspectCommand(_ context.Context, _ site.Site, run engine.
 
 func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
 	l := &d.deploy
-	r := l.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil || l.lost != nil {
 		return d.InspectCommand(ctx, s, run)
 	}
@@ -106,6 +137,9 @@ func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.C
 		if l.did != nil {
 			end = l.did(r.line())
 		}
+		if l.inside != nil {
+			end = l.inside(r)
+		}
 		r.result = end
 	}
 	if r.result.Code == 0 && strings.Contains(r.line(), "migrate") {
@@ -116,12 +150,16 @@ func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.C
 }
 
 func (d *setupDocker) StopCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
+	if r := d.run(run.ID); r != nil && r.result.State == engine.CommandRunning {
+		d.deploy.step("stop", r.line())
+		r.result = ended(143)
+	}
 	return d.InspectCommand(ctx, s, run)
 }
 
 // The engine masks. The lab shows what it was asked to hide, line by line.
 func (d *setupDocker) CommandOutput(_ context.Context, _ site.Site, run engine.CommandRun, mask []string) (string, bool, error) {
-	r := d.deploy.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil {
 		return "", false, nil
 	}
@@ -134,25 +172,28 @@ func (d *setupDocker) CommandOutput(_ context.Context, _ site.Site, run engine.C
 }
 
 func (d *setupDocker) RemoveCommand(_ context.Context, _ site.Site, run engine.CommandRun) error {
-	if r := d.deploy.runs[run.ID]; r != nil {
+	if r := d.run(run.ID); r != nil {
 		d.deploy.step("remove", r.line())
 		if r.result.State == engine.CommandRunning {
 			return errors.New("still runs")
 		}
 	}
-	delete(d.deploy.runs, run.ID)
+	d.keep(run.ID, nil)
 	return nil
 }
 
 func (d *setupDocker) LeftCommands(context.Context, string) (left []engine.LeftCommand, err error) {
-	for id := range d.deploy.runs {
-		left = append(left, engine.LeftCommand{ID: id, Container: id, Use: deployUse})
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	for id, r := range d.deploy.runs {
+		left = append(left, engine.LeftCommand{ID: id, Container: id, SiteID: r.site.ID, Use: r.Use})
 	}
 	return left, d.deploy.lost
 }
 
 func (d *setupDocker) EndCommand(_ context.Context, l engine.LeftCommand) error {
-	delete(d.deploy.runs, l.ID)
+	d.deploy.step("end", l.ID)
+	d.keep(l.ID, nil)
 	return nil
 }
 
@@ -884,6 +925,133 @@ func (h *setupHost) stageLaunch(t *testing.T, st site.Site, digest string) site.
 	return applyDeployment(t, h.SiteManager, st, "stage-launch", management.Selection{Digest: digest})
 }
 
+// finished lists the commands of a review that ended well before.
+func (h *setupHost) finished(t *testing.T, s site.Site, op string, in management.Selection) (list []int) {
+	t.Helper()
+	p, _, err := h.ManagementDeployment(t.Context(), s.ID, op, in)
+	must(t, err)
+	for _, c := range p.Commands {
+		if c.Finished {
+			list = append(list, c.Position)
+		}
+	}
+	return
+}
+
+// Who deploys a version again sees which commands ended well with this code.
+// They still run, unless they are left out.
+func TestReviewNamesFinishedCommands(t *testing.T) {
+	h, s := commandsLab(t)
+	in := management.Selection{Digest: updateDigest, Backup: true}
+	if list := h.finished(t, s, "update", in); list != nil {
+		t.Fatal("never ran", list)
+	}
+	h.docker.deploy.did = fails(syncLine, ended(3))
+	if _, out := h.update(t, s, in); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	h.docker.deploy.did = nil
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{0, 1}) {
+		t.Fatal(list)
+	}
+	if list := h.finished(t, s, "update", management.Selection{Digest: updateDigest, Omit: []int{0}}); !slices.Equal(list, []int{0, 1}) {
+		t.Fatal("left out", list)
+	}
+	// The newest run decides. One that was left out, never came or had no program
+	// says nothing.
+	killed := engine.CommandResult{State: engine.CommandDone, Code: 255}
+	for i, step := range []struct {
+		line string
+		end  engine.CommandResult
+		omit []int
+		want []int
+	}{
+		{migrateLine, ended(1), nil, []int{1}},
+		{syncLine, ended(3), []int{0}, []int{1}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+		{syncLine, ended(3), []int{0, 1}, []int{0, 1}},
+		{migrateLine, killed, nil, []int{1}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+		{clearLine, killed, nil, []int{0}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+	} {
+		h.docker.deploy.did = fails(step.line, step.end)
+		if _, out := h.update(t, s, management.Selection{Digest: updateDigest, Backup: !slices.Contains(step.omit, 0), Omit: step.omit}); out.State != agent.Failed {
+			t.Fatal(i, out)
+		}
+		if list := h.finished(t, s, "update", in); !slices.Equal(list, step.want) {
+			t.Fatal(i, list)
+		}
+	}
+	h.docker.deploy.did = nil
+	// A copy or a restored site has a database of its own. Nothing ran there.
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		set, err := db.Commands(s.ID)
+		must(t, err)
+		all, err := set.List()
+		must(t, err)
+		c := site.Candidate{Image: stageRepo + "@" + updateDigest}
+		if list, err := db.FinishedCommands(s, c, "", all); err != nil || len(list) != 2 {
+			t.Fatal(list, err)
+		}
+		other := s
+		other.Database.ID = uuid.NewString()
+		list, err := db.FinishedCommands(other, c, "", all)
+		if list != nil {
+			t.Fatal("another database", list)
+		}
+		return err
+	}))
+	// Other code, and another command in the same place.
+	if list := h.finished(t, s, "update", management.Selection{Digest: secondDigest, Backup: true}); list != nil {
+		t.Fatal(list)
+	}
+	set := projectSet()
+	set.Commands[0], set.Commands[1] = set.Commands[1], set.Commands[0]
+	h.save(t, s.Domain, set)
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{0, 2}) {
+		t.Fatal("moved", list)
+	}
+	set.Migration.Text += " --seed"
+	h.save(t, s.Domain, set)
+	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{2}) {
+		t.Fatal("another migration", list)
+	}
+}
+
+// The migration of a promotion can fail before there is a release that tells its
+// code. A run that ended well before it is then no longer the last word.
+func TestFailedPromotionIsTheNewestRun(t *testing.T) {
+	h, prod, st := stagedLab(t)
+	in := management.Selection{Digest: secondDigest, Backup: true}
+	h.docker.deploy.did = fails(syncLine, ended(3))
+	if _, out := h.update(t, prod, in); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	h.docker.deploy.did = nil
+	st = h.stageLaunch(t, st, secondDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	seen := func(want ...int) {
+		t.Helper()
+		for _, op := range []string{"update", "stage-promote"} {
+			choice := in
+			if op != "update" {
+				choice = management.Selection{}
+			}
+			if list := h.finished(t, prod, op, choice); !slices.Equal(list, want) {
+				t.Fatal(op, list)
+			}
+		}
+	}
+	seen(0, 1)
+	h.docker.deploy.did = fails(migrateLine, ended(1))
+	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	seen(1)
+}
+
 func onStage(st site.Site, omit ...int) management.Selection {
 	return management.Selection{Candidate: st.Candidate.ID, Visibility: "local", Omit: omit}
 }
@@ -1003,6 +1171,7 @@ func TestPromotionCommandStops(t *testing.T) {
 			t.Fatal(name, now)
 		}
 	}
+	ran := false
 	for i, line := range []string{migrateLine, clearLine, syncLine} {
 		h.docker.deploy = commandLab{did: fails(line, ended(3))}
 		j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
@@ -1029,17 +1198,28 @@ func TestPromotionCommandStops(t *testing.T) {
 				want = "command_unknown"
 			}
 			wanted := agent.Result{State: agent.Failed, Info: want}
-			if line == syncLine && step == "remove" {
-				wanted = interrupted // As without commands, site reconcile ends it.
-			}
 			if out != wanted || h.Recover(j) != out || len(h.docker.deploy.started) != started {
 				t.Fatal(line, step, out, h.results(t, j.ID))
 			}
 			unchanged(line + " " + step)
+			// Also a migration whose promotion never got as far as a release.
+			if list := h.finished(t, prod, "stage-promote", management.Selection{}); slices.Contains(list, 0) != (i > 0 || want == "migrated_not_switched" || ran) {
+				t.Fatal(line, step, "the next review names", list)
+			}
+			ran = ran || want == "migrated_not_switched"
 			if h.planned(t) != 0 {
 				t.Fatal(line, step, "left commands planned")
 			}
 		}
+	}
+	h.docker.deploy = commandLab{}
+	// The copy goes on with other code, which production never had.
+	st, e := h.recorded(st.Domain)
+	must(t, e)
+	st = h.stageLaunch(t, st, stagedDigests[1])
+	applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	if list := h.finished(t, prod, "stage-promote", management.Selection{}); list != nil {
+		t.Fatal("other code", list)
 	}
 	h.docker.deploy = commandLab{}
 	applyDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
@@ -1478,6 +1658,9 @@ func TestPromotionStopsAfterMigration(t *testing.T) {
 			receipt, err := h.ManagementSafety(t.Context(), j.ID)
 			if must(t, err); receipt == "" {
 				t.Fatal("no backup named")
+			}
+			if list := h.finished(t, now, "stage-promote", management.Selection{}); !slices.Equal(list, []int{0}) {
+				t.Fatal("the migration ended well", list)
 			}
 			applyDeployment(t, h.SiteManager, now, "stage-promote", management.Selection{})
 			// Also what an older program or a killed terminal left.

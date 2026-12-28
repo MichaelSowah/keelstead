@@ -5,7 +5,8 @@
 # agent, API, Docker, Caddy, PostgreSQL and systemd. No network, no host files.
 # Arguments choose the parts, each in a guest of its own. ARCH=amd64 needs a
 # native host and a GUEST_IMAGE that already contains nftables.
-# PKG and PKG_SHA256 choose a release package. Otherwise the source is built.
+# PKG and PKG_SHA256 choose a release package. Otherwise the source is built, and
+# COMPOSER_PHAR is the pinned composer.phar, which a package contains.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 src=$PWD/scripts/acceptance/folder
@@ -30,10 +31,12 @@ if [[ -n ${PKG:-} ]]; then
   (cd "$g/pkg" && shasum -a 256 -c SHA256SUMS >/dev/null)
   echo "package $(head -1 "$g/pkg/REVISION")"
   for name in keelstead keelstead-agent keelstead-api; do cp "$g/pkg/$name" "$g/lab/$name"; done
+  if [[ -f $g/pkg/composer.phar ]]; then cp "$g/pkg/composer.phar" "$g/lab/"; fi
   # The units come from packaging/, so they must be those of the package.
   for f in "$g"/pkg/*.service "$g"/pkg/*.socket; do cmp "$f" "packaging/systemd/${f##*/}"; done
   for kind in sysusers tmpfiles; do cmp "$g/pkg/keelstead-api.$kind" "packaging/$kind.d/keelstead-api.conf"; done
 else
+  cp "${COMPOSER_PHAR:?Supply the pinned composer.phar}" "$g/lab/composer.phar"
   for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
 fi
 cp "$src/web.txt" "$g/web.go"
@@ -41,8 +44,8 @@ go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
 cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$src/../setup/changes.py" "$g/lab/"
-# LAB_SCHEMA=29, 30, 31 or 32 repeats the same checks after the next upgrades.
-for v in 29 30 31 32; do
+# LAB_SCHEMA=29, 30, 31, 32 or 33 repeats the same checks after the next upgrades.
+for v in 29 30 31 32 33; do
   if [[ ${LAB_SCHEMA:-28} -ge $v ]]; then touch "$g/lab/schema-$v"; fi
 done
 # Private sites need the Caddy of a real installation, newer than the image's.

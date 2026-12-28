@@ -101,6 +101,8 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	switch {
 	case s.Stopped:
 		p.Refusal = "stopped"
+	case s.Candidate.Step == "removing":
+		p.Refusal = string(errRemoving)
 	case s.Candidate.Open():
 		p.Refusal = "candidate_pending"
 	case s.Revision < 2:
@@ -122,7 +124,7 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		p.Publish = s.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
-	p.CurrentCode, p.TargetCode = codeOf(s.Active), codeOf(previous)
+	p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(previous)
 	p.TargetAt, e = db.Published(s.ID, rev)
 	if e != nil {
 		return p, e
@@ -166,8 +168,16 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	if p.PHP, e = phpReview(s, previous, s.MemoryLimit()); e != nil {
 		return p, e
 	}
+	if p.EmptyFolders, e = m.canStartEmpty(db, s, previous); e != nil {
+		// The rollback itself says what is wrong.
+		p.EmptyFolders = false
+	}
 	if errors.Is(checkHealthPath(s, s.As(previous).Health), errRuleHealth) {
 		p.Refusal = string(errRuleHealth)
+		return p, nil
+	}
+	if !m.hasFiles(previous.Tree) {
+		p.Refusal = string(site.FilesMissing)
 		return p, nil
 	}
 	p.Eligible = true
@@ -175,7 +185,15 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	return p, nil
 }
 
-func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
+func (m SiteManager) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, agent.Binding, error) {
+	p, b, err := m.managementRollback(ctx, id)
+	if err == nil && p.Refusal == string(errRemoving) && m.clearedNow(ctx) {
+		return m.managementRollback(ctx, id)
+	}
+	return p, b, err
+}
+
+func (m SiteManager) managementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {

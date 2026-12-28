@@ -30,9 +30,11 @@ type RestorePlan struct {
 	RecoveryPoint                time.Time
 	Sites                        []site.Site
 	Retired                      int
-	// WithoutFiles are sites, by their old names, that come back without their
-	// files. They stay stopped.
-	WithoutFiles []string
+	// Kept has the kept folders, with the old names of their sites, in which
+	// the backup lacks something, see Receipt.
+	Kept []KeptWarning
+	// NotStarted are the others that the restore had to leave stopped.
+	NotStarted []NotStarted
 }
 
 // Invalidate synchronous waiters on host replacement only. Agent jobs
@@ -189,10 +191,8 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		byID := make(map[string]backup.Environment)
 		for _, env := range manifest.Environments {
 			byID[env.Site.ID] = env
-			if env.WithoutFiles && !env.Retired {
-				plan.WithoutFiles = append(plan.WithoutFiles, env.Site.Domain)
-			}
 		}
+		plan.Kept = keptWarnings(manifest.Environments)
 		for i, s := range all {
 			if !s.Recovery || s.ServerID != target.ID {
 				return errors.New("unbound recovery site")
@@ -210,10 +210,14 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 				}
 			}
 		}
+		if e = l.treesFit(ctx, tmp, byID, manifest.Entries); e != nil {
+			return e
+		}
 		if confirm == "" {
 			return nil
 		}
-		return m.installRestore(ctx, db, snapshot, tmp, manifest, byID, all, len(active), newKey, plan.Confirmation)
+		plan.NotStarted, e = m.installRestore(ctx, db, snapshot, tmp, manifest, byID, all, len(active), newKey, plan.Confirmation)
+		return e
 	})
 	return
 }
@@ -269,12 +273,17 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 	if env.Site.ID != s.ID {
 		return errors.New("unexpected environment order")
 	}
+	if err := checkKept(db, s.ID, env.Kept); err != nil {
+		return err
+	}
 	if s.Uploads {
 		if err := private(filepath.Join(root, "uploads"), true); err != nil {
 			return err
 		}
+	}
+	if s.Uploads || len(env.Kept) > 0 {
 		if _, err := os.Lstat(filepath.Join(m.host.sites, s.ApplicationID, s.ID)); !os.IsNotExist(err) {
-			return errors.New("upload destination occupied")
+			return errors.New("the folder of this site is there already")
 		}
 	}
 	if d := s.Database; d.ID != "" && !d.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
@@ -351,21 +360,34 @@ func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (si
 	return m.environment(db, s, s.Active)
 }
 
-func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
-	return l.importUploads(tmp, s, s.ID, entries)
+func (l layout) restoreUploads(ctx context.Context, tmp string, s site.Site, entries []backup.Entry) error {
+	return l.importUploads(ctx, tmp, s, s.ID, entries)
 }
-func (l layout) importUploads(tmp string, s site.Site, source string, entries []backup.Entry) error {
+func (l layout) importUploads(ctx context.Context, tmp string, s site.Site, source string, entries []backup.Entry) error {
 	// The new leaf has no running writers yet. Never honor arbitrary archive
 	// owners or special permission bits. Apply directory modes last.
 	root, err := l.uploadDir(s, true, 65532)
 	if err != nil {
 		return err
 	}
-	src := filepath.Join(tmp, "sites", source, "uploads")
-	if err = os.CopyFS(root, os.DirFS(src)); err != nil {
-		return err
-	}
 	prefix := "sites/" + source + "/uploads/"
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.Name, prefix)
+		if !ok {
+			continue
+		}
+		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: uint64(e.Takes()) + fileCost}); err != nil {
+			return err
+		}
+		if e.Directory {
+			err = os.MkdirAll(filepath.Join(root, rel), 0700)
+		} else {
+			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, func(dst, src *os.File) error { return e.Restore(ctx, dst, src) })
+		}
+		if err != nil {
+			return e.Failed(err)
+		}
+	}
 	for _, e := range slices.Backward(entries) {
 		rel, ok := strings.CutPrefix(e.Name, prefix)
 		if !ok {
@@ -385,23 +407,26 @@ func (l layout) importUploads(tmp string, s site.Site, source string, entries []
 // Pin images before provisioning. Rebuild Docker bindings locally and render
 // routes from the replacement inventory. Nothing reuses a source port or ID
 // to operate on an existing container.
-func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, snapshot, tmp string, b backup.Manifest, byID map[string]backup.Environment, all []site.Site, n int, key []byte, token string) (result error) {
+func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, snapshot, tmp string, b backup.Manifest, byID map[string]backup.Environment, all []site.Site, n int, key []byte, token string) (stopped []NotStarted, result error) {
 	l := m.host
 	images := map[string]string{}
 	var d candidateEngine
 	for _, s := range all[:n] {
-		if s.Direct() || s.Revision == 0 || byID[s.ID].WithoutFiles {
+		if s.Direct() || s.Revision == 0 {
 			continue
 		}
 		if d == nil {
 			var err error
 			d, err = m.connect()
 			if err != nil {
-				return err
+				return stopped, err
 			}
 			defer d.Close()
 		}
 		for _, rev := range byID[s.ID].Revisions {
+			if rev.Release.FromFiles() && rev.Release.ID != s.Active.ID {
+				continue // The files of earlier versions are not in the backup.
+			}
 			image := rev.Release.Image
 			if images[image] != "" {
 				continue
@@ -414,23 +439,23 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 				id, err = recordedImage(ctx, d, image, err, rev.Release.ImageID, digest)
 			}
 			if code := pullRefusal(err); code != "" {
-				return fmt.Errorf("retrieve retained image for %s: %w (%s). Download it with docker login and docker pull %s, then repeat the restore", s.Domain, err, code, image)
+				return stopped, fmt.Errorf("retrieve retained image for %s: %w (%s). Download it with docker login and docker pull %s, then repeat the restore", s.Domain, err, code, image)
 			}
 			if err != nil {
-				return fmt.Errorf("retrieve retained image for %s: %w", s.Domain, err)
+				return stopped, fmt.Errorf("retrieve retained image for %s: %w", s.Domain, err)
 			}
 			images[image] = id
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return stopped, err
 	}
 	before, err := routing.Render(nil)
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	if err = writeNew(l.restoreMarker(), []byte(token)); err != nil {
-		return err
+		return stopped, err
 	}
 	var launched []site.Site
 	var undoRoutes func(context.Context) error
@@ -451,40 +476,42 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	}()
 	for _, s := range all {
 		env := byID[s.ID]
+		if env.Files != "" {
+			release, e := l.loadTree(ctx, tmp, env.Files)
+			if e != nil {
+				return stopped, fmt.Errorf("the files of %s: %w", s.Domain, e)
+			}
+			defer release()
+		}
+		if err = l.restoreKept(ctx, tmp, s, s.ID, env.Kept, b.Entries); err != nil {
+			return stopped, fmt.Errorf("%s: %w", s.Domain, err)
+		}
 		if s.Uploads {
-			if err = l.restoreUploads(tmp, s, b.Entries); err != nil {
-				return err
+			if err = l.restoreUploads(ctx, tmp, s, b.Entries); err != nil {
+				return stopped, err
 			}
 		}
 		if s.Direct() {
 			if err = m.restoreStatic(ctx, tmp, s, env, false); err != nil {
-				return err
+				return stopped, err
 			}
 		}
 		for _, d := range s.Databases() {
 			users, e := db.Users(d)
 			if e != nil {
-				return e
+				return stopped, e
 			}
 			c := sameServer(d, users, env.Retired)
 			if !env.Retired {
 				c.Users = func() error { return restoreUsers(ctx, db, key, s, d) }
 			}
 			if err = restoreDB(ctx, db, s, d, filepath.Join(sitePayload(tmp, s), backup.DumpName(s, d)), key, c); err != nil {
-				return fmt.Errorf("recover database %s for %s: %w", d.Name, s.Domain, err)
+				return stopped, fmt.Errorf("recover database %s for %s: %w", d.Name, s.Domain, err)
 			}
 		}
 	}
 	for _, s := range all[:n] {
 		if s.Revision == 0 || s.Direct() {
-			continue
-		}
-		if byID[s.ID].WithoutFiles {
-			// It must not start with empty folders where its data was, and it
-			// must not stop the others.
-			if err = db.RestoreStopped(s); err != nil {
-				return err
-			}
 			continue
 		}
 		s.Candidate = s.Active
@@ -495,90 +522,95 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		s.Active.ContainerID = ""
 		env, e := m.environment(db, s, s.Candidate)
 		if e != nil {
-			return e
+			return stopped, e
 		}
 		if e = m.requireServices(); e != nil {
-			return e
+			return stopped, e
 		}
-		if e = m.openVersion(ctx, db, &s, env); e != nil {
-			return e
+		off, e := m.openRestored(ctx, db, &s, env)
+		if e != nil {
+			return stopped, e
+		}
+		if off != nil {
+			stopped = append(stopped, *off)
+			continue
 		}
 		s.Candidate.ContainerID, e = d.Create(ctx, s, env)
 		if s.Candidate.ContainerID != "" {
 			launched = append(launched, s)
 		}
 		if e != nil {
-			return e
+			return stopped, e
 		}
 		if !s.Stopped {
 			if e = d.Start(ctx, s); e != nil {
-				return e
+				return stopped, e
 			}
 		}
 		if s.Candidate.Port, e = d.Binding(ctx, s); e != nil {
-			return e
+			return stopped, e
 		}
 		if !s.Stopped {
 			if e = checkReady(ctx, d, s); e != nil {
-				return e
+				return stopped, e
 			}
 			if e = checkRecoveryRuntime(ctx, d, s); e != nil {
-				return e
+				return stopped, e
 			}
 		}
 		if e = db.RestoreBinding(s, s.Candidate); e != nil {
-			return e
+			return stopped, e
 		}
 	}
 	sites, err := db.Sites()
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	after, err := routing.Render(sites)
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	if err = db.CheckSnapshot(); err != nil {
-		return err
+		return stopped, err
 	}
 	if err = db.Close(); err != nil {
-		return err
+		return stopped, err
 	}
 	undoRoutes, err = m.restoreRoutes(ctx, before, after)
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	for _, s := range sites {
 		if s.Revision > 0 {
 			if err = m.verify(ctx, s); err != nil {
-				return fmt.Errorf("recovery route %s: %w", s.Domain, err)
+				return stopped, fmt.Errorf("recovery route %s: %w", s.Domain, err)
 			}
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return err
+		return stopped, err
 	}
 	// SQLite completed all commits in the private workspace. The writer
 	// lock spans the atomic replacement of the empty target inventory.
 	if err = os.Rename(snapshot, l.database()); err != nil {
-		return err
+		return stopped, err
 	}
 	published = true
 	dir, err := os.Open(l.data)
 	if err != nil {
-		return err
+		return stopped, err
 	}
 	defer dir.Close()
 	if err = dir.Sync(); err != nil {
-		return err
+		return stopped, err
 	}
 	if err = publish(filepath.Join(l.data, "restore.epoch"), func(path string) error { return os.WriteFile(path, []byte(token), 0600) }); err != nil {
-		return err
+		return stopped, err
 	}
 	if err = os.Remove(l.restoreMarker()); err != nil {
-		return err
+		return stopped, err
 	}
-	return dir.Sync()
+	return stopped, dir.Sync()
 }
 
 // sameServer is for a new server in place of the old one, with its accounts.

@@ -183,13 +183,15 @@ func suspendRouting(tx *sql.Tx, version int) error {
 }
 
 // suspendFiles forgets what exists only on the old server: files that wait, and
-// where the folders of each version are. Commands that create files need their
-// password again.
+// where the folders of each version are. The saved commands that create files need
+// their password again before a new version gets them. Those of the version that
+// is restored do not: they belong to it like its code, which runs anyway, whoever
+// restores has the key of the backup, and its folders must be made again here.
 func suspendFiles(tx *sql.Tx, version int) error {
 	if version < FilesSchemaVersion {
 		return nil
 	}
-	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; UPDATE release_files SET key='',contents=''")
+	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; DELETE FROM file_command_runs; UPDATE release_files SET key='',contents=''")
 	return err
 }
 

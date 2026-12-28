@@ -63,6 +63,7 @@ func (x purgeRunner) confirm(ctx context.Context, id, token string, approve Purg
 	before.actions, before.State.Steps = nil, nil
 	ctx = context.WithValue(asCaller(ctx, exclusive), purgeLockKey{}, true)
 	var plan purgePlan
+	var files []string
 	err = x.manager.inventoryContext(ctx, true, func(db *inventory.Store, _ inventory.Server) error {
 		var e error
 		plan, e = x.plan(ctx, db, id, c, &before.archiveFile, before.files)
@@ -70,6 +71,9 @@ func (x purgeRunner) confirm(ctx context.Context, id, token string, approve Purg
 			return e
 		}
 		if e = plan.sign(x.manager.host, c); e != nil {
+			return e
+		}
+		if files, e = db.SiteTrees(ctx, id); e != nil {
 			return e
 		}
 		if !hmac.Equal([]byte(token), []byte(plan.Token)) {
@@ -102,6 +106,10 @@ func (x purgeRunner) confirm(ctx context.Context, id, token string, approve Purg
 		if err != nil {
 			return plan.State, fmt.Errorf("purge interrupted, inspect keelstead site purge %s --status: %w", id, err)
 		}
+	}
+	// The site is gone. What fails now is left to the hourly clean-up.
+	if x.manager.forgetFiles(ctx, id, files) == nil {
+		_ = x.manager.cleanVersions(ctx)
 	}
 	return x.manager.PurgeStatus(ctx, id)
 }
@@ -170,7 +178,9 @@ func (x purgeRunner) batch(ctx context.Context, db *inventory.Store, p *purgePla
 			return err
 		}
 		if a.run != nil {
-			if err = a.run(ctx); err != nil {
+			if err = a.run(ctx); errors.Is(err, errPurgeMore) {
+				return x.point("partly " + label) // The next batch goes on.
+			} else if err != nil {
 				return err
 			}
 		}

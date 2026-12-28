@@ -26,6 +26,15 @@ type purgeCLI interface {
 
 func showPurgeStatus(w io.Writer, s inventory.PurgeState) {
 	fmt.Fprintln(w, "Environment:", s.Target)
+	if s.ID != "" {
+		what := "Kept folder to remove:"
+		if s.Finished != "" {
+			what = "Removed kept folder:"
+		}
+		for _, name := range s.Kept {
+			fmt.Fprintln(w, what, name)
+		}
+	}
 	switch {
 	case s.Finished != "":
 		fmt.Fprintf(w, "Completed operation %s at %s (%d steps). No further action.\n", s.ID, s.Finished, s.Count)
@@ -45,11 +54,11 @@ func showPurgeStatus(w io.Writer, s inventory.PurgeState) {
 				}
 			}
 			if done+left != 0 {
-				fmt.Fprintf(w, "%s verified=%d remaining=%d\n", kind, done, left)
+				fmt.Fprintf(w, "%s verified=%d remaining=%d\n", s.Shown(kind), done, left)
 			}
 		}
 		if s.Started {
-			fmt.Fprintln(w, "Check the interrupted step:", s.Steps[s.Next].Kind)
+			fmt.Fprintln(w, "Check the interrupted step:", s.Shown(s.Steps[s.Next].Kind))
 		}
 		if !s.Started && s.Next == 0 {
 			fmt.Fprintf(w, "No steps started. To release the reservation and backup pin, run keelstead site purge %s --abandon\n", s.Target)

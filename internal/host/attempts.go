@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,7 +36,10 @@ func (p *PartialBackup) Error() string {
 func (p *PartialBackup) Unwrap() error { return p.Cause }
 
 type Attempt struct {
-	Reason                          string `json:",omitempty"`
+	Reason string `json:",omitempty"`
+	// Blame is the site, with its kept folder or its uploads, that had more than
+	// there was room for.
+	Blame                           string `json:",omitempty"`
 	RequestID                       string `json:",omitempty"`
 	RetryOf                         string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
@@ -92,6 +96,10 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 		}
 		if !errors.Is(err, database.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
 			a.State, a.Reason = "cancelled", "cancelled"
+		}
+		var b *backup.Blame
+		if errors.As(err, &b) {
+			a.Blame = b.Site + " " + cmp.Or(b.Folder, "uploads")
 		}
 		var p *PartialBackup
 		if errors.As(err, &p) {
@@ -158,6 +166,13 @@ func storageError(err error) bool {
 	return errors.Is(err, backup.ErrSpace) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) || errors.Is(err, syscall.EIO)
 }
 
+// storageStops reports that no other backup would fit either. It is not so if one
+// site has filled its kept folders.
+func storageStops(err error) bool {
+	var b *backup.Blame
+	return storageError(err) && !errors.As(err, &b)
+}
+
 func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h inventory.Server, version string, cause error) error {
 	items, err := db.Sites()
 	if err != nil || len(items) == 0 {
@@ -170,6 +185,13 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 	}
 	for _, s := range retired {
 		p.Skipped = append(p.Skipped, "retired/"+s.ID)
+	}
+	// The site with too much comes last, so the others have the room.
+	var b *backup.Blame
+	if errors.As(cause, &b) {
+		if i := slices.IndexFunc(items, func(s site.Site) bool { return s.ID == b.SiteID }); i >= 0 {
+			items = append(slices.Delete(slices.Clone(items), i, i+1), items[i])
+		}
 	}
 	for _, s := range items {
 		if ctx.Err() != nil {
@@ -186,7 +208,7 @@ func (m SiteManager) fallback(ctx context.Context, db *inventory.Store, h invent
 		r, err := m.trackRequest(request, "fallback", s.Domain, func() (Receipt, error) { return m.captureLocked(ctx, db, h, s.Domain, version, "") })
 		if err != nil {
 			p.Skipped = append(p.Skipped, s.Domain)
-			if storageError(err) || errors.Is(err, database.ErrDumpCleanup) || errors.Is(err, errYield) {
+			if storageStops(err) || errors.Is(err, database.ErrDumpCleanup) || errors.Is(err, errYield) {
 				return errors.Join(p, err)
 			}
 			continue

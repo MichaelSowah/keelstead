@@ -104,9 +104,9 @@ export function siteData({ s, c, curr, act }) {
   }
 
   const variableBlocked = (site) => !site.container || site.privateRecovery ? 'Not available for this site.' : ''
-  function editVariable(site, item, removing = false) {
+  function editVariable(site, item, removing = false, names) {
     if (variableBlocked(site)) return
-    Object.assign(flow, { password: '', retry: false, variable: { site, item, removing } })
+    Object.assign(flow, { password: '', retry: false, variable: { site, item, removing, names } })
   }
   function closeVariable() {
     open = undefined

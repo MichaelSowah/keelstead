@@ -139,6 +139,8 @@ type PurgeEvent struct {
 	UTC, Server, Inventory, Operation, Environment, Phase, Archive, Reason string
 	Waived                                                                 bool
 	Ordinal                                                                *int
+	// Kept names the kept folders of the site, when a removal begins and ends.
+	Kept []string `json:",omitempty"`
 }
 
 func ExportPurgeAudit(ctx context.Context, path string, w io.Writer) error {
@@ -147,6 +149,10 @@ func ExportPurgeAudit(ctx context.Context, path string, w io.Writer) error {
 			return errors.New("purge audit requires schema 27")
 		}
 		if err := checkPurgeLayout(ctx, q, v); err != nil {
+			return err
+		}
+		kept := map[string][]string{}
+		if err := eachText(ctx, q, "SELECT target,step FROM jobs WHERE operation='"+purgedFolderOp+"' ORDER BY target,step", func(id, folder string) { kept[id] = append(kept[id], folder) }); err != nil {
 			return err
 		}
 		rows, err := q.QueryContext(ctx, `SELECT sequence,at_utc,actor_uid,server_id,inventory_id,operation_id,
@@ -161,10 +167,29 @@ func ExportPurgeAudit(ctx context.Context, path string, w io.Writer) error {
 			if err = rows.Scan(&e.Sequence, &e.UTC, &e.ActorUID, &e.Server, &e.Inventory, &e.Operation, &e.Environment, &e.Phase, &e.Ordinal, &e.Archive, &e.Waived, &e.Reason); err != nil {
 				return err
 			}
+			if e.Phase == "intent" || e.Phase == "completed" {
+				e.Kept = kept[e.Environment]
+			}
 			if err = enc.Encode(e); err != nil {
 				return err
 			}
 		}
 		return rows.Err()
 	})
+}
+
+func eachText(ctx context.Context, q inspect.Reader, query string, fn func(a, b string)) error {
+	rows, err := q.QueryContext(ctx, query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b string
+		if err = rows.Scan(&a, &b); err != nil {
+			return err
+		}
+		fn(a, b)
+	}
+	return rows.Err()
 }

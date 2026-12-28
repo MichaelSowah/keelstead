@@ -1,3 +1,4 @@
+import { rootCommand, validCode, validRefusal, type Code, type FileRefusal } from './files.ts'
 import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
   authenticated: boolean
@@ -87,12 +88,15 @@ export interface Release {
   folder: string
   // The operator's name for this version, or ''.
   label: string
+  // Only a version from files has these.
+  code?: Code
+  kept?: boolean
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
   ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
-  typeof r.label === 'string' && [...r.label].length <= 128
+  typeof r.label === 'string' && [...r.label].length <= 128 && (r.code === undefined || validCode(r.code)) && ['undefined', 'boolean'].includes(typeof r.kept)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
   domain: string
@@ -168,7 +172,16 @@ export interface RecoveryPoint {
   sizeBytes: number
   offsite: boolean
   check: 'passed' | 'failed' | 'unchecked'
+  kept?: KeptWarning[]
+  keptMore?: number
 }
+// A kept folder in a backup that lacks some of its files, or has them as they
+// were while they changed. The numbers count all, files has the first ones.
+export interface KeptWarning { site: string; folder: string; notSaved: number; changed: number; files: KeptFile[] }
+export interface KeptFile { path: string; text: string; saved: boolean }
+const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0
+const validKept = (k: KeptWarning) => !!k && typeof k.site === 'string' && typeof k.folder === 'string' && whole(k.notSaved) && whole(k.changed) &&
+  Array.isArray(k.files) && k.files.every(f => !!f && typeof f.path === 'string' && typeof f.text === 'string' && typeof f.saved === 'boolean')
 export interface BackupSchedule {
   daily: string
   offsite: boolean
@@ -182,7 +195,8 @@ export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule |
 export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
   Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
-  ['passed', 'failed', 'unchecked'].includes(b.check)
+  ['passed', 'failed', 'unchecked'].includes(b.check) &&
+  (b.kept === undefined || Array.isArray(b.kept) && b.kept.every(validKept)) && (b.keptMore === undefined || whole(b.keptMore))
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
@@ -209,19 +223,36 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
   const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', ...deploymentActions].includes(action)
-  const server = action.startsWith('host-') || action.startsWith('credential-')
+  const server = /^(host|credential|access)-/.test(action)
   const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || action === 'cron/run' && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
   return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop'].includes(action) ? '' : '/preview')
 }
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+// The direct requests about files. They are not in the queue and have no key.
+const fileRequests: Record<string, (id: string, piece: number) => string> = {
+  upload: () => 'files/uploads',
+  piece: (id, piece) => 'files/uploads/' + id + '/pieces/' + piece,
+  finish: (id) => 'files/uploads/' + id + '/finish',
+  cancel: (id) => 'files/uploads/' + id + '/cancel',
+  check: (id) => id ? 'environments/' + id + '/files/check' : 'files/checks',
+  stop: (id) => 'files/checks/' + id + '/stop',
+  commits: (id) => 'environments/' + id + '/files/commits',
+  php: () => 'files/php'
+}
+export function filePath(action: string, id: string, piece = 0) {
+  if (!Object.hasOwn(fileRequests, action) || !Number.isSafeInteger(piece) || piece < 0) return ''
+  const open = ['upload', 'php'].includes(action)
+  if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
+  return fileRequests[action](id, piece)
+}
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -230,14 +261,16 @@ export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.i
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
     Number.isSafeInteger(e.count) && e.count >= 0)
 // Whole-server backups, the off-site state and retired sites.
-export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean }
+export interface RetiredSite { id: string; domain: string; type: string; environment: 'production' | 'staging'; retiredAt: string; purgePending: boolean
+  // Kept folders that still have data of a site from files.
+  kept?: string[] }
 export interface ServerBackups extends BackupList { offsite: 'configured' | 'missing' | 'invalid'; retired: RetiredSite[] }
 export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x) &&
   ['configured', 'missing', 'invalid'].includes(x.offsite) && Array.isArray(x.retired) && x.retired.length <= 1000 &&
   x.retired.every((r) => !!r && validID(r.id) && typeof r.domain === 'string' && /^[a-z0-9.-]{1,253}$/.test(r.domain) &&
     typeof r.type === 'string' && /^[a-z]{1,16}$/.test(r.type) && ['production', 'staging'].includes(r.environment) &&
     typeof r.retiredAt === 'string' && (r.retiredAt === '' || !Number.isNaN(Date.parse(r.retiredAt))) &&
-    typeof r.purgePending === 'boolean')
+    typeof r.purgePending === 'boolean' && (r.kept === undefined || Array.isArray(r.kept) && r.kept.every((path) => typeof path === 'string')))
 // The data disk by category; null where a category was not measured in time.
 export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'mysql' | 'other'
 export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
@@ -469,6 +502,8 @@ export interface Job extends JobSummary {
   blocksLaterChanges: boolean
   holdId?: string
   committedRevision?: number
+  // The file that a copy to staging stopped at. The site chose its name.
+  resultPath?: string
 }
 
 export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
@@ -490,6 +525,8 @@ export interface Details {
   // The routing row that is wrong.
   area?: 'rules' | 'headers'
   row?: number
+  // Why files cannot be used. Only text and numbers, see files.ts.
+  refusal?: FileRefusal
 }
 // A saved registry login without its user name.
 export interface CredentialUse { id: string; registry: string; owner: string; lastCheck: string }
@@ -509,12 +546,14 @@ export function refusalDetails(data: any): Details {
   if (typeof data?.registry === 'string' && hostText.test(data.registry)) out.registry = data.registry
   const use = registryUse(data?.credential)
   if (use) out.credential = use
-  if (typeof data?.command === 'string' && /^keelstead [a-z0-9 =-]{1,80}$/.test(data.command)) out.command = data.command
+  if (rootCommand(data?.command)) out.command = data.command
+  const refusal = validRefusal(data)
+  if (refusal) out.refusal = refusal
   if (['rules', 'headers'].includes(data?.area)) out.area = data.area
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors']
 
@@ -545,23 +584,28 @@ export class Failure {
 export const codeWarning = 'Too many wrong codes were entered together with your password. If that was not you, run keelstead operator reset on the server first, and after it keelstead operator two-factor --remove.'
 
 type Mutation = { proof: string; action: { body: object; key?: string }; password?: never; backup?: never }
+  | { proof: string; piece: Blob; password?: never; backup?: never }
   | { proof: string; password?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
+// The server waits 30 seconds for a piece of a ZIP. Its answer needs a moment.
+const pieceTime = 38000
 // Keep request bodies and server diagnostics out of errors.
 export async function request<T>(path: string, signal: AbortSignal, auth?: Mutation): Promise<T> {
   // Firefox otherwise redacts Origin on POST under the document's no-referrer
   // policy. Send only the origin to this same-origin, non-redirecting endpoint.
   const action = auth && 'action' in auth ? auth.action : undefined
+  const piece = auth && 'piece' in auth ? auth.piece : undefined
   const response = await fetch('/api/v1/' + path, {
     mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(piece ? pieceTime : 15000)]),
     ...(auth ? { referrerPolicy: 'origin' as const } : {}),
     method: auth ? 'POST' : 'GET',
     headers: auth ? { 'X-CSRF-Token': auth.proof, ...(auth.backup ? { 'Idempotency-Key': auth.backup.key } : {}),
       ...(action?.key ? { 'Idempotency-Key': action.key } : {}),
-      ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}) } : {},
-    body: action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
+      ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}),
+      ...(piece ? { 'Content-Type': 'application/octet-stream' } : {}) } : {},
+    body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
   if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null

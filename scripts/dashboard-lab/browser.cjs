@@ -37,6 +37,7 @@ async function run(engine) {
   }
   const check = async (screen, capture = true) => {
     await p.waitForTimeout(200)
+    for (const box of await p.locator('.ksModal').all()) assert.equal(await box.getAttribute('aria-modal'),'true',screen)
     // The preview's sample fields never belong here.
     assert.equal(await p.getByText('Design review only').count()+await p.getByPlaceholder('Use a test password').count(),0,screen)
     // Inventory every unavailable button on each loaded screen. Synthetic
@@ -246,6 +247,11 @@ async function run(engine) {
       await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
+    }
+    if (process.env.KS_ONLY === 'files') {
+      await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'files passed')
     }
     if (process.env.KS_ONLY === 'mysql') {
       await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
@@ -1087,14 +1093,12 @@ async function run(engine) {
     assert.equal(await p.getByRole('button',{name:'Reboot server'}).getAttribute('aria-disabled'),null)
     await check('server-services')
     await click('Runtimes','tab')
-    await p.locator('.records').getByText('Template ready').first().waitFor()
-    const runtimes = (await p.locator('.records tbody tr').allInnerTexts()).map(squash)
-    assert.deepEqual(runtimes.map(r=>r.replace(/ (Use version|Install)$/,'')),['PHP 8.5 FrankenPHP image Template ready','PHP 8.4 FrankenPHP image In use by 2 sites',
-      'Go 1.26 Build template In use by 1 site','Node.js 26 Build template Template ready','Node.js 24 Build template Template ready'])
-    assert.equal(await p.locator('.records [aria-disabled=true]').count(),5)
-    await p.locator('.records tbody tr button').first().dispatchEvent('click')
-    assert.equal(await notice().filter({hasText:'Not connected yet'}).count(),0)
-    assert.equal(await dialog().count(),0)
+    // Every PHP version that Keelstead brings, and the sites that run on it.
+    const phpRow = version => p.locator('tr').filter({hasText:'PHP '+version})
+    await phpRow('8.6').waitFor()
+    assert.equal(await p.locator('.taskTable tbody tr').count(),3)
+    for (const version of ['8.4','8.5','8.6']) assert.match(squash(await phpRow(version).innerText()),/Security fixes until December 2029/)
+    assert.equal(await p.getByText('Not connected yet').count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
     // off-site state and retired sites. Changes open the CLI dialog.
@@ -1216,7 +1220,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+32\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+33\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1352,6 +1356,7 @@ async function run(engine) {
     await require('./add-site.cjs')(p, check)
     await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
+    await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
@@ -1491,7 +1496,7 @@ async function run(engine) {
     await p.setViewportSize({width:1366,height:886})
     await confirmBack.click()
     await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
-    assert.equal(report.writes.filter(path=>path.endsWith('/rollback')).length,1)
+    assert.equal(report.writes.filter(path=>path==='/api/v1'+site+'/rollback').length,1)
     await check('rollback-job')
     // Exercise all action paths over the real HTTP, session, password and
     // admission code. Only host planning and executor effects are fixtures.
@@ -1641,7 +1646,9 @@ async function run(engine) {
       settings_pending:'Settings have not been applied',
       site_stopped:'A site is stopped',
       deployment_required:'An active release is required',
-      production_changed:'Production changed since this copy was made'
+      production_changed:'Production changed since this copy was made',
+      prepared_changed:'The files of the staging copy changed. Nothing was promoted.',
+      removal_pending:'Docker has not yet removed a version that failed.'
     })){
       await p.route('**/api/v1/environments/*/stage-promote/preview',r=>r.fulfill({status:409,json:{code}}),{times:1})
       await stage.getByRole('button',{name:'Run checks'}).click()
@@ -1858,7 +1865,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(stage-(expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue)(\/preview)?$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/credential-(add|replace|remove)(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue)(\/preview)?$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

@@ -118,6 +118,9 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 	if err = s.copyCommands(tx, version, prod, stage); err != nil {
 		return err
 	}
+	if err = copyFolders(tx, version, prod.ID, stage.ID); err != nil {
+		return err
+	}
 	if err = copyCron(tx, version, prod, stage); err != nil {
 		return err
 	}

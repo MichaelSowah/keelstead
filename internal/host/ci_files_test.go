@@ -33,7 +33,7 @@ func sentByCI(data []byte) FileSource {
 func TestCINeverStartsComposer(t *testing.T) {
 	x := newSourceLab(t)
 	started := 0
-	x.tools.packages = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
+	x.tools.packages.install = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
 		started++
 		return packageReport{}, nil
 	}
