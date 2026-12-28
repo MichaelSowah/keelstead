@@ -244,13 +244,14 @@ func TestReleaseIsRemovedLater(t *testing.T) {
 	}
 }
 
-// What waits for somebody is no rest.
+// What waits for somebody is no rest, and no reason to ask Docker every time.
 func TestReadyReleaseStays(t *testing.T) {
 	h := newFilesLab(t)
 	h.SiteManager = h.forAgent()
 	h.deploy(commitOf(t, h.SiteManager, "one"))
 	c, err := h.launch(commitOf(t, h.SiteManager, "two"))
 	must(t, err)
+	h.connect = func() (candidateEngine, error) { return &awayDocker{setupDocker: h.docker, away: true}, nil }
 	must(t, h.removeLeft(t.Context()))
 	if now := h.now(); now.Candidate.ID != c.ID || now.Candidate.Step != "ready" {
 		t.Fatalf("%+v", now.Candidate)
