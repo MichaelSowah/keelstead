@@ -123,6 +123,24 @@ func (s *Store) FinishFileRun(id, state string, exit int, output string, cut boo
 	return tx.Commit()
 }
 
+// FailedFolders returns the key of the folders whose commands did not all end
+// well in the newest run of the site, if that run was for these files and this
+// image. Otherwise it is empty.
+func (s *Store) FailedFolders(siteID string, c site.Candidate) (key string, err error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return "", err
+	}
+	err = s.db.QueryRow(`SELECT r.folders FROM file_command_runs r JOIN jobs j ON j.id=r.job_id
+ JOIN release_files f ON f.job_id=r.job_id JOIN candidates c ON c.job_id=r.job_id
+ WHERE r.job_id=(SELECT job_id FROM file_command_runs WHERE site_id=?1 ORDER BY rowid DESC LIMIT 1)
+ AND j.finished_at IS NOT NULL AND r.state<>'ok' AND f.files=?2 AND f.commands=?3 AND c.image=?4 LIMIT 1`,
+		siteID, c.Tree.Files, c.Tree.Commands, c.Image).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
 // FileRuns returns the commands of a job in their order. What a stopped program
 // left open has no known end.
 func (s *Store) FileRuns(job string) ([]FileRun, error) {

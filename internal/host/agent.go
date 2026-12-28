@@ -642,6 +642,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
 		}
 	case "rollback":
+		if r.EmptyFolders {
+			ctx = WithEmptyFolders(ctx)
+		}
 		err = m.Rollback(WithCapacityWarning(ctx, func(w string) { info += ". Warning: " + w }), r.Domain, r.ExpectedRevision)
 	case "migrate":
 		var code int

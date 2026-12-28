@@ -49,6 +49,8 @@ const (
 	// Beside it are the folders of the version, whose names have no such sign
 	// at their start, and none starts with a dot.
 	madeReady = "+ready"
+	// madeEmpty is there instead after WithEmptyFolders.
+	madeEmpty = "+empty"
 	unmade    = ".new-"
 	// noVisitorFiles is the default of the server in our images.
 	noVisitorFiles = "/.keelstead-none"
@@ -142,6 +144,15 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil {
 		return err
 	}
+	empty := false
+	if c.Tree.Commands != "" && ctx.Value(emptyFoldersKey{}) != nil {
+		// Only for the very folders whose commands failed.
+		failed, err := db.FailedFolders(s.ID, *c)
+		if err != nil {
+			return err
+		}
+		empty = failed == key
+	}
 	again, err := x.madeBefore(key, folders)
 	if err == nil && again && c.Tree.Commands != "" {
 		// Kept folders that are filled anew lack what the commands wrote there.
@@ -181,6 +192,9 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil || again {
 		return err
 	}
+	if empty {
+		return x.ready(key, madeEmpty)
+	}
 	if c.Tree.Commands != "" {
 		dir, err := m.host.siteStore(*s, madeFolders, key)
 		if err != nil {
@@ -191,7 +205,15 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 			return err
 		}
 	}
-	return x.ready(key)
+	return x.ready(key, madeReady)
+}
+
+type emptyFoldersKey struct{}
+
+// WithEmptyFolders is for a rollback that failed at a command that creates files.
+// The old version then starts with the files that were sent, without that command.
+func WithEmptyFolders(ctx context.Context) context.Context {
+	return context.WithValue(ctx, emptyFoldersKey{}, true)
 }
 
 // openCommands does the same for commands that run before their version exists,
@@ -459,7 +481,12 @@ func (x folderMaker) madeBefore(key string, folders []site.Folder) (bool, error)
 	} else if err != nil {
 		return false, err
 	}
-	if err = private(filepath.Join(dir, madeReady), false); errors.Is(err, os.ErrNotExist) {
+	err = private(filepath.Join(dir, madeReady), false)
+	if errors.Is(err, os.ErrNotExist) && key == x.site.Active.Tree.Key {
+		// The version online went there without its commands. It can start again.
+		err = private(filepath.Join(dir, madeEmpty), false)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
 		return false, err
@@ -514,12 +541,12 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 }
 
 // ready marks the folders of a key as complete.
-func (x folderMaker) ready(key string) error {
+func (x folderMaker) ready(key, mark string) error {
 	dir, err := x.host.siteStore(x.site, madeFolders, key)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, madeReady), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(filepath.Join(dir, mark), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}

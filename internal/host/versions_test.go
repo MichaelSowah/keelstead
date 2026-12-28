@@ -767,7 +767,7 @@ func TestFoldersStop(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Join(base, madeFolders, unmade+"x", "half"), 0700))
 	must(t, x.make(t.Context(), key, twoFolders))
 	again("before the commands", false)
-	must(t, x.ready(key))
+	must(t, x.ready(key, madeReady))
 	again("marked", true)
 	must(t, os.RemoveAll(filepath.Join(base, madeFolders, key, "bootstrap+cache")))
 	again("a folder is gone", false)

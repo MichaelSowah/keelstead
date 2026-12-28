@@ -124,7 +124,7 @@ var usage = `Keelstead — single-server host management
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
-  keelstead site rollback DOMAIN --expected-revision=N
+  keelstead site rollback DOMAIN --expected-revision=N [--empty-folders]
   keelstead site reconcile
 
 Download from a separate computer or use mounted recovery storage.
