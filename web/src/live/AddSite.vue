@@ -1,5 +1,6 @@
 <script setup>
-// Drafts live only in this authenticated view. Leaving it discards all input.
+// Drafts live only in this authenticated view. Leaving it discards all input,
+// except the check of files that runs or is ready, with harmless values.
 // A PHP site from an image or from files is created on the server. Other
 // choices stay a local draft until their milestone.
 // The separate registration dialog keeps its existing admission and retry path.
@@ -10,9 +11,11 @@ import { types, versions } from '../../dashboard/data.js'
 import CreateSite from '../../dashboard/CreateSite.vue'
 import SetupProgress from './SetupProgress.vue'
 import { creates } from '../setup'
+import { leftCheck } from './leftChecks'
 import {
   databaseNameProblem,
   domainError,
+  fillAgain,
   fromFiles,
   isWordPress,
   selectType,
@@ -84,7 +87,7 @@ watch(() => [flow.project, filesNote.value], ([project, note]) => {
 }, { immediate: true })
 // The server keeps no ZIP for a form that is gone.
 function dropProject() {
-  flow.project?.close()
+  flow.project?.discard()
   flow.project = null
   delete f.repository
 }
@@ -126,11 +129,18 @@ function syncStep(hash) {
     heading.value?.focus({ preventScroll: true })
   })
 }
+const left = !route.hash.startsWith('#add-site/progress/') && leftCheck('new')
+if (left) {
+  fillAgain(f, left.form)
+  flow.project = setup.project(f)
+  void flow.project.resume()
+  if (route.hash === steps.new) void router.replace({ hash: steps.configure })
+}
 watch(() => route.hash, syncStep, { immediate: true })
 watch(() => (connected.value && f.source === 'image' ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
 onUnmounted(() => {
   setup.image.type('')
-  dropProject()
+  flow.project?.close()
 })
 // Show the field the server refused.
 watch(() => setup.field, (field) => { if (field === 'databaseName') flow.expanded.advanced = true })

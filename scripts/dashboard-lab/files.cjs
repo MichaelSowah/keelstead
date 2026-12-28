@@ -93,6 +93,12 @@ async function zipSite({ p, base, report, check, sizes }) {
   await button('Check files').click()
   await draft.locator('.projectCheck .spin').waitFor()
   await sizes('files-checking', async () => {})
+  // It goes on while nobody looks.
+  from = sent().length
+  await p.goto(base + '/environments')
+  await p.getByRole('button', { name: 'Add site', exact: true }).first().click()
+  await draft.locator('.projectCheck .spin').waitFor()
+  assert.deepEqual(sent().slice(from), [])
   await button('Stop').click()
   await draft.getByText('Check stopped. Your site is unchanged.').waitFor()
   unlinkSync(hold)
@@ -110,6 +116,29 @@ async function zipSite({ p, base, report, check, sizes }) {
   await button('Add variables').click()
   await field('Variable value').first().fill('only-for-test')
   await sizes('files-ready', async () => {})
+
+  // Leaving is safe. Whoever comes back finds the check and the form, without
+  // the values of variables. Nothing is sent or removed.
+  from = sent().length
+  const again = async () => {
+    await draft.getByText('Files checked', { exact: true }).waitFor()
+    assert.equal(new URL(p.url()).hash, '#add-site/configure')
+    assert.equal(await p.getByPlaceholder('shop.example.com').inputValue(), 'zip.example.test')
+    assert.equal(await field('Variable name').first().inputValue(), 'MAIL_HOST')
+    assert.equal(await field('Variable value').first().inputValue(), '')
+    await button('Remove ZIP').waitFor()
+  }
+  assert(!(await p.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }))).includes('only-for-test'))
+  await p.locator('.main-nav').getByText('Server', { exact: true }).click()
+  await draft.waitFor({ state: 'detached' })
+  await p.goto(base + '/environments')
+  await p.getByRole('button', { name: 'Add site', exact: true }).first().click()
+  await again()
+  await p.reload()
+  await again()
+  assert.deepEqual(sent().slice(from), [])
+  await draft.locator('summary').filter({ hasText: 'Environment variables' }).click()
+  await field('Variable value').first().fill('only-for-test')
   for (const name of ['MAIL_HOST', 'APP_KEY']) assert.equal(await draft.getByText('not set for this site: ' + name).count(), 0)
   const review = p.waitForRequest((r) => r.url().endsWith('/environments/setup/preview'))
   from = sent().length

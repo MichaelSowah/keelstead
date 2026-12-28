@@ -1,9 +1,10 @@
 // The files of a site: a ZIP that is sent, commits, and the check that runs on
 // the server. The components of Add site, Deploy update and PHP version read it.
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { Failure, request } from '../api'
 import { askedError, checkError, checkResult, checkStep, sendZip, validCheck } from '../files'
 import { fileIdentity, fileRefusal, insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
+import { leftCheck, keepCheck } from './leftChecks'
 import { sleep } from './updates.js'
 
 const uploadCodes = ['upload_limit', 'too_large', 'disk_full', 'two_factor_required', 'busy']
@@ -20,8 +21,10 @@ export function checkInput(f, upload) {
 }
 
 // input names what to check. known lists the variables that the site has.
-export function preparation(c, form, { id = '', input = checkInput, known = () => [], secret = () => false } = {}) {
-  let about = '', check = '', flight, sending, file
+// While a check runs or is ready, slot is where this tab remembers it with the
+// values that kept returns.
+export function preparation(c, form, { id = '', input = checkInput, known = () => [], secret = () => false, slot = '', kept = () => ({}) } = {}) {
+  let about = '', flight, sending, file
   const read = async (path, signal) => {
     try { return await request(path, signal) } catch (e) {
       if (!signal.aborted && e.status === 401) c.lookupFailure(e)
@@ -29,19 +32,22 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     }
   }
   const m = reactive({
-    form, busy: false, step: 0, stopped: false, error: null, result: null, upload: null, privateMissing: false,
+    form, id: '', busy: false, step: 0, stopped: false, error: null, result: null, upload: null, privateMissing: false,
     locked: '', lockCommand: '', commits: [], checked: '',
     // A changed form needs a new check. The one that goes on is of no use then.
     reset() { if (fileIdentity(form) !== about) clear() },
-    check: begin, stop, show, expire, send, cancelUpload, close
+    check: begin, stop, show, resume, expire, send, cancelUpload, discard, close
   })
   const free = () => new AbortController().signal
+  const stays = () => !!m.id && (m.busy || !!m.result || m.error?.code === 'connection')
+  const unwatch = slot ? watch(() => stays() && JSON.stringify({ check: m.id, form: kept(), ...(form.source === 'files' && m.upload && { upload: { id: m.upload.id, size: m.upload.size } }) }),
+    (x) => keepCheck(slot, x && JSON.parse(x)), { flush: 'sync' }) : () => {}
 
   function clear() {
-    if (m.busy && check) c.filesRequest('stop', check, free(), {}).catch(() => {})
+    if (m.busy && m.id) c.filesRequest('stop', m.id, free(), {}).catch(() => {})
     flight?.abort()
-    about = check = ''
-    Object.assign(m, { busy: false, step: 0, stopped: false, error: null, result: null, privateMissing: false })
+    about = ''
+    Object.assign(m, { id: '', busy: false, step: 0, stopped: false, error: null, result: null, privateMissing: false })
   }
   function fail(error) {
     m.busy = false
@@ -50,6 +56,8 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
   }
   async function begin() {
     if (m.busy || m.locked) return
+    // Only the connection was lost. The check itself went on.
+    if (m.id && m.error?.code === 'connection') return resume({ check: m.id, upload: form.source === 'files' && m.upload })
     clear()
     about = fileIdentity(form)
     const mine = flight = new AbortController()
@@ -57,7 +65,38 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     try {
       await follow(await c.filesRequest('check', id, mine.signal, input(form, m.upload)), mine.signal)
     } catch (e) {
-      if (!mine.signal.aborted) fail(askedError(e, form))
+      if (mine.signal.aborted) return
+      if (form.source === 'files' && e.code === 'not_found') return noZip()
+      fail(askedError(e, form))
+    }
+  }
+  // The server removed the ZIP. Only the person has it.
+  function noZip() {
+    file = undefined
+    m.upload = null
+    form.file = ''
+    about = fileIdentity(form)
+    fail({ code: 'upload_missing' })
+  }
+  // Goes on with the check that this tab left, if there is one.
+  async function resume(left = leftCheck(slot)) {
+    if (!left) return
+    const { check, upload } = left
+    clear()
+    about = fileIdentity(form)
+    if (upload) m.upload = { id: upload.id, size: upload.size, sent: upload.size, state: 'done', error: '' }
+    const mine = flight = new AbortController()
+    Object.assign(m, { id: check, busy: true })
+    try {
+      const x = await read('files/checks/' + check, mine.signal)
+      if (x?.id !== check) throw new Failure()
+      await follow(x, mine.signal)
+    } catch (e) {
+      if (mine.signal.aborted) return
+      if (e.status !== 404) return fail({ code: 'connection', message: unread })
+      m.id = ''
+      if (upload && await read('files/uploads/' + upload.id, mine.signal).then(() => false, (e) => e.status === 404)) return mine.signal.aborted || noZip()
+      if (!mine.signal.aborted) fail({ code: 'check_gone' })
     }
   }
   // Shows a check that began earlier, on this page or on another one.
@@ -71,7 +110,7 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
   }
   async function follow(x, signal) {
     if (!validCheck(x)) throw new Failure()
-    check = x.id
+    m.id = x.id
     m.busy = true
     let misses = 0
     for (let delay = 700; ; delay = Math.min(delay * 1.3, 4000)) {
@@ -80,8 +119,8 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
       await sleep(delay, signal)
       if (signal.aborted) return
       try {
-        const next = await read('files/checks/' + check, signal)
-        if (!validCheck(next) || next.id !== check) throw new Failure()
+        const next = await read('files/checks/' + m.id, signal)
+        if (!validCheck(next) || next.id !== m.id) throw new Failure()
         x = next
         misses = 0
       } catch (e) {
@@ -102,11 +141,11 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     m.result = result
   }
   async function stop() {
-    const mine = flight, now = check
+    const mine = flight, now = m.id
     if (!m.busy || !now) return clear()
     try {
       const x = await c.filesRequest('stop', now, free(), {})
-      if (flight !== mine || check !== now || !m.busy || !validCheck(x) || x.state === 'running') return
+      if (flight !== mine || m.id !== now || !m.busy || !validCheck(x) || x.state === 'running') return
       mine.abort()
       end(x)
     } catch {} // The next look at the check says how it goes on.
@@ -125,10 +164,18 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     form.file = ''
     clear()
   }
-  // The form closes. A check that goes on continues on the server.
-  function close() {
-    check = ''
+  // The form is of no use any more.
+  function discard() {
     cancelUpload()
+    unwatch()
+  }
+  // The page is left. A check that runs or is ready stays on the server, with
+  // its ZIP, and is found again. The server removes both after 24 hours.
+  function close() {
+    if (!slot || !stays()) return discard()
+    unwatch()
+    flight?.abort()
+    sending?.abort()
   }
   function send(chosen) {
     if (chosen) {

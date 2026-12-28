@@ -172,6 +172,8 @@ export function fileRefusal(e = {}) {
     upload_slow: 'The connection is too slow. A part of the ZIP did not arrive in 30 seconds. Try it on a faster connection.',
     not_ready: 'The ZIP is not complete on the server. Choose it again.',
     busy: 'The server is busy. Try again in a moment.',
+    check_gone: 'This check is no longer on the server. Check the files again.',
+    upload_missing: 'The server no longer has this ZIP. Choose it again.',
     interrupted: 'The server stopped during this check. Check the files again.',
     too_large: counted || 'Size limit',
     disk_full: 'Free disk space',

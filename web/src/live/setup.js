@@ -8,7 +8,7 @@ import { commandResult } from '../commandResults'
 import { commandsReady, filesReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
 import { filesStep, nextStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
-import { fromFiles, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
+import { fromFiles, harmless, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
 import { preparation } from './files.js'
 import { imageLookup } from './image.js'
@@ -32,6 +32,7 @@ export function siteSetup({ s, c, go }) {
     files: null, filesNote: '', filesCommand: '',
     // The files of a form, checked before the site exists.
     project: (f) => preparation(c, f, {
+      slot: 'new', kept: () => harmless(f),
       known: () => [...f.vars.map((v) => v.name), ...suppliedNames(f)],
       secret: (owner) => !!s.projects?.github.some((r) => r.owner.toLowerCase() === owner.toLowerCase())
     }),

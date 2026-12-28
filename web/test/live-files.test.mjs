@@ -14,6 +14,11 @@ const { Failure, filePath, refusalDetails } = await vite.ssrLoadModule('/src/api
 const { fileRefusal } = await vite.ssrLoadModule('/dashboard/project.js')
 const { fileMessages } = await vite.ssrLoadModule('/src/fileMessages.ts')
 globalThis.document = { hidden: false }
+const store = new Map()
+globalThis.sessionStorage = new Proxy({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+  { ownKeys: () => [...store.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) })
+const { forgetChecks, leftCheck } = await vite.ssrLoadModule('/src/live/leftChecks.ts')
+const { fillAgain, harmless, siteDraft } = await vite.ssrLoadModule('/dashboard/siteDraft.js')
 
 const uuid = (n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12)
 const until = async (check, what) => {
@@ -32,7 +37,7 @@ const ready = (more) => answer('ready', { steps: steps('done', 'done', 'skipped'
   detected: { preset: 'laravel', rootFolder: 'public', writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }], fileCommands: [{ text: 'php artisan package:discover', words: [], limit: 5 }], migration: null, healthPath: '/up' }, ...more })
 
 // A server with the rules for pieces. fail can refuse or lose one request.
-function files(form = {}) {
+function files(form = {}, more = () => ({})) {
   const piece = 100, server = { sent: [], got: Buffer.alloc(0), checks: [], reads: 0, done: false, gone: false, fail: null }
   const up = () => ({ id: uuid(4), name: 'shop.zip', size: server.size, sent: server.got.length, state: server.done ? 'done' : 'sending', pieceSize: piece, next: Math.ceil(server.got.length / piece), expiresAt: '2026-12-29T10:00:00Z' })
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -67,7 +72,7 @@ function files(form = {}) {
     }
   }
   const f = reactive({ source: 'files', file: '', version: '8.5', vars: [{ name: 'APP_KEY' }], ...form })
-  const m = preparation(c, f, { known: () => f.vars.map((v) => v.name), secret: (owner) => owner === 'known' })
+  const m = preparation(c, f, { known: () => f.vars.map((v) => v.name), secret: (owner) => owner === 'known', ...more(f) })
   return { server, f, m, locked, actions: () => server.sent.map((x) => x.action) }
 }
 const zip = (size = 450) => new File([Buffer.from(Array.from({ length: size }, (_, i) => i % 251))], 'shop.zip')
@@ -174,6 +179,124 @@ test('a check runs on the server and fills the form', async () => {
   x.m.reset()
   assert.equal(x.m.result, null)
 })
+// The form of Add site, which this tab remembers.
+const newSite = (form) => files({ ...siteDraft(''), source: 'files', type: 0, choice: 'PHP', version: '8.5', folders: [], ...form }, (f) => ({ slot: 'new', kept: () => harmless(f) }))
+const back = (x) => {
+  const y = newSite()
+  fillAgain(y.f, leftCheck('new').form)
+  y.server.checks = x.server.checks
+  return y
+}
+test('a check that runs or is ready is found again with the form, but without its secrets', async () => {
+  const x = newSite({ domain: 'shop.example.com', preset: 'Laravel', keyMode: 'existing', keyValue: 'base64:never', vars: [{ name: 'MAIL_TOKEN', value: 'hidden' }], wpEmail: 'me@example.com',
+    folders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'], bytes: 0, used: true }], customFolders: true, commandSet: { fileCommands: [], migration: { text: '', limit: 15 }, commands: [{ text: 'php a', limit: 5 }] } })
+  await x.m.send(zip())
+  x.server.checks = [answer('running'), answer('running')]
+  void x.m.check()
+  await until(() => x.m.busy && x.m.id, 'the check did not begin')
+  x.f.port = 8123
+  x.m.close()
+  x.f.port = 1
+  assert(!x.actions().some((a) => ['cancel', 'stop'].includes(a)))
+  assert.doesNotMatch([...store.values()].join(), /never|hidden|password/)
+  // It ended while nobody looked.
+  const y = back(x)
+  assert.deepEqual([y.f.domain, y.f.preset, y.f.port, y.f.file, y.f.keyValue, y.f.vars], ['shop.example.com', 'Laravel', 8123, 'shop.zip', '', [{ name: 'MAIL_TOKEN', value: '' }]])
+  assert.deepEqual([y.f.folders[0].leaveOut, y.f.customFolders, y.f.commandSet.commands], [['logs'], true, [{ text: 'php a', limit: 5 }]])
+  y.server.checks = [ready()]
+  const work = y.m.resume()
+  assert.equal(y.m.busy, true)
+  await work
+  assert.deepEqual([y.m.result.id, y.m.upload.state, y.m.upload.sent, y.actions()], [uuid(5), 'done', 450, []])
+  y.m.close()
+  assert.equal(leftCheck('new').check, uuid(5))
+  assert.deepEqual(y.actions(), [])
+  // The end of the session forgets it.
+  forgetChecks()
+  assert.equal(store.size, 0)
+})
+test('a cancelled, failed or used check is not found again', async () => {
+  const begin = async (state) => {
+    const x = newSite()
+    await x.m.send(zip())
+    x.server.checks = [state]
+    await x.m.check()
+    return x
+  }
+  const cancelled = await begin(ready())
+  assert(leftCheck('new'))
+  cancelled.m.cancelUpload()
+  assert.equal(leftCheck('new'), null)
+  const used = await begin(ready())
+  used.m.discard()
+  assert.deepEqual([leftCheck('new'), used.actions().at(-1)], [null, 'cancel'])
+  const failed = await begin(answer('failed', { refusal: { code: 'lock_missing' } }))
+  assert.equal(leftCheck('new'), null)
+  // Nothing keeps its ZIP on the server.
+  failed.m.close()
+  assert.equal(failed.actions().at(-1), 'cancel')
+  const other = await begin(ready())
+  other.f.version = '8.6'
+  other.m.reset()
+  assert.equal(leftCheck('new'), null)
+})
+test('an answer about another check is not shown', async () => {
+  const x = newSite()
+  await x.m.send(zip())
+  x.server.checks = [ready()]
+  await x.m.check()
+  x.m.close()
+  const y = back(x)
+  y.server.checks = [{ ...ready(), id: uuid(7) }]
+  await y.m.resume()
+  assert.deepEqual([y.m.result, y.m.error.code, leftCheck('new').check], [null, 'connection', uuid(5)])
+  forgetChecks()
+})
+test('a check or ZIP that is gone says so once', async () => {
+  const gone = () => new Response('{"code":"not_found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+  const leave = async () => {
+    const x = newSite()
+    await x.m.send(zip())
+    x.server.checks = [ready()]
+    await x.m.check()
+    x.m.close()
+    return x
+  }
+  const one = back(await leave())
+  one.server.checks = [gone()]
+  one.server.size = 450
+  await one.m.resume()
+  assert.match(fileRefusal(one.m.error), /^This check is no longer on the server\. Check the files again\.$/)
+  assert.deepEqual([one.m.upload.state, leftCheck('new')], ['done', null])
+  const both = back(await leave())
+  both.server.checks = [gone()]
+  both.server.gone = true
+  await both.m.resume()
+  assert.match(fileRefusal(both.m.error), /no longer has this ZIP\. Choose it again/)
+  assert.deepEqual([both.m.upload, both.f.file], [null, ''])
+  both.m.reset() // The page says that the file changed.
+  assert(both.m.error)
+  // The same if only the ZIP was removed.
+  const x = newSite()
+  await x.m.send(zip())
+  x.server.fail = (action) => action === 'check' && new Failure(404, 'not_found')
+  await x.m.check()
+  assert.match(fileRefusal(x.m.error), /Choose it again/)
+})
+test('Check again finds a check that could not be read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const x = newSite({ source: 'git', repository: 'team/shop' })
+  const lost = () => new Response('', { status: 502 })
+  x.server.checks = [answer('running', { source: 'git', repository: 'team/shop' }), lost(), lost(), lost(), lost(), lost(), ready({ source: 'git', fileName: undefined, commit })]
+  const work = x.m.check()
+  for (let i = 0; i < 60 && x.m.busy; i++) { await new Promise(setImmediate); t.mock.timers.tick(4000); await new Promise(setImmediate) }
+  await work
+  assert.match(fileRefusal(x.m.error), /continues on the server/)
+  assert.equal(leftCheck('new').check, uuid(5))
+  await x.m.check()
+  assert.equal(x.m.result.id, uuid(5))
+  assert.deepEqual(x.actions(), ['check'])
+})
 test('GitHub gets the clean name, folder and the folders that were changed by hand', async () => {
   const x = files({ source: 'git', repository: 'https://github.com/team/shop.git', branch: 'main', projectFolder: '/api/', customFolders: true, folders: [{ path: 'storage/', kind: 'kept', leaveOut: ['logs'], bytes: 0 }, { path: 'cache', kind: 'version', leaveOut: [] }] })
   x.server.checks = [ready({ source: 'git', commit })]
@@ -254,7 +377,7 @@ const codes = {
   package_harmful: [{ package: 'acme/x', version: '1.0.0', reason: 'Steals keys' }, /^acme\/x 1\.0\.0 is on the list of harmful packages of Packagist: Steals keys/],
   composer_failed: [{ package: 'symfony/runtime', reason: 'It needs a plugin.', output: 'x' }, /Composer stopped\. · symfony\/runtime · It needs a plugin\./],
   commit_not_on_branch: [{}, /^The branch main does not have this commit/],
-  token_refused: [{}, /refused this token/], pending_approval: [{}, /has not approved/], not_found: [{}, /could not find/],
+  token_refused: [{}, /refused this token/], pending_approval: [{}, /has not approved/], not_found: [{}, /repository or the branch does not exist, or the repository is private and needs a token/],
   rate_limited: [{ until: '2026-12-28T14:20:00Z' }, /14:20 UTC/], github_unreachable: [{}, /did not answer/],
   helper_missing: [{ command: 'systemctl enable --now keelstead-archive.socket' }, /Run this once as root/],
   network_policy: [{ command: 'keelstead network protect --apply' }, /Run this once as root/],
@@ -265,7 +388,7 @@ const codes = {
   writable_file: [{ entry: 'storage' }, /This path is a file.*storage/], writable_missing: [{}, /not in the checked files/], writable_many: [{}, /up to 8/],
   writable_address: [{}, /cannot protect/], writable_waiting: [{}, /waits to go online/],
   no_php_image: [{}, /no image/], no_repository: [{}, /no repository/], files_missing: [{}, /no longer kept/], two_factor_required: [{}, /two-factor/],
-  check_running: [{}, /Another check/], check_limit: [{}, /Other checks/], upload_limit: [{}, /Two other ZIP/], busy: [{}, /busy/], interrupted: [{}, /stopped during/], not_ready: [{}, /not complete/]
+  check_running: [{}, /Another check/], check_limit: [{}, /Other checks/], upload_limit: [{}, /Two other ZIP/], check_gone: [{}, /no longer on the server/], upload_missing: [{}, /Choose it again/], busy: [{}, /busy/], interrupted: [{}, /stopped during/], not_ready: [{}, /not complete/]
 }
 test('every refusal has one understandable sentence with its parts', () => {
   for (const [code, [parts, wanted]] of Object.entries(codes)) assert.match(fileRefusal(checkError({ code, ...parts }, { repository: 'team/shop', branch: 'main' })), wanted, code)

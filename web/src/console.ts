@@ -1,4 +1,5 @@
 import { forgetSetting } from './live/runtime'
+import { forgetChecks } from './live/leftChecks'
 import { actionPath, filePath } from './api'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -292,6 +293,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     if (end) {
       backup.endSession()
       forgetSetting()
+      forgetChecks()
     }
     cancel()
     late = false

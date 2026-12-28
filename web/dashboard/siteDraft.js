@@ -151,6 +151,24 @@ export function siteDraft(previewAddress) {
   }
 }
 
+// What a form may leave in the browser: no key and no value of a variable.
+const extras = { choice: '', repository: '', projectFolder: '', version: '', customPort: false, customHealth: false, customRoot: false, customVersion: false,
+  customPreset: false, customFolders: false, customCommands: false }
+export function harmless(f) {
+  const { keyValue, vars, ...rest } = siteDraft('')
+  const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
+  return JSON.parse(JSON.stringify({ ...out, folders: f.folders, commandSet: f.commandSet, vars: f.vars.map((v) => v.name) }))
+}
+export function fillAgain(f, saved) {
+  const known = { ...siteDraft(''), ...extras }
+  for (const [key, value] of Object.entries(known))
+    if (key === 'type' ? saved.type === 0 : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
+  const names = (Array.isArray(saved.vars) ? saved.vars : []).filter((name) => typeof name === 'string')
+  f.vars = names.map((name) => ({ name, value: '' }))
+  f.folders = Array.isArray(saved.folders) ? saved.folders : []
+  if (typeof saved.commandSet?.migration?.text === 'string' && Array.isArray(saved.commandSet.commands)) f.commandSet = saved.commandSet
+}
+
 export function sourceName(f) {
   return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
