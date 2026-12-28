@@ -40,7 +40,8 @@ import (
 //	finish    the whole project                            no network, no secret
 //
 // So a file of the project that is not about packages never meets a secret, the
-// network or the kept downloads.
+// network or the kept downloads. The check can write nothing that the others
+// would find.
 //
 //	<parent of sites>/packages/work.img  the work folder: a file system of 1 GiB in a file
 //	<parent of sites>/packages/work      where it is mounted, only during a run
@@ -245,7 +246,7 @@ func (j *packageJob) install(ctx context.Context, d *tree.Draft, source *os.File
 	if err := c.rest(source); err != nil {
 		return j.disk(err)
 	}
-	r, err := j.compose(ctx, nil, "install", "--no-dev", "--no-scripts", "--no-plugins", "--optimize-autoloader", "--prefer-dist")
+	r, err := j.compose(ctx, nil, "install", "--no-dev", "--optimize-autoloader", "--prefer-dist")
 	if err != nil {
 		return err
 	}
@@ -284,8 +285,12 @@ const (
 	composerAt = inProgram + "/composer.phar"
 )
 
+// checkCommand is the one that only reads.
+const checkCommand = "check-platform-reqs"
+
 // compose runs one Composer command. Without hosts it has no network, no secret
-// and no kept download.
+// and no kept download. Composer tells scripts and plugins about every command,
+// so every command gets the two options.
 func (j *packageJob) compose(ctx context.Context, hosts map[string][]netip.Addr, args ...string) (engine.PackageResult, error) {
 	left := j.tools.limit - time.Since(j.started)
 	if left < time.Second {
@@ -296,7 +301,7 @@ func (j *packageJob) compose(ctx context.Context, hosts map[string][]netip.Addr,
 		"HOME=/tmp", "COLUMNS=4096", "COMPOSER=composer.json", "COMPOSER_NO_INTERACTION=1", "COMPOSER_FUND=0", "COMPOSER_IPRESOLVE=4",
 		"COMPOSER_MEMORY_LIMIT=" + phpMemory, "COMPOSER_VENDOR_DIR=" + inApp + "/vendor", "COMPOSER_BIN_DIR=" + inApp + "/vendor/bin", "COMPOSER_HTACCESS_PROTECT=0",
 	}
-	folders := []site.Mount{{Source: filepath.Join(work, "app"), Target: inApp, Writable: true}, {Source: filepath.Join(memory, "program"), Target: inProgram}}
+	folders := []site.Mount{{Source: filepath.Join(work, "app"), Target: inApp, Writable: args[0] != checkCommand}, {Source: filepath.Join(memory, "program"), Target: inProgram}}
 	if len(hosts) > 0 {
 		env = append(env, "COMPOSER_HOME="+inSecrets, "COMPOSER_CACHE_DIR="+inCache, "COMPOSER_CACHE_FILES_DIR="+inCache+"/files", "COMPOSER_CACHE_REPO_DIR="+inCache+"/repo", "COMPOSER_CACHE_VCS_DIR="+inCache+"/vcs")
 		folders = append(folders, site.Mount{Source: filepath.Join(work, "cache"), Target: inCache, Writable: true}, site.Mount{Source: filepath.Join(memory, "secrets"), Target: inSecrets})
@@ -305,7 +310,7 @@ func (j *packageJob) compose(ctx context.Context, hosts map[string][]netip.Addr,
 	}
 	r, err := j.docker.RunPackages(ctx, engine.PackageRun{
 		Server: j.in.Site.ServerID, Job: j.in.Job, Image: j.in.Image.Image, ImageID: j.image,
-		Args: append([]string{"php", composerAt, "--no-ansi", "--no-interaction"}, args...), Env: env,
+		Args: append([]string{"php", composerAt, "--no-ansi", "--no-interaction", "--no-scripts", "--no-plugins"}, args...), Env: env,
 		Folders: folders, WorkingDir: inApp, Hosts: hosts, Limit: left, Mask: j.secrets(),
 	})
 	if err != nil {
@@ -343,7 +348,7 @@ func (j *packageJob) failed(r engine.PackageResult) *composer.Refusal {
 
 // platform compares the project with the real PHP, before any download.
 func (j *packageJob) platform(ctx context.Context) error {
-	r, err := j.compose(ctx, nil, "check-platform-reqs", "--lock", "--no-dev", "--no-plugins", "--format=json")
+	r, err := j.compose(ctx, nil, checkCommand, "--lock", "--no-dev", "--format=json")
 	if err != nil {
 		return err
 	}
@@ -367,7 +372,7 @@ func (j *packageJob) platform(ctx context.Context) error {
 
 // download gets the packages. Only here does Composer have a network.
 func (j *packageJob) download(ctx context.Context, inputs string) error {
-	args := []string{"install", "--no-dev", "--no-scripts", "--no-plugins", "--prefer-dist", "--no-autoloader", "--no-progress"}
+	args := []string{"install", "--no-dev", "--prefer-dist", "--no-autoloader", "--no-progress"}
 	if len(j.project.Needed) == 0 {
 		// Every package comes from the project itself, or there is none.
 		r, err := j.compose(ctx, nil, args...)

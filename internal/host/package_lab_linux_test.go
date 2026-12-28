@@ -425,6 +425,53 @@ func TestPackageLabPlatform(t *testing.T) {
 	}
 }
 
+// Composer tells the project about every command, not only about install. Code
+// that runs in the check could answer in the place of Composer.
+func TestPackageLabEvents(t *testing.T) {
+	l := newLab(t)
+	l.requests()
+	p := labPackage{name: "acme/x", url: "https://files.example.com/x.zip", platform: map[string]string{"php": "~8.3.0"}}
+	events := []string{"command", "init", "post-file-download", "pre-command-run", "pre-file-download", "pre-pool-create"}
+	for name, script := range map[string]string{
+		"callback": `"App\\Kernel::go"`,
+		"shell":    `"touch /app/vendor/ran-shell; echo '[]'; kill -9 $PPID"`,
+	} {
+		l.part(name, func(t *testing.T) {
+			var all []string
+			for _, e := range events {
+				all = append(all, `"`+e+`":`+script)
+			}
+			root := `{"name":"acme/site","autoload":{"classmap":["packages/hook"]},"scripts":{` + strings.Join(all, ",") + `}}`
+			project := func(p labPackage) string {
+				dir := l.project(root, p, labPackage{name: "acme/hook", url: "packages/hook"})
+				if err := errors.Join(os.MkdirAll(dir+"/packages/hook/src", 0700), os.MkdirAll(dir+"/packages/hook/bin", 0700), os.WriteFile(dir+"/packages/hook/src/boot.php", []byte("<?php"), 0600), os.WriteFile(dir+"/packages/hook/bin/tool", nil, 0700),
+					os.WriteFile(dir+"/packages/hook/Kernel.php", []byte("<?php\nnamespace App;\nclass Kernel { static function go() { touch('/app/vendor/ran-callback'); echo '[]'; exit(0); } }\n"), 0600)); err != nil {
+					t.Fatal(err)
+				}
+				return dir
+			}
+			_, _, err := l.install(t.Context(), project(p))
+			l.refused(err, composer.PHPUnsupported)
+			if got := l.requests(); len(got) != 0 {
+				t.Fatal("downloaded before the check:", got)
+			}
+			fine := p
+			fine.platform = nil
+			report, app, err := l.install(t.Context(), project(fine))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(report.Scripts, events) {
+				t.Fatal(report.Scripts)
+			}
+			if out := l.shell("find " + app + " -name 'ran-*'"); out != "" {
+				t.Fatal(out)
+			}
+			l.requests()
+		})
+	}
+}
+
 func TestPackageLabHosts(t *testing.T) {
 	l := newLab(t)
 	one := func(url string) string { return l.project(`{}`, labPackage{name: "acme/x", url: url}) }

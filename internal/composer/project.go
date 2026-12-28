@@ -53,7 +53,12 @@ var (
 	address     = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^/@?#\s]*@)?(\[[0-9A-Fa-f:.]*\]|[^/:?#\s\[\]]*)(?::([0-9]*))?(?:[/?#]|$)`)
 	hostName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	sha1Sum     = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	events      = []string{"command", "post-autoload-dump", "post-install-cmd", "post-package-install", "pre-autoload-dump", "pre-install-cmd", "pre-operations-exec", "pre-package-install"}
+	// events are all that Composer 2.11.4 dispatches when it checks or installs.
+	// Those of plugins count too: a project can put scripts on them.
+	events = []string{
+		"command", "init", "post-autoload-dump", "post-file-download", "post-install-cmd", "post-package-install", "pre-autoload-dump", "pre-command-run",
+		"pre-file-download", "pre-install-cmd", "pre-operations-exec", "pre-package-install", "pre-pool-create",
+	}
 )
 
 // ValidHost accepts a full name such as repo.example.com, and no address.

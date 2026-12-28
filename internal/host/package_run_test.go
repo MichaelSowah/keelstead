@@ -214,7 +214,7 @@ func TestPackagesInstalled(t *testing.T) {
 	if !slices.Equal(names, []string{"vendor", "vendor/acme", "vendor/acme/local../../packages/local", "vendor/acme/x", "vendor/acme/x/a.php", "vendor/autoload.php"}) {
 		t.Fatal(names)
 	}
-	want := []string{"install", "--no-dev", "--no-scripts", "--no-plugins", "--optimize-autoloader", "--prefer-dist"}
+	want := []string{"--no-scripts", "--no-plugins", "install", "--no-dev", "--optimize-autoloader", "--prefer-dist"}
 	if last := c.fake.runs[2]; !slices.Equal(last.Args[len(last.Args)-len(want):], want) || len(last.Hosts) != 0 {
 		t.Fatal(last)
 	}
@@ -224,6 +224,12 @@ func TestPackagesInstalled(t *testing.T) {
 		}
 		if (len(r.Hosts) > 0) != slices.Contains(r.Args, "--no-autoloader") {
 			t.Error("a network for", r.Args)
+		}
+		if !slices.Contains(r.Args, "--no-scripts") || !slices.Contains(r.Args, "--no-plugins") {
+			t.Error("code of the project can run in", r.Args)
+		}
+		if writable := slices.ContainsFunc(r.Folders, func(m site.Mount) bool { return m.Target == inApp && m.Writable }); writable == slices.Contains(r.Args, "check-platform-reqs") {
+			t.Error("the project is writable:", writable, r.Args)
 		}
 	}
 	// It is opened once, for the address of IPv4 alone, and closed after.

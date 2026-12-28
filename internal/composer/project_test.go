@@ -101,6 +101,16 @@ func TestReadRefuses(t *testing.T) {
 	}
 }
 
+// Every event that Composer 2.11.4 dispatches while it checks or installs.
+func TestReadScripts(t *testing.T) {
+	all := []string{"command", "init", "post-autoload-dump", "post-file-download", "post-install-cmd", "post-package-install", "pre-autoload-dump", "pre-command-run",
+		"pre-file-download", "pre-install-cmd", "pre-operations-exec", "pre-package-install", "pre-pool-create"}
+	p, err := Read([]byte(`{"scripts":{"`+strings.Join(all, `":"x","`)+`":"x","test":"x","post-update-cmd":"x"}}`), lock(""))
+	if err != nil || !slices.Equal(p.Scripts, all) {
+		t.Fatal(p.Scripts, err)
+	}
+}
+
 // Another spelling of a key is another key for Composer.
 func TestReadExactKeys(t *testing.T) {
 	p, err := Read([]byte(`{}`), []byte(`{"packages":[`+pkg("acme/x", `{"type":"zip","url":"https://a.example.com/x"}`)+`],"Packages":[]}`))
