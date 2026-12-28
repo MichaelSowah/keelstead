@@ -880,7 +880,8 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Resource | Default result |
 |---|---|
 | Local or public route, containers and bridges | Remove or stop after confirmation |
-| Managed database, uploads, kept folders and the files of the versions | Retain under the original site ID with application access disabled |
+| Managed database, uploads, kept folders and the files of the online version | Retain under the original site ID with application access disabled |
+| Files of earlier versions, and files that were checked but never deployed | Remove with the next clean-up, unless something else still uses them |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
@@ -1066,7 +1067,7 @@ Confirmation repeats the hashes before taking the writer lock. Under the lock, K
 4. If you intend permanent removal, run the printed `--confirm=TOKEN` command within ten minutes. Type the archived domain exactly and enter the full SHA-256 of the verified off-host ciphertext. This is your attestation of off-host verification. Keep the token private. Changed plans require a fresh preview.
 5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Keelstead removes the target and its private holding directory. Empty shared parents such as `sites/<application-uuid>/` and `.purge/` can remain by design. Expect no Docker image cleanup or secure media erasure.
 
-**A site from files** also has its kept folders, the folders of its versions and what Composer downloaded for it. The preview lists each kept folder by its path, with its size and what the backup leaves out. The removal takes one folder at a time and lets other work go on in between. The files of its versions go as well, unless another site, a staging copy, a check or a container still has them. [Access secrets](SECURITY.md#access-secrets) stay, because they belong to the server. Damaged files of a retired site stop the backup of the whole server. The error then names the command that removes the site.
+**A site from files** also has its kept folders, the folders of its versions and what Composer downloaded for it. The preview lists each kept folder by its path, with its size and what the backup leaves out. **The sizes are those at the check.** What is written afterwards into a left-out folder or a folder of a version goes too. With `--waive-backup` the same holds for the kept folders. The removal takes one folder at a time and lets other work go on in between. The files of its versions go as well, unless another site, a staging copy, a check or a container still has them. [Access secrets](SECURITY.md#access-secrets) stay, because they belong to the server. Damaged files of a retired site stop the backup of the whole server. The error then names the command that removes the site.
 
 **Waiving recovery can permanently lose data.** Retired PostgreSQL environments have no coverage proof in this release, even if their dumps verify. Leave them retired unless the operator deliberately accepts that loss. The separate `--check --waive-backup` choice requires the domain and then the exact phrase `PURGE WITHOUT BACKUP`. All ownership, dependency, capacity and service checks still apply. Never use this option for the VPS trial.
 
