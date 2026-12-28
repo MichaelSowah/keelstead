@@ -181,8 +181,10 @@ func TestFileCommandsStop(t *testing.T) {
 	r := commitOf(t, h.SiteManager, "one")
 	r.Tree.Commands = cacheCommands
 	var job string
+	stopped := false
 	ctx, cancel := context.WithCancel(t.Context())
 	h.docker.deploy.at = func(step, _ string) {
+		stopped = stopped || step == "stop"
 		if step == "wait" {
 			job = h.now().Candidate.ID
 			cancel()
@@ -192,7 +194,7 @@ func TestFileCommandsStop(t *testing.T) {
 		_, e := h.launchPrivate(ctx, db, s, r, 0, "")
 		return e
 	})
-	if err == nil || len(h.docker.deploy.runs) != 0 || h.now().Candidate.Open() {
+	if err == nil || !stopped || len(h.docker.deploy.runs) != 0 || h.now().Candidate.Open() {
 		t.Fatal(err, h.docker.deploy.runs)
 	}
 	if runs := h.runs(job); len(runs) != 2 || runs[0].State != inventory.StepUnknown {

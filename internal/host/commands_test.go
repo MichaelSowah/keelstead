@@ -125,6 +125,10 @@ func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.C
 }
 
 func (d *setupDocker) StopCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
+	if r := d.deploy.runs[run.ID]; r != nil && r.result.State == engine.CommandRunning {
+		d.deploy.step("stop", r.line())
+		r.result = ended(143)
+	}
 	return d.InspectCommand(ctx, s, run)
 }
 

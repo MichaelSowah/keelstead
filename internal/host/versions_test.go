@@ -372,12 +372,43 @@ func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
 	must(t, h.Discard(h.domain, id))
 
 	// Data that was copied in, or that a command wrote, is wanted as well.
+	owned := func(h *filesLab) {
+		t.Helper()
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			if has, err := db.HasFiles(h.now().ID); err != nil || !has {
+				t.Error("no data", err)
+			}
+			return nil
+		}))
+	}
 	for name, change := range map[string]func(*filesLab){
 		"copied": func(h *filesLab) {
 			must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.RecordKeptFolder(h.now().ID, "storage") }))
 		},
 		"command": func(h *filesLab) {
 			labSQL(t, h.SiteManager, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run','"+h.now().ID+"','exit-0',CURRENT_TIMESTAMP)")
+		},
+		"one-off": func(h *filesLab) {
+			seen := &commandSite{setupDocker: h.docker}
+			connect := h.connect
+			h.connect = func() (candidateEngine, error) { return seen, nil }
+			r := commitOf(t, h.SiteManager, "one")
+			_, err := h.Run(t.Context(), h.domain, RunOptions{Image: r.Image, Args: []string{"php", "-v"}, version: &site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}}, io.Discard)
+			must(t, err)
+			h.connect = connect
+			owned(h)
+			// It got new folders, and this is what it wrote.
+			must(t, os.WriteFile(filepath.Join(h.host.sites, h.now().ID, h.now().ID, "kept/storage/app/key"), []byte("one-off"), 0600))
+		},
+		"deployment": func(h *filesLab) {
+			s := h.now()
+			s.Candidate.Tree = commitOf(t, h.SiteManager, "one").Tree
+			must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+				// It has no saved step here, and says so before it gets that far.
+				_ = versionRun{m: h.SiteManager, db: db, site: s}.step(t.Context(), h.docker, site.NumberedCommand{Number: 1, Words: []string{"php"}})
+				return nil
+			}))
+			owned(h)
 		},
 	} {
 		h := newFilesLab(t)
