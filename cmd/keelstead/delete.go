@@ -58,6 +58,21 @@ func deleteCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 	for _, d := range s.Databases() {
 		fmt.Fprintf(out, "Retain database %s (%s) and disable every login, also of users you added.\n", d.Name, d.Physical())
 	}
-	fmt.Fprintf(out, "Retain encrypted settings, storage, backups, releases and history under the original ID.\nTo confirm, run:\nkeelstead site delete %s --confirm=%s\n", s.Domain, host.Confirmation(s))
+	fmt.Fprint(out, retained(s))
+	fmt.Fprintf(out, "To confirm, run:\nkeelstead site delete %s --confirm=%s\n", s.Domain, host.Confirmation(s))
 	return 0
+}
+
+// retained says what stays of a retired site. The clean-up takes the files that
+// only an earlier version or a check had.
+func retained(s site.Site) string {
+	if !s.Active.FromFiles() && !s.Candidate.FromFiles() {
+		return "Retain encrypted settings, storage, backups, releases and history under the original ID.\n"
+	}
+	online := ""
+	if s.Active.FromFiles() {
+		online = "the online version, "
+	}
+	return "Retain " + online + "kept folders, uploads, databases, encrypted settings, backups and history under the original ID.\n" +
+		"Removed later by the clean-up: earlier versions, and checked files that were never deployed.\n"
 }

@@ -1,29 +1,37 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Every lab of a release, with its packaged programs, in disposable offline
-# guests. Nothing is downloaded. The labs named source and files build
-# their programs from this folder, so check out the commit of the package first.
+# guests. Nothing is downloaded. The labs named source, files, composer and
+# folders build their programs from this folder, so check out the commit of the
+# package first.
 #   ARCH             arm64 unless set. amd64 needs a native host and a
 #                    GUEST_IMAGE that already contains nftables
 #   PKG, PKG_SHA256  the package and its checksum
 #   V042             the released package of v0.4.2
 #   V043             the package of v0.4.3, for the return on inventory 31
 #   V043_SHA256      its checksum
-#   NFT_DEB          as in folder/sites.sh, for arm64 only
+#   NFT_DEB          as in folder/sites.sh, for arm64 only. Files, composer and
+#                    folders need it too
 #   LAB_CADDY        the Caddy of a real installation
 #   IMAGES           what setup/run.sh left in OUT
 #   MYSQL_IMAGES     the same with ENGINE=mysql
 #   MYSQL_DEBS       as in mysql/run.sh
-#   COMPOSER_PHAR    the pinned composer.phar
-#   PHP_IMAGES       as in files/lab.sh, if not localhost/keelstead-php
+#   COMPOSER_PHAR    the pinned composer.phar, for files and composer
+#   PHP_IMAGES       the name of the local images of packaging/php, tags 8.4,
+#                    8.5 and 8.6, for files, composer and folders, if not
+#                    localhost/keelstead-php
+#   APP_IMAGE        the Laravel of files, as in files/lab.sh
+#   GUEST_IMAGE      the guest, if not localhost/ks0313-ci-guest:lab
 #   LOGS             a folder for one log of each lab
 #   GUESTS           how many guests may run at a time, 3 unless set
-# Arguments choose labs by their number. Without any, all of them run.
+# Arguments choose labs by their number. Without any, all of them run. A missing
+# file or image of the list above ends this script before the first lab.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 : "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
 export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR
+php=${PHP_IMAGES:-localhost/keelstead-php}
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
@@ -42,6 +50,8 @@ labs=(
   'files files.py whole' 'files files.py composer' 'files files.py many' 'files files.py kill 0' 'files files.py kill 1'
   'files files.py kill 2' 'files files.py kill 3'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
+  'files files.py saved' 'files files.py promote 0' 'files files.py promote 1' 'files files.py promote 2'
+  'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
@@ -53,7 +63,10 @@ one(){ # number of the lab
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
   commands) env -u IMAGES bash scripts/acceptance/commands/run.sh "$part" ;;
-  files) bash scripts/acceptance/files/lab.sh "$part" ;;
+  # The programs of a package know the published PHP images, not the local ones.
+  files) env -u PKG PHP_IMAGES="$php" bash scripts/acceptance/files/lab.sh "$part" ;;
+  composer) PHP_IMAGE=$php:8.5 LAB_NAME=keelstead-composer-$$ bash scripts/acceptance/composer/lab.sh "$part" ;;
+  folders) PHP_IMAGES="$php:8.4 $php:8.5 $php:8.6" LAB_NAME=keelstead-folders-$$ bash scripts/acceptance/folders/lab.sh ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
@@ -63,6 +76,14 @@ one(){ # number of the lab
   return "$status"
 }
 if [[ ${1:-} = --one ]]; then one "$2"; exit; fi
+missing=
+for f in "$PKG" "$V042" "$V043" "$LAB_CADDY" "$COMPOSER_PHAR" "$IMAGES" "$MYSQL_IMAGES" "$MYSQL_DEBS" ${NFT_DEB:+"$NFT_DEB"}; do
+  [[ -e $f ]] || { echo "missing: $f" >&2; missing=1; }
+done
+for i in "$php:8.4" "$php:8.5" "$php:8.6" "${APP_IMAGE:-localhost/ks-setup:one}" "${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}"; do
+  podman image exists "$i" || { echo "missing image: $i" >&2; missing=1; }
+done
+[[ -z $missing ]] || exit 1
 mkdir -p "$LOGS"
 if [[ $# = 0 ]]; then
   # shellcheck disable=SC2046

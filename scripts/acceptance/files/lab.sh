@@ -3,7 +3,7 @@
 # v0.4.5 Step E. PHP projects go online from their files, in the disposable
 # offline guests of ../folder/sites.sh with real Docker, Caddy, systemd and
 # PostgreSQL. Neither project is changed for Keelstead.
-#   NFT_DEB and COMPOSER_PHAR, as in sites.sh
+#   NFT_DEB (arm64 only) and COMPOSER_PHAR, as in sites.sh
 #   LAB_CADDY    the Caddy of a real installation
 #   APP_IMAGE    a local image with a Laravel application in /app, with vendor
 #   PHP_IMAGES   the name of the images of packaging/php, tags 8.4, 8.5 and 8.6
@@ -13,9 +13,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # Checked before the trap: the bash of macOS ends with 0 when an input is
 # missing and a trap runs, as if the lab had passed.
-: "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "${LAB_CADDY:?Supply the Caddy of a real installation}" "${COMPOSER_PHAR:?Supply the pinned composer.phar}"
+: "${LAB_CADDY:?Supply the Caddy of a real installation}" "${COMPOSER_PHAR:?Supply the pinned composer.phar}"
+[[ ${ARCH:-arm64} != arm64 ]] || : "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}"
 app=${APP_IMAGE:-localhost/ks-setup:one} php=${PHP_IMAGES:-localhost/keelstead-php}
-for f in "$NFT_DEB" "$LAB_CADDY" "$COMPOSER_PHAR"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
+for f in ${NFT_DEB:+"$NFT_DEB"} "$LAB_CADDY" "$COMPOSER_PHAR"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
 for i in "$app" "$php:8.4" "$php:8.5" "$php:8.6"; do
   podman image exists "$i" || { echo "FAIL no image $i"; exit 1; }
 done

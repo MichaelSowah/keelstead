@@ -239,7 +239,11 @@ func TestAdmissionProcesses(t *testing.T) {
 		w.poll, w.interactive = 250*time.Microsecond, 10*time.Second
 		ctx = context.WithValue(ctx, limitsKey{}, w)
 		kinds := []caller{agentWriter, exclusive, manualCopy, nightlyCopy}
-		for i := range 120 {
+		rounds := 120
+		if os.Getenv("KS_ADMISSION_KILLED") != "" {
+			rounds = 1 << 30 // It works until it is killed, however fast the disk is.
+		}
+		for i := range rounds {
 			a, err := waitLock(asCaller(ctx, kinds[i%len(kinds)]), dir)
 			must(t, err)
 			if f, err := tryLock(dir); err != nil || f != nil {
@@ -254,9 +258,9 @@ func TestAdmissionProcesses(t *testing.T) {
 		cmd *exec.Cmd
 		log bytes.Buffer
 	}
-	start := func() *child {
+	start := func(more ...string) *child {
 		c := &child{cmd: exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAdmissionProcesses$")}
-		c.cmd.Env = append(os.Environ(), "KS_ADMISSION_STRESS="+dir)
+		c.cmd.Env = append(append(os.Environ(), "KS_ADMISSION_STRESS="+dir), more...)
 		c.cmd.Stdout, c.cmd.Stderr = &c.log, &c.log
 		must(t, c.cmd.Start())
 		return c
@@ -266,7 +270,7 @@ func TestAdmissionProcesses(t *testing.T) {
 		workers = append(workers, start())
 	}
 	for range 10 {
-		c := start()
+		c := start("KS_ADMISSION_KILLED=1")
 		time.Sleep(12 * time.Millisecond)
 		must(t, c.cmd.Process.Kill())
 		if err := c.cmd.Wait(); err == nil || c.cmd.ProcessState.ExitCode() != -1 {

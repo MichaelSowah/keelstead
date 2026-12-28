@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.4 to v0.4.5
 
-> **v0.4.5 is not released yet.** These steps still have to pass on local test servers and in the [rehearsal on the test server](REHEARSAL-v0.4.5.md). That includes the way back to v0.4.4. Keelstead has no stable public release yet.
+> **v0.4.5 is not released yet.** The installation, the upgrade and the way back to v0.4.4 passed on local ARM64 test servers. They still have to pass in the [rehearsal on the test server](REHEARSAL-v0.4.5.md), which does not try the way back. Keelstead has no stable public release yet.
 
 **Installing v0.4.5 and upgrading the inventory are separate decisions.** On inventory 32 you can run v0.4.5 as long as you like and still return to v0.4.4. Schema 33 is **one-way**. The queue stays at schema 7.
 
@@ -66,7 +66,7 @@ keelstead inventory upgrade --to=33 --backup="${ID:?Set the fresh full backup UU
 
 Check the server, backup and date before you type `yes`. Afterwards run `keelstead doctor`, compare every site with your record and take a new full backup. Resume dispatch if it was running before. If the command is interrupted, the inventory is either complete at 32 or complete at 33. Run it again to see which.
 
-The upgrade adds eight empty tables and one line in the audit of retired sites. No site restarts and Caddy does not reload.
+The upgrade adds nine empty tables and one line in the audit of retired sites. No site restarts and Caddy does not reload.
 
 ## 3. Prepare Composer
 
