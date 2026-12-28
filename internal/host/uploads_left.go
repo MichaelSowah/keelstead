@@ -137,6 +137,9 @@ func sweepUsedFolder(ctx context.Context, d candidateEngine, s site.Site, dir st
 func removeBefore(ctx context.Context, dir *os.File, before time.Time, depth int) error {
 	defer dir.Close()
 	names, err := dir.Readdirnames(-1)
+	if errors.Is(err, unix.ENOENT) {
+		return nil // A request removed this folder meanwhile.
+	}
 	if depth > 50 {
 		return err // No upload makes this. It goes with its version.
 	}

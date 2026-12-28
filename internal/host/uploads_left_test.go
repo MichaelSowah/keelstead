@@ -127,6 +127,7 @@ func TestUploadsAreSweptAtTheStart(t *testing.T) {
 		u.put("phpKilled")
 		time.Sleep(30 * time.Millisecond)
 		u.docker.started = time.Now()
+		time.Sleep(30 * time.Millisecond) // The times of files on Linux are a little behind.
 		u.put("phpNow")
 		sweep()
 		u.has("phpNow")
