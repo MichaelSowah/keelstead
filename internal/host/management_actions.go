@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
@@ -188,7 +189,17 @@ func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p manag
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: identity, Environment: id, Config: s.Config}
-		p, e = m.rollbackPlan(db, s, b)
+		if p, e = m.rollbackPlan(db, s, b); e != nil || !p.Eligible {
+			return e
+		}
+		previous, _, e := previousRevision(db, s)
+		if e == nil {
+			e = m.checkUploadRoom(ctx, s, previous)
+		}
+		if errors.Is(e, backup.ErrSpace) {
+			p.Eligible, p.Refusal, p.Digest = false, "insufficient_storage", ""
+			return nil
+		}
 		return e
 	})
 	if err == nil && p.Eligible {

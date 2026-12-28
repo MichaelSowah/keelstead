@@ -46,6 +46,22 @@ func (m SiteManager) checkPHP(ctx context.Context, db *inventory.Store, s site.S
 	if err := v.Valid(); err != nil {
 		return err
 	}
+	next := s.Active
+	next.Tree.PHP = v.Encode()
+	return m.checkUploadRoom(ctx, s, next)
+}
+
+// checkUploadRoom refuses a version whose uploads can need more of the disk
+// than those of the version online, if that is not free. Without settings a
+// version has no folder on the disk.
+func (m SiteManager) checkUploadRoom(ctx context.Context, s site.Site, next site.Candidate) error {
+	if next.Tree.PHP == "" {
+		return nil
+	}
+	v, err := next.PHP()
+	if err != nil {
+		return err
+	}
 	now, err := s.Active.PHP()
 	if err != nil || v.UploadSpace() <= now.UploadSpace() {
 		return err

@@ -343,7 +343,16 @@ func TestPHPSettingsInStaging(t *testing.T) {
 		t.Fatal(st.Active.Tree.PHP)
 	}
 	h.docker.deploy.started = nil
-	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
+	// 8 threads with 21 MiB each need more than the 4 threads online.
+	room := func(free uint64) context.Context {
+		return backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Total: 10 << 30, Available: 1<<30 + free}, nil
+		})
+	}
+	if _, _, err = h.ManagementDeployment(room(168<<20-1), prod.ID, "stage-promote", management.Selection{}); !errors.Is(err, agent.Refusal("insufficient_storage")) {
+		t.Fatal(err)
+	}
+	p, _, err := h.ManagementDeployment(room(168<<20), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
 	if len(p.Commands) != 0 || p.PHP == nil || p.PHP.Current.Threads != 4 || p.PHP.Next.Threads != 8 || p.PHP.Memory != 48+128+8*128+32 || p.PHP.Limit != prod.MemoryLimit() {
 		t.Fatalf("%+v %+v", p.CommandReview, p.PHP)
@@ -414,5 +423,52 @@ func TestUploadFolderIsEmptyAtAStart(t *testing.T) {
 	must(t, h.Lifecycle(t.Context(), h.domain, "start", 0))
 	if left, err := os.ReadDir(tmp); err != nil || len(left) != 3 {
 		t.Fatal(left, err)
+	}
+}
+
+// A version that brings more room for uploads needs it on the disk. One that
+// needs no more than now is never refused.
+func TestUploadRoomOfAnotherVersion(t *testing.T) {
+	h := newPHPLab(t)
+	h.deploy(commitOf(t, h.SiteManager, "one")) // No settings, no folder.
+	applyDeployment(t, h.SiteManager, h.now(), "runtime", choosing(otherPHP(4)))
+	small := otherPHP(1)
+	small.UploadLimit, small.PostLimit = 1, 2
+	s := applyDeployment(t, h.SiteManager, h.now(), "runtime", choosing(small))
+	with := func(free uint64) context.Context {
+		return backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Total: 10 << 30, Available: 1<<30 + free}, nil
+		})
+	}
+	p, _, err := h.ManagementRollback(with(84<<20-1), s.ID)
+	if err != nil || p.Eligible || p.Refusal != "insufficient_storage" || p.Digest != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if p, _, err = h.ManagementRollback(with(84<<20), s.ID); err != nil || !p.Eligible {
+		t.Fatalf("%+v %v", p, err)
+	}
+	// The way back to less, or to the same, is open on a full disk.
+	must(t, h.Rollback(t.Context(), h.domain, s.Revision))
+	s = applyDeployment(t, h.SiteManager, h.now(), "runtime", choosing(otherPHP(8)))
+	if p, _, err = h.ManagementRollback(lowSpace(t.Context()), s.ID); err != nil || !p.Eligible {
+		t.Fatalf("%+v %v", p, err)
+	}
+	same := otherPHP(8)
+	same.ScriptMemory = 100
+	s = applyDeployment(t, h.SiteManager, s, "runtime", choosing(same))
+	if p, _, err = h.ManagementRollback(lowSpace(t.Context()), s.ID); err != nil || !p.Eligible {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// A version without settings has no folder on the disk, so it needs no room.
+func TestUploadRoomWithoutSettings(t *testing.T) {
+	h := newPHPLab(t)
+	h.deploy(commitOf(t, h.SiteManager, "one"))
+	small := otherPHP(1)
+	small.UploadLimit, small.PostLimit = 1, 2
+	s := applyDeployment(t, h.SiteManager, h.now(), "runtime", choosing(small))
+	if p, _, err := h.ManagementRollback(lowSpace(t.Context()), s.ID); err != nil || !p.Eligible {
+		t.Fatalf("%+v %v", p, err)
 	}
 }
