@@ -144,6 +144,48 @@ for image in $IMAGES; do
   is "an upload under way is on the disk" "$(inside sh -c 'ls /keelstead/tmp | wc -l; ls /tmp | grep -c ^php' | tr -d ' ' | tr '\n' ' ')" "1 0 "
   wait "$sending"
 
+  # A crash in the middle of an upload. The engine starts the container again by
+  # itself, with what the upload left. The agent removes what did not change
+  # since that start, so the times of both must tell them apart.
+  start full 256m --restart unless-stopped
+  up
+  changes() { inside sh -c 'stat -c "%.9Z" /keelstead/tmp/* 2>/dev/null' || true; }
+  began() { inside date -d "$("$engine" inspect "$name" --format '{{json .State.StartedAt}}' | tr -d '"')" +%s.%N; }
+  inside curl -s -m 60 --limit-rate 6M -o /dev/null -F file=@/data/20 http://127.0.0.1:8080/page.php > /dev/null 2>&1 &
+  sending=$!
+  sleep 1.5
+  is "an upload is newer than the start" "$(awk -v a="$(changes)" -v b="$(began)" 'BEGIN { print (a + 0 > b + 0) }')" 1
+  inside sh -c 'kill -ABRT 1' || true
+  wait "$sending" 2> /dev/null || true
+  sleep 1
+  up
+  is "a crash leaves the upload" "$(changes | grep -c .)" 1
+  is "what a crash left is older than the new start" "$(awk -v a="$(changes)" -v b="$(began)" 'BEGIN { print (a + 0 > 0 && a + 0 < b + 0) }')" 1
+
+  # A php.ini of the project counts only if the image does not say with PHPRC
+  # where its own is. Then the web reads it and the command line does not.
+  echo 'user_agent=project' > "$work/app/php.ini"
+  chmod go+r "$work/app/php.ini"
+  echo user_agent > "$work/app/public/names"
+  both() { echo "web '$(page http://127.0.0.1:8080/facts.php)' command '$(inside php public/facts.php)'"; }
+  if [ -n "$("$engine" image inspect "$image" --format '{{range .Config.Env}}{{println .}}{{end}}' | grep '^PHPRC=.')" ]; then
+    start none 256m
+    up
+  else
+    echo "NOTE: $image has no PHPRC, so the web reads /app/php.ini of a project and commands do not"
+    start none 256m
+    up
+    is "a php.ini of the project, image without PHPRC" "$(both)" "web 'user_agent=project' command 'user_agent='"
+    # The same image with it.
+    start full 256m -e PHPRC=/usr/local/etc/php
+    up
+    answers "all settings with PHPRC" "$here/full.txt"
+    echo user_agent > "$work/app/public/names"
+    start none 256m -e PHPRC=/usr/local/etc/php
+    up
+  fi
+  is "a php.ini of the project with PHPRC" "$(both)" "web 'user_agent=' command 'user_agent='"
+
   # A value of its own cannot come from the project, but the ends of each range
   # must work.
   rm -f "$work"/app/php.ini "$work"/app/.user.ini "$work"/app/public/{php.ini,.user.ini,.htaccess}
