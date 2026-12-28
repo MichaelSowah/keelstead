@@ -22,7 +22,7 @@ VERSION = "v0.4.6-dev"
 LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text())
 BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
-         "keelstead-api.socket", "keelstead-password.socket")
+         "keelstead-archive@.service", "keelstead-api.socket", "keelstead-password.socket", "keelstead-archive.socket")
 COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION"}
 
 

@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
+	"github.com/keelstead/keelstead/internal/github"
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+// errStopped is the cause when somebody pressed Stop.
+var errStopped = errors.New("stopped")
+
+// checkRefusal turns what archives and GitHub answer into the form that the
+// dashboard shows. It leaves every other error as it is.
+func checkRefusal(err error) error {
+	var known *management.CheckRefusal
+	var code agent.Refusal
+	var asked *github.Error
+	switch {
+	case err == nil || errors.As(err, &known) || errors.As(err, &code):
+		return err
+	case archive.Reason(err) != nil:
+		r := archive.Reason(err)
+		return &management.CheckRefusal{Code: r.Code, Reason: r.Reason, Entry: r.Entry, Limit: r.Limit, Found: r.Found, Text: r.Error()}
+	case errors.Is(err, archive.ErrHelper):
+		return &management.CheckRefusal{Code: "helper_missing", Command: archive.HelperCommand, Text: err.Error()}
+	case archive.Full(err):
+		return &management.CheckRefusal{Code: archive.DiskFull, Reason: "disk", Text: "the disk is full"}
+	case errors.Is(err, github.ErrTooLarge):
+		return &management.CheckRefusal{Code: archive.TooLarge, Reason: archive.SentBytes, Limit: maxArchive, Found: maxArchive + 1, Text: err.Error()}
+	case errors.As(err, &asked):
+		r := &management.CheckRefusal{Code: asked.Code, Text: err.Error()}
+		if asked.Code == github.Moved {
+			r.Code = github.Unreachable
+		}
+		if !asked.Until.IsZero() {
+			r.Until = asked.Until.UTC().Format(time.RFC3339)
+		}
+		return r
+	case errors.Is(err, context.DeadlineExceeded):
+		return &management.CheckRefusal{Code: "time_limit", Text: "it took too long"}
+	}
+	return err
+}
+
+// resultOf is the refusal that the record of a check keeps. An error that
+// nobody expected has no details there, because it can name anything.
+func resultOf(err error) *management.CheckRefusal {
+	err = checkRefusal(err)
+	var known *management.CheckRefusal
+	if errors.As(err, &known) {
+		return known
+	}
+	var code agent.Refusal
+	if errors.As(err, &code) {
+		return &management.CheckRefusal{Code: string(code), Text: err.Error()}
+	}
+	return &management.CheckRefusal{Code: "unavailable", Text: err.Error()}
+}

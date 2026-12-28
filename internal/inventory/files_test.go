@@ -18,7 +18,7 @@ import (
 func commit(digit string) site.Release {
 	return site.Release{Image: shopImage + digestOf("f"), Folder: "public", Tree: site.Tree{
 		Files: digestOf(digit), Folders: site.EncodeFolders([]site.Folder{{Path: "storage", Kept: true}, {Path: "bootstrap/cache"}}),
-		Origin: "github", Revision: strings.Repeat(digit, 40),
+		Origin: "github", Revision: strings.Repeat(digit, 40), Name: "acme/shop",
 	}}
 }
 

@@ -32,6 +32,11 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 			p, b, e = m.credentialReview(ctx, db, h, id, op, in)
 			return e
 		}
+		if management.AccessAction(op) {
+			var e error
+			p, b, e = m.accessReview(ctx, db, h, id, op, in)
+			return e
+		}
 		if op == "setup" {
 			var e error
 			if p, b, e = m.setupReview(ctx, db, h, id, in); e == nil {
@@ -91,7 +96,7 @@ func codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision}
+	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
 }
 
 func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {
@@ -143,6 +148,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if management.NameAction(op) {
 		return m.namesReview(ctx, db, s, b, p, op, in)
+	}
+	if op == management.SaveSource {
+		return sourcePlan(db, s, b, p, in)
 	}
 	if op == management.SaveCommands {
 		return m.commandsPlan(ctx, db, s, b, p, in)

@@ -75,7 +75,13 @@ func (s *Store) CredentialNames(ctx context.Context) ([]string, error) {
 	if err != nil || v < ServingSchemaVersion {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT CASE path WHEN '' THEN registry ELSE registry||'/'||path END FROM credentials ORDER BY 1")
+	query := "SELECT CASE path WHEN '' THEN registry ELSE registry||'/'||path END FROM credentials"
+	if v >= FilesSchemaVersion {
+		// A host that is only allowed has no secret, so it does not count.
+		query += ` UNION ALL SELECT CASE kind WHEN 'github' THEN 'github.com/'||name ELSE name END
+ FROM access_secrets a WHERE EXISTS(SELECT 1 FROM secrets s WHERE s.site='@host' AND s.name='files' AND s.environment=a.id)`
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY 1")
 	if err != nil {
 		return nil, err
 	}

@@ -210,8 +210,9 @@ systemd-sysusers /etc/sysusers.d/keelstead-api.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/keelstead-api.conf
 install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
 install -m 0644 keelstead-password.socket keelstead-password@.service /etc/systemd/system/
+install -m 0644 keelstead-archive.socket keelstead-archive@.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now keelstead-password.socket
+systemctl enable --now keelstead-password.socket keelstead-archive.socket
 keelstead agent status
 keelstead doctor
 # First setup only, from an interactive root terminal
@@ -219,7 +220,7 @@ keelstead operator create
 keelstead api enable
 ```
 
-Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
 
 ### Reach the probe from a workstation
 

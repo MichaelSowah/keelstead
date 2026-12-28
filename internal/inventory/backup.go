@@ -138,7 +138,7 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{RoutingSchemaVersion, "command_sets", "SELECT * FROM command_sets WHERE site_id=? ORDER BY number"},
 		{RoutingSchemaVersion, "cron_jobs", "SELECT * FROM cron_jobs WHERE site_id=? ORDER BY name"},
 		{FilesSchemaVersion, "file_sources", "SELECT * FROM file_sources WHERE site_id=?"},
-		{FilesSchemaVersion, "release_files", "SELECT r.job_id,r.files,r.folders,r.commands,r.origin,r.revision FROM release_files r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
+		{FilesSchemaVersion, "release_files", "SELECT r.job_id,r.files,r.folders,r.commands,r.origin,r.revision,r.name FROM release_files r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{FilesSchemaVersion, "site_folders", "SELECT * FROM site_folders WHERE site_id=? ORDER BY path,kept"},
 		{FilesSchemaVersion, "file_command_sets", "SELECT * FROM file_command_sets WHERE site_id=? ORDER BY number"},
 		{10, "origins", "SELECT * FROM origins WHERE site_id=? ORDER BY url"},

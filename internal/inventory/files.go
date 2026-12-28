@@ -58,8 +58,8 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
 	}
-	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision) VALUES(?,?,?,?,?,?)",
-		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision); err != nil || c.Tree.PHP == "" {
+	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
+		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil || c.Tree.PHP == "" {
 		return err
 	}
 	if v < CISchemaVersion {
@@ -77,8 +77,8 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 		return err
 	}
 	t := &c.Tree
-	err = s.db.QueryRow("SELECT files,folders,commands,origin,revision,key,contents FROM release_files WHERE job_id=?", c.ID).
-		Scan(&t.Files, &t.Folders, &t.Commands, &t.Origin, &t.Revision, &t.Key, &t.Contents)
+	err = s.db.QueryRow("SELECT files,folders,commands,origin,revision,name,key,contents FROM release_files WHERE job_id=?", c.ID).
+		Scan(&t.Files, &t.Folders, &t.Commands, &t.Origin, &t.Revision, &t.Name, &t.Key, &t.Contents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

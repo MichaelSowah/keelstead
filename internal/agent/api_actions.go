@@ -75,6 +75,20 @@ func validSealed(r Request, actor string) bool {
 			token := "x"
 			sel.Draft, sel.Token = "", &token
 		}
+		if management.EntersToken(r.Operation) {
+			// The token is never in here.
+			if !backup.ValidID(sel.Draft) || sel.Token != nil {
+				return false
+			}
+			sel.Draft, sel.WithToken = "", false
+			if sel.Kind == "github" && !r.Selection.WithToken {
+				return false
+			}
+			if sel.Kind == "github" {
+				token := "x"
+				sel.Token = &token
+			}
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
@@ -468,6 +482,15 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		return empty, errAction
 	}
 	coded := slices.Contains(requires, "code")
+	if !coded && management.CodeWhileOn(input.Operation) {
+		// The caller asked already. Ask again inside the transaction, so that
+		// turning two-factor login on cannot slip in between.
+		f, e := a.s.factor(ctx, tx)
+		if e != nil {
+			return empty, e
+		}
+		coded = f.on
+	}
 	protected := coded || slices.Contains(requires, "password")
 	drafted := input.Selection != nil && input.Selection.Draft != ""
 	if protected || drafted {

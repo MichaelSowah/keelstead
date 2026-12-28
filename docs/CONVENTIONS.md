@@ -66,11 +66,14 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
+| Archive helper socket | `/run/keelstead-archive.sock` | Root only, activates `keelstead-archive@.service`. From v0.4.5 |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
+| Waiting files | `/srv/keelstead/incoming/` | Root only. ZIP files on their way and checks. Ends after 24 hours. In no backup |
+| Prepared files | `/srv/keelstead/files/DIGEST/app/` | Root only above `app`. The unpacked files of versions and finished checks |
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |

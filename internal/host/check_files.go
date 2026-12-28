@@ -1,0 +1,352 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// fileCost is about what an entry needs on the disk beside its bytes.
+const fileCost = 4 << 10
+
+// noticeItems is how many names a notice shows. Total has their number.
+const noticeItems = 100
+
+func (r *checkRun) unpack(ctx context.Context) error {
+	if err := r.step("unpack"); err != nil {
+		return err
+	}
+	src, err := os.Open(r.spool())
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	open := r.m.tools.archives
+	if open == nil {
+		open = archive.Connect
+	}
+	conn, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	var draft *tree.Draft
+	defer func() {
+		if draft != nil {
+			_ = draft.Discard()
+		}
+	}()
+	packages := false
+	o := archive.Options{Format: archive.ZIP, Size: r.rec.Size, Folder: r.rec.From.Folder, Read: []string{".env.example", "package.json", "composer.json"}}
+	if r.rec.Origin == "github" {
+		o.Format, o.Commit = archive.TarGz, r.rec.Revision
+	}
+	for _, f := range r.writable {
+		o.Writable = append(o.Writable, f.Path)
+	}
+	o.Begin = func(p archive.Plan) (archive.Sink, error) {
+		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
+		packages = p.Has("composer.json") && !sent
+		if packages && !p.Has("composer.lock") {
+			return nil, errors.Join(agent.Refusal("lock_missing"), errors.New("composer.lock is missing; add it to the project, or send the vendor folder"))
+		}
+		need, copies := p.Bytes+int64(p.Entries())*fileCost, int64(1)
+		if packages {
+			copies = 2
+		}
+		if err := roomFor(ctx, filepath.Dir(r.dir), need*copies); err != nil {
+			return nil, err
+		}
+		if draft, err = tree.Begin(r.m.host.treeRoot()); err != nil {
+			return nil, err
+		}
+		if !packages {
+			return draft, nil
+		}
+		return newProject(draft, r.project())
+	}
+	limit, cancel := context.WithTimeout(ctx, unpackTime)
+	defer cancel()
+	res, err := archive.Unpack(limit, conn, src, o)
+	if err != nil {
+		return timed(limit, ctx, err, unpackTime)
+	}
+	r.found(res)
+	if d := r.rec.View.Detected; r.writable == nil {
+		// The form gets these folders filled in, so they have to be there.
+		for _, w := range d.Writable {
+			if !res.HasFolder(w.Path) && !res.Has(w.Path) {
+				if err = draft.Folder(w.Path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if packages {
+		if err = r.install(ctx, draft); err != nil {
+			return err
+		}
+	} else {
+		r.skip("packages")
+	}
+	list, err := tree.List{}, error(nil)
+	err = r.keep(ctx, func(ctx context.Context) (string, error) {
+		name, err := draft.Publish(ctx)
+		if err != nil {
+			return "", err
+		}
+		list, err = tree.Read(r.m.host.treeRoot(), name)
+		r.compare(list)
+		return name, err
+	})
+	return err
+}
+
+func (r *checkRun) skip(step string) {
+	for i := range r.rec.View.Steps {
+		if s := &r.rec.View.Steps[i]; s.ID == step {
+			s.State = "skipped"
+		} else if s.State == "running" {
+			s.State = "done"
+		}
+	}
+}
+
+func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
+	if err := r.step("packages"); err != nil {
+		return err
+	}
+	var secrets [][]byte
+	defer func() {
+		for _, s := range secrets {
+			clear(s)
+		}
+	}()
+	// Composer needs to know which site this is. The rest of it, variables too,
+	// is nobody's business there.
+	s := site.Site{ID: r.site.ID, ApplicationID: r.site.ApplicationID, EnvironmentName: r.site.EnvironmentName, ServerID: r.site.ServerID}
+	in := packageRequest{Site: s, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
+		Hosts: func(ctx context.Context, host string) (packageAccess, bool, error) {
+			a, user, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
+			if err != nil || a.ID == "" {
+				return packageAccess{}, false, err
+			}
+			if a.Token && !r.secrets {
+				clear(token)
+				return packageAccess{}, false, agent.Refusal("two_factor_required")
+			}
+			if !slices.Contains(r.rec.Access, a.ID) {
+				r.rec.Access = append(r.rec.Access, a.ID)
+			}
+			secrets = append(secrets, token)
+			return packageAccess{User: user, Secret: token}, true, nil
+		}}
+	got, err := r.m.installPackages(ctx, draft, in, func(string) { r.tell() })
+	if err != nil {
+		return err
+	}
+	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
+	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
+	return nil
+}
+
+func (r *checkRun) notice(code string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+	n := management.CheckNotice{Code: code, Total: len(items)}
+	for _, v := range items[:min(len(items), noticeItems)] {
+		n.Items = append(n.Items, archive.Shown(v))
+	}
+	r.rec.View.Notices = append(r.rec.View.Notices, n)
+}
+
+var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// exampleNames reads the names of a .env file and never its values.
+func exampleNames(data []byte) (names []string) {
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	lines.Buffer(nil, 128<<10)
+	for lines.Scan() {
+		name, _, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(lines.Text()), "export "), "=")
+		if name = strings.TrimSpace(name); ok && variableName.MatchString(name) && !slices.Contains(names, name) && len(names) < 500 {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// found describes the project before anything is added to it.
+func (r *checkRun) found(res archive.Result) {
+	v := &r.rec.View
+	v.Files, v.Bytes = len(res.Files), res.Bytes
+	v.Packages = &management.Packages{State: "none"}
+	if slices.ContainsFunc(res.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") }) {
+		v.Packages.State, v.Packages.Count = "sent", sentPackages(res)
+	}
+	r.notice("left_out", res.LeftOut)
+	var scripts struct {
+		Scripts map[string]any `json:"scripts"`
+	}
+	if json.Unmarshal(res.Texts["package.json"], &scripts) == nil && scripts.Scripts["build"] != nil && !built(res) {
+		r.notice("assets_missing", []string{"package.json"})
+	}
+	if res.Has(".gitmodules") {
+		r.notice("submodules", []string{".gitmodules"})
+	}
+	if res.Pointers {
+		r.notice("lfs", []string{".gitattributes"})
+	}
+	r.rec.Example = exampleNames(res.Texts[".env.example"])
+	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []string{}, Health: "/"}
+	if res.Has("public/index.php") {
+		d.Root = "public"
+	}
+	var composer struct {
+		Require map[string]any `json:"require"`
+	}
+	if json.Unmarshal(res.Texts["composer.json"], &composer) == nil && composer.Require["laravel/framework"] != nil && res.Has("artisan") {
+		d.Preset, d.Root, d.Health = "laravel", "public", "/up"
+		d.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}
+		d.Commands = []string{"php artisan package:discover"}
+	}
+	v.Detected = d
+}
+
+// built finds what the usual front-end tools write.
+func built(res archive.Result) bool {
+	return slices.ContainsFunc(res.Files, func(f archive.Item) bool {
+		for _, dir := range []string{"public/build/", "public/dist/", "public/assets/", "public/js/", "public/css/", "dist/", "build/"} {
+			if strings.HasPrefix(f.Name, dir) {
+				return true
+			}
+		}
+		return f.Name == "public/mix-manifest.json"
+	})
+}
+
+// sentPackages counts the folders vendor/<owner>/<name>.
+func sentPackages(res archive.Result) int {
+	seen := map[string]bool{}
+	for _, f := range res.Files {
+		if parts := strings.SplitN(f.Name, "/", 4); len(parts) == 4 && parts[0] == "vendor" && parts[1] != "bin" && parts[1] != "composer" {
+			seen[parts[1]+"/"+parts[2]] = true
+		}
+	}
+	return len(seen)
+}
+
+// migration reports a file such as database/migrations/2026_create_users.php.
+func migration(name string) bool {
+	if strings.HasPrefix(name, "vendor/") || path.Ext(name) != ".php" && path.Ext(name) != ".sql" {
+		return false
+	}
+	return slices.ContainsFunc(strings.Split(path.Dir(name), "/"), func(part string) bool { return strings.EqualFold(part, "migrations") })
+}
+
+// compare names what is new for the site: migrations that the version that is
+// online does not have, and variables that nobody has set.
+func (r *checkRun) compare(list tree.List) {
+	online := map[string]bool{}
+	known := r.site.ID == "" || r.site.Active.ID == ""
+	if r.site.Active.FromFiles() {
+		if old, err := tree.Read(r.m.host.treeRoot(), r.site.Active.Tree.Files); err == nil {
+			known = true
+			for _, e := range old.Entries {
+				online[e.Path] = true
+			}
+		}
+	}
+	v := &r.rec.View
+	v.Migrations = []string{}
+	if known {
+		for _, e := range list.Entries {
+			if e.Kind == "" && migration(e.Path) && !online[e.Path] && len(v.Migrations) < noticeItems {
+				v.Migrations = append(v.Migrations, archive.Shown(e.Path))
+			}
+		}
+	}
+	var missing []string
+	for _, name := range r.rec.Example {
+		if !slices.Contains(r.names, name) {
+			missing = append(missing, name)
+		}
+	}
+	r.notice("variables_missing", missing)
+}
+
+// projectCopy writes the project twice: into the draft, and into the folder
+// that Composer gets. Composer can change that one as it likes.
+type projectCopy struct {
+	*tree.Draft
+	root *os.Root
+}
+
+func newProject(d *tree.Draft, dir string) (*projectCopy, error) {
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	return &projectCopy{d, root}, err
+}
+
+func (p *projectCopy) Folder(name string) error {
+	if err := p.Draft.Folder(name); err != nil {
+		return err
+	}
+	return p.root.MkdirAll(name, 0755)
+}
+
+func (p *projectCopy) File(name string, executable bool, size int64, src io.Reader) error {
+	mode := os.FileMode(0644)
+	if executable {
+		mode = 0755
+	}
+	if dir := path.Dir(name); dir != "." {
+		if err := p.root.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+	}
+	f, err := p.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	return errors.Join(p.Draft.File(name, executable, size, io.TeeReader(src, f)), f.Close())
+}
+
+func (p *projectCopy) Link(name, target string) error {
+	if err := p.Draft.Link(name, target); err != nil {
+		return err
+	}
+	return p.root.Symlink(target, name)
+}
+
+// changed says why a finished check cannot be deployed any more.
+func (r checkRecord) changed(now site.Source, images []string) string {
+	from := r.From
+	if r.Origin != "github" {
+		from.Repository, from.Branch, now.Repository, now.Branch = "", "", "", ""
+	}
+	if from != now || !slices.Contains(images, r.Image) {
+		return "prepared_changed"
+	}
+	return ""
+}

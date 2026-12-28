@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inspect"
@@ -91,6 +92,8 @@ func TestQueueSevenCrash(t *testing.T) {
 			must(t, tx.Commit())
 		}
 		must(t, syscall.Kill(os.Getpid(), syscall.SIGKILL))
+		// The signal can arrive a moment later.
+		time.Sleep(time.Minute)
 		return
 	}
 	path, key := filepath.Join(t.TempDir(), "queue.db"), vault.Generate()

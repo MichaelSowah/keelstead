@@ -32,7 +32,8 @@ const (
 	// Only the two reviews that carry a form, a routing draft and saved commands
 	// may use it.
 	MaxSetupFrame = 96 << 10
-	// MaxSettingFrame does the same for the review of one variable.
+	// MaxSettingFrame does the same for the review of one variable and for a
+	// piece of a ZIP.
 	MaxSettingFrame = 136 << 10
 	// MaxReply caps an agent reply, which can carry a whole log page:
 	// LogBytes of encoded text plus the fields of up to 10,000 lines.
@@ -211,6 +212,13 @@ type Response struct {
 	Registry   string          `json:",omitempty"`
 	Credential *CredentialUse  `json:",omitempty"`
 	Registries *CredentialList `json:",omitempty"`
+	Access     *AccessList     `json:",omitempty"`
+	Upload     *Upload         `json:",omitempty"`
+	Check      *FileCheck      `json:",omitempty"`
+	Files      *SiteFiles      `json:",omitempty"`
+	Commits    *CommitList     `json:",omitempty"`
+	// Refusal has the limits, names and times of a refusal about files.
+	Refusal *CheckRefusal `json:",omitempty"`
 	// Command is what root has to run on the server first.
 	Command                     string `json:",omitempty"`
 	ID, Token, Challenge, Proof string `json:",omitempty"`
@@ -238,7 +246,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	limit := MaxFrame
 	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
-	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action)) {
+	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece) {
 		limit = MaxSettingFrame
 	} else if h.Request != nil && tokenAction(h.Action) {
 		limit = maxTokenFrame

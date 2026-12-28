@@ -66,6 +66,9 @@ func TestInstallerUsage(t *testing.T) {
 func TestPendingDoesNotHideFailure(t *testing.T) {
 	var b bytes.Buffer
 	var warn bytes.Buffer
+	if report(io.Discard, []host.Check{{Err: host.ErrArchiveWarning}}) != 3 {
+		t.Fatal("a stopped archive helper is no warning")
+	}
 	if report(&warn, []host.Check{{Err: host.ErrProcessWarning}}) != 3 || !strings.Contains(warn.String(), "WARN") {
 		t.Fatal(warn.String())
 	}

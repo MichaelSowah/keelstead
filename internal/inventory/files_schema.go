@@ -17,16 +17,21 @@ const FilesSchemaVersion = 33
 // commands holds its own copy of the commands that create files, so a rollback
 // runs those of the old version. contents is every folder its containers get, and
 // what else Keelstead adds. It is saved before the first container is made, and
-// each later check compares with it. key names the folders per version.
+// each later check compares with it. key names the folders per version. name is
+// what people know the files by: the name of the ZIP, or the repository that had
+// the commit. The history still shows it when the site has another source.
 //
-// prepared_files wait for a deployment, or say why there will be none.
+// prepared_files wait for a deployment, or say why there will be none. folder is
+// the project folder that was unpacked.
 //
 // site_folders is the list for the next version. A folder that is no longer
 // listed keeps its row and its data. made_at is set once a kept folder has data
 // of the site. From then on a missing one is an error and is never made anew.
 //
-// The token or password of access_secrets is a secret of the server, like the
-// one of a registry login.
+// access_secrets has no token and no user name. Both are together in one secret
+// of the server, encrypted. A host that is only allowed has none. result is what
+// GitHub last said about the token. access_uses are the package hosts that the
+// last finished check of a site needed.
 const filesSchema = `
 CREATE TABLE file_sources(
  site_id TEXT PRIMARY KEY REFERENCES sites(id),
@@ -44,6 +49,7 @@ CREATE TABLE release_files(
  contents TEXT NOT NULL DEFAULT '' CHECK(contents='' OR json_valid(contents)),
  origin TEXT NOT NULL CHECK(origin IN ('zip','github','ci')),
  revision TEXT NOT NULL CHECK(length(revision) IN (0,40,64)),
+ name TEXT NOT NULL DEFAULT '' CHECK(length(name)<=255),
  CHECK((key='')=(contents=''))
 ) STRICT;
 CREATE TABLE migration_files(
@@ -54,6 +60,8 @@ CREATE TABLE prepared_files(
  id TEXT PRIMARY KEY, site_id TEXT NOT NULL REFERENCES sites(id),
  origin TEXT NOT NULL CHECK(origin IN ('zip','github','ci')),
  revision TEXT NOT NULL CHECK(length(revision) IN (0,40,64)),
+ name TEXT NOT NULL CHECK(length(name)<=255),
+ folder TEXT NOT NULL CHECK(length(folder)<=200),
  image TEXT NOT NULL,
  size INTEGER NOT NULL CHECK(size>=0),
  sha256 TEXT NOT NULL CHECK(length(sha256) IN (0,64)),
@@ -86,9 +94,15 @@ CREATE TABLE access_secrets(
  id TEXT PRIMARY KEY,
  kind TEXT NOT NULL CHECK(kind IN ('github','composer')),
  name TEXT NOT NULL COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 253),
- username TEXT NOT NULL CHECK(length(username)<=256),
  saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- UNIQUE(kind,name)
+ checked_at TEXT,
+ result TEXT CHECK(length(result) BETWEEN 1 AND 64 AND result NOT GLOB '*[^a-z_]*'),
+ UNIQUE(kind,name), CHECK((checked_at IS NULL)=(result IS NULL))
+) STRICT;
+CREATE TABLE access_uses(
+ site_id TEXT NOT NULL REFERENCES sites(id),
+ access_id TEXT NOT NULL REFERENCES access_secrets(id),
+ PRIMARY KEY(site_id,access_id)
 ) STRICT;
 PRAGMA user_version=33;`
 

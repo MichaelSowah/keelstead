@@ -415,3 +415,18 @@ func TestVisitors(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+// Signs that change the direction of a name make it look like another one.
+// Names in other scripts and pictures need some signs that nobody sees.
+func TestInvisibleCharacters(t *testing.T) {
+	for _, name := range []string{"Größe/ñandú.php", "e\u0301.txt", "📦/👩\u200d💻.png", "❤\ufe0f.svg", "نمونه\u200cها.txt", "日本語.md", "a b.txt", "a\u00a0b.txt"} {
+		if err := ValidName(name); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, r := range []rune{0x202a, 0x202d, 0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c, 0xfeff, 0x00ad, 0x2060, 0x2028, 0x2029, 0xfff9, 0xe0001, 0xe0061} {
+		if ValidName("a"+string(r)+"b") == nil {
+			t.Errorf("accepts %U", r)
+		}
+	}
+}
