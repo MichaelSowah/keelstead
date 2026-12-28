@@ -159,7 +159,9 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 			if e == io.EOF {
 				break
 			}
-			if e != nil {
+			if errors.Is(e, unix.ENOENT) {
+				return refuseCopy(site.FoldersChanged, name) // Linux says this of a removed folder.
+			} else if e != nil {
 				return e
 			}
 			for _, child := range names {
