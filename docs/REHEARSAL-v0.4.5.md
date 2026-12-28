@@ -917,7 +917,7 @@ Expect *Caddy reloads: 3*.
 ### 15. Owner · A new version, and another PHP version
 
 1. **Sites** → `rehearsal-045.keelstead.test` → **Deploy**. Choose `~/ks045-live/rehearsal-2.zip`, press **Check files**, wait for *Files checked*, press **Deploy**. It says *Revision r2 is online.*
-2. **Sites** → `rehearsal-045.keelstead.dev` → tab **Runtime** → **Change PHP version**. Choose *8.4*, press **Check files**, wait for *Files checked*, press **Deploy**. It says *PHP 8.4 is online.*
+2. **Sites** → `rehearsal-045.keelstead.dev` → tab **Settings** → **Runtime** → **Change PHP version**. Choose *8.4*, press **Check files**, wait for *Files checked*, press **Deploy**. It says *PHP 8.4 is online.*
 
 **Tell the operator.**
 
