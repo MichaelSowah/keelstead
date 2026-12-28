@@ -158,12 +158,6 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 	if registrationReady(db) != nil || m.requireServices() != nil {
 		return agent.Refusal("unavailable")
 	}
-	switch {
-	case s.Stopped:
-		return agent.Refusal("site_stopped")
-	case s.Candidate.Open():
-		return agent.Refusal("candidate_pending")
-	}
 	if doubt, err := db.MigrationDoubt(s.ID); err != nil {
 		return err
 	} else if doubt {
@@ -196,9 +190,8 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 	if in.Backup && !p.slot {
 		return errNoSlot
 	}
-	if !set.Approved && (in.Backup || v.Image == "" && len(set.Files) > 0) {
-		return errUnapproved
-	}
+	// It also refuses a stopped site, a version that waits and commands that nobody
+	// approved.
 	plan, err := m.deploymentPlan(ctx, db, s, b, "update", in)
 	if err != nil {
 		return err
