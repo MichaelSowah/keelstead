@@ -18,7 +18,6 @@ import (
 // without them, and only to those very folders.
 func TestStartWithEmptyFolders(t *testing.T) {
 	h := newFilesLab(t)
-	h.tools.fileCommands = nil
 	version := func(name string) site.Release {
 		r := commitOf(t, h.SiteManager, name)
 		r.Tree.Commands = cacheCommands
@@ -102,7 +101,6 @@ func TestStartWithEmptyFolders(t *testing.T) {
 // The page sends the choice only when the plan offers it.
 func TestEmptyFoldersRequest(t *testing.T) {
 	h := newFilesLab(t)
-	h.tools.fileCommands = nil
 	for _, name := range []string{"one", "two"} {
 		r := commitOf(t, h.SiteManager, name)
 		r.Tree.Commands = cacheCommands

@@ -52,6 +52,19 @@ func DiskCapacity(path string) (Capacity, error) {
 	return Capacity{uint64(info.Sys().(*syscall.Stat_t).Dev), fs.Blocks * unit, fs.Bavail * unit}, nil
 }
 
+// Room is what may still be written there without touching the reserve.
+func Room(ctx context.Context, path string) (uint64, error) {
+	probe, _ := ctx.Value(probeKey{}).(func(string) (Capacity, error))
+	if probe == nil {
+		probe = DiskCapacity
+	}
+	c, err := probe(path)
+	if err != nil {
+		return 0, err
+	}
+	return c.Available - min(c.Available, c.Reserve()), nil
+}
+
 // Already allocated scratch files are reflected in available space. Sum
 // outstanding estimates on the same device before comparing to its reserve.
 func CheckSpace(ctx context.Context, needs ...SpaceNeed) error {

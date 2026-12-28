@@ -175,7 +175,7 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 		if version >= inventory.FilesSchemaVersion {
 			orders = append(orders, "file_sources ORDER BY site_id", "release_files ORDER BY job_id", "migration_files ORDER BY job_id",
 				"prepared_files ORDER BY id", "site_folders ORDER BY site_id,path,kept", "file_command_sets ORDER BY site_id,number",
-				"access_secrets ORDER BY id", "file_command_runs ORDER BY id")
+				"access_secrets ORDER BY id", "access_uses ORDER BY site_id,access_id", "file_command_runs ORDER BY id")
 		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {

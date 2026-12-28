@@ -22,6 +22,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
@@ -215,6 +216,40 @@ func TestFoldersDocker(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 
+	// The whole way of a Laravel-like ZIP: the form checks it, suggests folders and
+	// commands, and the first version starts with them.
+	first := &sourceLab{&filesLab{h.setupHost, t, "zip.test"}, testutil.NewGitHub(registryToken)}
+	first.connectFiles(t, &first.SiteManager)
+	first.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: image}} }
+	_, err = h.Create(site.Spec{Domain: first.domain, Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, h.Authorize(first.domain, stageRepo))
+	_, err = h.CreateDatabase(t.Context(), first.domain, site.DatabaseChoice{Name: "zip"})
+	must(t, err)
+	_, err = h.ChangeSettings(first.domain, map[string]site.Setting{"APP_NAME": {Value: "zipped"}})
+	must(t, err)
+	s := first.deploy(first.fromZip(t, laravelZip(t, labFront, labTool)))
+	if s.Revision != 1 {
+		t.Fatal(s.Revision)
+	}
+	page(first.filesLab, "zip", "zipped")
+	if list := first.runs(s.Active.ID); len(list) != 1 || list[0].Command != "php artisan package:discover" || list[0].State != "ok" {
+		t.Fatalf("%+v", list)
+	}
+	for _, f := range []string{"photo.txt", "x.php", "index.php"} {
+		if status, _ := ask(first.filesLab, "POST", "/", "name=/app/storage/app/public/"+f+"&text="+"<?php+echo+'PWNED'.(1%2B1);"); status != 200 {
+			t.Fatal("cannot upload", status)
+		}
+	}
+	if status, text := ask(first.filesLab, "GET", "/storage/photo.txt", ""); status != 200 || !strings.Contains(text, "PWNED'.") {
+		t.Fatal("public/storage is not reachable", status, text)
+	}
+	for _, f := range []string{"/x.php", "/", "", "/index.php", "/x.php/a"} {
+		if _, text := ask(first.filesLab, "GET", "/storage"+f, ""); strings.Contains(text, "PWNED2") {
+			t.Error("ran an uploaded file", f)
+		}
+	}
+
 	// The caches follow the variables, and a rollback uses them again.
 	h.deploy(version("a", image))
 	set("two")
@@ -255,11 +290,11 @@ func TestFoldersDocker(t *testing.T) {
 	}
 
 	// The data of a folder that left the list goes only when no container has it.
-	s := h.now()
-	row := func(path, kind string) management.FolderSetting {
-		return management.FolderSetting{Path: path, Kind: kind, LeaveOut: []string{}}
+	s = h.now()
+	row := func(path, kind string) management.WritableFolder {
+		return management.WritableFolder{Path: path, Kind: kind, LeaveOut: []string{}}
 	}
-	s = applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{{Path: "storage", Kind: "kept", LeaveOut: []string{"framework/cache"}}, row("bootstrap/cache", "version")}})
+	s = applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{{Path: "storage", Kind: "kept", LeaveOut: []string{"framework/cache"}}, row("bootstrap/cache", "version")}})
 	fewer := []site.Folder{{Path: "storage", Kept: true}, {Path: "bootstrap/cache"}}
 	h.deploy(version("c", image, fewer...))
 	h.deploy(version("d", image, fewer...))

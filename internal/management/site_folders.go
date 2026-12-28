@@ -25,19 +25,50 @@ const (
 	VersionFolder = "version"
 )
 
-// FolderSetting is one row of the list. LeaveOut are subfolders of a kept one
-// that backups and copies leave out.
-type FolderSetting struct {
+// WritableFolder is one row of the list, in every form and on every page.
+// LeaveOut are subfolders of a kept one that backups and copies leave out.
+type WritableFolder struct {
 	Path     string   `json:"path"`
 	Kind     string   `json:"kind"`
-	LeaveOut []string `json:"leaveOut"`
+	LeaveOut []string `json:"leaveOut,omitzero"`
+}
+
+// WritableFolders checks the rows of a form. Root is the folder that visitors
+// see, and empty if nobody knows it yet. Then the deployment checks them again.
+func WritableFolders(rows []WritableFolder, root string) ([]site.Folder, error) {
+	list := []site.Folder{}
+	for _, w := range rows {
+		kept := w.Kind == KeptFolder
+		if !kept && w.Kind != VersionFolder || site.ValidLeaveOut(w.LeaveOut) != nil || !kept && len(w.LeaveOut) > 0 {
+			return nil, site.FoldersInvalid
+		}
+		list = append(list, site.Folder{Path: w.Path, Kept: kept})
+	}
+	return list, site.ValidFolders(list, root)
+}
+
+// FolderRows is the way back, for a version that has no list to leave out.
+func FolderRows(list []site.Folder) []WritableFolder {
+	rows := []WritableFolder{}
+	for _, f := range list {
+		rows = append(rows, NewFolder(f, nil))
+	}
+	return rows
+}
+
+func NewFolder(f site.Folder, leaveOut []string) WritableFolder {
+	kind := VersionFolder
+	if f.Kept {
+		kind = KeptFolder
+	}
+	return WritableFolder{f.Path, kind, append([]string{}, leaveOut...)}
 }
 
 // FolderRow is one row as it is on the server. Bytes is null when the time was
 // too short to measure it. Used says that the version online has this folder,
 // and Public that visitors reach it. No PHP file in it ever runs.
 type FolderRow struct {
-	FolderSetting
+	WritableFolder
 	Bytes  *int64 `json:"bytes"`
 	Used   bool   `json:"used"`
 	Public bool   `json:"public"`
@@ -62,18 +93,17 @@ type FolderState struct {
 	Upgrade string         `json:"upgrade,omitempty"`
 }
 
-// parseFolderSettings reads the rows as strictly as every other body. What a path
-// means is checked by the review, which can name the rule.
-func parseFolderSettings(raw []byte) ([]FolderSetting, bool) {
-	var wire struct {
-		Folders []json.RawMessage `json:"folders"`
-	}
-	if json.Unmarshal(raw, &wire) != nil || wire.Folders == nil || len(wire.Folders) > 2*site.WritableFolders {
+// parseFolders reads the rows of a body as strictly as the body itself. What a
+// path means is checked by the review or the check, which can name the rule.
+func parseFolders(raw []byte, name string) ([]WritableFolder, bool) {
+	var wire map[string]json.RawMessage
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &wire) != nil || json.Unmarshal(wire[name], &rows) != nil || rows == nil || len(rows) > 2*site.WritableFolders {
 		return nil, false
 	}
-	list := []FolderSetting{}
-	for _, item := range wire.Folders {
-		var f FolderSetting
+	list := []WritableFolder{}
+	for _, item := range rows {
+		var f WritableFolder
 		k := exactFields(item, MaxSetup, &f)
 		leave := k["leaveOut"]
 		delete(k, "leaveOut")

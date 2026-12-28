@@ -26,6 +26,7 @@ func retirementRules(version int) map[string]retirementRule {
 	rules := map[string]retirementRule{
 		"access_secrets":      {33, "keep", "", ""},
 		"file_command_runs":   {33, "delete", "job_id=jobs.id site_id=sites.id", site},
+		"access_uses":         {33, "delete", "site_id=sites.id access_id=access_secrets.id", site},
 		"file_command_sets":   {33, "delete", "site_id=sites.id job_id=jobs.id", site},
 		"site_folders":        {33, "delete", "site_id=sites.id", site},
 		"prepared_files":      {33, "delete", "site_id=sites.id", site},

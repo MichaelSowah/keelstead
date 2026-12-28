@@ -136,7 +136,7 @@ func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st s
 		p.Plan = planHash("upload/v1", b.Server, b.Inventory, pair, st.Config, prod.Config, r.from, r.to)
 		return r, nil
 	}
-	p.Folders = []management.FolderRow{{FolderSetting: management.FolderSetting{Path: path, Kind: management.KeptFolder, LeaveOut: r.leaveOut}, Used: true}}
+	p.Folders = []management.FolderRow{{WritableFolder: management.WritableFolder{Path: path, Kind: management.KeptFolder, LeaveOut: r.leaveOut}, Used: true}}
 	p.Plan = planHash("kept/v1", b.Server, b.Inventory, pair, st.Config, prod.Config, r.from, path, r.leaveOut)
 	return r, nil
 }

@@ -46,6 +46,7 @@ type labRun struct {
 	site   site.Site
 	env    site.Environment
 	image  string
+	until  time.Time // When its context ends.
 	result engine.CommandResult
 }
 
@@ -68,9 +69,10 @@ func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string
 	return ""
 }
 
-func (d *setupDocker) StartCommand(_ context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
+func (d *setupDocker) StartCommand(ctx context.Context, s site.Site, env site.Environment, run engine.CommandRun) error {
 	l := &d.deploy
 	r := &labRun{CommandRun: run, site: s, env: env, image: s.Candidate.Image, result: engine.CommandResult{State: engine.CommandCreated, Code: -1}}
+	r.until, _ = ctx.Deadline()
 	l.step("create", r.line())
 	if run.Args[0] == l.missing {
 		return engine.ErrProgramMissing

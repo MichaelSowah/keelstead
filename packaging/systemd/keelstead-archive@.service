@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Keelstead one-shot reading of an uploaded archive
+# Leave no failed unit behind when an archive was refused halfway.
+CollectMode=inactive-or-failed
+[Service]
+ExecStart=/usr/local/bin/keelstead-agent archive-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+DynamicUser=yes
+User=ks-archive
+# Its whole file system is an empty folder and this program. A read-only
+# TemporaryFileSystem=/ would do nothing here: systemd drops it, because
+# DynamicUser=yes already sets another rule for the same path.
+RootDirectory=/run/keelstead-archive
+BindReadOnlyPaths=/usr/local/bin/keelstead-agent
+# The archive waits in memory, in the one place that can be written.
+TemporaryFileSystem=/work:mode=1777,size=101M,nr_inodes=16,noexec,nosuid,nodev
+Environment=TMPDIR=/work
+# DynamicUser=yes brings its own /tmp and /var/tmp, and they have no limit.
+InaccessiblePaths=/tmp /var/tmp
+TemporaryFileSystem=/run:ro /dev/shm:ro /dev/mqueue:ro
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# The connection to the agent was opened by systemd. No new one of any kind.
+RestrictAddressFamilies=none
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+MemoryMax=384M
+MemorySwapMax=0
+Environment=GOMEMLIMIT=200MiB
+TasksMax=24
+Nice=10
+LimitCORE=0
+LimitFSIZE=100M
+RuntimeMaxSec=10min
+TimeoutStopSec=1s

@@ -35,10 +35,12 @@ type Tree struct {
 	// both as they were saved with the version.
 	Folders  string `json:",omitzero"`
 	Commands string `json:",omitzero"`
-	// Origin and Revision say where the files came from, such as a commit. They
-	// do not make another version.
+	// Origin and Revision say where the files came from, such as a commit. Name
+	// is the ZIP, or the repository of the commit. They do not make another
+	// version.
 	Origin   string `json:",omitzero"`
 	Revision string `json:",omitzero"`
+	Name     string `json:",omitzero"`
 	// Key names the folders per version, and Contents is what its containers
 	// get. Both exist once the version has started on this server.
 	Key      string `json:",omitzero"`
@@ -358,4 +360,13 @@ func (e FilesError) Error() string {
 		return "a command that creates files did not end well, so this version did not start; the result of the change shows its output"
 	}
 	return string(e)
+}
+
+// Source says where the next files of a site come from. Without a repository
+// only a ZIP or CI brings them.
+type Source struct {
+	Repository string `json:"repository,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	// Folder is the project inside the repository or ZIP, empty at the top.
+	Folder string `json:"projectFolder,omitempty"`
 }

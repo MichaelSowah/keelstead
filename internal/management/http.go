@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type caddyListener struct {
@@ -99,6 +101,44 @@ func managementHTTP(api, pages http.Handler) http.Handler {
 	})
 }
 
+const (
+	// pieceTime is how long a piece of a ZIP can take on a slow line.
+	pieceTime = 30 * time.Second
+	// openPieces is how many can come at once. Two uploads can go on, each with
+	// one piece at a time, and one more of each can still be on its way out.
+	openPieces = 4
+)
+
+// pieceHTTP gives a piece of a ZIP more time to arrive than any other request.
+// The service cannot know yet who sends it, so only a few have this time. The
+// others hear at once that they have to wait, and no other request does.
+func pieceHTTP(next http.Handler, limit time.Duration) http.Handler {
+	slots := make(chan struct{}, openPieces)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/") || !strings.Contains(r.URL.Path, "/pieces/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": "busy", "requestId": uuid.NewString(), "retryAfterSeconds": 1})
+			return
+		}
+		c := http.NewResponseController(w)
+		until := time.Now().Add(limit)
+		_ = c.SetReadDeadline(until)
+		_ = c.SetWriteDeadline(until.Add(Deadline + 2*time.Second))
+		next.ServeHTTP(w, r)
+	})
+}
+
 func Run(ctx context.Context, version string, pages http.Handler) error {
 	api, e := identity(account)
 	if e != nil || os.Geteuid() != int(api.UID) || os.Getegid() != int(api.GID) {
@@ -129,7 +169,7 @@ func Run(ctx context.Context, version string, pages http.Handler) error {
 		return err
 	}
 	call := func(r *Request) Response { return exchange(Control, version, r) }
-	srv := http.Server{Handler: previewHTTP(call, managementHTTP(sessionHTTP(call), pages)), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	srv := http.Server{Handler: previewHTTP(call, managementHTTP(pieceHTTP(sessionHTTP(call), pieceTime), pages)), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

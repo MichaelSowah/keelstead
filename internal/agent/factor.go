@@ -169,19 +169,22 @@ func (a *authenticator) upgradeRequired(ctx context.Context) management.Response
 	return res
 }
 
-// credentialRefusal is the one rule for credentials of private images: the
-// dashboard may save one, or look up or deploy an image with one, only while
-// two-factor login is on. An empty code allows it.
+// credentialRefusal is the one rule for credentials of private images, and for
+// the tokens of GitHub and Composer hosts: the dashboard may save one, or look
+// up or fetch something with one, only while two-factor login is on. An empty
+// code allows it.
 //
 // Call it inside the transaction that accepts the request, so that turning
 // two-factor login off cannot slip in between. Rollback, restart, limits,
 // backup and CI never ask. The site must stay repairable.
 //
-// Every job that can write a credential is named "credential-*". dropFactor
-// waits for those, and for no others. No terminal command writes one. Taking
+// Every job that can write a credential is named "credential-*" or "access-*".
+// dropFactor waits for those, and for no others. No terminal command writes one. Taking
 // two-factor login away in the terminal, and a restore on a new server, leave
 // credentials without it: they stay locked here until it is on again, and
-// only the list and removing one keep working.
+// only the list and removing one keep working. Removing a token of GitHub or a
+// Composer host then needs the password alone, and also a code while two-factor
+// login is on. See management.CodeWhileOn.
 func (a *authenticator) credentialRefusal(ctx context.Context, q retryReader) (management.Response, error) {
 	f, err := a.s.factor(ctx, q)
 	if err != nil || f.on {
@@ -428,7 +431,7 @@ func (a *authenticator) storedCredentials(ctx context.Context) (management.Respo
 }
 
 // credentialOps matches every job that can store a credential.
-const credentialOps = "operation GLOB 'credential-*'"
+const credentialOps = "(operation GLOB 'credential-*' OR operation GLOB 'access-*')"
 
 // dropFactor turns two-factor login off after password and code were right.
 // Any refusal rolls back, so the code stays good.

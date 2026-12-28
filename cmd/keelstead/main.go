@@ -107,6 +107,9 @@ var usage = `Keelstead — single-server host management
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
   keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
+  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
+  keelstead site files list DOMAIN
+  keelstead site files show DOMAIN ID
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -280,6 +283,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		if len(args) > 1 && args[1] == "commands" {
 			return commandsCommand(args[2:], out, errs, host.Sites())
 		}
+		if len(args) > 1 && args[1] == "files" {
+			return filesCommand(args[2:], out, errs, host.Sites())
+		}
 		if len(args) > 1 && args[1] == "cron" {
 			return cronCommand(args[2:], out, errs, host.Sites())
 		}
@@ -381,7 +387,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
+			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

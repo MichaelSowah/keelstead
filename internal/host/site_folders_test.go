@@ -19,12 +19,12 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-func keptRow(path string, leave ...string) management.FolderSetting {
-	return management.FolderSetting{Path: path, Kind: management.KeptFolder, LeaveOut: append([]string{}, leave...)}
+func keptRow(path string, leave ...string) management.WritableFolder {
+	return management.WritableFolder{Path: path, Kind: management.KeptFolder, LeaveOut: append([]string{}, leave...)}
 }
 
-func versionRow(path string) management.FolderSetting {
-	return management.FolderSetting{Path: path, Kind: management.VersionFolder, LeaveOut: []string{}}
+func versionRow(path string) management.WritableFolder {
+	return management.WritableFolder{Path: path, Kind: management.VersionFolder, LeaveOut: []string{}}
 }
 
 func (h *filesLab) folders() management.FolderState {
@@ -61,7 +61,7 @@ func TestFolderPage(t *testing.T) {
 		_, _, err := h.ManagementDeployment(t.Context(), s.ID, op, in)
 		return err
 	}
-	for code, rows := range map[string][]management.FolderSetting{
+	for code, rows := range map[string][]management.WritableFolder{
 		"writable_nested":  {keptRow("storage"), versionRow("storage/app")},
 		"writable_served":  {keptRow("public")},
 		"writable_vendor":  {keptRow("vendor/x")},
@@ -70,18 +70,18 @@ func TestFolderPage(t *testing.T) {
 	} {
 		refusedWith(t, send(management.SaveFolders, management.Selection{Folders: rows}), code)
 	}
-	refusedWith(t, send(management.SaveFolders, management.Selection{Folders: []management.FolderSetting{keptRow("public/storage")}}), "writable_file")
+	refusedWith(t, send(management.SaveFolders, management.Selection{Folders: []management.WritableFolder{keptRow("public/storage")}}), "writable_file")
 	refusedWith(t, send(management.DeleteFolder, management.Selection{Path: "storage"}), "writable_used")
 	refusedWith(t, send(management.DeleteFolder, management.Selection{Path: "bootstrap/cache"}), "not_found")
 
-	in := management.Selection{Folders: []management.FolderSetting{versionRow("bootstrap/cache"), keptRow("public/media", "cache")}}
+	in := management.Selection{Folders: []management.WritableFolder{versionRow("bootstrap/cache"), keptRow("public/media", "cache")}}
 	p, _, err := h.ManagementDeployment(t.Context(), s.ID, management.SaveFolders, in)
 	must(t, err)
 	if len(management.Requires(p)) != 0 || len(p.Folders) != 2 || !p.Folders[1].Public || len(p.Unused) != 1 || p.Unused[0].Path != "storage" {
 		t.Fatalf("%+v %+v", p.Folders, p.Unused)
 	}
 	j, r := reviewDeployment(t, h.SiteManager, s, management.SaveFolders, in)
-	first, a := reviewDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{}})
+	first, a := reviewDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{}})
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Success, Info: "complete"}) || h.Recover(j) != out {
 		t.Fatal(out)
 	}
@@ -136,11 +136,11 @@ func TestFolderPage(t *testing.T) {
 	}
 	j, r = reviewDeployment(t, h.SiteManager, s, management.DeleteFolder, drop)
 	// It cannot be used again in the meantime without a new review.
-	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{keptRow("storage")}})
+	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{keptRow("storage")}})
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || out.Info != "writable_used" {
 		t.Fatal(out)
 	}
-	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{versionRow("bootstrap/cache")}})
+	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{versionRow("bootstrap/cache")}})
 	j, r = reviewDeployment(t, h.SiteManager, s, management.DeleteFolder, drop)
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out != (agent.Result{State: agent.Success, Info: "complete"}) || h.Recover(j) != out {
 		t.Fatal(out)
@@ -162,7 +162,7 @@ func TestFolderDeletionStops(t *testing.T) {
 	cache := []site.Folder{{Path: "bootstrap/cache"}}
 	h.deploy(commitOf(t, h.SiteManager, "two", cache...))
 	s := h.deploy(commitOf(t, h.SiteManager, "three", cache...))
-	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{versionRow("bootstrap/cache")}})
+	applyDeployment(t, h.SiteManager, s, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{versionRow("bootstrap/cache")}})
 	kept := filepath.Join(h.host.sites, s.ID, s.ID, keptFolders)
 	must(t, os.Rename(filepath.Join(kept, "storage"), filepath.Join(kept, unmade+"left")))
 	applyDeployment(t, h.SiteManager, s, management.DeleteFolder, management.Selection{Path: "storage"})
@@ -182,7 +182,7 @@ func TestFolderPageOfOthers(t *testing.T) {
 	if err != nil || state.Reason != "files_image" || state.Folders == nil || state.Upgrade != "" {
 		t.Fatalf("%+v %v", state, err)
 	}
-	_, _, err = h.ManagementDeployment(t.Context(), s.ID, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{keptRow("storage")}})
+	_, _, err = h.ManagementDeployment(t.Context(), s.ID, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{keptRow("storage")}})
 	refusedWith(t, err, "files_image")
 	old := setupHostLab(t, 32)
 	_, err = old.Create(site.Spec{Domain: "new.test", Type: "php", Health: "/", Port: 8080})

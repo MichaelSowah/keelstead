@@ -45,15 +45,11 @@ func nextTree(db *inventory.Store, s site.Site) (folders, commands string, err e
 	return site.EncodeFolders(inventory.ListedFolders(list)), site.EncodeCommands(set.Files), nil
 }
 
-func folderSetting(f inventory.SiteFolder) management.FolderSetting {
-	kind := management.VersionFolder
-	if f.Kept {
-		kind = management.KeptFolder
-	}
-	return management.FolderSetting{Path: f.Path, Kind: kind, LeaveOut: append([]string{}, f.LeaveOut...)}
+func folderSetting(f inventory.SiteFolder) management.WritableFolder {
+	return management.NewFolder(f.Folder, f.LeaveOut)
 }
 
-func siteFolders(rows []management.FolderSetting) (list []inventory.SiteFolder) {
+func siteFolders(rows []management.WritableFolder) (list []inventory.SiteFolder) {
 	for _, r := range rows {
 		list = append(list, inventory.SiteFolder{Folder: site.Folder{Path: r.Path, Kept: r.Kind == management.KeptFolder}, LeaveOut: r.LeaveOut, Listed: true})
 	}
@@ -104,7 +100,7 @@ func folderRows(s site.Site, files tree.List, list []inventory.SiteFolder) []man
 	now, _ := s.Active.WritableFolders()
 	rows := []management.FolderRow{}
 	for _, f := range list {
-		row := management.FolderRow{FolderSetting: folderSetting(f), Used: slices.Contains(now, f.Folder)}
+		row := management.FolderRow{WritableFolder: folderSetting(f), Used: slices.Contains(now, f.Folder)}
 		if s.Active.FromFiles() {
 			// An address that cannot be protected is public too. The next start
 			// refuses it.

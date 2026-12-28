@@ -54,7 +54,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Domain == "" {
 		return b, nil
 	}
-	if management.CredentialAction(r.Operation) {
+	if management.SecretAction(r.Operation) {
 		b.Environment = h.ID
 		return b, nil
 	}
@@ -304,6 +304,12 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 				result = deploymentRefusal(e)
 				return nil
 			}
+		} else if management.AccessAction(r.Operation) {
+			p, _, e := m.accessReview(ctx, db, h, h.ID, r.Operation, *r.Selection)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = deploymentRefusal(e)
+				return nil
+			}
 		} else if r.Operation == "setup" {
 			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
 			if e != nil || p.Plan != r.PlanDigest {
@@ -403,6 +409,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			result = m.credentialRequest(ctx, db, r)
 			return nil
 		}
+		if management.AccessAction(r.Operation) {
+			result = m.accessRequest(ctx, db, r)
+			return nil
+		}
 		if r.Operation == copyAction {
 			result = m.uploadRequest(ctx, db, j, r)
 			return nil
@@ -497,7 +507,7 @@ func deploymentRefusal(err error) agent.Result {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 		switch code {
-		case "credential_exists":
+		case "credential_exists", "access_exists", "prepared_changed":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
@@ -526,6 +536,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.saveCommands(ctx, r)
 	case management.SaveFolders:
 		err = m.saveFolders(ctx, r)
+	case management.SaveSource:
+		err = m.saveSource(ctx, r)
 	case management.SaveCron, management.RemoveCron, management.PauseCron, management.ResumeCron:
 		err = m.changeCron(ctx, r)
 	case management.ApplicationPassword:
@@ -1011,7 +1023,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || management.CronAction(op) && entry.Operation == inventory.CronOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
@@ -1142,6 +1154,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		return err
 	}
 	defer q.Close()
+	// Checks of files go on without a page, and end with the agent.
+	checking, stopChecking := context.WithCancel(ctx)
+	checked := make(chan struct{})
+	go func() {
+		defer close(checked)
+		tick := time.NewTicker(time.Hour)
+		defer tick.Stop()
+		m.serveFiles(checking, tick.C)
+	}()
+	defer func() { stopChecking(); <-checked }()
 	if l == production {
 		optional, cancel := context.WithCancel(ctx)
 		stopped := make(chan struct{})

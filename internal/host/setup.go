@@ -11,6 +11,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
@@ -34,8 +37,14 @@ type siteTools struct {
 	points   func(ctx context.Context, name string) (string, error)
 	// additions gives a version from files more than its code and folders.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
-	// fileCommands runs the commands that create the files of a new version.
-	fileCommands func(context.Context, *inventory.Store, fileRun) error
+	// github answers in place of GitHub, and archives in place of the helper that
+	// reads them. Only tests set them, so nothing else can change an address.
+	github   http.RoundTripper
+	archives func(context.Context) (io.ReadWriteCloser, error)
+	// images are the PHP images of this release, and packages installs the
+	// packages of a project. Only tests set them.
+	images   func() []engine.PHPImage
+	packages func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error)
 	// partial lets a test save or retire a site although its files are not in
 	// a backup yet. It goes away in Step E of v0.4.5.
 	partial bool

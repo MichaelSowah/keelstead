@@ -50,7 +50,7 @@ func TestKeptFolderCopy(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			h := newFilesLab(t)
 			prod := h.deploy(commitOf(t, h.SiteManager, "one"))
-			applyDeployment(t, h.SiteManager, prod, management.SaveFolders, management.Selection{Folders: []management.FolderSetting{keptRow("storage", "logs", "framework/cache"), versionRow("bootstrap/cache")}})
+			applyDeployment(t, h.SiteManager, prod, management.SaveFolders, management.Selection{Folders: []management.WritableFolder{keptRow("storage", "logs", "framework/cache"), versionRow("bootstrap/cache")}})
 			b, err := h.CloneBaseline(prod.Domain, stageTarget, prod.Revision, "")
 			must(t, err)
 			st, err := h.AllocateStaging(t.Context(), prod.Domain, stageTarget, b.ID)

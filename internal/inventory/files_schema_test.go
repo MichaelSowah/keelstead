@@ -20,7 +20,7 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
-var filesTables = []string{"file_sources", "release_files", "migration_files", "prepared_files", "site_folders", "file_command_sets", "access_secrets", "file_command_runs"}
+var filesTables = []string{"file_sources", "release_files", "migration_files", "prepared_files", "site_folders", "file_command_sets", "access_secrets", "access_uses", "file_command_runs"}
 
 var (
 	treeA, treeB = strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -28,12 +28,12 @@ var (
 )
 
 const (
-	addReleaseFiles = "INSERT INTO release_files(job_id,files,folders,commands,origin,revision) VALUES(?,?,'[]','','github',?)"
-	addPrepared     = "INSERT INTO prepared_files(id,site_id,origin,revision,image,size,sha256,state) VALUES(?,?,'zip','','x',10,'',?)"
+	addReleaseFiles = "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,'[]','','github',?,'shop/app')"
+	addPrepared     = "INSERT INTO prepared_files(id,site_id,origin,revision,name,folder,image,size,sha256,state) VALUES(?,?,'zip','','shop.zip','','x',10,'',?)"
 	addFolder       = "INSERT INTO site_folders(site_id,path,kept,listed) VALUES(?,?,?,1)"
 	addFileCommands = "INSERT INTO file_command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,'{}',1)"
 	addFileRun      = "INSERT INTO file_command_runs(id,job_id,site_id,folders,number,command,state) VALUES(?,?,?,?,?,'php one',?)"
-	addAccess       = "INSERT INTO access_secrets(id,kind,name,username) VALUES(?,?,?,'')"
+	addAccess       = "INSERT INTO access_secrets(id,kind,name) VALUES(?,?,?)"
 )
 
 // fillFiles gives a site one row in each of its tables.
@@ -49,6 +49,9 @@ func fillFiles(t *testing.T, s *Store, item site.Site) string {
 	r.must(addFolder, item.ID, "storage", 1)
 	r.must(addFileCommands, item.ID, 1, job)
 	r.must(addFileRun, uuid.NewString(), job, item.ID, treeB, 1, "planned")
+	host := uuid.NewString()
+	r.must(addAccess, host, "composer", host)
+	r.must("INSERT INTO access_uses(site_id,access_id) VALUES(?,?)", item.ID, host)
 	return job
 }
 
@@ -226,6 +229,10 @@ func TestFilesTablesRefuse(t *testing.T) {
 		"a migration that creates files":    r.add(addFileRun, uuid.NewString(), job, a.ID, treeB, 0, "planned"),
 		"too much output":                   r.add("UPDATE file_command_runs SET output=?", strings.Repeat("é", 32769)),
 		"a second token of one owner":       r.add(addAccess, uuid.NewString(), "github", "shop"),
+		"a check of a token without a date": r.add("UPDATE access_secrets SET result='ok'"),
+		"a sentence as the result":          r.add("UPDATE access_secrets SET checked_at='t',result='GitHub said no'"),
+		"a use of no access secret":         r.add("INSERT INTO access_uses(site_id,access_id) VALUES(?,?)", a.ID, uuid.NewString()),
+		"an access secret that is in use":   r.add("DELETE FROM access_secrets WHERE id IN (SELECT access_id FROM access_uses)"),
 		"an unknown kind of access":         r.add(addAccess, uuid.NewString(), "gitlab", "shop"),
 	} {
 		if err == nil {
@@ -257,7 +264,7 @@ func TestFilesTablesPurge(t *testing.T) {
 	}
 	var access int
 	workerCheck(t, tx.QueryRow("SELECT count(*) FROM access_secrets").Scan(&access))
-	if access != 1 {
+	if access != 3 {
 		t.Fatal("a site took the access secrets with it")
 	}
 }
@@ -303,12 +310,12 @@ func TestFilesRecords(t *testing.T) {
 	records, err := s.BackupRecords(t.Context(), shop)
 	workerCheck(t, err)
 	for _, name := range filesTables {
-		local := name == "prepared_files" || name == "file_command_runs" || name == "access_secrets" || name == "migration_files"
+		local := name == "prepared_files" || name == "access_secrets" || name == "access_uses" || name == "file_command_runs" || name == "migration_files"
 		if len(records[name]) == 1 == local {
 			t.Error(name, len(records[name]))
 		}
 	}
-	if row := records["release_files"][0]; row["files"] != treeA || row["contents"] != nil || row["key"] != nil {
+	if row := records["release_files"][0]; row["files"] != treeA || row["name"] != "shop/app" || row["contents"] != nil || row["key"] != nil {
 		t.Fatal("a backup names folders of this server", row)
 	}
 }

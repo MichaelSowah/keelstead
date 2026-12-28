@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -42,6 +43,25 @@ func laravel(t *testing.T, d *setupDocker) {
 			}
 			if m.Target == "/app/storage" {
 				must(t, os.WriteFile(filepath.Join(m.Source, "touched"), []byte(r.line()), 0600))
+			}
+		}
+		return ended(0)
+	}
+}
+
+// makingFiles calls do once for each run of the commands that create files, inside
+// the first one. That one fails if do returns an error.
+func (h *setupHost) makingFiles(t *testing.T, do func(run fileRun, until time.Time) error) {
+	h.docker.deploy.inside = func(r *labRun) engine.CommandResult {
+		list, err := r.site.Candidate.Tree.FileCommands()
+		if r.Use == filesUse && err == nil && slices.Equal(r.Args, list[0].Words) {
+			run := fileRun{site: r.site, env: r.env, commands: list}
+			db, err := sql.Open("sqlite", h.host.database())
+			must(t, err)
+			defer db.Close()
+			must(t, db.QueryRow("SELECT job_id FROM file_command_runs WHERE id=?", r.ID).Scan(&run.job))
+			if do(run, r.until) != nil {
+				return ended(1)
 			}
 		}
 		return ended(0)

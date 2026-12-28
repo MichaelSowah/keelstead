@@ -496,14 +496,16 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 	}
 	var runs []fileRun
 	var fail error
-	h.tools.fileCommands = func(ctx context.Context, db *inventory.Store, run fileRun) error {
+	h.makingFiles(t, func(run fileRun, until time.Time) error {
 		runs = append(runs, run)
-		open, err := db.OpenCommands()
-		must(t, err)
-		if !open[run.job] {
-			t.Error("no open job", run.job)
-		}
-		if until, ok := ctx.Deadline(); !ok || time.Until(until) < 59*time.Minute || time.Until(until) > time.Hour {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			open, err := db.OpenCommands()
+			if !open[run.job] {
+				t.Error("no open job", run.job)
+			}
+			return err
+		}))
+		if time.Until(until) < 59*time.Minute || time.Until(until) > time.Hour {
 			t.Error("not the time of the commands", time.Until(until))
 		}
 		if len(run.commands) != 2 || run.commands[1].Words[2] != "view:cache" || run.commands[1].Duration() != 30*time.Minute {
@@ -513,7 +515,7 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 			t.Error(err)
 		}
 		return fail
-	}
+	})
 	once := func(name string) fileRun {
 		t.Helper()
 		if len(runs) != 1 {
@@ -582,7 +584,7 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 			defer labSQL(t, h.SiteManager, "DELETE FROM private_sites")
 			fail = errors.New("not today")
 			err := h.PutOnline(t.Context(), h.domain, "shop.example.com", s.Revision)
-			if !errors.Is(err, fail) {
+			if !errors.Is(err, site.FilesCommand) {
 				t.Fatal(err)
 			}
 			fail = nil
@@ -595,7 +597,7 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 			m := h.SiteManager
 			m.router = &routeLab{testRoutes: h.router.(*testRoutes)}
 			err := m.ChangeMainName(t.Context(), h.domain, "other.test", s.Revision)
-			if !errors.Is(err, fail) {
+			if !errors.Is(err, site.FilesCommand) {
 				t.Fatal(err)
 			}
 			fail = nil
@@ -630,7 +632,7 @@ func TestFileCommandsHaveAJob(t *testing.T) {
 		return jobOf(t, h.SiteManager, job)
 	}
 	fail = errors.New("the command failed")
-	if err := ask(); !errors.Is(err, fail) {
+	if err := ask(); !errors.Is(err, site.FilesCommand) {
 		t.Fatal(err)
 	}
 	if got := steps(once("failed").job); got != "site.files failed" {
@@ -678,10 +680,10 @@ func TestLeftTemporaryFolders(t *testing.T) {
 		return site.Addition{Temporary: "/keelstead/tmp"}, nil
 	}
 	var job, folder string
-	h.tools.fileCommands = func(_ context.Context, _ *inventory.Store, run fileRun) error {
+	h.makingFiles(t, func(run fileRun, _ time.Time) error {
 		job, folder = run.job, h.mount(run.site.Candidate, "/keelstead/tmp")
 		panic("killed")
-	}
+	})
 	s := h.deploy(commitOf(t, h.SiteManager, "one"))
 	r := commitOf(t, h.SiteManager, "two")
 	r.Tree.Commands = cacheCommands
@@ -743,11 +745,9 @@ func TestFoldersStop(t *testing.T) {
 	r.Tree.Commands = cacheCommands
 	var ran int
 	kill := true
-	h.tools.fileCommands = func(_ context.Context, db *inventory.Store, run fileRun) error {
+	h.makingFiles(t, func(run fileRun, _ time.Time) error {
 		ran++
-		s := run.site
-		saved, err := db.Site(s.Domain)
-		must(t, err)
+		s, saved := run.site, h.now()
 		if saved.Candidate.Tree != s.Candidate.Tree || s.Candidate.Tree.Contents == "" || saved.Candidate.Step != "creating" || h.docker.creates != 0 {
 			t.Fatal("the list was not saved before the commands", saved.Candidate)
 		}
@@ -756,7 +756,7 @@ func TestFoldersStop(t *testing.T) {
 			panic("killed")
 		}
 		return nil
-	}
+	})
 	func() {
 		defer func() {
 			if recover() != "killed" {
@@ -865,7 +865,7 @@ func TestFoldersAreWritten(t *testing.T) {
 	r := commitOf(t, h.SiteManager, "two")
 	r.Tree.Commands = cacheCommands
 	ran, after := false, false
-	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { ran = true; return nil }
+	h.makingFiles(t, func(fileRun, time.Time) error { ran = true; return nil })
 	flushFolder = func(f *os.File) error {
 		if ran {
 			after = true
@@ -994,13 +994,13 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.tools.partial = true
 	lab := &filesLab{h, t, prod.Domain}
 	made := 0
-	h.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, run fileRun) error {
+	h.makingFiles(t, func(_ fileRun, until time.Time) error {
 		made++
-		if until, _ := ctx.Deadline(); time.Until(until) < 59*time.Minute {
+		if time.Until(until) < 59*time.Minute {
 			t.Error("a promotion does not wait for the commands", time.Until(until))
 		}
 		return nil
-	}
+	})
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
 	one.Image, two.Image = prod.Active.Image, prod.Active.Image
 	h.madeFromFiles(t, prod, one)
@@ -1087,7 +1087,7 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
 		t.Fatal(out)
 	}
-	if got := started(); !slices.Equal(got, []string{migrateLine, clearLine, syncLine}) {
+	if got := started(); !slices.Equal(got, []string{configLine, viewLine, migrateLine, clearLine, syncLine}) {
 		t.Fatal(got)
 	}
 	if made != 1 {
@@ -1123,9 +1123,6 @@ func TestPrepareFilesEntry(t *testing.T) {
 	h := newFilesLab(t)
 	good := FileSource{Origin: "ci", Revision: strings.Repeat("a", 40), Size: 3, SHA256: strings.Repeat("b", 64)}
 	body := strings.NewReader("abc")
-	if _, err := h.PrepareFiles(t.Context(), h.domain, good, body); !errors.Is(err, agent.Refusal(site.FilesBuild)) || body.Len() != 3 {
-		t.Fatal(err, body.Len())
-	}
 	for name, change := range map[string]func(*FileSource){
 		"origin": func(f *FileSource) { f.Origin = "ftp" }, "commit": func(f *FileSource) { f.Revision = "main" },
 		"no commit": func(f *FileSource) { f.Revision = "" }, "size": func(f *FileSource) { f.Size = 0 },

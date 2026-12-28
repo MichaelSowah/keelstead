@@ -756,6 +756,32 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 - **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
 - **After a restore** the commands wait until you save them again.
 
+## PHP files
+
+**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. They put nothing online.
+
+```bash
+# The newest commit of the saved repository and branch
+keelstead site files prepare orders.example.com
+# One commit, or a ZIP that is on this server
+keelstead site files prepare orders.example.com --commit=FULL_COMMIT_ID
+keelstead site files prepare orders.example.com --zip=/root/orders.zip --php=8.5 --keep=storage --writable=bootstrap/cache
+keelstead site files list orders.example.com
+```
+
+| Command | What it does |
+|---|---|
+| `keelstead site files prepare DOMAIN` | Get the files, unpack and check them, install packages and print what was found. Press Ctrl-C to stop. |
+| `keelstead site files list DOMAIN` | Print the source of the site and its checks. |
+| `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
+
+- `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
+- For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
+- A check ends after 24 hours. A site keeps its two newest finished ones.
+- The same commit with the same PHP image is not prepared twice.
+- One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
+- The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. The dashboard cannot.
+
 ## Cron jobs
 
 **New in v0.4.4.** [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) are created and changed in the dashboard. They need [schema 32](#inventory-schema-32). `JOB` is the name of a job, in quotes if it has spaces.

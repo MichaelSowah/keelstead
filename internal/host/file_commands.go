@@ -46,11 +46,7 @@ func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s sit
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.Candidate.Tree.CommandTime())
 	defer cancel()
-	if m.tools.fileCommands != nil {
-		err = m.tools.fileCommands(ctx, db, run)
-	} else {
-		err = m.runFiles(ctx, db, run)
-	}
+	err = m.runFiles(ctx, db, run)
 	if !starts {
 		err = errors.Join(err, db.EndFiles(run.job, err == nil))
 	}
