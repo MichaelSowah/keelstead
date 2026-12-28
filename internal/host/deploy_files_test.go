@@ -544,6 +544,9 @@ func TestContinueRepeatsForOtherFiles(t *testing.T) {
 	}
 	c := x.checked(t, id, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("two", nil)))})
 	p, j, r := x.review(t, id, "setup-continue", &management.Setup{Prepared: c.ID})
+	if !p.Migrate || !p.WithoutFiles {
+		t.Fatal("does not say that the backup lacks the kept folder", p.Migrate, p.WithoutFiles)
+	}
 	for _, stage := range []string{"check", "migrate", "online"} {
 		if !slices.Contains(p.Stages, stage) {
 			t.Fatalf("no %s in %q", stage, p.Stages)
