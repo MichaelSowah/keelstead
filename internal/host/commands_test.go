@@ -953,6 +953,51 @@ func TestReviewNamesFinishedCommands(t *testing.T) {
 	if list := h.finished(t, s, "update", management.Selection{Digest: updateDigest, Omit: []int{0}}); !slices.Equal(list, []int{0, 1}) {
 		t.Fatal("left out", list)
 	}
+	// The newest run decides. One that was left out, never came or had no program
+	// says nothing.
+	killed := engine.CommandResult{State: engine.CommandDone, Code: 255}
+	for i, step := range []struct {
+		line string
+		end  engine.CommandResult
+		omit []int
+		want []int
+	}{
+		{migrateLine, ended(1), nil, []int{1}},
+		{syncLine, ended(3), []int{0}, []int{1}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+		{syncLine, ended(3), []int{0, 1}, []int{0, 1}},
+		{migrateLine, killed, nil, []int{1}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+		{clearLine, killed, nil, []int{0}},
+		{syncLine, ended(3), nil, []int{0, 1}},
+	} {
+		h.docker.deploy.did = fails(step.line, step.end)
+		if _, out := h.update(t, s, management.Selection{Digest: updateDigest, Backup: !slices.Contains(step.omit, 0), Omit: step.omit}); out.State != agent.Failed {
+			t.Fatal(i, out)
+		}
+		if list := h.finished(t, s, "update", in); !slices.Equal(list, step.want) {
+			t.Fatal(i, list)
+		}
+	}
+	h.docker.deploy.did = nil
+	// A copy or a restored site has a database of its own. Nothing ran there.
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		set, err := db.Commands(s.ID)
+		must(t, err)
+		all, err := set.List()
+		must(t, err)
+		c := site.Candidate{Image: stageRepo + "@" + updateDigest}
+		if list, err := db.FinishedCommands(s, c, "", all); err != nil || len(list) != 2 {
+			t.Fatal(list, err)
+		}
+		other := s
+		other.Database.ID = uuid.NewString()
+		list, err := db.FinishedCommands(other, c, "", all)
+		if list != nil {
+			t.Fatal("another database", list)
+		}
+		return err
+	}))
 	// Other code, and another command in the same place.
 	if list := h.finished(t, s, "update", management.Selection{Digest: secondDigest, Backup: true}); list != nil {
 		t.Fatal(list)
@@ -968,6 +1013,39 @@ func TestReviewNamesFinishedCommands(t *testing.T) {
 	if list := h.finished(t, s, "update", in); !slices.Equal(list, []int{2}) {
 		t.Fatal("another migration", list)
 	}
+}
+
+// The migration of a promotion can fail before there is a release that tells its
+// code. A run that ended well before it is then no longer the last word.
+func TestFailedPromotionIsTheNewestRun(t *testing.T) {
+	h, prod, st := stagedLab(t)
+	in := management.Selection{Digest: secondDigest, Backup: true}
+	h.docker.deploy.did = fails(syncLine, ended(3))
+	if _, out := h.update(t, prod, in); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	h.docker.deploy.did = nil
+	st = h.stageLaunch(t, st, secondDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	seen := func(want ...int) {
+		t.Helper()
+		for _, op := range []string{"update", "stage-promote"} {
+			choice := in
+			if op != "update" {
+				choice = management.Selection{}
+			}
+			if list := h.finished(t, prod, op, choice); !slices.Equal(list, want) {
+				t.Fatal(op, list)
+			}
+		}
+	}
+	seen(0, 1)
+	h.docker.deploy.did = fails(migrateLine, ended(1))
+	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	seen(1)
 }
 
 func onStage(st site.Site, omit ...int) management.Selection {
