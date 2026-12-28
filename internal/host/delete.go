@@ -43,7 +43,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 		recovering := p.ID != ""
 		// A long-running job must not leave a host-wide retirement pending.
 		if !recovering {
-			if err = db.CheckRetirement(s); err != nil {
+			if err = errors.Join(m.checkSaved(db, s.ID), db.CheckRetirement(s)); err != nil {
 				return err
 			}
 		}
@@ -88,7 +88,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 			}
 			defer d.Close()
 			if s.Candidate.Open() {
-				if err = removeCandidate(db, d, s, "discarded"); err != nil {
+				if err = m.removeCandidate(db, d, s, "discarded"); err != nil {
 					return err
 				}
 			}

@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"time"
 
@@ -197,10 +196,8 @@ func (m SiteManager) cleanFiles(ctx context.Context) error {
 	kept := map[string]int{}
 	var gone []checkFile
 	var drop []string
-	live := false
 	for _, c := range checks {
 		if c.live {
-			live = true
 			delete(rows, c.rec.View.ID) // It can be the last moment of its check.
 			continue
 		}
@@ -234,7 +231,7 @@ func (m SiteManager) cleanFiles(ctx context.Context) error {
 			return errors.Join(err, ctx.Err())
 		}
 	}
-	if e = m.cleanTrees(ctx, gone, live); e != nil {
+	if e = m.cleanTrees(ctx, gone); e != nil {
 		return errors.Join(err, e)
 	}
 	for _, c := range gone {
@@ -256,8 +253,6 @@ func (m SiteManager) preparedRows(ctx context.Context) (ready []inventory.Prepar
 	return
 }
 
-var draftName = regexp.MustCompile(`^\.new-[0-9a-f-]{36}$`)
-
 // namedTrees are the files that a version or a check still needs. The caller
 // holds the lock of the files, so no check can use some again meanwhile.
 func (m SiteManager) namedTrees(ctx context.Context, gone []checkFile) ([]string, error) {
@@ -275,8 +270,9 @@ func (m SiteManager) namedTrees(ctx context.Context, gone []checkFile) ([]string
 }
 
 // cleanTrees removes the files of these checks unless something else names
-// them, and what a stopped process left without a name.
-func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile, live bool) error {
+// them, and what a stopped process left without a name. A draft that somebody
+// works on stays: the package tree knows it.
+func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile) error {
 	l := m.host
 	root := l.treeRoot()
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
@@ -297,7 +293,7 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile, live bool
 	if err != nil {
 		return err
 	}
-	trees, drafts, err := tree.Trees(root)
+	trees, _, err := tree.Trees(root)
 	if err != nil {
 		return err
 	}
@@ -314,13 +310,7 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile, live bool
 			err = errors.Join(err, removeTree(filepath.Join(root, name)))
 		}
 	}
-	for _, name := range drafts {
-		st, e := os.Lstat(filepath.Join(root, name))
-		if e == nil && draftName.MatchString(name) && (!live || time.Since(st.ModTime()) >= waitingTime) {
-			err = errors.Join(err, removeTree(filepath.Join(root, name)))
-		}
-	}
-	return err
+	return errors.Join(err, tree.Sweep(root))
 }
 
 // removeTree takes the list away first, so that a tree which is only half

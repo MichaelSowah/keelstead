@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A version from files has no code in its image. Keelstead shows the files to
@@ -52,6 +53,38 @@ func (t Tree) same(o Tree) bool {
 	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands
 }
 
+// EncodeCommands returns the one text for the commands that create files.
+func EncodeCommands(list []Command) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
+}
+
+// FileCommands reads the commands that create files and checks them again. They
+// follow the rules of the deploy commands, and start at number 1.
+func (t Tree) FileCommands() ([]NumberedCommand, error) {
+	if t.Commands == "" {
+		return nil, nil
+	}
+	var set CommandSet
+	if err := json.Unmarshal([]byte(t.Commands), &set.Commands); err != nil || EncodeCommands(set.Commands) != t.Commands {
+		return nil, errors.New("invalid commands that create files")
+	}
+	return set.List()
+}
+
+// CommandTime is what these commands may take together. Every start of the
+// version can need it in addition to its own time.
+func (t Tree) CommandTime() (all time.Duration) {
+	list, _ := t.FileCommands()
+	for _, c := range list {
+		all += c.Duration()
+	}
+	return
+}
+
 // SameCode reports whether two releases run the same program. Two commits on
 // one PHP image do not, so never compare the image alone.
 func (c Candidate) SameCode(o Candidate) bool {
@@ -62,9 +95,15 @@ func (c Candidate) SameCode(o Candidate) bool {
 func (c Candidate) FromFiles() bool { return c.Tree.Files != "" }
 
 // Reserves reports a variable that a site cannot set because Keelstead or the
-// server in the image does.
+// server in the image does. For a version that has started, that includes what
+// an Addition sets.
 func (c Candidate) Reserves(name string) bool {
-	return ServerVariable(name) || c.FromFiles() && (name == "PHP_INI_SCAN_DIR" || name == "PHPRC")
+	if ServerVariable(name) || !c.FromFiles() {
+		return ServerVariable(name)
+	}
+	var list Contents
+	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
+	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
 }
 
 // Folder is a writable folder inside the project. A kept one belongs to the
@@ -91,6 +130,7 @@ const (
 	FoldersServed  FoldersError = "writable_served"
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
+	FoldersAddress FoldersError = "writable_address"
 )
 
 func (e FoldersError) known() bool {
@@ -107,6 +147,8 @@ func (e FoldersError) Error() string {
 		return "the root folder that visitors see cannot be writable"
 	case FoldersVendor:
 		return "vendor holds the code of packages and cannot be writable"
+	case FoldersAddress:
+		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -174,6 +216,11 @@ type Mount struct {
 type Contents struct {
 	Mounts []Mount
 	Values []string `json:",omitempty"`
+}
+
+// Sets reports a variable that these contents give a container.
+func (c Contents) Sets(name string) bool {
+	return slices.ContainsFunc(c.Values, func(v string) bool { key, _, _ := strings.Cut(v, "="); return key == name })
 }
 
 // Addition is what a version can give its containers beside code and writable
@@ -251,6 +298,7 @@ const (
 	FilesType    FilesError = "files_type"
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
+	FilesUnsaved FilesError = "files_unsaved"
 )
 
 func (e FilesError) Error() string {
@@ -265,6 +313,8 @@ func (e FilesError) Error() string {
 		return "only a PHP site can run files, and it needs a root folder such as public"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
+	case FilesUnsaved:
+		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
 	}

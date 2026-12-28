@@ -6,7 +6,9 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,7 +16,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -163,6 +169,8 @@ func (h *filesLab) mount(c site.Candidate, target string) string {
 func TestTwoCommitsOnOneImage(t *testing.T) {
 	h := newFilesLab(t)
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
+	one.Tree.Origin, one.Tree.Revision = "github", strings.Repeat("1", 40)
+	two.Tree.Origin, two.Tree.Revision = "github", strings.Repeat("2", 40)
 	first := h.deploy(one)
 	app, err := tree.Dir(h.host.treeRoot(), one.Tree.Files)
 	must(t, err)
@@ -190,6 +198,13 @@ func TestTwoCommitsOnOneImage(t *testing.T) {
 		t.Fatal("used another commit for the one that waits", err)
 	}
 	must(t, h.Activate(t.Context(), h.domain, waiting.ID, "local", 1))
+	// The release ID is the same, so the plan of a rollback names the commits.
+	plan, _, err := h.ManagementRollback(t.Context(), first.ID)
+	must(t, err)
+	if !plan.Eligible || plan.CurrentRelease != plan.TargetRelease || !reflect.DeepEqual(plan.CurrentCode, &management.Code{Files: two.Tree.Files, Origin: "github", Revision: two.Tree.Revision}) ||
+		!reflect.DeepEqual(plan.TargetCode, &management.Code{Files: one.Tree.Files, Origin: "github", Revision: one.Tree.Revision}) {
+		t.Fatalf("%+v %+v %+v", plan, plan.CurrentCode, plan.TargetCode)
+	}
 	if s := h.now(); s.Active.ReleaseID != first.Active.ReleaseID || s.Active.Tree.Files != two.Tree.Files {
 		t.Fatal(s.Active)
 	}
@@ -248,8 +263,15 @@ func TestVersionNeedsItsFiles(t *testing.T) {
 	r = good
 	r.Tree.Folders = site.EncodeFolders([]site.Folder{{Path: "cache"}})
 	refused("a folder that is not there", r, site.FoldersMissing)
+	d, err := tree.Begin(h.host.treeRoot())
+	must(t, err)
+	must(t, errors.Join(d.File("public/app.php", false, 0, strings.NewReader("")), d.Folder("storage"), d.Folder("bootstrap/cache"), d.Link("public/index.php", "../storage/index.php")))
 	r = good
-	r.Tree.Commands = `["php artisan config:cache"]`
+	r.Tree.Files, err = d.Publish(t.Context())
+	must(t, err)
+	refused("a program that the site can write", r, agent.Refusal(site.FoldersAddress))
+	r = good
+	r.Tree.Commands = cacheCommands
 	refused("commands of Step D", r, site.FilesBuild)
 	app, err := tree.Dir(h.host.treeRoot(), good.Tree.Files)
 	must(t, err)
@@ -315,6 +337,65 @@ func TestFoldersOfVersions(t *testing.T) {
 	}
 }
 
+// A kept folder belongs to the site once a version went online. Before that a
+// version that failed must not leave its files to the next one.
+func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
+	h := newFilesLab(t)
+	text := func(want string, file string) {
+		t.Helper()
+		if got, err := os.ReadFile(file); err != nil && want != "" || string(got) != want {
+			t.Fatal(file, string(got), err)
+		}
+	}
+	private := func(page string) (string, string) {
+		t.Helper()
+		c, err := h.launch(commitOf(t, h.SiteManager, page))
+		must(t, err)
+		return h.mount(c, "/app/storage"), c.ID
+	}
+	kept, id := private("one")
+	must(t, os.WriteFile(filepath.Join(kept, "app/left.txt"), []byte("one"), 0600))
+	must(t, h.Discard(h.domain, id))
+	kept, id = private("two")
+	text("sent with two", filepath.Join(kept, "app/seed.txt"))
+	text("", filepath.Join(kept, "app/left.txt"))
+	must(t, h.Discard(h.domain, id))
+	// Killed between the two moves.
+	must(t, os.Rename(kept, filepath.Join(filepath.Dir(kept), unmade+"x")))
+	kept, id = private("three")
+	text("sent with three", filepath.Join(kept, "app/seed.txt"))
+	if names, _ := os.ReadDir(filepath.Dir(kept)); len(names) != 1 {
+		t.Fatal("left something", names)
+	}
+	must(t, h.Activate(t.Context(), h.domain, id, "local", 0))
+	must(t, os.WriteFile(filepath.Join(kept, "app/upload.txt"), []byte("mine"), 0600))
+	_, id = private("four")
+	text("mine", filepath.Join(kept, "app/upload.txt"))
+	text("sent with three", filepath.Join(kept, "app/seed.txt"))
+	must(t, h.Discard(h.domain, id))
+
+	// Data that was copied in, or that a command wrote, is wanted as well.
+	for name, change := range map[string]func(*filesLab){
+		"copied": func(h *filesLab) {
+			must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.RecordKeptFolder(h.now().ID, "storage") }))
+		},
+		"command": func(h *filesLab) {
+			labSQL(t, h.SiteManager, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run','"+h.now().ID+"','exit-0',CURRENT_TIMESTAMP)")
+		},
+	} {
+		h := newFilesLab(t)
+		c, err := h.launch(commitOf(t, h.SiteManager, "one"))
+		must(t, err)
+		kept := h.mount(c, "/app/storage")
+		must(t, os.WriteFile(filepath.Join(kept, "app/key"), []byte(name), 0600))
+		must(t, h.Discard(h.domain, c.ID))
+		change(h)
+		_, err = h.launch(commitOf(t, h.SiteManager, "two"))
+		must(t, err)
+		text(name, filepath.Join(kept, "app/key"))
+	}
+}
+
 // The site can put a link anywhere in its folder, also where root adds one.
 func TestRootFollowsNoLink(t *testing.T) {
 	h := newFilesLab(t)
@@ -339,16 +420,304 @@ func TestRootFollowsNoLink(t *testing.T) {
 	}
 }
 
+// A project can have a folder with any name, also one that we use beside it.
+func TestFolderNamesOfOurOwn(t *testing.T) {
+	h := newFilesLab(t)
+	d, err := tree.Begin(h.host.treeRoot())
+	must(t, err)
+	names := []site.Folder{{Path: "ready"}, {Path: "new-cache"}, {Path: "new-data", Kept: true}, {Path: "ready.d", Kept: true}}
+	for _, f := range names {
+		must(t, d.File(f.Path+"/a", false, 1, strings.NewReader("a")))
+	}
+	must(t, d.File("public/index.php", false, 0, strings.NewReader("")))
+	r := commitOf(t, h.SiteManager, "one", names...)
+	r.Tree.Files, err = d.Publish(t.Context())
+	must(t, err)
+	first := h.deploy(r)
+	for _, f := range names {
+		must(t, os.WriteFile(filepath.Join(h.mount(first.Active, f.Target()), "mine"), nil, 0600))
+	}
+	// Used again. No path starts with a dot or has a plus sign.
+	for _, own := range []string{madeReady, unmade + "x"} {
+		if site.ValidFolder(own) == nil {
+			t.Fatal("a site can have", own)
+		}
+	}
+	second := h.deploy(r)
+	for _, f := range names {
+		if _, err := os.Lstat(filepath.Join(h.mount(second.Active, f.Target()), "mine")); err != nil {
+			t.Error(f, err)
+		}
+	}
+	kept := filepath.Join(h.host.sites, second.ID, second.ID, keptFolders)
+	must(t, sweepDrafts(kept))
+	if left, _ := os.ReadDir(kept); len(left) != 2 {
+		t.Fatal(left)
+	}
+}
+
+// Their limits are longer than that of any start.
+var cacheCommands = site.EncodeCommands([]site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}})
+
+// Commands that create files always have an open job, their own time, and the
+// folders of the version. Whatever starts the version adds that time.
+func TestFileCommandsHaveAJob(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		return site.Addition{Temporary: "/keelstead/tmp"}, nil
+	}
+	var runs []fileRun
+	var fail error
+	h.tools.fileCommands = func(ctx context.Context, db *inventory.Store, run fileRun) error {
+		runs = append(runs, run)
+		open, err := db.OpenCommands()
+		must(t, err)
+		if !open[run.job] {
+			t.Error("no open job", run.job)
+		}
+		if until, ok := ctx.Deadline(); !ok || time.Until(until) < 59*time.Minute || time.Until(until) > time.Hour {
+			t.Error("not the time of the commands", time.Until(until))
+		}
+		if len(run.commands) != 2 || run.commands[1].Words[2] != "view:cache" || run.commands[1].Duration() != 30*time.Minute {
+			t.Errorf("%+v", run.commands)
+		}
+		if _, err := os.Stat(h.mount(run.site.Candidate, "/keelstead/tmp")); err != nil {
+			t.Error(err)
+		}
+		return fail
+	}
+	once := func(name string) fileRun {
+		t.Helper()
+		if len(runs) != 1 {
+			t.Fatal(name, len(runs))
+		}
+		run := runs[0]
+		runs = nil
+		return run
+	}
+	temporary := func(want ...string) {
+		t.Helper()
+		var left []string
+		entries, _ := os.ReadDir(filepath.Join(h.host.sites, h.now().ID, h.now().ID, temporaries))
+		for _, e := range entries {
+			left = append(left, e.Name())
+		}
+		slices.Sort(want)
+		if !slices.Equal(left, want) {
+			t.Fatal("temporary folders", left, want)
+		}
+	}
+	change := func() {
+		t.Helper()
+		_, err := h.ChangeSettings(h.domain, map[string]site.Setting{"APP_NAME": {Value: uuid.NewString()}})
+		must(t, err)
+	}
+	r := commitOf(t, h.SiteManager, "one")
+	r.Tree.Commands = cacheCommands
+	// Until the site owns its kept folders they are filled anew, and the commands
+	// run again, because they can write there too.
+	private, err := h.launch(r)
+	must(t, err)
+	once("private")
+	must(t, h.Discard(h.domain, private.ID))
+	first := h.deploy(r)
+	if once("deploy").job != first.Active.ID {
+		t.Fatal("the job of another version")
+	}
+	temporary(first.Active.ID)
+
+	// The same folders again need no command. New variables do.
+	must(t, h.Lifecycle(t.Context(), h.domain, "restart", 1))
+	if len(runs) != 0 {
+		t.Fatal("ran again for the same folders")
+	}
+	change()
+	must(t, h.Lifecycle(t.Context(), h.domain, "restart", 2))
+	if once("restart").job != h.now().Active.ID {
+		t.Fatal("the job of another version")
+	}
+	two := commitOf(t, h.SiteManager, "two")
+	h.deploy(two)
+	must(t, os.RemoveAll(filepath.Join(h.host.sites, first.ID, first.ID, madeFolders)))
+	must(t, h.Rollback(t.Context(), h.domain, 4))
+	once("rollback")
+	must(t, h.Reconcile(t.Context()))
+	temporary(h.now().Active.ID)
+	for name, start := range map[string]func(s site.Site) error{
+		"another port": func(s site.Site) error {
+			v := s.Active.Serving
+			v.Port = 9090
+			return h.ChangeRuntime(t.Context(), h.domain, v, true, s.Revision)
+		},
+		"put online": func(s site.Site) error {
+			labSQL(t, h.SiteManager, "INSERT INTO private_sites(site_id) VALUES('"+s.ID+"')")
+			defer labSQL(t, h.SiteManager, "DELETE FROM private_sites")
+			fail = errors.New("not today")
+			err := h.PutOnline(t.Context(), h.domain, "shop.example.com", s.Revision)
+			if !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+			fail = nil
+			return nil
+		},
+		"another main name": func(s site.Site) error {
+			labSQL(t, h.SiteManager, "INSERT INTO site_names(site_id,name,serves,enabled) VALUES('"+s.ID+"','other.test',1,1)")
+			defer labSQL(t, h.SiteManager, "DELETE FROM site_names")
+			fail = errors.New("not today")
+			m := h.SiteManager
+			m.router = &routeLab{testRoutes: h.router.(*testRoutes)}
+			err := m.ChangeMainName(t.Context(), h.domain, "other.test", s.Revision)
+			if !errors.Is(err, fail) {
+				t.Fatal(err)
+			}
+			fail = nil
+			return nil
+		},
+	} {
+		must(t, os.RemoveAll(filepath.Join(h.host.sites, first.ID, first.ID, madeFolders)))
+		must(t, start(h.now()))
+		once(name)
+	}
+	must(t, h.Reconcile(t.Context()))
+
+	// A command of a version that is not there yet: its folders are made first,
+	// under a job of their own.
+	seen := &commandSite{setupDocker: h.docker}
+	h.connect = func() (candidateEngine, error) { return seen, nil }
+	three := commitOf(t, h.SiteManager, "three")
+	three.Tree.Commands = cacheCommands
+	version := &site.Candidate{Image: three.Image, Folder: three.Folder, Tree: three.Tree}
+	ask := func() error {
+		_, err := h.Run(t.Context(), h.domain, RunOptions{Image: three.Image, Args: []string{"php", "-v"}, version: version}, io.Discard)
+		return err
+	}
+	steps := func(job string) (step string) {
+		must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			open, err := db.HasOpenWork(h.now().ID)
+			if open {
+				t.Error("left open", job)
+			}
+			return err
+		}))
+		return jobOf(t, h.SiteManager, job)
+	}
+	fail = errors.New("the command failed")
+	if err := ask(); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	if got := steps(once("failed").job); got != "site.files failed" {
+		t.Fatal(got)
+	}
+	temporary(h.now().Active.ID)
+	fail = nil
+	must(t, ask())
+	if got := steps(once("made again").job); got != "site.files complete" {
+		t.Fatal(got)
+	}
+	temporary(h.now().Active.ID)
+	// The version itself uses what they made.
+	waiting, err := h.launch(three)
+	must(t, err)
+	if len(runs) != 0 {
+		t.Fatal("ran again")
+	}
+	temporary(h.now().Active.ID, waiting.ID)
+	must(t, h.Discard(h.domain, waiting.ID))
+	temporary(h.now().Active.ID)
+	h.docker.starting = func() error { return errors.New("no memory") }
+	if _, err = h.launch(three); err == nil || !strings.Contains(err.Error(), "no memory") {
+		t.Fatal(err)
+	}
+	h.docker.starting = nil
+	temporary(h.now().Active.ID)
+}
+
+func jobOf(t *testing.T, m SiteManager, id string) (job string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	defer db.Close()
+	must(t, db.QueryRow("SELECT operation||' '||step FROM jobs WHERE id=?", id).Scan(&job))
+	return
+}
+
+// The program is killed while it makes the folders for a command. Its job and
+// its temporary folder go at the next start of the agent, but not a folder that
+// something still uses.
+func TestLeftTemporaryFolders(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		return site.Addition{Temporary: "/keelstead/tmp"}, nil
+	}
+	var job, folder string
+	h.tools.fileCommands = func(_ context.Context, _ *inventory.Store, run fileRun) error {
+		job, folder = run.job, h.mount(run.site.Candidate, "/keelstead/tmp")
+		panic("killed")
+	}
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	r := commitOf(t, h.SiteManager, "two")
+	r.Tree.Commands = cacheCommands
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = h.Run(t.Context(), h.domain, RunOptions{Image: r.Image, Args: []string{"php", "-v"}, version: &site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}}, io.Discard)
+	}()
+	there := func(want bool) {
+		t.Helper()
+		if _, err := os.Stat(folder); err == nil != want {
+			t.Fatal(folder, err)
+		}
+		if _, err := os.Stat(h.mount(s.Active, "/keelstead/tmp")); err != nil {
+			t.Fatal("removed the folder of the version that runs", err)
+		}
+	}
+	there(true)
+	if got := jobOf(t, h.SiteManager, job); got != "site.files making" {
+		t.Fatal(got)
+	}
+	draft := filepath.Join(h.host.treeRoot(), ".new-left")
+	must(t, os.Mkdir(draft, 0700))
+	old := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(draft, old, old))
+
+	// A cron run of an older version still has its folder.
+	run := activity.Run{ID: uuid.NewString(), Job: uuid.NewString(), Site: s.ID, Due: time.Now(), Started: time.Now()}
+	must(t, h.host.withActivity(func(a *activity.Store) error { return a.BeginRun(run) }))
+	h.sweepAtStart(t.Context())
+	there(true)
+	if got := jobOf(t, h.SiteManager, job); got != "site.files failed" {
+		t.Fatal(got)
+	}
+	must(t, h.host.withActivity(func(a *activity.Store) error { return a.EndRun(run.ID, "ok", "", 0, time.Now()) }))
+	// So does a command of a deployment that goes on without its agent.
+	step := uuid.NewString()
+	labSQL(t, h.SiteManager, "INSERT INTO jobs(id,operation,target,step) VALUES('"+step+"','site.command','"+s.ID+"','running')")
+	h.sweepAtStart(t.Context())
+	there(true)
+	labSQL(t, h.SiteManager, "DELETE FROM jobs WHERE id='"+step+"'")
+	// And a worker that finishes its last work.
+	labSQL(t, h.SiteManager, "INSERT INTO schedulers(environment_id,generation,argv,grace_seconds,enabled,draining) VALUES('"+s.ID+"','"+uuid.NewString()+"','[\"php\"]',10,0,1)")
+	h.sweepAtStart(t.Context())
+	there(true)
+	labSQL(t, h.SiteManager, "DELETE FROM schedulers")
+	_, stop := labAgent(t, h.SiteManager)
+	stop()
+	there(false)
+	if _, err := os.Stat(draft); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("left a draft of the store", err)
+	}
+}
+
 // The program is killed at every write of the folders. The next start finishes
 // or repeats the work, and never uses half of it.
 func TestFoldersStop(t *testing.T) {
 	h := newFilesLab(t)
 	r := commitOf(t, h.SiteManager, "one")
-	r.Tree.Commands = `["php artisan config:cache"]`
+	r.Tree.Commands = cacheCommands
 	var ran int
 	kill := true
-	h.tools.fileCommands = func(_ context.Context, db *inventory.Store, s site.Site, _ site.Environment) error {
+	h.tools.fileCommands = func(_ context.Context, db *inventory.Store, run fileRun) error {
 		ran++
+		s := run.site
 		saved, err := db.Site(s.Domain)
 		must(t, err)
 		if saved.Candidate.Tree != s.Candidate.Tree || s.Candidate.Tree.Contents == "" || saved.Candidate.Step != "creating" || h.docker.creates != 0 {
@@ -437,6 +806,42 @@ func TestFoldersStop(t *testing.T) {
 }
 
 // v0.4.6 adds its PHP settings here.
+// Everything in a folder is on the disk before the folder gets its name.
+func TestFoldersAreWritten(t *testing.T) {
+	h := newFilesLab(t)
+	flush := flushFolder
+	t.Cleanup(func() { flushFolder = flush })
+	var seen []string
+	flushFolder = func(f *os.File) error {
+		// Kept folders are written from the folder that holds them.
+		must(t, filepath.WalkDir(f.Name(), func(name string, e os.DirEntry, err error) error {
+			rel, _ := filepath.Rel(filepath.Join(h.host.sites, h.now().ID, h.now().ID), name)
+			for i, part := range strings.Split(rel, "/") {
+				if i == 1 && !strings.HasPrefix(part, unmade) {
+					t.Error("has its name already", rel)
+				}
+			}
+			if err == nil && !e.IsDir() {
+				seen = append(seen, filepath.Base(name))
+			}
+			return err
+		}))
+		return flush(f)
+	}
+	_, err := h.launch(commitOf(t, h.SiteManager, "one"))
+	must(t, err)
+	slices.Sort(seen)
+	if !slices.Equal(seen, []string{"base.php", "seed.txt"}) {
+		t.Fatal(seen)
+	}
+	// Without it nothing starts.
+	h = newFilesLab(t)
+	flushFolder = func(*os.File) error { return errors.New("the disk is broken") }
+	if _, err = h.launch(commitOf(t, h.SiteManager, "one")); err == nil || !strings.Contains(err.Error(), "the disk is broken") || h.docker.creates != 0 {
+		t.Fatal(err)
+	}
+}
+
 func TestAdditionToVersions(t *testing.T) {
 	h := newFilesLab(t)
 	text := "memory_limit=128M\n"
@@ -471,6 +876,34 @@ func TestAdditionToVersions(t *testing.T) {
 	if _, err = h.launch(r); err == nil {
 		t.Fatal("used a file that was changed")
 	}
+	// A variable of the site with the same name is refused by name, before any
+	// container, and in the form as soon as a version with it is online.
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, os.Chmod(filepath.Join(ini, "site.ini"), 0444))
+	add := h.tools.additions
+	h.tools.additions = func(s site.Site, c site.Candidate) (site.Addition, error) {
+		a, err := add(s, c)
+		a.Values = append(a.Values, "TMPDIR=/keelstead/tmp")
+		return a, err
+	}
+	creates := h.docker.creates
+	if _, err = h.launch(r); !errors.Is(err, agent.Refusal(site.FolderSetting)) || !strings.Contains(err.Error(), "TMPDIR") || h.docker.creates != creates {
+		t.Fatal(err)
+	}
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Unset: true}}); err != nil {
+		t.Fatal(err)
+	}
+	h.deploy(r)
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatal(err)
+	}
+	value := "/uploads"
+	form := management.Selection{Name: "TMPDIR", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
+	if _, _, err = h.ManagementDeployment(t.Context(), h.now().ID, "env-set", form); !errors.Is(err, agent.Refusal(site.FolderSetting)) {
+		t.Fatal(err)
+	}
 	for name, bad := range map[string]site.Addition{
 		"over the code":   {Name: "a", Folder: "/app/public"},
 		"without a name":  {Folder: "/keelstead/php"},
@@ -493,7 +926,16 @@ func TestAdditionToVersions(t *testing.T) {
 func TestStagingAndPromotionFromFiles(t *testing.T) {
 	ownFolders(t)
 	h, prod := commandsLabAt(t, 33)
+	h.tools.partial = true
 	lab := &filesLab{h, t, prod.Domain}
+	made := 0
+	h.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, run fileRun) error {
+		made++
+		if until, _ := ctx.Deadline(); time.Until(until) < 59*time.Minute {
+			t.Error("a promotion does not wait for the commands", time.Until(until))
+		}
+		return nil
+	}
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
 	one.Image, two.Image = prod.Active.Image, prod.Active.Image
 	// The lab sets up sites from images. Make this one a site from files.
@@ -559,17 +1001,26 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	three := commitOf(t, h.SiteManager, "three")
-	three.Image = prod.Active.Image
+	three.Image, three.Tree.Commands = prod.Active.Image, cacheCommands
 	_, err = stage.launch(three)
 	must(t, err)
 	applyDeployment(t, h.SiteManager, stage.now(), "stage-activate", onStage(stage.now()))
 	started()
 	h.docker.deploy.versions = nil
+	made = 0
 
+	h.tools.partial = false
+	if _, _, err = h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
+		t.Fatal(err)
+	}
+	h.tools.partial = true
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
 	if len(p.Commands) != 3 {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
+	}
+	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
+		t.Fatalf("%+v %+v", p.CurrentCode, p.TargetCode)
 	}
 	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
@@ -577,6 +1028,9 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	}
 	if got := started(); !slices.Equal(got, []string{migrateLine, clearLine, syncLine}) {
 		t.Fatal(got)
+	}
+	if made != 1 {
+		t.Fatal("commands that create files ran", made)
 	}
 	now := lab.now()
 	if now.Active.Tree.Files != three.Tree.Files || !strings.Contains(lab.mount(now.Active, "/app/storage"), prod.ID) {
@@ -587,6 +1041,20 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		if v.Tree.Files != three.Tree.Files || v.Tree.Contents != now.Active.Tree.Contents {
 			t.Fatal(i, v.Tree)
 		}
+	}
+
+	// Without saved commands the new version itself makes its folders.
+	// Another promotion needs a new copy. The lab only says that there is one.
+	labSQL(t, h.SiteManager, "DELETE FROM command_sets WHERE site_id='"+prod.ID+"'; UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
+	four := commitOf(t, h.SiteManager, "four")
+	four.Image, four.Tree.Commands = prod.Active.Image, cacheCommands
+	_, err = stage.launch(four)
+	must(t, err)
+	applyDeployment(t, h.SiteManager, stage.now(), "stage-activate", onStage(stage.now()))
+	made = 0
+	j, r = reviewDeployment(t, h.SiteManager, now, "stage-promote", management.Selection{})
+	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || made != 1 || lab.now().Active.Tree.Files != four.Tree.Files {
+		t.Fatal(out, made)
 	}
 }
 
@@ -607,16 +1075,123 @@ func TestPrepareFilesEntry(t *testing.T) {
 	}
 }
 
-// A restored server has the version but not its data. It must not start with
-// empty folders. Backups of files are Step E.
-func TestRestoreWithoutFiles(t *testing.T) {
+// Until backups hold files, nothing saves such a site alone and nothing deletes
+// it. A full backup works, and says by name what is not in it.
+func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
-	h.deploy(commitOf(t, h.SiteManager, "one"))
-	r, _, data := openBackup(t, h.SiteManager, h.key, "")
-	_, run := restoreFixture(t, h.SiteManager, r.ID, data)
+	other := h.with(t, "plain.test")
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	before := read(t, h.host.database())
+	old, err := h.ManagementServerBackups(t.Context())
+	must(t, err)
+	refused := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, site.FilesUnsaved) && !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
+			t.Error(name, err)
+		}
+		if !bytes.Equal(before, read(t, h.host.database())) {
+			t.Error("changed the inventory", name)
+		}
+	}
+	_, err = h.Backup(t.Context(), h.domain, "test")
+	refused("backup", err)
+	_, err = h.schedule(h.domain, "03:00", scheduler{ctl: func(...string) error { t.Error("wrote a timer"); return nil }})
+	refused("schedule", err)
+	refused("retire", h.Delete(t.Context(), h.domain, Confirmation(s)))
+	for _, op := range []string{"site-backup-offsite", "site-schedule", "retire"} {
+		_, _, err = h.ManagementDeployment(t.Context(), s.ID, op, management.Selection{Daily: "03:00", Mode: "local"})
+		refused(op, err)
+	}
+	must(t, h.withInventory(true, func(db *inventory.Store, server inventory.Server) error {
+		for name, run := range map[string]func() error{
+			"safety": func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
+			"promotion": func() error {
+				return h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
+			},
+			"database": func() error { _, e := h.removalPlan(t.Context(), db, s, "second"); return e },
+		} {
+			refused(name, run())
+		}
+		return nil
+	}))
+	if h.now().Stopped || h.docker.removes != 0 {
+		t.Fatal("the site is not as it was")
+	}
+	// A site from an image, on the same server, has all of it.
+	r, _, _ := openBackup(t, h.SiteManager, h.key, "plain.test")
+	if len(r.WithoutFiles) != 0 {
+		t.Fatal(r)
+	}
+	r, m, data := openBackup(t, h.SiteManager, h.key, "")
+	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 {
+		t.Fatal(r, len(m.Environments))
+	}
+	for _, env := range m.Environments {
+		if env.WithoutFiles != (env.Site.ID == s.ID) {
+			t.Error(env.Site.Domain, env.WithoutFiles)
+		}
+	}
+	points, err := h.ManagementServerBackups(t.Context())
+	must(t, err)
+	if len(points.Items) != len(old.Items)+1 || points.Items[0].ID != r.ID || !slices.Equal(points.Items[0].WithoutFiles, []string{h.domain}) {
+		t.Fatalf("%+v", points.Items)
+	}
+
+	// The restore brings back the others. This one stays stopped, keeps its
+	// record of data, and never starts with empty folders.
+	target, run := restoreFixture(t, h.SiteManager, r.ID, data)
 	plan, err := run("")
 	must(t, err)
-	if _, err = run(plan.Confirmation); !errors.Is(err, site.FilesMissing) {
-		t.Fatal(err)
+	if !slices.Equal(plan.WithoutFiles, []string{h.domain}) {
+		t.Fatal(plan.WithoutFiles)
 	}
+	h.docker.creates, h.docker.pulls = 0, 0
+	_, err = run(plan.Confirmation)
+	must(t, err)
+	// It needs no image either, so a missing one does not stop the others.
+	if h.docker.creates != 1 || h.docker.pulls != 1 {
+		t.Fatal("containers", h.docker.creates, "images", h.docker.pulls)
+	}
+	back, err := target.recorded(h.domain)
+	must(t, err)
+	if !back.Stopped || back.Active.Tree.Files != s.Active.Tree.Files {
+		t.Fatal(back)
+	}
+	if up, err := target.recorded(other); err != nil || up.Stopped || up.Active.ContainerID == "" {
+		t.Fatal(up, err)
+	}
+	if err = target.Lifecycle(t.Context(), h.domain, "start", 0); !errors.Is(err, site.FilesMissing) {
+		t.Fatal("started without files", err)
+	}
+	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if made, err := db.KeptFolder(s.ID, "storage"); err != nil || !made {
+			t.Fatal("forgot that the site had data", err)
+		}
+		return nil
+	}))
+}
+
+// A site that is retired in spite of that is not deleted for good.
+func TestPurgeKeepsFiles(t *testing.T) {
+	h := newFilesLab(t)
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	h.tools.partial = true
+	must(t, h.Delete(t.Context(), h.domain, Confirmation(s)))
+	p, err := inventory.PreviewRetired(t.Context(), h.host.database(), s.ID)
+	must(t, err)
+	if !slices.ContainsFunc(p.Blockers, func(b string) bool { return strings.Contains(b, "files that no backup has") }) {
+		t.Fatal(p.Blockers)
+	}
+}
+
+// with adds a site from an image that is online.
+func (h *filesLab) with(t *testing.T, domain string) string {
+	t.Helper()
+	_, err := h.Create(site.Spec{Domain: domain, Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	must(t, h.Authorize(domain, stageRepo))
+	c, err := h.Launch(t.Context(), domain, stageRepo+"@sha256:"+strings.Repeat("e", 64), 0)
+	must(t, err)
+	must(t, h.Activate(t.Context(), domain, c.ID, "local", 0))
+	return domain
 }

@@ -90,6 +90,10 @@ type checkRun struct {
 	m    SiteManager
 	dir  string
 	lock *os.File
+	// old is an earlier check whose files are used again.
+	old     checkRecord
+	oldList tree.List
+	used    bool
 }
 
 // fileWork is what the agent remembers while it runs. Every process has its own.
@@ -512,7 +516,7 @@ func (r *checkRun) get(ctx context.Context) error {
 			return err
 		}
 		r.tell()
-		if _, _, ok := r.earlier(); ok {
+		if r.old, r.oldList, r.used = r.earlier(ctx); r.used {
 			return nil
 		}
 		r.rec.SHA256, r.rec.Size, err = r.receive(func(w io.Writer) error {
@@ -563,7 +567,7 @@ func (c *counted) Write(p []byte) (int, error) {
 
 // earlier finds a finished check of the same files for the same image. A commit
 // from GitHub is enough. Files that somebody sent can differ for one commit.
-func (r *checkRun) earlier() (checkRecord, tree.List, bool) {
+func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 	if r.site.ID == "" {
 		return checkRecord{}, tree.List{}, false
 	}
@@ -577,7 +581,8 @@ func (r *checkRun) earlier() (checkRecord, tree.List, bool) {
 			r.rec.Origin != "github" && o.SHA256 != r.rec.SHA256 {
 			continue
 		}
-		if list, err := tree.Read(r.m.host.treeRoot(), o.Files); err == nil && r.fits(list) {
+		// Files that were damaged meanwhile are made again, which replaces them.
+		if list, err := tree.Verify(ctx, r.m.host.treeRoot(), o.Files); err == nil && r.fits(list) {
 			return o, list, true
 		}
 	}
@@ -590,10 +595,13 @@ func (r *checkRun) fits(list tree.List) bool {
 
 // again uses the files of an earlier check instead of making the same ones.
 func (r *checkRun) again(ctx context.Context) (bool, error) {
-	old, list, ok := r.earlier()
-	if !ok {
+	if !r.used {
+		r.old, r.oldList, r.used = r.earlier(ctx)
+	}
+	if !r.used {
 		return false, nil
 	}
+	old, list := r.old, r.oldList
 	r.rec.Size, r.rec.SHA256, r.rec.Example = old.Size, old.SHA256, old.Example
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
@@ -604,7 +612,7 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	}
 	r.compare(list)
 	return true, r.keep(ctx, func(ctx context.Context) (string, error) {
-		_, err := tree.Verify(ctx, r.m.host.treeRoot(), old.Files)
+		_, err := tree.Read(r.m.host.treeRoot(), old.Files) // A clean-up can have come first.
 		return old.Files, err
 	})
 }

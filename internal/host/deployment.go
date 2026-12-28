@@ -90,6 +90,15 @@ func releaseDigest(c site.Candidate) string {
 	}
 	return c.Digest
 }
+
+// codeOf is nil for a finished image, whose digest says it all.
+func codeOf(c site.Candidate) *management.Code {
+	if !c.FromFiles() {
+		return nil
+	}
+	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision}
+}
+
 func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")

@@ -32,6 +32,18 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
+	// WithoutFiles names the sites whose files are not in this backup.
+	WithoutFiles []string `json:",omitempty"`
+}
+
+// checkSaved refuses what would save, change or delete a site as if a backup
+// had its files. Saving them is Step E of v0.4.5.
+func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
+	has, err := db.HasFiles(id)
+	if err == nil && has && !m.tools.partial {
+		err = folderRefusal(site.FilesUnsaved)
+	}
+	return err
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -88,6 +100,15 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 				}
 			}
 		}
+		if domain != "" {
+			s, e := db.Site(domain)
+			if e == nil {
+				e = m.checkSaved(db, s.ID)
+			}
+			if e != nil {
+				return e
+			}
+		}
 		capture, stop := watchCapture(ctx)
 		defer stop()
 
@@ -125,6 +146,9 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 	if domain != "" {
 		item, err := db.Site(domain)
 		if err != nil {
+			return Receipt{}, err
+		}
+		if err = m.checkSaved(db, item.ID); err != nil {
 			return Receipt{}, err
 		}
 		ready := db.BackupReady
@@ -173,6 +197,9 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
+			if env.WithoutFiles, err = db.HasFiles(s.ID); err != nil {
+				return err
+			}
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
@@ -412,6 +439,11 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	r = Receipt{ID: m.ID, ServerID: m.ServerID, Scope: m.Scope, SHA256: fmt.Sprintf("%x", hash.Sum(nil)), Size: info.Size(), Completed: m.Completed}
 	if m.Scope == "host" && p != nil {
 		r.InventorySHA256 = p.inventorySHA256
+	}
+	for _, env := range m.Environments {
+		if env.WithoutFiles {
+			r.WithoutFiles = append(r.WithoutFiles, env.Site.Domain)
+		}
 	}
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err

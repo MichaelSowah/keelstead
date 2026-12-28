@@ -227,7 +227,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		}()
 	}
 	unlimited := ctx // Saved commands have their own limits.
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
 	if stage.Bundle(stage.Active) != "" {
 		if err = m.copySnapshot(ctx, stage, prod); err != nil {
@@ -245,7 +245,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 			return err
 		}
 		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || !prod.Candidate.SameCode(stage.Active) || prod.Candidate.Runtime != stage.Active.Runtime {
-			return errors.Join(errors.New("production runtime differs from the staged release"), removeCandidate(db, d, prod, "failed"))
+			return errors.Join(errors.New("production runtime differs from the staged release"), m.removeCandidate(db, d, prod, "failed"))
 		}
 	}
 	if err = m.checkPair(ctx, db, p, d); err == nil {
@@ -257,7 +257,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	}
 	if err != nil && commands != nil {
 		// Without its deploy commands this release can never go online.
-		return errors.Join(err, removeCandidate(db, d, prod, "failed"))
+		return errors.Join(err, m.removeCandidate(db, d, prod, "failed"))
 	}
 	if commands != nil {
 		if err = commands.promoted(unlimited, d, prod); err != nil {
@@ -283,6 +283,9 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	stage, e := db.Site(o.Stage)
 	if e != nil {
 		return e
+	}
+	if e = m.checkSaved(db, prod.ID); e != nil {
+		return e // It begins with a backup of production.
 	}
 	if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
 		return errors.New("expected the reviewed active staging revision, settings and baseline")

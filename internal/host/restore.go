@@ -30,6 +30,9 @@ type RestorePlan struct {
 	RecoveryPoint                time.Time
 	Sites                        []site.Site
 	Retired                      int
+	// WithoutFiles are sites, by their old names, that come back without their
+	// files. They stay stopped.
+	WithoutFiles []string
 }
 
 // Invalidate synchronous waiters on host replacement only. Agent jobs
@@ -186,6 +189,9 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		byID := make(map[string]backup.Environment)
 		for _, env := range manifest.Environments {
 			byID[env.Site.ID] = env
+			if env.WithoutFiles && !env.Retired {
+				plan.WithoutFiles = append(plan.WithoutFiles, env.Site.Domain)
+			}
 		}
 		for i, s := range all {
 			if !s.Recovery || s.ServerID != target.ID {
@@ -384,7 +390,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	images := map[string]string{}
 	var d candidateEngine
 	for _, s := range all[:n] {
-		if s.Direct() || s.Revision == 0 {
+		if s.Direct() || s.Revision == 0 || byID[s.ID].WithoutFiles {
 			continue
 		}
 		if d == nil {
@@ -471,6 +477,14 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	}
 	for _, s := range all[:n] {
 		if s.Revision == 0 || s.Direct() {
+			continue
+		}
+		if byID[s.ID].WithoutFiles {
+			// It must not start with empty folders where its data was, and it
+			// must not stop the others.
+			if err = db.RestoreStopped(s); err != nil {
+				return err
+			}
 			continue
 		}
 		s.Candidate = s.Active

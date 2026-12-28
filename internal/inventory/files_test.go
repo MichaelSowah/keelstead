@@ -53,6 +53,7 @@ func TestVersionFromFiles(t *testing.T) {
 		"a writable vendor":   func(r *site.Release) { r.Tree.Folders = `[{"Path":"vendor","Kept":false}]` },
 		"an unknown origin":   func(r *site.Release) { r.Tree.Origin = "" },
 		"commands in no form": func(r *site.Release) { r.Tree.Commands = "php artisan" },
+		"commands, no limit":  func(r *site.Release) { r.Tree.Commands = `["php artisan about"]` },
 		"folders of no files": func(r *site.Release) { r.Tree.Files = "" },
 	} {
 		r := commit("a")
@@ -293,6 +294,43 @@ func TestStagingPinsTheCommit(t *testing.T) {
 	}
 }
 
+// The code of such a version is not in its image, so its record never counts as
+// one of a finished image.
+func TestFilesAreNeverAnImage(t *testing.T) {
+	for name, break_ := range map[string]func(rows, site.Site){
+		"no root folder": func(r rows, s site.Site) { r.must("DELETE FROM release_folders WHERE job_id=?", s.Candidate.ID) },
+		"another type":   func(r rows, s site.Site) { r.must("UPDATE sites SET type='docker' WHERE id=?", s.ID) },
+		"another folder": func(r rows, s site.Site) {
+			r.must("UPDATE release_files SET folders='[{\"Path\":\"public\",\"Kept\":true}]' WHERE job_id=?", s.Candidate.ID)
+		},
+	} {
+		for _, online := range []bool{false, true} {
+			s, _, old := setupFixture(t, 33)
+			approvedSite(t, s, old.ServerID, "shop.test")
+			item := begun(t, s, "shop.test", "a")
+			if online {
+				switchedTo(t, s, item)
+			}
+			break_(rows{t, s}, item)
+			if got, err := s.Site("shop.test"); err == nil {
+				t.Error("loaded with", name, online, got.Candidate, got.Active)
+			}
+		}
+	}
+	// A static site has no image at all.
+	s, _, old := setupFixture(t, 33)
+	static, err := s.Register(old.ServerID, site.Spec{Type: "static", Domain: "static.test", Health: "/"})
+	workerCheck(t, err)
+	c := site.Candidate{Digest: digestOf("d"), IndexHash: digestOf("e")}
+	c, err = s.StageArtifact(static, c)
+	workerCheck(t, err)
+	reload(t, s, "static.test")
+	rows{t, s}.must("INSERT INTO release_files(job_id,files,folders,commands,origin,revision) VALUES(?,?,'[]','','zip','')", c.ID, digestOf("a"))
+	if _, err = s.Site("static.test"); err == nil {
+		t.Error("loaded a static site with a version from files")
+	}
+}
+
 func TestKeptFolderRecord(t *testing.T) {
 	s, _, old := setupFixture(t, 33)
 	shop := approvedSite(t, s, old.ServerID, "shop.test")
@@ -301,5 +339,94 @@ func TestKeptFolderRecord(t *testing.T) {
 			t.Fatal(made, want, err)
 		}
 		workerCheck(t, s.RecordKeptFolder(shop.ID, "storage"))
+	}
+}
+
+// Before anything of a site ran for real, its kept folders hold only what an
+// untested version brought.
+func TestFoldersBelongToTheSite(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	owns := func(domain string, want bool) {
+		t.Helper()
+		if got, err := s.OwnsFolders(reload(t, s, domain).ID); err != nil || got != want {
+			t.Fatal(domain, got, err)
+		}
+	}
+	approvedSite(t, s, old.ServerID, "shop.test")
+	item := begun(t, s, "shop.test", "a")
+	owns("shop.test", false)
+	// The switch says so before a visitor can come, even if it fails later.
+	p, err := s.BeginRoute(item, "local", "site.activate")
+	workerCheck(t, err)
+	owns("shop.test", true)
+	for path, want := range map[string]bool{"storage": true, "bootstrap/cache": false} {
+		if made, err := s.KeptFolder(item.ID, path); err != nil || made != want {
+			t.Fatal(path, made, err)
+		}
+	}
+	workerCheck(t, s.FinishRoute(p.ID, false))
+	owns("shop.test", true)
+
+	// A command can write into a folder too, and is not repeated later.
+	approvedSite(t, s, old.ServerID, "second.test")
+	_, err = s.SaveCommands(reload(t, s, "second.test"), testSet(), 0)
+	workerCheck(t, err)
+	item = begun(t, s, "second.test", "a")
+	set, err := s.Commands(item.ID)
+	workerCheck(t, err)
+	version, err := s.NewVersion(item, item.Candidate.ID, set, nil)
+	workerCheck(t, err)
+	owns("second.test", false)
+	_, err = s.BeginStep(version, 0)
+	workerCheck(t, err)
+	owns("second.test", true)
+
+	third := approvedSite(t, s, old.ServerID, "third.test")
+	owns("third.test", false)
+	rows{t, s}.must("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run',?,'exit-0',CURRENT_TIMESTAMP)", third.ID)
+	owns("third.test", true)
+}
+
+// The commands of a version that does not start yet have a job of their own. An
+// abandoned one ends, and the outcome of its request can still be read.
+func TestFileCommandJobs(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	works := func(want bool) {
+		t.Helper()
+		if got, err := s.HasOpenWork(shop.ID); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	works(false)
+	id, err := s.BeginFiles(shop)
+	workerCheck(t, err)
+	works(true)
+	if open, err := s.OpenCommands(); err != nil || !open[id] {
+		t.Fatal(open, err)
+	}
+	if got, err := s.HasOpenWork(old.ID); err != nil || got {
+		t.Fatal("the work of another site", err)
+	}
+	workerCheck(t, s.EndFiles(id, true))
+	works(false)
+	if s.EndFiles(id, false) == nil {
+		t.Fatal("ended twice")
+	}
+	left, err := s.BeginFiles(shop)
+	workerCheck(t, err)
+	workerCheck(t, s.AbandonFiles(old.ID))
+	works(true)
+	workerCheck(t, s.AbandonFiles(shop.ID))
+	works(false)
+	var done, failed string
+	workerCheck(t, s.db.QueryRow("SELECT (SELECT step FROM jobs WHERE id=?),(SELECT step FROM jobs WHERE id=?)", id, left).Scan(&done, &failed))
+	if done != "complete" || failed != "failed" {
+		t.Fatal(done, failed)
+	}
+	c := begun(t, s, "shop.test", "a")
+	works(false)
+	if owns, err := s.OwnsFolders(c.ID); err != nil || owns {
+		t.Fatal("commands that repeat for each version make data", err)
 	}
 }

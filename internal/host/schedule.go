@@ -80,6 +80,9 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 			if s.ServerID != h.ID {
 				return errors.New("wrong server")
 			}
+			if err = m.checkSaved(db, s.ID); err != nil {
+				return err
+			}
 			id = s.ID
 			scope = s.ID
 		}

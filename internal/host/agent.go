@@ -1135,6 +1135,7 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		return err
 	}
 	defer clear(key)
+	m.sweepAtStart(ctx)
 	q, err := agent.Open(filepath.Join(l.data, "queue.db"), key, m)
 	if err != nil {
 		return err

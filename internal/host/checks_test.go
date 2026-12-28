@@ -290,16 +290,23 @@ func TestCleanKeepsTwoFailedChecks(t *testing.T) {
 	}
 }
 
-// Files that somebody changed on the server are not used again.
-func TestChangedFilesAreNotUsedAgain(t *testing.T) {
+// Files that somebody changed on the server are not used again. The same commit
+// is downloaded once more and replaces them.
+func TestDamagedFilesAreMadeAgain(t *testing.T) {
 	x := newSourceLab(t)
-	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))}
-	x.checked(t, x.now().ID, in)
-	file := filepath.Join(x.host.treeRoot(), x.oneTree(t), "app", "index.php")
-	must(t, os.Chmod(file, 0644))
-	must(t, os.WriteFile(file, []byte("two"), 0644))
-	if c := x.checked(t, x.now().ID, in); c.State != "failed" || len(x.prepared(t)) != 1 {
-		t.Fatalf("%+v", c)
+	x.hub.Repo("acme/shop", false)
+	x.hub.Push("acme/shop", "one", map[string]string{"index.php": "one"})
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
+	upload := x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))
+	for _, in := range []management.CheckInput{{Source: "git"}, {Source: "files", Upload: upload}} {
+		x.checked(t, x.now().ID, in)
+		name := x.oneTree(t)
+		file := filepath.Join(x.host.treeRoot(), name, "app", "index.php")
+		must(t, os.Chmod(file, 0644))
+		must(t, os.WriteFile(file, []byte("two"), 0644))
+		if c := x.checked(t, x.now().ID, in); c.State != "ready" || string(read(t, file)) != "one" || x.oneTree(t) != name {
+			t.Fatalf("%+v %+v", c, c.Refusal)
+		}
 	}
 }
 
@@ -587,15 +594,20 @@ func TestCheckAfterAPowerCut(t *testing.T) {
 	if now, err := x.ManagementCheck(t.Context(), c.ID); err != nil || now.State != "failed" || now.Refusal.Code != "interrupted" {
 		t.Fatalf("%+v %v", now, err)
 	}
+	half := filepath.Join(x.host.treeRoot(), ".new-"+uuid.NewString())
+	must(t, os.MkdirAll(filepath.Join(half, "app"), 0700))
 	d, err := tree.Begin(x.host.treeRoot())
 	must(t, err)
-	must(t, d.Folder("half"))
+	defer d.Discard()
 	past := time.Now().Add(-2 * waitingTime)
 	must(t, os.Chtimes(filepath.Join(x.host.treeRoot(), x.oneTree(t)), past, past))
+	must(t, os.Chtimes(half, past, past))
 	must(t, x.cleanFiles(t.Context()))
-	if len(x.trees(t)) != 0 {
-		t.Fatal("files without an owner stay")
+	trees, drafts, err := tree.Trees(x.host.treeRoot())
+	if err != nil || len(trees) != 0 || len(drafts) != 1 || d.Folder("goes-on") != nil {
+		t.Fatal("files without an owner stay, or a draft at work is gone", trees, drafts, err)
 	}
+	must(t, d.Discard())
 	if again := x.checked(t, env, in); again.State != "ready" {
 		t.Fatalf("%+v", again.Refusal)
 	}

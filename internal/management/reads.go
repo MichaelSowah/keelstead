@@ -208,6 +208,8 @@ type RecoveryPoint struct {
 	SizeBytes   int64  `json:"sizeBytes"`
 	Offsite     bool   `json:"offsite"`
 	Check       string `json:"check"`
+	// WithoutFiles names the sites whose files are not in it.
+	WithoutFiles []string `json:"withoutFiles,omitempty"`
 }
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.

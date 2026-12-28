@@ -146,6 +146,9 @@ func (m SiteManager) removalPlan(ctx context.Context, db *inventory.Store, s sit
 		return p, errContainerOnly
 	}
 	p.Domain = s.Domain
+	if err = m.checkSaved(db, s.ID); err != nil {
+		return p, err // The backup before the removal could not be restored.
+	}
 	for _, d := range s.Databases() {
 		if d.Name == name {
 			p.Database = d

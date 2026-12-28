@@ -174,7 +174,10 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	return nil
 }
 
-// command inspects the container of a run and checks its owner.
+// command inspects the container of a run and checks its owner. It does not
+// compare the folders: only what starts a container does. A caller that reads
+// the end of a run, or stops it, often knows only the site, and that can have
+// another version by then.
 func (d *Docker) command(ctx context.Context, s site.Site, run CommandRun) (container.InspectResponse, CommandResult, error) {
 	own := run.own(s)
 	r, err := d.api.ContainerInspect(ctx, name(own), client.ContainerInspectOptions{})
@@ -187,11 +190,6 @@ func (d *Docker) command(ctx context.Context, s site.Site, run CommandRun) (cont
 	c := r.Container
 	if c.ID == "" || strings.TrimPrefix(c.Name, "/") != name(own) || c.Config == nil || !owned(own, c.Config.Labels) || c.HostConfig == nil || c.State == nil {
 		return c, CommandResult{}, errCommandOwner
-	}
-	// A caller that knows only the ID settles a run of an earlier agent. It
-	// reads how the run ended, or ends it, and starts nothing.
-	if err = verifyContents(own, c); err != nil {
-		return c, CommandResult{}, errors.Join(errCommandOwner, err)
 	}
 	result, err := commandResult(c)
 	return c, result, err

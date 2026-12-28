@@ -38,7 +38,7 @@ type siteTools struct {
 	// additions gives a version from files more than its code and folders.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// fileCommands runs the commands that create the files of a new version.
-	fileCommands func(context.Context, *inventory.Store, site.Site, site.Environment) error
+	fileCommands func(context.Context, *inventory.Store, fileRun) error
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
@@ -47,6 +47,9 @@ type siteTools struct {
 	// packages of a project. Only tests set them.
 	images   func() []engine.PHPImage
 	packages func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error)
+	// partial lets a test save or retire a site although its files are not in
+	// a backup yet. It goes away in Step E of v0.4.5.
+	partial bool
 }
 
 func (t siteTools) scheduler() scheduler {
