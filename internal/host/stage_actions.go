@@ -326,6 +326,9 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, prod, at); e != nil {
 		return p, e
 	}
+	if p.PHP, e = phpReview(prod, plan.Target, prod.MemoryLimit()); e != nil {
+		return p, e
+	}
 	if e = compareNames(db, prod, st, &p); e != nil {
 		return p, e
 	}

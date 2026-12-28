@@ -215,9 +215,13 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if s.Candidate.Open() {
 			return p, stale
 		}
+		var e error
+		if p.PHP, e = phpReview(s, s.Active, in.Memory); e != nil {
+			return p, e
+		}
 	case "runtime":
 		var e error
-		if o, e = m.runtimeReview(db, s, &p, in); e != nil {
+		if o, e = m.runtimeReview(ctx, db, s, &p, in); e != nil {
 			return p, e
 		}
 	case "stop", "start", "restart":

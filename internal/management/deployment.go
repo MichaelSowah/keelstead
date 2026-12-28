@@ -98,6 +98,8 @@ type Selection struct {
 	Port   int    `json:"port,omitempty"`
 	Health string `json:"healthPath,omitempty"`
 	Grace  int    `json:"graceSeconds,omitempty"`
+	// All settings of PHP. They restart the site and come alone.
+	PHP *site.PHPSettings `json:"php,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -240,6 +242,8 @@ type DeploymentPlan struct {
 	Next    *Serving `json:"next,omitempty"`
 	// RanWith are the limits the version ran with that a promotion takes over.
 	RanWith *Limits `json:"ranWith,omitempty"`
+	// PHP is present if this version comes from files.
+	PHP *PHPReview `json:"php,omitempty"`
 	// Earlier names values this restart applies as well, because somebody
 	// saved them before: "memory", "grace" or "variables".
 	Earlier []string `json:"savedEarlier,omitempty"`
@@ -657,6 +661,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "memory":
 		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
 	case "runtime":
+		if take("php") {
+			ok = selectedPHP(raw, &in.Selection) && take("restart") && in.Restart
+			break
+		}
 		ok = answers()
 		if take("memoryMiB") {
 			ok = ok && in.Memory >= 128 && in.Memory <= 65536

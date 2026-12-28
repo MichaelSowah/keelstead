@@ -162,6 +162,9 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, s, previous); e != nil {
 		return p, e
 	}
+	if p.PHP, e = phpReview(s, previous, s.MemoryLimit()); e != nil {
+		return p, e
+	}
 	if errors.Is(checkHealthPath(s, s.As(previous).Health), errRuleHealth) {
 		p.Refusal = string(errRuleHealth)
 		return p, nil

@@ -55,6 +55,8 @@ type RollbackPlan struct {
 	Running *Serving `json:"running,omitempty"`
 	Next    *Serving `json:"next,omitempty"`
 	RanWith *Limits  `json:"ranWith,omitempty"`
+	// PHP is what the target brings back, beside the memory of today.
+	PHP *PHPReview `json:"php,omitempty"`
 	// Variables changed since the target release. The site keeps the values
 	// it runs with now.
 	Changed  []string `json:"changedVariables,omitempty"`

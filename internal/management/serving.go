@@ -50,6 +50,8 @@ type RuntimeSettings struct {
 	Workers   int    `json:"workers"`
 	Scheduler bool   `json:"scheduler"`
 	Free      *int64 `json:"free"`
+	// PHP is there for every PHP site.
+	PHP *PHPModel `json:"php,omitempty"`
 }
 
 // Failure is why a new version did not go online: where it did not answer,

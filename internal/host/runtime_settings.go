@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -22,12 +23,21 @@ import (
 // copy that answers its check goes online. Nothing is saved otherwise.
 // Without restart, memory and grace period wait for the next start.
 func (m SiteManager) ChangeRuntime(ctx context.Context, domain string, v site.Serving, restart bool, expected int64) error {
+	return m.changeRuntime(ctx, domain, v, nil, restart, expected)
+}
+
+func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Serving, php *site.PHPSettings, restart bool, expected int64) error {
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if expected != 0 && s.Revision != expected {
 			return errors.New("active revision changed")
 		}
 		if err := checkServingChoice(db, s, v); err != nil {
 			return err
+		}
+		if php != nil {
+			if err := m.checkPHP(ctx, db, s, *php); err != nil {
+				return folderRefusal(err)
+			}
 		}
 		if !restart {
 			return db.SaveLimits(s, v)
@@ -57,7 +67,12 @@ func (m SiteManager) ChangeRuntime(ctx context.Context, domain string, v site.Se
 		if err = roomForWorkers(db, s, v); err != nil {
 			return err
 		}
-		if s.Candidate, err = db.BeginRuntime(s, v); err != nil {
+		if php != nil {
+			s.Candidate, err = db.BeginPHP(s, php.Encode())
+		} else {
+			s.Candidate, err = db.BeginRuntime(s, v)
+		}
+		if err != nil {
 			return err
 		}
 		s.Candidate.ImageID = s.Active.ImageID
@@ -182,9 +197,9 @@ func takesOver(db *inventory.Store, s site.Site, c site.Candidate) (now, next *m
 	return management.ServingOf(running(s)), management.ServingOf(v), then, nil
 }
 
-func (m SiteManager) runtimeReview(db *inventory.Store, s site.Site, p *management.DeploymentPlan, in management.Selection) (o site.Origin, err error) {
+func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s site.Site, p *management.DeploymentPlan, in management.Selection) (o site.Origin, err error) {
 	v := in.Serving()
-	if s.Type == "static" || v == (site.Serving{}) {
+	if s.Type == "static" || (v == (site.Serving{})) != (in.PHP != nil) || in.PHP != nil && !in.Restart {
 		return o, agent.Refusal("invalid")
 	}
 	if err = checkServingChoice(db, s, v); err != nil {
@@ -217,7 +232,23 @@ func (m SiteManager) runtimeReview(db *inventory.Store, s site.Site, p *manageme
 			}
 		}
 	}
+	if in.PHP != nil {
+		if err = m.checkPHP(ctx, db, s, *in.PHP); errors.Is(err, backup.ErrSpace) {
+			return o, agent.Refusal("insufficient_storage")
+		} else if err != nil {
+			return o, folderRefusal(err)
+		}
+	}
 	p.Next, p.Restarts = management.ServingOf(s.Serve(v)), in.Restart
+	if in.PHP != nil || v.MemoryMiB != 0 {
+		next := s.Active
+		if in.PHP != nil {
+			next.Tree.PHP = in.PHP.Encode()
+		}
+		if p.PHP, err = phpReview(s, next, p.Next.Memory); err != nil {
+			return o, err
+		}
+	}
 	if s.Revision > 0 {
 		p.Running = management.ServingOf(running(s))
 	}
@@ -286,6 +317,9 @@ func runtimeSettings(db *inventory.Store, s site.Site) (*management.RuntimeSetti
 	out.Port = limit(now.Port, next.Port, true)
 	out.Memory = limit(now.MemoryMiB, next.MemoryMiB, now.MemoryMiB != 0)
 	out.Grace = limit(now.GraceSeconds, next.GraceSeconds, true)
+	if out.PHP, err = phpModel(db, s); err != nil {
+		return nil, err
+	}
 	ps, err := db.Processes(s)
 	for _, p := range ps {
 		if p.Enabled && p.Role == "scheduler" {

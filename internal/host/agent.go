@@ -577,6 +577,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	case "publish":
 		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "runtime":
+		if v := r.Selection.PHP; v != nil {
+			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
+			break
+		}
 		err = m.ChangeRuntime(ctx, r.Domain, r.Selection.Serving(), r.Selection.Restart, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })

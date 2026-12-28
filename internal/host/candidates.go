@@ -202,6 +202,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
+	r = s.Inherit(r)
 	next := site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err

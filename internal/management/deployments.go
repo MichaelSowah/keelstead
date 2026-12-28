@@ -3,6 +3,8 @@
 
 package management
 
+import "github.com/keelstead/keelstead/internal/site"
+
 // ValidRevision restricts a published revision to an exact JavaScript integer.
 func ValidRevision(n int64) bool { return n > 0 && n <= 1<<53-1 }
 
@@ -19,6 +21,8 @@ type Artifact struct {
 	Port    int    `json:"port,omitempty"`
 	Health  string `json:"healthPath,omitempty"`
 	RanWith Limits `json:"ranWith,omitzero"`
+	// PHP is there for a version from files, also if the image decides.
+	PHP *site.PHPSettings `json:"phpSettings,omitempty"`
 }
 
 type ReleaseDetail struct {

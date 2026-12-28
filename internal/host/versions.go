@@ -305,14 +305,19 @@ func visitorFiles(addresses []string) string {
 
 // madeKey names the folders per version. They belong to the files, the image
 // and the variables that the container really gets, because a cache can hold
-// any of them. The key of the server hides the values.
+// any of them, and to its PHP settings, which can change what a command writes.
+// The key of the server hides the values.
 func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
 		return "", err
 	}
 	slices.Sort(env)
-	data, err := json.Marshal([]any{c.Tree.Files, c.Image, c.Folder, c.Tree.Folders, c.Tree.Commands, env})
+	parts := []any{c.Tree.Files, c.Image, c.Folder, c.Tree.Folders, c.Tree.Commands, env}
+	if c.Tree.PHP != "" { // Other versions keep the key they had.
+		parts = append(parts, c.Tree.PHP)
+	}
+	data, err := json.Marshal(parts)
 	if err != nil {
 		return "", err
 	}
@@ -365,13 +370,14 @@ func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s sit
 }
 
 // addToVersion is the one place where a version gets more than its code and its
-// writable folders: a read-only file, variables and a temporary folder. Nothing
-// adds anything in v0.4.5. The PHP settings of v0.4.6 return a site.Addition.
+// writable folders: a read-only file, variables and a temporary folder. These
+// are its PHP settings.
 func (m SiteManager) addToVersion(s site.Site, c site.Candidate, out *site.Contents) error {
-	if m.tools.additions == nil {
-		return nil
+	add := phpAddition
+	if m.tools.additions != nil {
+		add = m.tools.additions
 	}
-	a, err := m.tools.additions(s, c)
+	a, err := add(s, c)
 	if err == nil {
 		err = a.Validate()
 	}
