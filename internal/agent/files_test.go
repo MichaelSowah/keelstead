@@ -164,6 +164,9 @@ func TestFilesNowRefuses(t *testing.T) {
 	if res := x.ask(management.CommitsLookup, id, `{}`, "rate_limited"); res.Refusal == nil || res.Refusal.Until != until.Format(time.RFC3339) || res.Retry < 3590 || res.Retry > 3600 {
 		t.Fatalf("%+v", res)
 	}
+	x.lookups.Add(2) // Two are on their way to GitHub.
+	x.ask(management.CommitsLookup, id, `{}`, "busy")
+	x.lookups.Add(-2)
 	h.refused = Refusal("upload_limit")
 	x.ask(management.UploadBegin, "", `{"name":"a.zip","size":3}`, "upload_limit")
 	assertCount(t, x.s.db, 0, "audit WHERE event='files.upload'")

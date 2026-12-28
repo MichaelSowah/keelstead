@@ -257,6 +257,51 @@ func TestCleanKeepsFilesOfVersions(t *testing.T) {
 	}
 }
 
+// The form of a new site has no row in the inventory. Its record names the files.
+func TestCleanKeepsFilesOfNewSites(t *testing.T) {
+	x := newSourceLab(t)
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))}
+	old := x.checked(t, x.now().ID, in)
+	form := x.checked(t, "", in)
+	x.age(t, checkPrefix+old.ID)
+	must(t, x.cleanFiles(t.Context()))
+	if len(x.prepared(t)) != 0 || len(x.trees(t)) != 1 {
+		t.Fatal("the files of the form are gone")
+	}
+	if form = x.wait(t, form.ID); form.State != "ready" {
+		t.Fatalf("%+v", form)
+	}
+}
+
+func TestCleanKeepsTwoFailedChecks(t *testing.T) {
+	x := newSourceLab(t)
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, []byte("no archive"))}
+	var last management.FileCheck
+	for range 3 {
+		if last = x.checked(t, x.now().ID, in); last.State != "failed" {
+			t.Fatalf("%+v", last)
+		}
+	}
+	must(t, x.cleanFiles(t.Context()))
+	checks, err := x.host.checks()
+	if err != nil || len(checks) != 2 || checks[0].rec.View.ID != last.ID {
+		t.Fatal(checks, err)
+	}
+}
+
+// Files that somebody changed on the server are not used again.
+func TestChangedFilesAreNotUsedAgain(t *testing.T) {
+	x := newSourceLab(t)
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))}
+	x.checked(t, x.now().ID, in)
+	file := filepath.Join(x.host.treeRoot(), x.oneTree(t), "app", "index.php")
+	must(t, os.Chmod(file, 0644))
+	must(t, os.WriteFile(file, []byte("two"), 0644))
+	if c := x.checked(t, x.now().ID, in); c.State != "failed" || len(x.prepared(t)) != 1 {
+		t.Fatalf("%+v", c)
+	}
+}
+
 // Another check can take over the files of an old one while a clean-up runs.
 func TestCleanWhileFilesAreUsedAgain(t *testing.T) {
 	x := newSourceLab(t)
