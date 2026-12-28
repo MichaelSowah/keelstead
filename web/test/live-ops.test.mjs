@@ -10,6 +10,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
 after(() => vite.close())
 globalThis.document = { hidden: false }
 const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
+const { rollbackRecovery } = await vite.ssrLoadModule('/src/live/recovery.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
 const { refusal } = await vite.ssrLoadModule('/src/live/refusals.js')
 const { jobResult } = await vite.ssrLoadModule('/src/presentation.ts')
@@ -52,7 +53,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
       return { jobId: job }
     }
   }
-  siteOps({ s, c, curr })
+  rollbackRecovery({ s, c, ...siteOps({ s, c, curr }) })
   t.after(async () => { s.login = true; await nextTick() })
   await wait(5)
   return { s, c, curr, api, ops: curr.value.ops }
@@ -734,4 +735,73 @@ test('folders that could not be read stay closed', async (t) => {
   assert.match(ops.folders.locked, /Could not read the writable folders/)
   await ops.folders.save([])
   assert.equal(api.sent.length, 0)
+})
+const failedRollback = { id: job, operation: 'rollback', state: 'failed', resultCode: 'file_command_failed', revision: 7, commands: [
+  { position: 1, fileCommand: true, migration: false, text: 'php artisan config:cache', words: ['php'], state: 'done', exit: 0, duration: 1, output: 'Cached.', truncated: false },
+  { position: 2, fileCommand: true, migration: false, text: 'php artisan package:discover', words: ['php'], state: 'command_failed', exit: 1, duration: 1, output: 'Cannot write cache.', truncated: false },
+  { position: 3, fileCommand: true, migration: false, text: 'php artisan view:cache', words: ['php'], state: 'skipped', exit: null, duration: 0, output: '', truncated: false }] }
+const rollbackPlan = (more = {}) => () => ({ action: undefined, revision: undefined, publish: undefined, currentRevision: 7, targetRevision: 6, eligible: true, emptyFolders: true, ...more })
+
+test('a rollback that cannot make its files starts with empty folders, once', async (t) => {
+  const { s, c, curr, api } = await openConsole(t, 'Deployments')
+  const p = s.projects
+  for (const other of [{ operation: 'update' }, { resultCode: 'readiness_failed' }]) assert.equal(p.recover(curr.value, { ...failedRollback, ...other }), false)
+  assert.equal(p.recovery, undefined)
+  assert.equal(p.recover(curr.value, failedRollback), true)
+  assert.equal(p.recovery.output, 'php artisan package:discover\nCannot write cache.')
+  api.plans.rollback = rollbackPlan()
+  api.lose = 1
+  await p.empty()
+  assert.match(p.recovery.error, /may have accepted/)
+  await p.empty()
+  await settled(() => p.recovery.done)
+  assert.equal(p.recovery.done, 'Rollback complete. The version started without its cache.')
+  assert.deepEqual(api.sent.map(([a, body]) => [a, body.emptyFolders, body.expectedRevision]), [['rollback', true, undefined], ['rollback!', true, 7], ['rollback!', true, 7]])
+  assert.equal(new Set(api.keys).size, 1)
+  assert.equal(c.refreshed, 1)
+  await p.empty()
+  assert.equal(api.sent.length, 3)
+  s.login = true
+  assert.equal(p.recovery, null)
+})
+test('a site that changed gets no empty folders', async (t) => {
+  const { s, curr, api } = await openConsole(t, 'Deployments')
+  const p = s.projects
+  for (const more of [{ currentRevision: 8 }, { emptyFolders: false }, { eligible: false, planDigest: '' }]) {
+    p.recover(curr.value, failedRollback)
+    api.plans.rollback = rollbackPlan(more)
+    await p.empty()
+    assert.equal(p.recovery.error, 'The site changed. Review rollback again.')
+  }
+  assert(api.sent.every(([action]) => action === 'rollback'))
+  api.plans.rollback = rollbackPlan()
+  api.job = { state: 'failed', resultCode: 'readiness_failed' }
+  await p.empty()
+  await settled(() => !p.recovery.busy)
+  assert.equal(p.recovery.error, jobResult('failed', 'readiness_failed', 'rollback', {}))
+})
+test('a failed rollback in the list opens the same window until the site changes', async (t) => {
+  const { s, curr, api } = await openConsole(t, 'Deployments')
+  const p = s.projects
+  api.job = failedRollback
+  api.operation = 'rollback'
+  const row = { ...failedRollback, resultCode: 'failed', commands: undefined }
+  const reads = []
+  const read = globalThis.fetch
+  globalThis.fetch = (url, ...rest) => { reads.push(String(url)); return read(url, ...rest) }
+  t.after(() => { globalThis.fetch = read })
+  assert.equal(await p.reopen(curr.value, { ...row, revision: 6 }), false)
+  assert.equal(await p.reopen(curr.value, { ...row, state: 'succeeded' }), false)
+  assert.equal(await p.reopen(curr.value, { ...row, operation: 'update' }), false)
+  assert.equal(await p.reopen(null, row), false)
+  assert.deepEqual(reads, [])
+  assert.equal(p.recovery, undefined)
+  assert.equal(await p.reopen(curr.value, row), true)
+  assert.match(p.recovery.output, /Cannot write cache/)
+  p.recovery = null
+  api.job = { ...failedRollback, id: shop }
+  assert.equal(await p.reopen(curr.value, row), false)
+  api.job = { ...failedRollback, resultCode: 'checks_failed' }
+  assert.equal(await p.reopen(curr.value, row), false)
+  assert.equal(p.recovery, null)
 })

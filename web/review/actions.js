@@ -3,6 +3,7 @@ import {setupPhp, applyPhp} from './php.js'
 import {phpValues,phpFacts} from '../dashboard/php.js'
 import {reviewCi} from './ci.js'
 import {projects} from './projects.js'
+import { filesGone } from '../dashboard/project.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
@@ -605,7 +606,7 @@ export function reviewActions(ctx) {
   }
   function rollback(a, r = a.releases[1]) {
     if (!r || flow.pending(a)) return
-    if(r.kept===false)return note('Files no longer kept. Deploy this commit again.')
+    if(r.kept===false)return note(filesGone(r))
     const revision = a.rev
     function restore(){
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))

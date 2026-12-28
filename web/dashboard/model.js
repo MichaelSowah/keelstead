@@ -1,4 +1,5 @@
 import {ciLabel} from './ci.js'
+import { filesGone } from './project.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
@@ -235,7 +236,7 @@ export function createModel(source) {
   }
   function reviewRollback(site, release) {
     const action = act('Roll back', () => rollback(site, release), '', 'rollback')
-    const reason = s.flow?.rollbackReason(site)||(release.kept===false?'Files no longer kept. Deploy this commit again.':'')
+    const reason = s.flow?.rollbackReason(site)||(release.kept===false?filesGone(release):'')
     if (reason) action.attrs = { disabled: true, title: reason, 'aria-description': reason }
     return action
   }

@@ -12,6 +12,7 @@ import { openPreview } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
+import { codeLabel, codeView } from '../files'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { certificateEnd } from '../../dashboard/domainReview.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
@@ -24,6 +25,7 @@ import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
 import { keepOps, siteOps } from './ops.js'
+import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
@@ -51,6 +53,9 @@ function releaseFrom(r, domain, type) {
   return {
     rev: r.revision,
     version: '',
+    ...codeView(r.code),
+    kept: r.kept,
+    publishedAt: r.publishedAt,
     title: releaseTitle(r),
     age: minutesSince(r.publishedAt),
     live: r.live,
@@ -61,6 +66,7 @@ function releaseFrom(r, domain, type) {
       ['Published by', actionNames[r.action]],
       ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
+      ...(r.code ? [['Files', codeLabel(r.code)]] : []),
       // A proxy's record does not say whether it had files.
       ...(type === 'proxy' && !r.folder ? [] : [['Folder', folderName(r.folder, type)]]),
       ['Published', utc(r.publishedAt)],
@@ -506,7 +512,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
-  siteOps({ s, c, curr })
+  const ops = siteOps({ s, c, curr })
+  rollbackRecovery({ s, c, ...ops })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
@@ -730,6 +737,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
           if (!panel.tracking) {
             panel.error = ''
             document.removeEventListener('visibilitychange', visibility)
+            if (s.projects.recover(target, job)) { modal.value = null; return }
             if (processTarget && ['drain_pending','start_failed'].includes(job.resultCode)) {
               const { group, count } = processTarget
               panel.facts.push(['Saved target', group ? group + ' · ' + count : count ? 'Scheduler enabled' : 'Scheduler disabled'])
@@ -835,7 +843,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(modal, (now, before) => {
     if (before?.jobId && !now && route.name === 'job' && !s.login) void router.replace('/server/activity')
   })
-  function taskDetails(job) {
+  async function taskDetails(job) {
+    if (s.area === 'site' && await s.projects.reopen(curr.value, job)) return
     void router.push('/jobs/' + job.id)
   }
   jobControls.choose = (view) => c.chooseView(view)
@@ -1222,7 +1231,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     c.code.value = code || ''
     c.login()
   }
-  async function shortcut(summary, verb) {
+  async function shortcut(summary, verb, release) {
     const power = verb !== 'launch'
     const flight = new AbortController()
     const path = route.fullPath
@@ -1231,7 +1240,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       const data = await environment(summary.id, flight.signal)
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
-      if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site)
+      if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site, undefined, release ? { release } : undefined)
       if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
       deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
@@ -1270,7 +1279,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     })
   }
   return {
-    deploy: site => shortcut(site, 'launch'),
+    deploy: (site, release) => shortcut(site, 'launch', release),
     stopSite: site => shortcut(site, 'power'),
     restartSite: site => shortcut(site, 'restart'),
     siteProgress: (site, result) => result.setup ? router.push('/environments#add-site/progress/' + result.job) : result.update ? router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update/' + result.job }) : taskDetails({ id: result.job }),

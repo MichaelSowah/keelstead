@@ -1,4 +1,4 @@
-import { rootCommand, validRefusal, type FileRefusal } from './files.ts'
+import { rootCommand, validCode, validRefusal, type Code, type FileRefusal } from './files.ts'
 import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
   authenticated: boolean
@@ -88,12 +88,15 @@ export interface Release {
   folder: string
   // The operator's name for this version, or ''.
   label: string
+  // Only a version from files has these.
+  code?: Code
+  kept?: boolean
 }
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
   ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
-  typeof r.label === 'string' && [...r.label].length <= 128
+  typeof r.label === 'string' && [...r.label].length <= 128 && (r.code === undefined || validCode(r.code)) && ['undefined', 'boolean'].includes(typeof r.kept)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
   domain: string

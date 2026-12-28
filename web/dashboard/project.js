@@ -191,3 +191,5 @@ export function fileRefusal(e = {}) {
     .filter(Boolean)
     .join(' · ')
 }
+// A version whose files were removed can only be deployed again.
+export const filesGone = (r) => 'Files no longer kept.' + (r?.file ? ' Send this ZIP again.' : r?.commit ? ' Deploy this commit again.' : '')

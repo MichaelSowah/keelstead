@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { codeLabel, codeView } from '../src/files.ts'
+import { filesGone } from '../dashboard/project.js'
 import { actionPath, Failure, refusalDetails, request, validRelease, validServing, validSettings, validCredential } from '../src/api.ts'
 import { jobResult, releaseTitle } from '../src/presentation.ts'
 import { needs, reviewed } from '../src/update.ts'
@@ -61,6 +63,21 @@ test('a runtime change is a release like any other', () => {
 
 const settings = { port: 8080, healthPath: '/up', memoryMiB: 512, liveMemoryMiB: 256, uploads: false, spa: false, variables: [], savedConfig: 1, total: 0, pending: false,
   folder: { root: '', served: '', editable: false, reason: '' } }
+test('a version from files names its ZIP or its commit', () => {
+  const release = { revision: 3, publishedAt: '2026-12-27T10:00:00Z', action: 'deploy', visibility: 'public', source: 'operator', live: false, folder: 'public', label: '' }
+  const zip = { files: 'f1', origin: 'zip', name: 'shop.zip', phpVersion: '8.5' }
+  const git = { files: 'f2', origin: 'github', revision: 'a'.repeat(40), name: 'team/shop' }
+  for (const more of [{ code: zip, kept: true }, { code: git, kept: false }]) assert(validRelease({ ...release, ...more }))
+  for (const more of [{ code: null }, { code: { ...zip, origin: 'ftp' } }, { code: { ...zip, name: 5 } }, { code: { origin: 'zip' } }, { kept: 'yes' }]) assert(!validRelease({ ...release, ...more }))
+  assert.deepEqual(codeView(zip), { version: '8.5', file: 'shop.zip' })
+  assert.deepEqual(codeView({ ...zip, name: '' }).file, 'ZIP archive')
+  assert.deepEqual(codeView(git), { version: '', commit: { id: 'a'.repeat(40), shortId: 'aaaaaaa' }, repository: 'team/shop' })
+  assert.deepEqual(codeView({ ...git, origin: 'ci' }), { version: '' })
+  assert.deepEqual(codeView(undefined), {})
+  assert.deepEqual([codeLabel(zip), codeLabel(git)], ['shop.zip · PHP 8.5', 'team/shop · aaaaaaa'])
+  assert.deepEqual([codeView(zip), codeView(git), {}].map(filesGone), ['Files no longer kept. Send this ZIP again.', 'Files no longer kept. Deploy this commit again.', 'Files no longer kept.'])
+})
+
 test('runtime settings are read as the server writes them', () => {
   const fixed = validSettings(settings)
   const runtime = { port: { active: null, saved: 8080, editable: true }, healthPath: { active: '/up', saved: '/up', editable: true },
