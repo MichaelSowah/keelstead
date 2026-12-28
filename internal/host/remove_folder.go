@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,9 @@ const (
 	removeDepth = 48
 	// removeBudget is the limit of one pass. The next one goes on.
 	removeBudget = 20 * time.Second
+	// commandBudget is for all calls of one command together. An operator waits
+	// for it, and the agent removes the rest.
+	commandBudget = time.Second
 	// away is the start of a name that nothing uses any more. Whatever has it can
 	// be removed at any time and without a lock.
 	away = ".gone-"
@@ -241,6 +245,25 @@ func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
 		})
 	})
 	return errors.Join(err, failed)
+}
+
+// removalTime is what is left of a budget.
+type removalTime struct {
+	sync.Mutex
+	left time.Duration
+}
+
+var commandRemoval = &removalTime{left: commandBudget}
+
+func (r *removalTime) spend(fn func(limit time.Duration)) {
+	r.Lock()
+	defer r.Unlock()
+	if r.left <= 0 {
+		return
+	}
+	start := time.Now()
+	fn(r.left)
+	r.left -= time.Since(start)
 }
 
 // keepRemoving does so at once and at every tick, for as long as the agent runs.
