@@ -82,6 +82,18 @@ type UnusedFolder struct {
 	Used  bool   `json:"used"`
 }
 
+// FolderCopy is what a copy of a kept folder to staging would take. Refusal says
+// why it cannot start, and Path is the first place that is in the way. Only show
+// it, because the site chose its name.
+type FolderCopy struct {
+	Entries int    `json:"entries"`
+	Bytes   int64  `json:"bytes"`
+	Refusal string `json:"refusal,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Limit   int64  `json:"limit,omitempty"`
+	Found   int64  `json:"found,omitempty"`
+}
+
 // FolderState are the writable folders of a site. Root is what visitors see.
 // Reason says why a site has none, and Upgrade is then the command that has to
 // run first.

@@ -412,6 +412,18 @@ func startsVersion(op string) bool { return op == "update" || management.StageVe
 
 // managementJob reads any queue job for the main administrator. A dashboard
 // backup whose queue row is gone falls back to its own attribution record.
+// folderResult reads what a job says about a folder. Only a copy to staging also
+// names the file that it stopped at.
+func folderResult(op, result string) (code, path string) {
+	if op == copyUploads {
+		result, path, _ = strings.Cut(result, ": ")
+	}
+	if !site.FolderCode(result) {
+		return "", ""
+	}
+	return result, path
+}
+
 func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
 	var h historyRow
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
@@ -458,8 +470,8 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			// The migration of a promotion comes first, then a known reason.
 			reason, migrated := strings.CutPrefix(result, migratedNotSwitched+": ")
 			migrated = migrated || result == migratedNotSwitched
-			if site.FolderCode(reason) {
-				out.ResultCode = reason
+			if code, path := folderResult(h.operation, reason); code != "" {
+				out.ResultCode, out.ResultPath = code, path
 			}
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
 				out.ResultCode, out.Failure = "capacity", f

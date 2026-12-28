@@ -148,6 +148,24 @@ const (
 	FoldersUnsafe  FoldersError = "writable_unsafe"
 )
 
+// Why the data of a kept folder cannot be copied to staging.
+const (
+	FoldersRunning  FoldersError = "writable_running"
+	FoldersLink     FoldersError = "writable_link"
+	FoldersHardLink FoldersError = "writable_hard_link"
+	FoldersSpecial  FoldersError = "writable_special"
+	FoldersOwner    FoldersError = "writable_owner"
+	FoldersMount    FoldersError = "writable_mount"
+	FoldersDeep     FoldersError = "writable_deep"
+	FoldersEntries  FoldersError = "writable_entries"
+	FoldersLarge    FoldersError = "writable_large"
+	FoldersWatches  FoldersError = "writable_watches"
+	FoldersSpace    FoldersError = "writable_space"
+	FoldersSlow     FoldersError = "writable_slow"
+	FoldersTime     FoldersError = "writable_time"
+	FoldersChanged  FoldersError = "writable_changed"
+)
+
 func (e FoldersError) known() bool {
 	return e == FoldersInvalid || e.Error() != FoldersInvalid.Error()
 }
@@ -169,7 +187,35 @@ func (e FoldersError) Error() string {
 	case FoldersUsed:
 		return "a version that can still start, a container or the list of writable folders needs this folder"
 	case FoldersUnsafe:
-		return "this folder has a link, a special file, more than 10,000 files or more than 1 GiB, or it changed during the copy"
+		return "this folder could not be copied safely"
+	case FoldersRunning:
+		return "this folder can be copied, but production must be stopped first"
+	case FoldersLink:
+		return "this folder has a link, and a copy never follows or keeps one"
+	case FoldersHardLink:
+		return "this folder has a file with a second name"
+	case FoldersSpecial:
+		return "this folder has something that is no file and no folder"
+	case FoldersOwner:
+		return "this folder has something that belongs to another user"
+	case FoldersMount:
+		return "another disk is mounted in this folder"
+	case FoldersDeep:
+		return "this folder has more than 32 folders inside each other"
+	case FoldersEntries:
+		return "this folder has more than 200,000 files and folders"
+	case FoldersLarge:
+		return "this folder has more than 20 GiB"
+	case FoldersWatches:
+		return "this folder has more subfolders than this server can watch for changes"
+	case FoldersSpace:
+		return "there is not enough free disk space for the copy and the reserve"
+	case FoldersSlow:
+		return "reading this folder took too long; try again"
+	case FoldersTime:
+		return "the copy took longer than two hours"
+	case FoldersChanged:
+		return "this folder changed during the copy"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}

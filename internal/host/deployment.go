@@ -128,7 +128,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, nil
 	}
 	if op == copyAction {
-		roots, e := m.uploadReview(ctx, db, s, b, &p, in.Path)
+		roots, e := m.uploadReview(ctx, db, s, b, &p, in.Path, in.ReviewedPlan == "")
 		if e == nil {
 			roots.close()
 		}

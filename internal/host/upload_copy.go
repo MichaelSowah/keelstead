@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -84,15 +83,17 @@ func (l layout) uploadHandles(s site.Site) (*os.File, *os.File, error) {
 }
 
 // uploadReview checks and opens what a copy needs: the uploads, or with a path
-// one kept folder.
-func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st site.Site, b agent.Binding, p *management.DeploymentPlan, path string) (r uploadRoots, err error) {
+// one kept folder. With look it says of that folder whether a copy would work,
+// also while production still runs, so that nobody stops it for nothing.
+func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st site.Site, b agent.Binding, p *management.DeploymentPlan, path string, look bool) (r uploadRoots, err error) {
+	look = look && path != ""
 	defer func() {
 		if err != nil {
 			r.close()
 		}
 	}()
 	prod, pair, e := stagePair(ctx, db, st, "stage-retire")
-	if e != nil || !st.Container() || path == "" && (!prod.Uploads || !st.Uploads) || st.Revision != 0 || st.Active.ID != "" || !db.UnusedStage(ctx, st.ID) || st.Candidate.Open() || st.Stopped || prod.Candidate.Open() || !prod.Stopped || registrationReady(db) != nil {
+	if e != nil || !st.Container() || path == "" && (!prod.Uploads || !st.Uploads) || st.Revision != 0 || st.Active.ID != "" || !db.UnusedStage(ctx, st.ID) || st.Candidate.Open() || st.Stopped || prod.Candidate.Open() || !prod.Stopped && !look || registrationReady(db) != nil {
 		return r, agent.Refusal("unavailable")
 	}
 	if b.Source == nil || pair.Production != b.Source.Production || pair.Baseline != b.Source.Baseline || prod.Revision != b.Source.ProductionRevision {
@@ -128,7 +129,9 @@ func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st s
 	if e != nil || r.from.Dev == r.to.Dev && r.from.Inode == r.to.Inode {
 		return r, agent.Refusal("storage")
 	}
-	if e = checkUploadWriters(ctx, prod.ID, st.ID, prod.Active.ContainerID, r.source.Name(), filepath.Join(r.place.Name(), r.name)); e != nil {
+	if !prod.Stopped {
+		// Nobody can copy yet.
+	} else if e = checkUploadWriters(ctx, prod.ID, st.ID, prod.Active.ContainerID, r.source.Name(), filepath.Join(r.place.Name(), r.name)); e != nil {
 		return r, agent.Refusal("unavailable")
 	}
 	p.StageDomain, p.StageRevision, p.Baseline = prod.Domain, prod.Revision, pair.Baseline
@@ -138,6 +141,16 @@ func (m SiteManager) uploadReview(ctx context.Context, db *inventory.Store, st s
 	}
 	p.Folders = []management.FolderRow{{WritableFolder: management.WritableFolder{Path: path, Kind: management.KeptFolder, LeaveOut: r.leaveOut}, Used: true}}
 	p.Plan = planHash("kept/v1", b.Server, b.Inventory, pair, st.Config, prod.Config, r.from, path, r.leaveOut)
+	if look {
+		found, e := reviewCopy(ctx, keptLimits, r.source, r.parent.Name(), r.leaveOut)
+		if e != nil {
+			return r, agent.Refusal("storage")
+		}
+		if found.Refusal == "" && !prod.Stopped {
+			found.Refusal = string(site.FoldersRunning)
+		}
+		p.Copy = &found
+	}
 	return r, nil
 }
 
@@ -201,33 +214,38 @@ func eraseUpload(dir *os.File, depth int) error {
 	if depth > uploadDepth+1 {
 		return errUpload
 	}
-	if _, e := dir.Seek(0, 0); e != nil {
-		return e
+	for {
+		// What was read is removed, so every part starts at the beginning.
+		if _, e := dir.Seek(0, 0); e != nil {
+			return e
+		}
+		names, e := dir.Readdirnames(readNames)
+		if len(names) == 0 {
+			if e == io.EOF {
+				return nil
+			}
+			return errors.Join(errUpload, e)
+		}
+		for _, name := range names {
+			f, err := inspect.Child(dir, name)
+			if err != nil {
+				return err
+			}
+			st, err := checkedUploadStat(f, true)
+			flags := 0
+			if err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+				flags = unix.AT_REMOVEDIR
+				err = eraseUpload(f, depth+1)
+			}
+			f.Close()
+			if err != nil {
+				return err
+			}
+			if err = unix.Unlinkat(int(dir.Fd()), name, flags); err != nil {
+				return err
+			}
+		}
 	}
-	names, e := dir.Readdirnames(uploadCount + 2)
-	if e != nil && e != io.EOF || len(names) > uploadCount+1 {
-		return errUpload
-	}
-	for _, name := range names {
-		f, err := inspect.Child(dir, name)
-		if err != nil {
-			return err
-		}
-		st, err := checkedUploadStat(f, true)
-		flags := 0
-		if err == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
-			flags = unix.AT_REMOVEDIR
-			err = eraseUpload(f, depth+1)
-		}
-		f.Close()
-		if err != nil {
-			return err
-		}
-		if err = unix.Unlinkat(int(dir.Fd()), name, flags); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (t privateTree) name(id string) string {
@@ -259,14 +277,14 @@ func (t privateTree) clean(parent *os.File, name string) error {
 }
 
 func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, j agent.Job, r agent.Request) agent.Result {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 30*time.Minute)
+	path, limits := "", uploadLimits
+	if r.Selection != nil && r.Selection.Path != "" {
+		path, limits = r.Selection.Path, keptLimits
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), limits.time)
 	defer cancel()
 	guard := ctx.Value(captureKey{}).(*captureOwner).guard
 	failed := agent.Result{State: agent.Failed, Info: "unavailable"}
-	path := ""
-	if r.Selection != nil {
-		path = r.Selection.Path
-	}
 	finish := func(res agent.Result) agent.Result {
 		if guard.writer == nil {
 			guard.writer, _ = gateLock(context.Background(), m.host.data)
@@ -284,7 +302,7 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 		return finish(failed)
 	}
 	var p management.DeploymentPlan
-	roots, e := m.uploadReview(ctx, db, stage, j.Binding, &p, path)
+	roots, e := m.uploadReview(ctx, db, stage, j.Binding, &p, path, false)
 	if e != nil {
 		return finish(failed)
 	}
@@ -353,15 +371,20 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 	defer watch.close()
 	ctx = context.WithValue(ctx, watchKey{}, watch)
 	uploadCheckpoint("copy")
-	first, e := treePass(ctx, roots.source, scratch, roots.leaveOut)
+	first, e := limits.copyTree(ctx, roots.source, scratch, roots.leaveOut)
 	uploadCheckpoint("verify")
-	if path != "" {
-		failed.Info = string(site.FoldersUnsafe)
+	if e == nil && first[""] != roots.from {
+		e = refuseCopy(site.FoldersChanged, "")
 	}
-	if errors.Is(e, backup.ErrSpace) {
+	if e == nil {
+		e = limits.verify(ctx, roots.source, scratch, first, roots.leaveOut)
+	}
+	if path != "" {
+		failed.Info = copyFailure(e)
+	} else if errors.Is(e, backup.ErrSpace) {
 		failed.Info = "storage"
 	}
-	if e != nil || first[""] != roots.from || verifyUpload(ctx, roots.source, scratch, first, roots.leaveOut) != nil {
+	if e != nil {
 		return abort()
 	}
 	guard.writer, e = gateLock(ctx, m.host.data)
@@ -372,7 +395,7 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 	if e != nil {
 		return abort()
 	}
-	end, e := m.uploadReview(ctx, db, fresh, j.Binding, &p, path)
+	end, e := m.uploadReview(ctx, db, fresh, j.Binding, &p, path, false)
 	if e != nil {
 		return abort()
 	}
@@ -386,7 +409,13 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 		return abort()
 	}
 	uploadCheckpoint("publish")
-	if !watch.unchanged() || end.makeRoom() != nil || unix.Renameat(int(end.parent.Fd()), name, int(end.place.Fd()), end.name) != nil {
+	if !watch.unchanged() {
+		if path != "" {
+			failed.Info = string(site.FoldersChanged)
+		}
+		return abort()
+	}
+	if end.makeRoom() != nil || unix.Renameat(int(end.parent.Fd()), name, int(end.place.Fd()), end.name) != nil {
 		return abort()
 	}
 	uploadCheckpoint("published")

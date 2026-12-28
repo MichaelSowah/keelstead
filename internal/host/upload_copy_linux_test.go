@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -252,20 +251,19 @@ func TestUploadWalkLimits(t *testing.T) {
 	f, e := os.Open(path)
 	must(t, e)
 	defer f.Close()
-	w := uploadWalk{ctx: t.Context(), files: map[string]uploadEntry{}, remaining: 1, buf: make([]byte, 1)}
+	each := func(string, uploadEntry) error { return nil }
+	w := uploadWalk{ctx: t.Context(), limits: uploadLimits, bytes: uploadBytes - 1, buf: make([]byte, 1), each: each}
 	// One root and 9,999 prior entries. Entry 10,000 is allowed.
-	for i := 0; i < uploadCount; i++ {
-		w.files[strconv.Itoa(i)] = uploadEntry{}
-	}
+	w.entries = uploadCount
 	must(t, w.visit(f, nil, "last", uploadDepth))
-	if w.remaining != 0 {
+	if w.bytes != uploadBytes {
 		t.Fatal("size")
 	}
-	w.remaining = 1
+	w.bytes = 0
 	if !errors.Is(w.visit(f, nil, "extra", 1), errUpload) {
 		t.Fatal("entry limit")
 	}
-	w.files = map[string]uploadEntry{}
+	w.entries = 0
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
 	w.ctx = ctx
