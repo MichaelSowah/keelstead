@@ -626,3 +626,21 @@ func TestRestoreOneStoppedSite(t *testing.T) {
 		t.Fatal(trees, err)
 	}
 }
+
+// Whoever made an archive decides how long the records of a site are.
+func TestRecordsOfASiteHaveALimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "records.json")
+	must(t, os.WriteFile(path, []byte(`{"a":[1,2]}`), 0600))
+	if raw, err := readRecords(path); err != nil || string(raw) != `{"a":[1,2]}` {
+		t.Fatal(string(raw), err)
+	}
+	must(t, os.WriteFile(path, []byte("["+strings.Repeat("{},", 600_000)+"{}]"), 0600))
+	if _, err := readRecords(path); err == nil {
+		t.Fatal("read too many records")
+	}
+	must(t, os.WriteFile(path, []byte(`{}`), 0600))
+	must(t, os.Truncate(path, 64<<20+1)) // A sparse file.
+	if _, err := readRecords(path); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatal(err)
+	}
+}
