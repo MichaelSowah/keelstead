@@ -38,8 +38,14 @@ const problem = computed(() =>
     ? !!u.value?.error || !props.form.file || u.value?.state !== 'done'
     : repositoryProblem(props.form.repository) ||
       projectProblem(props.form.projectFolder) ||
-      props.model.privateMissing ||
+      // GitHub said so without a token. After that one can be saved, so asking again is fine.
+      (props.model.privateMissing && !props.model.error) ||
       (props.update && !props.form.commit)
+)
+// A refused file is forgotten with the next step.
+watch(
+  () => [props.form.source, props.form.file, props.model.busy],
+  () => (invalid.value = '')
 )
 watch(
   () => fileIdentity(props.form),
@@ -49,12 +55,13 @@ function choose(e) {
   const file = e.target.files[0]
   e.target.value = ''
   if (!file) return
-  invalid.value =
+  const wrong =
     !file.name.toLowerCase().endsWith('.zip') || !file.size
       ? 'Choose a non-empty ZIP archive.'
       : file.size > 100 * 1048576
         ? 'Choose a ZIP of at most 100 MiB.'
         : ''
+  invalid.value = wrong && file.name + ' · ' + wrong
   if (!invalid.value) {
     if (u.value) emit('cancelUpload')
     emit('upload', file)

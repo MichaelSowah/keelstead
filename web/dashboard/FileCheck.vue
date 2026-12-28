@@ -58,22 +58,29 @@ const e = computed(() => props.model.error)
           >{{ r.count.toLocaleString() }} files · {{ fileSize(r.bytes) }}
         </div>
         <p v-if="r.commit">
-          <code>{{ r.commit.shortId }}</code> · {{ r.commit.message }} · {{ r.commit.author }} ·
-          {{ utcTime(r.commit.at) }}
+          <code>{{ r.commit.shortId }}</code
+          >{{ ['', r.commit.message, r.commit.author, utcTime(r.commit.at)].filter((x, i) => !i || x).join(' · ') }}
         </p>
         <p v-else>{{ r.file }}</p>
-        <p>PHP packages · {{ r.vendor ? 'Sent with the files' : 'Installed by Composer: ' + r.packages }}</p>
+        <p>
+          PHP packages ·
+          {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
+        </p>
         <p v-if="r.migrations?.length">New migration files · {{ r.migrations.join(', ') }}</p>
         <p v-if="notices.assets_missing" class="banner">
           package.json has a build script, but no built files were found. npm does not run on this server.
           Build on your computer or in CI and send the result.
         </p>
         <details v-if="notices.left_out?.length">
-          <summary>Left out · {{ notices.left_out.length }}</summary>
-          {{ notices.left_out.join(', ') }}
+          <summary>Left out · {{ r.totals?.left_out || notices.left_out.length }}</summary>
+          {{ notices.left_out.join(', ') }}{{ r.totals?.left_out > notices.left_out.length ? ' …' : '' }}
         </details>
         <p v-if="notices.plugins_skipped?.length">
           Composer plugins and scripts do not run here: {{ notices.plugins_skipped.join(', ') }}
+        </p>
+        <p v-if="notices.malware_unchecked" class="banner">
+          Nobody could check whether a package is known to do harm. Packagist did not answer, or a package does
+          not say where it comes from.
         </p>
         <p v-if="notices.submodules">This project uses Git submodules. Their files are missing.</p>
         <p v-if="notices.lfs">This project uses Git LFS. Its large files are missing.</p>

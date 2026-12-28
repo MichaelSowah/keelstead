@@ -9,6 +9,7 @@ export const failures = [
   'package_access',
   'host_blocked',
   'package_needs_git',
+  'package_harmful',
   'composer_failed',
   'archive_refused',
   'too_large',
@@ -16,8 +17,10 @@ export const failures = [
   'time_limit',
   'token_refused',
   'not_found',
+  'commit_not_on_branch',
   'rate_limited',
   'network_policy',
+  'helper_missing',
   'prepared_changed'
 ]
 function refusal(code, owner) {
@@ -34,11 +37,13 @@ function refusal(code, owner) {
     host: code === 'host_blocked' ? 'cdn.example.com' : 'repo.example.com',
     package: 'acme/tool',
     entry: 'public/logo.png',
-    reason: 'Two entries have this name.',
+    reason: code === 'package_harmful' ? 'It sends the settings of a site to a stranger.' : code === 'archive_refused' ? 'twice' : '',
+    packageVersion: '1.0.0',
+    branch: 'main',
     limit: limit?.[0],
     measured: limit?.[1],
     retryAt: new Date(Date.now() + 120000).toISOString(),
-    command: code === 'network_policy' ? 'keelstead network protect --apply' : '',
+    command: { network_policy: 'keelstead network protect --apply', helper_missing: 'systemctl enable --now keelstead-archive.socket' }[code] || '',
     output:
       code === 'composer_failed'
         ? 'Reading package list\nVerifying lock file\nDownloading packages\nInstalling acme/tool\nPackage archive is incomplete.'
@@ -169,6 +174,7 @@ export function preparation(s, form, site, same = false) {
             assets_missing: s.projects.warnings,
             lfs: s.projects.warnings,
             submodules: s.projects.warnings,
+            malware_unchecked: s.projects.warnings,
             variables_missing: ['MAIL_HOST', 'MAIL_PORT'].filter(
               (name) => !(site?.vars || form.vars || []).some((v) => v.name === name)
             )

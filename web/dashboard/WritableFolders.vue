@@ -48,7 +48,8 @@ watch(
 </script>
 <template>
   <div class="folders taskGap">
-    <LockNotice :model="model"/>
+    <!-- Add site shows it with the files. -->
+    <LockNotice v-if="settings" :model="model"/>
     <fieldset :disabled="!!model?.locked">
     <div class="taskRow">
       <strong>Writable folders</strong>

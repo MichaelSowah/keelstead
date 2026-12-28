@@ -1,4 +1,5 @@
 import { dataMessages } from './dataMessages.ts'
+import { fileMessages } from './fileMessages.ts'
 import { sharedMessages, siteMessages } from './siteMessages.ts'
 import { deploymentActions, type JobFailure, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
@@ -113,6 +114,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (result === 'domain_taken') return 'Another site claimed the domain.'
   if (result === 'storage') return 'Storage failure after acceptance. Check free space and run keelstead doctor.'
   if (Object.hasOwn(folderRefusals, result)) return folderRefusals[result]
+  if (Object.hasOwn(fileMessages, result)) return fileMessages[result]
   if (Object.hasOwn(sharedMessages, result)) return sharedMessages[result]
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
   return human(result)
