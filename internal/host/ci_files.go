@@ -48,6 +48,8 @@ var (
 	// ciLook is how often Keelstead asks if the key was stopped or it is their
 	// turn.
 	ciLook = time.Second
+	// ciAsk is how long a request asks if somebody works on an open version.
+	ciAsk = time.Second
 )
 
 // CIRequest is what CI says about the files that it sends. Revision is that of
@@ -121,14 +123,18 @@ func takesCI(db *inventory.Store, g Grant, revision int64) (s site.Site, err err
 // inventory.CIStoppedKey.
 func (m SiteManager) ReceiveCI(ctx context.Context, g Grant, in CIRequest, body io.Reader) (r *CIReceived, err error) {
 	defer func() { err = ciError(ctx, err) }()
+	open := false
 	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 		s, e := takesCI(db, g, in.Revision)
-		if e == nil && s.Candidate.Open() {
-			e = CIBusy
-		}
+		open = s.Candidate.Open()
 		return e
 	}); err != nil {
 		return nil, err
+	}
+	if open {
+		if err = m.besideVersion(ctx, g, in.Revision); err != nil {
+			return nil, err
+		}
 	}
 	if err = in.source().validate(); err != nil {
 		return nil, err
@@ -150,6 +156,25 @@ func (m SiteManager) ReceiveCI(ctx context.Context, g Grant, in CIRequest, body 
 		return nil, errors.Join(err, r.close())
 	}
 	return r, nil
+}
+
+// besideVersion refuses files beside an open version: busy while a process works
+// on it, which then holds the lock of the server, and needs_operator if it waits
+// for its owner. It can also be over by now.
+func (m SiteManager) besideVersion(ctx context.Context, g Grant, revision int64) error {
+	short, cancel := context.WithTimeout(ctx, ciAsk)
+	defer cancel()
+	err := m.updateSite(asCaller(short, ciWriter), g.Domain, false, func(db *inventory.Store, _ site.Site) error {
+		s, err := takesCI(db, g, revision)
+		if err == nil && s.Candidate.Open() {
+			err = CINeedsOperator
+		}
+		return err
+	})
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return CIBusy
+	}
+	return err
 }
 
 // openSending makes the locked folder if there is room for it.

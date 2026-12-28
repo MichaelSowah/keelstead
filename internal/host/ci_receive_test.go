@@ -187,7 +187,12 @@ func TestReceiveCIRefusesFirst(t *testing.T) {
 
 	_, err = x.launch(commitOf(t, x.SiteManager, "waits"))
 	must(t, err)
-	refused("another change", t.Context(), x.g, good, CIBusy)
+	// Nobody works on this version, so no later try helps.
+	refused("a version that waits", t.Context(), x.g, good, CINeedsOperator)
+	must(t, x.updateSite(t.Context(), x.domain, false, func(*inventory.Store, site.Site) error {
+		refused("another change", t.Context(), x.g, good, CIBusy)
+		return nil
+	}))
 	must(t, x.Discard(x.domain, x.now().Candidate.ID))
 	labSQL(t, x.SiteManager, "UPDATE site_policies SET stopped=1 WHERE site_id='"+s.ID+"'")
 	refused("stopped site", t.Context(), x.g, good, CINeedsOperator)
@@ -195,6 +200,43 @@ func TestReceiveCIRefusesFirst(t *testing.T) {
 	x.untouched(t)
 	x.stopKey(t, x.g)
 	refused("stopped key", t.Context(), x.g, good, CIStopped)
+}
+
+// The change that was seen can end while CI asks if anybody works on it.
+func TestReceiveCIAfterAnotherChange(t *testing.T) {
+	defer func(was time.Duration) { ciAsk = was }(ciAsk)
+	ciAsk = time.Minute
+	x := newPushLab(t)
+	data := x.zip(t, "two")
+	in := x.request(data)
+	_, err := x.launch(commitOf(t, x.SiteManager, "ends"))
+	must(t, err)
+	waits, ended := make(chan string, 1), make(chan error, 1)
+	ctx := WithWaitReporter(t.Context(), func(blocker string) error {
+		select {
+		case waits <- blocker:
+		default:
+		}
+		return nil
+	})
+	must(t, x.updateSite(t.Context(), x.domain, false, func(db *inventory.Store, s site.Site) error {
+		go func() {
+			r, err := x.ReceiveCI(ctx, x.g, in, bytes.NewReader(data))
+			if err == nil {
+				err = r.close()
+			}
+			ended <- err
+		}()
+		select {
+		case <-waits:
+		case err := <-ended:
+			t.Fatal("did not wait", err)
+		}
+		h, err := db.Server()
+		must(t, err)
+		return x.discard(context.WithValue(t.Context(), writerKey{}, queuedWriter{db, h}), x.domain, s.Candidate.ID)
+	}))
+	must(t, <-ended)
 }
 
 type countingReader struct {
