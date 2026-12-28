@@ -8,6 +8,7 @@ import (
 	"regexp"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
 )
 
 // maxArchive is the largest ZIP or archive that a site can receive.
@@ -49,7 +50,7 @@ func (f FileSource) validate() error {
 		!sourceSum.MatchString(f.SHA256), f.Size <= 0:
 		return errors.Join(agent.Refusal("invalid"), errors.New("expected an origin, a commit, a size and a SHA-256"))
 	case f.Size > maxArchive:
-		return errors.Join(agent.Refusal("invalid"), errors.New("the files are larger than 100 MiB"))
+		return checkRefusal(&archive.Refusal{Code: archive.TooLarge, Reason: archive.SentBytes, Limit: maxArchive, Found: f.Size})
 	}
 	return nil
 }

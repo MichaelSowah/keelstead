@@ -1069,7 +1069,8 @@ func TestPrepareFilesEntry(t *testing.T) {
 	} {
 		f := good
 		change(&f)
-		if _, err := h.PrepareFiles(t.Context(), h.domain, f, body); !errors.Is(err, agent.Refusal("invalid")) {
+		want := map[bool]string{true: "too_large", false: "invalid"}[name == "too large"]
+		if _, err := h.PrepareFiles(t.Context(), h.domain, f, body); refusedAs(err) != want {
 			t.Error(name, err)
 		}
 	}

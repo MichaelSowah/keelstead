@@ -120,7 +120,8 @@ func (s *Store) WasOnline(ctx context.Context, siteID, repository, commit string
 	return seen, err
 }
 
-// PreparedPerSite is how many of them a site keeps.
+// PreparedPerSite is how many of them a site keeps, and as many from CI. So a
+// push never removes what somebody reviews in the dashboard, nor the reverse.
 const PreparedPerSite = 2
 
 // SavePrepared records them and removes the oldest above the limit.
@@ -145,7 +146,8 @@ func (s *Store) SavePrepared(item site.Site, p Prepared) error {
 		p.ID, item.ID, p.Origin, p.Revision, p.Name, p.Folder, p.Image, p.Size, p.SHA256, p.Files, p.Report); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`DELETE FROM prepared_files WHERE site_id=?1 AND id NOT IN (SELECT id FROM prepared_files WHERE site_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?2)`, item.ID, PreparedPerSite); err != nil {
+	if _, err = tx.Exec(`DELETE FROM prepared_files WHERE site_id=?1 AND (origin='ci')=(?3='ci')
+ AND id NOT IN (SELECT id FROM prepared_files WHERE site_id=?1 AND (origin='ci')=(?3='ci') ORDER BY created_at DESC,rowid DESC LIMIT ?2)`, item.ID, PreparedPerSite, p.Origin); err != nil {
 		return err
 	}
 	if err = useAccess(tx, item.ID, p.Access); err != nil {
