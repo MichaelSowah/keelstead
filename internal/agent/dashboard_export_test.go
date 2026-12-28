@@ -24,6 +24,7 @@ func TestDashboardExport(t *testing.T) {
 	}
 	r.Action, r.Target, r.Key, r.Cursor = "export_start", p.ID, uuid.NewString(), p.Plan
 	l.check(r, "stale_plan")
+	must(t, l.s.denied.flush(l.s.db)) // Refusals wait up to a second, so they could end up in only one of the two exports.
 	v := r
 	v.Target, v.Cursor, v.Action = "", "", "reauth"
 	v.Verification = &management.Verification{Environment: p.ID, Operation: "audit-export", Plan: p.Plan}
