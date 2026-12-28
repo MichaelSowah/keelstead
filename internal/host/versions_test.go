@@ -1208,8 +1208,11 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(plan.WithoutFiles)
 	}
 	h.docker.creates, h.docker.pulls = 0, 0
-	_, err = run(plan.Confirmation)
+	plan, err = run(plan.Confirmation)
 	must(t, err)
+	if len(plan.NotStarted) != 0 {
+		t.Fatal("tried to start it", plan.NotStarted)
+	}
 	// It needs no image either, so a missing one does not stop the others.
 	if h.docker.creates != 1 || h.docker.pulls != 1 {
 		t.Fatal("containers", h.docker.creates, "images", h.docker.pulls)

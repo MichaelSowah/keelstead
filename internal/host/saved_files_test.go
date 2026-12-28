@@ -146,6 +146,27 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	}
 }
 
+// A site can have data in a kept folder and run a finished image, which never
+// uses it. The restore says that the data is missing, and starts the site.
+func TestRestoreImageWithKeptFolder(t *testing.T) {
+	h := newFilesLab(t)
+	plain := h.with(t, "plain.test")
+	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		s, err := db.Site(plain)
+		must(t, err)
+		return db.RecordKeptFolder(s.ID, "storage")
+	}))
+	b, _, data := openBackup(t, h.SiteManager, h.key, "")
+	target, run := restoreFixture(t, h.SiteManager, b.ID, data)
+	plan, err := run("")
+	must(t, err)
+	plan, err = run(plan.Confirmation)
+	must(t, err)
+	if back, err := target.recorded(plain); err != nil || back.Stopped || !slices.Equal(plan.WithoutFiles, []string{plain}) {
+		t.Fatal(back.Stopped, plan.WithoutFiles, err)
+	}
+}
+
 // Whoever stops a restore stops all of it.
 func TestRestoreStoppedInACommand(t *testing.T) {
 	h := newFilesLab(t)
