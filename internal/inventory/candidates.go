@@ -160,6 +160,9 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		if _, err = tx.Exec("INSERT INTO ci_requests(job_id,actor,mode) VALUES(?,?,?)", id, actor, mode); err != nil {
 			return c, err
 		}
+		if err = useCIKey(tx, item.ID, actor); err != nil {
+			return c, err
+		}
 	}
 	if item.Config > 0 {
 		if err = change(tx, "UPDATE candidates SET config=? WHERE job_id=?", item.Config, id); err != nil {

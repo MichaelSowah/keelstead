@@ -264,6 +264,9 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 	if err = commitServing(tx, target, p.CandidateID); err != nil {
 		return err
 	}
+	if err = stopPrivateKeys(tx, p, target); err != nil {
+		return err
+	}
 	if op == cutoverOp {
 		if err = change(tx, `UPDATE sites SET domain=(SELECT original_domain FROM restored_sites WHERE site_id=sites.id)
     WHERE id=? AND domain=? AND EXISTS(SELECT 1 FROM environments WHERE id=sites.id AND name='production' AND retired=0)`, target, p.Domain); err != nil {

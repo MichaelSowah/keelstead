@@ -1,0 +1,322 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package inventory
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// States of a key. A removed one stays only to keep its fingerprint blocked.
+const (
+	KeyWaiting = "waiting"
+	KeyActive  = "active"
+	KeyStopped = "stopped"
+	KeyRemoved = "removed"
+)
+
+// KeyWentOnline is why Put online stopped a key.
+const KeyWentOnline = "went_online"
+
+// The limits of one site, and how long a key waits for its installation.
+const (
+	MaxWaitingKeys = 5
+	MaxActiveKeys  = 10
+	keyWaits       = "+24 hours"
+)
+
+// CIRefusal is the code of a refusal about a key, for the dashboard and for CI.
+type CIRefusal string
+
+const (
+	CIStoppedKey  CIRefusal = "stopped_key"
+	CIKeyKnown    CIRefusal = "key_known"
+	CIKeyMissing  CIRefusal = "key_missing"
+	CIKeyNotReady CIRefusal = "key_not_waiting"
+	CITooWaiting  CIRefusal = "too_many_waiting"
+	CITooActive   CIRefusal = "too_many_keys"
+	CIUpgrade     CIRefusal = "upgrade_required"
+)
+
+func (r CIRefusal) Error() string {
+	switch r {
+	case CIStoppedKey:
+		return "this key was stopped"
+	case CIKeyKnown:
+		return "this key was already used in Keelstead; make a new one"
+	case CIKeyMissing:
+		return "no such key for this site"
+	case CIKeyNotReady:
+		return "this key does not wait for its installation, or its 24 hours are over; make a new key in the dashboard"
+	case CITooWaiting:
+		return fmt.Sprintf("%d keys wait already; discard one", MaxWaitingKeys)
+	case CITooActive:
+		return fmt.Sprintf("this site has %d active keys already; stop one", MaxActiveKeys)
+	case CIUpgrade:
+		return fmt.Sprintf("keys in the dashboard need inventory schema %d", CISchemaVersion)
+	}
+	return string(r)
+}
+
+// CIKey is one entry of the list. Old means that its line was written by hand
+// or before schema 34. Times are in UTC, as SQLite writes them.
+type CIKey struct {
+	SiteID, Domain, Fingerprint, Name, PublicKey string
+	State, Reason                                string
+	Old, Installed                               bool
+	Ends, LastUse                                string
+}
+
+// A key whose 24 hours are over is no longer there. The next change deletes it.
+const ciKeyColumns = `SELECT k.site_id,s.domain,k.fingerprint,k.name,k.public_key,k.state,k.reason,k.old,k.installed,COALESCE(k.ends_at,''),COALESCE(k.last_use,'')
+ FROM ci_keys k JOIN sites s ON s.id=k.site_id WHERE (k.ends_at IS NULL OR k.ends_at>CURRENT_TIMESTAMP)`
+
+func scanCIKey(row interface{ Scan(...any) error }) (k CIKey, err error) {
+	err = row.Scan(&k.SiteID, &k.Domain, &k.Fingerprint, &k.Name, &k.PublicKey, &k.State, &k.Reason, &k.Old, &k.Installed, &k.Ends, &k.LastUse)
+	return
+}
+
+// CIKeys lists the keys of a site, or of every site without an ID. Removed ones
+// are included, since a line in root's file may still name them.
+func (s *Store) CIKeys(siteID string) (keys []CIKey, err error) {
+	if ready, e := s.CIReady(); e != nil || !ready {
+		return nil, e
+	}
+	err = s.each(ciKeyColumns+" AND (?1='' OR k.site_id=?1) AND s.domain NOT LIKE '@%' ORDER BY s.domain,k.created_at,k.fingerprint", siteID, func(rows *sql.Rows) error {
+		k, e := scanCIKey(rows)
+		keys = append(keys, k)
+		return e
+	})
+	return
+}
+
+// CIKey returns the entry of one key, or CIKeyMissing.
+func (s *Store) CIKey(siteID, fingerprint string) (CIKey, error) {
+	if ready, err := s.CIReady(); err != nil {
+		return CIKey{}, err
+	} else if !ready {
+		return CIKey{}, CIUpgrade
+	}
+	k, err := scanCIKey(s.db.QueryRow(ciKeyColumns+" AND k.site_id=? AND k.fingerprint=?", siteID, fingerprint))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = CIKeyMissing
+	}
+	return k, err
+}
+
+// changeCI runs one short change of keys, without a job: it must also work
+// while a deployment holds the server.
+func (s *Store) changeCI(fn func(*sql.Tx) error) error {
+	if ready, err := s.CIReady(); err != nil {
+		return err
+	} else if !ready {
+		return CIUpgrade
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM ci_keys WHERE state='waiting' AND ends_at<=CURRENT_TIMESTAMP"); err != nil {
+		return err
+	}
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func keyRoom(tx *sql.Tx, siteID, state string) error {
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM ci_keys WHERE site_id=? AND state=?", siteID, state).Scan(&n); err != nil {
+		return err
+	}
+	if state == KeyWaiting && n >= MaxWaitingKeys {
+		return CITooWaiting
+	}
+	if state == KeyActive && n >= MaxActiveKeys {
+		return CITooActive
+	}
+	return nil
+}
+
+// changed reports a refusal if the change found nothing to do.
+func changed(result sql.Result, err error, refusal CIRefusal) error {
+	if err != nil {
+		return err
+	}
+	if n, e := result.RowsAffected(); e != nil || n == 0 {
+		return errors.Join(e, refusal)
+	}
+	return nil
+}
+
+// AddCIKey records the public half of a new key. It opens nothing yet.
+func (s *Store) AddCIKey(item site.Site, name, publicKey, fingerprint string) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		var known bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM ci_keys WHERE fingerprint=?)", fingerprint).Scan(&known); err != nil {
+			return err
+		}
+		if known {
+			return CIKeyKnown
+		}
+		if err := keyRoom(tx, item.ID, KeyWaiting); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed,ends_at) VALUES(?,?,?,?,'waiting',0,0,datetime('now',?))",
+			item.ID, fingerprint, name, publicKey, keyWaits)
+		return err
+	})
+}
+
+// DiscardCIKey forgets a key that was never installed.
+func (s *Store) DiscardCIKey(siteID, fingerprint string) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		r, err := tx.Exec("DELETE FROM ci_keys WHERE site_id=? AND fingerprint=? AND state='waiting'", siteID, fingerprint)
+		return changed(r, err, CIKeyMissing)
+	})
+}
+
+// InstallCIKey activates a key after its line is in root's file.
+func (s *Store) InstallCIKey(siteID, fingerprint string) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		if err := keyRoom(tx, siteID, KeyActive); err != nil {
+			return err
+		}
+		r, err := tx.Exec("UPDATE ci_keys SET state='active',installed=1,ends_at=NULL WHERE site_id=? AND fingerprint=? AND state='waiting'", siteID, fingerprint)
+		return changed(r, err, CIKeyNotReady)
+	})
+}
+
+// StopCIKey blocks a key at once. The caller has found the line of an old key
+// that has no entry yet.
+func (s *Store) StopCIKey(siteID, fingerprint string, old bool) error {
+	return s.blockCIKey(siteID, fingerprint, KeyStopped, old)
+}
+
+// RemoveCIKey blocks a key for good. Its line is out of root's file, but it may
+// come back by hand or with a restored file.
+func (s *Store) RemoveCIKey(siteID, fingerprint string, old bool) error {
+	return s.blockCIKey(siteID, fingerprint, KeyRemoved, old)
+}
+
+func (s *Store) blockCIKey(siteID, fingerprint, state string, old bool) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		if old {
+			if err := knownCIKey(tx, siteID, fingerprint); err != nil {
+				return err
+			}
+		}
+		r, err := tx.Exec(`UPDATE ci_keys SET state=?3,reason=CASE ?3 WHEN 'stopped' THEN reason ELSE '' END,ends_at=NULL
+ WHERE site_id=?1 AND fingerprint=?2 AND (?3='removed' OR state IN ('active','stopped'))`, siteID, fingerprint, state)
+		return changed(r, err, CIKeyMissing)
+	})
+}
+
+// knownCIKey gives an old key its entry, when it has none.
+func knownCIKey(tx *sql.Tx, siteID, fingerprint string) error {
+	_, err := tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed) VALUES(?,?,'','','active',1,1)
+ ON CONFLICT(site_id,fingerprint) DO NOTHING`, siteID, fingerprint)
+	return err
+}
+
+// AllowCIKey gives a stopped key its right back. One that was stopped before its
+// installation waits again. The caller has checked the password.
+func (s *Store) AllowCIKey(siteID, fingerprint string) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		var installed bool
+		err := tx.QueryRow("SELECT installed FROM ci_keys WHERE site_id=? AND fingerprint=? AND state='stopped'", siteID, fingerprint).Scan(&installed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return CIKeyMissing
+		}
+		if err != nil {
+			return err
+		}
+		state := KeyWaiting
+		if installed {
+			state = KeyActive
+		}
+		if err = keyRoom(tx, siteID, state); err != nil {
+			return err
+		}
+		return change(tx, "UPDATE ci_keys SET state=?3,reason='',ends_at=CASE ?3 WHEN 'waiting' THEN datetime('now',?4) END WHERE site_id=?1 AND fingerprint=?2",
+			siteID, fingerprint, state, keyWaits)
+	})
+}
+
+// useCIKey records a deployment by a key and refuses one that may not deploy.
+// The host has already found the active entry of a new line. An old line can
+// arrive without one, and then gets it.
+func useCIKey(tx *sql.Tx, siteID, actor string) error {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion || !site.Fingerprint(actor) {
+		return err
+	}
+	if err := knownCIKey(tx, siteID, actor); err != nil {
+		return err
+	}
+	r, err := tx.Exec("UPDATE ci_keys SET last_use=CURRENT_TIMESTAMP WHERE site_id=? AND fingerprint=? AND state='active'", siteID, actor)
+	return changed(r, err, CIStoppedKey)
+}
+
+// stopPrivateKeys ends the keys that were made while only the owner saw the
+// site, in the transaction that opens it to everyone. An old line names what
+// visitors see itself, so one for a site that was never online may put it there.
+func stopPrivateKeys(tx *sql.Tx, p Change, siteID string) error {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion || p.Mode != "public" {
+		return err
+	}
+	var before string
+	err := tx.QueryRow("SELECT mode FROM route_changes WHERE site_id=? AND revision=? AND committed=1", siteID, p.Revision-1).Scan(&before)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if before == "public" {
+		return nil
+	}
+	_, err = tx.Exec("UPDATE ci_keys SET state='stopped',reason='went_online',ends_at=NULL WHERE site_id=? AND state IN ('waiting','active') AND (old=0 OR ?='local')", siteID, before)
+	return err
+}
+
+// CICommands reports whether CI may run the saved commands of a site.
+func (s *Store) CICommands(siteID string) (allowed bool, err error) {
+	if ready, e := s.CIReady(); e != nil || !ready {
+		return false, e
+	}
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM ci_commands WHERE site_id=? AND allowed=1)", siteID).Scan(&allowed)
+	return
+}
+
+// SetCICommands changes that. The caller has checked the password for on.
+func (s *Store) SetCICommands(siteID string, on bool) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO ci_commands(site_id,allowed) VALUES(?,?) ON CONFLICT(site_id) DO UPDATE SET allowed=excluded.allowed", siteID, on)
+		return err
+	})
+}
+
+// CIAddress is what GitHub uses to reach this server. It is empty until
+// somebody saved one.
+func (s *Store) CIAddress() (host string, port int, err error) {
+	if ready, e := s.CIReady(); e != nil || !ready {
+		return "", 0, e
+	}
+	err = s.db.QueryRow("SELECT host,port FROM ci_address").Scan(&host, &port)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
+
+func (s *Store) SetCIAddress(host string, port int) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO ci_address(singleton,host,port) VALUES(1,?,?) ON CONFLICT(singleton) DO UPDATE SET host=excluded.host,port=excluded.port", host, port)
+		return err
+	})
+}
