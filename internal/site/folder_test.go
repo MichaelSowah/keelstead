@@ -80,7 +80,7 @@ func TestFolderCodes(t *testing.T) {
 			t.Error("no message for", code)
 		}
 	}
-	for _, code := range []string{string(FoldersInvalid), string(FoldersMany), string(FoldersNested), string(FoldersServed), string(FoldersVendor), string(FoldersMissing), string(FoldersAddress), string(FoldersFile), string(FoldersUsed), string(FoldersUnsafe), string(FoldersConflict), string(FoldersWaiting), string(FoldersRunning), string(FoldersLink), string(FoldersHardLink), string(FoldersSpecial), string(FoldersOwner), string(FoldersMount), string(FoldersDeep), string(FoldersEntries), string(FoldersLarge), string(FoldersWatches), string(FoldersSpace), string(FoldersSlow), string(FoldersTime), string(FoldersChanged),
+	for _, code := range []string{string(FoldersInvalid), string(FoldersMany), string(FoldersNested), string(FoldersServed), string(FoldersVendor), string(FoldersMissing), string(FoldersAddress), string(FoldersFile), string(FoldersUsed), string(FoldersUnsafe), string(FoldersConflict), string(FoldersWaiting), string(FoldersRunning), string(FoldersLink), string(FoldersHardLink), string(FoldersSpecial), string(FoldersOwner), string(FoldersMount), string(FoldersDeep), string(FoldersEntries), string(FoldersLarge), string(FoldersWatches), string(FoldersSpace), string(FoldersTime), string(FoldersChanged),
 		string(FilesUpgrade), string(FilesOnly), string(FilesImage), string(FilesType), string(FilesMissing), string(FilesBuild), string(FilesSetting)} {
 		if !FolderCode(code) {
 			t.Error("no message for", code)

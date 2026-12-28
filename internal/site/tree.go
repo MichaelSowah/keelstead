@@ -165,7 +165,6 @@ const (
 	FoldersLarge    FoldersError = "writable_large"
 	FoldersWatches  FoldersError = "writable_watches"
 	FoldersSpace    FoldersError = "writable_space"
-	FoldersSlow     FoldersError = "writable_slow"
 	FoldersTime     FoldersError = "writable_time"
 	FoldersChanged  FoldersError = "writable_changed"
 )
@@ -218,8 +217,6 @@ func (e FoldersError) Error() string {
 		return "this folder has more subfolders than this server can watch for changes"
 	case FoldersSpace:
 		return "there is not enough free disk space for the copy and the reserve"
-	case FoldersSlow:
-		return "reading this folder took too long; try again"
 	case FoldersTime:
 		return "the copy took longer than two hours"
 	case FoldersChanged:
