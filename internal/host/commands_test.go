@@ -34,6 +34,7 @@ type commandLab struct {
 	versions []site.Candidate
 	missing  string // A program that the image does not have.
 	lost     error  // Docker does not answer.
+	refused  error  // Docker makes the container, but does not start it.
 	// did decides how a command ends. at is called before each step of the
 	// engine, so a test can stop the agent between any two records.
 	did func(line string) engine.CommandResult
@@ -85,6 +86,9 @@ func (d *setupDocker) StartCommand(ctx context.Context, s site.Site, env site.En
 	}
 	l.runs[run.ID] = r
 	l.step("start", r.line())
+	if l.refused != nil {
+		return l.refused
+	}
 	r.result.State, r.result.Started = engine.CommandRunning, time.Now()
 	l.started = append(l.started, r.line())
 	l.versions = append(l.versions, s.Candidate)

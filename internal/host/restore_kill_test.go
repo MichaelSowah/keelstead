@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,7 +35,7 @@ func (c killIn) Err() error {
 	return c.Context.Err()
 }
 
-type killedRestore struct{ Root, Archive, ID, Key, Copy, Token string }
+type killedRestore struct{ Root, Archive, ID, Key, Copy, Token, Until string }
 
 const killedRestoreEnv = "KEELSTEAD_KILLED_RESTORE"
 
@@ -51,7 +52,7 @@ func (k killedRestore) run(ctx context.Context, m SiteManager) error {
 	return err
 }
 
-// A power cut while the files of a version are loaded.
+// A power cut while the files of a version, or the data of a site, are loaded.
 func TestRestoreKilledWhileLoading(t *testing.T) {
 	if input := os.Getenv(killedRestoreEnv); input != "" {
 		var k killedRestore
@@ -61,15 +62,16 @@ func TestRestoreKilledWhileLoading(t *testing.T) {
 		m.connect = func() (candidateEngine, error) {
 			return &setupDocker{replicaDocker: &replicaDocker{processDocker: &processDocker{stageDocker: &stageDocker{testDocker: &testDocker{}}}}}, nil
 		}
-		t.Fatal(k.run(killIn{t.Context(), filepath.Join(m.host.treeRoot(), "*/app/bootstrap/cache/base.php")}, m))
+		t.Fatal(k.run(killIn{t.Context(), filepath.Join(k.Root, k.Until)}, m))
 	}
 	h := newFilesLab(t)
 	r := commitOf(t, h.SiteManager, "one")
 	s := h.deploy(r)
-	put(t, h.mount(s.Active, "/app/storage"), map[string]string{"app/photo.jpg": "of the site"})
+	put(t, h.mount(s.Active, "/app/storage"), map[string]string{"app/photo.jpg": "of the site", "app/second.jpg": "too"})
 	kill := func(k killedRestore, m SiteManager) {
 		t.Helper()
 		k.Root = filepath.Dir(m.host.data)
+		k.Until = cmp.Or(k.Until, "srv/files/*/app/bootstrap/cache/base.php")
 		input, err := json.Marshal(k)
 		must(t, err)
 		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
@@ -78,6 +80,9 @@ func TestRestoreKilledWhileLoading(t *testing.T) {
 		if err == nil || cmd.ProcessState == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 			t.Fatalf("%v %s", err, out)
 		}
+	}
+	half := func(m SiteManager) {
+		t.Helper()
 		if trees, drafts, err := tree.Trees(m.host.treeRoot()); err != nil || len(trees) != 0 || len(drafts) != 1 {
 			t.Fatal("not killed in the middle", trees, drafts, err)
 		}
@@ -94,6 +99,7 @@ func TestRestoreKilledWhileLoading(t *testing.T) {
 	plan, err := run("")
 	must(t, err)
 	kill(killedRestore{Archive: archive(data), ID: b.ID, Key: h.host.key(), Token: plan.Confirmation}, target)
+	half(target)
 	if _, err = target.recorded(h.domain); err == nil {
 		t.Fatal("a site with half of its files")
 	}
@@ -112,6 +118,7 @@ func TestRestoreKilledWhileLoading(t *testing.T) {
 	must(t, err)
 	k.Token = copied.Confirmation
 	kill(k, other.SiteManager)
+	half(other.SiteManager)
 	if _, err = other.recorded(k.Copy); err == nil {
 		t.Fatal("a site with half of its files")
 	}
@@ -123,6 +130,21 @@ func TestRestoreKilledWhileLoading(t *testing.T) {
 	sweep()
 	if left, _ := filepath.Glob(filepath.Join(other.host.data, importPrefix+"*")); len(left) != 0 {
 		t.Fatal(left)
+	}
+	// The same in the middle of the data of the site.
+	k.Until = "srv/sites/*/*/kept/" + unmade + "*/app/photo.jpg"
+	kill(k, other.SiteManager)
+	photos := func() []string {
+		found, _ := filepath.Glob(filepath.Join(filepath.Dir(other.host.data), k.Until))
+		return found
+	}
+	if len(photos()) != 1 {
+		t.Fatal("not killed in the middle", photos())
+	}
+	sweep()
+	must(t, other.host.removeAway(t.Context(), time.Minute))
+	if len(photos()) != 0 {
+		t.Fatal("left", photos())
 	}
 	must(t, k.run(t.Context(), other.SiteManager))
 	back := on(other.SiteManager, other, k.Copy).now()

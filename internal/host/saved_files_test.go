@@ -250,6 +250,7 @@ func TestRestoreStopsForTheServer(t *testing.T) {
 				}
 			}
 		},
+		"Docker refuses the start": func(h *filesLab, _ *SiteManager) { h.docker.deploy.refused = errors.New("no more processes") },
 		"full disk": func(h *filesLab, target *SiteManager) {
 			target.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
 				return site.Addition{}, fmt.Errorf("added: %w", syscall.ENOSPC)
