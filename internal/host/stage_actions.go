@@ -259,8 +259,8 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
-		var folders site.FoldersError
-		if errors.As(e, &folders) || errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
+		var code agent.Refusal
+		if errors.As(folderRefusal(e), &code) && (site.FolderCode(string(code)) || code == "prepared_changed") || errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
 			return p, e
 		}
 		return p, agent.Refusal("stale_plan")

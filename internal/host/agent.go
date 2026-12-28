@@ -721,6 +721,12 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			return agent.Result{State: agent.Cancelled, Info: "stopped for a rollback of this site"}
 		}
 		runtime := management.StageVerb(r.Operation) == "runtime"
+		if (r.Operation == "promote" || r.Operation == "stage-promote") && result.State == agent.Review && promotionEnded(db, r) {
+			var code agent.Refusal
+			if errors.As(err, &code) && (site.FolderCode(string(code)) || code == "prepared_changed") || removing(db, r.Domain) {
+				result = agent.Result{State: agent.Failed, Info: "inspect site status and backup history"}
+			}
+		}
 		if r.PlanDigest != "" && result.State == agent.Failed && result.Info != inventory.UpdateReady {
 			var code agent.Refusal
 			var memory *engine.MemoryError
@@ -774,6 +780,20 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 
 func switched(revision int64) agent.Result {
 	return agent.Result{State: agent.Switched, Info: fmt.Sprintf("switched, follow-up needed at revision %d, inspect workers and cleanup before retrying", revision)}
+}
+
+// promotionEnded proves that a promotion changed nothing but its own release: it
+// did not switch, none of its steps is open and no migration began.
+func promotionEnded(db *inventory.Store, r agent.Request) bool {
+	rev, err := db.RequestRevision(r.ID)
+	if err != nil || rev > 0 || requireSettled(db) != nil {
+		return false
+	}
+	if v, err := db.RequestVersion(r.ID); err != nil || v.ID != "" {
+		return false // CommandsStopped tells it.
+	}
+	jobs, err := db.RequestJobs(r.ID)
+	return err == nil && !slices.ContainsFunc(jobs, func(j inventory.JournalEntry) bool { return j.Open() || j.Operation == "site.migrate" })
 }
 
 // Classify an ordinary refusal only when all evidence is readable. A crash

@@ -4,6 +4,8 @@
 package host
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -95,6 +97,54 @@ func TestTryFilesInStaging(t *testing.T) {
 	if len(receipts.Items) == 0 || len(receipts.Items[0].WithoutFiles) != 1 {
 		t.Fatalf("%+v", receipts)
 	}
+}
+
+// A promotion that cannot start its files or their commands ends with the
+// reason, and production goes on. Damaged files are found before the backup.
+func TestPromotionSaysWhatIsWrong(t *testing.T) {
+	x := newDeployLab(t, oldCache)
+	prod := x.now()
+	x.staged(t)
+	st := x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+	backups := func() int {
+		t.Helper()
+		list, err := x.BackupHistory()
+		must(t, err)
+		return len(list)
+	}
+	file := filepath.Join(x.host.treeRoot(), st.Active.Tree.Files, "app", "public", "index.php")
+	good := read(t, file)
+	damage := func(text []byte) {
+		t.Helper()
+		must(t, os.Chmod(file, 0600))
+		must(t, os.WriteFile(file, text, 0600))
+		must(t, os.Chmod(file, 0444))
+	}
+	try := func(code string, backup bool) {
+		t.Helper()
+		before := backups()
+		j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+		out := x.Execute(t.Context(), j, r, func() bool { return true })
+		if out != (agent.Result{State: agent.Failed, Info: code}) || x.Recover(j) != out {
+			t.Fatal(out)
+		}
+		if now := x.now(); now.Active != prod.Active || now.Revision != prod.Revision || now.Candidate.Open() {
+			t.Fatalf("%+v", now)
+		}
+		if made := backups() > before; made != backup {
+			t.Fatal(code, "backup", made)
+		}
+	}
+	damage([]byte("<?php bad"))
+	try("prepared_changed", false)
+	damage(good)
+	x.docker.deploy.did = fails(oldCache.Text, ended(3))
+	try(string(site.FilesCommand), true)
+	// The same for the files of a migration, which are made before it.
+	x.save(t, x.domain, site.CommandSet{Commands: projectSet().Commands, Files: []site.Command{oldCache}})
+	try(string(site.FilesCommand), true)
+	x.docker.deploy.did = nil
+	applyDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
 }
 
 // Without a check, staging starts like production, and a check that is gone or
