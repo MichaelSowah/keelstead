@@ -239,7 +239,10 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await button('Add command',commands).click()
   await text('Command 1').fill('composer install')
   await commands.getByText(/composer is not in/).waitFor({timeout:8000})
+  // The page asks about the program shortly after the last key. Wait, or that request falls into the next count.
+  const checked = p.waitForResponse(r=>r.url().endsWith('/commands-save/preview') && r.request().postDataJSON().commandSet.commands[0].text === 'false')
   await text('Command 1').fill('false --now')
+  await checked
   await commands.getByText(/composer is not in/).waitFor({state:'detached'})
   await sizes('ops-commands',async () => {})
   await operator(commands)
