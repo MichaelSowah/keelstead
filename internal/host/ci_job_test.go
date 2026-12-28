@@ -130,6 +130,44 @@ func TestPushRunsCommands(t *testing.T) {
 }
 
 // The switch is read when the job starts, not when CI sends.
+// Nobody would continue a version that has run no command, or whose key was
+// stopped, so it must not keep the next push out.
+func TestPushKilledBeforeTheSwitch(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		x := newJobLab(t)
+		x.allow(stopped)
+		works, commands := x.connect, 0
+		if stopped {
+			commands = 3
+		}
+		x.connect = func() (candidateEngine, error) {
+			if len(x.docker.deploy.started) == commands && x.now().Candidate.Step == "ready" {
+				panic("killed") // The version is about to go online.
+			}
+			return works()
+		}
+		j, r := x.job(secondDigest)
+		x.killed(t, j, r)
+		x.connect = works
+		if !x.now().Candidate.Open() {
+			t.Fatal("killed too early")
+		}
+		if stopped {
+			x.stopKey()
+		}
+		if out := x.Recover(j); out.State != agent.Failed || x.now().Candidate.Open() || x.now().Revision != 1 {
+			t.Fatal(stopped, out, x.now().Candidate)
+		}
+		want := CIInterrupted
+		if stopped {
+			want = CINotSwitched
+		}
+		if v := sentBy(t, x.SiteManager, j.ID); v.Reason != string(want) {
+			t.Fatalf("%+v", v)
+		}
+	}
+}
+
 func TestPushWithoutCommands(t *testing.T) {
 	x := newJobLab(t)
 	j, r := x.job(secondDigest)
