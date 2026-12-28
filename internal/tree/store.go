@@ -140,6 +140,9 @@ func sweep(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// Installed records that Composer made vendor.
+func (d *Draft) Installed() { d.list.Installed = true }
+
 // Discard removes what was written. After Publish it does nothing.
 func (d *Draft) Discard() error {
 	if d.dir == "" {
@@ -156,6 +159,9 @@ func (d *Draft) close() {
 		d.open.Close()
 	}
 }
+
+// Size is what the draft holds until now.
+func (d *Draft) Size() (entries int, bytes int64) { return len(d.list.Entries), d.list.Bytes }
 
 // add checks an entry before anything of it is on the disk, and makes the
 // folders above it. A failed draft accepts nothing more.
@@ -406,8 +412,8 @@ func Trees(root string) (trees, drafts []string, err error) {
 	return
 }
 
-// Replaced lists damaged trees that were replaced. One can go once no container
-// started before that runs any more. That is part of Step E of v0.4.5.
+// Replaced lists trees that lost their name: damaged ones, and those that nobody
+// needs. One can go once no container started before that runs any more.
 func Replaced(root string) (old []string, err error) {
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -461,7 +467,7 @@ func verify(ctx context.Context, dir string, l List) error {
 			if want.Kind == Folder {
 				err = walk(child, name)
 			} else {
-				err = sameFile(child, want)
+				err = sameFile(child, want, io.Discard)
 			}
 			child.Close()
 			if err != nil {
@@ -503,12 +509,13 @@ func same(f *os.File, perm os.FileMode, kind uint32) error {
 	return nil
 }
 
-func sameFile(f *os.File, e Entry) error {
+// sameFile compares a file with its entry and copies it.
+func sameFile(f *os.File, e Entry, dst io.Writer) error {
 	if err := same(f, mode(e.Executable), unix.S_IFREG); err != nil {
 		return changed(e.Path, err)
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(f, e.Bytes+1))
+	n, err := io.Copy(io.MultiWriter(dst, hash), io.LimitReader(f, e.Bytes+1))
 	if err != nil {
 		return err
 	}

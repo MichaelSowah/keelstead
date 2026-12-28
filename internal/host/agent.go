@@ -288,6 +288,16 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		ctx = m.rollbackWait(ctx, r, &j.Binding)
 	}
 
+	if r.Operation == "setup" && r.Selection.Setup.Prepared != "" {
+		free, err := m.holdCheck(ctx, r.Selection.Setup.Prepared)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return agent.Result{State: "waiting"}
+		}
+		if err != nil {
+			return deploymentRefusal(err)
+		}
+		defer free()
+	}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.checkBinding(db, h, r, &j.Binding)
 		if err != nil {
@@ -492,6 +502,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 	if (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReserved)) && result.State == agent.Blocked {
 		return agent.Result{State: "waiting"}
 	}
+	if result.State == agent.Success && r.Selection != nil {
+		m.freeZip(ctx, *r.Selection)
+	}
+	m.cleanSoon(r.Operation)
 	return result
 }
 
@@ -615,6 +629,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				var out Prepared
 				out, err = m.PrepareRelease(ctx, r.Domain, DirectRelease{Kind: s.Type, Input: r.Selection.Origin, Health: r.Selection.Health, Expected: r.ExpectedRevision})
 				c = out.Candidate
+			} else if r.Selection.Prepared != "" {
+				c, err = m.launchStaged(ctx, r.Domain, *r.Selection, r.ExpectedRevision)
 			} else if r.Operation == "stage-launch" && s.Revision == 0 {
 				prod, e := db.StagingSource(s)
 				if e != nil {
@@ -1173,6 +1189,11 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.keepRemoving(removing, tick.C)
 	}()
 	defer func() { stopRemoving(); <-removed }()
+	// A stopped Composer can have left an access secret in memory.
+	sweeping, stopSweeping := context.WithCancel(ctx)
+	swept := make(chan struct{})
+	go func() { defer close(swept); m.sweepPackagesAtStart(sweeping) }()
+	defer func() { stopSweeping(); <-swept }()
 	if l == production {
 		optional, cancel := context.WithCancel(ctx)
 		stopped := make(chan struct{})

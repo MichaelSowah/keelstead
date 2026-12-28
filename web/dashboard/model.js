@@ -1,3 +1,4 @@
+import {ciLabel} from './ci.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
@@ -234,7 +235,7 @@ export function createModel(source) {
   }
   function reviewRollback(site, release) {
     const action = act('Roll back', () => rollback(site, release), '', 'rollback')
-    const reason = s.flow?.rollbackReason(site)
+    const reason = s.flow?.rollbackReason(site)||(release.kept===false?'Files no longer kept. Deploy this commit again.':'')
     if (reason) action.attrs = { disabled: true, title: reason, 'aria-description': reason }
     return action
   }
@@ -247,7 +248,7 @@ export function createModel(source) {
     empty
   })
   const row = (cells, ...actions) => ({ cells, actions: actions.filter(Boolean) })
-  const info = (title, facts, text = '') => open({ kind: 'confirm', title, facts, text, label: 'Done' })
+  const info = (title, facts, text = '', detail = {}) => open({ ...detail, kind: 'confirm', title, facts, text, label: 'Done' })
   const add = (name, fn) => act(name, fn, 'plus')
   const update = (...args) => act('Edit', () => edit(...args))
   const del = (n, l, r) => act('Remove', () => remove(n, l, r), '', 'remove')
@@ -308,7 +309,10 @@ export function createModel(source) {
     if (p === 'Deployments' && t === 'Migrations')
       return table(
         'Migration|Status|Runs',
-        (a.migrations || []).map((x) => row([x, pill('Completed'), 1])),
+        [
+          ...(a.failedMigration ? [row([a.failedMigration, pill('Failed'), 1])] : []),
+          ...(a.migrations || []).map((x) => row([x, pill('Completed'), 1]))
+        ],
         act('Reconcile', () =>
           cli(
             'Reconcile migrations',
@@ -329,7 +333,7 @@ export function createModel(source) {
           .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version).trim()),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?' · Files no longer kept.':'')).trim()),
                 site.name,
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
@@ -355,12 +359,13 @@ export function createModel(source) {
                     ['Version', r.version],
                     ['State', live ? 'Live' : 'Previous']
                   ],
-                  r.note ?? r.title
+                  r.note ?? r.title, {commandResult:r.ci,commandSite:site}
                 )
               ),
               s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
-                : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r)
+                : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r),
+              r.kept===false && (r.file||r.commit) && act(r.file?'Send this ZIP again':'Deploy this commit again',()=>deploy(site,r),'','deploy')
             )
           ),
         a ? act('Deploy release', () => deploy(a), 'rocket', 'deploy') : null
@@ -657,13 +662,7 @@ export function createModel(source) {
           : act('Export sample', () => download('activity.json', JSON.stringify(s.activity, null, 2)), 'download')
       )
     if (p === 'Integrations') {
-      if (t === 'CI access')
-        return collection(
-          'grant',
-          s.tokens,
-          ['Name', ['Application', active.value.map((x) => x.name)], ['Access', ['Deploy only']]],
-          { Application: active.value[0]?.name, Access: 'Deploy only' }
-        )
+      if (t === 'CI access') return {}
       if (t === 'Snapshots')
         return collection(
           'snapshot policy',
@@ -677,7 +676,7 @@ export function createModel(source) {
         )
       return table(
         'Service|Purpose|Connection',
-        s.partners.map((v) =>
+        s.partners.filter(v=>v.Name!=='GitHub').map((v) =>
           row(
             [v.Name, v.Use, pill(v.Status)],
             act(v.Status === 'Connected' ? 'Disconnect' : 'Connect', () =>

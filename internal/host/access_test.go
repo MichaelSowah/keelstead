@@ -39,15 +39,17 @@ func newSourceLab(t *testing.T) *sourceLab {
 
 func (x *sourceLab) connectFiles(t *testing.T, m *SiteManager) {
 	m.tools.github = x.hub
-	m.tools.images = func() []engine.PHPImage {
-		return []engine.PHPImage{{PHP: "8.4", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("4", 64)}, {PHP: "8.5", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("5", 64)}}
-	}
+	m.tools.images = labImages
 	dir := t.TempDir()
 	m.tools.archives = func(context.Context) (io.ReadWriteCloser, error) {
 		here, there := net.Pipe()
 		go func() { defer there.Close(); _ = archive.Helper(there, there, dir) }()
 		return here, nil
 	}
+}
+
+func labImages() []engine.PHPImage {
+	return []engine.PHPImage{{PHP: "8.4", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("4", 64)}, {PHP: "8.5", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("5", 64)}}
 }
 
 func (x *sourceLab) access(t *testing.T, op string, in management.Selection) (management.DeploymentPlan, agent.Job, agent.Request) {
@@ -132,6 +134,19 @@ func TestAccessLifecycle(t *testing.T) {
 	if _, out = x.change(t, "access-replace", in); out != complete {
 		t.Fatal(out)
 	}
+	// One that nobody can decrypt any more hides neither the others nor itself.
+	x.sql(t, "UPDATE secrets SET ciphertext=zeroblob(length(ciphertext)) WHERE environment=?", repo.ID)
+	if list = x.saved(t); len(list) != 3 || find("acme").ID != hub.ID || find("repo.example.com").Username != "" || !find("repo.example.com").Token {
+		t.Fatalf("%+v", list)
+	}
+	if _, out = x.change(t, "access-remove", management.Selection{Credential: repo.ID}); out != complete || len(x.saved(t)) != 2 {
+		t.Fatal(out)
+	}
+	if _, out = x.change(t, "access-add", composerSecret("repo.example.com", "ada", registryToken)); out != complete {
+		t.Fatal(out)
+	}
+	list = x.saved(t)
+	repo = find("repo.example.com")
 	// Replacing without a token leaves a host that is only allowed.
 	bare := management.Selection{Credential: repo.ID}
 	if _, out = x.change(t, "access-replace", bare); out != complete {
@@ -225,6 +240,10 @@ func TestAccessRefusals(t *testing.T) {
 	// A user name without a token would open nothing.
 	if _, _, err := x.ManagementDeployment(t.Context(), "", "access-add", composerSecret("repo.example.com", "ada", "")); planCode(err) != "invalid" {
 		t.Fatal(err)
+	}
+	// Composer could not hide such a short one in its output.
+	if _, out := x.change(t, "access-add", composerSecret("repo.example.com", "ada", "short")); out != (agent.Result{State: agent.Failed, Info: "invalid"}) || len(x.saved(t)) != 1 {
+		t.Fatal(out)
 	}
 	noToken(t, labRoot(x.SiteManager), x.saved(t))
 }

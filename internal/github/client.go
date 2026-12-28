@@ -153,11 +153,15 @@ func (c Client) Branch(ctx context.Context, repository, branch, token string) (C
 	return out.Commit.commit()
 }
 
-// Newest lists the newest commits of a branch, at most Commits.
-func (c Client) Newest(ctx context.Context, repository, branch, token string) ([]Commit, error) {
+// Newest lists the newest commits of a branch, at most Commits. An earlier list
+// of the same branch saves the second request if nothing is new.
+func (c Client) Newest(ctx context.Context, repository, branch, token string, earlier []Commit) ([]Commit, error) {
 	tip, err := c.Branch(ctx, repository, branch, token)
 	if err != nil {
 		return nil, err
+	}
+	if len(earlier) > 0 && earlier[0].ID == tip.ID {
+		return earlier, nil
 	}
 	list, err := c.commits(ctx, repository, tip.ID, Commits, token)
 	if err == nil && list[0].ID != tip.ID {

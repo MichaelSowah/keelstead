@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-const props = defineProps({ command: { type: String, required: true } })
+const props = defineProps({ disabled: Boolean, command: { type: String, required: true } })
 const feedback = ref('')
 async function copy() {
   try {
@@ -14,8 +14,8 @@ async function copy() {
 <template>
   <div class="command">
     <code>{{ command }}</code>
-    <UButton variant="link" class="link" @click="copy"
-      ><Icon name="copy" :size="15" />{{ feedback === 'Copied' ? 'Copied' : 'Copy' }}</UButton
+    <UButton variant="link" class="link" :disabled="disabled" @click="copy"
+      ><Icon name="copy" :size="15" />{{ !disabled && feedback === 'Copied' ? 'Copied' : 'Copy' }}</UButton
     >
   </div>
   <small v-if="feedback && feedback !== 'Copied'" role="status">{{ feedback }}</small>

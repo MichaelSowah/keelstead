@@ -76,14 +76,14 @@ export const line = (text = '', limit = 5) => ({ text, limit, words: words(text)
 export const blankSet = () => ({ migration: line('', 15), commands: [] })
 // The same commands and limits, whatever the spaces between the words.
 const content = (set) =>
-  JSON.stringify([set.migration?.text.trim() ? set.migration : null, ...(set.commands || [])].map((c) => c && [words(c.text) ?? c.text, c.limit]))
+  JSON.stringify([...(set.fileCommands||[]),null,set.migration?.text.trim() ? set.migration : null, ...(set.commands || [])].map((c) => c && [words(c.text) ?? c.text, c.limit]))
 // The form after the saved commands were read again. What was typed since the
 // last look stays. `sent` holds what this form saved, so that its own change,
 // which can end minutes later, is not taken for one of somebody else.
 export function commandForm(saved, form) {
   const base = content(saved)
   const fresh = {
-    draft: { set: saved.set, commands: copy(saved.commands || []), migration: copy(saved.migration || blankSet().migration) },
+    draft: { set: saved.set, ...(saved.fileCommands?{fileCommands:copy(saved.fileCommands)}:{}), commands: copy(saved.commands || []), migration: copy(saved.migration || blankSet().migration) },
     base, sent: [], newer: false
   }
   if (!form) return fresh
@@ -95,10 +95,10 @@ export function commandForm(saved, form) {
 }
 export function setError(set) {
   if (!set) return ''
-  return lineError(set.migration, 60, true) || set.commands.map((c) => lineError(c, 30)).find(Boolean) || ''
+  return lineError(set.migration, 60, true) || [...(set.fileCommands||[]),...set.commands].map((c) => lineError(c, 30)).find(Boolean) || ''
 }
 export const list = (set) =>
-  set ? [...(set.migration?.text.trim() ? [{ ...set.migration, migration: true }] : []), ...set.commands] : []
+  set ? [...(set.fileCommands||[]).map(c=>({...c,fileCommand:true})),...(set.migration?.text.trim() ? [{ ...set.migration, migration: true }] : []), ...set.commands] : []
 export const states = {
   waiting: 'Waiting',
   running: 'Running',

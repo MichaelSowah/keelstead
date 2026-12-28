@@ -1,9 +1,12 @@
 <script setup>
+import LockNotice from './LockNotice.vue'
+import PhpSettings from './PhpSettings.vue'
+import {phpLabels, memoryLine, phpValues} from './php.js'
 import { ref, computed, watch } from 'vue'
 import { followRows, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
-  rows: Object,
-  php: Boolean,
+  rows: Object,project:Object,version:String,
+  php: Boolean, phpModel:Object,
   workers: Array,
   scheduler: Boolean,
   variables: Boolean,
@@ -15,7 +18,9 @@ const props = defineProps({
   blocked: String,
   extra: Array
 })
-const emit = defineEmits(['save', 'edit'])
+const emit = defineEmits(['save', 'edit','version','savePhp','editPhp','routing'])
+const editingPhp=ref(false)
+const estimate=computed(()=>props.phpModel?.rows&&draft.value&&changed.value.includes('memory')?memoryLine(props.phpModel,phpValues(props.phpModel.rows),Number(draft.value.memory)):null)
 const draft = ref(null)
 watch(
   () => props.done,
@@ -73,11 +78,12 @@ function save(restart) {
           v-if="!draft"
           variant="link"
           class="btn"
-          :disabled="!Object.values(rows).some((r) => r.editable)"
+          :disabled="editingPhp || !Object.values(rows).some((r) => r.editable)"
           @click="edit"
           ><Icon name="pencil" :size="16" />Edit</UButton
         >
       </div>
+      <LockNotice :model="project"/>
       <dl>
         <div v-if="php">
           <dt>Engine</dt>
@@ -115,7 +121,8 @@ function save(restart) {
             </template>
           </dd>
         </div>
-        <div v-for="[label, value] in extra" :key="label">
+        <div v-if="php"><dt>PHP version<small v-if="!project">Set by the image</small></dt><dd>{{ version||extra.find(([k])=>k==='PHP version')?.[1] }} <UButton class="link" variant="link" :disabled="!project||!!project.locked||!!draft||editingPhp" @click="emit('version')">Change PHP version</UButton></dd></div>
+        <div v-for="[label, value] in extra.filter(([k])=>!php||k!=='PHP version'&&!Object.values(phpLabels).includes(k))" :key="label">
           <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
           <dd>{{ value || '—' }}</dd>
         </div>
@@ -134,6 +141,7 @@ function save(restart) {
               <span v-if="!changed.includes(key)"> · Saved for the next restart</span>
             </template>
           </p>
+          <p v-if="estimate" :class="estimate.over?'banner':'taskHint'">{{estimate.text}}</p>
           <p v-if="rows.port.editable">
             The site restarts. Visitors stay on the old container until the new one is healthy.
           </p>
@@ -175,5 +183,6 @@ function save(restart) {
       </template>
       <p v-if="done" class="taskReview" role="status">{{ done }}</p>
     </form>
+    <PhpSettings v-if="php" :project="project" :model="phpModel" :extra="extra" :blocked="blocked||(draft||busy?'Finish editing the runtime first.':'')" @edit="emit('editPhp')" @editing="editingPhp=$event" @save="emit('savePhp',$event)" @routing="emit('routing')"/>
   </div>
 </template>

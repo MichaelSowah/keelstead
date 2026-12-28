@@ -198,6 +198,40 @@ func names(l tree.List) (out []string) {
 	return out
 }
 
+// One odd name in a package, or in what stays behind anyway, must not refuse the
+// whole project.
+func TestOddNames(t *testing.T) {
+	x := newLab(t)
+	for format, data := range map[byte][]byte{
+		ZIP: zipOf(t, oddNames...), TarGz: tarOf(t, commit, oddNames...),
+	} {
+		o := Options{Format: format}
+		if format == TarGz {
+			o.Commit = commit
+		}
+		res, digest, err := x.unpack(t.Context(), data, o)
+		check(t, err)
+		l, err := tree.Verify(t.Context(), filepath.Join(x.root, "files"), digest)
+		check(t, err)
+		want := []string{"index.php", "soft\u00adhyphen.txt", "vendor/", "vendor/acme/", "vendor/acme/a\u202eb.txt", "vendor/acme/tag\U000e0041"}
+		slices.Sort(res.LeftOut)
+		if got := names(l); !slices.Equal(got, want) || !slices.Equal(res.LeftOut, []string{".git", "node_modules"}) {
+			t.Fatalf("%q %q", got, res.LeftOut)
+		}
+	}
+	for _, name := range []string{"soft\u00adhyphen", "a\u202eb", "tag\U000e0041", "line\u2028"} {
+		if got := Shown(name); !strings.Contains(got, "?") || strings.ContainsAny(got, "\u00ad\u202e\U000e0041\u2028") {
+			t.Errorf("%q", got)
+		}
+	}
+}
+
+var oddNames = []item{
+	{name: "shop/index.php", text: "<?php"}, {name: "shop/soft\u00adhyphen.txt", text: "x"},
+	{name: "shop/.git/refs/heads/a\u202eb", text: "x"}, {name: "shop/node_modules/a/\u200ftests/b", text: "x"},
+	{name: "shop/vendor/acme/a\u202eb.txt", text: "x"}, {name: "shop/vendor/acme/tag\U000e0041", text: "x"},
+}
+
 func TestUnpack(t *testing.T) {
 	x := newLab(t)
 	key := "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -339,6 +373,8 @@ func hostileArchives(t *testing.T) []hostile {
 		z("control character", bad(UnsafeName, "a?[31mb"), item{name: "a\x1b[31mb", text: "x"}),
 		z("zero byte", bad(UnsafeName, "a.php?.txt"), item{name: "a.php\x00.txt", text: "x"}),
 		z("other direction", bad(UnsafeName, "a?php.txt"), item{name: "a\u202ephp.txt", text: "x"}),
+		z("other direction in a folder", bad(UnsafeName, "src/vendor?/a"), one, item{name: "src/vendor\u200f/a", text: "x"}),
+		z("other direction beside vendor", bad(UnsafeName, "api/vendor/a?"), item{name: "api/vendor/a\u202e", text: "x"}, one),
 		z("not UTF-8", bad(UnsafeName, "a?"), item{name: "a\xff", text: "x"}),
 		z("empty part", bad(UnsafeName, "a//b"), item{name: "a//b", text: "x"}),
 		z("long name", bad(UnsafeName, Shown(strings.Repeat("a", 256))), item{name: strings.Repeat("a", 256), text: "x"}),

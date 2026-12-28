@@ -658,6 +658,10 @@ def upgrade():
         saved_data(32)
         expect('before.test', (200, 'before web'))
         ok('schema 32 keeps the sites')
+    if (LAB / 'schema-33').exists():
+        saved_data(33)
+        expect('before.test', (200, 'before web'))
+        ok('schema 33 keeps the sites')
     return site
 
 
@@ -666,10 +670,20 @@ def saved_data(to=29):
     ks('backup', 'verify', bid)
     out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
     assert 'schema %d' % to in out, out
+    if to >= 33:
+        archives()
+
+
+def archives():
+    """What unpacks PHP projects, as the instructions for v0.4.5 say."""
+    for unit in ['keelstead-archive.socket', 'keelstead-archive@.service']:
+        run('install', '-m', '0644', str(LAB / 'packaging/systemd' / unit), '/etc/systemd/system/' + unit)
+    run('systemctl', 'daemon-reload')
+    run('systemctl', 'enable', '--now', 'keelstead-archive.socket')
 
 
 # A new installation starts with it.
-NEWEST = 32
+NEWEST = 33
 
 
 def first_inventory(recipient):
@@ -745,6 +759,8 @@ def install(storage='vfs', new=False):
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
     run('systemctl', 'start', 'docker', 'postgresql', 'caddy')
     run('install', '-m', '0755', str(LAB / 'keelstead'), '/usr/local/bin/keelstead')
+    if (LAB / 'composer.phar').exists():
+        run('install', '-D', '-m', '0644', str(LAB / 'composer.phar'), '/usr/local/lib/keelstead/composer.phar')
     old = os.umask(0o077)
     run('age-keygen', '-o', str(LAB / 'identity'))
     recipient = run('age-keygen', '-y', str(LAB / 'identity')).stdout.strip()
@@ -759,6 +775,8 @@ def install(storage='vfs', new=False):
         subprocess.run(['keelstead', 'recovery', 'export'], stdout=f, check=True)
     ks('recovery', 'confirm', '--sha256', hashlib.sha256((LAB / 'recovery.age').read_bytes()).hexdigest())
     os.umask(old)
+    if new and NEWEST >= 33:
+        archives()
     ks('network', 'protect', '--apply')
     print(run('caddy', 'version').stdout.strip(), '· Docker', run('docker', 'version', '--format', '{{.Server.Version}}').stdout.strip(), flush=True)
 

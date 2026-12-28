@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Every lab of a release, with its packaged programs, in disposable offline
-# guests. Nothing is downloaded. The three labs named source build their
-# programs from this folder, so check out the commit of the package first.
+# guests. Nothing is downloaded. The labs named source and files build
+# their programs from this folder, so check out the commit of the package first.
 #   ARCH             arm64 unless set. amd64 needs a native host and a
 #                    GUEST_IMAGE that already contains nftables
 #   PKG, PKG_SHA256  the package and its checksum
@@ -14,14 +14,16 @@
 #   IMAGES           what setup/run.sh left in OUT
 #   MYSQL_IMAGES     the same with ENGINE=mysql
 #   MYSQL_DEBS       as in mysql/run.sh
+#   COMPOSER_PHAR    the pinned composer.phar
+#   PHP_IMAGES       as in files/lab.sh, if not localhost/keelstead-php
 #   LOGS             a folder for one log of each lab
 #   GUESTS           how many guests may run at a time, 3 unless set
 # Arguments choose labs by their number. Without any, all of them run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
-export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
@@ -37,6 +39,8 @@ labs=(
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
   'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
   'commands commands.py registry' 'runtime back.py'
+  'files files.py whole' 'files files.py composer' 'files files.py many' 'files files.py kill 0' 'files files.py kill 1'
+  'files files.py kill 2' 'files files.py kill 3'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )
 one(){ # number of the lab
@@ -44,14 +48,17 @@ one(){ # number of the lab
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=32 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=33 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
   commands) env -u IMAGES bash scripts/acceptance/commands/run.sh "$part" ;;
+  files) bash scripts/acceptance/files/lab.sh "$part" ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
+  # The bash of macOS ends with 0 when an input is missing and a trap runs.
+  if grep -qE '\.sh: line [0-9]+: [A-Za-z0-9_]+: ' "$log"; then status=1; fi
   echo "$([[ $status = 0 ]] && echo passed || echo FAILED)  $((SECONDS-begun)) s  $1  $lab"
   return "$status"
 }

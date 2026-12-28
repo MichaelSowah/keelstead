@@ -68,7 +68,11 @@ const (
 // lockRuns lets one start at a time happen. The system drops the lock when its
 // holder dies. It returns nil at once if wait is false and another one has it.
 func (l layout) lockRuns(ctx context.Context, wait bool) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(l.data, "cron.lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
+	return lockFile(ctx, filepath.Join(l.data, "cron.lock"), wait)
+}
+
+func lockFile(ctx context.Context, name string, wait bool) (*os.File, error) {
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, err
 	}

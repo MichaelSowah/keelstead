@@ -46,7 +46,8 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 			return empty, "", errors.New("expected one site backup")
 		}
 		for _, e := range m.Entries {
-			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") {
+			// Verify has compared the files of a version with the site.
+			if !strings.HasPrefix(e.Name, "sites/"+m.Scope+"/") && !strings.HasPrefix(e.Name, filesFolder) {
 				return empty, "", errors.New("unexpected sibling or host payload")
 			}
 		}
@@ -77,6 +78,10 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 				return empty, "", errors.New("invalid host member")
 			}
 		default:
+			if strings.HasPrefix(name, filesFolder) {
+				break // Verify has read this file, and only package tree unpacks it.
+			}
+			// Kept folders get their own name here, beside uploads.
 			parts := strings.SplitN(name, "/", 4)
 			if len(parts) == 4 && parts[0] == "sites" && ValidID(parts[1]) && parts[2] == "databases" && furtherDump(parts[3]) && !entry.Directory {
 				break

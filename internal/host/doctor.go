@@ -66,7 +66,7 @@ func Doctor() []Check {
 		checks = append(checks, Sites().archiveHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", archive.Unit))...)
 	}
 	checks = append(checks, Services()...)
-	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)},
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(),
 		Check{"Time synchronisation", clockHealth(kernelClockError)})
 }
 

@@ -100,6 +100,8 @@ async function run(browser, width) {
     await see(/9000 → 8080/)
     await p.keyboard.press('Escape')
     await click('Deploy')
+    await click('Check files')
+    await see('Files checked')
     await p.getByText('Advanced settings', { exact: true }).first().click()
     await p.locator('input[aria-label="Health path"]').fill('/up')
     await see(/Port 9000 · Health path \/up/)

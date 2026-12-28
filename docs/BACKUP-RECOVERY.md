@@ -28,6 +28,20 @@ The main database of a site is `postgres.dump`. From v0.4.2, each further one is
 
 A host set also includes retired environments, a checked SQLite snapshot, Keelstead YAML, rendered Caddy configuration and targets, and the host PostgreSQL access file. A site set excludes sibling environments and shared host files. Keep the matching key export separately. Preserve registry images, external upstream data, operator-managed configuration and any custom cluster roles separately. Each database has its own snapshot time. This is not continuous point-in-time recovery.
 
+### PHP sites from files
+
+**New in v0.4.5.** A backup holds the files of the active version, with the packages that Composer installed. A restore asks neither GitHub nor a package host. It only needs the public PHP image of that version.
+
+- **Earlier versions are not in it.** After a restore on a new server you can deploy an older commit, but not roll back to it.
+- **In the archive** they are one member, `files/DIGEST`: a list of all files, then their contents. Sites with the same files, such as staging and production, share it. `keelstead backup verify ID --stdin` reads every file of it and compares it with the list.
+- **Size.** The archive is not compressed, so it grows by the size of the files. Before a backup or a restore writes anything, Keelstead checks that they fit. In the lab, 20,000 files with 136 MiB took 1 second to save and 1.2 seconds to restore, on a fast disk.
+- **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention).
+- **During a backup** the site can be deployed again as soon as its data is copied. The clean-up leaves files that a backup reads.
+- **Folders for each version** are never in a backup. The restore makes them again and runs the commands that create files.
+- **Kept folders are not in a backup yet.** So a site from files cannot be backed up alone, retired or deleted: `files_unsaved`. A backup of the whole server names each site whose kept folders have data, and so does the review of an update or a promotion that makes one. That site comes back stopped, with its files, database and settings.
+
+If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. Correct the cause and deploy its commit again.
+
 ### Inventory freshness for schema 26
 
 Starting with `v0.3.6-dev.2`, full host receipts include `InventorySHA256` for the [schema upgrade](CLI.md#inventory-schema-26). Keelstead hashes the occupied SQLite inventory pages under the same writer that takes the snapshot, before releasing sites for other work. It checks this digest against the live inventory again before migration. File modification times and archive age cannot establish that the backup includes the latest changes.
@@ -338,7 +352,7 @@ age -d -i recovery.identity export.age |
     ssh "$TARGET" "keelstead backup restore '$ID' --archive=/root/site.tar --to=recovered.test --confirm='$TOKEN'"
 ```
 
-The importer creates a new site ID, new PostgreSQL identities for every database, with new passwords, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery. Users you added to the original databases are not copied. Both steps list them, so you can [add them to the copy](CLI.md#database-commands) with new passwords.
+The importer creates a new site ID, new PostgreSQL identities for every database, with new passwords, independent uploads and a new private route. It imports the backed-up active release and settings, re-encrypts settings locally and preserves migration name reservations. Deployment history, pending settings, prior worker commands, timers and CI grants do not transfer. A stopped or undeployed source stays unstarted. Deploy the reviewed image, or the files again, explicitly when ready. Private proxies require an available loopback origin. Already recovered sites require whole-host recovery. Users you added to the original databases are not copied. Both steps list them, so you can [add them to the copy](CLI.md#database-commands) with new passwords.
 
 **From v0.4.4** the newest [saved commands](DEPLOYMENT.md#saved-commands) come back too. They run only after you save them again, also when a whole server was restored. Their earlier results and output are not part of a backup. [Cron jobs](DEPLOYMENT.md#cron-jobs-and-own-workers) come back turned off, and run only after you save them again with your password.
 

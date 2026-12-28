@@ -753,12 +753,12 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 
 - **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
 - **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
-- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not.
+- **Only deployments from the dashboard, setups and promotions run them.** `site activate`, `site deploy` and CI do not. Commands that create files are different: [every start of a version from files](#php-files) runs them.
 - **After a restore** the commands wait until you save them again.
 
 ## PHP files
 
-**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. They put nothing online.
+**New in v0.4.5.** It needs inventory schema 33 and the [archive helper](INSTALLATION.md#optional-management-probe). These commands get files ready for a site. Only `site activate` puts them online.
 
 ```bash
 # The newest commit of the saved repository and branch
@@ -766,16 +766,26 @@ keelstead site files prepare orders.example.com
 # One commit, or a ZIP that is on this server
 keelstead site files prepare orders.example.com --commit=FULL_COMMIT_ID
 keelstead site files prepare orders.example.com --zip=/root/orders.zip --php=8.5 --keep=storage --writable=bootstrap/cache
+# The files that are online, for another PHP version
+keelstead site files prepare orders.example.com --online --php=8.6
 keelstead site files list orders.example.com
+# Start what a check found, look at it, and put it online
+keelstead site deploy orders.example.com --prepared=ID --private --expected-revision=3
+keelstead site activate orders.example.com --candidate=CANDIDATE_ID --public --expected-revision=3
 ```
+
+Neither `site deploy --prepared` nor `site activate` makes a backup or runs a migration or a data command. Both say so before they start. Commands that create files run when the version starts, so with `site deploy --prepared`.
 
 | Command | What it does |
 |---|---|
 | `keelstead site files prepare DOMAIN` | Get the files, unpack and check them, install packages and print what was found. Press Ctrl-C to stop. |
 | `keelstead site files list DOMAIN` | Print the source of the site and its checks. |
 | `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
+| `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
-- `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
+- `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
+- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too.
+- `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
 - The same commit with the same PHP image is not prepared twice.

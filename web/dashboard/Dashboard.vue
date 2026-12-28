@@ -14,7 +14,10 @@ import FileManager from './FileManager.vue'
 import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
+import CiDeployment from './CiDeployment.vue'
+import CiConfirm from './CiConfirm.vue'
 import CommandResults from './CommandResults.vue'
+import ProjectDialogs from './ProjectDialogs.vue'
 import AccessDialog from './AccessDialog.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
@@ -37,7 +40,7 @@ export default {
     SettingsPanels,
     DashboardDialogs,
     KeelsteadLogo,
-    CommandResults, AccessDialog, AuthPage
+    CiDeployment, CiConfirm, ProjectDialogs, CommandResults, AccessDialog, AuthPage
   },
   setup: provideDashboard
 }
@@ -105,7 +108,10 @@ export default {
               </div>
             </template>
             <template v-else-if="!unread">
-            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands)" class="card pad bottom" :result="curr.lastCommands" @backup="go('Backups',curr)"/>
+            <CiDeployment v-if="s.page==='Deployments'"/>
+            <template v-if="!s.ci?.page">
+            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer PHP image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="!!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
             <DomainSettings />
             <DeploymentPanel
               v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"
@@ -136,6 +142,7 @@ export default {
               @logs="go('Logs', curr)"
             />
             </template>
+            </template>
           </template>
           <div v-if="s.area === 'site' && unread" class="card empty" role="status">
             <template v-if="s.siteProblem">
@@ -153,12 +160,14 @@ export default {
                 v-if="s.area === 'server' && s.page === 'Activity' && s.tab === 'Jobs'"
                 :model="{ jobs: s.jobs, paused: s.paused, taskDetails, pause }"
               />
-              <SettingsPanels />
+              <SettingsPanels v-if="!s.ci?.page"/>
+              <CiConfirm v-if="s.ci?.dialog" :sample="!s.live" :dialog="s.ci.dialog" @submit="s.ci.dialog.send($event)" @close="s.ci.dialog=null"/>
             </div>
           </div>
         </main>
       </div>
       <DashboardDialogs v-if="!s.live || !s.login" />
+      <ProjectDialogs v-if="!s.login && s.projects"/>
       <AccessDialog v-if="!s.login && s.access?.dialog" :key="s.access.dialog.kind" :model="s.access" :sample="!s.live"
         @action="s.access.open" @submit="s.access.submit" @close="s.access.close">
         <template v-if="$slots.qr" #qr="info"><slot name="qr" v-bind="info"/></template>

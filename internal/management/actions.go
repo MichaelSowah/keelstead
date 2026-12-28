@@ -30,6 +30,8 @@ type Code struct {
 	Revision string `json:"revision,omitempty"`
 	// Name is the ZIP, or the repository of the commit.
 	Name string `json:"name,omitempty"`
+	// PHP is empty if no release of Keelstead had this image.
+	PHP string `json:"phpVersion,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`

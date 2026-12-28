@@ -62,6 +62,9 @@ func (h *sentHost) ManagementCommits(_ context.Context, id string, now, secrets 
 	h.secrets = append(h.secrets, secrets)
 	return management.CommitList{Branch: "main"}, h.refused
 }
+func (h *sentHost) ManagementPHPInstall(_ context.Context, version string) (management.PHPImage, error) {
+	return management.PHPImage{PHP: version, State: "installing"}, h.refused
+}
 func (h *sentHost) ManagementFiles(context.Context, string) (management.SiteFiles, error) {
 	return management.SiteFiles{Version: "8.5"}, h.refused
 }
@@ -101,13 +104,16 @@ func TestFilesNow(t *testing.T) {
 	x.ask("check", testUpload, "", "check")
 	x.ask(management.CheckStop, testUpload, `{}`, management.CheckStop)
 	x.ask(management.CommitsLookup, id, `{"now":true}`, management.CommitsLookup)
+	if res := x.ask(management.PHPInstall, "", `{"phpVersion":"8.6"}`, management.PHPInstall); res.PHP == nil || res.PHP.State != "installing" {
+		t.Fatalf("%+v", res)
+	}
 	x.ask("files", id, "", "files")
 	x.ask("access", "", "", "access")
 	if slices.Contains(h.secrets, true) || len(h.secrets) != 3 {
 		t.Fatal("may use tokens without two-factor login", h.secrets)
 	}
 	assertCount(t, x.s.db, 0, "requests")
-	for event, n := range map[string]int{"files.upload": 1, "files.cancel": 1, "files.check": 2, "files.stop": 1} {
+	for event, n := range map[string]int{"files.upload": 1, "files.cancel": 1, "files.check": 2, "files.stop": 1, "files.php": 1} {
 		assertCount(t, x.s.db, n, "audit WHERE event=? AND outcome='accepted'", event)
 	}
 	events, err := x.s.auditEvents(t.Context(), auditPage)
@@ -147,6 +153,7 @@ func TestFilesNowRefuses(t *testing.T) {
 		{management.CheckBegin, id, `{"source":"files"}`},
 		{management.CheckStop, "no-id", `{}`},
 		{management.CommitsLookup, id, `[]`},
+		{management.PHPInstall, "", `{"phpVersion":"latest"}`}, {management.PHPInstall, id, `{"phpVersion":"8.6"}`},
 		{"access", id, ""}, {"files", "", ""}, {"upload", "", ""}, {"check", "x", ""},
 	} {
 		x.ask(wrong[0], wrong[1], wrong[2], "invalid")

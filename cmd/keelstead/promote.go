@@ -77,6 +77,7 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 			if v := plan.Target.Tree; plan.Target.FromFiles() {
 				fmt.Fprintln(out, "Files:", v.Files)
 				fmt.Fprintln(out, strings.TrimSpace("From: "+v.Origin+" "+v.Revision))
+				fmt.Fprintln(out, "The backup before it does not hold the files of the site and its kept folders yet.")
 			}
 			showPromotedFolder(out, plan)
 		}

@@ -39,6 +39,8 @@ type PromotionPlan struct {
 	Removed *management.Served `json:",omitempty"`
 	// Commands are the saved ones of production, which run in this promotion.
 	Commands management.CommandReview `json:",omitzero"`
+	// Files are the saved folders and file commands of production.
+	Files nextSettings `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -110,6 +112,14 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 	}
 	// Production receives the folder and files that staging tested.
 	p.Target.Folder, p.Target.Files, p.Target.Tree = st.Active.Folder, st.Active.Files, st.Active.Tree.Choice()
+	if p.Target.FromFiles() {
+		// The folders and commands are those that production saved.
+		var err error
+		if p.Files, err = nextFiles(db, prod); err != nil {
+			return err
+		}
+		p.Target.Tree = p.Files.of(p.Target.Tree)
+	}
 	// The port and health path that staging tested go with it. The same image
 	// on another port is something else to put online.
 	if st.Port != prod.Port || st.Health != prod.Health {
@@ -183,7 +193,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err != nil {
 		return err
 	}
-	receipt, err := m.safetyBackup(ctx, db, h, p, o.Version, out)
+	receipt, err := m.safetyBackup(beforeFiles(ctx, p.Target.Tree), db, h, p, o.Version, out)
 	if err != nil {
 		return err
 	}
@@ -237,7 +247,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	binding := inventory.Promotion{Stage: stage, BackupID: receipt.ID, Confirmation: p.Confirmation, Schema: o.Schema}
 	prod.Candidate, err = db.BeginPromotion(prod, p.Target, binding)
 	if err != nil {
-		return err
+		return savedRefusal(err)
 	}
 	if !prod.Direct() {
 		prod.Candidate, err = m.launch(ctx, db, d, prod, stage.Active.Runtime)
@@ -284,9 +294,6 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	if e != nil {
 		return e
 	}
-	if e = m.checkSaved(db, prod.ID); e != nil {
-		return e // It begins with a backup of production.
-	}
 	if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
 		return errors.New("expected the reviewed active staging revision, settings and baseline")
 	}
@@ -315,6 +322,11 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	}
 	if e = plan.selectRelease(db, o.Upstream); e != nil {
 		return e
+	}
+	if plan.Target.FromFiles() {
+		if e = m.fits(plan.Target.Tree.Files, plan.Files.folders(), plan.Target.Folder); e != nil {
+			return e
+		}
 	}
 	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {
 		return e

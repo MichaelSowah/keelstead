@@ -1,4 +1,5 @@
 // These simulations only change the in-memory review. Drop secrets before any delay.
+import {initProject} from './projects.js'
 import { savedCommands } from './commands.js'
 import { cronJobs, workerGroups } from './processes.js'
 import { routes } from './routes.js'
@@ -94,6 +95,7 @@ export function domains(a, s, exists) {
           row.main = true
           for (const schedule of s.schedules) if (schedule.Scope === a.name) schedule.Scope = row.name
           a.name = row.name
+          for(const key of a.ci?.keys||[])if(key.state==='old')key.state='stopped'
           if (a.stage) a.stage.baseline = -1
           d.rows.sort((x, y) => Number(y.main) - Number(x.main))
         }
@@ -139,4 +141,5 @@ export function setupOperations(a, s, exists) {
     ...(a.container ? { commands: savedCommands(a), cron: cronJobs(a), worker: workerGroups(a) } : {})
   }
   a.ops.domains ??= domains(a, s, exists)
+  initProject(a,s)
 }

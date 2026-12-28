@@ -111,8 +111,8 @@ func newFilesLab(t *testing.T) *filesLab {
 
 var twoFolders = []site.Folder{{Path: "storage", Kept: true}, {Path: "bootstrap/cache"}}
 
-// commitOf publishes a small project and returns it as a version. All have the
-// same image.
+// commitOf publishes a small project whose packages came from Composer, and
+// returns it as a version. All have the same image.
 func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) site.Release {
 	t.Helper()
 	d, err := tree.Begin(m.host.treeRoot())
@@ -122,6 +122,7 @@ func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) 
 	}
 	must(t, d.Folder("storage/framework/views/"+page))
 	must(t, d.Link("public/storage", "../storage/app"))
+	d.Installed()
 	digest, err := d.Publish(t.Context())
 	must(t, err)
 	if folders == nil {
@@ -500,7 +501,10 @@ func TestFolderNamesOfOurOwn(t *testing.T) {
 }
 
 // Their limits are longer than that of any start.
-var cacheCommands = site.EncodeCommands([]site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}})
+var (
+	cacheList     = []site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}}
+	cacheCommands = site.EncodeCommands(cacheList)
+)
 
 // Commands that create files always have an open job, their own time, and the
 // folders of the version. Whatever starts the version adds that time.
@@ -1086,14 +1090,15 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.docker.deploy.versions = nil
 	made = 0
 
-	h.tools.partial = false
-	if _, _, err = h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
-		t.Fatal(err)
-	}
-	h.tools.partial = true
+	// Production takes the files, with its own folders and commands.
+	prod = applyDeployment(t, h.SiteManager, prod, management.SaveFolders, management.Selection{Folders: management.FolderRows(twoFolders)})
+	set := projectSet()
+	set.Files = cacheList
+	h.save(t, prod.Domain, set)
+	h.tools.partial = false // The backup of a promotion needs no help from the lab.
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
-	if len(p.Commands) != 3 {
+	if len(p.Commands) != 5 || !p.Commands[0].File || p.WithoutFiles {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
 	}
 	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
@@ -1120,9 +1125,10 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		}
 	}
 
-	// Without saved commands the new version itself makes its folders.
+	// Without other commands the new version itself makes its folders.
+	h.save(t, prod.Domain, site.CommandSet{Files: cacheList})
 	// Another promotion needs a new copy. The lab only says that there is one.
-	labSQL(t, h.SiteManager, "DELETE FROM command_sets WHERE site_id='"+prod.ID+"'; UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
+	labSQL(t, h.SiteManager, "UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
 	four := commitOf(t, h.SiteManager, "four")
 	four.Image, four.Tree.Commands = prod.Active.Image, cacheCommands
 	_, err = stage.launch(four)
@@ -1140,7 +1146,7 @@ func TestPrepareFilesEntry(t *testing.T) {
 	good := FileSource{Origin: "ci", Revision: strings.Repeat("a", 40), Size: 3, SHA256: strings.Repeat("b", 64)}
 	body := strings.NewReader("abc")
 	for name, change := range map[string]func(*FileSource){
-		"origin": func(f *FileSource) { f.Origin = "ftp" }, "commit": func(f *FileSource) { f.Revision = "main" },
+		"origin": func(f *FileSource) { f.Origin = "ftp" }, "GitHub": func(f *FileSource) { f.Origin = "github" }, "commit": func(f *FileSource) { f.Revision = "main" },
 		"no commit": func(f *FileSource) { f.Revision = "" }, "size": func(f *FileSource) { f.Size = 0 },
 		"too large": func(f *FileSource) { f.Size = maxArchive + 1 }, "digest": func(f *FileSource) { f.SHA256 = strings.Repeat("B", 64) },
 	} {
@@ -1153,7 +1159,8 @@ func TestPrepareFilesEntry(t *testing.T) {
 }
 
 // Until backups hold files, nothing saves such a site alone and nothing deletes
-// it. A full backup works, and says by name what is not in it.
+// it. A deployment and a promotion begin with a backup that says what it lacks. So
+// does a full one, by name: its files are there, its kept folders are not.
 func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
 	other := h.with(t, "plain.test")
@@ -1181,10 +1188,7 @@ func TestBackupWithoutFiles(t *testing.T) {
 	}
 	must(t, h.withInventory(true, func(db *inventory.Store, server inventory.Server) error {
 		for name, run := range map[string]func() error{
-			"safety": func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
-			"promotion": func() error {
-				return h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
-			},
+			"safety":   func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
 			"database": func() error { _, e := h.removalPlan(t.Context(), db, s, "second"); return e },
 		} {
 			refused(name, run())
@@ -1200,7 +1204,7 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(r)
 	}
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
-	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 {
+	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 || !slices.Equal(savedFiles(m), []string{s.Active.Tree.Files}) {
 		t.Fatal(r, len(m.Environments))
 	}
 	for _, env := range m.Environments {
@@ -1223,8 +1227,11 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(plan.WithoutFiles)
 	}
 	h.docker.creates, h.docker.pulls = 0, 0
-	_, err = run(plan.Confirmation)
+	plan, err = run(plan.Confirmation)
 	must(t, err)
+	if len(plan.NotStarted) != 0 {
+		t.Fatal("tried to start it", plan.NotStarted)
+	}
 	// It needs no image either, so a missing one does not stop the others.
 	if h.docker.creates != 1 || h.docker.pulls != 1 {
 		t.Fatal("containers", h.docker.creates, "images", h.docker.pulls)
@@ -1233,6 +1240,9 @@ func TestBackupWithoutFiles(t *testing.T) {
 	must(t, err)
 	if !back.Stopped || back.Active.Tree.Files != s.Active.Tree.Files {
 		t.Fatal(back)
+	}
+	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), s.Active.Tree.Files); err != nil {
+		t.Fatal("its code is not there", err)
 	}
 	if up, err := target.recorded(other); err != nil || up.Stopped || up.Active.ContainerID == "" {
 		t.Fatal(up, err)
@@ -1291,19 +1301,10 @@ func TestMixedSitesInBackups(t *testing.T) {
 	h.deploy(commitOf(t, h.SiteManager, "one"))
 
 	for domain, free := range map[string]bool{"tried.test": true, "plain.test": true, "left.test": false, h.domain: false} {
-		s, err := h.recorded(domain)
-		must(t, err)
-		_, err = h.Backup(t.Context(), domain, "test")
+		_, err := h.Backup(t.Context(), domain, "test")
 		if free != (err == nil) || !free && !errors.Is(err, site.FilesUnsaved) {
 			t.Error("backup", domain, err)
 		}
-		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
-			err := h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
-			if err == nil || free == errors.Is(err, site.FilesUnsaved) {
-				t.Error("promotion", domain, err)
-			}
-			return nil
-		}))
 	}
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
 	slices.Sort(r.WithoutFiles)

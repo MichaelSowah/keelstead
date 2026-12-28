@@ -15,7 +15,7 @@ export function savedCommands(a) {
       state.done = ''
       state.error = ''
     },
-    save({ password, commands, migration, set }) {
+    save({ password, commands, migration, set,fileCommands }) {
       const wrong = password === 'wrong'
       pending(state, () => {
         if (wrong) {
@@ -27,7 +27,7 @@ export function savedCommands(a) {
           return
         }
         Object.assign(state, {
-          migration,
+          fileCommands,migration,
           commands,
           approved: true,
           set: set + 1,
@@ -39,21 +39,21 @@ export function savedCommands(a) {
   return state
 }
 export function execution(set) {
-  let n = 0
-  return list(set).map((cmd) => ({ ...cmd, position: cmd.migration ? null : ++n, include: true }))
+  let n = 0, files=0
+  return list(set).map((cmd) => ({ ...cmd, position: cmd.fileCommand?++files:cmd.migration ? null : ++n, include: true }))
 }
-export function commandSteps(steps, commands) {
-  for (const cmd of commands) {
+export function commandSteps(steps, commands, files=false) {
+  for (const cmd of commands.filter(c=>!!c.fileCommand===files)) {
     cmd.state = cmd.include ? 'waiting' : 'skipped'
     if (cmd.include) {
       cmd.index = steps.length
       steps.push([
-        cmd.migration ? 'Running database migrations' : 'Running command ' + cmd.position,
+        cmd.fileCommand?'Creating files · '+cmd.position:cmd.migration ? 'Running database migrations' : 'Running command ' + cmd.position,
         cmd.text
       ])
     }
   }
-  if (commands.some((c) => c.include)) steps.push(['Checking the site again', 'After commands'])
+  if (!files&&commands.some((c) => c.include&&!c.fileCommand)) steps.push(['Checking the site again', 'After commands'])
 }
 export function runCommand(r) {
   const cmds = r.commands || []
@@ -62,7 +62,7 @@ export function runCommand(r) {
   let failure = ''
   if (cmd.migration && r.scenario === 'migration') failure = 'command_failed'
   if (cmd.migration && r.scenario === 'unknown') failure = 'command_unknown'
-  if (!cmd.migration && cmd.position === Math.min(2, cmds.filter((c) => !c.migration).length)) {
+  if (!cmd.migration && !cmd.fileCommand && cmd.position === Math.min(2, cmds.filter((c) => !c.migration&&!c.fileCommand).length)) {
     if (r.scenario === 'timeout') failure = 'command_timeout'
     if (r.scenario === 'command') failure = 'command_failed'
   }

@@ -1,0 +1,136 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+const filesStage = "stage.test"
+
+// staged makes a staging copy of the site without starting anything in it.
+func (x *deployLab) staged(t *testing.T) site.Site {
+	t.Helper()
+	in := management.Selection{StageDomain: filesStage}
+	prod := applyDeployment(t, x.SiteManager, x.now(), "stage-prepare", in)
+	facts, err := x.ManagementStaging(t.Context(), prod.ID)
+	must(t, err)
+	in.Baseline = facts.BaselineID
+	applyDeployment(t, x.SiteManager, prod, "stage-create", in)
+	return applyDeployment(t, x.SiteManager, x.stage(t), "stage-approve-repository", management.Selection{Repository: prod.Repository})
+}
+
+func (x *deployLab) stage(t *testing.T) site.Site {
+	t.Helper()
+	s, err := x.recorded(filesStage)
+	must(t, err)
+	return s
+}
+
+func (x *deployLab) stageOnline(t *testing.T, in management.Selection) site.Site {
+	t.Helper()
+	st := applyDeployment(t, x.SiteManager, x.stage(t), "stage-launch", in)
+	if !st.Candidate.Open() {
+		t.Fatalf("%+v", st.Candidate)
+	}
+	return applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+}
+
+func (x *deployLab) stageRefused(t *testing.T, in management.Selection, code string) {
+	t.Helper()
+	if _, _, err := x.ManagementDeployment(t.Context(), x.stage(t).ID, "stage-launch", in); planCode(err) != code {
+		t.Fatalf("%v instead of %s", err, code)
+	}
+}
+
+// Files that were checked for the site can be tried in staging first, also as
+// the first ones there. The promotion puts exactly these online.
+func TestTryFilesInStaging(t *testing.T) {
+	x := newDeployLab(t)
+	prod := x.now()
+	x.staged(t)
+	c := x.zipped(t, page("two", map[string]string{"database/migrations/9.php": "x"}))
+	in := management.Selection{Prepared: c.ID}
+	p, _, err := x.ManagementDeployment(t.Context(), x.stage(t).ID, "stage-launch", in)
+	must(t, err)
+	if p.Project == nil || p.Project.ID != c.ID || len(p.Project.Migrations) != 1 || p.TargetCode == nil || p.TargetCode.Name != "shop.zip" || p.CurrentCode != nil || p.WithoutFiles {
+		t.Fatalf("%+v", p)
+	}
+	st := x.stageOnline(t, in)
+	want := st.Active.Tree.Choice()
+	if want.Files == prod.Active.Tree.Files || want.Folders != prod.Active.Tree.Folders || st.Active.Folder != "public" || x.now().Active != prod.Active {
+		t.Fatalf("%+v", st.Active)
+	}
+	// Staging has its own folders. They begin with the files that were sent.
+	if st.Active.Tree.Key == prod.Active.Tree.Key || st.Active.Tree.Contents == prod.Active.Tree.Contents {
+		t.Fatal("shares a folder with production")
+	}
+	j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+	p, _, err = x.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
+	must(t, err)
+	if !p.WithoutFiles || p.CurrentCode.Files != prod.Active.Tree.Files || p.TargetCode.Files != want.Files {
+		t.Fatalf("%+v", p)
+	}
+	out := x.Execute(t.Context(), j, r, func() bool { return true })
+	if out.State != agent.Success || x.Recover(j) != out {
+		t.Fatal(out)
+	}
+	now := x.now()
+	if now.Revision != 2 || now.Active.Tree.Choice() != want || now.Active.Tree.Key == st.Active.Tree.Key {
+		t.Fatalf("%+v", now.Active)
+	}
+	if list, err := x.ManagementReleases(t.Context(), prod.ID, 5); err != nil || list[0].Action != "promote" || list[0].Code.Files != want.Files {
+		t.Fatalf("%+v %v", list, err)
+	}
+	receipts, err := x.ManagementBackups(t.Context(), prod.ID)
+	must(t, err)
+	if len(receipts.Items) == 0 || len(receipts.Items[0].WithoutFiles) != 1 {
+		t.Fatalf("%+v", receipts)
+	}
+}
+
+// Without a check, staging starts like production, and a check that is gone or
+// belongs to another site is refused before anything starts.
+func TestStagingRepeatsFiles(t *testing.T) {
+	x := newDeployLab(t, oldCache)
+	prod := x.now()
+	x.staged(t)
+	// It repeats the version, whatever was saved since then.
+	x.save(t, filesStage, fileSet(newCache))
+	in := management.Selection{Digest: releaseDigest(prod.Active)}
+	p, _, err := x.ManagementDeployment(t.Context(), x.stage(t).ID, "stage-launch", in)
+	must(t, err)
+	if p.TargetCode == nil || p.TargetCode.Files != prod.Active.Tree.Files || p.Project != nil || !slices.Equal(fileLines(p), []string{oldCache.Text}) || len(p.Writable) != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if st := x.stageOnline(t, in); st.Active.Tree.Choice() != prod.Active.Tree.Choice() {
+		t.Fatalf("%+v", st.Active)
+	}
+	// The image alone has no code.
+	x.stageRefused(t, in, string(site.FilesOnly))
+	x.stageRefused(t, management.Selection{Prepared: uuid.NewString()}, "prepared_changed")
+	c := x.zipped(t, page("two", nil))
+	other, err := x.Create(site.Spec{Domain: "other.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	foreign := x.checked(t, other.ID, management.CheckInput{Source: "files", Upload: x.zip})
+	if foreign.State != "ready" {
+		t.Fatalf("%+v", foreign)
+	}
+	x.stageRefused(t, management.Selection{Prepared: foreign.ID}, "prepared_changed")
+	// Another check can come after the review.
+	j, r := reviewDeployment(t, x.SiteManager, x.stage(t), "stage-launch", management.Selection{Prepared: c.ID})
+	x.age(t, checkPrefix+c.ID)
+	x.sql(t, "UPDATE prepared_files SET created_at='2020-01-01 00:00:00'")
+	before := x.stage(t)
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || out.Info != "prepared_changed" || !x.stage(t).Equal(before) {
+		t.Fatal(out)
+	}
+}

@@ -92,6 +92,7 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	flags.StringVar(&file, "zip", "", "ZIP on this server")
 	flags.StringVar(&in.Commit, "commit", "", "full ID of a commit")
 	flags.StringVar(&in.PHP, "php", "", "PHP version")
+	online := flags.Bool("online", false, "the files that are online, for another PHP image")
 	folder := func(kind string) func(string) error {
 		return func(path string) error {
 			in.Writable = append(in.Writable, management.WritableFolder{Path: path, Kind: kind})
@@ -107,6 +108,11 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	in.Source = "git"
 	if file != "" {
 		in.Source = "files"
+	}
+	if *online {
+		if in.Source, ok = "online", file == "" && in.Commit == "" && in.Writable == nil; !ok {
+			return in, "", false
+		}
 	}
 	return in, file, in.Commit == "" || host.ValidCommit(in.Commit)
 }
@@ -216,6 +222,17 @@ func showCheck(out io.Writer, c management.FileCheck) {
 		}
 		if r.Limit != 0 || r.Found != 0 {
 			fmt.Fprintf(out, "Limit: %d, found: %d\n", r.Limit, r.Found)
+		}
+		for _, d := range [][2]string{{"Host", r.Host}, {"Package", strings.TrimSpace(r.Package + " " + r.Version)}, {"Extension", r.Extension}, {"Needs", r.Needs}, {"Tried with PHP", r.PHP}} {
+			if d[1] != "" {
+				fmt.Fprintf(out, "%s: %q\n", d[0], d[1])
+			}
+		}
+		if r.Output != "" {
+			fmt.Fprintln(out, "Composer wrote:")
+			for line := range strings.Lines(r.Output) {
+				fmt.Fprintf(out, "  %q\n", strings.TrimRight(line, "\r\n"))
+			}
 		}
 		if r.Until != "" {
 			fmt.Fprintln(out, "Again at:", r.Until)
