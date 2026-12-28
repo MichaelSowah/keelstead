@@ -166,8 +166,13 @@ func TestFolderDeletionStops(t *testing.T) {
 	kept := filepath.Join(h.host.sites, s.ID, s.ID, keptFolders)
 	must(t, os.Rename(filepath.Join(kept, "storage"), filepath.Join(kept, unmade+"left")))
 	applyDeployment(t, h.SiteManager, s, management.DeleteFolder, management.Selection{Path: "storage"})
-	if len(h.folders().Unused) != 0 {
-		t.Fatal("still listed")
+	if state := h.folders(); len(state.Unused) != 0 || state.Folders[0].Bytes == nil {
+		t.Fatalf("still listed, or no size: %+v", state)
+	}
+	// After a restore nobody knows where the folders of the version are.
+	labSQL(t, h.SiteManager, "UPDATE release_files SET key='',contents=''")
+	if state := h.folders(); len(state.Folders) != 1 || state.Folders[0].Bytes != nil {
+		t.Fatalf("%+v", state)
 	}
 	h.sweepAtStart(t.Context())
 	if left, err := os.ReadDir(kept); err != nil || len(left) != 0 {
@@ -210,6 +215,12 @@ func TestFolderBytesFollowNoLink(t *testing.T) {
 	if err != nil || n < 1 || n > 1<<20 {
 		t.Fatal(n, err)
 	}
+	// Another name is no second file.
+	must(t, os.Link(filepath.Join(dir, "a", "deep", "small"), filepath.Join(dir, "again")))
+	must(t, os.Link(filepath.Join(dir, "a", "deep", "small"), filepath.Join(dir, "a", "third")))
+	if again, err := folderBytes(t.Context(), dir); err != nil || again != n {
+		t.Fatal("counted twice", again, n, err)
+	}
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -245,7 +256,7 @@ func TestFolderBytesFollowNoLink(t *testing.T) {
 		deep += "/d"
 	}
 	must(t, os.MkdirAll(deep, 0700))
-	if got := measured(t.Context(), time.Second, dir, filepath.Join(base, "missing")); got[0] != nil || got[1] == nil || *got[1] != 0 {
+	if got := measured(t.Context(), time.Second, dir, filepath.Join(base, "missing"), ""); got[0] != nil || got[1] == nil || *got[1] != 0 || got[2] != nil {
 		t.Fatal(got)
 	}
 }

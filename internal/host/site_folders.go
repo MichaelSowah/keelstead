@@ -272,15 +272,20 @@ const (
 	reviewBudget = 1500 * time.Millisecond
 	// measureDepth keeps a site from using up the open files of the agent.
 	measureDepth = 128
+	// measureNames is for its memory: files with several names count once.
+	measureNames = 100_000
 )
 
 // measured returns the size of each folder, all within one time limit. Nil means
-// that nobody knows it.
+// that nobody knows it, as for an empty name.
 func measured(ctx context.Context, limit time.Duration, folders ...string) []*int64 {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	out := make([]*int64, len(folders))
 	for i, name := range folders {
+		if name == "" {
+			continue
+		}
 		if n, err := folderBytes(ctx, name); err == nil {
 			out[i] = &n
 		}
@@ -299,10 +304,10 @@ func folderBytes(ctx context.Context, name string) (int64, error) {
 		return 0, err
 	}
 	defer dir.Close()
-	return bytesBelow(ctx, dir, 0)
+	return bytesBelow(ctx, dir, 0, map[uint64]bool{})
 }
 
-func bytesBelow(ctx context.Context, dir *os.File, depth int) (total int64, err error) {
+func bytesBelow(ctx context.Context, dir *os.File, depth int, seen map[uint64]bool) (total int64, err error) {
 	if depth > measureDepth {
 		return 0, errors.New("too many folders inside each other")
 	}
@@ -313,6 +318,15 @@ func bytesBelow(ctx context.Context, dir *os.File, depth int) (total int64, err 
 		}
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFREG:
+			if st.Nlink > 1 {
+				if seen[st.Ino] {
+					return nil
+				}
+				if len(seen) == measureNames {
+					return errors.New("too many files with several names")
+				}
+				seen[st.Ino] = true
+			}
 			total += int64(st.Blocks) * 512
 		case unix.S_IFDIR:
 			next, err := inspect.Child(dir, name)
@@ -320,7 +334,7 @@ func bytesBelow(ctx context.Context, dir *os.File, depth int) (total int64, err 
 				return nil // The site moved it in this moment.
 			}
 			defer next.Close()
-			n, err := bytesBelow(ctx, next, depth+1)
+			n, err := bytesBelow(ctx, next, depth+1, seen)
 			total += n
 			return err
 		}
@@ -377,8 +391,10 @@ func (m SiteManager) ManagementFolders(ctx context.Context, id string) (out mana
 	for _, f := range list {
 		if f.Kept {
 			places = append(places, m.keptPath(s, f.Folder))
+		} else if key := s.Active.Tree.Key; key == "" {
+			places = append(places, "") // Restored, or no version yet.
 		} else {
-			places = append(places, filepath.Join(m.host.sites, s.ApplicationID, s.ID, madeFolders, s.Active.Tree.Key, f.Name()))
+			places = append(places, filepath.Join(m.host.sites, s.ApplicationID, s.ID, madeFolders, key, f.Name()))
 		}
 	}
 	for _, f := range out.Unused {
