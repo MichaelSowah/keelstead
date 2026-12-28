@@ -227,7 +227,14 @@ func TestCIStepNeedsItsKey(t *testing.T) {
 	_, err := s.SaveCommands(shop, testSet("php one"), 0)
 	workerCheck(t, err)
 	key := addActive(t, s, shop, 1)
+	other := approvedSite(t, s, old.ServerID, "other.test")
+	_, err = s.SaveCommands(other, testSet("php one"), 0)
+	workerCheck(t, err)
+	_, foreign, _ := pushed(t, s, "other.test", addActive(t, s, other, 2), "b")
+	workerCheck(t, s.FinishRequest("failed", "interrupted"))
+	s.request = ""
 	item, version, v := pushed(t, s, "shop.test", key, "a")
+	workerCheck(t, s.SetCICommands(shop.ID, true))
 	// Production needs the finished backup of this very job.
 	begins := func() error { _, err := s.BeginStep(version, 0); return err }
 	refuses(t, CIBackupMissing, begins())
@@ -238,6 +245,17 @@ func TestCIStepNeedsItsKey(t *testing.T) {
 	refuses(t, CIBackupMissing, begins())
 	refuses(t, CICopyNotReady, s.CopyReady(shop.ID)) // It is no copy either.
 	workerCheck(t, s.AdvanceStage(v.ID, "backup", "done"))
+	// And the switch of its owner, which can go off at any time.
+	workerCheck(t, s.SetCICommands(shop.ID, false))
+	refuses(t, CISwitchedOff, begins())
+	workerCheck(t, s.SetCICommands(shop.ID, true))
+	// The record must be of this very site.
+	raw := rows{t, s}
+	raw.must("UPDATE planned_changes SET site_id=? WHERE id=?", other.ID, v.ID)
+	refuses(t, CIBackupMissing, begins())
+	raw.must("UPDATE planned_changes SET site_id=? WHERE id=?", shop.ID, v.ID)
+	_, err = s.BeginStep(foreign, 0)
+	refuses(t, CIBackupMissing, err)
 	runStep(t, s, version, 0, StepOK, 0)
 	workerCheck(t, s.StopCIKey(shop.ID, key, false))
 	_, err = s.BeginStep(version, 1)

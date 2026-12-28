@@ -4,9 +4,13 @@
 package host
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
@@ -101,7 +105,7 @@ func TestPushToCopyRunsCommands(t *testing.T) {
 		}
 		return strings.Join(out, ", ")
 	}
-	if got := stages("queued"); got != "backup skipped, download pending, test pending, migrate pending, switch pending" {
+	if got := stages("queued"); got != "download pending, test pending, migrate pending, switch pending" {
 		t.Fatal(got)
 	}
 	if last := x.ci.page(t, x.first).Last; last == nil || last.NoBackup != management.CINoBackup {
@@ -116,7 +120,7 @@ func TestPushToCopyRunsCommands(t *testing.T) {
 	if len(attemptsOf(t, x.SiteManager, j.ID)) != 0 {
 		t.Fatal("a backup")
 	}
-	if got := stages(agent.Success); got != "backup skipped, download done, test done, migrate done, switch done" {
+	if got := stages(agent.Success); got != "download done, test done, migrate done, switch done" {
 		t.Fatal(got)
 	}
 	view, err := x.ManagementPush(t.Context(), j.ID)
@@ -320,6 +324,191 @@ func TestPushToCopyKilled(t *testing.T) {
 				t.Fatal("a backup")
 			}
 			x.sameProduction(prod)
+			// What became of its data stops the next push to the copy, and only
+			// that. Production has no doubt about its own.
+			second := map[CIReason]string{CICommandFailed: "migration_doubt", CINotSwitched: "commands_finished"}[want]
+			j, r = x.job(secondDigest)
+			if out := x.Execute(t.Context(), j, r, func() bool { return true }); second == "" && out.State != agent.Success || second != "" && out.Info != second {
+				t.Fatal("again", out)
+			}
+			must(t, x.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+				doubt, err := db.MigrationDoubt(prod.ID)
+				if doubt {
+					t.Error("production is in doubt")
+				}
+				return err
+			}))
+			g := x.ci.grant(t, prod)
+			j, r = pushedJob(t, x.SiteManager, g, inventory.CIFiles{Expected: prod.Revision, Image: prod.Repository + "@" + secondDigest}, "")
+			if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success || len(attemptsOf(t, x.SiteManager, j.ID)) != 1 {
+				t.Fatal("production", out)
+			}
+		})
+	}
+}
+
+// A push to a copy never waits for the place of a backup. One to production does.
+func TestPushToCopyNeedsNoSlot(t *testing.T) {
+	x, prod := newCopyLab(t)
+	x.allow(true)
+	for id, want := range map[string]bool{x.first.ID: false, prod.ID: true} {
+		if p := x.lookPush(t.Context(), agent.CIDeployment{Site: id}); p.slot != want {
+			t.Error(id == prod.ID, p.slot)
+		}
+	}
+}
+
+// A job for a copy and another change of the pair never mix, whichever comes
+// first. The second one finds that what it was reviewed for is gone.
+func TestPushToCopyExcludesThePair(t *testing.T) {
+	t.Run("promotion waits", func(t *testing.T) {
+		x, prod := newCopyLab(t)
+		x.allow(true)
+		// The copy has something to promote.
+		x.first = x.pushed(updateDigest, secondDigest)
+		promotes, promotion := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+		var tried agent.Result
+		x.docker.deploy.at = func(step, line string) {
+			if step == "wait" && line == migrateLine {
+				x.docker.deploy.at = nil
+				ctx, stop := context.WithTimeout(t.Context(), time.Second)
+				defer stop()
+				tried = x.Execute(ctx, promotes, promotion, func() bool { t.Error("both ran"); return true })
+			}
+		}
+		x.first = x.pushed(thirdDigest)
+		if tried.State == agent.Success || tried.State == "" {
+			t.Fatal(tried)
+		}
+		if out := x.Execute(t.Context(), promotes, promotion, func() bool { t.Error("promoted something else"); return true }); out.Info != "stale_plan" {
+			t.Fatal(out)
+		}
+		x.sameProduction(prod)
+	})
+	t.Run("push waits", func(t *testing.T) {
+		x, prod := newCopyLab(t)
+		x.allow(true)
+		x.first = x.pushed(updateDigest, secondDigest)
+		x.docker.deploy.started = nil
+		promotes, promotion := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+		j, r := x.job(thirdDigest)
+		var tried agent.Result
+		x.pg.dump = func() error { // The safety backup of the promotion.
+			x.pg.dump = nil
+			ctx, stop := context.WithTimeout(t.Context(), time.Second)
+			defer stop()
+			tried = x.Execute(ctx, j, r, func() bool { t.Error("both ran"); return true })
+			return nil
+		}
+		if out := x.Execute(t.Context(), promotes, promotion, func() bool { return true }); out.State != agent.Success {
+			t.Fatal(out)
+		}
+		if tried.State == agent.Success || tried.State == "" {
+			t.Fatal(tried)
+		}
+		if now := x.now(); now.Revision != x.first.Revision || now.Candidate.Open() {
+			t.Fatal(now)
+		}
+		if now := x.ci.site(t, prod.Domain); !strings.HasSuffix(now.Active.Image, secondDigest) {
+			t.Fatal(now.Active)
+		}
+	})
+	t.Run("deletion after a push", func(t *testing.T) {
+		x, prod := newCopyLab(t)
+		x.allow(true)
+		noTimers(t)
+		deletes, deletion := reviewDeployment(t, x.SiteManager, x.first, "stage-retire", management.Selection{})
+		x.pushed(secondDigest)
+		if out := x.Execute(t.Context(), deletes, deletion, func() bool { t.Error("deleted something else"); return true }); out.Info != "stale_plan" {
+			t.Fatal(out)
+		}
+		x.sameProduction(prod)
+	})
+	t.Run("push after a deletion", func(t *testing.T) {
+		x, prod := newCopyLab(t)
+		x.allow(true)
+		noTimers(t)
+		j, r := x.job(secondDigest)
+		deletes, deletion := reviewDeployment(t, x.SiteManager, x.first, "stage-retire", management.Selection{})
+		// It ends halfway here, because this lab has no PostgreSQL that could lock
+		// the database. The files lab deletes a whole copy.
+		if out := x.Execute(t.Context(), deletes, deletion, func() bool { return true }); out.Info != "retirement_pending" {
+			t.Fatal(out)
+		}
+		if out := x.Execute(t.Context(), j, r, func() bool { t.Error("ran in a deleted copy"); return true }); out.State == agent.Success {
+			t.Fatal(out)
+		}
+		if len(x.docker.deploy.started) != 0 {
+			t.Fatal(x.docker.deploy.started)
+		}
+		x.sameProduction(prod)
+	})
+}
+
+// pushed deploys versions one after the other.
+func (x *jobLab) pushed(digests ...string) site.Site {
+	x.t.Helper()
+	for _, digest := range digests {
+		if strings.HasSuffix(x.now().Active.Image, digest) {
+			continue
+		}
+		j, r := x.job(digest)
+		if out := x.execute(j, r); out.State != agent.Success {
+			x.t.Helper()
+			x.t.Fatal(digest, out)
+		}
+	}
+	return x.now()
+}
+
+func noTimers(t *testing.T) {
+	t.Helper()
+	dir, unit := scheduleDir, retirementUnit
+	t.Cleanup(func() { scheduleDir, retirementUnit = dir, unit })
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	scheduleDir = filepath.Join(base, "systemd/system")
+	must(t, os.MkdirAll(scheduleDir, 0755))
+	retirementUnit = func(context.Context, string, bool) error { return nil }
+}
+
+// Commands changed the data of the copy, but its version did not. A promotion
+// that was reviewed before does not go on as if nothing had happened.
+func TestPromotionSeesCommandsOfThePush(t *testing.T) {
+	for name, fail := range map[string]func(*jobLab){
+		"not switched": func(x *jobLab) {
+			x.docker.deploy.did = func(line string) engine.CommandResult {
+				if line == syncLine {
+					x.stopKey()
+				}
+				return ended(0)
+			}
+		},
+		"command failed": func(x *jobLab) { x.docker.deploy.did = fails(migrateLine, ended(1)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			x, prod := newCopyLab(t)
+			x.allow(true)
+			x.first = x.pushed(secondDigest)
+			j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+			fail(x)
+			pushes, push := x.job(thirdDigest)
+			if out := x.execute(pushes, push); out.State != agent.Failed {
+				t.Fatal(out)
+			}
+			x.docker.deploy.did = nil
+			if now := x.now(); now.Revision != x.first.Revision || now.Candidate.Open() {
+				t.Fatal(now)
+			}
+			if out := x.Execute(t.Context(), j, r, func() bool { t.Error("went on"); return true }); out != (agent.Result{State: agent.Failed, Info: "stale_plan"}) {
+				t.Fatal(out)
+			}
+			x.sameProduction(prod)
+			// Whoever reviews it again can promote the version that is online there.
+			j, r = reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
+			if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+				t.Fatal(out)
+			}
 		})
 	}
 }

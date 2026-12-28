@@ -134,7 +134,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	pushed := op == "update" && in.Pushed && s.EnvironmentName == "staging"
+	pushed := op == "update" && in.Pushed && isCopy(s)
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
 	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
@@ -442,8 +442,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if in.Migrate {
 				return p, stale
 			}
-			// Only CI migrates a copy here, and nobody makes a backup of one.
-			if migrates(p) && !in.Backup && !pushed {
+			// Only CI updates a copy here, and nobody makes a backup of one. For any
+			// other site CI needs one for each of these commands.
+			if !in.Backup && !pushed && (migrates(p) || in.Pushed && slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Include && !c.File })) {
 				return p, invalid
 			}
 			p.Migrate = p.RetryMigration

@@ -4,9 +4,11 @@
 package host
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +18,34 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 )
+
+// A site that is restored on its own, beside the first one or on another server,
+// starts without the switch for commands and without keys.
+func TestRestoredSiteHasNoSwitch(t *testing.T) {
+	m, d, id := deploymentLabKey(t, 34)
+	c := withSSH(t, m, d)
+	s := c.online(t, "shop.test", "local")
+	c.grant(t, s)
+	must(t, c.atOnce(t.Context(), func(db *inventory.Store) error { return db.SetCICommands(s.ID, true) }))
+	r, _, data := openBackup(t, c.SiteManager, id, s.Domain)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	other, engine, _ := deploymentLabKey(t, 34)
+	for name, target := range map[string]*ciTest{"beside.test": c, "another.test": withSSH(t, other, engine)} {
+		confirm := ""
+		for range 2 {
+			plan, err := target.RestoreSite(t.Context(), r.ID, path, name, confirm, bytes.NewReader(read(t, c.host.key())))
+			must(t, err)
+			confirm = plan.Confirmation
+		}
+		if p := target.page(t, target.site(t, name)); p.RunCommands || len(p.Keys) != 0 {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	if !c.page(t, s).RunCommands {
+		t.Error("the first site lost its own")
+	}
+}
 
 // A server is restored on the same machine, so root's file still has the lines
 // from before. None of them may work again, whether the backup knew the key or
@@ -34,7 +64,14 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 			}
 			_, err := c.DeployCI(ctx, oldGrant(s, "public", used), ciImage("b"), 1)
 			must(t, err)
+			allow := func(on bool) {
+				if schema == 34 {
+					must(t, c.atOnce(ctx, func(db *inventory.Store) error { return db.SetCICommands(s.ID, on) }))
+				}
+			}
+			allow(true) // The backup knows it.
 			r, _, data := openBackup(t, c.SiteManager, id, "")
+			allow(false)
 			_, err = c.DeployCI(ctx, oldGrant(s, "public", stopped), ciImage("c"), 2)
 			must(t, err)
 			if schema == 34 {
@@ -64,8 +101,8 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 						t.Errorf("%s: line %d reads: %v", when, i, err)
 					}
 				}
-				if p := n.page(t, now); len(p.Keys) != 0 {
-					t.Errorf("%s: shown: %+v", when, p.Keys)
+				if p := n.page(t, now); len(p.Keys) != 0 || p.RunCommands {
+					t.Errorf("%s: shown: %+v, commands %v", when, p.Keys, p.RunCommands)
 				}
 			}
 			none("private", private)

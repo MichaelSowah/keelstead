@@ -42,7 +42,8 @@ const (
 	CITooWaiting  CIRefusal = "too_many_waiting"
 	CITooActive   CIRefusal = "too_many_keys"
 	CIUpgrade     CIRefusal = "upgrade_needed"
-	// These two stop a command that can change data right before it starts.
+	// These stop a command that can change data right before it starts.
+	CISwitchedOff   CIRefusal = "commands_off"
 	CIBackupMissing CIRefusal = "backup_missing"
 	CICopyNotReady  CIRefusal = "copy_not_ready"
 )
@@ -63,6 +64,8 @@ func (r CIRefusal) Error() string {
 		return fmt.Sprintf("this site has %d active keys already; stop one", MaxActiveKeys)
 	case CIUpgrade:
 		return fmt.Sprintf("keys in the dashboard need inventory schema %d", CISchemaVersion)
+	case CISwitchedOff:
+		return "the owner turned off that CI runs commands that can change data"
 	case CIBackupMissing:
 		return "commands that can change data need a finished backup of this deployment first"
 	case CICopyNotReady:
@@ -385,8 +388,8 @@ func keyStillWorks(tx *sql.Tx, job, candidateID string) error {
 }
 
 // mayRunCommand asks what a job of CI needs before a command that can change
-// data, in the transaction that records its start: an active key, and a backup of
-// this deployment. Only a staging copy goes without one. What the site is comes
+// data, in the transaction that records its start: an active key, the switch of the
+// owner, and a backup of this deployment. Only a staging copy goes without one. What the site is comes
 // from its record at this moment, never from the request or the review. The
 // transaction has written already.
 func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
@@ -395,9 +398,10 @@ func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
 		return err
 	}
 	var siteID, name string
-	var works, own bool
+	var works, own, allowed bool
 	err := tx.QueryRow(`SELECT f.site_id,EXISTS(SELECT 1 FROM ci_keys k WHERE k.site_id=f.site_id AND k.fingerprint=f.fingerprint AND k.state='active'),
- EXISTS(SELECT 1 FROM release_commands r WHERE r.version=? AND r.site_id=f.site_id) FROM ci_files f WHERE f.id=?`, version, s.request).Scan(&siteID, &works, &own)
+ EXISTS(SELECT 1 FROM release_commands r WHERE r.version=? AND r.site_id=f.site_id),
+ EXISTS(SELECT 1 FROM ci_commands c WHERE c.site_id=f.site_id AND c.allowed=1) FROM ci_files f WHERE f.id=?`, version, s.request).Scan(&siteID, &works, &own, &allowed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil // Not a job of CI.
 	}
@@ -409,6 +413,9 @@ func (s *Store) mayRunCommand(tx *sql.Tx, version string) error {
 	}
 	if !own {
 		return CIBackupMissing
+	}
+	if !allowed {
+		return CISwitchedOff
 	}
 	err = tx.QueryRow("SELECT name FROM environments WHERE id=?", siteID).Scan(&name)
 	switch {

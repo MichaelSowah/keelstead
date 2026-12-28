@@ -387,6 +387,44 @@ func TestPushOfAnother(t *testing.T) {
 	}
 }
 
+// A row that names an image of somebody else starts nothing. SSH never writes one.
+func TestPushOfAnotherImage(t *testing.T) {
+	x := newJobLab(t)
+	j, r := pushedJob(t, x.SiteManager, x.g, inventory.CIFiles{Expected: 1, Image: "ghcr.io/another/shop@" + secondDigest}, "")
+	if out := x.Execute(t.Context(), j, r, func() bool { t.Error("started"); return true }); out != (agent.Result{State: agent.Failed, Info: "invalid"}) {
+		t.Fatal(out)
+	}
+	ends(t, x.SiteManager, j, CINeedsOperator, "invalid", "")
+	if len(attemptsOf(t, x.SiteManager, j.ID)) != 0 || len(x.docker.deploy.started) != 0 || x.now().Candidate.ID != x.first.Candidate.ID {
+		t.Fatal("something started")
+	}
+}
+
+// The plan refuses commands that can change data without a backup itself, for
+// every command and whatever the switch says. Only a copy may have them.
+func TestPushPlanNeedsABackup(t *testing.T) {
+	plan := func(x *jobLab, in management.Selection) error {
+		in.Digest, in.Pushed = secondDigest, true
+		return x.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+			s, err := db.Site(x.first.Domain)
+			if err == nil {
+				_, err = x.deploymentPlan(t.Context(), db, s, agent.Binding{Server: h.ID, Environment: s.ID, Config: s.Config}, "update", in)
+			}
+			return err
+		})
+	}
+	x := newJobLab(t)
+	for _, omit := range [][]int{nil, {0}, {1}, {0, 1}, {0, 2}} {
+		if err := plan(x, management.Selection{Omit: omit}); err != agent.Refusal("invalid") {
+			t.Error(omit, err)
+		}
+		must(t, plan(x, management.Selection{Omit: omit, Backup: true}))
+	}
+	must(t, plan(x, management.Selection{Omit: []int{0, 1, 2}}))
+	x, _ = newCopyLab(t)
+	must(t, plan(x, management.Selection{}))
+}
+
 func broken(r router) router { return &brokenRoutes{testRoutes: r.(*testRoutes), broken: true} }
 
 func TestPushBackupFails(t *testing.T) {
@@ -437,6 +475,103 @@ func TestPushStopsWithItsKey(t *testing.T) {
 		}
 		if _, err := x.CIStatus(x.g); !errors.Is(err, inventory.CIStoppedKey) {
 			t.Fatal(err)
+		}
+	}
+}
+
+// Stopped between the review and the backup, or during it: what comes next never
+// begins.
+func TestPushStopsBeforeAStage(t *testing.T) {
+	for at, want := range map[string]string{"before": "backup planned, check planned", "during": "backup done, check planned"} {
+		x := newJobLab(t)
+		x.pg.dump = func() error {
+			if at == "during" {
+				x.stopKey()
+			}
+			return nil
+		}
+		j, r := x.job(secondDigest)
+		out := x.Execute(t.Context(), j, r, func() bool {
+			if at == "before" {
+				x.stopKey()
+			}
+			return true
+		})
+		if out != (agent.Result{State: agent.Failed, Info: "stopped_key"}) {
+			t.Fatal(at, out)
+		}
+		ends(t, x.SiteManager, j, CIStopped, "stopped_key", "")
+		if n := len(attemptsOf(t, x.SiteManager, j.ID)); n != 0 && at == "before" {
+			t.Fatal("a backup began", n)
+		}
+		if got := x.planned(j.ID); got != want {
+			t.Fatal(at, got)
+		}
+		if len(x.docker.deploy.started) != 0 || x.now().Candidate.ID != x.first.Candidate.ID {
+			t.Fatal(at, "a version began")
+		}
+	}
+}
+
+// planned lists the first two stages of a job.
+func (x *jobLab) planned(id string) string {
+	x.t.Helper()
+	var c inventory.PlannedChange
+	must(x.t, x.withInventory(false, func(db *inventory.Store, _ inventory.Server) (err error) { c, err = db.RequestChange(id); return }))
+	if len(c.Stages) < 2 {
+		return ""
+	}
+	return c.Stages[0].Name + " " + c.Stages[0].State + ", " + c.Stages[1].Name + " " + c.Stages[1].State
+}
+
+// The owner turns the switch off while a push runs. No further command begins,
+// and the reason says what is true about the data.
+func TestPushStopsWithItsSwitch(t *testing.T) {
+	for at, want := range map[string]struct {
+		reason  CIReason
+		code    string
+		results string
+	}{
+		"backup":              {CIOldRevision, "commands_off", "0 skipped, 1 skipped, 2 skipped"},
+		"look " + migrateLine: {CIOldRevision, "commands_off", "0 skipped, 1 skipped, 2 skipped"},
+		"wait " + migrateLine: {CINotSwitched, "commands_off", "0 ok 0, 1 skipped, 2 skipped"},
+		"wait " + clearLine:   {CINotSwitched, "commands_off", "0 ok 0, 1 ok 0, 2 skipped"},
+		"wait " + syncLine:    {"", "", "0 ok 0, 1 ok 0, 2 ok 0"}, // Nothing is left to stop.
+	} {
+		for _, copied := range []bool{false, true} {
+			if copied && at == "backup" {
+				continue
+			}
+			x := newJobLab(t)
+			if copied {
+				x, _ = newCopyLab(t)
+				x.allow(true)
+			}
+			stops := func(point string) {
+				if point == at {
+					x.ci.change(t, x.first, management.CICommandsOff, management.CIInput{})
+				}
+			}
+			x.pg.dump = func() error { stops("backup"); return nil }
+			x.docker.deploy.at = func(step, line string) { stops(step + " " + line) }
+			j, r := x.job(secondDigest)
+			out := x.execute(j, r)
+			if got := x.results(t, j.ID); got != want.results {
+				t.Fatal(at, copied, got, out)
+			}
+			if want.reason == "" {
+				if out.State != agent.Success {
+					t.Fatal(at, copied, out)
+				}
+				continue
+			}
+			if out != (agent.Result{State: agent.Failed, Info: "commands_off"}) {
+				t.Fatal(at, copied, out)
+			}
+			ends(t, x.SiteManager, j, want.reason, want.code, "")
+			if s := x.now(); s.Revision != x.first.Revision || s.Candidate.Open() {
+				t.Fatal(at, copied, "left a version", s.Candidate)
+			}
 		}
 	}
 }
@@ -600,10 +735,10 @@ func TestPushTakesSavedCommands(t *testing.T) {
 	}
 }
 
-// What the dashboard does today with the commands of a copy: they run at
-// Activate, without a backup, and a failed migration leaves the copy's database
-// changed under its earlier version. Production is untouched.
-func TestStagingCommandsHaveNoBackup(t *testing.T) {
+// The owner decided that nobody makes a backup of a copy. In the dashboard its
+// commands run at Activate, for CI in TestPushToCopyRunsCommands. Both leave the
+// copy's database as a failed migration left it, and production untouched.
+func TestDashboardCopyHasNoBackup(t *testing.T) {
 	h, prod, st := stagedLabAt(t, 34)
 	st = h.stageLaunch(t, st, secondDigest)
 	if len(h.docker.deploy.started) != 0 {

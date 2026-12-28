@@ -130,7 +130,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		if out.RunCommands, err = db.CICommands(s.ID); err != nil {
 			return err
 		}
-		if s.EnvironmentName == "staging" {
+		if isCopy(s) {
 			out.NoBackup = management.CINoBackup
 		}
 		sent, err := db.NewestCIFiles(s.ID)
@@ -378,7 +378,7 @@ func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Sit
 		return p, ciRefusal(inventory.CIUpgrade)
 	}
 	p.Scope = s.EnvironmentName
-	if p.Action == management.CICommandsOn && s.EnvironmentName == "staging" {
+	if p.Action == management.CICommandsOn && isCopy(s) {
 		p.NoBackup = management.CINoBackup
 	}
 	var k inventory.CIKey

@@ -86,6 +86,10 @@ func pushedTo(ctx context.Context, db *inventory.Store, id string, in agent.CIDe
 	return v, s, err
 }
 
+// isCopy reports a staging copy, the only kind of site whose commands CI may run
+// without a backup. Every other kind, also a new one, has the rule of production.
+func isCopy(s site.Site) bool { return s.EnvironmentName == "staging" }
+
 // siteChanges reports that a push would run commands that can change data now, and
 // that it makes a backup before them. Only a staging copy goes without one.
 func siteChanges(ctx context.Context, db *inventory.Store, id string) (runs, backup bool, err error) {
@@ -99,7 +103,7 @@ func siteChanges(ctx context.Context, db *inventory.Store, id string) (runs, bac
 	}
 	set, err := db.Commands(s.ID)
 	runs = err == nil && !set.Empty()
-	return runs, runs && s.EnvironmentName != "staging", err
+	return runs, runs && !isCopy(s), err
 }
 
 // pushChanges is the same for a request, and false for every other one.
@@ -113,7 +117,7 @@ func pushChanges(ctx context.Context, db *inventory.Store, id string) (runs, bac
 
 // withoutBackup reports that a push ran commands of a staging copy, or will.
 func withoutBackup(ctx context.Context, db *inventory.Store, s site.Site, v inventory.CIFiles) (bool, error) {
-	if s.EnvironmentName != "staging" || v.ID == "" {
+	if !isCopy(s) || v.ID == "" {
 		return false, nil
 	}
 	c, err := db.RequestChange(v.ID)
@@ -188,7 +192,7 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 		}
 		in.Digest = digest
 	}
-	runs, copied := p.commands && len(list) > 0, s.EnvironmentName == "staging"
+	runs, copied := p.commands && len(list) > 0, isCopy(s)
 	if in.Backup = runs && !copied; !p.commands {
 		for _, c := range list {
 			in.Omit = append(in.Omit, c.Number)
@@ -261,7 +265,7 @@ func (p *push) mayGoOn(db *inventory.Store) error {
 
 // keyError gives the refusal of the inventory a code for the job.
 func keyError(err error) error {
-	for _, code := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CIBackupMissing, inventory.CICopyNotReady} {
+	for _, code := range []inventory.CIRefusal{inventory.CIStoppedKey, inventory.CISwitchedOff, inventory.CIBackupMissing, inventory.CICopyNotReady} {
 		if errors.Is(err, code) {
 			return errors.Join(agent.Refusal(code), err)
 		}
@@ -393,7 +397,7 @@ func pushReason(code string, killed, made bool) CIReason {
 	switch code {
 	case string(CIStopped):
 		return CIStopped
-	case string(CIOldRevision), "stale_plan", "prepared_changed", "rolled_back":
+	case string(CIOldRevision), string(inventory.CISwitchedOff), "stale_plan", "prepared_changed", "rolled_back":
 		return CIOldRevision
 	case "storage", "disk_full":
 		return CIDiskFull

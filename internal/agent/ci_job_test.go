@@ -229,6 +229,14 @@ func TestCIJobRead(t *testing.T) {
 	if j, err = l.queue.managementJob(t.Context(), h, id); err != nil || j.ResultCode != "commands_finished" {
 		t.Fatal(j, err)
 	}
+	// The page names every other reason of such a job too.
+	for _, code := range []string{"stopped_key", "commands_off", "backup_missing", "copy_not_ready", "migration_doubt"} {
+		id = l.pushed(in).ID
+		must(t, l.s.finish(id, Result{Failed, code}))
+		if j, err = l.queue.managementJob(t.Context(), h, id); err != nil || j.ResultCode != code {
+			t.Error(code, j.ResultCode, err)
+		}
+	}
 }
 
 // A job that waited for an agent of another version ends. CI hears about it and

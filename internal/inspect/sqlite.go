@@ -81,8 +81,11 @@ const settleTime = 5 * time.Second
 
 type atOnceKey struct{}
 
-// AtOnce is for those who look for a journal on purpose. Snapshot refuses them
-// at its beginning without a wait.
+// AtOnce is for those who look for a journal on purpose: the status, the check and
+// the confirmation of a permanent removal, and the recovery of the inventory. For
+// them Snapshot refuses one at its beginning without a wait. Everybody else waits
+// up to settleTime, also the first look at a retired site, the list of these sites
+// and the export of the audit log. They change nothing.
 func AtOnce(ctx context.Context) context.Context { return context.WithValue(ctx, atOnceKey{}, true) }
 
 // Both production files use rollback journals. A read-only SQLite handle

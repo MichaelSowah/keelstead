@@ -321,6 +321,13 @@ def staging(web):
     assert shown(web, live)['runCommands'] and shown(web, stage)['runCommands']
     ok('the promotion takes only the files: production made its backup and ran its own commands on its own data')
 
+    act(web, 'stage-retire', stage, {}, {'consent': True})
+    p = copy.start('status')
+    out, err = p.communicate(timeout=60)
+    assert p.returncode and b'stopped_key' in err, (out, err)
+    assert shown(web, live)['runCommands'] and page('live.test')['release'] == 't'
+    ok('after the copy was deleted, its key does nothing, and production keeps its switch')
+
 
 def deploy(web, env, check, copy):
     """The owner deploys files in the dashboard."""
