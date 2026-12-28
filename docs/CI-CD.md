@@ -27,7 +27,52 @@ A Go program often contains its own files, so the image has none by default. To 
 
 For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Composer `test` script. The build installs development dependencies for tests, removes them for the release and checks platform requirements. Both PHP variants serve HTTP on port 8080. Adjust the Dockerfile for additional extensions. A site with a MySQL database needs `pdo_mysql`, so add it to the line that installs `pdo_pgsql`. Choosing a [folder](CLI.md#release-folders) needs the standard FrankenPHP configuration, so leave the server file and command unchanged. Keep production secrets, environment-specific caches, writable data and private files out of the image.
 
+## Set up CI in the dashboard
+
+**New in v0.4.6.** This needs [inventory schema 34](CLI.md#inventory-schema-34). It works for every site that runs a container and is online, also a private one. A new site's first version you put online yourself, because a CI key never decides who can see a site.
+
+The page has a list of keys, the values for GitHub, and a ready workflow for this site.
+
+1. **Add a key.** The browser makes it, or you paste a public Ed25519 key. Only the public half goes to Keelstead. It is `waiting` and opens nothing.
+2. **Install it.** As root on the server, run the command that the page shows. It works for 24 hours:
+
+   ```bash
+   keelstead ci install api.example.com --key='ssh-ed25519 AAAA...'
+   ```
+
+   It asks the SSH service where root's keys are, adds one line there and changes no SSH setting. The other lines, the owner and the rights of the file stay as they are.
+3. **Copy the values and the files** of the page to GitHub. The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust.
+
+A site can have 5 waiting and 10 active keys. The new line in root's file names only the site and the key. It works only while the list in Keelstead allows it, and survives a new main name.
+
+| State | Meaning |
+|---|---|
+| `waiting` | Not installed yet. It ends after 24 hours. You can discard it. |
+| `active` | It can read the status and deploy an image from the approved repository. |
+| `stopped` | It is refused at once with `stopped_key`, also in the middle of a deployment until the new version goes online. |
+| `old` | It has a line made with `ci key`. It works as before, and you can stop it. |
+
+- **Stop** needs no password. **Allow again** does.
+- **Put online stops the keys of a private site**, with the reason `went_online`. They were made for something only you could see. Allow them again, or make new ones. An `old` key can't be allowed again after that, because its line names the old address.
+- **Remove** a key as root with the command that the page shows. The key is blocked for good first, then its line is taken out. If someone puts the line back by hand, it opens nothing.
+- **Run saved commands** can be switched on for a site, with a password. This version only stores the choice.
+
+`ci install` refuses and changes nothing in these cases:
+
+| The page and the command say | Reason |
+|---|---|
+| `root_login` | The SSH service lets root use no key, or not run this program with one. |
+| `keys_program` | Another program supplies root's keys (`AuthorizedKeysCommand`). |
+| `keys_file` | Root's file is a link, belongs to someone else, or others can write to it. |
+| `ssh_unavailable` | The settings of the SSH service cannot be read. |
+
+A key that is already in root's file, in any form, is refused too. SSH uses the first line it finds, so a second one could be ignored.
+
+The SSH service must stay as it is for this. Keelstead never loosens it. If root may not log in with a key on your server, deploy from the dashboard.
+
 ## Prepare the host
+
+This is the way in the terminal, without the list of keys. It still works in v0.4.6. After [inventory schema 34](CLI.md#inventory-schema-34) its keys appear on the page as `old`.
 
 Complete [installation and recovery](INSTALLATION.md) and install the v0.1.6 CLI at `/usr/local/bin/keelstead`. Run the following as an operator on the host. Substitute the domain and repository you control. For a public site, configure DNS and HTTPS access before the first deployment.
 
@@ -41,7 +86,7 @@ keelstead ci key "$SITE" --public < deploy.pub > deploy.authorized
 
 Create a dedicated Ed25519 key pair for this site. Transfer **only the public key** to the operator. Keep the private key in the protected deployment environment. Use `--local` with a `.test` hostname for a loopback trial. PHP sites use `--type=php`. For a managed database, add `--database=postgresql` and configure the application to read the [PostgreSQL variables](CLI.md#database-commands). Operators handle settings and migrations separately.
 
-`ci key` prints one [OpenSSH restricted entry](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) tied to the site UUID, hostname, visibility and key fingerprint. It leaves the SSH service and existing access unchanged. Review the generated line. A trusted operator installs that complete line in the root account's authorized keys file on a host permitting forced command public key authentication. Preserve existing access and never install a bare copy of the same key. Do not loosen a host's SSH policy to run this workflow. Remove the restricted line to revoke the grant. A new site at a retired domain requires a new grant, and so does a private site after it is [put online](DEPLOYMENT.md#put-a-private-site-online).
+`ci key` prints one [OpenSSH restricted entry](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) tied to the site UUID, hostname, visibility and key fingerprint. It leaves the SSH service and existing access unchanged. Review the generated line. A trusted operator installs that complete line in the root account's authorized keys file on a host permitting forced command public key authentication. Preserve existing access and never install a bare copy of the same key. Do not loosen a host's SSH policy to run this workflow. Remove the restricted line to revoke the grant. On inventory schema 34 you can stop the key in the dashboard too. A new site at a retired domain requires a new grant, and so does a private site after it is [put online](DEPLOYMENT.md#put-a-private-site-online).
 
 ### Sites from Add site
 
@@ -53,7 +98,7 @@ CI never runs migrations or [saved commands](DEPLOYMENT.md#saved-commands). If t
 
 1. Set the repository variable `IMAGE_REPOSITORY` to the exact lowercase GHCR repository approved on the host. The package can be public or, from v0.4.3, private. For a private one, first save a credential for it in the dashboard, with a token that can only read packages. The server uses it for every deployment of this site. The workflow and the deployment key never see it. Up to v0.4.2 the package must be public.
 2. Optionally set `APP_DIR`, `GO_MAIN`, `GO_FILES`, `HEALTH` and `PORT` on the repository. Defaults are `.`, `./cmd/api`, no extra folders, `/health` and `8080`. The application must serve a read-only endpoint returning 200 under the [container restrictions](SECURITY.md#private-container-settings) without production secrets during the image smoke test.
-3. Create a protected `production` environment. Restrict deployments to the default branch and configure reviewers. Set its `DEPLOY_HOST` variable to the hostname or IPv4 address of the SSH server on port 22. Add `DEPLOY_KEY` and `DEPLOY_KNOWN_HOSTS` as environment secrets. Verify the host key through a trusted channel before saving the matching known_hosts entry.
+3. Create a protected `production` environment. Restrict deployments to the default branch and configure reviewers. Set its `DEPLOY_HOST` variable to the hostname or IPv4 address of the SSH server. From v0.4.6, set the variable `DEPLOY_PORT` if the server does not use port 22, and write the known_hosts entry as `[HOST]:PORT`. Add `DEPLOY_KEY` and `DEPLOY_KNOWN_HOSTS` as environment secrets. Verify the host key through a trusted channel before saving the matching known_hosts entry.
 4. Review the workflow and pinned action revisions. Run **Deploy to Keelstead** with the runtime and expected revision. The build job has read-only source access. The publisher receives package write permission and checks the loaded image ID against the tested build. The deployment job has no repository checkout or package write permission. Review the release metadata before approving deployment.
 5. Check the returned digest, revision and job against the release artifact and `keelstead ci history "$SITE"`. Check the endpoint separately from outside the host for public sites. After a failed run, start a new full workflow with a reviewed revision. Artifacts and temporary tags are scoped to one attempt.
 
@@ -128,6 +173,7 @@ The server accepts only `status` and `deploy REVISION IMAGE`. It never evaluates
 | Unauthorized repository, floating tag or stale revision | Reject before pulling. Review the site policy and current revision. |
 | Candidate fails readiness | Keep the existing route. Inspect `keelstead site status DOMAIN` and `keelstead ci history DOMAIN` on the host. |
 | Connection lost | Read `status` first. Compare the image, job and revision to the intended deployment. If the outcome is unclear, have the operator inspect active jobs, run `keelstead site reconcile` after the writer exits and check HTTPS. Avoid automatic replay. |
+| `stopped_key` | Someone stopped the key, or the site went online. Allow it again on the page **Set up CI**. |
 | An open candidate remains | The operator verifies its identity and either activates or discards it. An SSH grant cannot manage a pending candidate or run migrations. |
 | A healthy deployment needs reversing | Use the operator's [rollback command](CLI.md#routing-and-rollback) with a reviewed revision. |
 

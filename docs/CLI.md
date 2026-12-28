@@ -471,6 +471,16 @@ The operator registers a PHP, Go, Node.js or Docker Image site and authorizes it
 
 The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
 
+**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a key that you first add on the page [Set up CI](CI-CD.md#set-up-ci-in-the-dashboard):
+
+```bash
+keelstead ci install DOMAIN --key='ssh-ed25519 AAAA...'
+keelstead ci remove DOMAIN --key='SHA256:...'
+```
+
+- `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
+- `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. It says so if another line with the same key stays, for example one of your own.
+
 Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history.
 
 ## Static and proxy candidates
@@ -974,6 +984,25 @@ keelstead doctor
 ```
 
 Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
+
+## Inventory schema 34
+
+**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI and the place where PHP settings are stored. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.5 cannot open schema 34.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 33 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.6 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=34 --backup="$ID"
+keelstead doctor
+```
+
+Every key that has deployed before gets into the list as `old`. The upgrade restarts no site and does not touch the SSH file. An interrupted upgrade leaves 33 or 34 complete. Repeat the command to see which.
+
+After a restore from a backup, every key in the list is removed for good, and the address and the switch for commands are gone. They belonged to the old server. Add new keys.
 
 ### Recover an interrupted SQLite write
 
