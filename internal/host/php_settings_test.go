@@ -151,6 +151,24 @@ func TestPHPSettingsOfAVersion(t *testing.T) {
 	}))
 }
 
+// A command that creates files can read every setting, also one that no
+// variable shows.
+func TestPHPSettingsMakeTheFoldersAgain(t *testing.T) {
+	h := newPHPLab(t)
+	made := 0
+	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { made++; return nil }
+	one := commitOf(t, h.SiteManager, "one")
+	one.Tree.Commands = cacheCommands
+	s := applyDeployment(t, h.SiteManager, h.deploy(one), "runtime", choosing(otherPHP(4)))
+	more := otherPHP(4)
+	more.ScriptMemory++
+	next := applyDeployment(t, h.SiteManager, s, "runtime", choosing(more))
+	const cache = "/app/bootstrap/cache"
+	if made != 3 || h.mount(next.Active, cache) == h.mount(s.Active, cache) {
+		t.Fatal("kept the folders of other settings", made)
+	}
+}
+
 func TestPHPSettingsRefused(t *testing.T) {
 	h := newPHPLab(t)
 	other := h.with(t, "plain.test")
@@ -174,6 +192,9 @@ func TestPHPSettingsRefused(t *testing.T) {
 	if err = h.ChangePHP(t.Context(), h.domain, bad, 0); err == nil || h.now().Revision != 1 {
 		t.Fatal(err)
 	}
+	if _, _, err = h.ManagementDeployment(t.Context(), s.ID, "runtime", choosing(&bad)); err == nil {
+		t.Fatal("reviewed a forbidden directive")
+	}
 	if err = h.ChangePHP(t.Context(), h.domain, *in.PHP, 7); err == nil {
 		t.Fatal("changed another revision")
 	}
@@ -185,6 +206,20 @@ func TestPHPSettingsRefused(t *testing.T) {
 	creates := h.docker.creates
 	if err = h.ChangePHP(full, h.domain, *in.PHP, 0); !errors.Is(err, backup.ErrSpace) || h.docker.creates != creates {
 		t.Fatal(err)
+	}
+	// 4 threads with 21 MiB each, besides the reserve of the disk.
+	for free, want := range map[uint64]error{84 << 20: nil, 84<<20 - 1: agent.Refusal("insufficient_storage")} {
+		ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Total: 10 << 30, Available: 1<<30 + free}, nil
+		})
+		if _, _, err = h.ManagementDeployment(ctx, s.ID, "runtime", in); !errors.Is(err, want) {
+			t.Fatal(free, err)
+		}
+		if want != nil {
+			if err = h.ChangePHP(ctx, h.domain, *in.PHP, 0); !errors.Is(err, backup.ErrSpace) || h.docker.creates != creates {
+				t.Fatal("the job started without room", err)
+			}
+		}
 	}
 	fewer := site.DefaultPHP()
 	fewer.Threads = 1
