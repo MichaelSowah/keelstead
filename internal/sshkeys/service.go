@@ -1,0 +1,274 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package sshkeys
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/keelstead/keelstead/internal/helper"
+)
+
+// Service asks the SSH service of this server for its own settings.
+type Service struct {
+	// Ask runs the service in its test mode, which prints the settings.
+	Ask    func(ctx context.Context, args ...string) ([]byte, error)
+	Home   string
+	UID    int
+	Groups []string
+}
+
+// Root is the service of the server itself.
+func Root() (Service, error) {
+	u, err := user.LookupId("0")
+	if err != nil {
+		return Service{}, refuse(Unavailable, "cannot look up root: %w", err)
+	}
+	s := Service{Ask: ask, Home: u.HomeDir}
+	ids, err := u.GroupIds()
+	if err != nil {
+		return Service{}, refuse(Unavailable, "cannot look up the groups of root: %w", err)
+	}
+	for _, id := range ids {
+		if g, e := user.LookupGroupId(id); e == nil {
+			s.Groups = append(s.Groups, g.Name)
+		}
+	}
+	return s, nil
+}
+
+func ask(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var out, errs bytes.Buffer
+	cmd := helper.Command(ctx, "/usr/sbin/sshd", args...)
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	if err := cmd.Run(); err != nil {
+		first, _, _ := strings.Cut(strings.TrimSpace(errs.String()), "\n")
+		return nil, refuse(Unavailable, "sshd -T: %s (%w)", first, err)
+	}
+	return out.Bytes(), nil
+}
+
+// settings are the answers of sshd -T: one name with one or more lines.
+type settings map[string][]string
+
+func (s settings) first(name string) string {
+	if v := s[name]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+func parseSettings(data []byte) settings {
+	out := settings{}
+	for line := range strings.Lines(string(data)) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		name = strings.ToLower(name)
+		out[name] = append(out[name], strings.TrimSpace(value))
+	}
+	return out
+}
+
+// effective returns what counts for a connection of root from GitHub, whose
+// addresses change. An address that is reserved for documentation stands for
+// any public one, so a rule for one private network does not count.
+func (s Service) effective(ctx context.Context) (settings, int, error) {
+	data, err := s.Ask(ctx, "-T")
+	if err != nil {
+		return nil, 0, err
+	}
+	port, err := strconv.Atoi(parseSettings(data).first("port"))
+	if err != nil || port < 1 || port > 65535 {
+		return nil, 0, refuse(Unavailable, "sshd -T names no port")
+	}
+	data, err = s.Ask(ctx, "-T", "-C", "user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport="+strconv.Itoa(port))
+	if err != nil {
+		return nil, 0, err
+	}
+	return parseSettings(data), port, nil
+}
+
+// Files returns the files in which the service looks for the keys of root, or
+// a refusal if a key could not work.
+func (s Service) Files(ctx context.Context) ([]string, error) {
+	v, _, err := s.effective(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.files(v)
+}
+
+func (s Service) files(v settings) ([]string, error) {
+	switch login := v.first("permitrootlogin"); login {
+	case "yes", "prohibit-password", "without-password", "forced-commands-only":
+	default:
+		return nil, refuse(RootLogin, "PermitRootLogin is %q", login)
+	}
+	if value := v.first("pubkeyauthentication"); value != "yes" {
+		return nil, refuse(RootLogin, "PubkeyAuthentication is %q", value)
+	}
+	for _, name := range []string{"authorizedkeyscommand", "forcecommand", "chrootdirectory"} {
+		value := v.first(name)
+		if value == "" || value == "none" {
+			continue
+		}
+		if name == "authorizedkeyscommand" {
+			return nil, refuse(KeysProgram, "AuthorizedKeysCommand is %q", value)
+		}
+		return nil, refuse(RootLogin, "%s is %q, so the key could not start Keelstead", name, value)
+	}
+	if methods := strings.Fields(strings.Join(v["authenticationmethods"], " ")); len(methods) > 0 && !slices.Contains(methods, "any") && !slices.Contains(methods, "publickey") {
+		return nil, refuse(RootLogin, "AuthenticationMethods asks for more than a key: %s", strings.Join(methods, " "))
+	}
+	for _, name := range []string{"pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes"} {
+		if value := v.first(name); value != "" && !matches(strings.Split(value, ","), ssh.KeyAlgoED25519) {
+			return nil, refuse(RootLogin, "the service does not accept Ed25519 keys")
+		}
+	}
+	if listed(v["denyusers"], "root", true) || len(words(v["allowusers"])) > 0 && !listed(v["allowusers"], "root", false) {
+		return nil, refuse(RootLogin, "AllowUsers or DenyUsers excludes root")
+	}
+	denied, allowed := false, false
+	for _, g := range s.Groups {
+		denied = denied || matches(words(v["denygroups"]), g)
+		allowed = allowed || matches(words(v["allowgroups"]), g)
+	}
+	if denied || len(words(v["allowgroups"])) > 0 && !allowed {
+		return nil, refuse(RootLogin, "AllowGroups or DenyGroups excludes root")
+	}
+	var paths []string
+	for _, pattern := range words(v["authorizedkeysfile"]) {
+		if pattern == "none" {
+			continue
+		}
+		path, err := s.expand(pattern)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, refuse(RootLogin, "AuthorizedKeysFile names no file")
+	}
+	return paths, nil
+}
+
+func (s Service) expand(pattern string) (string, error) {
+	var out strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] != '%' {
+			out.WriteByte(pattern[i])
+			continue
+		}
+		if i++; i == len(pattern) {
+			return "", refuse(KeysFile, "unknown AuthorizedKeysFile %q", pattern)
+		}
+		switch pattern[i] {
+		case '%':
+			out.WriteByte('%')
+		case 'h':
+			out.WriteString(s.Home)
+		case 'u':
+			out.WriteString("root")
+		case 'U':
+			out.WriteString("0")
+		default:
+			return "", refuse(KeysFile, "unknown AuthorizedKeysFile %q", pattern)
+		}
+	}
+	path := out.String()
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(s.Home, path)
+	}
+	return filepath.Clean(path), nil
+}
+
+func words(lines []string) []string { return strings.Fields(strings.Join(lines, " ")) }
+
+// listed applies AllowUsers and DenyUsers. A pattern for one address cannot
+// let GitHub in, and one that keeps an address out says nothing about GitHub.
+func listed(lines []string, name string, deny bool) bool {
+	for _, p := range words(lines) {
+		who, from, limited := strings.Cut(p, "@")
+		if limited && strings.Trim(from, "*") != "" {
+			continue
+		}
+		if matches([]string{who}, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// matches knows the two wildcards of the SSH service.
+func matches(patterns []string, name string) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool { return glob(p, name) })
+}
+
+func glob(p, name string) bool {
+	switch {
+	case p == "":
+		return name == ""
+	case p[0] == '*':
+		return glob(p[1:], name) || name != "" && glob(p, name[1:])
+	}
+	return name != "" && (p[0] == '?' || p[0] == name[0]) && glob(p[1:], name[1:])
+}
+
+// Host returns the port and the Ed25519 host key of this server. It reads only
+// the public file beside the private one.
+func (s Service) Host(ctx context.Context) (key string, port int, err error) {
+	v, port, err := s.effective(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, path := range v["hostkey"] {
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		data, e := readSmall(path + ".pub")
+		if e != nil {
+			continue
+		}
+		if k, e := Parse(data); e == nil {
+			return k.Line, port, nil
+		}
+	}
+	return "", port, refuse(Unavailable, "the service has no Ed25519 host key with a readable .pub file")
+}
+
+// KnownHosts is the line that lets GitHub recognize this server at exactly
+// this address and port.
+func KnownHosts(host string, port int, key string) string {
+	return knownhosts.Normalize(host+":"+strconv.Itoa(port)) + " " + key
+}
+
+const maxFile = 1 << 20
+
+func readSmall(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err == nil && len(data) > maxFile {
+		err = refuse(KeysFile, "%s is larger than 1 MiB", path)
+	}
+	return data, err
+}
