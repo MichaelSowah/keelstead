@@ -106,6 +106,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | A key | `no_line` | The key deployed before, but its line is no longer in root's file. | The one in `remove` blocks it for good |
 | A key | `waiting` (its state) | Waiting for the key… Run this once as root on the server. Below it stands when the key ends by itself. | The one in `install` |
 | An answer | `key_known` | This key was already used in Keelstead. Make a new one. | None |
+| An answer | `stopped_key` | This key was stopped. Allow it again, or make a new one. | None |
 | An answer | `key_missing` | There is no such key any more. | None |
 | An answer | `key_not_waiting` | The 24 hours are over. Make a new key. | None |
 | An answer | `stale_plan` | The site or the key changed. Nothing was done. Try again. | None |

@@ -1225,7 +1225,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+33\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+34\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1233,10 +1233,12 @@ async function run(engine) {
     assert.match((await tableRows())[0], /^Local PostgreSQL PostgreSQL 16 Private socket Running Services$/)
     assert.match((await tableRows())[1], /^Local MySQL MySQL 8\.0 Private socket Running Services$/)
     await check('server-database-servers')
-    for (const tab of ['Integrations', 'Snapshots', 'CI access']) {
+    for (const tab of ['Integrations', 'Snapshots']) {
       await click(tab, 'tab')
       await wait('text=Not connected yet')
     }
+    await click('CI access', 'tab')
+    await wait('text=No keys yet.')
 
     await p.goto(base+job)
     await details()
