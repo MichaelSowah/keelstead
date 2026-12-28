@@ -535,7 +535,7 @@ func (s *Store) RestartOutcome(id string) (state, result string, err error) {
 		return "", "", err
 	}
 	for _, j := range jobs {
-		if j.Open() || j.Operation == "site.private" && j.Step == "ready" || j.Operation == "site.migrate" {
+		if j.Open() || j.Operation == "site.private" && j.Step == "ready" {
 			return "review", "interrupted request: inspect journal and site state", nil
 		}
 	}
