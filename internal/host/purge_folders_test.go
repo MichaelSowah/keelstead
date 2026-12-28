@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -446,4 +447,43 @@ func TestPurgeLeavesTheOthers(t *testing.T) {
 	if got := x.wait(t, c.ID); got.State != "ready" {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// A new server gets a retired site with all its data, and can delete it as well.
+func TestRestoreAndPurgeRetiredSite(t *testing.T) {
+	x := newGoneLab(t)
+	x.with(t, "plain.test")
+	x.retired(t)
+	b, _, data := openBackup(t, x.SiteManager, x.key, "")
+	target, run := restoreFixture(t, x.SiteManager, b.ID, data)
+	plan, err := run("")
+	must(t, err)
+	_, err = run(plan.Confirmation)
+	must(t, err)
+	dir := filepath.Join(target.host.sites, x.s.ApplicationID, x.s.ID)
+	if string(read(t, filepath.Join(dir, "kept/storage+app/photos/a.jpg"))) != "photo" {
+		t.Fatal("no data")
+	}
+	sameHollow(t, filepath.Join(dir, "kept/storage+app/photos/big"))
+	_, err = tree.Verify(t.Context(), target.host.treeRoot(), x.s.Active.Tree.Files)
+	must(t, err)
+	q, err := agent.Open(filepath.Join(target.host.data, "queue.db"), read(t, target.host.key()), target) // As its agent does.
+	must(t, err)
+	must(t, q.Close())
+	purge := crashPurger(target)
+	must(t, os.MkdirAll(filepath.Join(purge.readers.etc, "systemd/system/timers.target.wants"), 0755))
+	must(t, os.MkdirAll(filepath.Join(purge.readers.etc, "caddy"), 0755))
+	must(t, os.WriteFile(filepath.Join(purge.readers.etc, "caddy/Caddyfile"), []byte("# unrelated\n"), 0644))
+	if _, err = purge.check(t.Context(), x.s.ID, b.ID); err == nil {
+		t.Fatal("took the backup of another server")
+	}
+	r, err := target.Backup(t.Context(), "", "test")
+	must(t, err)
+	p, err := purge.check(t.Context(), x.s.ID, r.ID)
+	must(t, err)
+	_, err = purge.confirm(t.Context(), x.s.ID, p.Token, approvePurge)
+	must(t, err)
+	x.has(t, dir, false)
+	x.has(t, filepath.Join(target.host.treeRoot(), x.s.Active.Tree.Files), false)
+	x.has(t, x.dir, true)
 }
