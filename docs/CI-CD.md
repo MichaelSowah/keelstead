@@ -85,6 +85,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
 | An answer | `unavailable` | The change was not made. After **Add**: without an entry in the log, no key is added. | `keelstead doctor` |
 | The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
+| The branch | `branch_name` in `branchReason` | CI deploys the default branch of the repository, because the name of the saved branch has characters that a workflow cannot use safely. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
 
 The reasons under `ssh` stop only a new key: `ci install` refuses with the same sentence and changes nothing. Keys that are installed keep working, and the page still lists them, stops them and shows how to remove them. If the settings cannot be read, it looks in root's usual files.
@@ -104,9 +105,11 @@ The SSH service must stay as it is for this. Keelstead never loosens it. If root
 1. At GitHub, make an environment with the name in `environment`, which is the address of the site. Put the four values there. So several sites can come from one repository, and none gets the key of another.
 2. Save the workflow under `workflowPath`, such as `.github/workflows/keelstead-shop.example.com.yml`. Each site has its own file.
 
-On every push to the default branch it installs the packages with the PHP image of the site, runs `npm ci` and `npm run build` if `package.json` has a script `build`, and runs the Composer script `test` if there is one. Tests run in a copy, with the development packages and with `.env.example` as `.env`. What they write is not sent. Commit `composer.lock`, and `package-lock.json` if you have a build script.
+**The branch.** The workflow deploys the branch that is saved for the site in Keelstead, or the default branch of the repository if none is saved. The page names it in `branch`, where empty means the default branch. A saved name with characters other than letters, numbers, `.`, `_`, `-` and `/` is not used: `branchReason` is then `branch_name`, and the default branch deploys. The workflow file must be on the branch that deploys. If you save another branch, copy the workflow again.
 
-**What is sent.** A ZIP of the committed files of the project folder, with `vendor` and the built files, **under its path in the repository**: `apps/shop/index.php`. Keelstead takes the project folder that is saved for the site and refuses an archive without it. So a workflow with the wrong folder cannot put another project online. If you change the folder or the PHP version in Keelstead, copy the workflow again.
+On every push to this branch it installs the packages with the PHP image of the site, runs `npm ci` and `npm run build` if `package.json` has a script `build`, and runs the Composer script `test` if there is one. Tests run in a copy, with the development packages and with `.env.example` as `.env`. What they write is not sent. Commit `composer.lock`, and `package-lock.json` if you have a build script.
+
+**What is sent.** A ZIP of the committed files of the project folder, with `vendor` and the built files, **under its path in the repository**: `apps/shop/index.php`. Keelstead takes the project folder that is saved for the site and refuses an archive without it. So a workflow with the wrong folder cannot put another project online. If you change the folder, the branch or the PHP version in Keelstead, copy the workflow again.
 
 **CI never starts Composer on the server.** If the project has a `composer.json`, then `vendor/autoload.php` and `vendor/composer/installed.php` must be in the archive.
 

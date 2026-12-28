@@ -63,6 +63,10 @@ const CIAddressChanged = "address_changed"
 // folder has characters with a meaning in a shell.
 const CIProjectFolder = "project_folder"
 
+// CIBranchName is why CI deploys the default branch although another is saved:
+// its name has characters with a meaning in a workflow.
+const CIBranchName = "branch_name"
+
 // CINoLine is why an old key that deployed before cannot do it now: its line is
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"
@@ -117,6 +121,9 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // images needs. Environment is where at GitHub the values of a site from files
 // belong, because one repository can have several sites. WorkflowReason says why
 // there is no workflow: project_folder.
+//
+// Branch is the one that the workflow deploys. Empty is the default branch of
+// the repository, and BranchReason says why it is not the saved one: branch_name.
 type CIAccess struct {
 	Kind           string    `json:"kind"`
 	Host           string    `json:"host"`
@@ -127,6 +134,8 @@ type CIAccess struct {
 	WorkflowPath   string    `json:"workflowPath"`
 	WorkflowReason string    `json:"workflowReason,omitempty"`
 	Environment    string    `json:"environment,omitempty"`
+	Branch         string    `json:"branch"`
+	BranchReason   string    `json:"branchReason,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
 	LastUse        string    `json:"lastUse,omitempty"`

@@ -164,6 +164,11 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		out.Values = slices.DeleteFunc(out.Values, func(v management.CIValue) bool { return v.Name == "IMAGE_REPOSITORY" })
 		out.Environment = s.Domain
 		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image}
+		if templates.SafeBranch(source.Branch) {
+			v.Branch, out.Branch = source.Branch, source.Branch
+		} else if source.Branch != "" {
+			out.BranchReason = management.CIBranchName
+		}
 		if text, ok := v.Workflow(); ok {
 			out.Workflow, out.WorkflowPath = text, v.Path()
 		} else if s.Active.ID != "" {

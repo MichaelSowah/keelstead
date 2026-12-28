@@ -49,6 +49,40 @@ func TestFilesWorkflow(t *testing.T) {
 	}
 }
 
+// The workflow deploys the branch that is saved for the site.
+func TestFilesBranch(t *testing.T) {
+	condition := func(f Files) string {
+		t.Helper()
+		text, ok := f.Workflow()
+		var w workflow
+		if err := yaml.Unmarshal([]byte(text), &w); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		return w.Jobs["build"].If
+	}
+	const standard = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+	if got := condition(phpShop); got != standard {
+		t.Fatal(got)
+	}
+	for branch, safe := range map[string]bool{
+		"main": true, "release/2.x": true, "feature_1-a": true, "1.x": true,
+		"it's": false, "a b": false, "a}}": false, "${{x}}": false, "a#1": false, "a@b": false, "@DOMAIN@": false, "-x": false, "f*": false, "a\nb": false, "größe": false,
+	} {
+		if SafeBranch(branch) != safe {
+			t.Error(branch, !safe)
+		}
+		f := phpShop
+		f.Branch = branch
+		want := standard
+		if safe {
+			want = "github.ref == 'refs/heads/" + branch + "'"
+		}
+		if got := condition(f); got != want {
+			t.Error(branch, got)
+		}
+	}
+}
+
 type workflow struct {
 	On          map[string]any
 	Permissions map[string]string
