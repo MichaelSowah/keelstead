@@ -135,13 +135,13 @@ async function gitSite({ p, base, report, check, sizes }) {
   // GitHub does not say whether a repository is missing or private.
   await repository.fill('team/secret-shop')
   await button('Check files').click()
-  await draft.getByText('GitHub does not show this repository without a token.').waitFor()
+  await draft.getByText('GitHub does not show private repositories without a token.').waitFor()
   assert(await button('Check again').isEnabled())
   await sizes('files-private-repository', async () => {})
 
   // Another repository starts again. The address of its page works too.
   await repository.fill('https://github.com/team/shop')
-  await draft.getByText('GitHub does not show this repository without a token.').waitFor({ state: 'detached' })
+  await draft.getByText('GitHub does not show private repositories without a token.').waitFor({ state: 'detached' })
   await draft.getByPlaceholder('Default branch').fill('main')
   const asked = p.waitForRequest((r) => r.url().endsWith('/files/checks') && r.method() === 'POST')
   await button('Check files').click()

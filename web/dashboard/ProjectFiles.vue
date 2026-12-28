@@ -98,7 +98,7 @@ function choose(e) {
             </div>
           </template>
           <p v-if="model.privateMissing" class="banner">
-            GitHub does not show this repository without a token.
+            GitHub does not show private repositories without a token.
             <UButton
               class="link"
               variant="link"

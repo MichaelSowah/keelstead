@@ -150,7 +150,7 @@ export function fileRefusal(e = {}) {
     archive_refused: ['This file cannot be used.', e.entry, own(archiveReasons, e.reason)].filter(Boolean).join(' · '),
     token_refused: 'GitHub refused this token. Replace it and check repository access.',
     pending_approval: 'The organization has not approved this token yet.',
-    not_found: 'GitHub could not find this repository or branch.',
+    not_found: 'GitHub did not find it. The repository or the branch does not exist, or the repository is private and needs a token.',
     commit_not_on_branch: (e.branch ? 'The branch ' + e.branch : 'The branch') + ' does not have this commit. It can come from a fork.',
     rate_limited: e.retryAt
       ? 'GitHub allows more requests at ' + utcTime(e.retryAt) + '.'
