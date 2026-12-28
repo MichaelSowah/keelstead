@@ -2,6 +2,7 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { commandForm, databaseNote, finishedNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
@@ -96,7 +97,9 @@ test('a refusal can point at a row, and keeps nothing else', () => {
   assert.deepEqual(refusalDetails({ area: 'rules', row: 2, field: 'path', other: 'x' }), { area: 'rules', row: 2 })
   assert.deepEqual(refusalDetails({ area: '<b>', row: -1 }), {})
 })
-test('every reason that the server names for a job has its sentence', async () => {
+// The build of a release holds only this folder. The whole checkout runs it.
+const alone = !existsSync(new URL('../../go.mod', import.meta.url))
+test('every reason that the server names for a job has its sentence', { skip: alone && 'needs the server code' }, async () => {
   const go = (path) => readFile(new URL('../../internal/' + path, import.meta.url), 'utf8')
   const list = (await go('agent/reads.go')).split('switch reason {')[1].split('if migrated {')[0]
   const codes = [...list.matchAll(/"([a-z_0-9]+)"/g), ...(await go('site/tree.go')).matchAll(/F(?:ile|older)sError = "([a-z_]+)"/g)].map((m) => m[1])
