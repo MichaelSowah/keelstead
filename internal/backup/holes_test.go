@@ -36,7 +36,7 @@ func hollow(t *testing.T, path string, size int64, data map[int64]string) {
 	check(t, f.Sync())
 	var st unix.Stat_t
 	check(t, unix.Fstat(int(f.Fd()), &st))
-	if takes(&st) > 64<<20 {
+	if st.Blocks*512 > 64<<20 {
 		t.Skip("this disk has no holes")
 	}
 }
@@ -50,8 +50,8 @@ func sameHollow(t *testing.T, path string) {
 	defer f.Close()
 	var st unix.Stat_t
 	check(t, unix.Fstat(int(f.Fd()), &st))
-	if st.Size != hollowSize || takes(&st) > 64<<20 {
-		t.Fatal("size", st.Size, "takes", takes(&st))
+	if st.Size != hollowSize || st.Blocks*512 > 64<<20 {
+		t.Fatal("size", st.Size, "blocks", st.Blocks)
 	}
 	for at, text := range hollowData {
 		got := make([]byte, len(text))
@@ -75,7 +75,7 @@ func TestFileWithHoles(t *testing.T) {
 	}
 	hollow(t, filepath.Join(kept, "empty"), hollowSize, nil)
 	small := filepath.Join(uploads, "small")
-	hollow(t, small, uploadHoles, nil)
+	hollow(t, small, 64<<20, nil)
 	var sizes Sizes
 	check(t, sizes.Kept(t.Context(), keptSite, KeptFolder{Path: "storage"}, kept))
 	if sizes.Bytes() > 64<<20 {
