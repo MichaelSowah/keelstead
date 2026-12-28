@@ -295,6 +295,14 @@ func (s *labSite) add(c *labCheck, label string) {
 	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: "deploy", Visibility: "public", Source: "operator", Live: true, Label: label, Code: code, Kept: new(true)})
 }
 
+// restarted puts the same files online again, with other settings.
+func (s *labSite) restarted() {
+	last := s.releases[len(s.releases)-1]
+	s.releases[len(s.releases)-1].Live = false
+	last.Revision, last.PublishedAt, last.Action = last.Revision+1, labTime(0), "restart"
+	s.releases = append(s.releases, last)
+}
+
 // labRollback is a rollback to the version before. The first one always stops
 // at a command that creates files.
 func labRollback(id string, p *management.RollbackPlan) {
@@ -393,6 +401,10 @@ func labFilesDone(job, id, op string, in management.Selection) {
 	switch op {
 	case "stop", "start":
 		s.stopped = op == "stop"
+	case "runtime", "stage-runtime":
+		if in.PHP != nil {
+			s.restarted()
+		}
 	case "update":
 		if c != nil {
 			s.add(c, in.Label)

@@ -253,6 +253,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'files passed')
     }
+    if (process.env.KS_ONLY === 'ci') {
+      await require('./ci.cjs')({p,base,site,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'ci passed')
+    }
     if (process.env.KS_ONLY === 'mysql') {
       await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -1357,6 +1362,7 @@ async function run(engine) {
     await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
     await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
