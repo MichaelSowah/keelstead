@@ -357,17 +357,22 @@ func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
 	text("sent with two", filepath.Join(kept, "app/seed.txt"))
 	text("", filepath.Join(kept, "app/left.txt"))
 	must(t, h.Discard(h.domain, id))
+	// Another list does not leave the folder of this version behind.
+	without := func(h *filesLab) {
+		t.Helper()
+		r := commitOf(t, h.SiteManager, "none", site.Folder{Path: "bootstrap/cache"})
+		c, err := h.launch(r)
+		must(t, err)
+		must(t, h.Discard(h.domain, c.ID))
+	}
+	without(h)
+	if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("left the folder of an earlier version", err)
+	}
+	kept, id = private("two")
+	must(t, h.Discard(h.domain, id))
 	// Killed between the two moves.
 	must(t, os.Rename(kept, filepath.Join(filepath.Dir(kept), unmade+"x")))
-	// Another list does not leave the folder of this version behind.
-	other := commitOf(t, h.SiteManager, "none")
-	other.Tree.Folders = site.EncodeFolders([]site.Folder{{Path: "bootstrap/cache"}})
-	c, err := h.launch(other)
-	must(t, err)
-	if names, _ := os.ReadDir(filepath.Dir(kept)); slices.ContainsFunc(names, func(e os.DirEntry) bool { return e.Name() == "storage" }) {
-		t.Fatal("left something", names)
-	}
-	must(t, h.Discard(h.domain, c.ID))
 	kept, id = private("three")
 	text("sent with three", filepath.Join(kept, "app/seed.txt"))
 	if names, _ := os.ReadDir(filepath.Dir(kept)); len(names) != 1 {
@@ -427,6 +432,7 @@ func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(kept, "app/key"), []byte(name), 0600))
 		must(t, h.Discard(h.domain, c.ID))
 		change(h)
+		without(h)
 		_, err = h.launch(commitOf(t, h.SiteManager, "two"))
 		must(t, err)
 		text(name, filepath.Join(kept, "app/key"))

@@ -811,12 +811,16 @@ func TestCheckWaitsForTheServer(t *testing.T) {
 	if c = x.wait(t, c.ID); c.State != "ready" {
 		t.Fatalf("%+v", c.Refusal)
 	}
+	var err error
 	old := recordTime
 	recordTime = 200 * time.Millisecond
 	defer func() { recordTime = old }()
 	in.Upload = x.upload(t, zipFiles(t, map[string]string{"b.php": "x"}))
 	must(t, x.inventoryContext(t.Context(), true, func(*inventory.Store, inventory.Server) error {
-		c = waiting()
+		// Its last step is too short to look at.
+		if c, err = x.ManagementCheckBegin(t.Context(), env, in, true); err != nil {
+			return err
+		}
 		if c = x.wait(t, c.ID); c.State != "failed" || c.Refusal.Code != "time_limit" {
 			return fmt.Errorf("%+v", c.Refusal)
 		}

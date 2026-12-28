@@ -210,9 +210,8 @@ func TestFoldersDocker(t *testing.T) {
 	}
 	image := images[0]
 
-	// What the command could do.
 	list := runs()
-	if len(list) != 1 || list[0].State != "ok" || !strings.Contains(list[0].Output, `"table":false,"code":false,"network":false,"uid":65532}`) || strings.Contains(list[0].Output, h.password(t, h.now(), false)) {
+	if len(list) != 1 || list[0].State != "ok" || list[0].Output != "" {
 		t.Fatalf("%+v", list)
 	}
 
@@ -285,6 +284,10 @@ func TestFoldersDocker(t *testing.T) {
 	if len(list) != 3 || list[1].State != "failed" || *list[1].Exit != 3 || !strings.Contains(list[1].Output, "cannot make it") || strings.Contains(list[1].Output, h.password(t, h.now(), false)) || list[2].State != "skipped" {
 		t.Fatalf("%+v", list)
 	}
+	// What a command could do.
+	if out := list[0].Output; !strings.Contains(out, `"table":false,"code":false,"network":false,"uid":65532}`) || strings.Contains(out, h.password(t, h.now(), false)) {
+		t.Fatal(out)
+	}
 	if left := docker("ps", "-aq", "--filter", "status=exited"); left != "" {
 		t.Fatal("left containers", left)
 	}
@@ -319,8 +322,8 @@ func TestFoldersDocker(t *testing.T) {
 	st, err := h.AllocateStaging(t.Context(), prod.Domain, stageTarget, b.ID)
 	must(t, err)
 	in := management.Selection{Path: "storage"}
-	if _, _, err = h.ManagementDeployment(t.Context(), st.ID, copyAction, in); err == nil {
-		t.Fatal("production runs")
+	if p, _, err := h.ManagementDeployment(t.Context(), st.ID, copyAction, in); err != nil || p.Copy == nil || p.Copy.Refusal != "writable_running" || p.Copy.Entries == 0 {
+		t.Fatalf("production runs: %+v %v", p.Copy, err)
 	}
 	must(t, h.Lifecycle(t.Context(), prod.Domain, "stop", prod.Revision))
 	j, r := reviewDeployment(t, h.SiteManager, st, copyAction, in)

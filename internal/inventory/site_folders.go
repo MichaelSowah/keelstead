@@ -126,6 +126,14 @@ func (s *Store) folderJob(item site.Site, op string, save func(*sql.Tx) error) e
 	return s.commitOperation(tx, job)
 }
 
+// foldersSettled reports whether the list belongs to the site: a version was
+// online, or somebody saved it. Until then a new version brings its own list.
+func foldersSettled(tx *sql.Tx, siteID string) (settled bool, err error) {
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&settled)
+	return
+}
+
 // firstFolders makes the folders of a version the settings of the site, until one
 // is online or somebody saves the list. A first version that failed is often
 // tried again with another list. A kept folder that already has data of the site
@@ -140,9 +148,8 @@ func firstFolders(tx *sql.Tx, siteID string, c site.Candidate, leaveOut map[stri
 			return site.FoldersInvalid
 		}
 	}
-	var settled bool
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
- OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&settled); err != nil {
+	settled, err := foldersSettled(tx, siteID)
+	if err != nil {
 		return err
 	}
 	if settled {
