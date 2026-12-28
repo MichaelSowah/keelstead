@@ -2,13 +2,14 @@
 // schedule, the answers of the site operations and their refusals.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { commandForm, databaseNote, lineError, line, words } from '../dashboard/commands.js'
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
 import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
-import { auditAction, jobName, jobResult } from '../src/presentation.ts'
+import { auditAction, jobName, jobResult, unnamed } from '../src/presentation.ts'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const key = '22222222-2222-4222-8222-222222222222'
@@ -95,11 +96,24 @@ test('a refusal can point at a row, and keeps nothing else', () => {
   assert.deepEqual(refusalDetails({ area: 'rules', row: 2, field: 'path', other: 'x' }), { area: 'rules', row: 2 })
   assert.deepEqual(refusalDetails({ area: '<b>', row: -1 }), {})
 })
+test('every reason that the server names for a job has its sentence', async () => {
+  const go = (path) => readFile(new URL('../../internal/' + path, import.meta.url), 'utf8')
+  const list = (await go('agent/reads.go')).split('switch reason {')[1].split('if migrated {')[0]
+  const codes = [...list.matchAll(/"([a-z_0-9]+)"/g), ...(await go('site/tree.go')).matchAll(/F(?:ile|older)sError = "([a-z_]+)"/g)].map((m) => m[1])
+  assert(codes.length > 90)
+  for (const code of codes) {
+    // This one leaves with the next server part.
+    if (code === 'writable_slow') continue
+    const said = jobResult('failed', code, '')
+    assert(said !== unnamed && / .*[.:]/.test(said) && !(code.includes('_') && said.includes(code)), code + ': ' + said)
+  }
+})
 test('the result of a job names what happened', () => {
   for (const code of ['command_failed', 'command_timeout', 'command_unknown', 'program_missing', 'commands_unapproved', 'migration_untested', 'migration_needs_deployment', 'job_running',
     'cron_unapproved', 'cron_limit', 'domain_failed', 'needs_32', 'domain_limit', 'certificate_waiting', 'key_mismatch', 'not_covered', 'expired', 'chain_broken', 'key_protected',
     'covers_other_site', 'still_listed', 'draft_changed', 'route_failed', 'rule_health', 'rule_overlap', 'rule_loop', 'not_connected', 'routing_too_large', 'definition_missing', 'not_online', 'not_running'])
     assert.match(jobResult('failed', code, 'update'), /^[A-Z`].* .*\.$|--to=32$/, code)
+  assert.equal(jobResult('failed', 'some_new_code', 'update'), unnamed)
   // The same code means another thing on another screen.
   assert.match(jobResult('failed', 'name_taken', 'domain-add'), /domain/)
   assert.match(jobResult('failed', 'name_taken', 'cron-save'), /job/)

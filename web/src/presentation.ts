@@ -65,6 +65,32 @@ const migratedNotSwitched = (cause: unknown, failure?: JobFailure) =>
   'The saved migration already ran on the production database, and its changes stay there. The old version is still online. No other command of the new version will run. ' +
   (typeof cause !== 'string' || !Object.hasOwn(stops, cause) ? '' : (cause === 'readiness_failed' && failure?.healthPath ? noAnswer(failure) : stops[cause]) + ' ') +
   'A verified backup was made before the migration. Find it under Backups.'
+const reasons: Record<string, string> = {
+  not_found: 'What this change needed no longer exists. Refresh the page.',
+  access_exists: 'Access for this name is already saved. Replace it instead.',
+  token_refused: 'The token was refused. Nothing was saved. Check it and its repository access.',
+  pending_approval: 'The organization has not approved this token yet. Nothing was saved.',
+  rate_limited: 'GitHub has paused requests. Try again later.',
+  github_unreachable: 'GitHub did not answer. Nothing was changed. Try again.',
+  database_incomplete: 'The database of this site is not finished. Finish it on the Database tab first.',
+  retirement_pending: 'The retirement is not finished. Open the same action again to go on.',
+  php_missing: 'PHP is missing from the executable search path of the image.',
+  image_unverified: 'Could not verify the active image. Check the deployment.',
+  managed_setting: 'This setting is managed or restricted in this environment.',
+  setting_conflict: 'The settings of this site changed, or a secret would become a plain setting. Check their names and types.',
+  draft_expired: 'What you entered expired. Nothing was saved. Enter it again.',
+  migration_failed: 'The database migration failed. Some tables may have changed.',
+  database_not_empty: 'The database already has tables, so its first migration did not run.',
+  switch_failed: 'The new version passed its checks, but visitors could not be switched to it.',
+  schedule_failed: 'The site is online, but its daily backup could not be set. Set it under Backups.',
+  setup_interrupted: 'The setup was interrupted. Choose Continue on the site.',
+  setup_upgrade: 'Upgrade the server’s inventory first. Refresh to see the command.',
+  site_stopped: 'The site is stopped. Start it first.',
+  candidate_pending: 'A private release is waiting. Activate or discard it on Deployments first.',
+  php_unsupported: 'The project needs another PHP version than the one chosen.',
+  deployment_required: 'An active release is required. Deploy and activate it first.'
+}
+export const unnamed = 'This did not work, and this page does not know the reason. Check the site before you try again.'
 export function jobResult(state: string, result: string, operation = '', { failure, registry, cause }: { failure?: JobFailure; registry?: string; cause?: unknown } = {}) {
   if (result === 'migrated_not_switched') return migratedNotSwitched(cause, failure)
   // The server keeps the release when none of its commands began.
@@ -117,7 +143,10 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (Object.hasOwn(fileMessages, result)) return fileMessages[result]
   if (Object.hasOwn(sharedMessages, result)) return sharedMessages[result]
   if (pending(state) && (!result || result === 'pending' || result === 'unknown')) return 'Not finished yet'
-  return human(result)
+  if (Object.hasOwn(reasons, result)) return reasons[result]
+  // The other words that the server uses for a job. Never show a code.
+  if (['', 'unknown', 'failed', 'completed', 'cancelled', 'switched', 'review_required'].includes(result)) return human(result)
+  return unnamed
 }
 export function utc(value: string) {
   const t = Date.parse(value)
