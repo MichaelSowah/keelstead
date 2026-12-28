@@ -38,7 +38,7 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 - **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention).
 - **During a backup** the site can be deployed again as soon as its data is copied. The clean-up leaves files that a backup reads.
 - **Folders for each version** are never in a backup. The restore makes them again and runs the commands that create files.
-- **Kept folders are not in a backup yet.** So a site from files cannot be backed up alone, promoted to, retired or deleted: `files_unsaved`. A backup of the whole server names each site whose kept folders have data. That site comes back stopped, with its files, database and settings.
+- **Kept folders are not in a backup yet.** So a site from files cannot be backed up alone, retired or deleted: `files_unsaved`. A backup of the whole server names each site whose kept folders have data, and so does the review of an update or a promotion that makes one. That site comes back stopped, with its files, database and settings.
 
 If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. Correct the cause and deploy its commit again.
 
