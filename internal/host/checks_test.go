@@ -841,7 +841,11 @@ func TestDeploymentKeepsItsFiles(t *testing.T) {
 	must(t, err)
 	var used inventory.Prepared
 	var third management.FileCheck
-	there := func() bool { return slices.Contains(x.trees(t), used.Files) }
+	// The third check has a draft while it runs, so only the files count here.
+	there := func() bool {
+		_, err := tree.Read(x.host.treeRoot(), used.Files)
+		return err == nil
+	}
 	must(t, x.updateSite(t.Context(), x.domain, false, func(db *inventory.Store, s site.Site) (err error) {
 		if used, err = x.preparedFor(t.Context(), db, s, first.ID, image, nil); err != nil {
 			return err
@@ -849,14 +853,20 @@ func TestDeploymentKeepsItsFiles(t *testing.T) {
 		if third, err = x.ManagementCheckBegin(t.Context(), env, check("three"), true); err != nil {
 			return err
 		}
-		for range 100 {
+		made := false // The third check has its files and waits for this lock.
+		for range 1000 {
 			if err = x.cleanFiles(t.Context()); err != nil || !there() {
 				return errors.Join(errors.New("the files are gone"), err)
 			}
-			if f, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+third.ID)); err == nil && f.rec.Files != "" {
+			if made {
 				break
 			}
+			f, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+third.ID))
+			made = err == nil && f.rec.Files != ""
 			time.Sleep(10 * time.Millisecond)
+		}
+		if !made {
+			return errors.New("the third check did not come to its last step")
 		}
 		release := site.Release{Image: sourceImage, Folder: "public", Names: true, Tree: site.Tree{Files: used.Files, Folders: site.EncodeFolders(nil), Origin: used.Origin, Name: used.Name}}
 		_, err = x.launchPrivate(t.Context(), db, s, release, s.Revision, "")
@@ -1214,4 +1224,13 @@ func TestPackagesOfAProject(t *testing.T) {
 		t.Fatalf("%+v", again.Refusal)
 	}
 	uses(1)
+	// A new site has no ID yet. Its packages still belong to this server.
+	x.tools.packages = func(_ context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
+		asked = p
+		return packageReport{}, nil
+	}
+	in.Upload = x.upload(t, zipFiles(t, map[string]string{"composer.json": "{}", "composer.lock": "{}", "new.php": "x"}))
+	if c = x.checked(t, "", in); c.State != "ready" || !reflect.DeepEqual(asked.Site, site.Site{ServerID: s.ServerID}) || asked.Job != c.ID {
+		t.Fatalf("%+v %+v %+v", c, c.Refusal, asked)
+	}
 }
