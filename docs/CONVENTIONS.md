@@ -36,6 +36,7 @@ Hosted Go applications keep their own module paths. A PHP build can use a Keelst
 |---|---|---|
 | CLI | `keelstead` | v0.1 |
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
+| Composer program | `/usr/local/lib/keelstead/composer.phar` | v0.4.5 |
 | API service | `keelstead-api` | v0.3.4 Step A, systemd unit `keelstead-api.service` |
 | Server agent | `keelstead-agent` | Optional v0.3.1 host executable |
 | Agent service | `keelstead-agent` | Optional v0.3.1 systemd unit `keelstead-agent.service` |
@@ -71,6 +72,11 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
+| Composer downloads of a site | `/srv/keelstead/sites/APPLICATION_ID/SITE_ID/packages/` | At most 500 MiB, for this site only. In no backup |
+| Composer work folder | `/srv/keelstead/packages/` | Empty unless Composer runs. A file of 1 GiB with its own file system |
+| Composer lock | `/var/lib/keelstead/packages.lock` | Empty. Held while Composer runs. In no backup |
+| Composer in memory | `/run/keelstead/packages/` | The checked program and, during the download, the access secrets |
+| Composer network rules | `/etc/keelstead-composer.nft`, `keelstead-composer.service` | Table `keelstead_composer`, for the bridge `ks-composer` alone |
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |

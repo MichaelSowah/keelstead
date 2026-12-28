@@ -191,6 +191,18 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **Cron jobs and workers with an own command** follow the same rules. Saving one asks for the password. Run now, stop, pause and resume do not, because they only use what was approved. The audit names the job and the run, never the command.
 - **Characters that a reader cannot see,** or that change the direction of the text, are refused in every command line, so nobody approves something else than what the screen shows.
 
+### Composer
+
+**New in v0.4.5.** Keelstead runs Composer for a project that it does not trust. The options `--no-scripts` and `--no-plugins` are not the protection, the container is.
+
+- **Three runs, each with less.** The first compares PHP version and extensions with `composer.lock`. The second downloads, and sees only `composer.json`, `composer.lock` and packages inside the project. The third makes the list of classes and sees the whole project. Only the second has a network, access secrets and kept downloads.
+- **The container** has no rights, a read-only system, no variable, socket or upload of the site, 512 MiB of memory and 10 minutes in all. It can write only to `vendor` and the downloads, in a file system of 1 GiB that exists only for this run. One runs at a time. The agent and `keelstead site reconcile` remove what a stopped one left, and the container ends by itself if nobody does.
+- **The network** is closed except for HTTPS to the addresses of the hosts that the project names, and GitHub's. Keelstead looks each up once and gives that answer to the container and to the rules. A host with a private or special address, or one of this server, is refused. The container cannot look up a name. An address closes by itself after the time of the run.
+- **Access secrets** are in one file in memory, readable for the container only, and gone after the download. They are in no argument, variable, log or audit entry. Output that contains one is masked, and a package that contains one is refused. **A package host sees the secret for its own host,** and a hostile package can use the open network of its run. It cannot reach another host with it, but it can send a secret to every host that is open in this run, GitHub included. So give Composer secrets that can only read packages.
+- **Kept downloads** stay with their site. `composer.lock` has no checksum for packages from GitHub, so these are used again only if composer.json, composer.lock, local packages, PHP image and Composer are exactly the same. Everything else needs the checksum in the new `composer.lock`.
+- **The program** is the file of the release package. Its SHA-256 is compared before each run, and the container gets the copy that was compared.
+- **Composer's own list of harmful packages is not asked,** because it is at `repo.packagist.org`, which no project needs to install from `composer.lock`. Composer says so in its output. Run `composer audit` before you send a project.
+
 ### Operator backup authority
 
 The [single-environment backup](milestones/v0.3.4-step-d.md) requires the exact origin, a live session and its CSRF proof. The agent derives the operator and resolves the UUID. It generates the internal request ID and binds the operator, target and revision to the fingerprint. An API key cannot address a CLI job. The caller cannot choose a destination, command or retention policy. A captured session can still request backups within the host limits. Reset, revoke or disable cancels unstarted API work and leaves started captures to finish. Restore and acknowledgement stay local.
