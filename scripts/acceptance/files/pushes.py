@@ -324,7 +324,7 @@ def staging(web):
     act(web, 'stage-retire', stage, {}, {'consent': True})
     p = copy.start('status')
     out, err = p.communicate(timeout=60)
-    assert p.returncode and b'stopped_key' in err, (out, err)
+    assert p.returncode and not out and b'CI request failed' in err, (out, err)
     assert shown(web, live)['runCommands'] and page('live.test')['release'] == 't'
     ok('after the copy was deleted, its key does nothing, and production keeps its switch')
 
