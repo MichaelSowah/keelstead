@@ -131,6 +131,7 @@ jobs:
               '.image==$image and .revision==($old+1) and (.job|length>0)' "$tmp/answer" > /dev/null
           }
           ask status || fail "Keelstead did not answer. Check DEPLOY_HOST@ENDING@, DEPLOY_PORT@ENDING@, DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@."
+          [[ $(jq -r '.domain // ""' "$tmp/answer") == "@DOMAIN@" ]] || fail "This key does not belong to @DOMAIN@, or the site has another address now. Copy the workflow file and the values again from the page Set up CI."
           revision=$(jq -er '.revision|numbers' "$tmp/answer")
           if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
           code=0

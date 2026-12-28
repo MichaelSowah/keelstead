@@ -33,10 +33,10 @@ type CIResult struct {
 	// Commands is ci_skipped_commands if the site has saved ones. CI never runs
 	// them, since its key must not reach more than a new version.
 	Commands string `json:"commands,omitempty"`
+	// The address tells a workflow that it has the key of another site.
+	Domain string `json:"domain,omitempty"`
 	// A site from files also has the commit of its version, the SHA-256 if CI
 	// sent it, and what became of the last files that this key sent.
-	// The address tells a workflow that it has the key of another site.
-	Domain string       `json:"domain,omitempty"`
 	Commit string       `json:"commit,omitempty"`
 	SHA256 string       `json:"sha256,omitempty"`
 	Last   *CILastFiles `json:"last,omitempty"`
@@ -110,7 +110,7 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); err != nil {
 		return CIResult{}, err
 	}
-	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State()}
+	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State(), Domain: s.Domain}
 	if s.Candidate.Open() {
 		result.Candidate = s.Candidate.ID
 	}
@@ -127,7 +127,7 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 }
 
 func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r *CIResult) (err error) {
-	r.Domain, r.Commit = s.Domain, s.Active.Tree.Revision
+	r.Commit = s.Active.Tree.Revision
 	if r.SHA256, err = db.CIFilesOf(s.Active.ID); err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		} else if e != nil {
 			return e
 		}
-		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active"}
+		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active", Domain: s.Domain}
 		// The version is online. A failed look at the commands changes nothing.
 		if skipped, e := db.CISkipped(s.Candidate.ID); e == nil && skipped {
 			result.Commands = management.CISkipped

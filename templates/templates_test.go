@@ -81,8 +81,8 @@ func TestDeploymentStep(t *testing.T) {
 	}
 	site, _ := shop.Workflow()
 	image := "ghcr.io/team/shop@sha256:" + strings.Repeat("a", 64)
-	before := `{"revision":7,"image":"ghcr.io/team/shop@sha256:` + strings.Repeat("b", 64) + `","job":"x","state":"public-active"}`
-	after := `{"revision":8,"image":"` + image + `","job":"y","state":"public-active"}`
+	before := `{"domain":"shop.example","revision":7,"image":"ghcr.io/team/shop@sha256:` + strings.Repeat("b", 64) + `","job":"x","state":"public-active"}`
+	after := `{"domain":"shop.example","revision":8,"image":"` + image + `","job":"y","state":"public-active"}`
 	starting := strings.Replace(before, `"state"`, `"candidate":"y","state"`, 1)
 	other := strings.Replace(before, `"revision":7`, `"revision":8`, 1)
 	// The server lets a deployment wait 10 minutes for its turn and work for 7.
@@ -100,6 +100,8 @@ func TestDeploymentStep(t *testing.T) {
 		says, asked          string
 	}{
 		{"new version", site, `status) echo '` + before + `';; deploy*) echo '` + after + `';;`, nil, true, `"revision":8`, "status\ndeploy 7 " + image + "\n"},
+		{"the key of another site", site, `status) echo '` + strings.Replace(before, "shop.example", "other.example", 1) + `';;`, nil, false, "::error::This key does not belong to shop.example", "status\n"},
+		{"another site runs this image", site, `status) echo '` + strings.Replace(after, "shop.example", "other.example", 1) + `';;`, nil, false, "::error::This key does not belong to shop.example", "status\n"},
 		{"already online", site, `status) echo '` + after + `';;`, nil, true, "already online", "status\n"},
 		{"stopped key", site, `*) echo 'stopped_key: This key was stopped' >&2; exit 1;;`, nil, false, "::error::This key was stopped in Keelstead. Allow it again", "status\n"},
 		{"stopped before the deployment", site, `status) echo '` + before + `';; *) echo 'stopped_key: x' >&2; exit 1;;`, nil, false, "::error::This key was stopped", "status\ndeploy 7 " + image + "\n"},
@@ -121,6 +123,7 @@ func TestDeploymentStep(t *testing.T) {
 		{"wrong host", site, `*) exit 9;;`, []string{"HOST=-oProxyCommand=id"}, false, "::error::Check the variables", ""},
 		{"no secret", site, `*) exit 9;;`, []string{"KEY="}, false, "::error::Set the secrets", ""},
 		{"by hand", string(manual), `deploy*) echo '` + after + `';;`, []string{"REVISION=7"}, true, "true", "deploy 7 " + image + "\n"},
+		{"by hand, an earlier server", string(manual), `deploy*) echo '` + strings.Replace(after, `"domain":"shop.example",`, "", 1) + `';;`, []string{"REVISION=7"}, true, "true", "deploy 7 " + image + "\n"},
 		{"by hand, wrong port", string(manual), `*) exit 9;;`, []string{"REVISION=7", "PORT=0"}, false, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

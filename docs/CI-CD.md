@@ -237,7 +237,7 @@ For a [container preview](CLI.md#preview-a-container-site), launch and activate 
 
 A restricted deployment waits up to ten minutes for the writer, subject to an earlier caller deadline. Keelstead checks the SSH output channel during the wait, at handoff and immediately before recording deployment intent. A timeout or detected disconnect before intent withdraws the request. A lost reply after intent can still mean the deployment ran. After a disconnect, check the site status before submitting a new request.
 
-The server accepts only `status`, `deploy REVISION IMAGE` and, from v0.4.6, `deploy-files REVISION COMMIT SIZE SHA256`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
+The server accepts only `status`, `deploy REVISION IMAGE` and, from v0.4.6, `deploy-files REVISION COMMIT SIZE SHA256`. It never evaluates the request as a shell command. It checks the bound site, repository, visibility and expected revision under the inventory lock. An existing candidate or stopped site blocks a new CI deployment. Successful deployment returns JSON with `revision`, `image`, `job` and `state` after HTTPS verification and cleanup. **New in v0.4.6:** this answer and the one of `status` also have `domain`, the address of the site. Compare it before you send, so a mixed-up key does nothing. The workflows of the page do that. The status reply describes committed state and may include a pending `candidate` ID. It does not perform a live health probe.
 
 ### Files over SSH
 
@@ -251,7 +251,6 @@ Keelstead checks the key, the site, the revision, the size and the free disk bef
 
 | Field | Meaning |
 |---|---|
-| `domain` | The address of the site. Compare it before you send, so a mixed-up key does nothing. |
 | `commit`, `sha256` | The commit of the version online, and the SHA-256 of its archive if CI sent it |
 | `last` | The last archive of this key that arrived complete: `id`, the `revision` it expected, `commit`, `sha256`, `state` (`running`, `done` or `failed`), and after a failure `reason` and `message` |
 
