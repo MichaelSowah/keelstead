@@ -267,7 +267,8 @@ func (r *recoveryFile) finish(ctx context.Context) error {
 	if err := r.tx.Commit(); err != nil {
 		return err
 	}
-	return inspect.Snapshot(ctx, r.path, func(q inspect.Reader, v int) error {
+	// SQLite has just cleared the journal. One that is there now is a finding.
+	return inspect.Snapshot(inspect.AtOnce(ctx), r.path, func(q inspect.Reader, v int) error {
 		info, err := os.Lstat(r.path)
 		if err != nil || !os.SameFile(info, r.file) {
 			return errors.New("database replaced during recovery")

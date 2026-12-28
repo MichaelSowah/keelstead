@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -75,12 +76,18 @@ func TestInventoryRecoveryCrash(t *testing.T) {
 				t.Fatalf("%s expected %s", path, kind)
 			}
 			journals = append(journals, string(j))
-			if _, e = x.check(ctx, s.ID, archive.ID); e == nil || !strings.Contains(e.Error(), filepath.Base(path)+": database sidecar present") {
-				t.Fatal(e)
+			begun := time.Now()
+			if _, e = x.check(ctx, s.ID, archive.ID); e == nil || !strings.Contains(e.Error(), filepath.Base(path)+": database sidecar present") || time.Since(begun) > 4*time.Second {
+				t.Fatal(e, time.Since(begun))
+			}
+			begun = time.Now()
+			if _, e = x.confirm(ctx, s.ID, p.Token, func(PurgeCheck) error { return nil }); e == nil || !strings.Contains(e.Error(), "sidecar") || time.Since(begun) > 4*time.Second {
+				t.Fatal(e, time.Since(begun))
 			}
 		}
-		if _, err = m.PurgeStatus(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "sidecar") {
-			t.Fatal(err)
+		begun := time.Now()
+		if _, err = m.PurgeStatus(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "sidecar") || time.Since(begun) > 4*time.Second {
+			t.Fatal(err, time.Since(begun)) // It must not wait for a journal.
 		}
 		for i, path := range []string{queue, m.host.database()} {
 			if string(read(t, path+"-journal")) != journals[i] {
@@ -110,6 +117,24 @@ func TestInventoryRecoveryCrash(t *testing.T) {
 		if paused != 0 {
 			t.Fatal("queue change survived crash")
 		}
+	}
+}
+
+// After the recovery SQLite has cleared every journal, so a new one is refused
+// without a wait.
+func TestInventoryRecoveryFinish(t *testing.T) {
+	x, _ := purgeLab(t)
+	path := x.manager.host.database()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "other"))
+	must(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	must(t, err)
+	must(t, os.WriteFile(path+"-journal", nil, 0600))
+	time.AfterFunc(500*time.Millisecond, func() { os.Remove(path + "-journal") })
+	r := recoveryFile{path: path, kind: cleanDB, tx: tx}
+	if err = r.finish(t.Context()); err == nil || !strings.Contains(err.Error(), "sidecar") {
+		t.Fatal(err)
 	}
 }
 
