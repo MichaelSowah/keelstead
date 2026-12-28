@@ -498,7 +498,8 @@ func (r *CIReceived) accept(ctx context.Context, files PreparedFiles) (out CIRes
 //
 // The version must get its row in ci_files in the same transaction, so that
 // status names its SHA-256 after a kill, and the key is asked once more before
-// the switch, as in DeployCI.
+// the switch, as in DeployCI. A later version of the same files, after new
+// settings, a restart, new variables or a promotion, must keep that SHA-256.
 func (m SiteManager) putCIFilesOnline(context.Context, *inventory.Store, site.Site, Grant, inventory.Prepared, []site.Folder) (CIResult, error) {
 	return CIResult{}, CINeedsOperator
 }
