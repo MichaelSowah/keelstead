@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -179,7 +180,11 @@ func TestCINeverTakesTheChecksOfTheDashboard(t *testing.T) {
 // systemd closes a connection too many at once, and the check would fail.
 func TestAHelperForEveryCheck(t *testing.T) {
 	want := fmt.Sprintf("\nMaxConnections=%d\n", maxChecks+1)
-	if unit := string(read(t, "../../packaging/systemd/keelstead-archive.socket")); !strings.Contains(unit, want) {
+	const file = "../../packaging/systemd/keelstead-archive.socket"
+	if _, err := os.Stat("../../go.mod"); err != nil {
+		t.Skip("needs the repository")
+	}
+	if unit := string(read(t, file)); !strings.Contains(unit, want) {
 		t.Fatal("the socket needs", want)
 	}
 }

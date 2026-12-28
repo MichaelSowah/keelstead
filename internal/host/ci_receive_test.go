@@ -423,8 +423,20 @@ func TestCIFilesWaitForTheirTurn(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 	release()
-	if first, second := <-ended, <-ended; first != "one" || second != "two" {
+	// The end can come in any order, but not the checks.
+	if first, second := <-ended, <-ended; len(first+second) != len("onetwo") {
 		t.Fatal(first, second)
+	}
+	all, err := x.host.checks()
+	must(t, err)
+	times := map[string]management.FileCheck{}
+	for _, c := range all {
+		if c.rec.ci() {
+			times[c.rec.View.Site] = c.rec.View
+		}
+	}
+	if a, b := times[x.g.SiteID], times[g.SiteID]; clock(t, a.FinishedAt).After(clock(t, b.StartedAt)) {
+		t.Fatalf("%+v %+v", a, b)
 	}
 
 	defer func(was time.Duration) { ciTurn = was }(ciTurn)
@@ -436,6 +448,13 @@ func TestCIFilesWaitForTheirTurn(t *testing.T) {
 	_, err = two.Deploy(t.Context())
 	wantReason(t, err, CIBusy)
 	must(t, one.close())
+}
+
+func clock(t *testing.T, text string) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, text)
+	must(t, err)
+	return at
 }
 
 // The site can change while the files arrive or wait.
