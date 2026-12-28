@@ -219,6 +219,19 @@ func TestRepositoryWorkflow(t *testing.T) {
 		}
 		seen[name] = domain
 	}
+	// GitHub refuses a name that begins with a digit or GITHUB_. It documents no
+	// longest one, so a very long address is not refused here.
+	long := strings.Repeat("9a-", 20) + "b." + strings.Repeat("github-", 8) + "c." + strings.Repeat("x", 63) + ".example"
+	allowed := regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	for _, domain := range []string{"1.github.example", "github.com", long} {
+		for kind, f := range both(domain) {
+			for _, name := range append(names(f[0]), names(f[1])...) {
+				if !allowed.MatchString(name) || strings.HasPrefix(name, "GITHUB_") {
+					t.Error(kind, name)
+				}
+			}
+		}
+	}
 	if Name("DEPLOY_KEY", "shop.example", false) != "DEPLOY_KEY" {
 		t.Error("another name in an environment")
 	}
