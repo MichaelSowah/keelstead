@@ -319,6 +319,13 @@ test('a command that finished with this version is named before it runs again', 
   await update.deploy({})
   assert.deepEqual([server.updates.length, server.updates[2].omit], [3, [2]])
 })
+test('a finished command of another set does not stand for the listed one', async (t) => {
+  const { server, plan, update } = await openCommands(t)
+  server.plan = () => ({ set: 4, commands: [command(0, 'php migrate'), { ...command(1, 'php other'), finished: true }] })
+  await update.deploy({})
+  assert.match(plan.error, /changed\. Nothing was done/)
+  assert(plan.commands.every((x) => !x.finished))
+})
 test('an older inventory keeps its own migration choice and names the upgrade', async (t) => {
   const { plan } = await openCommands(t, { set: 0, migration: null, commands: [], upgrade: 'keelstead inventory upgrade --to=32' })
   assert.deepEqual([plan.commands, plan.canSave], [undefined, false])
