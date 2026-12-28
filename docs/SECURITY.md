@@ -154,6 +154,8 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **Left out and named:** `.git`, `node_modules`, `.env` files except `.env.example`, private keys, `auth.json` and `.npmrc`. This finds common mistakes, not every secret. Keep secrets out of the repository.
 - **A ZIP** goes to the agent in pieces and not through the job queue. The agent compares size and SHA-256 at the end. At most two wait on the server, for at most 24 hours.
 - **GitHub:** the agent asks only `api.github.com` and follows to GitHub's own archive address, always over HTTPS and never through a proxy. The commit inside the archive must be the requested one. The API service still has no network.
+- **Commits of other people:** GitHub also serves the commits of every fork through your repository. So a chosen commit is refused with `commit_not_on_branch` unless the branch of the site has it, or a version of this site from the same repository was online with it before. After a rewritten branch you can therefore go back to what was online here, and to nothing else. If GitHub cannot say, the check stops with GitHub's reason.
+- **A branch is looked up as a branch.** A tag or a short commit ID with the same name is not used.
 - **A check changes nothing that is online.** A deployment uses exactly the files that its review showed. If the source, the PHP image or the folders changed since, it answers `prepared_changed`.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
 

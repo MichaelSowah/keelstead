@@ -38,6 +38,7 @@ type Repo struct {
 	Branch  string
 	Commits []RepoCommit
 	Forks   []RepoCommit // GitHub answers for these too.
+	Tag     string       // The commit of a tag that has the name of the branch.
 }
 
 type RepoCommit struct {
@@ -130,6 +131,13 @@ func (g *GitHub) RoundTrip(q *http.Request) (*http.Response, error) {
 		return Reply(q, http.StatusOK, data), nil
 	case len(parts) == 3 && parts[2] == "commits":
 		return r.list(q), nil
+	case len(parts) > 3 && parts[2] == "branches":
+		if name := strings.Join(parts[3:], "/"); name == r.Branch && len(r.Commits) > 0 {
+			data, _ := json.Marshal(map[string]any{"name": name, "commit": commitJSON(r.Commits[0])})
+			return Reply(q, http.StatusOK, data), nil
+		}
+	case len(parts) > 3 && parts[2] == "compare":
+		return r.compare(q, strings.Join(parts[3:], "/")), nil
 	case len(parts) == 4 && parts[2] == "tarball":
 		if _, ok := r.find(parts[3]); ok {
 			return Reply(q, http.StatusFound, nil, "Location", "https://codeload.github.com/"+parts[0]+"/"+parts[1]+"/legacy.tar.gz/"+parts[3]+"?token=SHORTLIVED"), nil
@@ -147,10 +155,35 @@ func (r *Repo) find(id string) (RepoCommit, bool) {
 	return all[i], true
 }
 
+// compare answers for base...head. The changed files come last, and there can
+// be a lot of them.
+func (r *Repo) compare(q *http.Request, what string) *http.Response {
+	base, head, _ := strings.Cut(what, "...")
+	if _, ok := r.find(head); !ok || len(r.Commits) == 0 || r.Commits[0].ID != base {
+		return Reply(q, http.StatusNotFound, []byte(`{"message":"Not Found"}`))
+	}
+	status, ahead := "diverged", 1
+	if slices.ContainsFunc(r.Commits, func(c RepoCommit) bool { return c.ID == head }) {
+		if status, ahead = "behind", 0; base == head {
+			status = "identical"
+		}
+	}
+	return Reply(q, http.StatusOK, fmt.Appendf(nil, `{"base_commit":{"status":"ahead"},"status":%q,"ahead_by":%d,"files":[{"patch":"%s`, status, ahead, strings.Repeat("x", 9<<20)))
+}
+
+func commitJSON(c RepoCommit) map[string]any {
+	return map[string]any{"sha": c.ID, "commit": map[string]any{"message": c.Message, "author": map[string]any{"name": c.Author, "date": c.At}}}
+}
+
 func (r *Repo) list(q *http.Request) *http.Response {
 	from := q.URL.Query().Get("sha")
+	if from == r.Branch && r.Tag != "" {
+		from = r.Tag
+	}
 	list := r.Commits
-	if from != r.Branch {
+	if at := slices.IndexFunc(list, func(c RepoCommit) bool { return c.ID == from }); at >= 0 {
+		list = list[at:]
+	} else if from != r.Branch {
 		one, ok := r.find(from)
 		if !ok {
 			return Reply(q, http.StatusNotFound, []byte(`{"message":"Not Found"}`))
@@ -160,7 +193,7 @@ func (r *Repo) list(q *http.Request) *http.Response {
 	n, _ := strconv.Atoi(q.URL.Query().Get("per_page"))
 	out := []any{}
 	for _, c := range list[:min(n, len(list))] {
-		out = append(out, map[string]any{"sha": c.ID, "commit": map[string]any{"message": c.Message, "author": map[string]any{"name": c.Author, "date": c.At}}})
+		out = append(out, commitJSON(c))
 	}
 	data, _ := json.Marshal(out)
 	return Reply(q, http.StatusOK, data)

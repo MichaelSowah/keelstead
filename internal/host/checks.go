@@ -507,14 +507,11 @@ func (r *checkRun) get(ctx context.Context) error {
 		}
 		var commit github.Commit
 		if r.commit != "" {
-			commit, err = c.One(ctx, from.Repository, r.commit, token)
-		} else {
-			var list []github.Commit
-			if list, err = c.Newest(ctx, from.Repository, from.Branch, token); err == nil && len(list) == 0 {
-				err = &github.Error{Code: github.NotFound}
-			} else if err == nil {
-				commit = list[0]
+			if commit, err = c.One(ctx, from.Repository, r.commit, token); err == nil {
+				err = r.belongs(ctx, c, token)
 			}
+		} else {
+			commit, err = c.Branch(ctx, from.Repository, from.Branch, token)
 		}
 		if err != nil {
 			return err
@@ -535,6 +532,36 @@ func (r *checkRun) get(ctx context.Context) error {
 		})
 		return err
 	})
+}
+
+// belongs refuses a chosen commit unless the branch has it. GitHub also serves
+// the commits of every fork through the repository, and checking files needs no
+// password. So a stranger could offer a commit that looks like one of yours.
+//
+// A commit that was online on this site before is good too: after a rewritten
+// branch it must stay deployable.
+func (r *checkRun) belongs(ctx context.Context, c github.Client, token string) error {
+	from := r.rec.From
+	if r.m.justListed(r.site.ID, from, r.commit) {
+		return nil
+	}
+	var before bool
+	err := r.m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		before, e = db.WasOnline(ctx, r.site.ID, from.Repository, r.commit)
+		return
+	})
+	if err != nil || before {
+		return err
+	}
+	tip, err := c.Branch(ctx, from.Repository, from.Branch, token)
+	if err != nil || tip.ID == r.commit {
+		return err
+	}
+	on, err := c.Contains(ctx, from.Repository, tip.ID, r.commit, token)
+	if err == nil && !on {
+		return errors.Join(agent.Refusal("commit_not_on_branch"), fmt.Errorf("the branch %q does not have this commit; it can come from a fork", from.Branch))
+	}
+	return err
 }
 
 // readBody also ends when the sender stops without a word.

@@ -134,25 +134,60 @@ func (c Client) DefaultBranch(ctx context.Context, repository, token string) (st
 	return out.Branch, nil
 }
 
-// Newest lists the newest commits of a branch, at most Commits.
-func (c Client) Newest(ctx context.Context, repository, branch, token string) ([]Commit, error) {
+// Branch reads the newest commit of a branch. Only this address never takes a
+// tag or a short ID with the same name.
+func (c Client) Branch(ctx context.Context, repository, branch, token string) (Commit, error) {
 	if !ValidBranch(branch) {
-		return nil, &Error{Code: NotFound}
+		return Commit{}, &Error{Code: NotFound}
 	}
-	return c.commits(ctx, repository, branch, Commits, token)
+	var out struct {
+		Name   string
+		Commit commitAnswer
+	}
+	if err := c.read(ctx, repository, "/branches/"+branch, nil, token, &out); err != nil {
+		return Commit{}, err
+	}
+	if out.Name != branch {
+		return Commit{}, &Error{Code: Unreachable}
+	}
+	return out.Commit.commit()
 }
 
-func (c Client) commits(ctx context.Context, repository, from string, limit int, token string) ([]Commit, error) {
-	var answer []struct {
-		SHA    string
-		Commit struct {
-			Message string
-			Author  struct {
-				Name string
-				Date time.Time
-			}
+// Newest lists the newest commits of a branch, at most Commits.
+func (c Client) Newest(ctx context.Context, repository, branch, token string) ([]Commit, error) {
+	tip, err := c.Branch(ctx, repository, branch, token)
+	if err != nil {
+		return nil, err
+	}
+	list, err := c.commits(ctx, repository, tip.ID, Commits, token)
+	if err == nil && list[0].ID != tip.ID {
+		return nil, &Error{Code: Unreachable}
+	}
+	return list, err
+}
+
+type commitAnswer struct {
+	SHA    string
+	Commit struct {
+		Message string
+		Author  struct {
+			Name string
+			Date time.Time
 		}
 	}
+}
+
+func (a commitAnswer) commit() (Commit, error) {
+	if !ValidCommit(a.SHA) {
+		return Commit{}, &Error{Code: Unreachable}
+	}
+	first, _, _ := strings.Cut(a.Commit.Message, "\n")
+	return Commit{a.SHA, line(first, 200), line(a.Commit.Author.Name, 100), a.Commit.Author.Date.UTC()}, nil
+}
+
+// commits lists what is at and below the commit from.
+func (c Client) commits(ctx context.Context, repository, from string, limit int, token string) ([]Commit, error) {
+	var answer []commitAnswer
 	if err := c.read(ctx, repository, "/commits", url.Values{"sha": {from}, "per_page": {strconv.Itoa(limit)}}, token, &answer); err != nil {
 		return nil, err
 	}
@@ -161,18 +196,17 @@ func (c Client) commits(ctx context.Context, repository, from string, limit int,
 	}
 	var out []Commit
 	for _, a := range answer[:min(len(answer), limit)] {
-		if !ValidCommit(a.SHA) {
-			return nil, &Error{Code: Unreachable}
+		one, err := a.commit()
+		if err != nil {
+			return nil, err
 		}
-		first, _, _ := strings.Cut(a.Commit.Message, "\n")
-		out = append(out, Commit{a.SHA, line(first, 200), line(a.Commit.Author.Name, 100), a.Commit.Author.Date.UTC()})
+		out = append(out, one)
 	}
 	return out, nil
 }
 
 // One reads one commit. It does not prove that a branch of the repository has
-// it: GitHub also answers for commits of any fork. Somebody who may deploy
-// chose it.
+// it: GitHub also answers for commits of any fork. Contains does.
 func (c Client) One(ctx context.Context, repository, id, token string) (Commit, error) {
 	if !ValidCommit(id) {
 		return Commit{}, &Error{Code: NotFound}
@@ -185,6 +219,53 @@ func (c Client) One(ctx context.Context, repository, id, token string) (Commit, 
 		return Commit{}, &Error{Code: NotFound}
 	}
 	return list[0], nil
+}
+
+// Contains asks whether the commit tip has another one below it, or is the same.
+// GitHub describes the comparison as git log tip..id. So nothing may be ahead:
+// "ahead" and "diverged" both say that id has commits which tip does not have.
+func (c Client) Contains(ctx context.Context, repository, tip, id, token string) (bool, error) {
+	if !ValidCommit(tip) || !ValidCommit(id) {
+		return false, &Error{Code: NotFound}
+	}
+	res, err := c.found(ctx, repository, "/compare/"+tip+"..."+id, url.Values{"per_page": {"1"}}, token)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	var status string
+	var ahead *int
+	// The changed files come last and can be very long. Nothing needs them.
+	in := json.NewDecoder(io.LimitReader(res.Body, answerSize))
+	for start, _ := in.Token(); start == json.Delim('{') && in.More() && (status == "" || ahead == nil); {
+		name, err := in.Token()
+		var value json.RawMessage
+		if err != nil || in.Decode(&value) != nil {
+			break
+		}
+		if name == "status" {
+			err = json.Unmarshal(value, &status)
+		} else if name == "ahead_by" {
+			err = json.Unmarshal(value, &ahead)
+		}
+		if err != nil {
+			status = ""
+			break
+		}
+	}
+	if ahead != nil {
+		switch status {
+		case "identical", "behind":
+			if *ahead == 0 {
+				return true, nil
+			}
+		case "ahead", "diverged":
+			if *ahead > 0 {
+				return false, nil
+			}
+		}
+	}
+	return false, errors.Join(&Error{Code: Unreachable}, ctx.Err())
 }
 
 // CheckToken asks GitHub whether the token is good. It says nothing about the
@@ -224,21 +305,28 @@ func (c Client) client() *http.Client {
 var transport = &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 4, MaxResponseHeaderBytes: 64 << 10}
 
 func (c Client) read(ctx context.Context, repository, path string, query url.Values, token string, out any) error {
-	res, err := c.repository(ctx, repository, path, query, token)
+	res, err := c.found(ctx, repository, path, query, token)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode/100 == 3 {
-		return &Error{Code: NotFound} // Renamed or moved to another owner.
-	}
-	if res.StatusCode != http.StatusOK {
-		return &Error{Code: Unreachable}
-	}
 	if json.NewDecoder(io.LimitReader(res.Body, answerSize)).Decode(out) != nil {
 		return errors.Join(&Error{Code: Unreachable}, ctx.Err())
 	}
 	return nil
+}
+
+// found asks the API and accepts only a plain answer.
+func (c Client) found(ctx context.Context, repository, path string, query url.Values, token string) (*http.Response, error) {
+	res, err := c.repository(ctx, repository, path, query, token)
+	if err != nil || res.StatusCode == http.StatusOK {
+		return res, err
+	}
+	res.Body.Close()
+	if res.StatusCode/100 == 3 {
+		return nil, &Error{Code: NotFound} // Renamed or moved to another owner.
+	}
+	return nil, &Error{Code: Unreachable}
 }
 
 func (c Client) repository(ctx context.Context, repository, path string, query url.Values, token string) (*http.Response, error) {

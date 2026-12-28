@@ -243,3 +243,80 @@ func TestNames(t *testing.T) {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// GitHub answers for commits of every fork, so this is the only way to know.
+func TestContains(t *testing.T) {
+	hub := testutil.NewGitHub("good")
+	r := hub.Repo("acme/shop", true)
+	first := hub.Push("acme/shop", "one", nil)
+	tip := hub.Push("acme/shop", "two", nil)
+	fork := strings.Repeat("f", 40)
+	r.Forks = []testutil.RepoCommit{{ID: fork}}
+	c := Client{Transport: hub}
+	for id, want := range map[string]bool{first: true, tip: true, fork: false} {
+		if got, err := c.Contains(t.Context(), "acme/shop", tip, id, "good"); err != nil || got != want {
+			t.Error(id, got, err)
+		}
+	}
+	// "ahead" and "diverged" both have commits that the branch does not have.
+	for body, want := range map[string]string{
+		`{"status":"identical","ahead_by":0}`: "yes", `{"ahead_by":0,"status":"behind","behind_by":4}`: "yes",
+		`{"status":"ahead","ahead_by":1}`: "no", `{"status":"diverged","ahead_by":2,"behind_by":1}`: "no",
+		`{"status":"ahead","ahead_by":0}`: "", `{"status":"behind","ahead_by":1}`: "", `{"status":"behind"}`: "", `{"ahead_by":0}`: "", `{"status":"behind","ahead_by":"0"}`: "",
+		`{"status":"behind","ahead_by":null}`: "", `{}`: "", `[]`: "", `{"files":[{"status":"behind","ahead_by":0}]}`: "", `{"status":"beh`: "", "": "",
+	} {
+		hub.Answer = func(q *http.Request) *http.Response { return testutil.Reply(q, 200, []byte(body)) }
+		got, err := c.Contains(t.Context(), "acme/shop", tip, first, "good")
+		if got != (want == "yes") || (err == nil) != (want != "") || err != nil && code(err) != Unreachable {
+			t.Error(body, got, err)
+		}
+	}
+	hub.Answer = nil
+	for _, bad := range [][2]string{{"main", first}, {"mallory:main", first}, {tip, "main"}, {first, tip}} {
+		if got, err := c.Contains(t.Context(), "acme/shop", bad[0], bad[1], "good"); got || code(err) != NotFound {
+			t.Error(bad, got, err)
+		}
+	}
+	if len(hub.Leaks()) != 0 {
+		t.Fatal("the token went elsewhere")
+	}
+}
+
+// A tag can have the name of a branch, and GitHub then takes the tag.
+func TestBranchNotTag(t *testing.T) {
+	hub := testutil.NewGitHub()
+	r := hub.Repo("acme/shop", false)
+	r.Branch = "release/1.0#a"
+	hub.Push("acme/shop", "one", nil)
+	tip := hub.Push("acme/shop", "two", nil)
+	r.Forks, r.Tag = []testutil.RepoCommit{{ID: strings.Repeat("f", 40)}}, strings.Repeat("f", 40)
+	c := Client{Transport: hub}
+	list, err := c.Newest(t.Context(), "acme/shop", r.Branch, "")
+	if err != nil || len(list) != 2 || list[0].ID != tip {
+		t.Fatal(list, err)
+	}
+	if one, err := c.Branch(t.Context(), "acme/shop", r.Branch, ""); err != nil || one != list[0] {
+		t.Fatal(one, err)
+	}
+	for body, want := range map[string]string{
+		`{"name":"release/1.0#a","commit":{"sha":"` + tip + `"}}`:     "",
+		`{"name":"main","commit":{"sha":"` + tip + `"}}`:              Unreachable,
+		`{"name":"release/1.0#a","commit":{"sha":"../../user"}}`:      Unreachable,
+		`{"name":"release/1.0#a","commit":{"sha":"` + tip[:7] + `"}}`: Unreachable,
+	} {
+		hub.Answer = func(q *http.Request) *http.Response { return testutil.Reply(q, 200, []byte(body)) }
+		if _, err := c.Branch(t.Context(), "acme/shop", r.Branch, ""); want == "" != (err == nil) || err != nil && code(err) != want {
+			t.Error(body, err)
+		}
+	}
+	// The list must begin with the commit that the branch has.
+	hub.Answer = func(q *http.Request) *http.Response {
+		if strings.Contains(q.URL.Path, "/branches/") {
+			return nil
+		}
+		return testutil.Reply(q, 200, []byte(`[{"sha":"`+r.Tag+`"}]`))
+	}
+	if _, err := c.Newest(t.Context(), "acme/shop", r.Branch, ""); code(err) != Unreachable {
+		t.Fatal(err)
+	}
+}

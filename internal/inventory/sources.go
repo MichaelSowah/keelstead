@@ -112,6 +112,14 @@ type Prepared struct {
 	Access []string
 }
 
+// WasOnline reports whether this site already had a version online from this
+// commit of this repository. What CI says about its files does not count.
+func (s *Store) WasOnline(ctx context.Context, siteID, repository, commit string) (seen bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_files f JOIN route_changes r ON r.candidate_id=f.job_id
+ WHERE r.site_id=? AND r.committed=1 AND f.origin='github' AND f.revision=? AND f.name=? COLLATE NOCASE)`, siteID, commit, repository).Scan(&seen)
+	return seen, err
+}
+
 // PreparedPerSite is how many of them a site keeps.
 const PreparedPerSite = 2
 

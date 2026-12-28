@@ -203,6 +203,115 @@ func TestCheckOfACommit(t *testing.T) {
 	}
 }
 
+// GitHub serves the commits of every fork through the repository. Whoever is
+// signed in can check files without the password, so nothing of a fork may come
+// in that way.
+func TestCommitOfAFork(t *testing.T) {
+	x := newSourceLab(t)
+	r := x.hub.Repo("acme/shop", true)
+	first := x.hub.Push("acme/shop", "one", map[string]string{"index.php": "one"})
+	second := x.hub.Push("acme/shop", "two", map[string]string{"index.php": "two"})
+	fork := testutil.RepoCommit{ID: strings.Repeat("f", 40), Message: "from a fork", Files: map[string]string{"index.php": "fork"}}
+	r.Forks = []testutil.RepoCommit{fork}
+	x.change(t, "access-add", gitHubSecret("acme", registryToken))
+	source := site.Source{Repository: "acme/shop", Branch: "main"}
+	x.source(t, source)
+	env := x.now().ID
+	asked := func(what string) (n int) {
+		for _, line := range x.hub.Asked() {
+			if strings.Contains(line, what) {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(site, id string, compares int, refusal string) {
+		t.Helper()
+		compared, loaded := asked("/compare/"), asked("tarball")
+		in := management.CheckInput{Source: "git", Commit: id}
+		if site == "" {
+			in.Repository, in.Branch = "acme/shop", "main"
+		}
+		c := x.checked(t, site, in)
+		if n := asked("/compare/") - compared; n != compares {
+			t.Fatalf("compared %d times", n)
+		}
+		if refusal == "" && c.State != "ready" || refusal != "" && (c.State != "failed" || c.Refusal.Code != refusal || c.Commit != nil || asked("tarball") != loaded) {
+			t.Fatalf("%+v %+v", c, c.Refusal)
+		}
+	}
+	for _, where := range []string{env, ""} {
+		check(where, first, 1, "")
+		check(where, second, 0, "") // The newest of the branch.
+		check(where, "", 0, "")
+		check(where, fork.ID, 1, "commit_not_on_branch")
+	}
+	// In the terminal the same rule holds.
+	_, err := x.CheckFiles(t.Context(), x.domain, management.CheckInput{Source: "git", Commit: fork.ID}, nil)
+	if planCode(err) != "commit_not_on_branch" {
+		t.Fatal(err)
+	}
+	// If GitHub cannot say, its reason is the answer.
+	x.hub.Answer = func(q *http.Request) *http.Response {
+		if strings.Contains(q.URL.Path, "/compare/") {
+			return testutil.Reply(q, 502, nil)
+		}
+		return nil
+	}
+	check(env, first, 1, "github_unreachable")
+	check(env, fork.ID, 1, "github_unreachable")
+	x.hub.Answer = nil
+	// The page has just listed these commits.
+	if _, err := x.ManagementCommits(t.Context(), env, true, true); err != nil {
+		t.Fatal(err)
+	}
+	check(env, first, 0, "")
+	check("", first, 1, "")
+	check(env, fork.ID, 1, "commit_not_on_branch")
+	// A list is good for a few minutes and for its own source.
+	cache := &x.work().commits
+	later := func(change func(*commitAnswer)) {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		old := cache.lists[env]
+		change(&old)
+		cache.lists[env] = old
+	}
+	later(func(a *commitAnswer) { a.source.Branch = "other" })
+	check(env, first, 1, "")
+	later(func(a *commitAnswer) { a.source.Branch, a.at = "main", a.at.Add(-commitsAge) })
+	check(env, first, 1, "")
+
+	// After a rewritten branch only what was online here is still good.
+	r.Forks, r.Commits = append(r.Forks, r.Commits[1]), r.Commits[:1]
+	check(env, first, 1, "commit_not_on_branch")
+	version := func(origin, name, commit string) site.Release {
+		t.Helper()
+		release := commitOf(t, x.SiteManager, origin+name+commit)
+		release.Tree.Origin, release.Tree.Revision, release.Tree.Name = origin, commit, name
+		return release
+	}
+	online := func(name, commit string) { t.Helper(); x.deploy(version("github", name, commit)) }
+	online("acme/other", first)
+	check(env, first, 1, "commit_not_on_branch")
+	x.deploy(version("ci", "acme/shop", first)) // Only what the sender said.
+	check(env, first, 1, "commit_not_on_branch")
+	// This one was never online.
+	c, err := x.launch(version("github", "acme/shop", first))
+	must(t, err)
+	check(env, first, 1, "commit_not_on_branch")
+	must(t, x.Discard(x.domain, c.ID))
+	online("Acme/Shop", first)
+	check(env, first, 0, "")
+	online("acme/shop", second)
+	check(env, first, 0, "") // It is an earlier version now.
+	check(env, fork.ID, 1, "commit_not_on_branch")
+	check("", first, 1, "commit_not_on_branch") // Not of this site.
+	if leaks := x.hub.Leaks(); len(leaks) != 0 {
+		t.Fatal(leaks)
+	}
+}
+
 func TestCheckOfAZip(t *testing.T) {
 	x := newSourceLab(t)
 	env := x.now().ID

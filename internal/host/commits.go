@@ -136,6 +136,16 @@ func (m SiteManager) ManagementCommits(ctx context.Context, id string, now, secr
 	return out, nil
 }
 
+// justListed reports whether the last list of commits is still good and has
+// this one.
+func (m SiteManager) justListed(id string, from site.Source, commit string) bool {
+	cache := &m.work().commits
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	last := cache.lists[id]
+	return last.source == from && time.Since(last.at) < commitsAge && slices.ContainsFunc(last.commits, func(c github.Commit) bool { return c.ID == commit })
+}
+
 func commitRow(repository string, c github.Commit) management.Commit {
 	return management.Commit{ID: c.ID, ShortID: c.ID[:7], Message: c.Message, Author: c.Author, At: c.At.UTC().Format(time.RFC3339), URL: github.Address(repository, c.ID)}
 }
