@@ -267,6 +267,9 @@ func (l *lab) project(root string, packages ...labPackage) string {
 			kind = "library"
 		}
 		dist := map[string]any{"type": "zip", "url": p.url, "reference": "1", "shasum": p.sum}
+		if strings.HasPrefix(p.url, "https://api.github.com/") {
+			dist["reference"] = p.url[strings.LastIndex(p.url, "/")+1:] // Composer asks GitHub for this commit, whatever the address says.
+		}
 		if !strings.Contains(p.url, "://") {
 			dist = map[string]any{"type": "path", "url": p.url, "reference": "1"}
 		}
