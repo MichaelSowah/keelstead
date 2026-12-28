@@ -15,6 +15,9 @@
 #   files.py away HOW stop and kill Docker during deployments and before the agent
 #                     starts. HOW is live, with live restore as the installer sets
 #                     it, or plain, where the containers stop with Docker
+#   files.py answers  what the pages of the dashboard read: finished commands,
+#                     warnings of backups, a staging copy with a kept folder, and
+#                     a promotion that has to wait or needs another check
 import pathlib
 import struct
 import sys
@@ -34,6 +37,13 @@ CACHE, DISCOVER = 'php glueful extensions:cache', 'php artisan package:discover'
 WRITABLE = [{'path': 'storage', 'kind': 'kept'}, {'path': 'bootstrap/cache', 'kind': 'version'}]
 # An update without a backup must leave out the migration.
 QUICK = {'backup': False, 'omit': [0]}
+# This version answers only where its kept folder has no file with this name.
+SICK = """<?php
+if ($_SERVER['REQUEST_URI'] === '/health' && file_exists(__DIR__ . '/../storage/sick')) {
+    http_response_code(500);
+    exit;
+}
+"""
 REPORT = 'php glueful report:long %d'
 
 
@@ -379,6 +389,121 @@ def saved(web):
     shows('promoted.test', **want)
     ok('the backup of a promotion does the same')
     silent()
+
+
+def answers(web):
+    """The answers that a page shows, each after what really leads to it."""
+    def ask(path, choice, env, code=None):
+        status, got = web.call('POST', 'environments/%s/%s/preview' % (env, path), choice)
+        assert status == (409 if code else 200) and got.get('code') == code, (path, choice, status, got)
+        return got
+
+    def read(path):
+        status, got = web.call('GET', path)
+        assert status == 200, (path, status, got)
+        return got
+    env = small(web, 'shop.test', web.zipped('shop.zip', changed(1), writableFolders=WRITABLE))
+    page('shop.test', '/visit')
+    [mounts] = folders(env)
+    kept = pathlib.Path(mounts['/app/storage'][0])
+
+    # A link in a kept folder is not in a backup, and stops a copy to staging.
+    link = kept / 'current<b>'
+    link.symlink_to('/etc/hosts')
+    warning = {'folder': 'storage', 'count': 1, 'notSaved': 1, 'changed': 0, 'files': [{'path': link.name, 'reason': 'link', 'text': 'not saved: a link', 'saved': False}]}
+
+    def warned(got):
+        [k] = got['kept']
+        assert k.pop('site') in ('shop.test', env) and k == warning and not got.get('keptMore'), got
+    # The template command fails after the migration ended.
+    program = (LAB / 'extra/glueful').read_text()
+    at = "        echo 'Templates of release '"
+    assert program.count(at) == 1
+    more = {'glueful': program.replace(at, '        exit(1);\n' + at), 'database/migrations/002_note.php': "<?php\nreturn 'alter table visits add note text';\n"}
+    second = web.zipped('shop.zip', changed(2, more), env)
+    choice = {'preparedId': second['id'], 'backup': True}
+    assert not [c for c in ask('update', choice, env)['commands'] if c.get('finished')]
+    _, job = web.submit('update', env, choice, {}, 0)
+    assert job['state'] == 'failed', job
+    warned(job)
+    warned(read('environments/%s/backups' % env)['items'][0])
+    ks('host', 'backup')
+    warned(read('server/backups')['items'][0])
+    ok('a backup and the update that made it name what is not in them')
+    again = ask('update', choice, env)
+    assert [(c['text'], c.get('finished')) for c in again['commands']] == [(CACHE, None), (MIGRATE, True), (SYNC, None)], again['commands']
+    third = web.zipped('shop.zip', changed(3), env)
+    assert not [c for c in ask('update', {'preparedId': third['id'], 'backup': True}, env)['commands'] if c.get('finished')]
+    ok('the next review names the command that already finished with these files, and only with these')
+
+    act(web, 'stage-prepare', env, {'stageDomain': 'stage.test'})
+    act(web, 'stage-create', env, {'stageDomain': 'stage.test', 'baselineId': read('environments/%s/staging' % env)['baselineId']})
+    stage = Site('stage.test').id()
+    # Production runs an image of Keelstead's own list, so nobody approves it.
+    assert read('environments/%s/sources' % stage)['repository'] == read('environments/%s/sources' % env)['repository'] != '', stage
+    assert [f['path'] for f in read('environments/%s/folders' % stage)['folders']] == ['bootstrap/cache', 'storage']
+    copy = ask('stage-copy-uploads', {'path': 'storage'}, stage)['copy']
+    assert (copy['refusal'], copy['path']) == ('writable_link', link.name), copy
+    link.unlink()
+    copy = ask('stage-copy-uploads', {'path': 'storage'}, stage)['copy']
+    assert copy['refusal'] == 'writable_running' and copy['entries'] > 0 and copy['bytes'] > 0, copy
+    act(web, 'stop', env)
+    copy = ask('stage-copy-uploads', {'path': 'storage'}, stage)['copy']
+    assert not copy.get('refusal') and not copy.get('unfinished') and copy['entries'] > 0, copy
+    act(web, 'stage-copy-uploads', stage, {'path': 'storage'}, {'consent': True})
+    act(web, 'start', env)
+    act(web, 'stage-launch', stage, {'preparedId': third['id']})
+    act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+    shows('stage.test', release='3', visits=0, logged=1)
+    page('stage.test', '/visit')
+    shows('stage.test', visits=1, logged=2)
+    shows('shop.test', release='1', visits=1, logged=1)
+    ok('a staging copy of files takes the data of a kept folder once production is stopped, and no approval')
+
+    # The files of the staging copy are not what was checked any more.
+    [there] = folders(stage)
+    file = pathlib.Path(there['/app'][0], 'release.txt')
+    text, times = file.read_bytes(), file.stat()
+    file.write_bytes(b'9\n')
+    _, job = web.submit('stage-promote', env, {}, {'schemaUnchanged': True}, 0)
+    assert (job['state'], job['resultCode']) == ('failed', 'prepared_changed') and not job.get('safetyBackup') and not job.get('blocksLaterChanges'), job
+    file.write_bytes(text)
+    os.utime(file, ns=(times.st_atime_ns, times.st_mtime_ns))
+    shows('shop.test', release='1', visits=1, logged=1)
+    ok('a promotion of files that changed says so and does nothing')
+
+    # Docker goes away while it removes a promoted version that never answered.
+    act(web, 'stage-launch', stage, {'preparedId': web.zipped('shop.zip', changed(4, {'public/index.php': SICK}), env)['id']})
+    act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+    (kept / 'sick').touch()
+    result = []
+    change = threading.Thread(target=lambda: result.append(web.submit('stage-promote', env, {}, {'schemaUnchanged': True}, 0)[1]), daemon=True)
+    seen = happens('kill', 'dev.keelstead.site=' + env)
+    time.sleep(.5)
+    change.start()
+    assert seen()[0], result
+    docker(False, True)
+    change.join(90)
+    [job] = result
+    assert job['state'] == 'failed' and not job.get('blocksLaterChanges'), job
+    print('     a promotion while Docker is away: ' + job['resultCode'], flush=True)
+    ask('stage-promote', {}, env, 'removal_pending')
+    docker(True)
+    steady('the page after Docker came back', lambda: page('shop.test')['release'] == '1')
+    (kept / 'sick').unlink()
+
+    def free():
+        return web.call('POST', 'environments/%s/stage-promote/preview' % env, {})[0] == 200
+    steady('a promotion after Docker came back', free)
+    act(web, 'stage-promote', env, {}, {'schemaUnchanged': True})
+    shows('shop.test', release='4')
+    ok('a promotion waits while a failed version is not removed, and then works')
+
+    for domain in ('stage.test', 'shop.test'):
+        sites.retire(domain)
+    old = {r['domain']: r for r in read('server/backups')['retired']}
+    assert old['shop.test']['kept'] == old['stage.test']['kept'] == ['storage'], old
+    ok('a retired site names its folders with data')
 
 
 def used():
@@ -794,7 +919,7 @@ def main():
     if mode == 'away':
         away(web, sys.argv[2] == 'live')
     else:
-        {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: (promoted if mode == 'promote' else killed)(w, int(sys.argv[2])))(web)
+        {'whole': whole, 'composer': composer, 'saved': saved, 'answers': answers, 'many': many}.get(mode, lambda w: (promoted if mode == 'promote' else killed)(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('FILES-OK')
