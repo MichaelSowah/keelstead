@@ -419,7 +419,7 @@ var AuditEvents = map[string]bool{
 	"access-replace.accepted": true, "access-replace.transition": true,
 	"access-remove.accepted": true, "access-remove.transition": true,
 	"source-save.accepted": true, "source-save.transition": true,
-	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true,
+	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true, "files.php": true,
 	"domain-add.accepted": true, "domain-add.transition": true,
 	"domain-edit.accepted": true, "domain-edit.transition": true,
 	"domain-remove.accepted": true, "domain-remove.transition": true,
