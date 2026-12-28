@@ -3,6 +3,8 @@
 # Builds and tests one of Keelstead's PHP images for the processor of this
 # machine: packaging/php/build.sh 8.5
 # It publishes nothing. The result is the local image keelstead-php:8.5.
+# SOURCE and REVISION go into its labels: the repository and its commit. Without
+# them images.py does not publish the image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 php=${1:?expected a PHP version such as 8.5}
@@ -19,6 +21,10 @@ fi
 extensions="pdo_pgsql pgsql pdo_mysql mysqli redis-6.4.0 intl gd zip bcmath pcntl exif"
 # The official image of 8.6 comes without it.
 [ "$php" != 8.6 ] || extensions="$extensions mbstring"
+# The licences of Keelstead's files, FrankenPHP and PHP. The packages of the
+# system have their own in /usr/share/doc.
 docker build --file packaging/php/Dockerfile --tag "keelstead-php:$php" \
+  --label "org.opencontainers.image.source=${SOURCE:-}" --label "org.opencontainers.image.revision=${REVISION:-}" \
+  --label "org.opencontainers.image.licenses=AGPL-3.0-only AND MIT AND PHP-3.01" \
   --build-arg "BASE=docker.io/dunglas/frankenphp@$digest" --build-arg "EXTENSIONS=$extensions" .
 packaging/php/test.sh "keelstead-php:$php" "$php"

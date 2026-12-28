@@ -34,6 +34,20 @@ The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Dock
 KEELSTEAD_TEST_DOCKER=1 go test -count=1 -run '^TestDocker(Private|Replacement)Failure$' -v ./internal/host
 ```
 
+`python3 scripts/test_php_images.py` tests how the PHP images are saved, published and checked, with small images and a registry on this computer. Set `TEST_REGISTRY`, such as `127.0.0.1:5000`, to keep them in a real registry that you can throw away.
+
+## Publishing the PHP images
+
+The images in [packaging/php](../packaging/php/Dockerfile) run the code of sites from files. Publish them only with the owner's yes. They go to `ghcr.io/keelstead/php`. In a copy of the repository the workflow uses the account that has the copy. Sites and backups keep the full address, so it can never change for an image that is in use.
+
+1. Start the workflow **PHP images** by hand and tick its field **publish**. GitHub offers this only if the workflow file is on the default branch. Without the tick the run builds and tests the images and publishes nothing.
+2. The run tests six images, for three PHP versions on two processors, and publishes exactly these. Each PHP version gets a tag that never moves, such as `8.5.14-20261228`, and then `8.5`. If the run stops halfway, run only its failed jobs again within a day. The run refuses to change a tag that never moves.
+3. A new package is private. The owner makes it public in its settings on GitHub. This cannot be undone. **Not tried yet:** the exact names of these buttons, and whether the organization first has to allow public packages.
+4. Download `published.json` from the run and check the public images without an account: `python3 packaging/php/images.py check published.json`. A refusal with *no access* means that the package is still private.
+5. The check prints the three entries for [images.go](../internal/engine/images.go). Put them in front of older ones of the same PHP version, with the `Support` date that is there. Keelstead uses only the digest and no tag. Never remove an entry or an image that was in a release.
+
+Before step 5 Keelstead has no PHP image. The list of PHP versions on the server is empty, and a site from files is refused with *This release of Keelstead has no image for this PHP version.* If the entries are there and the package is still private, the download fails. Sites from an image are not affected.
+
 ## Licensing contributions
 
 Contributors or other applicable rights holders retain copyright in their work. The [project copyright notice](../README.md#licensing) credits the authors collectively. Contributing under the applicable license does not transfer ownership to Keelstead.
