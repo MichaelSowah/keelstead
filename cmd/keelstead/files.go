@@ -92,6 +92,7 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	flags.StringVar(&file, "zip", "", "ZIP on this server")
 	flags.StringVar(&in.Commit, "commit", "", "full ID of a commit")
 	flags.StringVar(&in.PHP, "php", "", "PHP version")
+	online := flags.Bool("online", false, "the files that are online, for another PHP image")
 	folder := func(kind string) func(string) error {
 		return func(path string) error {
 			in.Writable = append(in.Writable, management.WritableFolder{Path: path, Kind: kind})
@@ -107,6 +108,11 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	in.Source = "git"
 	if file != "" {
 		in.Source = "files"
+	}
+	if *online {
+		if in.Source, ok = "online", file == "" && in.Commit == "" && in.Writable == nil; !ok {
+			return in, "", false
+		}
 	}
 	return in, file, in.Commit == "" || host.ValidCommit(in.Commit)
 }

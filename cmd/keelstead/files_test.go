@@ -84,6 +84,10 @@ func TestFilesCommand(t *testing.T) {
 	run(1, []string{"prepare", domain}, "GitHub refuses, again at 2026-12-28T14:20:00Z", "The site is unchanged")
 	f.fail = context.Canceled
 	run(1, []string{"prepare", domain}, "Stopped")
+	f.fail = nil
+	if run(0, []string{"prepare", domain, "--online", "--php=8.6"}); f.in.Source != "online" || f.in.PHP != "8.6" {
+		t.Fatalf("%+v", f.in)
+	}
 
 	run(0, []string{"list", domain}, "ZIP files", "No checked files wait")
 	failed := management.FileCheck{ID: "two", State: "failed", File: "a.zip", Refusal: &management.CheckRefusal{Code: "archive_refused", Reason: "unsafe_name", Entry: "../a"}}
@@ -96,7 +100,45 @@ func TestFilesCommand(t *testing.T) {
 	f.page = management.SiteFiles{Reason: "files_upgrade", Upgrade: "keelstead inventory upgrade --to=33"}
 	run(1, []string{"list", domain}, "Run this first: keelstead inventory upgrade --to=33")
 	for _, args := range [][]string{{}, {"list"}, {"list", domain, "x"}, {"show", domain}, {"prepare", domain, "x"}, {"prepare", domain, "--commit=main"}, {"prepare", domain, "--zip=a", "--commit=" + commit},
+		{"prepare", domain, "--online", "--commit=" + commit}, {"prepare", domain, "--online", "--zip=a"}, {"prepare", domain, "--online", "--keep=a"},
 		{"prepare", domain, "--keep=vendor"}, {"prepare", domain, "--keep=a", "--keep=a/b"}, {"remove", domain}} {
 		run(2, args, "keelstead site files prepare DOMAIN")
+	}
+}
+
+func TestDeployPreparedFiles(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000009"
+	m := &testSites{item: site.Site{Spec: site.Spec{Domain: "shop.test", Type: "php"}}}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var out, errs bytes.Buffer
+		if got := siteCommand(append([]string{"deploy", "shop.test"}, args...), &out, &errs, m); got != want {
+			t.Fatal(args, got, out.String(), errs.String())
+		}
+		return out.String()
+	}
+	out := run(0, "--prepared="+id, "--private", "--expected-revision=3", "--root=public")
+	if !strings.HasPrefix(out, "No backup is made, and no migration or data command runs. Commands that create files do run.\n") {
+		t.Fatal(out)
+	}
+	for _, want := range []string{"Candidate: files", "Prepared files: digest", "Commit: " + id + " of acme/shop", "No public route created."} {
+		if !strings.Contains(out, want) {
+			t.Fatal(out)
+		}
+	}
+	run(2, "--prepared="+id, "--dry-run")
+	run(2, "--prepared=one", "--private")
+	run(2, "--prepared="+id, "--private", "--image=x")
+	run(2, "--prepared="+id, "--private", "--dir=/srv")
+	run(1, "--prepared="+id, "--private")
+
+	// The commands that create files ran at the start of the version.
+	m.item.Candidate = site.Candidate{ID: id, Step: "ready", Tree: site.Tree{Files: "digest"}}
+	for _, files := range []bool{true, false} {
+		var text, errs bytes.Buffer
+		if got := siteCommand([]string{"activate", "shop.test", "--candidate=" + id, "--local"}, &text, &errs, m); got != 0 || strings.HasPrefix(text.String(), "No backup is made, and no migration or data command runs.\n") != files {
+			t.Fatal(got, text.String(), errs.String())
+		}
+		m.item.Candidate, m.item.Revision = site.Candidate{ID: id, Step: "ready"}, 0
 	}
 }

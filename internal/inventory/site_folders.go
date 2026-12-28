@@ -81,22 +81,73 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 	if err := site.ValidFolders(folders, item.Active.Folder); err != nil {
 		return err
 	}
-	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error {
-		if _, err := tx.Exec("UPDATE site_folders SET listed=0 WHERE site_id=?", item.ID); err != nil {
+	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error { return listFolders(tx, item.ID, append([]SiteFolder{}, list...)) })
+}
+
+// listFolders does nothing for a nil list.
+func listFolders(tx *sql.Tx, siteID string, list []SiteFolder) error {
+	if list == nil {
+		return nil
+	}
+	if _, err := tx.Exec("UPDATE site_folders SET listed=0 WHERE site_id=?", siteID); err != nil {
+		return err
+	}
+	for _, f := range list {
+		leave, err := json.Marshal(append([]string{}, f.LeaveOut...))
+		if err != nil {
 			return err
 		}
-		for _, f := range list {
-			leave, err := json.Marshal(append([]string{}, f.LeaveOut...))
-			if err != nil {
-				return err
-			}
-			if err = change(tx, `INSERT INTO site_folders(site_id,path,kept,listed,leave_out) VALUES(?,?,?,1,?)
- ON CONFLICT(site_id,path,kept) DO UPDATE SET listed=1,leave_out=excluded.leave_out`, item.ID, f.Path, f.Kept, string(leave)); err != nil {
-				return err
-			}
+		if err = change(tx, `INSERT INTO site_folders(site_id,path,kept,listed,leave_out) VALUES(?,?,?,1,?)
+ ON CONFLICT(site_id,path,kept) DO UPDATE SET listed=1,leave_out=excluded.leave_out`, siteID, f.Path, f.Kept, string(leave)); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
+}
+
+// ErrSavedFiles says that the folders or commands of a next version are not the
+// ones that are saved for the site.
+var ErrSavedFiles = errors.New("the writable folders or the file commands of this site changed; review the deployment again")
+
+// checkSavedFiles compares them in the transaction that records the version. As
+// long as firstFolders applies, the version brings the list.
+func checkSavedFiles(tx *sql.Tx, siteID string, t site.Tree) error {
+	settled, err := foldersSettled(tx, siteID)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query("SELECT path,kept,listed FROM site_folders WHERE site_id=?", siteID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var list []site.Folder
+	for rows.Next() {
+		var f site.Folder
+		listed := false
+		if err = rows.Scan(&f.Path, &f.Kept, &listed); err != nil {
+			return err
+		}
+		if listed {
+			list = append(list, f)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if settled && site.EncodeFolders(list) != t.Folders {
+		return ErrSavedFiles
+	}
+	commands, approved := "", true
+	err = tx.QueryRow(`SELECT COALESCE(f.commands,''),s.approved AND COALESCE(f.approved,1) FROM command_sets s
+ LEFT JOIN file_command_sets f ON f.site_id=s.site_id AND f.number=s.number WHERE s.site_id=? ORDER BY s.number DESC LIMIT 1`, siteID).Scan(&commands, &approved)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if commands != t.Commands || commands != "" && !approved {
+		return ErrSavedFiles
+	}
+	return nil
 }
 
 // ForgetFolder ends the record of a kept folder that is not on the list, when
@@ -128,8 +179,10 @@ func (s *Store) folderJob(item site.Site, op string, save func(*sql.Tx) error) e
 
 // foldersSettled reports whether the list belongs to the site: a version was
 // online, or somebody saved it. Until then a new version brings its own list.
-func foldersSettled(tx *sql.Tx, siteID string) (settled bool, err error) {
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
+func foldersSettled(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, siteID string) (settled bool, err error) {
+	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
  OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&settled)
 	return
 }
@@ -177,6 +230,10 @@ func firstFolders(tx *sql.Tx, siteID string, c site.Candidate, leaveOut map[stri
 	_, err = tx.Exec("DELETE FROM site_folders WHERE site_id=? AND listed=0 AND made_at IS NULL", siteID)
 	return err
 }
+
+// FoldersSettled says that a next version has to take the saved list: one is
+// online, or somebody saved it.
+func (s *Store) FoldersSettled(siteID string) (bool, error) { return foldersSettled(s.db, siteID) }
 
 // missingFolders returns those of a version that the site never had. A version
 // from staging can bring some. A kept one must fit beside the list, or the next

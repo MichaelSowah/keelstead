@@ -111,8 +111,8 @@ func newFilesLab(t *testing.T) *filesLab {
 
 var twoFolders = []site.Folder{{Path: "storage", Kept: true}, {Path: "bootstrap/cache"}}
 
-// commitOf publishes a small project and returns it as a version. All have the
-// same image.
+// commitOf publishes a small project whose packages came from Composer, and
+// returns it as a version. All have the same image.
 func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) site.Release {
 	t.Helper()
 	d, err := tree.Begin(m.host.treeRoot())
@@ -122,6 +122,7 @@ func commitOf(t *testing.T, m SiteManager, page string, folders ...site.Folder) 
 	}
 	must(t, d.Folder("storage/framework/views/"+page))
 	must(t, d.Link("public/storage", "../storage/app"))
+	d.Installed()
 	digest, err := d.Publish(t.Context())
 	must(t, err)
 	if folders == nil {
@@ -500,7 +501,10 @@ func TestFolderNamesOfOurOwn(t *testing.T) {
 }
 
 // Their limits are longer than that of any start.
-var cacheCommands = site.EncodeCommands([]site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}})
+var (
+	cacheList     = []site.Command{{Text: "php artisan config:cache", Limit: 30}, {Text: "php artisan view:cache", Limit: 30}}
+	cacheCommands = site.EncodeCommands(cacheList)
+)
 
 // Commands that create files always have an open job, their own time, and the
 // folders of the version. Whatever starts the version adds that time.
@@ -1085,9 +1089,14 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.docker.deploy.versions = nil
 	made = 0
 
+	// Production takes the files, with its own folders and commands.
+	prod = applyDeployment(t, h.SiteManager, prod, management.SaveFolders, management.Selection{Folders: management.FolderRows(twoFolders)})
+	set := projectSet()
+	set.Files = cacheList
+	h.save(t, prod.Domain, set)
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
-	if len(p.Commands) != 3 {
+	if len(p.Commands) != 5 || !p.Commands[0].File {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
 	}
 	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
@@ -1114,9 +1123,10 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 		}
 	}
 
-	// Without saved commands the new version itself makes its folders.
+	// Without other commands the new version itself makes its folders.
+	h.save(t, prod.Domain, site.CommandSet{Files: cacheList})
 	// Another promotion needs a new copy. The lab only says that there is one.
-	labSQL(t, h.SiteManager, "DELETE FROM command_sets WHERE site_id='"+prod.ID+"'; UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
+	labSQL(t, h.SiteManager, "UPDATE clone_baselines SET revision="+fmt.Sprint(now.Revision)+",deployment_id='"+now.Active.ID+"',release_id='"+now.Active.ReleaseID+"' WHERE job_id='"+stage.now().BaselineID+"'")
 	four := commitOf(t, h.SiteManager, "four")
 	four.Image, four.Tree.Commands = prod.Active.Image, cacheCommands
 	_, err = stage.launch(four)
@@ -1134,7 +1144,7 @@ func TestPrepareFilesEntry(t *testing.T) {
 	good := FileSource{Origin: "ci", Revision: strings.Repeat("a", 40), Size: 3, SHA256: strings.Repeat("b", 64)}
 	body := strings.NewReader("abc")
 	for name, change := range map[string]func(*FileSource){
-		"origin": func(f *FileSource) { f.Origin = "ftp" }, "commit": func(f *FileSource) { f.Revision = "main" },
+		"origin": func(f *FileSource) { f.Origin = "ftp" }, "GitHub": func(f *FileSource) { f.Origin = "github" }, "commit": func(f *FileSource) { f.Revision = "main" },
 		"no commit": func(f *FileSource) { f.Revision = "" }, "size": func(f *FileSource) { f.Size = 0 },
 		"too large": func(f *FileSource) { f.Size = maxArchive + 1 }, "digest": func(f *FileSource) { f.SHA256 = strings.Repeat("B", 64) },
 	} {

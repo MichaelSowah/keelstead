@@ -138,7 +138,7 @@ func Load(ctx context.Context, root string, src io.Reader, name string) error {
 		return err
 	}
 	defer d.Discard()
-	_, err = readStream(ctx, src, name, func(e Entry, file io.Reader) error {
+	l, err := readStream(ctx, src, name, func(e Entry, file io.Reader) error {
 		switch e.Kind {
 		case Folder:
 			return d.Folder(e.Path)
@@ -149,6 +149,9 @@ func Load(ctx context.Context, root string, src io.Reader, name string) error {
 	})
 	if err != nil {
 		return err
+	}
+	if l.Installed {
+		d.Installed()
 	}
 	got, err := d.Publish(ctx)
 	if err == nil && got != name {
@@ -177,7 +180,7 @@ func locked(dir string, alone bool) (*os.File, error) {
 	return f, nil
 }
 
-// Hold keeps Remove away from a tree until release, also in another program. It
+// Hold keeps TakeAway away from a tree until release, also in another program. It
 // is for whoever needs the files without a version that names them.
 func Hold(ctx context.Context, root, name string) (release func(), err error) {
 	app, err := Dir(root, name)
@@ -211,27 +214,4 @@ func Hold(ctx context.Context, root, name string) (release func(), err error) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-}
-
-// Remove deletes a tree that nothing names any more. It leaves one that
-// somebody holds, and says so.
-func Remove(root, name string) (gone bool, err error) {
-	app, err := Dir(root, name)
-	if err != nil {
-		return false, err
-	}
-	dir := filepath.Dir(app)
-	f, err := locked(dir, true)
-	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
-	}
-	if err != nil || f == nil {
-		return false, err
-	}
-	defer f.Close()
-	// Without its list a tree that is only half there never counts as complete.
-	if err = os.Remove(filepath.Join(dir, listFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
-	}
-	return true, os.RemoveAll(dir)
 }

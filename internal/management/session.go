@@ -247,6 +247,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Check)
 		case CommitsLookup:
 			_ = enc.Encode(res.Commits)
+		case PHPInstall:
+			_ = enc.Encode(res.PHP)
 		case "files":
 			_ = enc.Encode(res.Files)
 		case "access":

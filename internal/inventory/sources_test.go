@@ -68,7 +68,13 @@ func TestPreparedFiles(t *testing.T) {
 	if len(list) != PreparedPerSite || list[0].ID != ids[2] || list[1].ID != ids[1] || list[0].Files != digestOf("c") || list[0].Created == "" {
 		t.Fatal(list)
 	}
-	begun(t, s, shop.Domain, "d")
+	starts := reload(t, s, shop.Domain)
+	starts.Candidate, err = s.BeginRelease(starts, commit("d"), 0)
+	workerCheck(t, err)
+	if open, err := s.OpenTrees(ctx); err != nil || !slices.Equal(open, []string{digestOf("b"), digestOf("c"), digestOf("d")}) {
+		t.Fatal(open, err)
+	}
+	readied(t, s, starts)
 	names, err := s.NamedTrees(ctx)
 	workerCheck(t, err)
 	if want := []string{digestOf("b"), digestOf("c"), digestOf("d")}; !slices.Equal(names, want) {

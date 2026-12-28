@@ -65,3 +65,105 @@ Times are UTC. Command limits are in minutes, worker drains in seconds.
   `clockBackUntil` says when jobs start again after the server's clock went back.
 - A run or a result has `outputCut` when only the last part was kept.
 - Output is text. An unknown reason or refusal shows a general sentence.
+
+## v0.4.5
+
+The connected console supplies the project adapter in place of the review's
+`review/projects.js`. The optional `s.projects` handles shared dialogs and
+server lists. Pass busy, loading, done and error with each applicable model.
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 1 | CreateSite, RepositoryFields and ProjectFiles take form.source, repository, branch, projectFolder, file, version and model.upload with sent, size and state, plus privateMissing. | upload(File) starts and upload() resumes. cancelUpload, check, reset, addToken. The review uses only the file name and size. |
+| 2 | FileCheck takes model.step, busy, stopped, error (code and context) and result with commit or file, bytes, count, vendor, packages, migrations, notices and suggestions. | stop, addVariables(names), addToken(kind, name, only). Check again uses the same check callback. |
+| 3 | WritableFolders takes root, modelValue rows (path, kind, leaveOut, bytes, used, public) and model.unused in Settings. | update:modelValue in Add site. save(rows), deleteData({path, password}) and close in Settings. |
+| 4 | CommandFields, CommandList, Commands and CommandResults add fileCommands to the saved set. Execution rows are marked fileCommand and appear before migration and data commands. | update:modelValue and save on the existing form, with one password. File commands are required on deployment. |
+| 5 | DeployUpdate uses plan.project, form.commit, commits, checked, refresh state, result and the existing command and backup plan. The history uses release.commit, file and kept. | refresh plus screen 1 and 2 events, flow.deploy and clone with prepared files. ProjectDialogs uses recovery.output and empty() for file_command_failed. |
+| 6 | ReleaseSource takes project.source, repository, branch, projectFolder and model with edit(), done and error. | edit, save with source fields and password. |
+| 7 | RuntimeSettings and Dashboard use project, version and newerImage (from, to). ProjectDialogs uses versionDialog.form and model with screen 2. | version opens the form. check, stop, apply(stage, {prepared}) for Deploy or Try in staging. |
+| 8 | AccessSecrets takes enabled, github and composer rows, plus dialog with kind, action, row and error. | open, enable, close, submit(kind, action, fields). Fields contain id, owner or host, optional username and token, password and code. |
+| 9 | PhpRuntimes takes rows with version, supportUntil, imageDate, sites and state plus the available site choices. | install(version), use(siteId, version). |
+
+All project forms can receive locked (a sentence) and lockCommand (optional).
+Keep the existing Runtimes table when the projects adapter is missing. Use
+ISO 8601 UTC for commit.at, retryAt, lastCheck and checked. Limits and measured
+sizes are bytes, durations are seconds. FileCheck uses result.notices keyed by
+notice name. suggestions.folders and suggestions.fileCommands apply to any
+preset. upload.error belongs to the transfer. The prepared field in submit,
+deploy, apply and the final clone argument is result.id. For missing variables,
+call project.addVariables(names) or projects.addVariables(site, names).
+
+Keep versionDialog.model while checking. busy covers the check, applying
+covers the switch and applyError explains a refused switch. A recovery job
+can reopen RollbackRecovery with output, busy, error and done. Its empty
+event is the confirmation. AccessSecrets supplies onlyHost: true for a
+downloads-only Composer entry. Release history passes the old release as
+deploy(site, release) to select a commit or ask for a replacement ZIP.
+
+The plan uses 100 MiB for the ZIP cap and PHP 8.5 by default. File commands
+rebuild missing or changed caches. A rollback can reuse existing folders.
+File scenarios in Design review simulate refusals, loss of connection, changed
+settings and rollback failure. Use a repository containing “private” for the
+token path, code 123456 and test credentials only. No archive is read, no
+command is run and no token is stored.
+
+## v0.4.6
+
+The review adapter lives in `review/ci.js` and `review/php.js`. Site 101
+has files, a key installed by hand, a skipped command list and staging with
+different PHP limits. Site 102 has a stopped key, a waiting key whose private
+half is gone and a failed migration. Site 104 shows completed commands. Site
+105 shows PHP settings controlled by the image.
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 10 | CiDeployment opens CiSetup with `curr.ci` keyed by `curr.id`. The page supplies kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, settingsURL, localCommand, upgradeCommand, runCommands, lastUse, reason, manual, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, manual, endsAt, lastUse, install and remove. | makeKey and addKey emit {name, publicKey} and a failure callback. discard, stop and allow carry a key. setAddress sends {host, port} on blur or Enter. setRunCommands sends a boolean. close returns to Deployments. guard supplies the navigation check. |
+| 11 | CiAccess takes sites for the site picker and a separate `keys` list from `s.ci.keys`. Each key includes siteId and siteName. The server model supplies loading, busy and error. The Integrations link opens Server → Settings → CI access. | open(site), stop(site, key), allow(site, key) and discard(site, key). Add opens the same setup for the selected site. |
+| 12 | RuntimeSettings passes `curr.ops.php` as phpModel to PhpSettings. rows has threads, scriptMemory, executionTime, inputTime, inputVars, uploadLimit, postLimit, opcache and directives. Each row supplies active, editable, reason, kind and applicable unit, min and max. The model provides allowed (name, kind, min, max, unit and options), serverMemory, opcacheMemory, tmpMemory, siteMemory, routePath, routeLimitBytes (null for no limit), loading, busy, error and done. | edit, editing(boolean), save(values) and routing. RuntimeSettings forwards editPhp and savePhp to `curr.ops.php.edit()` and `save(values)`. routing opens the site's Routing page. Pass `phpReview: phpFacts(site, target.phpSettings)` to the confirmation for rollback and promotion. PhpReview renders changes and memory (text and over) using today's site limit. |
+| 13 | Release history uses release.ci. CommandResults reads keyName, optional commit, ci_skipped_commands, commands, reason and backupID on the site, job or release. | switch opens CI at the command permission. migration opens Migrations. backup opens the site's backups. |
+
+### Adapter for the connected console
+
+- The site route `#/site/<id>/deployments/ci` sets `s.ci.page` to true. The optional
+  suffix `/commands` sets `s.ci.focus` to true to focus the command switch.
+  `s.ci.open(site, focus = false)` chooses this route. Clear page and focus on exit.
+- `s.ci.generate()` returns {privateKey, publicKey} or a promise of that pair.
+  A missing generator, a generation error or page `manual: true` offers the local
+  command. Key `manual: true` means the operator already has the private half
+  and can still see the install command on a later visit.
+- `s.ci.create(site, {name, publicKey}, manual = false)` sets busy until it
+  supplies created and the matching key in keys, or error on refusal. A rejected
+  promise or false also restores the form. The private half stays in CiSetup.
+  The model may be replaced on refresh. Use ISO 8601 UTC for lastUse and endsAt.
+- `s.ci.setAddress(site, {host, port})` refreshes the host, numeric port and
+  values together. Copy stays disabled while the edited address differs.
+  `s.ci.discard(site, key)` removes a waiting key.
+- `s.ci.confirm(site, action, key?)` opens `s.ci.dialog` using
+  `ciDialog(action, key)` for title, submit, text and password. Add site
+  (display name), busy, error, done and `send({password?})`. CiConfirm emits
+  submit and close. On close set dialog to null. Allow and enable require a
+  password. Stop and disable require confirmation only.
+- CiSetup registers `s.ci.beforeLeave(next)` while mounted. Call it before
+  leaving the route, including browser history navigation. When it returns
+  true, keep the current view until the user confirms and it calls next.
+  A tab close or reload uses the browser's own confirmation.
+- Each model can supply locked (a sentence) and optional lockCommand. PHP
+  directive entries are {name, value}. A switch takes a boolean, a number
+  takes an integer in the specified unit, and a text or choice takes a string.
+  POST limits are in MiB. Routing supplies the path and its byte limit.
+
+The browser generator is an injected function. The review returns a **nonworking**
+example pair. The private example lives only in CiSetup until hidden or the
+view closes. For integration, supply a browser-side OpenSSH generator and
+refresh key state from the server. The review simulates installation after
+5.5 seconds. CI scenarios can keep a key waiting or show the manual fallback.
+No SSH action runs. The example workflow downloads locally and contains no
+credential. The install, remove and upgrade strings are illustrative. Supply
+the definitive commands and workflow with the connected model.
+
+The approved plan keeps file commands running even when CI data commands
+are off. Only pushes that run data commands need the corresponding backup.
+PHP size limits use MiB. The review uses the browser time zone list plus UTC.
+The connected server should supply PHP's exact list. PHP settings have their
+own save and restart form in Runtime so the general Save for later action
+cannot defer them.

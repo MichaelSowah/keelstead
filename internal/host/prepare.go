@@ -15,7 +15,8 @@ const maxArchive = 100 << 20
 
 // FileSource describes files on their way to a site.
 type FileSource struct {
-	// Origin is zip, github or ci.
+	// Origin is zip or ci. Only what the agent itself downloads is from github:
+	// such a commit counts as one of the repository from then on.
 	Origin string
 	// Revision is the commit, 40 or 64 lowercase hexadecimal characters. A ZIP
 	// can have none.
@@ -44,7 +45,7 @@ func ValidCommit(id string) bool { return sourceCommit.MatchString(id) }
 
 func (f FileSource) validate() error {
 	switch {
-	case f.Origin != "zip" && f.Origin != "github" && f.Origin != "ci",
+	case f.Origin != "zip" && f.Origin != "ci",
 		f.Revision == "" && f.Origin != "zip", f.Revision != "" && !sourceCommit.MatchString(f.Revision),
 		!sourceSum.MatchString(f.SHA256), f.Size <= 0:
 		return errors.Join(agent.Refusal("invalid"), errors.New("expected an origin, a commit, a size and a SHA-256"))

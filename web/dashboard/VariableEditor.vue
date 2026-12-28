@@ -12,7 +12,7 @@ const { site, item, removing } = flow.variable
 const idle = site.stopped || site.registered
 const busy = ref(false)
 const restartBlocked = computed(() => !idle && flow.deploying(site))
-const name = ref(item?.name || '')
+const name = ref(item?.name || flow.variable.names?.[0] || '')
 const appKey = computed(() => site.settings['Build preset'] === 'Laravel' && name.value.trim() === 'APP_KEY')
 const type = ref(item && !item.secret ? 'Setting' : 'Secret')
 const value = ref(item?.value ?? '')
@@ -88,6 +88,7 @@ async function save(restart) {
           <UButton variant="link" class="ic" aria-label="Close" @click="close"><Icon name="x" /></UButton>
         </div>
         <template v-if="!removing">
+          <p v-if="flow.variable.names?.length">Missing variables · {{ flow.variable.names.join(', ') }}</p>
           <label
             >Name<UInput
               v-model="name"

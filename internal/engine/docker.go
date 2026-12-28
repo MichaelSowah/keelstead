@@ -110,6 +110,22 @@ func (d *Docker) LocalImage(ctx context.Context, image, recorded string) error {
 	return err
 }
 
+// HasImage reports an image that is on this server and passes the checks of a
+// fresh pull.
+func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
+	if err := site.Image(image); err != nil {
+		return false, err
+	}
+	if _, err := d.api.ImageInspect(ctx, image); err != nil {
+		if errdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, err := d.verifiedID(ctx, image)
+	return err == nil, err
+}
+
 func (d *Docker) verifiedID(ctx context.Context, image string) (string, error) {
 	result, err := d.inspectPulled(ctx, image, image)
 	if err != nil {

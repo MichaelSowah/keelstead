@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -34,6 +35,7 @@ type candidateEngine interface {
 	Inspect(context.Context, site.Site) (site.Runtime, error)
 	Stop(context.Context, site.Site) error
 	Logs(context.Context, site.Site, int, bool, io.Writer, []string) error
+	UsedFolders(context.Context) ([]engine.UsedFolder, error)
 	Close() error
 }
 
@@ -183,6 +185,13 @@ func folderRefusal(err error) error {
 	return err
 }
 
+func savedRefusal(err error) error {
+	if errors.Is(err, inventory.ErrSavedFiles) {
+		return errors.Join(agent.Refusal("stale_plan"), err)
+	}
+	return err
+}
+
 func (m SiteManager) requireServices() error {
 	for _, check := range m.services() {
 		if check.Err != nil {
@@ -244,7 +253,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	}
 	s.Candidate, err = db.BeginRelease(s, r, expected)
 	if err != nil {
-		return site.Candidate{}, err
+		return site.Candidate{}, savedRefusal(err)
 	}
 	return m.launch(ctx, db, docker, s, tested)
 }

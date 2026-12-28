@@ -121,7 +121,7 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		p.Publish = s.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
-	p.CurrentCode, p.TargetCode = codeOf(s.Active), codeOf(previous)
+	p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(previous)
 	p.TargetAt, e = db.Published(s.ID, rev)
 	if e != nil {
 		return p, e
@@ -168,6 +168,10 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	}
 	if errors.Is(checkHealthPath(s, s.As(previous).Health), errRuleHealth) {
 		p.Refusal = string(errRuleHealth)
+		return p, nil
+	}
+	if !m.hasFiles(previous.Tree) {
+		p.Refusal = string(site.FilesMissing)
 		return p, nil
 	}
 	p.Eligible = true

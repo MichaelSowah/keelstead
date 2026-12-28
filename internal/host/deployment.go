@@ -5,6 +5,8 @@ package host
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -13,6 +15,7 @@ import (
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
@@ -92,11 +95,27 @@ func releaseDigest(c site.Candidate) string {
 }
 
 // codeOf is nil for a finished image, whose digest says it all.
-func codeOf(c site.Candidate) *management.Code {
+func (m SiteManager) codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
+	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
+	for _, p := range m.phpImages() {
+		if p.Image == c.Image {
+			code.PHP = p.PHP
+		}
+	}
+	return code
+}
+
+// hasFiles says whether the prepared files of a version are still here. An
+// image has its own.
+func (m SiteManager) hasFiles(t site.Tree) bool {
+	if t.Files == "" {
+		return true
+	}
+	_, err := tree.Read(m.host.treeRoot(), t.Files)
+	return err == nil
 }
 
 func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {
@@ -189,7 +208,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		b.Pair = pair
 		op = management.StageVerb(op)
-		if op == "activate" && in.Visibility != "local" || op == "approve-repository" && in.Repository != source.Repository || op == "launch" && s.Container() && (s.Repository != source.Repository || s.Revision == 0 && in.Digest != releaseDigest(source.Active)) {
+		if op == "activate" && in.Visibility != "local" || op == "approve-repository" && in.Repository != source.Repository || op == "launch" && s.Container() && (s.Repository != source.Repository || s.Revision == 0 && in.Prepared == "" && in.Digest != releaseDigest(source.Active)) {
 			return p, stale
 		}
 		p.Baseline = s.BaselineID
@@ -289,8 +308,35 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			owner, next.Folder, next.Files = source, source.Active.Folder, source.Active.Files
+			next.Tree = source.Active.Tree.Choice()
+			p.TargetCode = m.codeOf(source.Active)
+			if next.FromFiles() && in.Prepared == "" {
+				own, e := source.Active.WritableFolders()
+				if e == nil {
+					e = nextSettings{Folders: management.FolderRows(own), commands: next.Tree.Commands}.review(&p)
+				}
+				if e != nil {
+					return p, e
+				}
+			}
 		} else if !stage && s.Revision > 0 && next.Folder != s.Active.Folder {
 			return p, folderRefusal(site.FolderStaging)
+		}
+		if in.Prepared != "" {
+			f, e := m.stageFiles(ctx, db, source, s, in.Prepared)
+			var saved map[string]site.Setting
+			if e == nil {
+				saved, e = db.Settings(s, s.Config, nil)
+			}
+			if e == nil {
+				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
+			}
+			if e != nil {
+				return p, e
+			}
+			next.Image, next.Tree = f.image.Image, f.tree
+			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
+			_, in.Digest, _ = strings.Cut(next.Image, "@")
 		}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
@@ -322,7 +368,27 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "update":
-		if e := updateReview(s, in.Digest); e != nil {
+		if in.Prepared == "" && s.Active.FromFiles() {
+			return p, folderRefusal(site.FilesOnly)
+		}
+		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files, Serving: in.Answers()}
+		image := s.Repository + "@" + in.Digest
+		if in.Prepared != "" {
+			f, e := m.chosenFiles(ctx, db, s, in.Prepared)
+			var saved map[string]site.Setting
+			if e == nil {
+				saved, e = db.Settings(s, s.Config, nil)
+			}
+			if e == nil {
+				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
+			}
+			if e != nil {
+				return p, e
+			}
+			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
+			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
+		}
+		if e := updateReview(s, image); e != nil {
 			return p, e
 		}
 		if in.Backup || in.Migrate {
@@ -330,7 +396,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 		}
-		next := site.Candidate{Folder: chosenFolder(s, nil), Files: s.Active.Files, Serving: in.Answers()}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
 		}
@@ -340,7 +405,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := m.reviewFolder(&p, db, s, s, next); e != nil {
 			return p, e
 		}
-		p.Release = in.Digest
+		_, p.Release, _ = strings.Cut(image, "@")
 		ready, e := db.SetupsReady()
 		if e != nil {
 			return p, e

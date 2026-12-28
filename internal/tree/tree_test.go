@@ -424,9 +424,24 @@ func TestInvisibleCharacters(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for _, r := range []rune{0x202a, 0x202d, 0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c, 0xfeff, 0x00ad, 0x2060, 0x2028, 0x2029, 0xfff9, 0xe0001, 0xe0061} {
-		if ValidName("a"+string(r)+"b") == nil {
+	for _, r := range []rune{0x202a, 0x202d, 0x202e, 0x2066, 0x2069, 0x200e, 0x200f, 0x061c} {
+		if ValidName("a"+string(r)+"b") == nil || ValidName("src/vendor/a"+string(r)+"b") == nil || ValidName("vendor"+string(r)+"/a") == nil {
 			t.Errorf("accepts %U", r)
+		}
+		// Nobody can change the files of a package.
+		if err := ValidName("vendor/acme/tests/a" + string(r) + "b"); err != nil {
+			t.Error(err)
+		}
+	}
+	// Whoever shows a name replaces them, see archive.Shown.
+	for _, r := range []rune{0xfeff, 0x00ad, 0x2060, 0x2028, 0x2029, 0xfff9, 0xe0001, 0xe0061} {
+		if err := ValidName("a" + string(r) + "b"); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, name := range []string{"vendor/a\x00b", "vendor/a\nb", "vendor/a\u0085b", "vendor/../a", `vendor/a\b`, "vendor/a\xffb"} {
+		if ValidName(name) == nil {
+			t.Errorf("accepts %q", name)
 		}
 	}
 }

@@ -51,6 +51,15 @@ func zipFiles(t *testing.T, files map[string]string) []byte {
 	return b.Bytes()
 }
 
+func (x *sourceLab) sql(t *testing.T, query string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", x.host.database())
+	must(t, err)
+	defer db.Close()
+	_, err = db.Exec(query, args...)
+	must(t, err)
+}
+
 // age makes a waiting folder older than a day.
 func (x *sourceLab) age(t *testing.T, name string) {
 	t.Helper()
@@ -339,7 +348,7 @@ func TestCheckOfAZip(t *testing.T) {
 	if c.State != "ready" || c.Site != "" || len(x.prepared(t)) != 1 || len(x.trees(t)) != 1 {
 		t.Fatalf("%+v", c)
 	}
-	must(t, x.UploadCancel(t.Context(), upload))
+	x.clear(t)
 	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
 	}
@@ -737,6 +746,7 @@ func TestCheckAfterAPowerCut(t *testing.T) {
 	if again := x.checked(t, env, in); again.State != "ready" {
 		t.Fatalf("%+v", again.Refusal)
 	}
+	x.clear(t)
 	// A folder without a record is one that was just made.
 	must(t, os.Mkdir(filepath.Join(x.host.incoming(), checkPrefix+uuid.NewString()), 0700))
 	must(t, os.Mkdir(filepath.Join(x.host.incoming(), uploadPrefix+uuid.NewString()), 0700))
@@ -746,9 +756,8 @@ func TestCheckAfterAPowerCut(t *testing.T) {
 	}
 }
 
-// Two ZIP files can wait on the server. One that a check of a saved site has
-// used is not needed any more. The form of a new site can still change its mind.
-func TestUploadIsFreed(t *testing.T) {
+// A ZIP can be checked again, whatever its check said and for whom.
+func TestUploadStaysAfterItsCheck(t *testing.T) {
 	x := newSourceLab(t)
 	env := x.now().ID
 	waits := func(id string) bool { _, err := x.Upload(t.Context(), id); return err == nil }
@@ -756,18 +765,17 @@ func TestUploadIsFreed(t *testing.T) {
 	if c := x.checked(t, "", in); c.State != "ready" || !waits(in.Upload) {
 		t.Fatalf("%+v", c)
 	}
-	// After a refusal the same file can be checked with other choices.
 	in.Writable = []management.WritableFolder{{Path: "b", Kind: "kept"}}
 	if c := x.checked(t, env, in); c.State != "failed" || !waits(in.Upload) {
 		t.Fatalf("%+v", c)
 	}
 	in.Writable = nil
-	if c := x.checked(t, env, in); c.State != "ready" || waits(in.Upload) {
+	if c := x.checked(t, env, in); c.State != "ready" || !waits(in.Upload) {
 		t.Fatalf("%+v", c)
 	}
 	// Also when the files were there from an earlier check.
 	in.Upload = x.upload(t, zipFiles(t, map[string]string{"a.php": "x", "b": "x"}))
-	if c := x.checked(t, env, in); c.State != "ready" || waits(in.Upload) {
+	if c := x.checked(t, env, in); c.State != "ready" || !waits(in.Upload) {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -1078,8 +1086,8 @@ func TestCommits(t *testing.T) {
 	}
 	older(commitsAge)
 	asked = len(x.hub.Asked())
-	if _, err = x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) == asked {
-		t.Fatal("never asks again", err)
+	if again, err := x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) != asked+1 || !reflect.DeepEqual(again.Items, list.Items) || again.CheckedAt == "" {
+		t.Fatal("not one request for a branch that did not move", x.hub.Asked()[asked:], err)
 	}
 	// Another source has another list at once.
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "gone"})

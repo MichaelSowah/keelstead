@@ -44,6 +44,9 @@ type upload struct {
 	Begun    time.Time
 	// SHA256 is set once everything is there and was compared.
 	SHA256 string `json:",omitempty"`
+	// Checked is set by the first check that ended. The ZIP stays for another
+	// one, but not in the way of a new ZIP.
+	Checked bool `json:",omitempty"`
 
 	dir  string
 	sent int64
@@ -140,7 +143,10 @@ func (m SiteManager) UploadBegin(ctx context.Context, in management.UploadInput)
 		return out, err
 	}
 	open := 0
-	var idle upload
+	var over upload // The one that makes room.
+	before := func(a, b upload) bool {
+		return a.Checked != b.Checked && a.Checked || a.Checked == b.Checked && a.last.Before(b.last)
+	}
 	for _, u := range list {
 		if u.Begun.IsZero() {
 			if err = os.RemoveAll(u.dir); err != nil {
@@ -149,15 +155,15 @@ func (m SiteManager) UploadBegin(ctx context.Context, in management.UploadInput)
 			continue
 		}
 		open++
-		if time.Since(u.last) >= uploadIdle && (idle.dir == "" || u.last.Before(idle.last)) {
-			idle = u
+		if (u.Checked || time.Since(u.last) >= uploadIdle) && (over.dir == "" || before(u, over)) {
+			over = u
 		}
 	}
 	if open >= maxUploads {
-		if idle.dir == "" {
+		if over.dir == "" {
 			return out, agent.Refusal("upload_limit")
 		}
-		if err = os.RemoveAll(idle.dir); err != nil {
+		if err = os.RemoveAll(over.dir); err != nil {
 			return out, err
 		}
 	}
@@ -280,6 +286,23 @@ func (m SiteManager) UploadFinish(ctx context.Context, id string, in management.
 		return out, errors.Join(agent.Refusal("wrong_sum"), os.RemoveAll(u.dir))
 	}
 	return u.view(), checkRefusal(u.save())
+}
+
+// uploadChecked says that a check of it ended.
+func (m SiteManager) uploadChecked(ctx context.Context, id string) error {
+	u, done, err := m.host.openUpload(ctx, id)
+	if errors.Is(err, site.ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer done()
+	if u.Checked {
+		return nil
+	}
+	u.Checked = true
+	return u.save()
 }
 
 // UploadCancel removes it at once. One that is gone is as good.

@@ -105,9 +105,11 @@ func (m SiteManager) ManagementCommits(ctx context.Context, id string, now, secr
 	if last.source != source || time.Since(last.at) >= limit {
 		ctx, cancel := context.WithTimeout(ctx, lookupTime)
 		defer cancel()
-		last = commitAnswer{source: source}
+		if last.source != source {
+			last = commitAnswer{source: source}
+		}
 		err = m.ask(ctx, source.Repository, secrets, func(c github.Client, token string) (e error) {
-			last.commits, e = c.Newest(ctx, source.Repository, source.Branch, token)
+			last.commits, e = c.Newest(ctx, source.Repository, source.Branch, token, last.commits)
 			return
 		})
 		if err != nil {

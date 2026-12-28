@@ -83,11 +83,10 @@ func (m SiteManager) ManagementAccess(ctx context.Context) (out management.Acces
 				row.CheckedAt = utc(a.Checked)
 			}
 			if a.Kind == inventory.AccessComposer {
-				user, token, e := m.accessLogin(db, a)
+				// One that cannot be decrypted any more is only without its user name,
+				// so that it can still be replaced or removed.
+				user, token, _ := m.accessLogin(db, a)
 				clear(token)
-				if e != nil {
-					return e
-				}
 				row.Username = user
 			}
 			out.Items = append(out.Items, row)

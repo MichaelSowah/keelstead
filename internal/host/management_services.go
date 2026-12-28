@@ -130,7 +130,9 @@ func (m SiteManager) ManagementServices(ctx context.Context) (out management.Ser
 		}
 	}
 	out.DatabaseEngines = databaseEngines(out.Services)
-	out.Runtimes, err = m.runtimesInUse(ctx)
+	if out.Runtimes, err = m.runtimesInUse(ctx); err == nil {
+		out.PHPVersions, err = m.PHPImages(ctx)
+	}
 	return
 }
 

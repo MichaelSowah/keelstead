@@ -44,7 +44,7 @@ func validTree(item site.Site, c site.Candidate) error {
 }
 
 // Save the files in the transaction that creates their candidate.
-func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, leaveOut map[string][]string) error {
+func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) error {
 	if err := treeChoice(item, c); err != nil || !c.FromFiles() {
 		return err
 	}
@@ -55,7 +55,12 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, leaveOut map[string]
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
 	}
-	if err := firstFolders(tx, item.ID, c, leaveOut); err != nil {
+	if r.Saved {
+		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
+			return err
+		}
+	}
+	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
 		return err
 	}
 	return change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",

@@ -107,9 +107,11 @@ var usage = `Keelstead — single-server host management
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
   keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
-  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
+  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
   keelstead site files list DOMAIN
   keelstead site files show DOMAIN ID
+  keelstead php list
+  keelstead php install VERSION
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -124,6 +126,7 @@ var usage = `Keelstead — single-server host management
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --private [--expected-revision=0]
+  keelstead site deploy DOMAIN --prepared=ID [--root=FOLDER] --private [--expected-revision=N]
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
@@ -205,6 +208,8 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return operationError(errs, err)
 		}
 		return 0
+	case "php":
+		return phpCommand(args[1:], out, errs, host.Sites())
 	case "ci":
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":

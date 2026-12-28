@@ -259,12 +259,18 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
-		if errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
+		var folders site.FoldersError
+		if errors.As(e, &folders) || errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
 			return p, e
 		}
 		return p, agent.Refusal("stale_plan")
 	}
 	p.CommandReview, p.Migrate = plan.Commands, plan.Commands.RetryMigration
+	if plan.Target.FromFiles() {
+		if e = plan.Files.review(&p); e != nil {
+			return p, e
+		}
+	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()
 	}
@@ -313,7 +319,7 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	}
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
-	p.CurrentCode, p.TargetCode = codeOf(prod.Active), codeOf(plan.Target)
+	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
 	p.InternalConfirmation = plan.Confirmation
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e

@@ -144,7 +144,7 @@ func listCommands(p *management.DeploymentPlan, set inventory.SavedCommands, lis
 }
 
 func migrates(p management.DeploymentPlan) bool {
-	return len(p.Commands) > 0 && p.Commands[0].Migration && p.Commands[0].Include
+	return slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Migration && c.Include })
 }
 
 func isMigration(c site.NumberedCommand) bool { return c.Number == 0 }

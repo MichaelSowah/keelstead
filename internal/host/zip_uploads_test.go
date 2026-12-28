@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 func sumOf(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -159,6 +161,56 @@ func TestTwoUploadsAtOnce(t *testing.T) {
 	}
 	must(t, x.UploadCancel(t.Context(), u.ID))
 	must(t, x.UploadCancel(t.Context(), u.ID))
+}
+
+// A ZIP stays after its check, so that another PHP version or other folders need
+// no new upload. It never keeps a new one out.
+func TestZipIsCheckedAgain(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	zip := x.upload(t, zipFiles(t, map[string]string{"index.php": "one", "composer.json": "{}", "composer.lock": "{}"}))
+	installs := 0
+	x.tools.packages.install = func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error) {
+		installs++
+		return packageReport{}, nil
+	}
+	in := management.CheckInput{Source: "files", Upload: zip}
+	for i, version := range []string{"8.5", "8.4"} {
+		in.PHP = version
+		if c := x.checked(t, env, in); c.State != "ready" || c.PHP != version || installs != i+1 {
+			t.Fatalf("%+v %+v", c, c.Refusal)
+		}
+	}
+	in.Writable = []management.WritableFolder{{Path: "var", Kind: "kept"}}
+	if c := x.checked(t, env, in); c.State != "ready" || len(c.Writable) != 1 {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	if u, err := x.Upload(t.Context(), zip); err != nil || u.State != "done" {
+		t.Fatal(u, err)
+	}
+	// Beside one that is on its way, the checked one makes room at once.
+	going := begin(t, x.SiteManager, []byte("abc"))
+	last := x.upload(t, []byte("no archive"))
+	if _, err := x.Upload(t.Context(), zip); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err := x.UploadBegin(t.Context(), management.UploadInput{Name: "c.zip", Size: 1}); err != agent.Refusal("upload_limit") {
+		t.Fatal(err)
+	}
+	// So does one that its check refused, before one that only pauses for long.
+	if c := x.checked(t, env, management.CheckInput{Source: "files", Upload: last}); c.State != "failed" {
+		t.Fatalf("%+v", c)
+	}
+	send(t, x.SiteManager, going, []byte("abc"))
+	past := time.Now().Add(-uploadIdle)
+	must(t, os.Chtimes(filepath.Join(x.host.incoming(), uploadPrefix+going.ID, sentFile), past, past))
+	begin(t, x.SiteManager, []byte("abc"))
+	if _, err := x.Upload(t.Context(), last); !errors.Is(err, site.ErrMissing) {
+		t.Fatal(err)
+	}
+	if _, err := x.Upload(t.Context(), going.ID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestUploadRefusals(t *testing.T) {

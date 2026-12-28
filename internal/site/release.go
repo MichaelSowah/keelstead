@@ -21,6 +21,10 @@ type Release struct {
 	Serving              Serving
 	// Tree is empty for a finished image.
 	Tree Tree
+	// Saved says that this is a next version, so the folders and commands in
+	// Tree are the ones that are saved for the site. The transaction that records
+	// it checks that. Otherwise it repeats a version with its own.
+	Saved bool
 	// LeaveOut is what backups and copies leave out of each kept folder, by its
 	// path. Only the first version of a site brings it, see inventory.SaveFolders
 	// for the later ones.

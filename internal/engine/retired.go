@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/moby/moby/client"
 )
@@ -69,6 +70,26 @@ func (d *Docker) inspectRetired(ctx context.Context, id string, candidates, targ
 		}
 	}
 	return blockers, nil
+}
+
+// UsedFolder is a folder of the server that a container has, running or not.
+type UsedFolder struct {
+	Path    string
+	Created time.Time // Of the container.
+}
+
+// UsedFolders lists those of all containers, whoever made them.
+func (d *Docker) UsedFolders(ctx context.Context) (used []UsedFolder, err error) {
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range list.Items {
+		for _, m := range c.Mounts {
+			used = append(used, UsedFolder{m.Source, time.Unix(c.Created, 0)})
+		}
+	}
+	return used, nil
 }
 
 // UploadsIdle accepts only the known stopped web container. Any additional
