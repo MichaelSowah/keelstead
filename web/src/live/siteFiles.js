@@ -57,12 +57,16 @@ export function siteFolders({ change, use, read }) {
     })
     return m
   }
+  // Tells whether it was read. A read that another one replaced says neither.
   async function load(site, m) {
     try {
       const x = await read(site, 'folders', 'folders')
-      if (x) Object.assign(m, folderList(x), { loading: false, locked: '' })
+      if (!x) return
+      Object.assign(m, folderList(x), { loading: false, locked: '' })
+      return true
     } catch {
       if (m.loading) Object.assign(m, { loading: false, locked: 'Could not read the writable folders. Refresh to try again.' })
+      return false
     }
   }
   return { create, load, follow, on: (area, page) => area === 'update' || area === 'site' && ['Settings', 'Staging'].includes(page) }

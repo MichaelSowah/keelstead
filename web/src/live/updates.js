@@ -272,11 +272,12 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   // What runs before this version goes online. Everything that is approved is
   // ticked. Without a saved set the older choice for Laravel stays.
   async function savedCommands(plan, signal) {
-    plan.reading = true
+    plan.reading = plan.unread = true
     try {
       const x = await upgradeStep(await request('environments/' + plan.a.id + '/commands', signal), signal)
       if (signal.aborted) return
       if (!Array.isArray(x.commands) || x.fileCommands && !Array.isArray(x.fileCommands)) throw new Failure()
+      plan.unread = false
       plan.set = x.set || 0
       plan.canSave = !x.upgrade
       plan.commandNote = upgradeNote(x.upgrade) || 'No commands saved.'
@@ -292,6 +293,13 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       plan.commandNote = 'Could not read the saved commands. Refresh to try again.'
       c.lookupFailure(e)
     } finally { if (!signal.aborted) plan.reading = false }
+  }
+  const unread = (what) => 'Could not read the ' + what + '. Nothing was done. Try again.'
+  async function readFolders({ ops: { folders } }, signal) {
+    let read
+    do read = await folders.load()
+    while (read === undefined && !signal.aborted)
+    return read
   }
   async function deploy({ password: entered } = {}) {
     const plan = flow.plan
@@ -317,6 +325,18 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const flight = new AbortController()
     const stop = watch(() => [s.login, s.area, s.sid], () => flight.abort(), { flush: 'sync' })
     try {
+      // The review is compared with what the form lists, so that is read first.
+      if (!plan.retry && plan.unread) {
+        await savedCommands(plan, flight.signal)
+        if (flight.signal.aborted) return
+        if (plan.unread) return (plan.error = unread('saved commands'))
+        if (plan.commands?.length) return (plan.error = 'The saved commands are listed now. Check them and try again.')
+      }
+      if (files && !plan.retry && (plan.a.ops.folders.loading || plan.a.ops.folders.locked)) {
+        const read = await readFolders(plan.a, flight.signal)
+        if (flight.signal.aborted) return
+        if (!read) return (plan.error = unread('writable folders'))
+      }
       let resolved = digest
       if (image && !plan.retry) {
         const found = await flow.image.resolve(image, flight.signal)
@@ -350,9 +370,9 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       if (e.code === 'commands_finished') return
       if (files && !plan.retry && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) return plan.project.expire(e.code)
       if (e.code === 'stale_plan' && !plan.retry) {
-        const { signal } = new AbortController()
-        await Promise.all([savedCommands(plan, signal), files && plan.a.ops.folders.load(), c.refresh()])
-        return (plan.error = 'This site or its commands changed. Nothing was done. Check the form and try again.')
+        const [, read] = await Promise.all([savedCommands(plan, flight.signal), !files || readFolders(plan.a, flight.signal), c.refresh()])
+        if (flight.signal.aborted) return
+        return (plan.error = plan.unread ? unread('saved commands') : !read ? unread('writable folders') : 'This site or its commands changed. Nothing was done. Check the form and try again.')
       }
       plan.error = servingRefusal(e) || (migrate && e.code === 'invalid'
         ? 'This site does not use its database yet. Deploy it once without migrations first.'

@@ -28,7 +28,7 @@ const until = async (check, what) => {
 async function openConsole(t, ready = true) {
   const sites = [shop, blog].map((id, i) => reactive({ id, name: ['shop.test', 'blog.test'][i], rev: 7, visibility: 'local',
     container: true, staging: false, privateRecovery: false, db: '', detailLoaded: true }))
-  const server = { jobs: {}, activity: { [shop]: [], [blog]: [] }, candidate: '', sent: [], lookups: [], reauth: [], updates: [], found: 'ghcr.io/team/shop', hold: null, refuses: '' }
+  const server = { jobs: {}, activity: { [shop]: [], [blog]: [] }, candidate: '', sent: [], lookups: [], reauth: [], updates: [], commands: { set: 0, commands: [] }, found: 'ghcr.io/team/shop', hold: null, refuses: '' }
   const job = (id, operation, state, more) => server.jobs[id] = { id, operation, state, environmentId: shop, siteActive: true,
     domain: 'shop.test', revision: 7, resultCode: 'pending', waitCode: 'none', scope: 'site', ...more }
   globalThis.fetch = async (url) => {
@@ -412,7 +412,7 @@ async function filesConsole(t, { source = 'git', commits = [newest, older], ...m
     get: (_, name) => ({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) })[name] })
   const x = await openConsole(t)
   Object.assign(x, { store, asked: [], check: checked(), commits, unread: null })
-  const load = async () => { x.loaded = (x.loaded || 0) + 1 }
+  const load = async () => { x.loaded = (x.loaded || 0) + 1; return true }
   Object.assign(x.site, { type: 0, project: { source, repository: 'team/shop', branch: '', projectFolder: '', version: '8.5' },
     ops: { source: { loading: false, unread: false }, folders: { rows: [{ path: 'storage', kind: 'kept', bytes: 5 }], load } }, ...more })
   x.s.projects = { secret: () => false, load() {}, addVariables() {} }
@@ -458,6 +458,58 @@ test('a site from files deploys exactly the files that were checked', async (t) 
   await x.update.choose('again')
   await until(() => x.update.plan?.project?.result, 'the check is not there')
   assert.equal(x.update.plan.project.form.commit, newest.id)
+})
+
+test('nothing is sent before the writable folders are read', async (t) => {
+  const x = await filesConsole(t)
+  const m = x.site.ops.folders, rows = m.rows
+  Object.assign(m, { rows: [], loading: true, locked: '' })
+  const answers = [false, false, undefined, true]
+  m.load = async () => {
+    const read = answers.shift()
+    if (read === false) Object.assign(m, { loading: false, locked: 'x' })
+    if (read) Object.assign(m, { rows, loading: false, locked: '' })
+    return read
+  }
+  const plan = await x.open()
+  await until(() => plan.project.checked, 'no commits')
+  await plan.project.check()
+  const unread = 'Could not read the writable folders. Nothing was done. Try again.'
+  for (const _ of [1, 2]) {
+    await x.update.deploy()
+    assert.deepEqual([plan.error, x.server.updates.length, x.update.busy], [unread, 0, false])
+  }
+  // Another read replaced this one. The last one counts.
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.updates.length, answers], ['', 2, []])
+})
+
+test('a refusal is not called a change when the folders cannot be read again', async (t) => {
+  const x = await filesConsole(t)
+  x.site.ops.folders.load = async () => false
+  const plan = await x.open()
+  await until(() => plan.project.checked, 'no commits')
+  await plan.project.check()
+  x.review = { writableFolders: [{ path: 'storage', kind: 'version' }] }
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.updates.length], ['Could not read the writable folders. Nothing was done. Try again.', 1])
+})
+
+test('saved commands that could not be read are read first, and shown before they run', async (t) => {
+  const x = await filesConsole(t)
+  x.server.commands = undefined
+  const plan = await x.open()
+  assert.match(plan.commandNote, /Could not read the saved commands/)
+  await until(() => plan.project.checked, 'no commits')
+  await plan.project.check()
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.updates.length], ['Could not read the saved commands. Nothing was done. Try again.', 0])
+  x.server.commands = { set: 2, approved: true, migration: null, commands: [{ text: 'php b', limit: 5 }] }
+  x.review = { set: 2, commands: [{ text: 'php b', limit: 5, position: 1 }] }
+  await x.update.deploy()
+  assert.deepEqual([plan.error, plan.commands.length, x.server.updates.length], ['The saved commands are listed now. Check them and try again.', 1, 0])
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.updates.length], ['', 2])
 })
 
 test('an update that was left is found with its choices', async (t) => {
