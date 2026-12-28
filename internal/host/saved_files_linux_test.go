@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
@@ -81,11 +83,10 @@ func TestPackageLabBackup(t *testing.T) {
 	must(t, os.WriteFile("/root/list-mode", []byte("clean"), 0600))
 	x.change(t, "access-add", composerSecret("private.example.com", "me", labSecret))
 	dir := l.project(`{"name":"acme/site","autoload":{"psr-4":{"App\\":"app/"}},"repositories":[{"packagist.org":false}]}`, labPackage{name: "acme/x", url: "https://private.example.com/x.zip"})
-	files := map[string]string{"cache/base.txt": "x", "public/index.php": `<?php
+	files := map[string]string{"cache/base.txt": "x", "data/logs/.gitignore": "*", "public/index.php": `<?php
 require __DIR__ . '/../vendor/autoload.php';
-$old = @file_get_contents('/app/cache/seen');
-file_put_contents('/app/cache/seen', 'yes');
-echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/acme/x/src/Plugin.php') ? 'package ' : 'none ', $old ?: 'fresh';`}
+file_put_contents('/app/data/seen', 'by the site');
+echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/acme/x/src/Plugin.php') ? 'package ' : 'none ', @file_get_contents('/app/data/who') ?: 'nobody';`}
 	for _, name := range []string{"composer.json", "composer.lock", "app/Kernel.php"} {
 		files[name] = string(read(t, filepath.Join(dir, name)))
 	}
@@ -94,35 +95,99 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	if c = x.wait(t, c.ID); c.State != "ready" {
 		t.Fatalf("%+v", c.Refusal)
 	}
-	release := site.Release{Image: image, Folder: "public", Names: true, Tree: site.Tree{Files: x.trees(t)[0], Folders: site.EncodeFolders([]site.Folder{{Path: "cache"}}), Origin: "zip"}}
+	release := site.Release{Image: image, Folder: "public", Names: true, Tree: site.Tree{Files: x.trees(t)[0], Folders: site.EncodeFolders([]site.Folder{{Path: "cache"}, {Path: "data", Kept: true}}), Origin: "zip"}}
 	s := x.deploy(release)
 	defer remove(x.SiteManager, x.domain)
-	first := ask(x.SiteManager, x.domain)
-	if again := ask(x.SiteManager, x.domain); !strings.HasPrefix(first, "kernel package ") || again != "kernel package yes" {
-		t.Fatal(first, again)
+	const nobody, known = "kernel package nobody", "kernel package shop"
+	if got := ask(x.SiteManager, x.domain); got != nobody {
+		t.Fatal(got)
+	}
+	// Another site has the very same files, and data of its own.
+	second := x.other(t, "second.test")
+	second.deploy(release)
+	defer remove(x.SiteManager, second.domain)
+
+	// The site has a link and a log that never rests.
+	data := x.mount(s.Active, "/app/data")
+	must(t, os.WriteFile(filepath.Join(data, "who"), []byte("shop"), 0644))
+	must(t, os.Symlink("/etc/passwd", filepath.Join(data, "link")))
+	quiet, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		f, err := os.OpenFile(filepath.Join(data, "logs/app.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		const line = "one more line of the log\n"
+		_, _ = f.WriteString(strings.Repeat(line, 1<<20)) // Long enough that reading it takes a while.
+		for {
+			select {
+			case <-quiet:
+				return
+			case <-time.After(100 * time.Microsecond):
+				_, _ = f.WriteString(line)
+			}
+		}
+	}()
+	named := func(who string, kept []KeptWarning) {
+		t.Helper()
+		if len(kept) != 1 || kept[0].Path != "data" || kept[0].Count != 2 {
+			t.Fatalf("%s %+v", who, kept)
+		}
+		for _, n := range kept[0].Named {
+			if n != (backup.Named{Path: "link", Reason: backup.NamedLink}) && n != (backup.Named{Path: "logs/app.log", Reason: backup.NamedChanged}) {
+				t.Fatalf("%s %+v", who, n)
+			}
+		}
+	}
+	restored := func(m SiteManager, name string) {
+		t.Helper()
+		if got := ask(m, name); got != known {
+			t.Fatal(got)
+		}
+		dir := on(m, x.filesLab, name).mount(on(m, x.filesLab, name).now().Active, "/app/data")
+		if got := read(t, filepath.Join(dir, "seen")); string(got) != "by the site" {
+			t.Fatalf("%q", got)
+		}
+		log := string(read(t, filepath.Join(dir, "logs/app.log")))
+		if !strings.HasPrefix(log, "one more line of the log\n") {
+			t.Fatalf("%.50q", log)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "link")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("a link", err)
+		}
 	}
 
 	all, _, server := openBackup(t, x.SiteManager, x.key, "")
 	one, _, single := openBackup(t, x.SiteManager, x.key, x.domain)
+	close(quiet)
+	<-done
+	named("server", all.Kept)
+	named("site", one.Kept)
 	l.requests()
 	remove(x.SiteManager, x.domain) // The new server has the same IDs.
+	remove(x.SiteManager, second.domain)
 
 	target, run := restoreFixture(t, x.SiteManager, all.ID, server)
 	plan, err := run("")
 	must(t, err)
 	plan, err = run(plan.Confirmation)
 	must(t, err)
-	if len(plan.NotStarted)+len(plan.Kept) != 0 {
+	if len(plan.NotStarted) != 0 {
 		t.Fatalf("%+v", plan)
 	}
+	named("plan", plan.Kept)
 	defer remove(target, x.domain)
+	defer remove(target, second.domain)
 	list, err := tree.Verify(t.Context(), target.host.treeRoot(), s.Active.Tree.Files)
 	must(t, err)
 	if !list.HasFolder("vendor/acme/x") {
 		t.Fatal("no packages")
 	}
-	if got := ask(target, x.domain); got != "kernel package fresh" && got != "kernel package yes" {
-		t.Fatal(got)
+	restored(target, x.domain)
+	if got := ask(target, second.domain); got != nobody {
+		t.Fatal("the data of another site", got)
 	}
 
 	path := filepath.Join(t.TempDir(), "site.tar")
@@ -138,9 +203,8 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	_, err = restore(imported.Confirmation)
 	must(t, err)
 	defer remove(copied.SiteManager, "copy.test")
-	if got := ask(copied.SiteManager, "copy.test"); !strings.HasPrefix(got, "kernel package ") {
-		t.Fatal(got)
-	}
+	named("copy", imported.Kept)
+	restored(copied.SiteManager, "copy.test")
 	if got := l.requests(); len(got) != 0 {
 		t.Fatal("a restore asked somebody else:", got)
 	}

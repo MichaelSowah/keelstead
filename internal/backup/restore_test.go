@@ -18,6 +18,17 @@ import (
 // A small archive cannot make its reader take gigabytes of memory.
 func TestForgedManifestInMemory(t *testing.T) {
 	list := func(entry string) string { return strings.Repeat(entry+",", (maxManifest-200)/(len(entry)+1)) + entry }
+	peak := func(what string, read func() error) {
+		t.Helper()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		err := read()
+		runtime.ReadMemStats(&after)
+		// All of it together, so the peak was lower.
+		if got := (after.TotalAlloc - before.TotalAlloc) >> 20; err == nil || got > 500 {
+			t.Error(what, got, "MiB", err)
+		}
+	}
 	for what, text := range map[string]string{
 		"sites":            `{"Environments":[` + list("null") + `]}`,
 		"versions":         `{"Environments":[{"Revisions":[` + list("{}") + `]}]}`,
@@ -30,13 +41,8 @@ func TestForgedManifestInMemory(t *testing.T) {
 		if err := errors.Join(w.WriteHeader(&tar.Header{Name: "manifest.json", Mode: 0600, Size: int64(len(text)), Typeflag: tar.TypeReg, Format: tar.FormatPAX}), func() error { _, err := io.WriteString(w, text); return err }(), w.Close()); err != nil {
 			t.Fatal(err)
 		}
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		_, err := Verify(&b, uuid.NewString())
-		runtime.ReadMemStats(&after)
-		// All of it together, so the peak was lower.
-		if got := (after.TotalAlloc - before.TotalAlloc) >> 20; err == nil || got > 500 {
-			t.Error(what, got, "MiB", err)
-		}
+		peak(what, func() error { _, err := Verify(&b, uuid.NewString()); return err })
 	}
+	host := &Manifest{Schema: 33, Scope: "host"}
+	peak("retired sites", func() error { return host.checkCoverage([]byte(`{"Targets":[` + list("{}") + `]}`)) })
 }
