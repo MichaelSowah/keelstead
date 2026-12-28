@@ -242,6 +242,27 @@ async function updateGit(lab, site) {
   assert(await form.getByRole('radio', { name: /Add reviews/ }).isChecked())
   assert.deepEqual(sent().slice(from).filter((path) => !path.endsWith('/files/commits')), [])
 
+  // A data command that already finished with this version runs again only
+  // after the form said so. Its text is the owner's and stays text.
+  const file = { text: 'php artisan package:discover', limit: 5 }, data = { text: 'php artisan <b>sync</b>', limit: 5 }
+  await p.route('**/environments/*/commands', (r) => r.fulfill({ json: { set: 9, approved: true, fileCommands: [file], commands: [data] } }), { times: 1 })
+  await p.route('**/update/preview', (r) => r.fulfill({ json: { action: 'update', domain: 'git.example.test', revision: 1, requires: [], publish: false, planDigest: 'c'.repeat(64), set: 9,
+    project: { id: r.request().postDataJSON().preparedId }, writableFolders: [{ path: 'storage', kind: 'kept' }, { path: 'bootstrap/cache', kind: 'version' }],
+    commands: [{ ...file, position: 1, fileCommand: true, include: true }, { ...data, position: 1, include: true, finished: true }] } }), { times: 1 })
+  await p.locator('.backLink').click()
+  await open()
+  await form.getByLabel('Command 1 · php artisan <b>sync</b>', { exact: true }).waitFor()
+  from = sent().length
+  await button('Deploy').click()
+  await form.getByText('Already finished for this version: php artisan <b>sync</b>. It runs again with this deployment. Leave it out if it must not run twice.').waitFor()
+  assert(sent().slice(from).every((path) => path.endsWith('/update/preview')))
+  await sizes('files-update-finished', async () => {})
+  await form.getByLabel('Command 1 · php artisan <b>sync</b>', { exact: true }).uncheck()
+  assert.equal(await form.getByText('Already finished for this version').count(), 0)
+  await p.locator('.backLink').click()
+  await open()
+  await form.getByText('Files checked', { exact: true }).waitFor()
+
   // The site changed after the check: only another check goes on.
   await p.route('**/update/preview', (r) => r.fulfill({ status: 409, json: { code: 'prepared_changed' } }), { times: 1 })
   await button('Deploy').click()
