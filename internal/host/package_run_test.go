@@ -47,6 +47,9 @@ type fakeComposer struct {
 }
 
 func (f *fakeComposer) Close() error { return nil }
+func (f *fakeComposer) UsedFolders(context.Context) ([]engine.UsedFolder, error) {
+	return nil, nil
+}
 func (f *fakeComposer) Pull(ctx context.Context, _ string) (string, error) {
 	if f.pull != nil {
 		return "id", f.pull(ctx)
