@@ -5,6 +5,8 @@
 #                     setup, updates, another PHP version, staging, promotion
 #                     and rollback, beside a site with a finished image
 #   files.py composer the real Composer makes vendor, and again for another PHP
+#   files.py saved    the backup that an update or a promotion makes first brings
+#                     files, database, kept folder and variables back
 #   files.py many     twenty deployments with steady disk use, and the clean-up
 #                     while a cron job and a container use an old version
 #   files.py kill N   kill the agent at every 4th write of an update, from N
@@ -325,6 +327,54 @@ def composer(web):
     silent()
 
 
+def saved(web):
+    with zipfile.ZipFile(LAB / 'extra/glueful.zip') as z:
+        program = z.read('glueful').decode()
+    # Release 2 empties the table, and its command changes the kept folder and fails.
+    at = "        echo 'Templates of release '"
+    assert program.count(at) == 1
+    program = program.replace(at, "        unlink(__DIR__ . '/storage/logs/visits.log');\n        exit(1);\n" + at)
+    bad = {'glueful': program, 'database/migrations/002_empty.php': "<?php\nreturn 'delete from visits';\n"}
+    note = [{'name': 'NOTE', 'value': 'before', 'secret': False}]
+    env = small(web, 'shop.test', web.zipped('shop.zip', changed(1), writableFolders=WRITABLE), variables=note)
+    page('shop.test', '/visit')
+    want = {'release': '1', 'visits': 1, 'logged': 1, 'templates': ['1'], 'note': 'before'}
+    shows('shop.test', **want)
+    check = web.zipped('shop.zip', changed(2, bad), env)
+    _, job = web.submit('update', env, {'preparedId': check['id'], 'backup': True}, {}, 0)
+    assert job['state'] == 'failed' and job['safetyBackup'], job
+    # The first version is online, but its data is not what it was.
+    shows('shop.test', release='1', visits=0, logged=0, templates=['1', '2'])
+    ks('site', 'env', 'set', 'shop.test', 'NOTE=after')
+    sites.restored(Site('shop.test'), 'copy.test', [], bid=job['safetyBackup'])
+    shows('copy.test', **want)
+    page('copy.test', '/visit')
+    shows('copy.test', visits=2, logged=2)
+    shows('shop.test', release='1', visits=0, logged=0)
+    ok('a failed update emptied the table and changed the kept folder, and its own backup brings all of it back')
+
+    act(web, 'update', env, {'preparedId': web.check({'source': 'online'}, env)['id'], **QUICK})
+    page('shop.test', '/visit')
+    want = {k: v for k, v in page('shop.test').items() if k in want}
+    assert want['note'] == 'after' and want['visits'] == 1, want
+    act(web, 'stage-prepare', env, {'stageDomain': 'stage.test'})
+    status, body = web.call('GET', 'environments/%s/staging' % env)
+    assert status == 200, body
+    act(web, 'stage-create', env, {'stageDomain': 'stage.test', 'baselineId': body['baselineId']})
+    stage = Site('stage.test').id()
+    act(web, 'stage-approve-repository', stage, {'repository': REPOSITORY})
+    third = web.zipped('shop.zip', changed(3), env)
+    act(web, 'stage-launch', stage, {'preparedId': third['id']})
+    act(web, 'stage-activate', stage, {'candidateId': record(Site('stage.test'))[3][1], 'visibility': 'local'})
+    job = act(web, 'stage-promote', env, {}, {'schemaUnchanged': True})
+    page('shop.test', '/visit')
+    shows('shop.test', release='3', visits=2)
+    sites.restored(Site('shop.test'), 'promoted.test', [], bid=job['safetyBackup'])
+    shows('promoted.test', **want)
+    ok('the backup of a promotion does the same')
+    silent()
+
+
 def used():
     """Everything that a deployment can leave behind, in bytes."""
     return sum(int(run('du', '-sxB1', str(p)).stdout.split()[0]) for p in [STORE, '/srv/keelstead/sites', '/var/lib/keelstead', '/var/lib/docker'] if os.path.exists(p))
@@ -448,7 +498,7 @@ def main():
     for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
         offer(version)
     web = setup.operator = Console()
-    {'whole': whole, 'composer': composer, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    {'whole': whole, 'composer': composer, 'saved': saved, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('FILES-OK')
