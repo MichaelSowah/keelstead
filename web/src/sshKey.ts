@@ -18,10 +18,12 @@ export async function makeKey(web: { subtle?: any; getRandomValues?: any } = glo
   try {
     const pair = await web.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
     point = new Uint8Array(await web.subtle.exportKey('raw', pair.publicKey))
-    // PKCS #8 ends with the 32 bytes of the private key.
-    seed = new Uint8Array(await web.subtle.exportKey('pkcs8', pair.privateKey)).slice(-32)
+    const pkcs8 = new Uint8Array(await web.subtle.exportKey('pkcs8', pair.privateKey))
+    // In the known form of 48 bytes, the last 32 are the private key. A longer
+    // one can end with something else.
+    if (point.length !== 32 || pkcs8.length !== 48) return null
+    seed = pkcs8.slice(-32)
   } catch { return null }
-  if (point.length !== 32 || seed.length !== 32) return null
   const open = join(field(kind), field(point))
   const check = web.getRandomValues(new Uint8Array(4))
   const secret = join(check, check, field(kind), field(point), field(join(seed, point)), field(new Uint8Array()))
