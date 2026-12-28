@@ -2,6 +2,8 @@
 // stand-in.
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { createServer } from 'vite'
 import { nextTick, reactive, ref } from 'vue'
 
@@ -160,6 +162,26 @@ test('a lost answer is asked again with the same key', async (t) => {
   assert.equal(p.dialog.done, 'Access saved.')
   assert.deepEqual([api.keys.length, new Set(api.keys).size], [4, 1])
   assert.equal(api.sent.filter(([path]) => path.endsWith('/preview')).length, 1)
+})
+
+test('a request that gave up keeps no password, code or token', async (t) => {
+  setFlagsFromString('--expose_gc')
+  const collect = runInNewContext('gc')
+  for (const lost of ['answer', 'review', 'answer without a password']) {
+    const { p, api, s } = openConsole(t, { items: [] })
+    await p.open('github')
+    if (lost === 'answer') api.lose = 3
+    if (lost === 'review') api.refuse['access-add'] = new Failure()
+    if (lost.endsWith('password')) Object.assign(api, { lose: 3, asks: [] })
+    // Objects in place of the words, because only an object can be watched.
+    const held = Object.fromEntries(['token', 'password', 'code'].map((k) => [k, new WeakRef({ toJSON: () => k })]))
+    await p.submit('github', 'add', { owner: 'team', token: held.token.deref(), password: held.password.deref(), code: held.code.deref() })
+    assert(p.dialog.error)
+    for (let i = 0; i < 5; i++) { await new Promise((done) => setTimeout(done, 5)); collect() }
+    assert.deepEqual(Object.keys(held).filter((k) => held[k].deref()), [], lost)
+    s.login = true
+    await nextTick()
+  }
 })
 
 test('of two windows only the last one opens', async (t) => {

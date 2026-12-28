@@ -65,7 +65,11 @@ export function secretDialog({ c, s, dialog, texts, errors: shown = [] }) {
       accept: (plan) => plan.action === action && validID(plan.serverId) && (action.endsWith('-remove') || validID(plan.draftId)),
       body: (plan) => ({ ...kept, ...(plan.draftId && { draftId: plan.draftId }), expectedRevision: 0, planDigest: plan.planDigest })
     }
-    return { input: JSON.stringify([action, kept]), ask: reviewed((verb, target, signal, body, key) => {
+    const forget = () => {
+      ask.password = ask.code = ''
+      delete selection.token
+    }
+    return { input: JSON.stringify([action, kept]), forget, ask: reviewed((verb, target, signal, body, key) => {
       const sent = c.applicationRequest(verb, target, signal, body, key)
       // The body is on its way. Nothing here needs the secrets again.
       if (verb === 'reauth') ask.password = ask.code = ''
@@ -84,7 +88,11 @@ export function secretDialog({ c, s, dialog, texts, errors: shown = [] }) {
       try {
         answer = await mine.ask.run(signal)
       } catch (e) {
-        if (signal.aborted || !mine.ask.uncertain || tries === 2) throw signal.aborted || !mine.ask.uncertain ? e : { message: lost }
+        if (signal.aborted || !mine.ask.uncertain || tries === 2) {
+          // To send the same request again needs none of them.
+          mine.forget()
+          throw signal.aborted || !mine.ask.uncertain ? e : { message: lost }
+        }
         await sleep(1000, signal)
       }
     }
