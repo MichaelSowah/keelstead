@@ -311,6 +311,17 @@ func TestSetupFromFiles(t *testing.T) {
 	if !in.Setup.Sealed(true, "shop.example.com") {
 		t.Fatal("not accepted from the queue")
 	}
+	// The queue checks the same again.
+	empty := ""
+	for name, change := range map[string]func(*Setup){
+		"an image too":  func(s *Setup) { s.Image, s.Digest = "ghcr.io/team/shop:1.0", setupDigest },
+		"only a digest": func(s *Setup) { s.Digest = setupDigest }, "no root folder": func(s *Setup) { s.Folder = &empty },
+	} {
+		s := *in.Setup
+		if change(&s); s.Sealed(true, "shop.example.com") {
+			t.Error("accepted from the queue", name)
+		}
+	}
 	if _, ok = ParseDeployment("setup_preview", files(map[string]any{"writableFolders": nil, "folder": "."})); !ok {
 		t.Fatal("a project without writable folders")
 	}

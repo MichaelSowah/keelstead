@@ -197,10 +197,13 @@ func TestZipIsCheckedAgain(t *testing.T) {
 	if _, err := x.UploadBegin(t.Context(), management.UploadInput{Name: "c.zip", Size: 1}); err != agent.Refusal("upload_limit") {
 		t.Fatal(err)
 	}
-	// So does one that its check refused. The one on its way stays.
+	// So does one that its check refused, before one that only pauses for long.
 	if c := x.checked(t, env, management.CheckInput{Source: "files", Upload: last}); c.State != "failed" {
 		t.Fatalf("%+v", c)
 	}
+	send(t, x.SiteManager, going, []byte("abc"))
+	past := time.Now().Add(-uploadIdle)
+	must(t, os.Chtimes(filepath.Join(x.host.incoming(), uploadPrefix+going.ID, sentFile), past, past))
 	begin(t, x.SiteManager, []byte("abc"))
 	if _, err := x.Upload(t.Context(), last); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
