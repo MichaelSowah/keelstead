@@ -66,10 +66,6 @@ def offer(version):
 
 
 class Console(Browser):
-    def __init__(self):
-        super().__init__()
-        run('systemctl', 'enable', '--now', 'keelstead-archive.socket')
-
     def piece(self, path, data):
         """One piece of a ZIP."""
         name = self.host.split(':')[0]

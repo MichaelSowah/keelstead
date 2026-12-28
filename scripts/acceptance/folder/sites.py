@@ -670,6 +670,16 @@ def saved_data(to=29):
     ks('backup', 'verify', bid)
     out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
     assert 'schema %d' % to in out, out
+    if to >= 33:
+        archives()
+
+
+def archives():
+    """What unpacks PHP projects, as the instructions for v0.4.5 say."""
+    for unit in ['keelstead-archive.socket', 'keelstead-archive@.service']:
+        run('install', '-m', '0644', str(LAB / 'packaging/systemd' / unit), '/etc/systemd/system/' + unit)
+    run('systemctl', 'daemon-reload')
+    run('systemctl', 'enable', '--now', 'keelstead-archive.socket')
 
 
 # A new installation starts with it.
@@ -765,6 +775,8 @@ def install(storage='vfs', new=False):
         subprocess.run(['keelstead', 'recovery', 'export'], stdout=f, check=True)
     ks('recovery', 'confirm', '--sha256', hashlib.sha256((LAB / 'recovery.age').read_bytes()).hexdigest())
     os.umask(old)
+    if new and NEWEST >= 33:
+        archives()
     ks('network', 'protect', '--apply')
     print(run('caddy', 'version').stdout.strip(), '· Docker', run('docker', 'version', '--format', '{{.Server.Version}}').stdout.strip(), flush=True)
 
