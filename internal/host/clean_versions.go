@@ -100,6 +100,10 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h invent
 	if err != nil {
 		return nil, err
 	}
+	checks, err := m.host.checks()
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range sites {
 		if s.ServerID != h.ID || !s.Container() {
 			continue
@@ -108,10 +112,14 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h invent
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range append(versions, s.Active, s.Candidate) {
+		versions = append(versions, s.Active, s.Candidate)
+		for _, v := range versions {
 			n.files = append(n.files, v.Tree.Files)
 		}
-		left, err := m.host.oldFolders(s, append(versions, s.Active, s.Candidate), n)
+		if err = m.host.oldDownloads(ctx, s, versions, checks); err != nil {
+			return gone, err
+		}
+		left, err := m.host.oldFolders(s, versions, n)
 		if gone = append(gone, left...); err != nil {
 			return gone, err
 		}
@@ -119,19 +127,15 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h invent
 			return gone, err
 		}
 	}
-	trees, err := m.oldTrees(ctx, db, n)
+	trees, err := m.oldTrees(ctx, db, checks, n)
 	return append(gone, trees...), err
 }
 
 // oldTrees takes away the files of versions that nobody needs. Files without any
 // version belong to a check, see cleanTrees.
-func (m SiteManager) oldTrees(ctx context.Context, db *inventory.Store, n needed) (gone []string, err error) {
+func (m SiteManager) oldTrees(ctx context.Context, db *inventory.Store, checks []checkFile, n needed) (gone []string, err error) {
 	root := m.host.treeRoot()
 	open, err := db.OpenTrees(ctx)
-	if err != nil {
-		return nil, err
-	}
-	checks, err := m.host.checks()
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +218,36 @@ func (l layout) oldFolders(s site.Site, versions []site.Candidate, n needed) (go
 		}
 	}
 	return gone, err
+}
+
+// oldDownloads removes what Composer kept for the next version of a site, once
+// none of its versions and checks has packages from Composer.
+func (l layout) oldDownloads(ctx context.Context, s site.Site, versions []site.Candidate, checks []checkFile) error {
+	store := filepath.Join(l.sites, s.ApplicationID, s.ID, keptDownloads)
+	if _, err := os.Lstat(store); err != nil {
+		return nil
+	}
+	var files []string
+	for _, v := range versions {
+		files = append(files, v.Tree.Files)
+	}
+	for _, c := range checks {
+		if c.rec.View.Site == s.ID {
+			files = append(files, c.rec.Files)
+		}
+	}
+	for _, name := range files {
+		if list, err := tree.Read(l.treeRoot(), name); err == nil && list.Installed {
+			return nil
+		}
+	}
+	// Composer has this lock for as long as it runs.
+	lock, err := lockFile(ctx, l.packageLock(), false)
+	if err != nil || lock == nil {
+		return err
+	}
+	defer lock.Close()
+	return os.RemoveAll(store)
 }
 
 // cleanSoon tells the agent that a deployment left something behind.

@@ -169,3 +169,63 @@ func TestPackagesRefusal(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// The review shows what Composer did, and exactly that goes online. Another PHP
+// version installs again. The kept downloads go when nothing needs them.
+func TestDeployWithComposer(t *testing.T) {
+	x, c := newDeployLab(t), newComposerTest(t)
+	x.tools.packages = c.m.tools.packages
+	c.names["files.example.com"] = "93.184.215.10"
+	x.change(t, "access-add", composerSecret("files.example.com", "ada", registryToken))
+	var kept string
+	c.download(&kept)
+	docker := x.connect
+	installed := func(in management.CheckInput) management.FileCheck {
+		t.Helper()
+		x.connect = c.m.connect
+		defer func() { x.connect = docker }()
+		got := x.checked(t, x.now().ID, in)
+		if got.State != "ready" || got.Packages.State != "installed" {
+			t.Fatalf("%+v %+v", got, got.Refusal)
+		}
+		return got
+	}
+	files := page("packages", map[string]string{"composer.json": `{"scripts":{"post-install-cmd":"x"}}`, "composer.lock": lockOf("https://files.example.com/x.zip", "1e61fe1e47593d783345ac78ef213cc0446fd78c")})
+	check := installed(management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))})
+	p := x.review(t, management.Selection{Prepared: check.ID})
+	if *p.Project.Packages != (management.Packages{State: "installed", Count: 1}) || !slices.Equal(noticeOf(*p.Project, "plugins_skipped"), []string{"post-install-cmd"}) ||
+		!slices.ContainsFunc(p.Project.Notices, func(n management.CheckNotice) bool { return n.Code == composer.MalwareUnchecked }) {
+		t.Fatalf("%+v", p.Project)
+	}
+	one := applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: check.ID})
+	if list, err := tree.Read(x.host.treeRoot(), one.Active.Tree.Files); err != nil || !list.Installed || !list.HasFolder("vendor/acme/x") {
+		t.Fatal(list.Entries, err)
+	}
+	runs := len(c.fake.runs)
+	check = installed(management.CheckInput{Source: "online", PHP: "8.4"})
+	if kept != "kept" || len(c.fake.runs) == runs {
+		t.Fatal("did not install again with the kept downloads", kept)
+	}
+	two := applyDeployment(t, x.SiteManager, one, "update", management.Selection{Prepared: check.ID})
+	if two.Active.Tree.Name != one.Active.Tree.Name || two.Active.Image == one.Active.Image {
+		t.Fatalf("%+v", two.Active)
+	}
+
+	downloads := func() bool { return len(x.store(t, two, keptDownloads)) > 0 }
+	clean := func() { t.Helper(); must(t, x.cleanVersions(t.Context())) }
+	x.forget(t)
+	x.next(t, "three")
+	if clean(); !downloads() {
+		t.Fatal("a rollback can still need them")
+	}
+	x.next(t, "four")
+	busy, err := lockFile(t.Context(), x.host.packageLock(), true)
+	must(t, err)
+	if clean(); !downloads() {
+		t.Fatal("took them from a run of Composer")
+	}
+	busy.Close()
+	if clean(); downloads() {
+		t.Fatal("nothing needs them")
+	}
+}
