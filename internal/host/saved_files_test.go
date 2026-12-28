@@ -168,8 +168,22 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	if accepts() == nil {
 		t.Fatal("a deployment of a site that is stopped")
 	}
+	// Nor does it take its real name, which needs a version that runs.
+	raw, err := sql.Open("sqlite", target.host.database())
+	must(t, err)
+	_, err = raw.Exec(`UPDATE restored_sites SET original_domain='shop.example.com' WHERE site_id=?`, here.now().ID)
+	must(t, errors.Join(err, raw.Close()))
+	if _, err = target.Cutover(t.Context(), h.domain, ""); err == nil || !strings.Contains(err.Error(), "was never ready") {
+		t.Fatal(err)
+	}
 	stopped(t.Context(), agent.Refusal(site.FilesCommand))
+	// A start that was killed can leave its container.
+	web := "web " + here.now().Active.ID
+	h.docker.runs(web, []string{"left"})
 	stopped(t.Context(), agent.Refusal(site.FilesCommand))
+	if h.docker.running[web] != nil {
+		t.Fatal("left the container of a start that was killed")
+	}
 	// The image is gone too, and then Docker does not create the container.
 	h.docker.deploy.inside = nil
 	h.docker.registry = errors.New("no registry")
@@ -179,6 +193,9 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	h.docker.port = 0
 	if err = target.Lifecycle(t.Context(), h.domain, "start", 0); err == nil || here.now().Active.Tree.Contents != "" {
 		t.Fatal("no address", err)
+	}
+	if h.docker.running[web] != nil {
+		t.Fatal("left the container of a start that failed")
 	}
 	h.docker.port = port
 	creates := h.docker.creates
