@@ -182,7 +182,9 @@ func (a *authenticator) upgradeRequired(ctx context.Context) management.Response
 // dropFactor waits for those, and for no others. No terminal command writes one. Taking
 // two-factor login away in the terminal, and a restore on a new server, leave
 // credentials without it: they stay locked here until it is on again, and
-// only the list and removing one keep working.
+// only the list and removing one keep working. Removing a token of GitHub or a
+// Composer host then needs the password alone, and also a code while two-factor
+// login is on. See management.CodeWhileOn.
 func (a *authenticator) credentialRefusal(ctx context.Context, q retryReader) (management.Response, error) {
 	f, err := a.s.factor(ctx, q)
 	if err != nil || f.on {

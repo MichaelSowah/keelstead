@@ -163,7 +163,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:
 
-- **Add and replace** need the password and a code. **Remove** needs the password, and the code only while two-factor login is on, so you can always take a token away.
+- **Add and replace** need the password and a code. **Remove** needs the password, and also a code while two-factor login is on. While it is off the password is enough, so you can always take a token away. A removal that you prepared before you turned it on asks for the code too.
 - **The user name is encrypted together with the token.** The inventory shows only the owner or host, the dates and the last answer about the token.
 - **The GitHub token goes only to `api.github.com`,** never to the address of the archive, a log, a job, an answer or a container. GitHub is asked before the token is saved, so a wrong one never replaces one that works. Create a fine-grained token with **Contents: read-only**.
 - **A Composer secret** goes only to the container that installs the packages of a site, and only if the project needs its host. Keelstead cannot test it before that, so its last check shows **none** at first. A host without a token is only allowed for downloads.

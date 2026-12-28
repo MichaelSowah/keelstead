@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -272,21 +271,23 @@ func TestAccessRemoval(t *testing.T) {
 	x.verify(r, server, nil, "verified")
 	done(r)
 	// Turning two-factor login on ends what the password alone allowed.
+	x.enroll(x.r.Session)
 	r, server = job("password")
 	x.verify(r, server, nil, "verified")
-	grants := maps.Clone(x.grants)
-	x.on()
-	r.Session, r.Proof = x.r.Session, x.r.Proof
-	for _, g := range grants {
-		must(t, x.s.db.QueryRow("SELECT generation FROM operator").Scan(&g.generation))
-		x.grants[digest(r.Session)] = g
-	}
+	x.confirm(r.Session, x.code(0), "two_factor_saved")
 	x.check(r, "reauth_required")
+	// What was prepared before is still good, but now it needs the code.
+	x.verify(r, server, nil, "code_required")
+	x.check(r, "reauth_required")
+	x.verify(r, server, x.code(1), "verified")
+	done(r)
 
+	x.at = x.at.Add(2 * codePeriod * time.Second)
 	r, server = job("password", "code")
 	x.check(r, "reauth_required")
 	x.verify(r, server, nil, "code_required")
-	x.verify(r, server, x.code(0), "verified")
+	x.check(r, "reauth_required")
+	x.verify(r, server, x.code(1), "verified")
 	done(r)
 }
 

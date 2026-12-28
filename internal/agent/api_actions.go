@@ -483,7 +483,8 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	coded := slices.Contains(requires, "code")
 	if !coded && management.CodeWhileOn(input.Operation) {
-		// Somebody can have turned two-factor login on since the review.
+		// The caller asked already. Ask again inside the transaction, so that
+		// turning two-factor login on cannot slip in between.
 		f, e := a.s.factor(ctx, tx)
 		if e != nil {
 			return empty, e
