@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -73,6 +74,10 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 			showPromotedFiles(out, plan)
 		default:
 			fmt.Fprintln(out, "Image:", plan.Target.Image)
+			if v := plan.Target.Tree; plan.Target.FromFiles() {
+				fmt.Fprintln(out, "Files:", v.Files)
+				fmt.Fprintln(out, strings.TrimSpace("From: "+v.Origin+" "+v.Revision))
+			}
 			showPromotedFolder(out, plan)
 		}
 		showPromotedServing(out, plan)

@@ -192,9 +192,12 @@ type DeploymentPlan struct {
 	Origin     string `json:"origin"`
 	Address    string `json:"address"`
 	Previous   string `json:"previousAddress,omitempty"`
-	Memory     int64  `json:"memoryMiB"`
-	Workers    int    `json:"workers"`
-	Scheduler  bool   `json:"scheduler"`
+	// CurrentCode and TargetCode are there for a promotion of files.
+	CurrentCode *Code `json:"currentCode,omitempty"`
+	TargetCode  *Code `json:"targetCode,omitempty"`
+	Memory      int64 `json:"memoryMiB"`
+	Workers     int   `json:"workers"`
+	Scheduler   bool  `json:"scheduler"`
 	// What the operator must supply, from Requires. The agent sets it.
 	Requires []string `json:"requires"`
 	// The saved schedule sends backups off the server and this change stops it.

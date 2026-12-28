@@ -168,6 +168,8 @@ func (h *filesLab) mount(c site.Candidate, target string) string {
 func TestTwoCommitsOnOneImage(t *testing.T) {
 	h := newFilesLab(t)
 	one, two := commitOf(t, h.SiteManager, "one"), commitOf(t, h.SiteManager, "two")
+	one.Tree.Origin, one.Tree.Revision = "github", strings.Repeat("1", 40)
+	two.Tree.Origin, two.Tree.Revision = "github", strings.Repeat("2", 40)
 	first := h.deploy(one)
 	app, err := tree.Dir(h.host.treeRoot(), one.Tree.Files)
 	must(t, err)
@@ -195,6 +197,13 @@ func TestTwoCommitsOnOneImage(t *testing.T) {
 		t.Fatal("used another commit for the one that waits", err)
 	}
 	must(t, h.Activate(t.Context(), h.domain, waiting.ID, "local", 1))
+	// The release ID is the same, so the plan of a rollback names the commits.
+	plan, _, err := h.ManagementRollback(t.Context(), first.ID)
+	must(t, err)
+	if !plan.Eligible || plan.CurrentRelease != plan.TargetRelease || !reflect.DeepEqual(plan.CurrentCode, &management.Code{Files: two.Tree.Files, Origin: "github", Revision: two.Tree.Revision}) ||
+		!reflect.DeepEqual(plan.TargetCode, &management.Code{Files: one.Tree.Files, Origin: "github", Revision: one.Tree.Revision}) {
+		t.Fatalf("%+v %+v %+v", plan, plan.CurrentCode, plan.TargetCode)
+	}
 	if s := h.now(); s.Active.ReleaseID != first.Active.ReleaseID || s.Active.Tree.Files != two.Tree.Files {
 		t.Fatal(s.Active)
 	}
@@ -984,6 +993,9 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	must(t, err)
 	if len(p.Commands) != 3 {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
+	}
+	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
+		t.Fatalf("%+v %+v", p.CurrentCode, p.TargetCode)
 	}
 	j, r := reviewDeployment(t, h.SiteManager, prod, "stage-promote", management.Selection{})
 	if out := h.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
