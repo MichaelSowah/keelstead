@@ -116,16 +116,18 @@ jobs:
           unset KEY KNOWN_HOSTS
           ask() {
             local code=0
+            reason=
             ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=20 -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" \
-              "root@$HOST" "$1" > "$tmp/answer" 2> "$tmp/errors" || code=$?
+              "root@$HOST" "$1" 2>&1 > "$tmp/answer" | tee "$tmp/errors" >&2 || code=${PIPESTATUS[0]}
             if ((code == 0)); then return 0; fi
-            cat "$tmp/errors" >&2
             if grep -q '^stopped_key:' "$tmp/errors"; then
               fail "This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key."
             fi
+            if ((code != 255)); then reason=$(grep -E -m 1 '^[a-z_]+: ' "$tmp/errors" || true); fi
             return "$code"
           }
+          last() { jq -r ".last.$1 // \"\"" "$tmp/answer"; }
           online() {
             jq -e --arg image "$IMAGE" --argjson old "$revision" \
               '.image==$image and .revision==($old+1) and (.job|length>0)' "$tmp/answer" > /dev/null
@@ -134,19 +136,30 @@ jobs:
           [[ $(jq -r '.domain // ""' "$tmp/answer") == "@DOMAIN@" ]] || fail "This key does not belong to @DOMAIN@, or the site has another address now. Copy the workflow file and the values again from the page Set up CI."
           revision=$(jq -er '.revision|numbers' "$tmp/answer")
           if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
-          code=0
-          ask "deploy $revision $IMAGE" || code=$?
+          before=$(last id)
+          for try in {1..20}; do
+            if ((try > 1)); then sleep 30; fi
+            code=0
+            ask "deploy $revision $IMAGE" || code=$?
+            if [[ $reason != busy:* ]]; then break; fi # Busy means that nothing began.
+          done
+          if [[ $reason ]]; then fail "$reason"; fi
           if ((code != 0)); then
             # Any code but 255 is the answer of the server, and it is done. After
-            # a lost connection it may go on: it waits up to 10 minutes for its
-            # turn and then works up to 7. Never send twice.
+            # a lost connection it may go on for an hour, with a backup and the
+            # commands of the site. Never send twice.
             known= started=
-            for wait in {1..80}; do
+            for wait in {1..280}; do
               if ((wait > 1)); then sleep 15; fi
               known=
               ask status || continue
               known=yes
               if online || [[ $(jq -r .revision "$tmp/answer") != "$revision" || $code != 255 ]]; then break; fi
+              if [[ $(last id) != "$before" ]]; then
+                if [[ $(last state) == failed ]]; then fail "$(last reason): $(last message)"; fi
+                known= started=yes
+                continue
+              fi
               if [[ $(jq -r '.candidate // ""' "$tmp/answer") != "" ]]; then
                 known= started=yes
               elif [[ $started ]]; then

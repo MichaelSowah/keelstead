@@ -85,14 +85,19 @@ func TestDeploymentStep(t *testing.T) {
 	after := `{"domain":"shop.example","revision":8,"image":"` + image + `","job":"y","state":"public-active"}`
 	starting := strings.Replace(before, `"state"`, `"candidate":"y","state"`, 1)
 	other := strings.Replace(before, `"revision":7`, `"revision":8`, 1)
-	// The server lets a deployment wait 10 minutes for its turn and work for 7.
-	const polls = 80
+	// A job of the server can take an hour.
+	const polls = 280
 	lost := "status\ndeploy 7 " + image + "\n"
 	// after the lost connection, the server gives the first answer n times
 	answers := func(first string, n int, then string) string {
 		return `status) if [ ! -f sent ]; then echo '` + before + `'; else echo x >> polls; if [ $(wc -l < polls) -le ` + strconv.Itoa(n) + ` ]; then ` + first + `; else ` + then + `; fi; fi;; deploy*) touch sent; exit 255;;`
 	}
 	say := func(text string) string { return "echo '" + text + "'" }
+	// job is what status says of a job that this deployment made.
+	job := func(last string) string {
+		return say(strings.Replace(before, `"state"`, `"last":{"id":"n",`+last+`},"state"`, 1))
+	}
+	refuse := func(text string) string { return "echo '" + text + "' >&2; exit 1" }
 	for _, c := range []struct {
 		name, script, server string
 		env                  []string
@@ -118,6 +123,13 @@ func TestDeploymentStep(t *testing.T) {
 		{"server away", site, answers("exit 255", 999, "exit 9"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
 		{"away after the start", site, answers(say(before), 2, "exit 255"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
 		{"another version", site, answers(say(other), 999, "exit 9"), nil, false, "::error::The version did not go online. Another change came first.", lost + "status\n"},
+		{"steps", site, `status) echo '` + before + `';; deploy*) echo "Keelstead: Makes a backup." >&2; ` + refuse("command_failed: Look at it.") + `;;`, nil, false, "::error::command_failed: Look at it.", lost},
+		{"steps are printed", site, `status) echo '` + before + `';; deploy*) echo "Keelstead: Makes a backup." >&2; echo '` + after + `';;`, nil, true, "Keelstead: Makes a backup.", lost},
+		{"busy at first", site, `status) echo '` + before + `';; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 3 ]; then ` + refuse("busy: Later.") + `; fi; echo '` + after + `';;`, nil, true, `"revision":8`, lost + strings.Repeat("deploy 7 "+image+"\n", 2)},
+		{"always busy", site, `status) echo '` + before + `';; deploy*) ` + refuse("busy: Later.") + `;;`, nil, false, "::error::busy: Later.", lost + strings.Repeat("deploy 7 "+image+"\n", 19)},
+		{"a job without the connection", site, answers(job(`"state":"running"`), 200, say(after)), nil, true, `"revision":8`, lost + strings.Repeat("status\n", 201)},
+		{"a job that failed", site, answers(job(`"state":"running"`), 2, job(`"state":"failed","reason":"not_switched","message":"Look."`)), nil, false, "::error::not_switched: Look.", lost + strings.Repeat("status\n", 3)},
+		{"a job that goes on", site, answers(job(`"state":"running"`), 999, "exit 9"), nil, false, "::error::Not known yet", lost + strings.Repeat("status\n", polls)},
 		{"stopped while it starts", site, answers(say(starting), 1, "echo 'stopped_key: x' >&2; exit 1"), nil, false, "::error::This key was stopped", lost + strings.Repeat("status\n", 2)},
 		{"wrong port", site, `*) exit 9;;`, []string{"PORT=22 -o ProxyCommand=id"}, false, "::error::Check the variables", ""},
 		{"wrong host", site, `*) exit 9;;`, []string{"HOST=-oProxyCommand=id"}, false, "::error::Check the variables", ""},
@@ -132,7 +144,7 @@ func TestDeploymentStep(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(fake), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 15 ]\n"), 0700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/bash\n[ \"$1\" = 15 ] || [ \"$1\" = 30 ]\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.Command("bash", "-e", "-c", step(t, c.script))
@@ -144,7 +156,7 @@ func TestDeploymentStep(t *testing.T) {
 				t.Fatalf("%v\n%s\nasked: %s", err, out, asked)
 			}
 			args, _ := os.ReadFile(filepath.Join(dir, "args"))
-			if c.asked != "" && (!strings.Contains(string(args), "-p 2222 ") || !strings.Contains(string(args), "StrictHostKeyChecking=yes") || !strings.Contains(string(args), " root@203.0.113.5 ")) {
+			if c.asked != "" && (!strings.Contains(string(args), "-p 2222 ") || !strings.Contains(string(args), "StrictHostKeyChecking=yes") || !strings.Contains(string(args), " root@203.0.113.5 ") || !strings.Contains(string(args), "ServerAliveInterval=30")) {
 				t.Fatal(string(args))
 			}
 		})

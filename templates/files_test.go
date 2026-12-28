@@ -431,7 +431,7 @@ func TestFilesDeploymentStep(t *testing.T) {
 	lost := func(first string, n int, then string) string {
 		return `status) if [ ! -f sent ]; then ` + before + `; else echo x >> polls; if [ $(wc -l < polls) -le ` + fmt.Sprint(n) + ` ]; then ` + first + `; else ` + then + `; fi; fi;; deploy*) touch sent; exit 255;;`
 	}
-	refuse := func(text string) string { return "echo '" + text + "' >&2; exit 1" }
+	refuse := func(text string) string { return "printf '" + text + "\\n' >&2; exit 1" }
 	for _, c := range []struct {
 		name, server string
 		env          []string
@@ -449,13 +449,15 @@ func TestFilesDeploymentStep(t *testing.T) {
 		{"changed meanwhile", `status) ` + before + `;; deploy*) ` + refuse("old_revision: The site changed.") + `;;`, nil, false, "::error::old_revision", 1, 1},
 		{"unknown error", `status) ` + before + `;; deploy*) ` + refuse("Something else") + `;;`, nil, false, "::error::The version did not go online.", 1, 1},
 		{"busy at first", `status) ` + before + `;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 3 ]; then ` + refuse("busy: Later.") + `; fi; ` + after + `;;`, nil, true, "This version is online.", 3, 1},
+		{"steps", `status) ` + before + `;; deploy*) echo "Keelstead: Makes a backup." >&2; ` + refuse("Keelstead: The exact reason is command_failed.\ncommand_failed: Look at it.") + `;;`, nil, false, "::error::command_failed: Look at it.", 1, 1},
+		{"after an hour", `status) ` + before + `;; deploy*) ` + refuse("still_running: Goes on.") + `;;`, nil, false, "::error::still_running: Goes on.", 1, 1},
 		{"always busy", `status) ` + before + `;; deploy*) ` + refuse("busy: Later.") + `;;`, nil, false, "::error::busy: Later.", 20, 1},
 		{"lost, then online", lost(now(`"id":"b","state":"running"`), 5, after), nil, true, "This version is online.", 1, 7},
 		{"lost, and refused", lost(now(`"id":"b","state":"running"`), 1, now(`"id":"b","state":"failed","reason":"check_failed","message":"The check failed."`)), nil, false, "::error::check_failed: The check failed.", 1, 3},
 		{"lost, online and replaced", lost("exit 255", 2, now(`"id":"b","state":"done"`)), nil, true, "This version went online.", 1, 4},
-		{"lost for good", lost("exit 255", 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 201},
+		{"lost for good", lost("exit 255", 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 281},
 		{"stopped at work", lost(now(`"id":"b","state":"running"`), 1, refuse("stopped_key: Stopped.")), nil, false, "::error::stopped_key: Stopped.", 1, 3},
-		{"still at work", lost(now(`"id":"b","state":"running"`), 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 201},
+		{"still at work", lost(now(`"id":"b","state":"running"`), 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 281},
 		// The last files are still the earlier ones: they are sent again.
 		{"lost in the middle", `status) ` + before + `;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 2 ]; then exit 255; fi; ` + after + `;;`, nil, true, "This version is online.", 2, 5},
 		{"lost while busy", `status) if [ -f tries ]; then ` + now(`"id":"b","state":"failed","reason":"busy"`) + `; else ` + before + `; fi;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 2 ]; then exit 255; fi; ` + after + `;;`, nil, true, "This version is online.", 2, 2},

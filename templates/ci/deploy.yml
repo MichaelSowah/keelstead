@@ -110,7 +110,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
           unset KEY KNOWN_HOSTS
           ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" "root@$HOST" "deploy $REVISION $IMAGE" \
+            -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" "root@$HOST" "deploy $REVISION $IMAGE" \
             | tee "$tmp/receipt"
           jq -e --arg img "$IMAGE" --argjson old "$REVISION" \
             '.image==$img and .revision==($old+1) and (.job|length>0)' "$tmp/receipt"

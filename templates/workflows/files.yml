@@ -136,15 +136,15 @@ jobs:
           printf '%s\n' "$KEY" > "$tmp/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
           unset KEY KNOWN_HOSTS
-          # The server names a reason in one line: a word, a colon, a sentence.
+          # The server prints each step, and a reason in one line: a word, a colon,
+          # a sentence.
           ask() {
             local code=0
             reason=
             ssh -T -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o ConnectTimeout=20 -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" \
-              "root@$HOST" "$1" < "${2:-/dev/null}" > "$tmp/answer" 2> "$tmp/errors" || code=$?
+              "root@$HOST" "$1" < "${2:-/dev/null}" 2>&1 > "$tmp/answer" | tee "$tmp/errors" >&2 || code=${PIPESTATUS[0]}
             if ((code == 0)); then return 0; fi
-            cat "$tmp/errors" >&2
             if ((code != 255)); then reason=$(grep -E -m 1 '^[a-z_]+: ' "$tmp/errors" || true); fi
             return "$code"
           }
@@ -171,7 +171,7 @@ jobs:
             # nothing happened, and they can be sent again.
             echo "The connection was lost. Asking Keelstead what became of the files."
             again= missed=0
-            for wait in {1..200}; do
+            for wait in {1..280}; do
               sleep 15
               if ! ask status; then
                 if [[ $reason ]]; then fail "$reason"; fi
