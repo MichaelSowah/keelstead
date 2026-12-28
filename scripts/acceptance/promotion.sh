@@ -113,7 +113,7 @@ check_php() {
     if $source_fix && [[ $3 == "$fixed" || $3 == "$candidate85" ]]; then
         grep -Fx source-hotfix-B <<<"$body"
     else
-        [[ $body != *source-hotfix-B* ]]
+        [[ $body != *source-hotfix-B* ]] || return 1
     fi
 }
 check_owner() {

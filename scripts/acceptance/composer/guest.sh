@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Prepares the guest of lab.sh. Never run it anywhere else.
 set -euo pipefail
-[[ $(hostname) = lab && -d /root/lab ]]
+[[ $(hostname) = lab && -d /root/lab ]] || exit 1
 cd /root/lab
 if [[ -f nft.deb ]]; then dpkg -i nft.deb >/dev/null; fi
 docker load -q -i php.tar
@@ -64,7 +64,7 @@ mkdir -p /var/empty
 for p in 22 443; do setsid python3 -m http.server "$p" --bind :: --directory /var/empty >/dev/null 2>&1 & done
 for _ in {1..100}; do curl -fsS -m 2 --cacert ca.crt https://other.example.com/ready -o /dev/null 2>/dev/null && break; sleep .2; done
 for u in https://files.example.com/ https://inside.example.com/ http://169.254.169.254/ "http://$(cat other-site):8080/none"; do
-  curl -sS -m 3 -o /dev/null --cacert ca.crt "$u" || [[ $u = https://inside* ]]
+  curl -sS -m 3 -o /dev/null --cacert ca.crt "$u" || [[ $u = https://inside* ]] || exit 1
 done
 
 install -D -m 0644 lab/composer.phar /usr/local/lib/keelstead/composer.phar

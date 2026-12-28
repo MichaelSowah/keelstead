@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Build one Linux image from a Git tree. No registry or deployment credentials required.
 set -euo pipefail
+# The bash of macOS goes on after a failed [[ ]], so every check ends here.
+stop() { echo "$1" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 engine=${ENGINE:-docker}
 arch=${ARCH:-amd64}
@@ -10,9 +12,11 @@ port=${PORT:-8080}
 health=${HEALTH:-/health}
 runtime=${RUNTIME:-node26}
 tag=${TAG:?set a unique build tag}
-[[ $arch == amd64 || $arch == arm64 ]]
-[[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 && $health =~ ^/[A-Za-z0-9._~/-]*$ ]]
-[[ $app =~ ^[A-Za-z0-9_./-]+$ && $app != /* && $app != *..* ]]
+[[ $arch == amd64 || $arch == arm64 ]] || stop "ARCH must be amd64 or arm64, not '$arch'"
+[[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || stop "PORT must be a number from 1 to 65535, not '$port'"
+[[ $health =~ ^/[A-Za-z0-9._~/-]*$ ]] || stop "HEALTH must be a path such as /health, with only letters, digits and . _ ~ / -, not '$health'"
+[[ $app =~ ^[A-Za-z0-9_./-]+$ && $app != /* && $app != *..* ]] ||
+  stop "APP_DIR must be a folder inside the repository such as apps/api, with only letters, digits and . _ / - and without .., not '$app'"
 rev=$(git rev-parse --verify HEAD)
 tmp=$(mktemp -d)
 cid=
@@ -64,7 +68,7 @@ case "$runtime" in
     npm=11.21.3
     base="docker.io/library/node@sha256:$pin"
     lock=$(openssl dgst -sha256 -r "$tmp/app/package-lock.json" | awk '{print $1}')
-    [[ $lock =~ ^[0-9a-f]{64}$ ]]
+    [[ $lock =~ ^[0-9a-f]{64}$ ]] || stop "The SHA-256 checksum of package-lock.json must have 64 hexadecimal digits, but openssl gave '$lock'"
     source_tree=$(git rev-parse "$rev^{tree}")
     if [[ $app != . ]]; then source_tree=$(git rev-parse "$tree"); fi
     "$engine" "${build[@]}" --build-arg "NODE_BASE=$base" --build-arg "NODE_VERSION=$node" \
@@ -76,7 +80,7 @@ case "$runtime" in
     ;;
   go)
     main=${GO_MAIN:-./cmd/api}
-    [[ $main == . || $main == ./* ]]
+    [[ $main == . || $main == ./* ]] || stop "GO_MAIN must be . or start with ./, such as ./cmd/api, not '$main'"
     # Copy the committed folders before tests can write into them. The checks
     # above already refused links and private files in the whole tree.
     mkdir "$tmp/image/files"
@@ -127,7 +131,7 @@ umask "$caller_mask"
 cid=$("$engine" run --platform "linux/$arch" -d --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 65532:65532 \
   --tmpfs /tmp:rw,nosuid,nodev,size=32m --memory 256m --pids-limit 128 -p "127.0.0.1::$port" "$tag")
 binding=$("$engine" port "$cid" "$port/tcp")
-[[ $binding =~ ^127\.0\.0\.1:[0-9]+$ ]]
+[[ $binding =~ ^127\.0\.0\.1:[0-9]+$ ]] || stop "The container engine must open one port on 127.0.0.1 for the test, but it opened '$binding'"
 for attempt in {1..30}; do
   if [[ $(curl --noproxy '*' -s --max-time 2 -o /dev/null -w '%{http_code}' "http://$binding$health") == 200 ]]; then break; fi
   if [[ $attempt == 30 ]]; then echo "Readiness failed" >&2; exit 1; fi
