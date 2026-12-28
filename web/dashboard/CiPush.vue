@@ -29,8 +29,12 @@ small {
 p {
   margin-top: 6px;
 }
-code {
+p > code {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 </style>

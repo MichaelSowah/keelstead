@@ -35,7 +35,9 @@ test('the page of CI asks where the key will be, and starts with the environment
   assert.match(html, /Copy these files to the paths they name/)
   assert.match(html, /can read and change the data and the variables of this site/)
   assert(!html.includes('DEPLOY_HOST_SHOP_TEST'))
-  assert.match(await setup({ branch: '' }), /Add this file to the default branch of the repository/)
+  const other = await setup({ branch: '' })
+  assert.match(other, /Add this file to the default branch of the repository/)
+  assert.doesNotMatch(other, /default branch as well/)
 })
 test('a stopped site keeps its keys on the page of CI, and only a new key waits', async () => {
   const html = await setup({ reason: 'site_stopped', keys: [key] })
@@ -46,6 +48,7 @@ test('a stopped site keeps its keys on the page of CI, and only a new key waits'
   // Nothing else is there for a site without a container or an old inventory.
   assert.doesNotMatch(await setup({ reason: 'static' }), /Make key/)
   const locked = await setup({ reason: 'upgrade_needed', locked: 'Keys in the dashboard need a newer inventory.', lockCommand: 'keelstead inventory upgrade --to=34' })
+  assert.equal(locked.split('Keys in the dashboard need a newer inventory.').length, 2, 'said once')
   assert.match(locked, /--to=34/)
   assert.match(locked, /<fieldset disabled/)
 })

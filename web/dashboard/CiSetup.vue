@@ -261,7 +261,7 @@ function download() {
         <h2 ref="keyHeading" tabindex="-1">1. Key</h2>
         <p class="taskHint">Last deployment by CI · {{ utcTime(m.lastUse) || 'Never' }}</p>
         <CiPush v-if="m.last" :push="m.last" :check="m.check" />
-        <p v-if="waits" class="banner taskGap">{{ waits }}</p>
+        <p v-if="waits && !m.locked" class="banner taskGap">{{ waits }}</p>
         <CiKeys
           :keys="m.keys || []"
           :shown="current"
@@ -484,8 +484,11 @@ function download() {
         <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
         <template v-else-if="form.workflow">
           <p>
-            Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch. Add it to
-            the default branch as well if you want the button Run workflow, which GitHub shows only then.
+            Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch.
+            <template v-if="m.branch"
+              >Add it to the default branch as well if you want the button Run workflow, which GitHub shows only
+              then.</template
+            >
           </p>
           <CopyCommand :command="form.workflow" />
           <UButton class="btn taskGap" variant="link" @click="download">Download</UButton>
@@ -589,8 +592,15 @@ function download() {
 .places label {
   display: flex;
   gap: 8px;
-  align-items: baseline;
+  align-items: flex-start;
   margin-top: 8px;
+}
+.places input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--blue);
 }
 .places small {
   display: block;
