@@ -56,15 +56,15 @@ const scaffold = `{"name":"Drupal/core-composer-scaffold","type":"composer-plugi
 
 func TestReadScaffold(t *testing.T) {
 	for root, want := range map[string]string{
-		`{}`: "index.php",
-		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"web/"}}}}`:       "web/index.php",
-		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"./docs/web"}}}}`: "docs/web/index.php",
+		`{}`: "",
+		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"web/"}}}}`:       "web/",
+		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"./docs/web"}}}}`: "docs/web/",
 	} {
-		if p, err := Read([]byte(root), lock(scaffold)); err != nil || p.Front != want || len(p.Plugins) != 1 {
+		if p, err := Read([]byte(root), lock(scaffold)); err != nil || !slices.Equal(p.Front, []string{want + "index.php", want + "autoload.php"}) || len(p.Plugins) != 1 {
 			t.Error(root, p.Front, err)
 		}
 	}
-	if p, err := Read([]byte(`{}`), lock(public("acme/one", "1"))); err != nil || p.Front != "" {
+	if p, err := Read([]byte(`{}`), lock(public("acme/one", "1"))); err != nil || p.Front != nil {
 		t.Error(p.Front, err)
 	}
 }

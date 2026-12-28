@@ -47,9 +47,9 @@ func missing(plugin, why string) *Refusal {
 	return &Refusal{Code: Failed, Package: plugin, Reason: "the site cannot start without the plugin " + plugin + ", because " + why + ". Plugins do not run here. Run composer install --no-dev on your computer and send the project with its vendor folder"}
 }
 
-// NoFront is the refusal of a project without its file Front.
+// NoFront is the refusal of a project without one of its files Front.
 func (p Project) NoFront() *Refusal {
-	return missing(scaffolder, "it writes index.php and other files of Drupal into the web folder, and the project does not have them")
+	return missing(scaffolder, "it writes index.php and autoload.php into the web folder, and the project does not have both")
 }
 
 // Project is what Keelstead has to know before Composer runs.
@@ -74,9 +74,9 @@ type Project struct {
 	// Unknown is whether the project uses Packagist and has a package that
 	// neither comes from there nor from a repository in composer.json.
 	Unknown bool
-	// Front is a file that has to be in the project, because the plugin that
-	// writes it does not run. NoFront is the refusal without it.
-	Front string
+	// Front are files that have to be in the project, because the plugin that
+	// writes them does not run. NoFront is the refusal without one of them.
+	Front []string
 }
 
 var (
@@ -206,7 +206,7 @@ func Read(project, lock []byte) (p Project, err error) {
 			if path.IsAbs(at) || at == ".." || strings.HasPrefix(at, "../") {
 				return p, p.NoFront()
 			}
-			p.Front = path.Join(at, "index.php")
+			p.Front = []string{path.Join(at, "index.php"), path.Join(at, "autoload.php")}
 		}
 		kind := o.text("type")
 		if kind == "composer-plugin" || kind == "composer-installer" {

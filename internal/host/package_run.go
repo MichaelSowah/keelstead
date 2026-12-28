@@ -252,7 +252,7 @@ func (j *packageJob) read(source *os.File) error {
 	if j.project, err = composer.Read(project, lock); err != nil {
 		return err
 	}
-	if j.project.Front != "" && !hasFile(source, j.project.Front) {
+	if slices.ContainsFunc(j.project.Front, func(name string) bool { return !hasFile(source, name) }) {
 		return j.project.NoFront()
 	}
 	return nil

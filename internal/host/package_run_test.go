@@ -552,7 +552,7 @@ func TestPackagesScaffold(t *testing.T) {
 		"composer.lock": `{"packages":[{"name":"drupal/core-composer-scaffold","type":"composer-plugin","dist":{"type":"zip","url":"https://files.example.com/x.zip"}}]}`}
 	c := newComposerTest(t)
 	c.names["files.example.com"] = "93.184.215.10"
-	for _, other := range []string{"index.php", "web/index.php/x"} {
+	for _, other := range []string{"index.php", "web/index.php/x", "web/index.php", "web/autoload.php"} {
 		files[other] = "<?php"
 		_, _, err := c.install(files)
 		if r := c.refusal(err, composer.Failed); r.Package != "drupal/core-composer-scaffold" || !strings.Contains(r.Reason, "vendor folder") || len(c.fake.runs) != 0 {
@@ -560,7 +560,7 @@ func TestPackagesScaffold(t *testing.T) {
 		}
 		delete(files, other)
 	}
-	files["web/index.php"] = "<?php"
+	files["web/index.php"], files["web/autoload.php"] = "<?php", "<?php"
 	report, _, err := c.install(files)
 	if err != nil || !slices.Equal(report.Plugins, []string{"drupal/core-composer-scaffold"}) {
 		t.Fatal(report, err)

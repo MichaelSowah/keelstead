@@ -328,7 +328,8 @@ func TestCaptureKilledBeforePublication(t *testing.T) {
 		must(t, err)
 		defer guard.Close()
 		_, err = l.capture(t.Context(), &backup.Manifest{Recipient: id.Recipient().String()}, func(tmp string, _ *backup.Writer) error {
-			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			killCrashChild()
+			return nil
 		})
 		t.Fatal("missed capture kill", err)
 	}
