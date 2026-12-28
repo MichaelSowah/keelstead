@@ -174,6 +174,12 @@ func TestCleanUpLeavesWhatIsUsed(t *testing.T) {
 	clean()
 	x.kept(t, first, two, three)
 	must(t, starts.Close())
+	// A check that publishes its files has the lock of the store.
+	done, err = x.host.lockTrees(t.Context())
+	must(t, err)
+	clean()
+	x.kept(t, first, two, three)
+	done()
 	// Nor does it wait for a long change of another site.
 	must(t, x.inventoryContext(t.Context(), true, func(*inventory.Store, inventory.Server) error { return x.cleanVersions(t.Context()) }))
 	x.kept(t, first, two, three)
