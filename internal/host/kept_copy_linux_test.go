@@ -73,6 +73,11 @@ func TestKeptFolderCopy(t *testing.T) {
 			if review(management.Selection{Path: "bootstrap/cache"}) == nil || review(management.Selection{Path: "logs"}) == nil || review(management.Selection{}) == nil {
 				t.Fatal("copied something else")
 			}
+			labSQL(t, h.SiteManager, "UPDATE site_folders SET listed=0 WHERE path='storage' AND site_id='"+prod.ID+"'")
+			if review(in) == nil {
+				t.Fatal("copied a folder that production no longer has")
+			}
+			labSQL(t, h.SiteManager, "UPDATE site_folders SET listed=1 WHERE path='storage' AND site_id='"+prod.ID+"'")
 			src := filepath.Join(h.host.sites, prod.ApplicationID, prod.ID, keptFolders, "storage")
 			dst := filepath.Join(h.host.sites, st.ApplicationID, st.ID, keptFolders, "storage")
 			outside := filepath.Join(filepath.Dir(h.host.sites), "outside")
