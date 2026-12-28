@@ -6,8 +6,11 @@ package host
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -333,6 +336,113 @@ func TestAgentStartsBeforeDocker(t *testing.T) {
 	if out, done := h.WaitLate(t.Context(), j); !done || out.State != agent.Review {
 		t.Fatal(out, done)
 	}
+}
+
+// The agent is killed while one of the other actions starts a version. That
+// request needs a look as before, but the pass removes what it left, and nothing
+// else: a version that waits on the other site of the pair stays.
+func TestStartingIsKilled(t *testing.T) {
+	kill := func() { panic("killed") }
+	try := func(h *setupHost, name string, s site.Site, op string, in management.Selection, steps ...string) {
+		t.Helper()
+		m := h.forAgent()
+		all := func() (list []site.Site) {
+			must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (err error) { list, err = db.Sites(); return }))
+			for i := range list {
+				if list[i].ID == s.ID {
+					list[i].Candidate = site.Candidate{}
+				}
+			}
+			return
+		}
+		for _, step := range steps {
+			at := name + " " + op + " " + step
+			var j agent.Job
+			var r agent.Request
+			if op == "deploy" {
+				r = agent.Request{ID: uuid.NewString(), Operation: op, Domain: s.Domain, Mode: "local", ExpectedRevision: s.Revision, Image: stageRepo + "@" + in.Digest}
+				b, err := m.Bind(r)
+				must(t, err)
+				j = agent.Job{ID: r.ID, Domain: s.Domain, Binding: b, Operation: op, ExpectedRevision: s.Revision}
+			} else {
+				j, r = reviewDeployment(t, m, s, op, in)
+			}
+			before, running, trees := all(), maps.Clone(h.docker.running), stored(t, m)
+			switch step {
+			case "image":
+				h.docker.pull = func() error { kill(); return nil }
+			case "container":
+				h.docker.crash = kill
+			case "web server":
+				h.docker.starting = func() error { kill(); return nil }
+			default:
+				must(t, os.RemoveAll(filepath.Join(h.host.sites, s.ApplicationID, s.ID, madeFolders)))
+				h.docker.deploy.at = func(at, _ string) {
+					if at == step {
+						kill()
+					}
+				}
+			}
+			h.killed(t, j, r)
+			h.docker.pull, h.docker.crash, h.docker.starting, h.docker.deploy.at = nil, nil, nil, nil
+			started := len(h.docker.deploy.started)
+			if out := m.Recover(j); out.State != agent.Review {
+				t.Fatal(at, out)
+			}
+			left, err := m.recorded(s.Domain)
+			must(t, err)
+			if !left.Candidate.Open() {
+				t.Fatal(at, "left nothing")
+			}
+			must(t, m.removeLeft(t.Context()))
+			now, err := m.recorded(s.Domain)
+			must(t, err)
+			if now.Candidate.Open() || now.Candidate.ID != left.Candidate.ID || len(h.docker.deploy.runs) != 0 || len(h.docker.deploy.started) != started {
+				t.Fatalf("%s: %+v", at, now.Candidate)
+			}
+			if !reflect.DeepEqual(all(), before) || !reflect.DeepEqual(h.docker.running, running) || !slices.Equal(stored(t, m), trees) {
+				t.Fatal(at, "changed something else")
+			}
+			must(t, m.CanAcknowledge(j))
+		}
+	}
+	engine := []string{"image", "container", "web server"}
+
+	// Finished images. A version of production waits while staging is killed, and
+	// the other way round.
+	h, prod, st := stagedLab(t)
+	st = h.stageLaunch(t, st, secondDigest)
+	st = applyDeployment(t, h.SiteManager, st, "stage-activate", onStage(st))
+	next := management.Selection{Digest: stagedDigests[1]}
+	prod = applyDeployment(t, h.SiteManager, prod, "launch", next)
+	try(h, "image", st, "stage-launch", next, engine...)
+	try(h, "image", st, "stage-root", management.Selection{Folder: choose("web")}, engine[1:]...)
+	prod = applyDeployment(t, h.SiteManager, prod, "discard", management.Selection{Candidate: prod.Candidate.ID})
+	h.stageLaunch(t, st, stagedDigests[1])
+	try(h, "image", prod, "launch", next, engine...)
+	try(h, "image", prod, "deploy", next, engine...)
+
+	// Versions from files, with a command that creates files.
+	x := newDeployLab(t, oldCache)
+	x.staged(t)
+	st = x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+	try(x.setupHost, "files", st, "stage-launch", management.Selection{Prepared: x.zipped(t, page("three", nil)).ID},
+		append(engine[1:], "create", "start", "ended", "output", "remove")...)
+}
+
+// stored lists the versions in the shared folder, without what is on its way.
+func stored(t *testing.T, m SiteManager) (names []string) {
+	t.Helper()
+	list, err := os.ReadDir(m.host.treeRoot())
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, e := range list {
+		if e.Name()[0] != '.' {
+			names = append(names, e.Name())
+		}
+	}
+	return
 }
 
 // What waits for somebody is no rest, and no reason to ask Docker every time.
