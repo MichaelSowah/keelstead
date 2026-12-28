@@ -1,0 +1,238 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package tree
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func store(t *testing.T) string { return filepath.Join(t.TempDir(), "files") }
+
+func file(d *Draft, name, text string) error {
+	return d.File(name, strings.HasPrefix(name, "bin/"), int64(len(text)), strings.NewReader(text))
+}
+
+func project(t *testing.T, root, page string) string {
+	t.Helper()
+	d, err := Begin(root)
+	check(t, err)
+	check(t, file(d, "public/index.php", page))
+	check(t, file(d, "bin/tool", "#!/bin/sh"))
+	check(t, d.Link("public/storage", "../storage/app/public"))
+	check(t, d.Folder("storage/app/public"))
+	check(t, d.Folder("storage/app"))
+	name, err := d.Publish(t.Context())
+	check(t, err)
+	return name
+}
+
+func TestPublishOnce(t *testing.T) {
+	root := store(t)
+	a, b := project(t, root, "one"), project(t, root, "two")
+	if a == b || project(t, root, "one") != a {
+		t.Fatal(a, b)
+	}
+	trees, drafts, err := Trees(root)
+	if err != nil || len(trees) != 2 || len(drafts) != 0 {
+		t.Fatal(trees, drafts, err)
+	}
+	l, err := Verify(t.Context(), root, a)
+	check(t, err)
+	if !l.HasFolder("storage/app/public") || !l.HasFolder(".") || l.HasFolder("public/storage") || l.HasFolder("bin/tool") || l.HasFolder("missing") || l.Bytes != 12 {
+		t.Fatal(l)
+	}
+	dir, err := Dir(root, a)
+	check(t, err)
+	for name, want := range map[string]os.FileMode{"..": 0700, ".": 0755, "public": 0755, "storage/app/public": 0755, "public/index.php": 0444, "bin/tool": 0555, "../list.json": 0600} {
+		if i, err := os.Lstat(filepath.Join(dir, name)); err != nil || i.Mode().Perm() != want {
+			t.Error(name, i, err)
+		}
+	}
+	for _, name := range []string{"", "..", a[:63], strings.ToUpper(a), a + "/app"} {
+		if _, err = Dir(root, name); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+	if _, err = Verify(t.Context(), root, strings.Repeat("0", 64)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+
+func TestDraftRefuses(t *testing.T) {
+	for name, write := range map[string]func(*Draft) error{
+		"above":           func(d *Draft) error { return file(d, "../x", "") },
+		"absolute":        func(d *Draft) error { return file(d, "/etc/x", "") },
+		"not clean":       func(d *Draft) error { return file(d, "a//b", "") },
+		"dots":            func(d *Draft) error { return file(d, "a/../b", "") },
+		"backslash":       func(d *Draft) error { return file(d, `a\b`, "") },
+		"control":         func(d *Draft) error { return file(d, "a\nb", "") },
+		"not text":        func(d *Draft) error { return file(d, "a\xff", "") },
+		"too deep":        func(d *Draft) error { return d.Folder(strings.Repeat("a/", 32) + "a") },
+		"long name":       func(d *Draft) error { return d.Folder(strings.Repeat("a", 256)) },
+		"twice":           func(d *Draft) error { return errors.Join(file(d, "a", ""), file(d, "a", "")) },
+		"capitals":        func(d *Draft) error { return errors.Join(file(d, "a/b", ""), file(d, "A/c", "")) },
+		"file and folder": func(d *Draft) error { return errors.Join(file(d, "a", ""), file(d, "a/b", "")) },
+		"link as folder":  func(d *Draft) error { return errors.Join(d.Folder("b"), d.Link("a", "b"), file(d, "a/x", "")) },
+		"larger":          func(d *Draft) error { return d.File("a", false, 1, strings.NewReader("ab")) },
+		"smaller":         func(d *Draft) error { return d.File("a", false, 3, strings.NewReader("ab")) },
+		"too large":       func(d *Draft) error { return d.File("a", false, MaxBytes+1, strings.NewReader("ab")) },
+		"link out":        func(d *Draft) error { return d.Link("a/b", "../../x") },
+		"link absolute":   func(d *Draft) error { return d.Link("a", "/app/b") },
+		"link up later":   func(d *Draft) error { return d.Link("a", "storage/x/../../b") },
+	} {
+		root := store(t)
+		d, err := Begin(root)
+		check(t, err)
+		if write(d) == nil {
+			t.Error("accepted:", name)
+		}
+		// Nothing after a refusal makes the draft good again.
+		if _, err = d.Publish(t.Context()); err == nil {
+			t.Error("published:", name)
+		}
+		check(t, d.Discard())
+		if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+			t.Error("left:", name, left, err)
+		}
+	}
+	// A circle is only known when all links are there.
+	d, err := Begin(store(t))
+	check(t, err)
+	check(t, errors.Join(d.Link("a", "b"), d.Link("b", "a")))
+	if _, err = d.Publish(t.Context()); err == nil {
+		t.Fatal("published links in a circle")
+	}
+}
+
+func TestVerifyFindsChanges(t *testing.T) {
+	for name, change := range map[string]func(dir string) error{
+		"content": func(dir string) error {
+			f := filepath.Join(dir, "public/index.php")
+			return errors.Join(os.Chmod(f, 0644), os.WriteFile(f, []byte("bad"), 0644), os.Chmod(f, 0444))
+		},
+		"permission":  func(dir string) error { return os.Chmod(filepath.Join(dir, "public/index.php"), 0644) },
+		"open folder": func(dir string) error { return os.Chmod(filepath.Join(dir, "public"), 0777) },
+		"new file":    func(dir string) error { return os.WriteFile(filepath.Join(dir, "public/x.php"), nil, 0444) },
+		"missing":     func(dir string) error { return os.Remove(filepath.Join(dir, "bin/tool")) },
+		"empty folder": func(dir string) error {
+			return os.Remove(filepath.Join(dir, "storage/app/public"))
+		},
+		"link": func(dir string) error {
+			f := filepath.Join(dir, "public/storage")
+			return errors.Join(os.Remove(f), os.Symlink("../bin", f))
+		},
+		"file is a link": func(dir string) error {
+			f := filepath.Join(dir, "bin/tool")
+			return errors.Join(os.Remove(f), os.Symlink("/bin/sh", f))
+		},
+		"second name": func(dir string) error {
+			return os.Link(filepath.Join(dir, "bin/tool"), filepath.Join(dir, "../../tool"))
+		},
+		"list":     func(dir string) error { return os.WriteFile(filepath.Join(dir, "../list.json"), []byte("{}"), 0600) },
+		"open top": func(dir string) error { return os.Chmod(filepath.Dir(dir), 0755) },
+	} {
+		root := store(t)
+		digest := project(t, root, "one")
+		dir, err := Dir(root, digest)
+		check(t, err)
+		check(t, change(dir))
+		if _, err = Verify(t.Context(), root, digest); err == nil {
+			t.Error("not found:", name)
+		}
+		// A damaged tree is never taken for the new one.
+		d, err := Begin(root)
+		check(t, err)
+		check(t, errors.Join(file(d, "public/index.php", "one"), file(d, "bin/tool", "#!/bin/sh"), d.Link("public/storage", "../storage/app/public"), d.Folder("storage/app/public")))
+		if _, err = d.Publish(t.Context()); err == nil {
+			t.Error("used a damaged tree:", name)
+		}
+	}
+}
+
+// A program that stops leaves a draft or a whole tree, never half a tree.
+func TestStoppedPublish(t *testing.T) {
+	root := store(t)
+	d, err := Begin(root)
+	check(t, err)
+	check(t, file(d, "index.php", "one"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = d.Publish(ctx); err == nil {
+		t.Fatal("published after a stop")
+	}
+	trees, drafts, err := Trees(root)
+	if err != nil || len(trees) != 0 || len(drafts) != 1 {
+		t.Fatal(trees, drafts, err)
+	}
+	if project(t, root, "one") == "" {
+		t.Fatal("the draft is in the way")
+	}
+}
+
+func TestVisitors(t *testing.T) {
+	list := func(write func(*Draft) error) List {
+		t.Helper()
+		root := store(t)
+		d, err := Begin(root)
+		check(t, err)
+		check(t, write(d))
+		name, err := d.Publish(t.Context())
+		check(t, err)
+		l, err := Read(root, name)
+		check(t, err)
+		return l
+	}
+	laravel := list(func(d *Draft) error {
+		return errors.Join(file(d, "public/index.php", ""), d.Folder("storage/app/public"), d.Folder("bootstrap/cache"), d.Folder("public/uploads"),
+			d.Link("public/storage", "../storage/app/public"), d.Link("public/later", "../storage/later/x"), d.Link("public/build", "../dist"), d.Folder("dist"), d.Link("dist/again", "../public/storage"))
+	})
+	for _, c := range []struct {
+		root     string
+		writable []string
+		want     []string
+	}{
+		{"public", []string{"storage", "bootstrap/cache"}, []string{"/build/again", "/later", "/storage"}},
+		{"public", []string{"bootstrap/cache"}, nil},
+		{"public", []string{"public/uploads"}, []string{"/uploads"}},
+		{"public", []string{"storage/app/public/deep"}, nil},
+		{".", []string{"storage"}, []string{"/dist/again", "/public/build/again", "/public/later", "/public/storage", "/storage"}},
+	} {
+		got, err := laravel.Visitors(c.root, c.writable)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Error(c.root, c.writable, got, err)
+		}
+	}
+	for name, write := range map[string]func(*Draft) error{
+		"a circle": func(d *Draft) error {
+			return errors.Join(d.Folder("public/uploads"), d.Link("public/self", "."))
+		},
+		"a space": func(d *Draft) error { return errors.Join(d.Folder("uploads"), d.Link("public/my files", "../uploads")) },
+		"a brace": func(d *Draft) error { return errors.Join(d.Folder("uploads"), d.Link("public/{x}", "../uploads")) },
+		"a star":  func(d *Draft) error { return errors.Join(d.Folder("uploads"), d.Link("public/*", "../uploads")) },
+	} {
+		if got, err := list(write).Visitors("public", []string{"uploads", "public/uploads"}); err == nil {
+			t.Error("accepted", name, got)
+		}
+	}
+	// A circle without a writable folder is harmless.
+	calm := list(func(d *Draft) error {
+		return errors.Join(d.Folder("storage"), d.Folder("public"), d.Link("public/self", "."))
+	})
+	if got, err := calm.Visitors("public", []string{"storage"}); err != nil || got != nil {
+		t.Fatal(got, err)
+	}
+}

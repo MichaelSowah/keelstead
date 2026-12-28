@@ -80,7 +80,13 @@ func TestFolderCodes(t *testing.T) {
 			t.Error("no message for", code)
 		}
 	}
-	for _, code := range []string{"", "folder", "folder_other", "stale_plan"} {
+	for _, code := range []string{string(FoldersInvalid), string(FoldersMany), string(FoldersNested), string(FoldersServed), string(FoldersVendor), string(FoldersMissing),
+		string(FilesUpgrade), string(FilesOnly), string(FilesImage), string(FilesType), string(FilesMissing), string(FilesBuild)} {
+		if !FolderCode(code) {
+			t.Error("no message for", code)
+		}
+	}
+	for _, code := range []string{"", "writable_other", "files_other", "folder", "folder_other", "stale_plan"} {
 		if FolderCode(code) {
 			t.Error("unexpected folder code", code)
 		}
