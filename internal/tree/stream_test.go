@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -148,6 +149,22 @@ func TestLoadRefuses(t *testing.T) {
 		if left, _ := os.ReadDir(other); len(left) != 0 {
 			t.Error("left:", what, left)
 		}
+	}
+}
+
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.read += len(p); e.read > 2*listSize {
+		return 0, io.EOF
+	}
+	return len(p), nil
+}
+
+func TestLongList(t *testing.T) {
+	src := &endless{}
+	if _, err := Check(t.Context(), src, strings.Repeat("0", 64)); err == nil || src.read > listSize+1<<20 {
+		t.Fatal("read on without an end", src.read, err)
 	}
 }
 

@@ -78,8 +78,8 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 				return empty, "", errors.New("invalid host member")
 			}
 		default:
-			if strings.HasPrefix(name, filesFolder) && !entry.Directory {
-				break // Verify has read it, and only package tree unpacks it.
+			if strings.HasPrefix(name, filesFolder) {
+				break // Verify has read this file, and only package tree unpacks it.
 			}
 			// Kept folders get their own name here, beside uploads.
 			parts := strings.SplitN(name, "/", 4)

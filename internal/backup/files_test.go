@@ -120,8 +120,11 @@ func TestFilesInArchive(t *testing.T) {
 		"more content":        {archive(a.Site.ID, raw("files/"+one, stream.String()+"x"), a), false, nil},
 		"less content":        {archive(a.Site.ID, raw("files/"+one, stream.String()[:stream.Len()-1]), a), false, nil},
 		"other name":          {archive("host", raw("files/"+two, stream.String()), c), false, nil},
-		"no name":             {archive("host", raw("files/x", stream.String()), image), false, nil},
-		"below a name":        {archive("host", raw("files/"+one+"/x", stream.String()), image), false, nil},
+		"a folder": {archive(a.Site.ID, func(w *Writer) error {
+			return w.add(Entry{Name: "files/" + one, Directory: true, Mode: 0700}, nil)
+		}, a), false, nil},
+		"no name":      {archive("host", raw("files/x", stream.String()), image), false, nil},
+		"below a name": {archive("host", raw("files/"+one+"/x", stream.String()), image), false, nil},
 	} {
 		m, err := Verify(bytes.NewReader(x.data), id)
 		if (err == nil) != x.good {

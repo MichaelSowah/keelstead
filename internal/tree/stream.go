@@ -49,7 +49,8 @@ func Save(ctx context.Context, root, name string, dst io.Writer) error {
 		if e.Kind != "" {
 			continue
 		}
-		f, err := app.OpenFile(filepath.FromSlash(e.Path), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+		// A link would stay inside app, and sameFile compares the content.
+		f, err := app.OpenFile(filepath.FromSlash(e.Path), os.O_RDONLY|unix.O_NONBLOCK, 0)
 		if err != nil {
 			return changed(e.Path, err)
 		}
@@ -67,9 +68,6 @@ func Save(ctx context.Context, root, name string, dst io.Writer) error {
 func ReadList(src io.Reader, name string) (List, error) { return readList(bufio.NewReader(src), name) }
 
 func readList(in *bufio.Reader, name string) (l List, err error) {
-	if !digest.MatchString(name) {
-		return l, errors.New("invalid name of prepared files")
-	}
 	var line []byte
 	for more := true; more; {
 		part, err := in.ReadSlice('\n')
