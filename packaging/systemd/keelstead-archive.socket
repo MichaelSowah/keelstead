@@ -7,7 +7,8 @@ ExecStartPre=/usr/bin/mkdir -p /run/keelstead-archive/tmp /run/keelstead-archive
 ListenStream=/run/keelstead-archive.sock
 SocketMode=0600
 Accept=yes
-MaxConnections=2
+# Two checks of the dashboard and one of CI.
+MaxConnections=3
 RemoveOnStop=yes
 [Install]
 WantedBy=sockets.target

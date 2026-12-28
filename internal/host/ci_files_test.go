@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -173,4 +174,12 @@ func TestCINeverTakesTheChecksOfTheDashboard(t *testing.T) {
 	release()
 	x.work().pending.Wait()
 	must(t, other())
+}
+
+// systemd closes a connection too many at once, and the check would fail.
+func TestAHelperForEveryCheck(t *testing.T) {
+	want := fmt.Sprintf("\nMaxConnections=%d\n", maxChecks+1)
+	if unit := string(read(t, "../../packaging/systemd/keelstead-archive.socket")); !strings.Contains(unit, want) {
+		t.Fatal("the socket needs", want)
+	}
 }
