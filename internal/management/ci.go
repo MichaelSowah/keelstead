@@ -59,6 +59,10 @@ const (
 // and the visibility that the site had before.
 const CIAddressChanged = "address_changed"
 
+// CIProjectFolder is why a site has no workflow file: the name of its project
+// folder has characters with a meaning in a shell.
+const CIProjectFolder = "project_folder"
+
 // CINoLine is why an old key that deployed before cannot do it now: its line is
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"
@@ -107,7 +111,12 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // CIAccess is the page Set up CI of one site. Reason says why it cannot be used
 // now, and UpgradeCommand is what to run for upgrade_needed. SSH says why a new
 // key would not work on this server: root_login, keys_program, accept_env,
-// keys_file or ssh_unavailable. docs/CI-CD.md has the sentence for each. Files are the build files that the workflow for images needs.
+// keys_file or ssh_unavailable. docs/CI-CD.md has the sentence for each.
+//
+// Kind is image or files. Files are the build files that the workflow for
+// images needs. Environment is where at GitHub the values of a site from files
+// belong, because one repository can have several sites. WorkflowReason says why
+// there is no workflow: project_folder.
 type CIAccess struct {
 	Kind           string    `json:"kind"`
 	Host           string    `json:"host"`
@@ -116,6 +125,8 @@ type CIAccess struct {
 	Values         []CIValue `json:"values"`
 	Workflow       string    `json:"workflow"`
 	WorkflowPath   string    `json:"workflowPath"`
+	WorkflowReason string    `json:"workflowReason,omitempty"`
+	Environment    string    `json:"environment,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
 	LastUse        string    `json:"lastUse,omitempty"`

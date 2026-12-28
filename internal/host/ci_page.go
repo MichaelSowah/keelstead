@@ -100,6 +100,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	var s site.Site
 	var rows []inventory.CIKey
 	var ended bool
+	var source site.Source
 	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		if s = found; s.Direct() {
 			out.Reason = s.Type
@@ -113,6 +114,12 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 			out.Reason = management.CIUpgradeNeeded
 			out.UpgradeCommand, err = db.NextStep()
 			return err
+		}
+		if s.Active.FromFiles() || s.Type == "php" && s.Active.ID == "" && s.Repository == "" {
+			out.Kind = "files"
+			if source, err = db.FileSource(s.ID); err != nil {
+				return err
+			}
 		}
 		if rows, err = db.CIKeys(s.ID); err != nil {
 			return err
@@ -152,6 +159,17 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		{Name: "IMAGE_REPOSITORY", Kind: "variable", Value: s.Repository},
 		{Name: "DEPLOY_KEY", Kind: "secret"},
 		{Name: "DEPLOY_KNOWN_HOSTS", Kind: "secret", Value: known},
+	}
+	if out.Kind == "files" {
+		out.Values = slices.DeleteFunc(out.Values, func(v management.CIValue) bool { return v.Name == "IMAGE_REPOSITORY" })
+		out.Environment = s.Domain
+		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image}
+		if text, ok := v.Workflow(); ok {
+			out.Workflow, out.WorkflowPath = text, v.Path()
+		} else if s.Active.ID != "" {
+			out.WorkflowReason = management.CIProjectFolder
+		}
+		return out, nil
 	}
 	v := templates.Image{Domain: s.Domain, Runtime: ciRuntime(s), Health: s.Health, Port: s.Port}
 	if text, ok := v.Workflow(); ok {

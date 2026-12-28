@@ -19,6 +19,9 @@ var ci embed.FS
 //go:embed workflows/image.yml
 var image string
 
+//go:embed workflows/files.yml
+var files string
+
 // WorkflowPath is where GitHub looks for the workflow in a project.
 const WorkflowPath = ".github/workflows/keelstead.yml"
 
@@ -41,6 +44,30 @@ func (v Image) Workflow() (string, bool) {
 		return "", false
 	}
 	return strings.NewReplacer("@DOMAIN@", v.Domain, "@RUNTIME@", v.Runtime, "@HEALTH@", v.Health, "@PORT@", strconv.Itoa(v.Port)).Replace(image), true
+}
+
+// Files is what the workflow for PHP files says about its site. Folder is the
+// project folder in the repository, and PHP the image that the site runs.
+type Files struct{ Domain, Folder, PHP string }
+
+var (
+	folders   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+	phpImages = regexp.MustCompile(`^[a-z0-9][a-z0-9./_-]*@sha256:[0-9a-f]{64}$`)
+)
+
+// Path is where GitHub looks for the workflow. Several sites can come from one
+// repository, so each has its own file.
+func (v Files) Path() string { return ".github/workflows/keelstead-" + v.Domain + ".yml" }
+
+// Workflow fills in the values, as for images.
+func (v Files) Workflow() (string, bool) {
+	if v.Folder == "" {
+		v.Folder = "."
+	}
+	if !domains.MatchString(v.Domain) || v.Folder != "." && !folders.MatchString(v.Folder) || !phpImages.MatchString(v.PHP) {
+		return "", false
+	}
+	return strings.NewReplacer("@DOMAIN@", v.Domain, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(files), true
 }
 
 // File is one file of a project, by its path there.

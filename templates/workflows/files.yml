@@ -1,0 +1,185 @@
+# Made by Keelstead for @DOMAIN@. Save it as
+# .github/workflows/keelstead-@DOMAIN@.yml. It contains no secret.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The project folder as it is saved in Keelstead. If you change it there, copy
+  # this file again.
+  APP_DIR: '@FOLDER@'
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the packages, build and test
+        env:
+          # What the site runs, so packages fit its PHP version.
+          PHP_IMAGE: '@PHP@'
+          COMPOSER_IMAGE: docker.io/library/composer@sha256:4c28df625de3530e432f037b38e9009bf080ac2a35686fd8edf0984b15dd9cfd
+          NODE_IMAGE: docker.io/library/node@sha256:e8b483b9045d45bb0d95136eadc43a0f95624b822ca3715df55ad0dfaf300707
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          has() { jq -e --arg name "$2" '.scripts[$name] // "" | length > 0' "$1" > /dev/null; }
+          work=$(mktemp -d)
+          mkdir "$work/release" "$work/tests"
+          # Only committed files are sent, and never those of the tests.
+          git archive HEAD | tar -xf - -C "$work/release"
+          cd "$work/release/$APP_DIR" || fail "The project folder $APP_DIR is not in this repository."
+          [[ -f composer.json || -n $(find . -name '*.php' -print -quit) ]] || fail "The project folder $APP_DIR has no PHP project."
+          docker create --name composer "$COMPOSER_IMAGE" > /dev/null
+          docker cp composer:/usr/bin/composer "$work/composer"
+          docker rm composer > /dev/null
+          chmod 755 "$work/composer"
+          # box COPY IMAGE PROGRAM ARGUMENTS runs one program in the project.
+          box() {
+            local copy=$1 image=$2 program=$3
+            shift 3
+            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work/composer:/composer:ro" \
+              -v "$work/$copy:/app" -w "/app/$APP_DIR" --entrypoint "$program" "$image" "$@"
+          }
+          composer() {
+            local copy=$1
+            shift
+            box "$copy" "$PHP_IMAGE" php -d memory_limit=-1 /composer --no-interaction "$@"
+          }
+          if [[ -f composer.json ]]; then
+            [[ -f composer.lock ]] || fail "composer.lock is missing. Commit it, so every version gets the same packages."
+            composer release install --no-dev --prefer-dist --no-progress --optimize-autoloader
+            composer release check-platform-reqs --no-dev
+          fi
+          if [[ -f package.json ]] && has package.json build; then
+            [[ -f package-lock.json ]] || fail "package-lock.json is missing. Commit it, so every version gets the same packages."
+            box release "$NODE_IMAGE" npm ci --no-audit --no-fund
+            box release "$NODE_IMAGE" npm run build
+          fi
+          rm -rf node_modules
+          if [[ -f composer.json ]] && has composer.json test; then
+            # The tests run in a copy, with the built files and the packages for
+            # development. What they write is not sent.
+            cp -a "$GITHUB_WORKSPACE/." "$work/tests"
+            cp -a "$work/release/." "$work/tests"
+            composer tests install --prefer-dist --no-progress
+            cd "$work/tests/$APP_DIR"
+            if [[ ! -e .env && -f .env.example ]]; then
+              cp .env.example .env
+              if [[ -f artisan ]]; then box tests "$PHP_IMAGE" php artisan key:generate; fi
+            fi
+            composer tests run-script test
+          else
+            echo "::notice::composer.json has no script with the name test, so nothing was tested."
+          fi
+          # The same files always give the same archive, so Keelstead sees that
+          # they are online already.
+          cd "$work/release"
+          find "$APP_DIR" -exec touch -h -d @315532800 {} +
+          find "$APP_DIR" -print | LC_ALL=C sort | TZ=UTC zip -q -X -y "$GITHUB_WORKSPACE/release.zip" -@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+          path: release.zip
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    # Each site has its own values, also in one repository.
+    environment: '@DOMAIN@'
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+      - name: Send the files and check the answer
+        env:
+          HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          KEY: ${{ secrets.DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST and DEPLOY_PORT."
+          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY and DEPLOY_KNOWN_HOSTS in the environment @DOMAIN@."
+          size=$(($(wc -c < release.zip)))
+          sum=$(openssl dgst -sha256 -r release.zip | cut -d ' ' -f 1)
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s\n' "$KEY" > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
+          unset KEY KNOWN_HOSTS
+          # The server names a reason in one line: a word, a colon, a sentence.
+          ask() {
+            local code=0
+            reason=
+            ssh -T -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" \
+              "root@$HOST" "$1" < "${2:-/dev/null}" > "$tmp/answer" 2> "$tmp/errors" || code=$?
+            if ((code == 0)); then return 0; fi
+            cat "$tmp/errors" >&2
+            if ((code != 255)); then reason=$(grep -E -m 1 '^[a-z_]+: ' "$tmp/errors" || true); fi
+            return "$code"
+          }
+          answer() { jq -r "$1 // \"\"" "$tmp/answer"; }
+          online() {
+            if [[ $(answer .sha256) != "$sum" ]]; then return 1; fi
+            echo "This version is online."
+            cat "$tmp/answer"
+          }
+          ask status || fail "${reason:-Keelstead did not answer. Check DEPLOY_HOST, DEPLOY_PORT, DEPLOY_KEY and DEPLOY_KNOWN_HOSTS.}"
+          [[ $(answer .domain) == "@DOMAIN@" ]] || fail "This key does not belong to @DOMAIN@, or the site has another address now. Copy the workflow file and the values again from the page Set up CI."
+          if online; then exit 0; fi
+          revision=$(jq -er '.revision|numbers' "$tmp/answer")
+          before=$(answer .last.id)
+          for try in {1..20}; do
+            if ((try > 1)); then sleep 30; fi
+            code=0
+            ask "deploy-files $revision $GITHUB_SHA $size $sum" release.zip || code=$?
+            if ((code == 0)) && online; then exit 0; fi
+            if [[ $reason == busy:* ]]; then echo "$reason"; continue; fi
+            if ((code != 255)); then fail "${reason:-The version did not go online. Look at the site in Keelstead.}"; fi
+            # The connection was lost. If the files were complete by then, the
+            # server goes on, and status names them as the last ones. If not,
+            # nothing happened, and they can be sent again.
+            echo "The connection was lost. Asking Keelstead what became of the files."
+            again= missed=0
+            for wait in {1..200}; do
+              sleep 15
+              if ! ask status; then
+                if [[ $reason ]]; then fail "$reason"; fi
+                continue
+              fi
+              if online; then exit 0; fi
+              if [[ $(answer .last.id) == "$before" ]]; then
+                missed=$((missed + 1))
+                if ((missed == 4)); then again=yes; break; fi
+                continue
+              fi
+              case $(answer .last.state) in
+                done) echo "This version went online."; exit 0 ;;
+                failed)
+                  if [[ $(answer .last.reason) == busy ]]; then before=$(answer .last.id) again=yes; break; fi
+                  fail "$(answer .last.reason): $(answer .last.message)" ;;
+              esac
+            done
+            [[ $again ]] || fail "Not known yet: the server does not answer, or the work still goes on. Look at the site in Keelstead before you run this again."
+          done
+          fail "${reason:-The files did not arrive. Run the workflow again.}"

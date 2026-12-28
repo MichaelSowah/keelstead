@@ -1,0 +1,385 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package templates
+
+import (
+	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+var phpShop = Files{Domain: "shop.example", Folder: "apps/shop", PHP: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("5", 64)}
+
+func TestFilesWorkflow(t *testing.T) {
+	text, ok := phpShop.Workflow()
+	if !ok || regexp.MustCompile(`@[A-Z]+@`).MatchString(text) || strings.Contains(text, "PRIVATE KEY") {
+		t.Fatal(ok, text)
+	}
+	if phpShop.Path() != ".github/workflows/keelstead-shop.example.yml" || !strings.Contains(text, phpShop.Path()[len(".github/workflows/"):]) {
+		t.Fatal(phpShop.Path())
+	}
+	top := phpShop
+	top.Folder = ""
+	if text, ok = top.Workflow(); !ok || !strings.Contains(text, "APP_DIR: '.'\n") {
+		t.Fatal(ok)
+	}
+	for _, change := range []func(*Files){
+		func(f *Files) { f.Domain = "shop.example'" }, func(f *Files) { f.Domain = "" }, func(f *Files) { f.Domain = "${{ secrets.X }}" },
+		func(f *Files) { f.Folder = "../shop" }, func(f *Files) { f.Folder = "/shop" }, func(f *Files) { f.Folder = "a b" }, func(f *Files) { f.Folder = "a'b" },
+		func(f *Files) { f.Folder = "a\nb" }, func(f *Files) { f.Folder = "$(id)" }, func(f *Files) { f.Folder = "-rf" }, func(f *Files) { f.Folder = "a//b" },
+		func(f *Files) { f.PHP = "ghcr.io/keelstead/php:8.5" }, func(f *Files) { f.PHP = "" }, func(f *Files) { f.PHP += "'" },
+	} {
+		bad := phpShop
+		change(&bad)
+		if text, ok := bad.Workflow(); ok || text != "" {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+type workflow struct {
+	On          map[string]any
+	Permissions map[string]string
+	Concurrency map[string]any
+	Env         map[string]string
+	Jobs        map[string]struct {
+		Needs       string
+		If          string
+		RunsOn      string `yaml:"runs-on"`
+		Timeout     int    `yaml:"timeout-minutes"`
+		Environment string
+		Permissions map[string]string
+		Outputs     map[string]string
+		Steps       []struct {
+			ID, Name, Uses, If, Run string
+			With, Env               map[string]string
+		}
+	}
+}
+
+// Without actionlint here, this checks what it would say about these two files:
+// they are YAML with only known keys, every action is pinned, no expression
+// stands in a shell, and the shell parses.
+func TestWorkflowsAreSound(t *testing.T) {
+	one, _ := shop.Workflow()
+	two, _ := phpShop.Workflow()
+	pinned := regexp.MustCompile(`^actions/[a-z-]+@[0-9a-f]{40}$`)
+	var known []string
+	for name, text := range map[string]string{"image": one, "files": two} {
+		var w workflow
+		d := yaml.NewDecoder(strings.NewReader(strings.Replace(text, "\nname:", "\nx-name:", 1)))
+		if err := d.Decode(&w); err != nil {
+			t.Fatal(name, err)
+		}
+		if w.Permissions == nil || len(w.Permissions) != 0 || w.On["push"] != nil || len(w.On) != 2 || w.Concurrency["cancel-in-progress"] != false {
+			t.Error(name, w.On, w.Permissions, w.Concurrency)
+		}
+		for job, j := range w.Jobs {
+			if j.RunsOn != "ubuntu-24.04" || j.Permissions == nil || j.Needs != "" && w.Jobs[j.Needs].RunsOn == "" {
+				t.Error(name, job)
+			}
+			for _, s := range j.Steps {
+				if (s.Uses == "") == (s.Run == "") {
+					t.Error(name, job, s.Name)
+				}
+				if s.Uses != "" {
+					if !pinned.MatchString(s.Uses) {
+						t.Error(s.Uses)
+					}
+					if name == "image" {
+						known = append(known, s.Uses)
+					}
+				}
+				if strings.Contains(s.Run, "${{") || strings.Contains(s.Run, "@DOMAIN") {
+					t.Error("an expression in the shell of", name, job, s.Name)
+				}
+				for key, value := range s.Env {
+					if strings.Contains(value, "secrets.") && job != "deploy" {
+						t.Error("a secret outside the deployment:", name, job, key)
+					}
+				}
+				if s.Run != "" {
+					cmd := exec.Command("bash", "-n")
+					cmd.Stdin = strings.NewReader(s.Run)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Error(name, job, string(out))
+					}
+				}
+			}
+		}
+	}
+	// Both files use the same versions, and so do the build files.
+	for _, use := range regexp.MustCompile(`uses: (\S+)`).FindAllStringSubmatch(two, -1) {
+		if !slices.Contains(known, use[1]) {
+			t.Error("another version than in the workflow for images:", use[1])
+		}
+	}
+	built, _ := BuildFiles()
+	for _, image := range regexp.MustCompile(`(?:composer|node)@sha256:([0-9a-f]{64})`).FindAllStringSubmatch(two, -1) {
+		if !slices.ContainsFunc(built, func(f File) bool { return strings.Contains(f.Text, image[1]) }) {
+			t.Error("another image than in the build files:", image[0])
+		}
+	}
+}
+
+// script is the shell text of one step, as GitHub runs it.
+func script(t *testing.T, text, job string) string {
+	t.Helper()
+	var w workflow
+	if err := yaml.Unmarshal([]byte(text), &w); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range w.Jobs[job].Steps {
+		if s.Run != "" {
+			return s.Run
+		}
+	}
+	t.Fatal("no step")
+	return ""
+}
+
+func tool(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/bash\n"+text), 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFilesDeploymentStep(t *testing.T) {
+	for _, name := range []string{"bash", "jq", "openssl"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip("needs", name)
+		}
+	}
+	text, _ := phpShop.Workflow()
+	run := script(t, text, "deploy")
+	const data = "a project"
+	digest := sha256.Sum256([]byte(data))
+	sum := hex.EncodeToString(digest[:])
+	commit := strings.Repeat("c", 40)
+	send := fmt.Sprintf("deploy-files 7 %s %d %s", commit, len(data), sum)
+	state := func(revision int, sha, last string) string {
+		if last != "" {
+			last = `,"last":{` + last + `}`
+		}
+		return fmt.Sprintf(`echo '{"revision":%d,"domain":"shop.example","sha256":"%s"%s}'`, revision, sha, last)
+	}
+	before, after := state(7, "old", `"id":"a","state":"done"`), state(8, sum, "")
+	now := func(last string) string { return state(7, "old", last) }
+	// lost: the connection ends, and then status gives the first answer n times.
+	lost := func(first string, n int, then string) string {
+		return `status) if [ ! -f sent ]; then ` + before + `; else echo x >> polls; if [ $(wc -l < polls) -le ` + fmt.Sprint(n) + ` ]; then ` + first + `; else ` + then + `; fi; fi;; deploy*) touch sent; exit 255;;`
+	}
+	refuse := func(text string) string { return "echo '" + text + "' >&2; exit 1" }
+	for _, c := range []struct {
+		name, server string
+		env          []string
+		ok           bool
+		says         string
+		sent, polls  int
+	}{
+		{"new version", `status) ` + before + `;; deploy*) cat > got; ` + after + `;;`, nil, true, "This version is online.", 1, 1},
+		{"already online", `status) ` + after + `;;`, nil, true, "This version is online.", 0, 1},
+		{"the key of another site", `status) echo '{"revision":7,"domain":"other.example"}';;`, nil, false, "does not belong to shop.example", 0, 1},
+		{"a server before this version", `status) echo '{"revision":7,"image":"x"}';;`, nil, false, "does not belong to shop.example", 0, 1},
+		{"stopped", `status) ` + refuse("stopped_key: This key was stopped in Keelstead.") + `;;`, nil, false, "::error::stopped_key: This key was stopped", 0, 1},
+		{"no answer", `status) exit 255;;`, nil, false, "::error::Keelstead did not answer", 0, 1},
+		{"refused", `status) ` + before + `;; deploy*) ` + refuse("vendor_missing: Run composer install.") + `;;`, nil, false, "::error::vendor_missing: Run composer install.", 1, 1},
+		{"changed meanwhile", `status) ` + before + `;; deploy*) ` + refuse("old_revision: The site changed.") + `;;`, nil, false, "::error::old_revision", 1, 1},
+		{"unknown error", `status) ` + before + `;; deploy*) ` + refuse("Something else") + `;;`, nil, false, "::error::The version did not go online.", 1, 1},
+		{"busy at first", `status) ` + before + `;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 3 ]; then ` + refuse("busy: Later.") + `; fi; ` + after + `;;`, nil, true, "This version is online.", 3, 1},
+		{"always busy", `status) ` + before + `;; deploy*) ` + refuse("busy: Later.") + `;;`, nil, false, "::error::busy: Later.", 20, 1},
+		{"lost, then online", lost(now(`"id":"b","state":"running"`), 5, after), nil, true, "This version is online.", 1, 7},
+		{"lost, and refused", lost(now(`"id":"b","state":"running"`), 1, now(`"id":"b","state":"failed","reason":"check_failed","message":"The check failed."`)), nil, false, "::error::check_failed: The check failed.", 1, 3},
+		{"lost, online and replaced", lost("exit 255", 2, now(`"id":"b","state":"done"`)), nil, true, "This version went online.", 1, 4},
+		{"lost for good", lost("exit 255", 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 201},
+		{"stopped at work", lost(now(`"id":"b","state":"running"`), 1, refuse("stopped_key: Stopped.")), nil, false, "::error::stopped_key: Stopped.", 1, 3},
+		{"still at work", lost(now(`"id":"b","state":"running"`), 1000, "exit 9"), nil, false, "::error::Not known yet", 1, 201},
+		// The last files are still the earlier ones: they are sent again.
+		{"lost in the middle", `status) ` + before + `;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 2 ]; then exit 255; fi; ` + after + `;;`, nil, true, "This version is online.", 2, 5},
+		{"lost while busy", `status) if [ -f tries ]; then ` + now(`"id":"b","state":"failed","reason":"busy"`) + `; else ` + before + `; fi;; deploy*) echo x >> tries; if [ $(wc -l < tries) -lt 2 ]; then exit 255; fi; ` + after + `;;`, nil, true, "This version is online.", 2, 2},
+		{"no address", ``, []string{"HOST="}, false, "::error::Check the variables DEPLOY_HOST", 0, 0},
+		{"an option as address", ``, []string{"HOST=-oProxyCommand=id"}, false, "::error::Check the variables DEPLOY_HOST", 0, 0},
+		{"no key", ``, []string{"KEY="}, false, "::error::Set the secrets", 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tool(t, dir, "sleep", "")
+			tool(t, dir, "ssh", `echo "${@: -1}" >> asked; case "${@: -1}" in `+c.server+` esac`)
+			if err := os.WriteFile(filepath.Join(dir, "release.zip"), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-e", "-c", run)
+			cmd.Dir = dir
+			cmd.Env = append(append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "HOST=203.0.113.5", "PORT=22", "KEY=private", "KNOWN_HOSTS=known", "GITHUB_SHA="+commit), c.env...)
+			out, err := cmd.CombinedOutput()
+			asked, _ := os.ReadFile(filepath.Join(dir, "asked"))
+			if (err == nil) != c.ok || !strings.Contains(string(out), c.says) || strings.Contains(string(out), "private") {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if sent, polls := strings.Count(string(asked), send+"\n"), strings.Count(string(asked), "status\n"); sent != c.sent || polls != c.polls {
+				t.Fatalf("sent %d times, asked %d times\n%s", sent, polls, out)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, "got")); err == nil && string(got) != data {
+				t.Fatalf("sent %q", got)
+			}
+		})
+	}
+}
+
+// The build step runs here with a docker that only notes what it should run and
+// writes what Composer and npm would.
+func TestFilesBuildStep(t *testing.T) {
+	for _, name := range []string{"bash", "jq", "git", "zip"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skip("needs", name)
+		}
+	}
+	text, _ := phpShop.Workflow()
+	run := script(t, text, "build")
+	project := map[string]string{
+		"apps/shop/composer.json": `{"scripts":{"test":"x"}}`, "apps/shop/composer.lock": "{}", "apps/shop/index.php": "<?php",
+		"apps/shop/package.json": `{"scripts":{"build":"x"}}`, "apps/shop/package-lock.json": "{}", "apps/shop/artisan": "x", "apps/shop/.env.example": "A=1",
+		"apps/other/secret.php": "other", "README.md": "x",
+	}
+	without := func(names ...string) map[string]string {
+		m := map[string]string{}
+		for name, text := range project {
+			if !slices.Contains(names, name) {
+				m[name] = text
+			}
+		}
+		return m
+	}
+	with := func(m map[string]string, name, text string) map[string]string { m[name] = text; return m }
+	const install = "php -d memory_limit=-1 /composer --no-interaction install "
+	all := []string{
+		"release " + install + "--no-dev --prefer-dist --no-progress --optimize-autoloader", "release php -d memory_limit=-1 /composer --no-interaction check-platform-reqs --no-dev",
+		"release npm ci --no-audit --no-fund", "release npm run build", "tests " + install + "--prefer-dist --no-progress", "tests php artisan key:generate",
+		"tests php -d memory_limit=-1 /composer --no-interaction run-script test",
+	}
+	build := func(t *testing.T, files map[string]string, fail string) (names []string, ran []string, sum string, said string, err error) {
+		t.Helper()
+		dir, bin := t.TempDir(), t.TempDir()
+		for name, text := range files {
+			path := filepath.Join(dir, name)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0755), os.WriteFile(path, []byte(text), 0644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tool(t, bin, "docker", `case $1 in create|rm) exit 0;; cp) echo phar > "$3"; exit 0;; esac
+shift
+while [[ $1 == -* ]]; do case $1 in --rm) shift;; -v) [[ $2 != *:/app ]] || at=${2%:/app}; shift 2;; -w) in=${2#/app/}; shift 2;; --entrypoint) program=$2; shift 2;; *) shift 2;; esac; done
+shift
+echo "$(basename "$at") $program $*" >> "$RAN"
+if [[ "$program $*" == *"$FAIL"* ]]; then exit 1; fi
+cd "$at/$in"
+case "$program $*" in
+  *" install --no-dev"*) mkdir -p vendor/composer; echo x > vendor/autoload.php; ln -s ../index.php vendor/link;;
+  *" install "*) echo dev > vendor/dev.php;;
+  "npm ci"*) mkdir node_modules; echo x > node_modules/x;;
+  "npm run"*) mkdir -p public/build; echo x > public/build/app.js;;
+  *run-script*) test -f public/build/app.js && test -f vendor/dev.php && test -f .env && echo x > written-by-a-test;;
+esac`)
+		if exec.Command("touch", "-d", "@0", filepath.Join(bin, "x")).Run() != nil {
+			// The touch of macOS has no @. The runner of GitHub has GNU's.
+			tool(t, bin, "touch", `/usr/bin/touch -h -t 198001010000 "${@:4}"`)
+		}
+		git := exec.Command("bash", "-c", `git init -q && git add -A && git -c user.name=x -c user.email=x@example.com -c commit.gpgsign=false commit -qm x && mkdir -p apps/shop && echo local > apps/shop/not-committed.php`)
+		git.Dir = dir
+		git.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null")
+		if out, err := git.CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+		if fail == "" {
+			fail = "never"
+		}
+		cmd := exec.Command("bash", "-e", "-c", run)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "RAN="+bin+"/ran", "FAIL="+fail, "APP_DIR=apps/shop", "PHP_IMAGE=php", "COMPOSER_IMAGE=composer", "NODE_IMAGE=node", "GITHUB_WORKSPACE="+dir, "TMPDIR="+t.TempDir())
+		out, err := cmd.CombinedOutput()
+		if raw, e := os.ReadFile(bin + "/ran"); e == nil {
+			ran = strings.Split(strings.TrimSpace(string(raw)), "\n")
+		}
+		if err != nil {
+			return nil, ran, "", string(out), err
+		}
+		raw, e := os.ReadFile(dir + "/release.zip")
+		if e != nil {
+			t.Fatal(e, string(out))
+		}
+		digest := sha256.Sum256(raw)
+		z, e := zip.OpenReader(dir + "/release.zip")
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer z.Close()
+		for _, f := range z.File {
+			if !f.FileInfo().IsDir() {
+				names = append(names, strings.TrimPrefix(f.Name, "apps/shop/"))
+			}
+		}
+		return names, ran, hex.EncodeToString(digest[:]), string(out), nil
+	}
+	want := []string{".env.example", "artisan", "composer.json", "composer.lock", "index.php", "package-lock.json", "package.json", "public/build/app.js", "vendor/autoload.php", "vendor/link"}
+	names, ran, sum, said, err := build(t, project, "")
+	if err != nil || !slices.Equal(names, want) || !slices.Equal(ran, all) {
+		t.Fatalf("%v\n%q\n%q\n%s", err, names, ran, said)
+	}
+	if _, _, again, _, err := build(t, project, ""); err != nil || again != sum {
+		t.Fatal("the same project gave another archive", err)
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		fail  string
+		says  string
+		ran   int
+	}{
+		{"no such folder", map[string]string{"apps/shop.txt": "x", "apps/shops/index.php": "x"}, "", "::error::The project folder apps/shop is not in this repository.", 0},
+		{"no PHP", map[string]string{"apps/shop/readme": "x"}, "", "::error::The project folder apps/shop has no PHP project.", 0},
+		{"no composer.lock", without("apps/shop/composer.lock"), "", "::error::composer.lock is missing.", 0},
+		{"no package-lock.json", without("apps/shop/package-lock.json"), "", "::error::package-lock.json is missing.", 2},
+		{"packages fail", project, "--no-dev --prefer", "", 1},
+		{"another PHP version", project, "check-platform-reqs", "", 2},
+		{"the build fails", project, "npm run build", "", 4},
+		{"a test fails", project, "run-script test", "", 7},
+	} {
+		if _, ran, _, said, err := build(t, c.files, c.fail); err == nil || !strings.Contains(said, c.says) || len(ran) != c.ran {
+			t.Errorf("%s: %v %q\n%s", c.name, err, ran, said)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		ran   int
+	}{
+		{"no tests", with(without(), "apps/shop/composer.json", "{}"), 4},
+		{"no build script", with(without(), "apps/shop/package.json", "{}"), 5},
+		{"only PHP", map[string]string{"apps/shop/index.php": "x"}, 0},
+	} {
+		_, ran, _, said, err := build(t, c.files, "")
+		if c.name == "no build script" {
+			// The tool above expects built files in the tests.
+			if len(ran) != c.ran {
+				t.Errorf("%s: %q\n%s", c.name, ran, said)
+			}
+			continue
+		}
+		if err != nil || len(ran) != c.ran || !strings.Contains(said, "nothing was tested") {
+			t.Errorf("%s: %v %q\n%s", c.name, err, ran, said)
+		}
+	}
+}

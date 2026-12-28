@@ -35,6 +35,8 @@ type CIResult struct {
 	Commands string `json:"commands,omitempty"`
 	// A site from files also has the commit of its version, the SHA-256 if CI
 	// sent it, and what became of the last files that this key sent.
+	// The address tells a workflow that it has the key of another site.
+	Domain string       `json:"domain,omitempty"`
 	Commit string       `json:"commit,omitempty"`
 	SHA256 string       `json:"sha256,omitempty"`
 	Last   *CILastFiles `json:"last,omitempty"`
@@ -42,7 +44,7 @@ type CIResult struct {
 
 // CILastFiles are files that arrived complete. Revision is the one of the site
 // that their sender expected. State is running, done or failed, and only then
-// it has a Reason.
+// it has a Reason, with its sentence as the Message.
 type CILastFiles struct {
 	ID       string   `json:"id"`
 	Revision int64    `json:"revision"`
@@ -50,6 +52,7 @@ type CILastFiles struct {
 	SHA256   string   `json:"sha256"`
 	State    string   `json:"state"`
 	Reason   CIReason `json:"reason,omitempty"`
+	Message  string   `json:"message,omitempty"`
 	Job      string   `json:"job,omitempty"`
 }
 
@@ -124,7 +127,7 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 }
 
 func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r *CIResult) (err error) {
-	r.Commit = s.Active.Tree.Revision
+	r.Domain, r.Commit = s.Domain, s.Active.Tree.Revision
 	if r.SHA256, err = db.CIFilesOf(s.Active.ID); err != nil {
 		return err
 	}
@@ -132,11 +135,11 @@ func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r 
 	if err != nil || v.ID == "" {
 		return err
 	}
-	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, State: v.State, Reason: CIReason(v.Reason), Job: v.Job}
+	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, State: v.State, Reason: CIReason(v.Reason), Message: ciSentences[CIReason(v.Reason)], Job: v.Job}
 	if v.State == inventory.CIFilesRunning && !m.host.works(v.ID) {
 		// It can have ended between the two looks.
 		if v, err = db.LastCIFiles(s.ID, g.Actor); err == nil && v.ID == r.Last.ID && v.State == inventory.CIFilesRunning {
-			r.Last.State, r.Last.Reason = inventory.CIFilesFailed, CIInterrupted
+			r.Last.State, r.Last.Reason, r.Last.Message = inventory.CIFilesFailed, CIInterrupted, ciSentences[CIInterrupted]
 		} else if err == nil {
 			return m.ciFilesStatus(db, s, g, r)
 		}

@@ -463,6 +463,7 @@ func (r *CIReceived) accept(ctx context.Context, files PreparedFiles) (out CIRes
 			return err
 		}
 		out, err = m.putCIFilesOnline(ctx, db, s, r.g, ready, folders)
+		out.Domain, out.Commit, out.SHA256 = s.Domain, r.in.Commit, r.in.SHA256
 		return err
 	})
 	return out, err

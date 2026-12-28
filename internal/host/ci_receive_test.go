@@ -116,7 +116,7 @@ func TestReceiveCI(t *testing.T) {
 	x := newPushLab(t)
 	before := x.now()
 	data := x.zip(t, "two")
-	if s, err := x.CIStatus(x.g); err != nil || s.Commit != before.Active.Tree.Revision || s.SHA256 != "" || s.Last != nil {
+	if s, err := x.CIStatus(x.g); err != nil || s.Domain != x.domain || s.Commit != before.Active.Tree.Revision || s.SHA256 != "" || s.Last != nil {
 		t.Fatalf("%+v %v", s, err)
 	}
 	r := x.receive(t, data)
@@ -128,7 +128,7 @@ func TestReceiveCI(t *testing.T) {
 	// only the last step refuses until versions can be made from them.
 	_, err := r.Deploy(t.Context())
 	wantReason(t, err, CINeedsOperator)
-	want.State, want.Reason = "failed", CINeedsOperator
+	want.State, want.Reason, want.Message = "failed", CINeedsOperator, ciSentences[CINeedsOperator]
 	if got := x.last(t); *got != want {
 		t.Fatalf("%+v", got)
 	}
@@ -531,5 +531,38 @@ func TestCIReasons(t *testing.T) {
 	}
 	if err := ciError(t.Context(), errors.Join(secret, inventory.CIStoppedKey)); !errors.Is(err, inventory.CIStoppedKey) {
 		t.Fatal(err)
+	}
+}
+
+// The page of a site from files has its own values and its own workflow.
+func TestCIPageOfFiles(t *testing.T) {
+	x := newPushLab(t)
+	s := x.now()
+	names := func(p management.CIAccess) (list []string) {
+		for _, v := range p.Values {
+			list = append(list, v.Name)
+		}
+		return list
+	}
+	p := x.ci.page(t, s)
+	if p.Kind != "files" || p.Reason != "" || p.WorkflowReason != "" || p.Environment != x.domain || len(p.Files) != 0 || strings.Join(names(p), " ") != "DEPLOY_HOST DEPLOY_PORT DEPLOY_KEY DEPLOY_KNOWN_HOSTS" {
+		t.Fatalf("%+v", p)
+	}
+	if p.WorkflowPath != ".github/workflows/keelstead-"+x.domain+".yml" || !strings.Contains(p.Workflow, "APP_DIR: '.'\n") || !strings.Contains(p.Workflow, "PHP_IMAGE: '"+s.Active.Image+"'") {
+		t.Fatal(p.WorkflowPath, p.Workflow)
+	}
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main", Folder: "apps/shop"})
+	if p = x.ci.page(t, s); !strings.Contains(p.Workflow, "APP_DIR: 'apps/shop'\n") {
+		t.Fatal(p.Workflow)
+	}
+	// This name would need quoting in a shell.
+	x.source(t, site.Source{Repository: "acme/shop", Branch: "main", Folder: "my shop"})
+	if p = x.ci.page(t, s); p.Workflow != "" || p.WorkflowPath != "" || p.WorkflowReason != management.CIProjectFolder {
+		t.Fatalf("%+v", p)
+	}
+	_, err := x.Create(site.Spec{Domain: "new.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	if p = x.ci.page(t, x.ci.site(t, "new.test")); p.Kind != "files" || p.Reason != management.CINotOnline {
+		t.Fatalf("%+v", p)
 	}
 }
