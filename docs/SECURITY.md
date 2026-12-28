@@ -167,6 +167,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **Commits of other people:** GitHub also serves the commits of every fork through your repository. So a chosen commit is refused with `commit_not_on_branch` unless the branch of the site has it, or a version of this site from the same repository was online with it before. After a rewritten branch you can therefore go back to what was online here, and to nothing else. If GitHub cannot say, the check stops with GitHub's reason.
 - **A branch is looked up as a branch.** A tag or a short commit ID with the same name is not used.
 - **A check changes nothing that is online.** A deployment uses exactly the files that its review showed. If the source, the PHP image or the folders changed since, it answers `prepared_changed`.
+- **A backup is input too.** The files of a version come out of an archive only through the same checks as a ZIP: every name, link, size and limit. Each content must match its SHA-256, and the whole its digest, which the version of the site names. Nothing outside the store is written, and a check of an archive writes nothing.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
 
 ### Access secrets

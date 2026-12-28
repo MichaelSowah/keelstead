@@ -311,19 +311,12 @@ func (m SiteManager) cleanTrees(ctx context.Context, gone []checkFile) error {
 			used = e == nil && time.Since(st.ModTime()) >= waitingTime
 		}
 		if used {
-			err = errors.Join(err, removeTree(filepath.Join(root, name)))
+			// A backup or a restore can hold it. Then the next clean-up does it.
+			_, e := tree.Remove(root, name)
+			err = errors.Join(err, e)
 		}
 	}
 	return errors.Join(err, tree.Sweep(root))
-}
-
-// removeTree takes the list away first, so that a tree which is only half
-// there can never count as complete.
-func removeTree(dir string) error {
-	if err := os.Remove(filepath.Join(dir, "list.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return os.RemoveAll(dir)
 }
 
 // serveFiles cleans up every hour, and stops all checks with the agent.

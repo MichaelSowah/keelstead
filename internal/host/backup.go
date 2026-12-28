@@ -32,12 +32,13 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
-	// WithoutFiles names the sites whose files are not in this backup.
+	// WithoutFiles names the sites whose kept folders are not in this backup.
 	WithoutFiles []string `json:",omitempty"`
 }
 
 // checkSaved refuses what would save, change or delete a site as if a backup
-// had its files. Saving them is Step E of v0.4.5.
+// had all of it. The files of its version are in every backup, its kept folders
+// in none. Once they are, this goes away, and so does backup.WithoutFiles.
 func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
 	has, err := db.HasFiles(id)
 	if err == nil && has && !m.tools.partial {
@@ -48,13 +49,20 @@ func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
 
+// captureRoot is the disk of the backups, also before the first one.
+func (l layout) captureRoot() (string, error) {
+	err := private(l.backups(), true)
+	if os.IsNotExist(err) {
+		return l.data, nil
+	}
+	return l.backups(), err
+}
+
 // History and queue writes live under data. Scratch, database dumps and
 // encrypted output live under backups, possibly on a separate mount.
 func (l layout) captureSpace(ctx context.Context) error {
-	root := l.backups()
-	if err := private(root, true); os.IsNotExist(err) {
-		root = l.data
-	} else if err != nil {
+	root, err := l.captureRoot()
+	if err != nil {
 		return err
 	}
 	info, err := os.Stat(l.database())
@@ -176,6 +184,10 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			return Receipt{}, err
 		}
 	}
+	all := append(items, retired...)
+	if err := m.host.checkTrees(ctx, all); err != nil {
+		return Receipt{}, err
+	}
 	return m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
 		if domain == "" {
 			if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
@@ -183,7 +195,6 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 			}
 		}
 		var targets []backup.TargetV1
-		all := append(items, retired...)
 		for i, s := range all {
 			if p := captureSnapshot(ctx); p != nil {
 				if !p.protected(s) {
@@ -197,7 +208,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
-			if env.WithoutFiles, err = db.HasFiles(s.ID); err != nil {
+			if env.WithoutFiles, err = db.HasKeptData(s.ID); err != nil {
 				return err
 			}
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
@@ -331,6 +342,16 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 			return err
 		}
 	}
+	if env.Files = s.Active.Tree.Files; env.Files != "" {
+		if captureSnapshot(ctx) != nil {
+			if err := agent.Waiting(ctx, "copying the files of "+s.Domain); err != nil {
+				return err
+			}
+		}
+		if err := w.Files(l.treeRoot(), env.Files); err != nil {
+			return fmt.Errorf("the files of its version: %w", err)
+		}
+	}
 	dump := func(d site.Database) error {
 		server, engine := m.tools.on(d.Engine), site.PostgreSQL
 		if d.MySQL() {
@@ -375,6 +396,8 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 			return err
 		}
 	}
+	// Kept folders belong here, after the databases like uploads, without the
+	// folders that the site leaves out. Then env.WithoutFiles is not needed.
 	if !s.Uploads {
 		return nil
 	}

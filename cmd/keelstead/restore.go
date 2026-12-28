@@ -76,7 +76,10 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}
 	for _, name := range plan.WithoutFiles {
-		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup. It comes back stopped, with its database and settings.\n", name)
+		fmt.Fprintf(out, "Warning: the kept folders of %s are not in this backup. It comes back stopped, with its files, database and settings.\n", name)
+	}
+	for _, s := range plan.NotStarted {
+		fmt.Fprintf(out, "Warning: %s is stopped, because its version could not be made ready: %q\n", s.Domain, s.Reason)
 	}
 	fmt.Fprintln(out, "Private recovery only. Application schedules and workers are suspended.")
 	if *check {

@@ -61,4 +61,12 @@ func TestCoverageV1(t *testing.T) {
 	if err = c.project(&m, m.Entries); err != nil || !c.Targets[0].Incomplete {
 		t.Fatal("uncovered static digest", err)
 	}
+	m.Environments[0].Site.Type, c.Targets[0].Static, c.Targets[0].Incomplete = "php", nil, false
+	if err = c.project(&m, m.Entries); err != nil || c.Targets[0].Incomplete {
+		t.Fatal(err)
+	}
+	m.Environments[0].Files = strings.Repeat("a", 64)
+	if err = c.project(&m, m.Entries); err != nil || !c.Targets[0].Incomplete {
+		t.Fatal("proof for files that the record does not name", err)
+	}
 }

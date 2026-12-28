@@ -1077,6 +1077,7 @@ func TestPrepareFilesEntry(t *testing.T) {
 
 // Until backups hold files, nothing saves such a site alone and nothing deletes
 // it. A full backup works, and says by name what is not in it.
+// Its files are in the backup, its kept folders are not.
 func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
 	other := h.with(t, "plain.test")
@@ -1123,7 +1124,7 @@ func TestBackupWithoutFiles(t *testing.T) {
 		t.Fatal(r)
 	}
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
-	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 {
+	if !slices.Equal(r.WithoutFiles, []string{h.domain}) || len(m.Environments) != 2 || !slices.Equal(savedFiles(m), []string{s.Active.Tree.Files}) {
 		t.Fatal(r, len(m.Environments))
 	}
 	for _, env := range m.Environments {
@@ -1156,6 +1157,9 @@ func TestBackupWithoutFiles(t *testing.T) {
 	must(t, err)
 	if !back.Stopped || back.Active.Tree.Files != s.Active.Tree.Files {
 		t.Fatal(back)
+	}
+	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), s.Active.Tree.Files); err != nil {
+		t.Fatal("its code is not there", err)
 	}
 	if up, err := target.recorded(other); err != nil || up.Stopped || up.Active.ContainerID == "" {
 		t.Fatal(up, err)

@@ -11,6 +11,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -176,9 +177,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = src.Spec.Validate(); e != nil {
 			return e
 		}
-		if src.Active.FromFiles() {
-			// Its kept folders are not in a backup yet.
-			return folderRefusal(site.FilesBuild)
+		if env.WithoutFiles {
+			// It would start with empty folders where its data was.
+			return folderRefusal(site.FilesUnsaved)
 		}
 		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
@@ -259,6 +260,13 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = db.ImportRecords(s, src, raw, old, key); e != nil {
 			return e
 		}
+		from, e := db.FileSource(s.ID)
+		if e != nil {
+			return e
+		}
+		if clean, wrong := management.ParseSource(from.Repository, from.Branch, from.Folder, false); wrong != "" || clean != from {
+			return errors.New("invalid source of the files in the backup")
+		}
 		if e = db.MarkRecovered(s, src, id); e != nil {
 			return e
 		}
@@ -281,6 +289,14 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		// Refuse before anything on this host changes.
 		if e = checkFolderChoice(db, s, src.Active); e != nil {
 			return e
+		}
+		if env.Files != "" {
+			if e = takesFiles(db, s); e != nil {
+				return e
+			}
+			if e = l.treesFit(ctx, tmp, map[string]backup.Environment{src.ID: env}); e != nil {
+				return e
+			}
 		}
 		if src.Revision > 0 {
 			switch src.Type {
@@ -321,6 +337,14 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		}
 		if e = ctx.Err(); e != nil {
 			return e
+		}
+		if env.Files != "" && !src.Stopped {
+			// Held until the new version names them.
+			release, e := l.loadTree(ctx, tmp, env.Files)
+			if e != nil {
+				return e
+			}
+			defer release()
 		}
 		if src.Uploads {
 			if e = l.importUploads(tmp, s, src.ID, b.Entries); e != nil {

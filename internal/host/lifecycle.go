@@ -194,7 +194,7 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	defer cancel()
 	stop := p.Operation == "site.stop"
 	if !stop && s.Active.FromFiles() && s.Active.Tree.Contents == "" {
-		return folderRefusal(site.FilesMissing) // Restored without its files.
+		return folderRefusal(site.FilesMissing) // Never made ready here since a restore.
 	}
 	d, err := m.connect()
 	if err != nil {

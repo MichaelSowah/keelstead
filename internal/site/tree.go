@@ -316,7 +316,7 @@ func (e FilesError) Error() string {
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case FilesUnsaved:
-		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
+		return "a backup does not hold the kept folders of a site from files yet, so this site cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its files, database and settings"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
 	}
