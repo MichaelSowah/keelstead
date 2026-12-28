@@ -52,6 +52,8 @@ const (
 	maxListed   = 200000
 	maxNames    = 24 << 20
 	maxUnpacked = 2 << 30
+	// maxCommit is the longest name of a commit, with SHA-256.
+	maxCommit = 64
 )
 
 // Kinds of entries in an archive.

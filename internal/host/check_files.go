@@ -270,7 +270,7 @@ func (r *checkRun) compare(list tree.List) {
 	if known {
 		for _, e := range list.Entries {
 			if e.Kind == "" && migration(e.Path) && !online[e.Path] && len(v.Migrations) < noticeItems {
-				v.Migrations = append(v.Migrations, e.Path)
+				v.Migrations = append(v.Migrations, archive.Shown(e.Path))
 			}
 		}
 	}

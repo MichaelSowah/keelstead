@@ -168,6 +168,9 @@ func (r *receiver) list() (entries []entry, commit string, err error) {
 			}
 			entries = append(entries, e)
 		case msgCommit:
+			if commit != "" || len(text) == 0 || len(text) > maxCommit {
+				return nil, "", errProtocol
+			}
 			commit = string(text)
 		case msgListed:
 			return entries, commit, nil
@@ -196,12 +199,12 @@ func (f *fileReader) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		switch {
-		case kind == msgPiece && int64(len(text)) <= f.left:
+		case kind == msgPiece && len(text) > 0 && int64(len(text)) <= f.left:
 			f.piece = text
 			f.left -= int64(len(text))
 		case kind == msgFinished && f.left == 0:
 			f.finished = true
-		case kind == msgPiece || kind == msgFinished:
+		case kind == msgPiece && len(text) > 0 || kind == msgFinished:
 			return 0, refuse(WrongSize, f.name)
 		default:
 			return 0, errProtocol

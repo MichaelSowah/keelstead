@@ -117,7 +117,7 @@ func list(a source, s sender) (files []bool, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if id := a.commit(); id != "" && len(id) <= 64 {
+	if id := a.commit(); id != "" && len(id) <= maxCommit {
 		if err = s.send(msgCommit, []byte(id)); err != nil {
 			return nil, err
 		}

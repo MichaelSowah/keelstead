@@ -338,6 +338,7 @@ func hostileArchives(t *testing.T) []hostile {
 		z("drive", bad(UnsafeName, `C:\a`), item{name: `C:\a`, text: "x"}),
 		z("control character", bad(UnsafeName, "a?[31mb"), item{name: "a\x1b[31mb", text: "x"}),
 		z("zero byte", bad(UnsafeName, "a.php?.txt"), item{name: "a.php\x00.txt", text: "x"}),
+		z("other direction", bad(UnsafeName, "a?php.txt"), item{name: "a\u202ephp.txt", text: "x"}),
 		z("not UTF-8", bad(UnsafeName, "a?"), item{name: "a\xff", text: "x"}),
 		z("empty part", bad(UnsafeName, "a//b"), item{name: "a//b", text: "x"}),
 		z("long name", bad(UnsafeName, Shown(strings.Repeat("a", 256))), item{name: strings.Repeat("a", 256), text: "x"}),
@@ -578,6 +579,9 @@ func TestHostileHelper(t *testing.T) {
 		"an entry as content": say('e', file("a", 1), 'l', none, 'e', file("b", 1)),
 		"no end":              say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none),
 		"a list without end":  endless,
+		"an empty piece":      say('e', file("a", 1), 'l', none, 'p', none, 'p', []byte("a"), 'f', none, 'd', none),
+		"two commits":         say('c', []byte(commit), 'c', []byte(commit), 'e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
+		"a long commit":       say('c', []byte(strings.Repeat("a", 65)), 'e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
 		"more after the end":  say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'p', []byte("a")),
 	} {
 		t.Run(name, func(t *testing.T) {
