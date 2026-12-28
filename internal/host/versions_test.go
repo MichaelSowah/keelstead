@@ -1178,6 +1178,89 @@ func TestBackupWithoutFiles(t *testing.T) {
 	}))
 }
 
+// Files that were only tried do not make a site one from files. One that is
+// refused, or has old data in a kept folder, never stops the restore of others.
+func TestMixedSitesInBackups(t *testing.T) {
+	h := newFilesLab(t)
+	image := stageRepo + "@sha256:" + strings.Repeat("e", 64)
+	try := func(domain string, r site.Release) (c site.Candidate, err error) {
+		err = h.updateSite(t.Context(), domain, false, func(db *inventory.Store, s site.Site) (e error) {
+			c, e = h.launchPrivate(t.Context(), db, s, r, s.Revision, "")
+			return
+		})
+		return
+	}
+	online := func(domain string) site.Site {
+		t.Helper()
+		c, err := h.Launch(t.Context(), domain, image, 0)
+		must(t, err)
+		must(t, h.Activate(t.Context(), domain, c.ID, "local", 0))
+		s, err := h.recorded(domain)
+		must(t, err)
+		return s
+	}
+	// Files first, then an image: tried.test never served its files, and
+	// left.test may have, for a moment.
+	for _, domain := range []string{"tried.test", "left.test"} {
+		_, err := h.Create(site.Spec{Domain: domain, Type: "php", Health: "/", Port: 8080})
+		must(t, err)
+		must(t, h.Authorize(domain, stageRepo))
+		c, err := try(domain, commitOf(t, h.SiteManager, "one"))
+		must(t, err)
+		must(t, h.Discard(domain, c.ID))
+	}
+	tried, left := online("tried.test"), online("left.test")
+	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		return db.RecordKeptFolder(left.ID, "storage")
+	}))
+	// An image first, then files.
+	image2 := h.with(t, "plain.test")
+	if _, err := try(image2, commitOf(t, h.SiteManager, "one")); !errors.Is(err, site.FilesImage) {
+		t.Fatal(err)
+	}
+	h.deploy(commitOf(t, h.SiteManager, "one"))
+
+	for domain, free := range map[string]bool{"tried.test": true, "plain.test": true, "left.test": false, h.domain: false} {
+		s, err := h.recorded(domain)
+		must(t, err)
+		_, err = h.Backup(t.Context(), domain, "test")
+		if free != (err == nil) || !free && !errors.Is(err, site.FilesUnsaved) {
+			t.Error("backup", domain, err)
+		}
+		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+			err := h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
+			if err == nil || free == errors.Is(err, site.FilesUnsaved) {
+				t.Error("promotion", domain, err)
+			}
+			return nil
+		}))
+	}
+	r, m, data := openBackup(t, h.SiteManager, h.key, "")
+	slices.Sort(r.WithoutFiles)
+	if !slices.Equal(r.WithoutFiles, []string{"left.test", h.domain}) {
+		t.Fatal(r.WithoutFiles)
+	}
+	// Even a flag that says too much stops nobody.
+	if len(m.Environments) != 4 {
+		t.Fatal(len(m.Environments))
+	}
+	target, run := restoreFixture(t, h.SiteManager, r.ID, data)
+	plan, err := run("")
+	must(t, err)
+	_, err = run(plan.Confirmation)
+	must(t, err)
+	for domain, stopped := range map[string]bool{"tried.test": false, "plain.test": false, "left.test": false, h.domain: true} {
+		s, err := target.recorded(domain)
+		if err != nil || s.Stopped != stopped || !stopped && s.Active.ContainerID == "" {
+			t.Error(domain, s.Stopped, err)
+		}
+	}
+	must(t, h.Delete(t.Context(), tried.Domain, Confirmation(tried)))
+	if err := h.Delete(t.Context(), left.Domain, Confirmation(left)); !errors.Is(err, site.FilesUnsaved) {
+		t.Error("retired", err)
+	}
+}
+
 // A site that is retired in spite of that is not deleted for good.
 func TestPurgeKeepsFiles(t *testing.T) {
 	h := newFilesLab(t)

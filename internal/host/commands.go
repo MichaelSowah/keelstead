@@ -259,6 +259,9 @@ func (x versionRun) step(ctx context.Context, d commandRunner, c site.NumberedCo
 	if err != nil {
 		return err
 	}
+	if err = x.db.OwnFolders(x.site); err != nil {
+		return err
+	}
 	job, err := x.db.BeginStep(x.version, c.Number)
 	if err != nil {
 		return err

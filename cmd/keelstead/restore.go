@@ -11,11 +11,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
@@ -76,7 +78,10 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}
 	for _, name := range plan.WithoutFiles {
-		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup. It comes back stopped, with its database and settings.\n", name)
+		fmt.Fprintf(out, "Warning: the files and writable folders of %s are not in this backup. Its database and settings are.\n", name)
+		if slices.ContainsFunc(plan.Sites, func(s site.Site) bool { return s.Domain == name && s.Active.FromFiles() }) {
+			fmt.Fprintf(out, "%s comes back stopped.\n", name)
+		}
 	}
 	fmt.Fprintln(out, "Private recovery only. Application schedules and workers are suspended.")
 	if *check {
