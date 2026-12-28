@@ -50,6 +50,11 @@ export function siteCi({ s, c, curr, change, read }) {
       loading: true, unread: false, keys: [], values: [], workflow: '', workflowPath: '', branch: '', host: '', port: 0, runCommands: false, noBackup: '', reason: '', ssh: '',
       locked: '', lockCommand: '', busy: false, error: '', addressError: '', done: '', created: '',
       localCommand: 'ssh-keygen -t ed25519 -f ~/.ssh/keelstead-ci && cat ~/.ssh/keelstead-ci.pub',
+      // Only the check of the files says what is wrong with them.
+      get check() {
+        const { last } = m
+        return last?.state === 'failed' && !last.jobId && last.revision && curr.value?.id === site.id && curr.value.ops?.source?.pushed.find((v) => v.commit === last.revision) || null
+      },
       get settings() { return githubPages(repositoryName(curr.value?.id === site.id && curr.value.project?.repository || '')) }
     })
     models.set(site.id, { m, manual, site })

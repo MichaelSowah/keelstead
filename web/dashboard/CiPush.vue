@@ -1,8 +1,9 @@
 <script setup>
 // What CI sent last and what became of it. The sentence of the server comes
 // first. The output of a command stays in the results of the job.
-import { utcTime } from './project.js'
-defineProps({ push: { type: Object, required: true } })
+import { fileRefusal, utcTime } from './project.js'
+import CopyCommand from './CopyCommand.vue'
+defineProps({ push: { type: Object, required: true }, check: Object })
 const titles = { running: 'CI deploys now', done: 'Deployed by CI', failed: 'The deployment by CI stopped' }
 </script>
 <template>
@@ -13,6 +14,10 @@ const titles = { running: 'CI deploys now', done: 'Deployed by CI', failed: 'The
     >
     <p v-if="push.message">{{ push.message }}</p>
     <p v-if="push.code">{{ push.why }} <code>{{ push.code }}</code></p>
+    <template v-if="check">
+      <p>{{ fileRefusal(check) }}</p>
+      <CopyCommand v-if="check.command" :command="check.command" />
+    </template>
     <p v-if="push.command">Command <code>{{ push.command }}</code></p>
     <p v-if="push.noBackup">{{ push.noBackup }}</p>
   </div>

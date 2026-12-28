@@ -31,7 +31,7 @@ export function pushView(p: unknown) {
   const message = asText(p.message), said = p.code ? jobResult('failed', p.code, 'update') : ''
   // The sentence of the exact code, unless the first one says it already.
   const why = said === unnamed || p.code === p.reason || message.startsWith(p.code + '. ') ? '' : said
-  return { ...p, commit: asText(p.commit, 7), image: asText(p.image), message, why, command: asText(p.command, 4096), noBackup: asText(p.noBackup) }
+  return { ...p, revision: p.commit || '', commit: asText(p.commit, 7), image: asText(p.image), message, why, command: asText(p.command, 4096), noBackup: asText(p.noBackup) }
 }
 export function commandResult(job: CommandJob) {
   const sent = Array.isArray(job.commands) ? job.commands : []

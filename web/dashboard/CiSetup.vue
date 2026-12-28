@@ -260,7 +260,7 @@ function download() {
       <section class="card pad">
         <h2 ref="keyHeading" tabindex="-1">1. Key</h2>
         <p class="taskHint">Last deployment by CI · {{ utcTime(m.lastUse) || 'Never' }}</p>
-        <CiPush v-if="m.last" :push="m.last" />
+        <CiPush v-if="m.last" :push="m.last" :check="m.check" />
         <p v-if="waits" class="banner taskGap">{{ waits }}</p>
         <CiKeys
           :keys="m.keys || []"

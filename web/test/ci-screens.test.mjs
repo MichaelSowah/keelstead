@@ -83,3 +83,16 @@ test('the keys of the server open the page of any site with a container', async 
   assert.match(html, /shop\.test/)
   assert.match(await page('/dashboard/CiAccess.vue', { sites: [] }), /Not connected yet/)
 })
+test('a job of CI shows its push with its commands, and what was left out', async () => {
+  const push = { state: 'failed', commit: 'a1b2c3d', message: 'Look at the site.', code: 'migration_doubt', why: 'Check the database first.', sentAt: '2026-12-28T10:00:00Z' }
+  const html = await page('/dashboard/CommandResults.vue', { ci: true, result: { push, commands: [{ position: 0, migration: true, text: 'php artisan migrate', words: ['php'], state: 'command_failed', exitCode: 1, output: 'secret detail' }] } })
+  assert.match(html, /Look at the site\.[^]*migration_doubt[^]*Review migration[^]*php artisan migrate/)
+  const skipped = await page('/dashboard/CommandResults.vue', { ci: true, result: { push: { ...push, state: 'done', message: '', code: '' }, commands: [], ci_skipped_commands: true } })
+  assert.match(skipped, /Deployed by CI/)
+  assert.match(skipped, /Data commands · Did not run/)
+  assert.doesNotMatch(skipped, /This version came from CI/)
+})
+test('the page of CI says why the check of its files failed', async () => {
+  const html = await page('/dashboard/CiPush.vue', { push: { state: 'failed', message: 'See the reason.', sentAt: '2026-12-28T10:00:00Z' }, check: { code: 'package_harmful', package: 'bad/package' } })
+  assert.match(html, /bad\/package/)
+})

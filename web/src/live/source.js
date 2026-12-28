@@ -25,6 +25,7 @@ import { siteData } from './data.js'
 import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
+import { updateView } from '../update'
 import { ciPage } from './ci.js'
 import { keepOps, siteOps } from './ops.js'
 import { sitePhp } from './php.js'
@@ -59,6 +60,7 @@ function releaseFrom(r, domain, type) {
     version: '',
     ...codeView(r.code),
     kept: r.kept,
+    ...(r.source === 'ci' && { ci: { commit: asText(r.code?.revision, 7) } }),
     publishedAt: r.publishedAt,
     title: releaseTitle(r),
     age: minutesSince(r.publishedAt),
@@ -155,7 +157,7 @@ const logNotes = {
 }
 
 // Audit trail: fixed codes become words; the operator's ID never arrives.
-const auditActors = { operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
+const auditActors = { ci: 'CI', operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
 const auditTime = (t) => {
   const d = new Date(t)
   return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
@@ -171,6 +173,7 @@ function auditFrom(e, domains) {
     ['Outcome', human(e.outcome)]
   ]
   if (e.revision) facts.push(['Revision', 'r' + e.revision])
+  if (e.fingerprint) facts.push(['Key', e.fingerprint])
   if (e.job) facts.push(['Job ID', e.job])
   return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
 }
@@ -645,8 +648,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       ...(job.pendingFollowUps?.length ? [['Check next', job.pendingFollowUps.join(', ')]] : []),
       ['Site', jobTarget(job)],
       ['Source', sourceName(job.source)],
+      ...(job.push?.commit ? [['Commit', asText(job.push.commit, 40) + ' · reported by CI']] : []),
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
       ['Result', jobResult(job.state, job.resultCode, job.operation, job) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      // Everything else that deploys has a page of its own for these.
+      ...(job.push ? updateView(job, job.domain).steps.map((x) => [x.label, x.note || 'Waiting']) : []),
       ...(job.resultPath ? [['File', asText(job.resultPath)]] : []),
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
@@ -666,6 +672,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       return 'Traffic switched to revision ' + job.committedRevision + '. Check workers, scheduler and cleanup before acknowledging.'
     if (job.state === 'switched' && job.operation === 'rollback')
       return 'Traffic has moved. Check workers, scheduler and cleanup before acknowledging in the CLI. Rolling back again can restore the failing release.'
+    if (job.push && job.next === 'continue')
+      return 'The new version passed its private check and waits. Put it online or discard it on Deployments. CI cannot deploy before that.'
     if (job.resultCode === 'scheduler_legacy')
       return 'Run keelstead site scheduler DOMAIN --force --check to review the container. Forced removal can lose a running task.' + (job.state === 'review' ? ' Check the job before acknowledging it.' : '')
     const advice = schedulerDrainAdvice(job.operation, job.resultCode)
@@ -1484,11 +1492,11 @@ const connected = {
     Services: ['System services', 'Runtimes'],
     Security: ['Panel access'],
     Users: ['Users & roles'],
-    Settings: ['General', 'Recovery', 'Updates', 'Database servers', 'Integrations'],
+    Settings: ['General', 'Recovery', 'Updates', 'Database servers', 'Integrations', 'CI access'],
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
 }
 
 export default { s, host, actions: liveActions, connected }

@@ -61,6 +61,8 @@ export interface FileCheck {
   migrations: string[]; notices: { code: string; items: string[]; total: number }[]; writableFolders: Folder[]
   detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string }
   refusal?: { code: string }; changed?: string
+  // What CI says about its ZIP. Nobody can prove it.
+  reportedCommit?: string; startedAt?: string
 }
 const texts = (x: unknown): x is string[] => Array.isArray(x) && x.every(s => typeof s === 'string')
 export const validFolderRow = (f: Folder) => !!f && typeof f.path === 'string' && ['kept', 'version'].includes(f.kind) && (f.leaveOut === undefined || texts(f.leaveOut))
@@ -139,6 +141,9 @@ export function siteFiles(x: any) {
   return {
     // Empty for a site that takes files.
     reason: asText(x.reason, 64), versions: x.phpVersions as string[], version: x.phpVersion as string,
+    // Why the check of what CI sent failed, the newest first. CI hears only one word.
+    pushed: (x.checks as FileCheck[]).filter(v => !!v && v.state === 'failed' && typeof v.reportedCommit === 'string' && !!v.refusal)
+      .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))).map(v => ({ commit: v.reportedCommit!, ...checkError(v.refusal) })),
     newerImage: from && to ? { from: shown(from, 32), to: shown(to, 32) } : null,
     source: { source: repository ? 'git' : 'files', repository: asText(repository, 255), branch: asText(branch, 255), projectFolder: asText(projectFolder) }
   }

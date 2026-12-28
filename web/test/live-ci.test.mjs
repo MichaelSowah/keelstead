@@ -221,3 +221,17 @@ test('leaving the page asks first, also with the buttons of the browser', async 
   s.login = true
   assert.notEqual(guard(to, from), false)
 })
+test('a push that never became a job finds the reason in the check of its files', async (t) => {
+  const last = { environmentId: shop, domain: 'shop.test', commit: 'a'.repeat(40), state: 'failed', reason: 'archive_refused', message: 'See Deployments.', sentAt: '2026-12-28T10:00:00Z' }
+  const { curr, m } = await openConsole(t, { page: access({ last }) })
+  assert.equal(m.check, null)
+  const check = (more) => ({ id: job, source: 'files', state: 'failed', steps: [], phpVersion: '8.4', startedAt: '2026-12-28T10:00:00Z', refusal: { code: 'links' }, ...more })
+  const { siteFiles } = await vite.ssrLoadModule('/src/files.ts')
+  const { pushed } = siteFiles({ phpVersions: [], phpVersion: '8.4', checks: [check({ reportedCommit: 'b'.repeat(40) }), check({ reportedCommit: last.commit }), check({ reportedCommit: last.commit, startedAt: '2026-12-28T11:00:00Z', refusal: { code: 'too_large' } }), check(), check({ state: 'ready', refusal: undefined, reportedCommit: last.commit })] })
+  assert.equal(pushed.length, 3)
+  curr.value.ops.source.pushed = pushed
+  assert.equal(m.check.code, 'too_large')
+  // A job says it itself.
+  m.last = { ...m.last, jobId: job }
+  assert.equal(m.check, null)
+})
