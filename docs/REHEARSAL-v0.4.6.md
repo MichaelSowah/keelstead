@@ -59,6 +59,7 @@ The owner is called three times: for steps 2 and 3, for steps 7 to 18, about 33 
 
 **Limits of this run.** Only the test site may change. `hello.keelstead.dev`, `hello.keelstead.test`, `purge-ks037.keelstead.test` and all
 retired sites are only compared. No reboot, load test, fault injection, `--force`, purge or cleanup, and no change to the settings of SSH, the firewall, the network rules or Docker. Keelstead itself adds one line to root's SSH file in step 14 and takes it out in step 19.
+**One exception:** if the owner has to correct **Server address** or **SSH port** in step 14, Keelstead saves both for the whole server. They stay after the run, and the page proposes them for every other site. The report says so.
 F-1 stays open for HTTP/1.1: a new connection can still be dropped at a Caddy reload, and this run reloads 4 times. The monitors use HTTP/2.
 
 **Secrets.** Nobody prints, copies or moves recovery keys, passwords or codes. The owner types them only into the dashboard or a password prompt. `/etc/keelstead/key-v1` never leaves the server and nobody opens it. Step 5 puts a second copy
@@ -66,6 +67,7 @@ of it into `control.tar`, which also stays on the server, readable only by root.
 
 **The private key of CI** is made in the owner's browser. The owner copies it from the page and pastes it into GitHub, nowhere else. **Never paste it into a chat or a terminal.** No block, log or file of this guide has it, reads it or prints it. The [way from the Mac](#from-the-mac-instead) is the one exception, and it says what
 happens there. After step 19 the key opens nothing any more.
+The key is in the clipboard of this Mac for a moment. So **every clipboard history is off for the run,** that of Spotlight and of any other program, and also **Handoff**, which gives the clipboard to other devices. Step 3 says where.
 
 ## How the blocks run
 
@@ -189,13 +191,28 @@ case "$command" in
     remote "$line" </dev/null
     finish 0 ;;
   key)
-    # Only for the way from the Mac. The key goes from the clipboard into the memory of its own ssh-agent. Then the clipboard is empty.
+    # Only for the way from the Mac. The key goes from the clipboard into the memory of its own ssh-agent.
     test "$(cat "$M/way")" = mac
-    test ! -e "$M/agent"
-    ssh-agent -s -a "$M/agent" -t 7200 | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p' >"$M/agent.pid"
-    { pbpaste; echo; } | SSH_AUTH_SOCK="$M/agent" ssh-add -q -
+    # Whatever happens from here on, the clipboard is empty at the end.
+    trap 'pbcopy </dev/null' EXIT
+    export SSH_AUTH_SOCK="$M/agent"
+    # 0: the agent of an earlier try has a key. 1: it has none. 2: no agent answers.
+    rc=0
+    ssh-add -l >/dev/null 2>&1 || rc=$?
+    if test "$rc" = 2; then
+      rm -f "$M/agent"
+      ssh-agent -s -a "$M/agent" -t 7200 | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p' >"$M/agent.pid"
+    fi
+    ssh-add -q -D 2>/dev/null
+    rc=0
+    { pbpaste; echo; } | ssh-add -q - 2>/dev/null || rc=$?
     pbcopy </dev/null
-    SSH_AUTH_SOCK="$M/agent" ssh-add -l
+    echo 'The clipboard is empty now.'
+    if test "$rc" != 0; then
+      echo 'That was not the private key of the page. Press Copy under the private key again, then give this command again.'
+      finish 1
+    fi
+    ssh-add -l
     finish 0 ;;
   *) echo 'unknown command'; exit 1 ;;
 esac
@@ -305,10 +322,11 @@ If the line with `'workflow'` stops the block, the owner gives `gh auth refresh 
 
 > The operator creates **one public repository `ks046-rehearsal`** in your account and pushes one commit. It has the small PHP page and a workflow that only asks the server for its public SSH key. **The address of the server and its
 > SSH port are then readable in the public log of these runs.** The address is public already, in the DNS record of `hello.keelstead.dev`. Later the operator pushes nothing more. You add one file yourself in step 16.
+> **The log of the deployment in step 16 also shows what the server answers:** the steps, and the site's name, revision, state, job number, PHP image, commit and checksum. The sent files can be downloaded from that run as `release.zip` for one day. They are the page and the two files of Composer, all public in the repository already.
 
 The name must never be `keelstead`. An account with a repository of that name would break the redirects of the old one.
 
-The block checks on the server that a key can log in as root at all, and that its settings let CI in. **It only reads.** Then it creates the repository. The workflow in it runs at once: a computer of GitHub opens the SSH port and must get exactly the public key
+The block first asks the SSH service of the server for its settings and judges them as Keelstead does later, before it takes a key: may root log in with one Ed25519 key, from any address of the internet, and does no other setting get in the way? **It only reads,** and a refusal shows here, long before the one-way step. Then it creates the repository. The workflow in it runs at once: a computer of GitHub opens the SSH port and must get exactly the public key
 of this server. It does not log in.
 
 ```bash
@@ -321,14 +339,38 @@ echo "$address $port" >"$M/address"
 key=$(ssh -n "$H" cat /etc/ssh/ssh_host_ed25519_key.pub | cut -d' ' -f1,2)
 grep -Eqx 'ssh-ed25519 [A-Za-z0-9+/]{68}' <<<"$key"
 if test "$port" = 22; then echo "$address $key"; else echo "[$address]:$port $key"; fi >"$M/hosts"
-ssh -n "$H" 'sshd -T -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=22' |
-  grep -E '^(permitrootlogin|pubkeyauthentication|authorizedkeyscommand|forcecommand|acceptenv) ' | tee "$M/sshd"
-grep -Eqx 'permitrootlogin (yes|prohibit-password|without-password|forced-commands-only)' "$M/sshd"
-grep -Fx 'pubkeyauthentication yes' "$M/sshd"
-grep -Fx 'authorizedkeyscommand none' "$M/sshd"
-absent grep -E '^forcecommand ' <(grep -v ' none$' "$M/sshd")
-absent grep -Ev '^acceptenv( (LANG|LC_[A-Z*]*|COLORTERM|NO_COLOR))+$' <(grep '^acceptenv ' "$M/sshd"; echo 'acceptenv LANG')
-if test ! -d "$M/site/.git"; then
+# What Keelstead asks, with an address that stands for any on the internet, and the port that the service has itself
+ssh -n "$H" 'echo "rootgroups $(id -Gn root)" && port=$(/usr/sbin/sshd -T | sed -n "s/^port //p" | head -n 1) &&
+  /usr/sbin/sshd -T -C "user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=$port"' >"$M/sshd"
+python3 - "$M/sshd" "$port" <<'PY'
+import re,sys
+v,bad={},[]
+for line in open(sys.argv[1]):
+    name,_,value=line.strip().partition(" "); v.setdefault(name,[]).append(value)
+first=lambda n:v.get(n,[""])[0]
+words=lambda n:" ".join(v.get(n,[])).split()
+def match(patterns,name): return any(re.fullmatch("".join({"*":".*","?":"."}.get(c,re.escape(c)) for c in p),name) for p in patterns)
+# An entry for one address says nothing about GitHub
+def root(n): return match([w.partition("@")[0] for w in words(n) if not w.partition("@")[2].strip("*")],"root")
+def member(n): return any(match(words(n),g) for g in words("rootgroups"))
+def need(ok,*names):
+    if not ok: bad.extend(n+" "+(" ".join(v.get(n,[])) or "-") for n in names)
+need(first("permitrootlogin") in ("yes","prohibit-password","without-password","forced-commands-only"),"permitrootlogin")
+need(first("pubkeyauthentication")=="yes","pubkeyauthentication")
+for n in "authorizedkeyscommand","forcecommand","chrootdirectory": need(first(n) in ("","none"),n)
+need(not words("authenticationmethods") or {"any","publickey"}&set(words("authenticationmethods")),"authenticationmethods")
+for n in "pubkeyacceptedalgorithms","pubkeyacceptedkeytypes": need(not first(n) or match(first(n).split(","),"ssh-ed25519"),n)
+need(not root("denyusers") and (not words("allowusers") or root("allowusers")),"allowusers","denyusers")
+need(not member("denygroups") and (not words("allowgroups") or member("allowgroups")),"rootgroups","allowgroups","denygroups")
+need(all(re.fullmatch("LANG|COLORTERM|NO_COLOR|LC_.*",w) for w in words("acceptenv")),"acceptenv")
+files=[f.replace("%%","") for f in words("authorizedkeysfile") if f!="none"]
+need(files and not any(re.search("%(?![huU])",f) for f in files),"authorizedkeysfile")
+need("/etc/ssh/ssh_host_ed25519_key" in v.get("hostkey",[]),"hostkey")
+if bad: sys.exit("Keelstead would refuse CI on this server because of:\n  "+"\n  ".join(bad))
+print("The SSH service lets CI in.")
+if first("port")!=sys.argv[2]: print("It has port %s, and this Mac uses %s. In step 14 the page proposes the first one, and the owner corrects it."%(first("port"),sys.argv[2]))
+PY
+if ! git -C "$M/site" rev-parse -q --verify HEAD >/dev/null 2>&1; then
   mkdir -p "$M/site/public" "$M/site/.github/workflows"
   cd "$M/site"
   printf 'The test site of one rehearsal of [Keelstead](https://github.com/keelstead/keelstead). It can be deleted.\n' >README.md
@@ -391,7 +433,7 @@ jobs:
     steps:
       - name: Reach the port
         run: |
-          ssh-keyscan -T 20 -p $port -t ed25519 hello.keelstead.dev | cut -d' ' -f2,3 > found
+          ssh-keyscan -T 20 -p $port -t ed25519 hello.keelstead.dev 2>/dev/null | cut -d' ' -f2,3 > found
           test -s found
       - name: Compare the key
         run: grep -Fx '$key' found
@@ -403,10 +445,23 @@ fi
 cd "$M/site"
 none git status --porcelain
 if ! gh repo view "$repository" --json name >/dev/null 2>&1; then
-  gh repo create "$repository" --public --description 'The test site of one rehearsal of Keelstead' --source . --push
+  gh repo create "$repository" --public --description 'The test site of one rehearsal of Keelstead'
 fi
-test "$(gh repo view "$repository" --json visibility,defaultBranchRef --jq '.visibility+" "+.defaultBranchRef.name')" = 'PUBLIC main'
-test "$(gh api "repos/$repository/commits/main" --jq .sha)" = "$(git rev-parse HEAD)"
+test "$(gh repo view "$repository" --json visibility --jq .visibility)" = PUBLIC
+# Only an empty repository gets the push, also when an earlier push failed. git signs in as gh does.
+url=https://github.com/$repository.git
+hub() { git -c credential.helper= -c credential.helper='!gh auth git-credential' "$@"; }
+found=$(hub ls-remote "$url")
+if test -z "$found"; then
+  hub push -q "$url" main
+  found=$(hub ls-remote "$url")
+fi
+if test "$(awk '$2!="HEAD"' <<<"$found")" != "$(git rev-parse HEAD)"$'\t'refs/heads/main; then
+  echo "$repository has something else:"
+  echo "$found"
+  exit 1
+fi
+test "$(gh repo view "$repository" --json defaultBranchRef --jq .defaultBranchRef.name)" = main
 read -r run _ result < <(run_of ssh-check.yml)
 gh run view "$run" -R "$repository" --json jobs --jq '.jobs[0].steps[]|"\(.name): \(.conclusion)"' | tee "$M/ssh-check"
 if test "$result" = success; then
@@ -431,14 +486,15 @@ The operator tells the owner and writes it into the report.
 1. Give the approval with the sentences of [the run in short](#the-run-in-short). The operator starts step 4 now.
 2. Open the DNS page of `keelstead.dev` at Cloudflare. Look at the **A** record of `hello` and note its address.
 3. Add an **A** record: name `rehearsal-046`, the same address, **DNS only** (grey cloud), TTL **1 min**.
-4. Have ready: the path of the recovery key, the phone with the authenticator app, and the separate Firefox profile of the last rehearsal. **Sign in to GitHub in this profile.**
+4. Have ready: the path of the recovery key, the phone with the authenticator app, and the separate Firefox profile of the last rehearsal. **Sign in to GitHub in this profile, with the account that has `ks046-rehearsal` since step 2.** The operator tells you its name.
+5. **Turn off every clipboard history on this Mac,** that of Spotlight and of any other program that keeps one. In **System Settings → General → AirDrop & Handoff** turn off **Handoff**. After step 18 you can turn both on again.
 
 **At the end you see** the record in the list, grey, with the address of `hello`. **Tell the operator.** Nobody looks the name up before that,
 because a *does not exist* can stay in a cache for half an hour. Step 8 is the first to look.
 
 ### 4. Mac · Operator copies the files, during step 3
 
-The source commit must be on public `dev`, because the dashboard links to it. The block creates `/root/ks046`. It also
+The source commit must be on public `dev`, because the dashboard links to it. The block creates `/root/ks046`, with a mark of this run in it, and refuses a folder that another run left there. It also
 starts the first of two monitors: `public.log` asks every five seconds from the Mac over the internet, `local.log` from the server itself.
 
 ```bash
@@ -451,7 +507,10 @@ test "$there" -le $((to + 2))
 if test ! -e "$M/public.log"; then
   absent pgrep -fl 'bash .*monitor|ssh .*9443'
   absent lsof -nP -iTCP:9443 -sTCP:LISTEN
-  ssh -n "$H" 'umask 077; mkdir /root/ks046 /root/ks046/run'
+  if test ! -e "$M/mark"; then uuidgen >"$M/mark"; fi
+  ssh "$H" 'umask 077; read -r mark; cd /root
+    if test ! -e ks046; then mkdir -p "ks046.$mark/run" && echo "$mark" >"ks046.$mark/mark" && mv -T "ks046.$mark" ks046; fi
+    if test "$(cat ks046/mark)" != "$mark"; then echo "/root/ks046 is from another run. Nothing was changed."; exit 1; fi' <"$M/mark"
 fi
 scp "$H":/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt "$M/review.crt"
 scp "$M"/{monitor,packages,image,repository,old.tgz,rc.tgz} "$H:/root/ks046/"
@@ -1032,20 +1091,20 @@ watched
 **Make the key**
 
 3. Tab **Deployments** → **Set up CI**. Under **1. Key** type the **Key name** `github` and press **Make key**.
-4. The page shows **Private key · DEPLOY_KEY**, only this once. **Leave this tab open** until the page says *Installed · github*. If you are asked whether to leave, press **Keep showing**.
+4. The page shows **Private key · DEPLOY_KEY**, only this once. **Leave this tab open** until the page says *Installed · github*. If you are asked whether to leave, press **Keep showing**. **Do not press *Hide permanently*.**
 
 If the operator said *way: mac*, go on with [from the Mac](#from-the-mac-instead). Otherwise:
 
 **Give the values to GitHub**
 
-5. Under **2. Values for GitHub** leave *GitHub environment (recommended)*. **Server address** and **SSH port** must be the values of step 11. If one differs, correct it there and press Return.
+5. Under **2. Values for GitHub** leave *GitHub environment (recommended)*. **Server address** and **SSH port** must be the values of step 11. If they are, leave both fields alone. If one differs, correct it there, press Return and tell the operator: Keelstead saves it for the whole server, and it stays there after this run.
 6. Press **GitHub environments ↗**. It opens a second tab. **New environment** → name `rehearsal-046.keelstead.dev` → **Configure environment**.
 7. Under *Deployment branches and tags* choose **Selected branches and tags** → **Add deployment branch or tag rule** → Ref type **Branch** → `main` → **Add rule**.
 8. Copy each value from the first tab with its **Copy** button and add it here, under exactly its name:
 
    | At GitHub | Name | Value |
    | --- | --- | --- |
-   | **Add environment secret** | `DEPLOY_KEY` | The whole private key of point 4. Its **Copy** is the upper one of the two |
+   | **Add environment secret** | `DEPLOY_KEY` | The whole private key of point 4. Its **Copy** is the upper one of the two. The clipboard histories and Handoff are off since step 3 |
    | **Add environment secret** | `DEPLOY_KNOWN_HOSTS` | From the table |
    | **Add environment variable** | `DEPLOY_HOST` | From the table |
    | **Add environment variable** | `DEPLOY_PORT` | From the table |
@@ -1256,20 +1315,22 @@ The repository `ks046-rehearsal` can stay or go, as you like. The key in it open
 
 ### 22. Mac · Operator stops the monitors and writes the report
 
-Each monitor is stopped by its process number. The block first runs a small one of its own on the server, `host 22`. Then it waits until the name is gone from public DNS.
+Each monitor is stopped by its process number. The block first runs a small one of its own on the server, `host 22`. Then it waits until the name is gone from public DNS. A failed check that the owner has to decide about shows at the very end, after all of that.
 
 ```bash
 # mac 22
 bash "$M/go" host 22
 cd "$M"
 p=$(cat public.log.pid)
-ps -o args= -p "$p" | grep -F 'monitor public.log'
-kill "$p"
-sleep 6
+if ps -o args= -p "$p" | grep -F 'monitor public.log'; then
+  kill "$p"
+  sleep 6
+fi
 absent pgrep -fl 'bash .*monitor'
 scp "$H:/root/ks046/"{local.log,reloads,final.state,ledger} "$M/"
 shasum -a 256 public.log local.log
-python3 - <<'PY'
+report=0
+python3 - <<'PY' || report=$?
 import datetime,os,sys
 utc=lambda t:datetime.datetime.fromtimestamp(t,datetime.timezone.utc).strftime("%H:%M:%S")
 reloads=[datetime.datetime.fromisoformat(x.split()[0]).timestamp() for x in open("reloads")]
@@ -1282,26 +1343,37 @@ for name in "public.log","local.log":
     print(name,utc(data[0][0]),utc(data[-1][0]),len(data),"checks",len(bad),"failed, longest gap",gap,"s")
     for t,code in bad: print("  ",utc(t),code,"at a reload, F-1" if any(t-2<=r<=t+6 for r in reloads) else "no reload near it")
     if bad or gap>10 or data[0][0]>os.path.getmtime("pre/manifest") or data[-1][0]<os.path.getmtime("final/manifest")-10: stop.append(name)
-sys.exit("The owner decides about: "+" ".join(stop) if stop else print("no failed check"))
+print("The owner decides about: "+" ".join(stop) if stop else "no failed check")
+sys.exit(3 if stop else 0)
 PY
-for i in {1..30}; do if none dig +short @1.1.1.1 A "$site"; then break; fi; sleep 5; done
+for i in {1..30}; do if none dig +short @1.1.1.1 A "$site" >/dev/null; then break; fi; sleep 5; done
 none dig +short @1.1.1.1 A "$site"
 echo "the name is gone from public DNS"
+if test "$report" = 3 && test -e accepted; then
+  echo 'The owner has accepted what the report above says.'
+  report=0
+fi
+test "$report" = 0
 ```
 
 ```bash
 # host 22
-sleep 6
-watched
-p=$(cat "$W/local.log.pid")
-tr '\0' ' ' <"/proc/$p/cmdline" | grep -F 'monitor local.log'
-kill "$p"
-sleep 6
+if test ! -e "$W/local.stopped"; then
+  sleep 6
+  watched
+  p=$(cat "$W/local.log.pid")
+  tr '\0' ' ' <"/proc/$p/cmdline" | grep -F 'monitor local.log'
+  kill "$p"
+  touch "$W/local.stopped"
+  sleep 6
+fi
 absent pgrep -fa 'bash monitor'
 reloads
 ```
 
 A failure in `public.log` alone points at the network between the Mac and the server. Record every failure, also an accepted one.
+**If the block stops at `test "$report" = 0`,** the owner decides about the monitor that it names. After a yes: `touch ~/ks046-live/accepted`, and then `go mac 22` again. It can run again at any point, also when the monitors are gone already.
+**If it stops inside `host 22`,** the failed check is in `local.log`. After the owner's yes the operator adds the accepted number as the [stop rules](#stop-rules) say, gives `go host 22 again` and then `go mac 22` again.
 
 The operator writes the result with UTC times, job counts, revisions, the way of the CI part, the links to both runs at GitHub, the names and checksums of both recovery
 sets, the monitor report and every decision of the owner. Recovery sets and both `ks046` folders stay until the owner decides about them.
@@ -1310,9 +1382,10 @@ sets, the monitor report and every decision of the owner. Recovery sets and both
 
 **Only if step 2 ended with this way.** The same key and the same request, sent by this Mac and not by GitHub. The run then does not prove that a workflow at GitHub reaches this server, and the report says so.
 
-- **Step 14, instead of points 5 to 8.** Press **Copy** under the private key. In your terminal window give `bash ~/ks046-live/go key` at once. It hands the clipboard to a separate `ssh-agent`, which keeps the key only in memory, for two hours, and then
-  empties the clipboard. The terminal shows the fingerprint of the key, never the key, and no file has it. Compare it with the one beside *github* on the page. It ends with `PASSED: key`. Go on with point 9.
+- **Step 14, instead of points 5 to 8.** The clipboard histories and Handoff are off, as step 3 says. Press **Copy** under the private key. In your terminal window give `bash ~/ks046-live/go key` at once. It hands the clipboard to a separate `ssh-agent`, which keeps the key only in memory, for two hours, and
+  empties the clipboard in any case. The terminal shows the fingerprint of the key, never the key, and no file has it. Compare it with the one beside *github* on the page. It ends with `PASSED: key`. If it says that this was not the private key, copy it again and repeat the command. Go on with point 9.
 - **Step 16.** The operator runs `go mac 16`. It makes one new commit in `~/ks046-live/site`, which goes nowhere, packs the page and sends it to the server with the same request as the workflow. The two files of Composer stay out: they name no packages, and only the workflow installs any.
+  If the connection breaks, the operator gives the same command again. It asks first whether exactly these files are online, and then sends nothing.
 - **Step 18.** After the owner has stopped the key, the operator runs `go mac 18`. The server must refuse the same key.
 
 ```bash
@@ -1326,8 +1399,12 @@ if test ! -e "$M/sent"; then
 fi
 ask status </dev/null | tee "$M/status"
 test "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["domain"])' <"$M/status")" = "$site"
-revision=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])' <"$M/status")
 sum=$(shasum -a 256 "$M/release.zip" | cut -d' ' -f1)
+if test "$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha256",""))' <"$M/status")" = "$sum"; then
+  echo 'These files are online already. Nothing was sent.'
+  exit 0
+fi
+revision=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])' <"$M/status")
 ask "deploy-files $revision $(cat "$M/sent") $(($(wc -c <"$M/release.zip"))) $sum" <"$M/release.zip" | tee "$M/answer"
 test "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["sha256"])' <"$M/answer")" = "$sum"
 ```
@@ -1385,9 +1462,13 @@ After an early close a later run needs a new baseline and new folder names. Neve
 - At the first surprise start nothing new. Keep the monitors and all sites running. Record the time, the step and the last lines. The owner decides.
 - Never use `--force`, purge or edit a database or the SSH file to get past a stop.
 - **Before `go host N again`** find out how far the block came, with `go look`.
-- **Step 2 stops at a line of `sshd`.** The settings of the SSH service do not let CI in. Nobody changes them for this run, and the way from the Mac would not work either. The owner decides whether the rehearsal goes on without CI. Then close early after step 13.
+- **Step 2 says that Keelstead would refuse CI.** It names the settings of the SSH service. Nobody changes them for this run, and the way from the Mac would not work either. No repository was created, and nothing has changed on the server. The run does not start, and the owner decides about the settings.
+- **Step 2 stops at the repository.** `go mac 2` can run again: it creates what is missing and pushes only into an empty repository. If it says *has something else*, the owner looks at that repository. Nobody deletes or overwrites it.
+- **Step 4 says that `/root/ks046` is from another run.** Nobody deletes it. The owner decides.
 - **Step 2 says that something else answered.** Do not go on before this is understood. The SSH key that GitHub saw is not the one of this server.
 - **The server is not as the last run left it, in step 5.** The block prints the difference: `<` was there after the v0.4.5 rehearsal, `>` is there now. If a site, a database or the login changed, it stops and has changed nothing. The owner decides.
+- **Step 5 stops after `keelstead agent pause`.** All sites stay online, but no deployment and no scheduled backup starts while dispatch is paused, or Keelstead stopped. If the cause is clear and small, `go host 5 again` goes on from there. Otherwise do not leave it like that. With the owner's yes give
+  `go look 'systemctl start "${ours[@]}"; sleep 5; keelstead agent resume; idle running && echo running'`. It must end with `running`. If not, start nothing more, and the owner decides. After it, the run can still go on with `go host 5 again`, or it ends as the [way back](#way-back) does, from *The run is over then*.
 - **The new name is missing or has a wrong address in step 8.** The owner corrects the record. The server can remember the old answer for up to half an hour, so the operator waits until
   `go look 'getent ahosts rehearsal-046.keelstead.dev'` shows the right address. Only then `go host 8 again`.
 - **A stop at `sha256sum -c "$p/live.sha256"` in step 8 or on the way back.** A database or the Caddy file is no longer, byte for byte, the one of step 5. Nothing was installed, and all sites stay online. Start nothing, and the owner decides.
@@ -1406,8 +1487,9 @@ After an early close a later run needs a new baseline and new folder names. Neve
   again and again, because Let's Encrypt limits the number of certificates.
 - **The setup of the site failed.** Follow [A setup that failed](#a-setup-that-failed).
 - **New settings that do not start** leave the old version online. Do not try other values to get past it.
-- **The private key is lost before it was installed,** for example because the tab was closed. Nothing is wrong: press **Discard** beside the key and make a new one with the name `github-2`. If it was installed already, **Stop** it and do the same. Step 17 then stops at the number of keys, so finish with an
-  [early close](#closing-early).
+- **The page with the private key is gone,** for example because the tab was closed. If `DEPLOY_KEY` is already saved at GitHub, or `go key` has passed, nothing is lost: go on, the command of point 9 stands beside the key. Otherwise the key cannot be used any more:
+  - **Not installed yet:** press **Discard** beside it, and make a new one with the same name `github`. The discarded key is gone from the list, so all later steps stay as they are written.
+  - **Installed already:** press **Stop** beside it, and make a new one with the name `github-2`. Step 17 then stops because root's SSH file has two new lines and not one, so finish with an [early close](#closing-early). It removes both.
 - **The private key went to a wrong place,** such as a chat. Press **Stop** beside it at once. A stopped key opens nothing.
 - **The first run at GitHub is red.** Copy the red line. *DEPLOY_* names a value that is missing or wrong: correct it and press **Re-run jobs** → **Re-run all jobs**. A line with a word and a colon comes from Keelstead and says itself what to do. Never change the workflow file or the server to get past it.
 - **The second run is green.** That is a serious fault: a stopped key still deploys. Give `keelstead ci remove` for it at once, as step 19 does, and close early.
@@ -1446,11 +1528,15 @@ One had deployed, one had not, and one belonged to a site that is retired now.
 
 | Run | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
 | --- | ---: | ---: | ---: | --- |
-| **All 22 steps, at GitHub** | 4 | 4 | 0 | 2 min 18 s |
+| **All 22 steps, at GitHub,** with the final text | 4 | 4 | 0 | 1 min 55 s |
 | Step 2 finds no way from GitHub. All steps from the Mac. The first setup of the site fails, and the site is created again. Step 19 stops twice and goes on | 5 | – | 0 | in two parts |
 | *Not yet* before step 8. Step 8 stops at a wrong address of the new name and runs again. A *no* in step 9. Way back to v0.4.5-rc.1 | 0 | 0 | 0 | 1 min 8 s |
 | On the same guest after that way back: a new run from step 1, closed early after the key was installed | 3 | 4 | 0 | 1 min 41 s |
 | Closed early right after step 10, without a site | 0 | 2 | 0 | 1 min 17 s |
+| **After the review:** all steps on the way from the Mac, with the failures below | 4 | 4 | 1, made by the lab | – |
+| **After the review:** a second key after an installed one was lost, closed early | 4 | 4 | 1, made by the lab | 1 min 59 s |
+
+The four rows in the middle ran before the review and not again.
 
 **The owner's clicks were made by a real browser,** Chromium, which found every button and field of Keelstead by the words of this guide. It copied the key, the command, the values and the workflow with the **Copy** buttons.
 
@@ -1461,10 +1547,20 @@ real SSH service of the guest. So the check of the port, the deployment and the 
 so the check of the issuer also accepted the lab's own. The container program replaced the operator's SSH.
 
 **Only the real run can prove:** the AMD64 package, the pages and labels of GitHub in steps 14 to 18, real runs with the published actions and the image of Composer, whether GitHub reaches this SSH port, `gh` with the owner's
-account, public DNS, a certificate of Let's Encrypt, the monitor over the internet, Firefox and the phone.
+account, the push with its sign-in, public DNS, a certificate of Let's Encrypt, the monitor over the internet, Firefox and the phone.
 
 **The upgrade guide was tried on its own,** with the blocks of [UPGRADE-v0.4.6.md](UPGRADE-v0.4.6.md): install on inventory 33, work there, return to v0.4.5-rc.1, install again and upgrade to 34. Every table kept its checksum, no site, no Caddy and no SSH service restarted, and `keelstead doctor` said the same before and after each step.
 Both old CI keys worked before, on 33 and on 34. One of them was removed for good and then refused, while the other one and the operator could still log in. v0.4.5-rc.1 refused inventory 34 and a backup of it with the words of the guide.
+
+**The blocks that the review corrected were made to fail, and then repeated:**
+
+- **Step 2** refused eight changed settings of the real SSH service, before a repository existed: root login, a changed root folder, a password beside the key, no Ed25519, `AllowUsers` twice, `AllowGroups` and a variable of PHP. The check also gave the same answer as Keelstead in all 36 cases of its own test. A first push that failed was repeated into the empty repository.
+- **Step 4** went on after a copy that broke off, and refused the folder of another run.
+- **Step 5** stopped after `keelstead agent pause`, because the lab made the backup fail. The command of the stop rule started dispatch again, and then the block passed as a repeat.
+- **`go key`** got something else than a key. It stopped and left an empty clipboard. The next try passed, with the same agent and also after that one had ended.
+- **Step 16 from the Mac** lost the answer after the files had arrived. The repeat found them online and sent nothing, and step 19 counted no further job.
+- **Step 22** first printed its report and stopped because the name was still in DNS. The second try found the name gone and stopped at a failed check of a monitor. With the owner's yes the third one passed. The monitors had ended in the first.
+- **A lost page:** after **Discard** and a new key with the same name all later steps passed as written. After **Stop** and a second key step 17 stopped as the stop rule says, and the early close removed both.
 
 **Corrected on the way:** the deployment by CI is a job, so four are expected and not three. The way from the Mac sent `composer.json` without the folder `vendor`, which Keelstead refuses. A refused push stays in the list of CI, so step 17 no longer expects exactly one entry.
 From the live v0.4.5 rehearsal come the exact search for a retired site when a name is used again, the repeat of step 19 after the site is retired, and the way for a failed setup.
