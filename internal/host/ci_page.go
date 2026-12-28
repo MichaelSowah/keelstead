@@ -1,0 +1,358 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
+	"github.com/keelstead/keelstead/templates"
+)
+
+// lookSSH reads what the SSH service says, or why it says nothing.
+func (m SiteManager) lookSSH(ctx context.Context) sshkeys.View {
+	service, err := m.ssh()
+	if err != nil {
+		return sshkeys.View{Problem: err}
+	}
+	return service.Look(ctx)
+}
+
+func sshProblem(err error) string {
+	var code sshkeys.Refusal
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &code):
+		return string(code)
+	}
+	return string(sshkeys.Unavailable)
+}
+
+// ciKeys joins the list with the lines in root's file. A removed key is not
+// shown, even if its line came back, because it can never deploy again.
+func ciKeys(s site.Site, rows []inventory.CIKey, entries []sshkeys.Entry) []management.CIKey {
+	works, dead := map[string]bool{}, map[string]bool{}
+	var unknown []string
+	for _, e := range entries {
+		if !e.Old() || e.SiteID != s.ID {
+			continue
+		}
+		if e.Domain == s.Domain && (s.Mode == "" || s.Mode == e.Mode) {
+			works[e.Fingerprint] = true
+		} else {
+			dead[e.Fingerprint] = true
+		}
+		if !slices.Contains(unknown, e.Fingerprint) && !slices.ContainsFunc(rows, func(k inventory.CIKey) bool { return k.Fingerprint == e.Fingerprint }) {
+			unknown = append(unknown, e.Fingerprint)
+		}
+	}
+	for _, f := range unknown {
+		rows = append(rows, inventory.CIKey{SiteID: s.ID, Domain: s.Domain, Fingerprint: f, State: inventory.KeyActive, Old: true})
+	}
+	out := []management.CIKey{}
+	for _, k := range rows {
+		if k.State == inventory.KeyRemoved {
+			continue
+		}
+		v := management.CIKey{ID: k.Fingerprint, Name: k.Name, Fingerprint: sshkeys.Display(k.Fingerprint), State: k.State, Reason: k.Reason, EndsAt: utc(k.Ends), LastUse: utc(k.LastUse)}
+		if k.Old && k.State == inventory.KeyActive {
+			v.State = "old"
+		}
+		// An old line names the address and the visibility itself. Only a new key
+		// can follow the site.
+		if k.Old && dead[k.Fingerprint] && !works[k.Fingerprint] {
+			v.State, v.Reason = inventory.KeyStopped, management.CIAddressChanged
+		}
+		if k.State == inventory.KeyWaiting {
+			v.Install = "keelstead ci install " + s.Domain + " --key='" + k.PublicKey + "'"
+		} else {
+			v.Remove = "keelstead ci remove " + s.Domain + " --key='" + v.Fingerprint + "'"
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// ciReason says why CI cannot deploy to a site now.
+func ciReason(s site.Site) string {
+	switch {
+	case s.Direct():
+		return s.Type
+	case s.Stopped:
+		return management.CISiteStopped
+	case s.Mode == "":
+		// A key never decides who sees a site, so the first version is yours.
+		return management.CINotOnline
+	}
+	return ""
+}
+
+// ManagementCIAccess reads the page Set up CI of one site.
+func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (management.CIAccess, error) {
+	out := management.CIAccess{Kind: "image", Keys: []management.CIKey{}, Values: []management.CIValue{}}
+	var s site.Site
+	var rows []inventory.CIKey
+	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
+		if s = found; s.Direct() {
+			out.Reason = s.Type
+			return nil
+		}
+		ready, err := db.CIReady()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			out.Reason = management.CIUpgradeNeeded
+			out.Upgrade, err = db.NextStep()
+			return err
+		}
+		if rows, err = db.CIKeys(s.ID); err != nil {
+			return err
+		}
+		if out.RunCommands, err = db.CICommands(s.ID); err != nil {
+			return err
+		}
+		out.Host, out.Port, err = db.CIAddress()
+		out.Reason = ciReason(s)
+		return err
+	})
+	if err != nil || out.Upgrade != "" || s.Direct() {
+		return out, err
+	}
+	look := m.lookSSH(ctx)
+	out.SSH = sshProblem(look.Problem)
+	out.Keys = ciKeys(s, rows, look.Entries)
+	for _, k := range rows {
+		out.LastUse = max(out.LastUse, utc(k.LastUse))
+	}
+	if out.Port == 0 {
+		if out.Port = look.Port; out.Port == 0 {
+			out.Port = 22
+		}
+		out.Host = m.ownAddress()
+	}
+	known := ""
+	if out.Host != "" && look.HostKey != "" {
+		known = sshkeys.KnownHosts(out.Host, out.Port, look.HostKey)
+	}
+	out.Values = []management.CIValue{
+		{Name: "DEPLOY_HOST", Kind: "variable", Value: out.Host},
+		{Name: "DEPLOY_PORT", Kind: "variable", Value: strconv.Itoa(out.Port)},
+		{Name: "IMAGE_REPOSITORY", Kind: "variable", Value: s.Repository},
+		{Name: "DEPLOY_KEY", Kind: "secret"},
+		{Name: "DEPLOY_KNOWN_HOSTS", Kind: "secret", Value: known},
+	}
+	v := templates.Image{Domain: s.Domain, Runtime: ciRuntime(s), Health: s.Health, Port: s.Port}
+	if text, ok := v.Workflow(); ok {
+		out.Workflow, out.WorkflowPath = text, templates.WorkflowPath
+	}
+	files, err := templates.BuildFiles()
+	for _, f := range files {
+		out.Files = append(out.Files, management.CIFile{Path: f.Path, Text: f.Text})
+	}
+	return out, err
+}
+
+// ciRuntime is what the build script calls the program of a site. A site from
+// an image of any kind can set RUNTIME at GitHub.
+func ciRuntime(s site.Site) string {
+	switch s.Type {
+	case "go":
+		return "go"
+	case "php":
+		if strings.Contains(s.Active.Runtime, "PHP 8.5.") {
+			return "php85"
+		}
+		return "php84"
+	}
+	if strings.HasPrefix(s.Active.Runtime, "Node.js v24.") {
+		return "node24"
+	}
+	return "node26"
+}
+
+// ownAddress suggests the first public IPv4 address of this server. Behind
+// address translation there is none, and a person enters it.
+func (m SiteManager) ownAddress() string {
+	if m.tools.address != nil {
+		return m.tools.address()
+	}
+	list, _ := net.InterfaceAddrs()
+	for _, a := range list {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok && publicIPv4(ip.Unmap()) {
+				return ip.Unmap().String()
+			}
+		}
+	}
+	return ""
+}
+
+func publicIPv4(ip netip.Addr) bool {
+	shared := netip.MustParsePrefix("100.64.0.0/10")
+	return ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !shared.Contains(ip)
+}
+
+// ManagementCIKeys lists the keys of every site.
+func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList, error) {
+	out := management.CIKeyList{Items: []management.SiteCIKey{}}
+	var sites []site.Site
+	var rows []inventory.CIKey
+	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+		ready, err := db.CIReady()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			out.Upgrade, err = db.NextStep()
+			return err
+		}
+		if rows, err = db.CIKeys(""); err != nil {
+			return err
+		}
+		sites, err = db.Sites()
+		sites = slices.DeleteFunc(sites, func(s site.Site) bool { return s.ServerID != h.ID || s.Direct() })
+		return err
+	})
+	if err != nil || out.Upgrade != "" {
+		return out, err
+	}
+	look := m.lookSSH(ctx)
+	out.SSH = sshProblem(look.Problem)
+	for _, s := range sites {
+		mine := slices.DeleteFunc(slices.Clone(rows), func(k inventory.CIKey) bool { return k.SiteID != s.ID })
+		for _, k := range ciKeys(s, mine, look.Entries) {
+			out.Items = append(out.Items, management.SiteCIKey{EnvironmentID: s.ID, Domain: s.Domain, CIKey: k})
+		}
+	}
+	return out, nil
+}
+
+// ManagementCIChange makes one change at once and returns the page after it.
+func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, in management.CIInput) (management.CIAccess, error) {
+	var s site.Site
+	var empty management.CIAccess
+	const invalid = agent.Refusal("invalid")
+	if err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
+		if s = found; s.Direct() {
+			return invalid
+		}
+		if ready, err := db.CIReady(); err != nil {
+			return err
+		} else if !ready {
+			return inventory.CIUpgrade
+		}
+		return nil
+	}); err != nil {
+		return empty, ciRefusal(err)
+	}
+	var change func(*inventory.Store) error
+	switch action {
+	case management.CIAddKey:
+		if reason := ciReason(s); reason != "" {
+			return empty, agent.Refusal(reason)
+		}
+		if !site.CIKeyName(in.Name) {
+			return empty, site.InField(management.FieldCIName, invalid)
+		}
+		key, err := sshkeys.Parse([]byte(in.PublicKey))
+		if err != nil {
+			return empty, site.InField(management.FieldCIKey, invalid)
+		}
+		change = func(db *inventory.Store) error {
+			// The answer to the same request may have been lost.
+			if k, err := db.CIKey(s.ID, key.Fingerprint); err == nil && k.State == inventory.KeyWaiting && k.Name == in.Name {
+				return nil
+			}
+			return db.AddCIKey(s, in.Name, key.Line, key.Fingerprint)
+		}
+	case management.CIDiscardKey:
+		change = func(db *inventory.Store) error { return db.DiscardCIKey(s.ID, in.ID) }
+	case management.CIStopKey:
+		// A key from before the list can have its line and nothing else.
+		old := slices.ContainsFunc(m.lookSSH(ctx).Entries, func(e sshkeys.Entry) bool {
+			return e.Old() && e.SiteID == s.ID && e.Fingerprint == in.ID
+		})
+		change = func(db *inventory.Store) error { return db.StopCIKey(s.ID, in.ID, old) }
+	case management.CISetAddress:
+		host, err := site.CIAddress(in.Host, in.Port)
+		if err != nil {
+			return empty, site.InField(management.FieldCIServer, invalid)
+		}
+		change = func(db *inventory.Store) error { return db.SetCIAddress(host, in.Port) }
+	case management.CICommandsOff:
+		change = func(db *inventory.Store) error { return db.SetCICommands(s.ID, false) }
+	default:
+		return empty, invalid
+	}
+	if err := m.atOnce(ctx, change); err != nil {
+		return empty, ciRefusal(err)
+	}
+	return m.ManagementCIAccess(ctx, id)
+}
+
+// ciRefusal turns a refusal of the list into one for the dashboard.
+func ciRefusal(err error) error {
+	var code inventory.CIRefusal
+	if errors.As(err, &code) {
+		return errors.Join(agent.Refusal(code), err)
+	}
+	return err
+}
+
+// ciPlan shows the right that a password gives: to a stopped key, or to every
+// key of the site for its saved commands.
+func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
+	if !s.Container() {
+		return p, agent.Refusal("invalid")
+	}
+	if ready, err := db.CIReady(); err != nil {
+		return p, err
+	} else if !ready {
+		return p, ciRefusal(inventory.CIUpgrade)
+	}
+	p.Scope = s.EnvironmentName
+	var k inventory.CIKey
+	if p.Action == management.AllowCI {
+		rows, err := db.CIKeys(s.ID)
+		if err != nil {
+			return p, err
+		}
+		keys := ciKeys(s, rows, m.lookSSH(ctx).Entries)
+		i := slices.IndexFunc(keys, func(v management.CIKey) bool { return v.ID == in.CIKey })
+		if i < 0 || keys[i].State != inventory.KeyStopped {
+			return p, ciRefusal(inventory.CIKeyMissing)
+		}
+		// Only a new key can follow the site to another address.
+		if keys[i].Reason == management.CIAddressChanged {
+			return p, agent.Refusal(management.CIAddressChanged)
+		}
+		if k, err = db.CIKey(s.ID, in.CIKey); err != nil {
+			return p, ciRefusal(err)
+		}
+		p.CIKey = &management.CIReview{ID: k.Fingerprint, Name: k.Name, Fingerprint: keys[i].Fingerprint, Reason: k.Reason, Waits: !k.Installed}
+	}
+	p.Plan = planHash("ci/v1", b.Server, b.Inventory, p.Action, s.ID, s.Revision, s.Mode, k.Fingerprint, k.State, k.Reason)
+	return p, nil
+}
+
+func (m SiteManager) changeCI(ctx context.Context, r agent.Request) error {
+	return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
+		if r.Operation == management.CICommandsOn {
+			return ciRefusal(db.SetCICommands(s.ID, true))
+		}
+		return ciRefusal(db.AllowCIKey(s.ID, r.Selection.CIKey))
+	})
+}

@@ -230,13 +230,39 @@ func glob(p, name string) bool {
 	return name != "" && (p[0] == '?' || p[0] == name[0]) && glob(p[1:], name[1:])
 }
 
-// Host returns the port and the Ed25519 host key of this server. It reads only
-// the public file beside the private one.
-func (s Service) Host(ctx context.Context) (key string, port int, err error) {
+// View is what the page of a site needs from the SSH service. Problem says why
+// a key would not work here, or why the lines cannot be read.
+type View struct {
+	Port    int
+	HostKey string
+	Entries []Entry
+	Problem error
+}
+
+// Look reads the settings, the public host key and the CI lines.
+func (s Service) Look(ctx context.Context) (out View) {
 	v, port, err := s.effective(ctx)
 	if err != nil {
-		return "", 0, err
+		out.Problem = err
+		return
 	}
+	out.Port = port
+	out.HostKey, err = hostKey(v)
+	paths, e := s.files(v)
+	if e != nil {
+		out.Problem = e
+		return
+	}
+	out.Entries, e = list(paths)
+	if out.Problem = e; e == nil {
+		out.Problem = err
+	}
+	return
+}
+
+// hostKey returns the Ed25519 host key of this server. It reads only the public
+// file beside the private one.
+func hostKey(v settings) (string, error) {
 	for _, path := range v["hostkey"] {
 		if !filepath.IsAbs(path) {
 			continue
@@ -246,10 +272,10 @@ func (s Service) Host(ctx context.Context) (key string, port int, err error) {
 			continue
 		}
 		if k, e := Parse(data); e == nil {
-			return k.Line, port, nil
+			return k.Line, nil
 		}
 	}
-	return "", port, refuse(Unavailable, "the service has no Ed25519 host key with a readable .pub file")
+	return "", refuse(Unavailable, "the service has no Ed25519 host key with a readable .pub file")
 }
 
 // KnownHosts is the line that lets GitHub recognize this server at exactly

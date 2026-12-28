@@ -21,6 +21,10 @@ func (s Service) List(ctx context.Context) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return list(paths)
+}
+
+func list(paths []string) ([]Entry, error) {
 	var out []Entry
 	for _, path := range paths {
 		data, err := readSmall(path)
@@ -28,7 +32,7 @@ func (s Service) List(ctx context.Context) ([]Entry, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, refuse(KeysFile, "cannot read %s: %w", path, err)
 		}
 		out = append(out, Entries(data)...)
 	}

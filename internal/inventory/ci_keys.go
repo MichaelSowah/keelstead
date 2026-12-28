@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -39,7 +41,7 @@ const (
 	CIKeyNotReady CIRefusal = "key_not_waiting"
 	CITooWaiting  CIRefusal = "too_many_waiting"
 	CITooActive   CIRefusal = "too_many_keys"
-	CIUpgrade     CIRefusal = "upgrade_required"
+	CIUpgrade     CIRefusal = "upgrade_needed"
 )
 
 func (r CIRefusal) Error() string {
@@ -106,6 +108,26 @@ func (s *Store) CIKey(siteID, fingerprint string) (CIKey, error) {
 		err = CIKeyMissing
 	}
 	return k, err
+}
+
+// CIOperation is the journal entry of a change that waited in the queue.
+const CIOperation = "site.ci"
+
+func (s *Store) journalCI(tx *sql.Tx, siteID string) error {
+	if s.request == "" {
+		return nil
+	}
+	job := uuid.NewString()
+	if err := change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", job, CIOperation, siteID); err != nil {
+		return err
+	}
+	if err := s.linkJob(tx, job); err != nil {
+		return err
+	}
+	if s.claimOperation != nil {
+		return s.claimOperation(job)
+	}
+	return nil
 }
 
 // changeCI runs one short change of keys, without a job: it must also work
@@ -244,8 +266,11 @@ func (s *Store) AllowCIKey(siteID, fingerprint string) error {
 		if err = keyRoom(tx, siteID, state); err != nil {
 			return err
 		}
-		return change(tx, "UPDATE ci_keys SET state=?3,reason='',ends_at=CASE ?3 WHEN 'waiting' THEN datetime('now',?4) END WHERE site_id=?1 AND fingerprint=?2",
-			siteID, fingerprint, state, keyWaits)
+		if err = change(tx, "UPDATE ci_keys SET state=?3,reason='',ends_at=CASE ?3 WHEN 'waiting' THEN datetime('now',?4) END WHERE site_id=?1 AND fingerprint=?2",
+			siteID, fingerprint, state, keyWaits); err != nil {
+			return err
+		}
+		return s.journalCI(tx, siteID)
 	})
 }
 
@@ -297,7 +322,10 @@ func (s *Store) CICommands(siteID string) (allowed bool, err error) {
 func (s *Store) SetCICommands(siteID string, on bool) error {
 	return s.changeCI(func(tx *sql.Tx) error {
 		_, err := tx.Exec("INSERT INTO ci_commands(site_id,allowed) VALUES(?,?) ON CONFLICT(site_id) DO UPDATE SET allowed=excluded.allowed", siteID, on)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.journalCI(tx, siteID)
 	})
 }
 

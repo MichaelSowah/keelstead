@@ -63,6 +63,12 @@ func record(ctx context.Context, db executor, actor, event, id string) error {
 	return err
 }
 
+// Event records a change that root made in the terminal.
+func (a *Admin) Event(ctx context.Context, event, target string) error {
+	_, err := a.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,outcome) VALUES(?,?,?,'success')", localActor, event, target)
+	return err
+}
+
 func denialAt(ctx context.Context, db executor, reason string, now time.Time) error {
 	reason = denialReason(reason)
 	_, err := db.ExecContext(ctx, `INSERT INTO denials(minute,reason,total) VALUES(?,?,1)

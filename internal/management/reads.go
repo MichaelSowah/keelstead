@@ -421,6 +421,10 @@ var AuditEvents = map[string]bool{
 	"cron-pause.accepted": true, "cron-pause.transition": true,
 	"cron-resume.accepted": true, "cron-resume.transition": true,
 	"cron.run": true, "cron.stop": true,
+	"ci-allow.accepted": true, "ci-allow.transition": true,
+	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
+	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
+	"ci.install": true, "ci.remove": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
@@ -771,6 +775,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "server_settings"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/ci" {
+		req.Action = CIKeysRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/audit" {
 		req.Action = "audit"
 		return
@@ -796,7 +804,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

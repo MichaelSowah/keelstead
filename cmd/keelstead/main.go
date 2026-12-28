@@ -59,6 +59,8 @@ var usage = `Keelstead — single-server host management
   keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
+  keelstead ci install DOMAIN --key='ssh-ed25519 ...'
+  keelstead ci remove DOMAIN --key='SHA256:...'
   keelstead ci key DOMAIN (--local | --public) < deploy.pub
   keelstead database create DOMAIN NAME [--owner=NAME] [--engine=postgresql|mysql]
   keelstead database install mysql [--dry-run]

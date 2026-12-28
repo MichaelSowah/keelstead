@@ -427,22 +427,35 @@ func TestHostKey(t *testing.T) {
 	k := newKey(t)
 	must(t, os.WriteFile(dir+"/ed.pub", []byte(k.Line+" root@server\n"), 0644))
 	must(t, os.WriteFile(dir+"/rsa.pub", []byte("ssh-rsa AAAA root@server\n"), 0644))
-	s, _ := lab(t, ubuntu+"hostkey "+dir+"/rsa\nhostkey "+dir+"/ed\n")
-	key, port, err := s.Host(t.Context())
-	if err != nil || key != k.Line || port != 22 {
-		t.Fatal(key, port, err)
+	s, file := lab(t, ubuntu+"hostkey "+dir+"/rsa\nhostkey "+dir+"/ed\n")
+	ci := newKey(t)
+	must(t, s.Install(t.Context(), siteID, ci))
+	v := s.Look(t.Context())
+	if v.Problem != nil || v.HostKey != k.Line || v.Port != 22 || !slices.Equal(v.Entries, []Entry{{SiteID: siteID, Fingerprint: ci.Fingerprint}}) {
+		t.Fatal(v)
 	}
 	for _, c := range []struct {
 		host string
 		port int
 		want string
 	}{{"a.example", 22, "a.example "}, {"a.example", 2222, "[a.example]:2222 "}, {"203.0.113.4", 22, "203.0.113.4 "}, {"203.0.113.4", 2222, "[203.0.113.4]:2222 "}} {
-		if got := KnownHosts(c.host, c.port, key); got != c.want+k.Line {
+		if got := KnownHosts(c.host, c.port, v.HostKey); got != c.want+k.Line {
 			t.Error(got)
 		}
 	}
+	must(t, os.Remove(file))
+	must(t, os.Mkdir(file, 0700))
+	if v = s.Look(t.Context()); !errors.Is(v.Problem, KeysFile) || v.HostKey != k.Line {
+		t.Fatal(v)
+	}
+	// A server without a readable key still shows the keys of its sites.
 	s, _ = lab(t, ubuntu+"hostkey "+dir+"/rsa\n")
-	if _, _, err = s.Host(t.Context()); !errors.Is(err, Unavailable) {
-		t.Fatal(err)
+	must(t, s.Install(t.Context(), siteID, ci))
+	if v = s.Look(t.Context()); !errors.Is(v.Problem, Unavailable) || v.HostKey != "" || len(v.Entries) != 1 {
+		t.Fatal(v)
+	}
+	s, _ = lab(t, strings.Replace(ubuntu, "without-password", "no", 1)+"hostkey "+dir+"/ed\n")
+	if v = s.Look(t.Context()); !errors.Is(v.Problem, RootLogin) || v.HostKey != k.Line || v.Port != 22 {
+		t.Fatal(v)
 	}
 }

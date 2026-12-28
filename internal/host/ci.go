@@ -17,7 +17,12 @@ import (
 
 // Grant is fixed by the server's authorized_keys entry. CI supplies only
 // the expected revision and the image, never a site, visibility or command.
-type Grant struct{ Domain, SiteID, Mode, Actor string }
+// The line of an old key says it all. The line of a Listed one names only the
+// site and the key, and the rest is looked up.
+type Grant struct {
+	Domain, SiteID, Mode, Actor string
+	Listed                      bool
+}
 
 type CIResult struct {
 	Revision  int64  `json:"revision"`
@@ -42,8 +47,16 @@ func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
 	if err != nil {
 		return Grant{}, err
 	}
-	g := Grant{domain, s.ID, mode, actor}
-	return g, g.check(s)
+	g := Grant{Domain: domain, SiteID: s.ID, Mode: mode, Actor: actor}
+	if err = g.check(s); err != nil {
+		return g, err
+	}
+	return g, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if k, e := db.CIKey(s.ID, actor); e == nil && !k.Old {
+			return inventory.CIKeyKnown
+		}
+		return g.allowed(db)
+	})
 }
 
 // Read back only the committed identity and candidate job after a dropped
@@ -54,6 +67,9 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 		return CIResult{}, err
 	}
 	if err = g.check(s); err != nil {
+		return CIResult{}, err
+	}
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); err != nil {
 		return CIResult{}, err
 	}
 	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State()}
@@ -86,8 +102,15 @@ func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err 
 }
 
 func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expected int64) (result CIResult, err error) {
+	// A stopped key does not even wait for its turn. It is checked again then.
+	if e := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); errors.Is(e, inventory.CIStoppedKey) {
+		return result, e
+	}
 	err = m.updateSite(asCaller(ctx, ciWriter), g.Domain, false, func(db *inventory.Store, s site.Site) error {
 		if e := g.check(s); e != nil {
+			return e
+		}
+		if e := g.allowed(db); e != nil {
 			return e
 		}
 		if e := s.Allows(image); e != nil {
@@ -130,6 +153,11 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		s.Candidate, e = m.launch(ctx, db, docker, s, "")
 		if e != nil {
 			return e
+		}
+		// Someone may have stopped the key while the version started.
+		if e = g.allowed(db); e != nil {
+			s.Candidate.Failure = e.Error()
+			return errors.Join(e, removeCandidate(db, docker, s, "failed"))
 		}
 		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); e != nil {
 			return e

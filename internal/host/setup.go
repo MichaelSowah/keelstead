@@ -24,6 +24,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
@@ -32,6 +33,8 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
+	ssh      func() (sshkeys.Service, error)
+	address  func() string
 }
 
 func (t siteTools) scheduler() scheduler {

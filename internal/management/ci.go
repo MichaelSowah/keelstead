@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package management
+
+import (
+	"slices"
+
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// The queued changes of CI. Both give a machine a right, so both ask for the
+// password.
+const (
+	AllowCI      = "ci-allow"
+	CICommandsOn = "ci-commands-on"
+)
+
+// The changes that the agent makes at once. They take a right away, or prepare
+// something that works only after root's command in the terminal.
+const (
+	CIAddKey      = "ci_key_add"
+	CIDiscardKey  = "ci_key_discard"
+	CIStopKey     = "ci_key_stop"
+	CISetAddress  = "ci_address"
+	CICommandsOff = "ci_commands_off"
+)
+
+// CIAccessRead reads the page of one site, and CIKeysRead the keys of all.
+const (
+	CIAccessRead = "ci_access"
+	CIKeysRead   = "ci_keys"
+)
+
+// ciPaths are the last parts of the addresses of the direct changes.
+var ciPaths = map[string]string{
+	"ci/add": CIAddKey, "ci/discard": CIDiscardKey, "ci/stop": CIStopKey, "ci/address": CISetAddress, "ci/commands-off": CICommandsOff,
+}
+
+// CIAction reports a queued change of CI.
+func CIAction(op string) bool { return op == AllowCI || op == CICommandsOn }
+
+// DirectCIAction reports one that the agent makes at once.
+func DirectCIAction(action string) bool {
+	return slices.Contains([]string{CIAddKey, CIDiscardKey, CIStopKey, CISetAddress, CICommandsOff}, action)
+}
+
+// CIRead reports a read of the page or of all keys.
+func CIRead(action string) bool { return action == CIAccessRead || action == CIKeysRead }
+
+// Reasons why the page of a site cannot be used now.
+const (
+	CIUpgradeNeeded = "upgrade_needed"
+	CINotOnline     = "not_online"
+	CISiteStopped   = "site_stopped"
+)
+
+// CIAddressChanged is why an old line no longer works: it names the address
+// and the visibility that the site had before.
+const CIAddressChanged = "address_changed"
+
+// CIRefusals are the refusals of a change of keys.
+var CIRefusals = []string{
+	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged,
+	"stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys",
+}
+
+// The fields that a refusal can name.
+const (
+	FieldCIName   = "name"
+	FieldCIKey    = "publicKey"
+	FieldCIServer = "host"
+)
+
+// CIInput is what a direct change needs. ID is the fingerprint of a key.
+type CIInput struct {
+	Name      string `json:"name"`
+	PublicKey string `json:"publicKey"`
+	ID        string `json:"keyId"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+}
+
+// ParseCI reads the body of a direct change. The host checks the values.
+func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
+	f := exactObject(raw, &in)
+	has := func(names ...string) bool {
+		return f != nil && len(f) == len(names) && !slices.ContainsFunc(names, func(n string) bool { return !f[n] })
+	}
+	switch action {
+	case CIAddKey:
+		ok = has("name", "publicKey") && len(in.Name) <= 256 && len(in.PublicKey) <= 1024
+	case CIDiscardKey, CIStopKey:
+		ok = has("keyId") && site.Fingerprint(in.ID)
+	case CISetAddress:
+		ok = has("host", "port") && len(in.Host) <= 256
+	case CICommandsOff:
+		ok = has()
+	}
+	return
+}
+
+// CIAccess is the page Set up CI of one site. Reason says why it cannot be used
+// now, and Upgrade is the command for upgrade_needed. SSH says why a key would
+// not work on this server: root_login, keys_program, keys_file or
+// ssh_unavailable. Files are the build files that the workflow for images needs.
+type CIAccess struct {
+	Kind         string    `json:"kind"`
+	Host         string    `json:"host"`
+	Port         int       `json:"port"`
+	Keys         []CIKey   `json:"keys"`
+	Values       []CIValue `json:"values"`
+	Workflow     string    `json:"workflow"`
+	WorkflowPath string    `json:"workflowPath"`
+	Files        []CIFile  `json:"files,omitempty"`
+	RunCommands  bool      `json:"runCommands"`
+	LastUse      string    `json:"lastUse,omitempty"`
+	Reason       string    `json:"reason,omitempty"`
+	Upgrade      string    `json:"upgrade,omitempty"`
+	SSH          string    `json:"ssh,omitempty"`
+}
+
+// CIKey is one key. State is waiting, active, stopped or old. Install and
+// Remove are the commands that root runs in the terminal.
+type CIKey struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	State       string `json:"state"`
+	Reason      string `json:"reason,omitempty"`
+	EndsAt      string `json:"endsAt,omitempty"`
+	LastUse     string `json:"lastUse,omitempty"`
+	Install     string `json:"install,omitempty"`
+	Remove      string `json:"remove,omitempty"`
+}
+
+// CIValue is one row of the table for GitHub. Kind is secret or variable. The
+// private key never reaches this server, so its row has no value.
+type CIValue struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+}
+
+type CIFile struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
+}
+
+// CIKeyList are the keys of all sites.
+type CIKeyList struct {
+	Items   []SiteCIKey `json:"items"`
+	Upgrade string      `json:"upgrade,omitempty"`
+	SSH     string      `json:"ssh,omitempty"`
+}
+
+type SiteCIKey struct {
+	EnvironmentID string `json:"environmentId"`
+	Domain        string `json:"domain"`
+	CIKey
+}
+
+// CIReview is the part of a review about a key that gets its right back.
+type CIReview struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Reason      string `json:"reason,omitempty"`
+	// Waits says that the key was never installed, so it waits for 24 hours.
+	Waits bool `json:"waits,omitempty"`
+}

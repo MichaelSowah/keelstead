@@ -183,6 +183,8 @@ type Response struct {
 	Cron           *CronState        `json:",omitempty"`
 	CronRuns       *CronRuns         `json:",omitempty"`
 	CronRun        *CronRun          `json:",omitempty"`
+	CIAccess       *CIAccess         `json:",omitempty"`
+	CIKeys         *CIKeyList        `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`

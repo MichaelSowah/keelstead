@@ -271,6 +271,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CronRuns)
 		case CronRunNow, CronStop:
 			_ = enc.Encode(res.CronRun)
+		case CIAccessRead:
+			_ = enc.Encode(res.CIAccess)
+		case CIKeysRead:
+			_ = enc.Encode(res.CIKeys)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -336,6 +340,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 				status = http.StatusConflict
 			case "credential_refused", "credential_exists":
+				status = http.StatusConflict
+			case CIUpgradeNeeded, CIAddressChanged, "stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"
