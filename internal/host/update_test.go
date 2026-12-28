@@ -215,7 +215,7 @@ func TestRollbackBetweenStages(t *testing.T) {
 	m, d, routes, s := updateLab(t)
 	other := onlineSite(t, m, "other.test")
 	other = applyDeployment(t, m, other, "update", management.Selection{Digest: updateDigest})
-	ctx := scaledWait(t.Context())
+	ctx := t.Context()
 	routes.switched = nil
 	rolled := make(chan error, 1)
 	d.pull = func() error {

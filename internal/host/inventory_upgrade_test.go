@@ -48,7 +48,7 @@ func TestInventoryUpgrade(t *testing.T) {
 			t.Fatal(got)
 		}
 		// A slow operator must not monopolize the writer.
-		g, e := waitLock(scaledWait(ctx), m.host.data)
+		g, e := waitLock(ctx, m.host.data)
 		if e != nil {
 			return e
 		}

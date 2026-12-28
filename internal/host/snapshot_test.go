@@ -187,7 +187,7 @@ func TestSnapshotWriterOperations(t *testing.T) {
 	ctx := scaledWait(t.Context())
 	s, err := m.recorded(stageSource)
 	must(t, err)
-	must(t, m.SetProcess(ctx, s.Domain, worker()))
+	must(t, m.SetProcess(t.Context(), s.Domain, worker()))
 	finish := slowCapture(t, m, s.Domain, s.Domain)
 	expectWait := func(t *testing.T, err error) {
 		t.Helper()
@@ -205,9 +205,9 @@ func TestSnapshotWriterOperations(t *testing.T) {
 	})
 	t.Run("reconcile", func(t *testing.T) {
 		for range 2 {
-			must(t, m.Reconcile(ctx))
+			must(t, m.Reconcile(t.Context()))
 		}
-		scope, err := m.host.reservations(ctx)
+		scope, err := m.host.reservations(t.Context())
 		must(t, err)
 		if !scope.has(s.Domain) {
 			t.Fatal("lost reservation")
