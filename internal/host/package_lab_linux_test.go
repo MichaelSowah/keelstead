@@ -550,7 +550,7 @@ func TestPackageLabSecrets(t *testing.T) {
 					t.Fatal(err)
 				}
 				l.search(labSecret, app)
-			} else if r := l.refused(err, composer.PackageAccess); r.Host != c.host || strings.Contains(r.Output+r.Last+err.Error(), "wrong-secret") {
+			} else if r := l.refused(err, composer.PackageAccess); r.Host != c.host || strings.Contains(r.Output+r.Last+err.Error(), "wrong-secret") || strings.Contains(r.Output, "Could not delete") {
 				t.Fatalf("%+v", r)
 			}
 		})
@@ -563,6 +563,27 @@ func TestPackageLabSecrets(t *testing.T) {
 	default:
 	}
 	l.search(labSecret, "/srv/keelstead", "/var/lib/keelstead", "/run/keelstead", "/var/log", "/var/lib/docker/containers", "/run/log")
+}
+
+// Without direct I/O the kernel ends some large installations for their memory.
+func TestPackageLabWork(t *testing.T) {
+	l := newLab(t)
+	d, err := engine.Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	tools := l.m.tools.packages.real()
+	defer production.clearPackages(context.Background(), tools, d, l.site.ServerID)
+	must(t, production.makeWork(t.Context(), tools))
+	if out := l.shell("losetup --noheadings --raw --output DIO --associated " + production.packageImage()); out != "1\n" {
+		t.Errorf("direct I/O: %q", out)
+	}
+	if out := l.shell("findmnt --noheadings --output FSTYPE,OPTIONS " + production.packageWork()); !strings.HasPrefix(out, "ext4") || !strings.Contains(out, "nosuid,nodev,noexec") {
+		t.Error(out)
+	}
+	must(t, production.clearPackages(t.Context(), tools, d, l.site.ServerID))
+	l.nothingLeft()
 }
 
 func TestPackageLabLimits(t *testing.T) {
