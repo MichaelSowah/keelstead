@@ -19,8 +19,9 @@ sites and the close. Say this when asking:
 
 The owner still types every confirmation. The operator reports each part in one line and goes on. A stop ends the approval until the owner decides.
 
-**Only what needs the real server:** the AMD64 PHP images from the registry, files from GitHub, a package from Packagist and GitHub through the new network rules, the
-archive helper under the real systemd, and the upgrade of this inventory.
+**Only what needs the real server.** Three things are proven nowhere else, because every lab is offline: Keelstead reads **a real public repository from GitHub**, Composer installs
+**a real package from Packagist** through the new network rules, and both sites run on **the published PHP images**, by their exact digests. Beside them the archive helper
+under the real systemd, and the upgrade of this inventory.
 
 **Left to the labs:** hostile archives and packages, private repositories and packages, databases, migrations and commands, Laravel, staging, killed agents, restarts, restores, and going
 back to v0.4.4.
