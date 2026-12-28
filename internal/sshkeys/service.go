@@ -54,10 +54,14 @@ const folder = "/run/sshd"
 
 func ask(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := question(ctx, args...)
-	if err == nil || !strings.Contains(err.Error(), "Missing privilege separation directory: "+folder) || os.Mkdir(folder, 0755) != nil {
+	if err == nil || !strings.Contains(err.Error(), "Missing privilege separation directory: "+folder) {
 		return out, err
 	}
-	if err = os.Chmod(folder, 0755); err != nil {
+	// The first connection, or another question, can make it at this moment.
+	if err = os.Mkdir(folder, 0755); err == nil {
+		err = os.Chmod(folder, 0755)
+	}
+	if err != nil && !os.IsExist(err) {
 		return nil, refuse(Unavailable, "%w", err)
 	}
 	return question(ctx, args...)
