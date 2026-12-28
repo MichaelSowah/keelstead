@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
@@ -18,7 +19,7 @@ import (
 type ciHost interface {
 	ManagementCIAccess(context.Context, string) (management.CIAccess, error)
 	ManagementCIKeys(context.Context) (management.CIKeyList, error)
-	ManagementCIChange(ctx context.Context, site, action string, in management.CIInput) (management.CIAccess, error)
+	ManagementCIChange(ctx context.Context, site, action string, in management.CIInput) error
 }
 
 // ciEvents are the names of the direct changes in the audit log.
@@ -77,12 +78,12 @@ func (a *authenticator) ciNow(ctx context.Context, r management.Request) (manage
 	if err != nil {
 		return empty, err
 	}
-	page, err := host.ManagementCIChange(ctx, r.Target, r.Action, in)
-	if err != nil {
+	if err = host.ManagementCIChange(ctx, r.Target, r.Action, in); err != nil {
 		res := a.deny(ctx, planError(err))
 		res.Field = site.RefusedField(err)
 		return res, nil
 	}
+	// The change is saved. What follows does not end with the request.
 	fingerprint := in.ID
 	if r.Action == management.CIAddKey {
 		k, _ := sshkeys.Parse([]byte(in.PublicKey))
@@ -93,8 +94,11 @@ func (a *authenticator) ciNow(ctx context.Context, r management.Request) (manage
 	if err != nil && r.Action == management.CIAddKey {
 		// Nobody gets a new key without an entry. Every other change is done, and
 		// a full disk must not hide its answer.
-		_, e := host.ManagementCIChange(ctx, r.Target, management.CIDiscardKey, management.CIInput{ID: fingerprint})
+		e := host.ManagementCIChange(ctx, r.Target, management.CIDiscardKey, management.CIInput{ID: fingerprint})
 		return empty, errors.Join(err, e)
 	}
-	return management.Response{Code: management.CIAccessRead, CIAccess: &page}, nil
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	page, err := host.ManagementCIAccess(ctx, r.Target)
+	return management.Response{Code: management.CIAccessRead, CIAccess: &page}, err
 }

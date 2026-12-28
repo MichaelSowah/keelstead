@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,19 +22,25 @@ type ciFixture struct {
 	asked []string
 	in    management.CIInput
 	err   error
+	// saved runs after a change is saved, and page fails the read after it.
+	saved func()
+	page  error
 }
 
-func (f *ciFixture) ManagementCIAccess(_ context.Context, id string) (management.CIAccess, error) {
+func (f *ciFixture) ManagementCIAccess(ctx context.Context, id string) (management.CIAccess, error) {
 	f.asked = append(f.asked, "page "+id)
-	return management.CIAccess{Kind: "image"}, f.err
+	return management.CIAccess{Kind: "image"}, errors.Join(f.err, f.page, ctx.Err())
 }
 func (f *ciFixture) ManagementCIKeys(context.Context) (management.CIKeyList, error) {
 	f.asked = append(f.asked, "keys")
 	return management.CIKeyList{Items: []management.SiteCIKey{}}, f.err
 }
-func (f *ciFixture) ManagementCIChange(_ context.Context, id, action string, in management.CIInput) (management.CIAccess, error) {
+func (f *ciFixture) ManagementCIChange(_ context.Context, id, action string, in management.CIInput) error {
 	f.asked, f.in = append(f.asked, action+" "+id), in
-	return management.CIAccess{Kind: "image"}, f.err
+	if f.saved != nil {
+		f.saved()
+	}
+	return f.err
 }
 
 // The direct changes need the session and its token, and nothing else. They
@@ -70,7 +77,7 @@ func TestCINow(t *testing.T) {
 		if len(f.asked) != 0 {
 			t.Fatal(f.asked)
 		}
-		if l.check(r, management.CIAccessRead).CIAccess.Kind != "image" || len(f.asked) != 1 || f.asked[0] != action+" "+r.Target {
+		if l.check(r, management.CIAccessRead).CIAccess.Kind != "image" || !slices.Equal(f.asked, []string{action + " " + r.Target, "page " + r.Target}) {
 			t.Fatal(f.asked)
 		}
 		f.asked = nil
@@ -135,6 +142,32 @@ func TestCINowWithoutALog(t *testing.T) {
 	l.check(r, "unavailable")
 	if len(f.asked) != 2 || f.asked[1] != management.CIDiscardKey+" "+r.Target || f.in.ID != ciTestFingerprint(t) {
 		t.Fatal(f.asked, f.in)
+	}
+}
+
+// A change that is saved is in the log and gets its answer, also if the browser
+// gave up in that moment or the page cannot be read after it.
+func TestCINowInTheLastMoment(t *testing.T) {
+	l, h, r := actionLab(t)
+	f := &ciFixture{actionFixture: h}
+	l.queue.host = f
+	r.Key = ""
+	entries := func(event string) (n int) {
+		t.Helper()
+		must(t, l.s.db.QueryRow("SELECT count(*) FROM audit WHERE event=?", event).Scan(&n))
+		return
+	}
+	for action, body := range map[string]string{management.CIAddKey: `{"name":"github","publicKey":"` + ciTestLine + `"}`, management.CIStopKey: `{"keyId":"` + testDigest + `"}`} {
+		r.Action, r.Body = action, []byte(body)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.asked, f.saved, f.page = nil, cancel, nil
+		if res := l.handle(ctx, r); res.Code != management.CIAccessRead || entries(ciEvents[action]) != 1 || len(f.asked) != 2 {
+			t.Error(action, res.Code, entries(ciEvents[action]), f.asked)
+		}
+		f.asked, f.saved, f.page = nil, nil, errors.New("private text")
+		if l.check(r, "unavailable"); entries(ciEvents[action]) != 2 || len(f.asked) != 2 {
+			t.Error(action, entries(ciEvents[action]), f.asked)
+		}
 	}
 }
 

@@ -105,14 +105,13 @@ func (c *ciTest) page(t *testing.T, s site.Site) management.CIAccess {
 
 func (c *ciTest) change(t *testing.T, s site.Site, action string, in management.CIInput) management.CIAccess {
 	t.Helper()
-	p, err := c.ManagementCIChange(t.Context(), s.ID, action, in)
-	must(t, err)
-	return p
+	must(t, c.ManagementCIChange(t.Context(), s.ID, action, in))
+	return c.page(t, s)
 }
 
 func (c *ciTest) refused(t *testing.T, s site.Site, action string, in management.CIInput, code, field string) {
 	t.Helper()
-	_, err := c.ManagementCIChange(t.Context(), s.ID, action, in)
+	err := c.ManagementCIChange(t.Context(), s.ID, action, in)
 	var got agent.Refusal
 	if !errors.As(err, &got) || string(got) != code || site.RefusedField(err) != field {
 		t.Helper()
@@ -740,8 +739,7 @@ func TestCIChangesAtOnce(t *testing.T) {
 	for i := range inventory.MaxWaitingKeys {
 		in := management.CIInput{Name: "key-" + string(rune('a'+i)), PublicKey: ciTestKey(t).Line}
 		go func() {
-			_, err := c.ManagementCIChange(t.Context(), s.ID, management.CIAddKey, in)
-			done <- err
+			done <- c.ManagementCIChange(t.Context(), s.ID, management.CIAddKey, in)
 		}()
 	}
 	for range inventory.MaxWaitingKeys {

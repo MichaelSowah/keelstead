@@ -281,10 +281,10 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 	return out, nil
 }
 
-// ManagementCIChange makes one change at once and returns the page after it.
-func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, in management.CIInput) (management.CIAccess, error) {
+// ManagementCIChange makes one change at once. Its answer is what is saved, so it
+// reads nothing after it.
+func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, in management.CIInput) error {
 	var s site.Site
-	var empty management.CIAccess
 	const invalid = agent.Refusal("invalid")
 	if err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		if s = found; s.Direct() {
@@ -297,20 +297,20 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 		}
 		return nil
 	}); err != nil {
-		return empty, ciRefusal(err)
+		return ciRefusal(err)
 	}
 	var change func(*inventory.Store) error
 	switch action {
 	case management.CIAddKey:
 		if reason := ciReason(s); reason != "" {
-			return empty, agent.Refusal(reason)
+			return agent.Refusal(reason)
 		}
 		if !site.CIKeyName(in.Name) {
-			return empty, site.InField(management.FieldCIName, invalid)
+			return site.InField(management.FieldCIName, invalid)
 		}
 		key, err := sshkeys.Parse([]byte(in.PublicKey))
 		if err != nil {
-			return empty, site.InField(management.FieldCIKey, invalid)
+			return site.InField(management.FieldCIKey, invalid)
 		}
 		change = func(db *inventory.Store) error {
 			// The answer to the same request may have been lost.
@@ -326,13 +326,13 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 	case management.CISetAddress:
 		host, err := site.CIAddress(in.Host, in.Port)
 		if err != nil {
-			return empty, site.InField(management.FieldCIServer, invalid)
+			return site.InField(management.FieldCIServer, invalid)
 		}
 		change = func(db *inventory.Store) error { return db.SetCIAddress(host, in.Port) }
 	case management.CICommandsOff:
 		change = func(db *inventory.Store) error { return db.SetCICommands(s.ID, false) }
 	default:
-		return empty, invalid
+		return invalid
 	}
 	err := m.atOnce(ctx, change)
 	if action == management.CIStopKey && errors.Is(err, inventory.CIKeyMissing) {
@@ -344,10 +344,7 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 			err = m.atOnce(ctx, func(db *inventory.Store) error { return db.StopCIKey(s.ID, in.ID, true) })
 		}
 	}
-	if err != nil {
-		return empty, ciRefusal(err)
-	}
-	return m.ManagementCIAccess(ctx, id)
+	return ciRefusal(err)
 }
 
 // ciRefusal turns a refusal of the list into one for the dashboard.

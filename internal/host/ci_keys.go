@@ -155,7 +155,8 @@ func (m SiteManager) InstallCI(ctx context.Context, domain string, key sshkeys.K
 }
 
 // auditTerminal adds to the log of the dashboard. A server whose agent never ran
-// has none.
+// has none. SQLite can save an entry and still report that the context ended, so
+// the entry has none that can.
 func (m SiteManager) auditTerminal(ctx context.Context, event, target, fingerprint string) error {
 	path := filepath.Join(m.host.data, "queue.db")
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
@@ -163,7 +164,7 @@ func (m SiteManager) auditTerminal(ctx context.Context, event, target, fingerpri
 	}
 	a, err := agent.OpenAdmin(path)
 	if err == nil {
-		err = errors.Join(a.Event(ctx, event, target, fingerprint), a.Close())
+		err = errors.Join(a.Event(context.WithoutCancel(ctx), event, target, fingerprint), a.Close())
 	}
 	if err != nil {
 		err = fmt.Errorf("cannot write the log of the dashboard: %w", err)
