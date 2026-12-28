@@ -37,9 +37,10 @@ const NewestVersion = CISchemaVersion
 // ci_files is what CI sent: files that arrived completely, or an image for a job
 // of the agent. It has what the sender says about them and what became of them.
 // status answers from it after a lost connection. The ID is also the one of the
-// job, and handed says that the agent was asked for one. reason is all that CI hears. code is the exact one for the dashboard, and
-// command the text of the command that it is about, never its output. A row
-// stays with its version, and only the newest of those without one stay.
+// job, and handed says that the agent was asked for one. reason is all that CI
+// hears. code is the exact one for the dashboard, and command the text of the
+// command that it is about, never its output. A row stays with its version, and
+// only the newest of those without one stay.
 const ciKeysSchema = `
 CREATE TABLE ci_keys(
  site_id TEXT NOT NULL REFERENCES sites(id),

@@ -43,9 +43,9 @@ type CIResult struct {
 	Last   *CILastFiles `json:"last,omitempty"`
 }
 
-// CILastFiles are files that arrived complete, or the image of a job. Revision is the one of the site
-// that their sender expected. State is running, done or failed, and only then
-// it has a Reason, with its sentence as the Message.
+// CILastFiles are files that arrived complete, or the image of a job. Revision is
+// the one of the site that their sender expected. State is running, done or
+// failed, and only then it has a Reason, with its sentence as the Message.
 type CILastFiles struct {
 	ID       string   `json:"id"`
 	Revision int64    `json:"revision"`

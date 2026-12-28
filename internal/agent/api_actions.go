@@ -313,9 +313,10 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding, open m
 	}
 	if management.DeploymentAction(v.Operation) || dataPhase(v.Operation) != "" {
 		var full bool
-		// Two independent budgets, and CI has none: a site takes one of its pushes. A server action uses one host slot, with
-		// no customer environment. Only actual mutations conflict across
-		// budgets. Captures protect sites through their live reservations.
+		// Two independent budgets, and CI has none: a site takes one of its
+		// pushes. A server action uses one host slot, with no customer
+		// environment. Only actual mutations conflict across budgets. Captures
+		// protect sites through their live reservations.
 		admission := `WITH active AS (
  SELECT operation, operation IN (` + longOps + `) AS data, ` + serverSQL + ` AS whole,
  json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps, actor='` + CIActor + `' AS ci
