@@ -91,6 +91,18 @@ test('another PHP version checks the online files and deploys them without other
   x.p.version(x.curr.value)
   assert.notEqual(x.p.versionDialog.model, model)
 })
+test('Try in staging takes the checked files there and deploys nothing', async (t) => {
+  const x = await openConsole(t)
+  const model = await checked(x, '8.6')
+  const tried = []
+  x.p.tryInStaging = (site, files) => tried.push([site.id, files])
+  await x.p.apply(true, { prepared: two })
+  assert.deepEqual(tried, [])
+  await x.p.apply(true, { prepared: one })
+  assert.deepEqual(tried, [[shop, { prepared: one, commit: model.result.commit, file: model.result.file, version: '8.6' }]])
+  assert.equal(x.p.versionDialog, null)
+  assert.deepEqual(x.api.sent, [])
+})
 test('a closed window keeps its check until the site or the version changes', async (t) => {
   const x = await openConsole(t)
   const model = await checked(x, '8.6')

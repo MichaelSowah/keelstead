@@ -490,6 +490,8 @@ export interface Job extends JobSummary {
   blocksLaterChanges: boolean
   holdId?: string
   committedRevision?: number
+  // The file that a copy to staging stopped at. The site chose its name.
+  resultPath?: string
 }
 
 export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)

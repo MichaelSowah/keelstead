@@ -168,9 +168,9 @@ function stage() {
         <UButton type="submit" class="primary" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live || !!databaseIssue || servingInvalid" :title="s.live ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project || !!databaseIssue || servingInvalid" :title="s.live && !plan.project ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
-          <span v-if="s.live">· Not connected yet</span>
+          <span v-if="s.live && !plan.project">· Not connected yet</span>
         </UButton>
       </div>
       </template>

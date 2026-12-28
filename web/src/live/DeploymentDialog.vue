@@ -12,6 +12,8 @@ import { typeIndex } from '../../dashboard/data.js'
 import { nextDaily } from '../presentation'
 import { needs } from '../update'
 import { errors } from './refusals.js'
+import { codeLabel, validCode } from '../files'
+import { folderCopy } from './folderCopy.js'
 import { refusedAccess } from './image.js'
 import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
 import { servingChanges } from '../../dashboard/runtime.js'
@@ -24,6 +26,8 @@ const { action:verb, site, candidate } = model
 const retiring = ['stage-retire', 'retire'].includes(verb)
 const consent = ref(false)
 const copying = verb === 'stage-copy-uploads'
+// Files that were checked for production take the place of an image here.
+const given = verb === 'stage-launch' ? model.files : null
 const policy = verb.startsWith('stage-expire-')
 const manual = verb === 'stage-expire-off'
 // One form: its button reviews and submits, unless the server asks for more.
@@ -60,7 +64,7 @@ const truncated = ref(false)
 // A container release can choose its folder at launch, except where the
 // active release or production already decides it.
 const type = Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
-const places = action === 'launch' && site.container && (!stage || site.rev > 0)
+const places = action === 'launch' && site.container && !given && (!stage || site.rev > 0)
 const folder = ref('')
 const saved = ref(null)
 const folderLock = computed(() => !saved.value ? 'Could not read the folder. This release keeps the current one.'
@@ -69,7 +73,8 @@ const folderLock = computed(() => !saved.value ? 'Could not read the folder. Thi
 const folderError = computed(() => places && !folderLock.value ? folderProblem(folder.value) : '')
 // The same goes for the port and health path. A proxy has only the path.
 const serves = action === 'launch'
-const serving = ref({})
+// The first staging release has no choice here. It repeats production.
+const serving = ref(stage && !site.rev ? {} : { ...model.serving })
 const servingError = computed(() => servingChoice(serving.value).error)
 const now = ref({ note: 'Reading the current settings…' })
 // A private image that a saved login or two-factor login would open.
@@ -172,7 +177,8 @@ const input = computed(() => {
     case 'activate': return { candidateId: candidate.id, visibility: visibility.value, ...(omit.value.length && { omit: omit.value }) }
     case 'discard': return { candidateId: candidate.id }
     case 'root': return { folder: model.folder || null }
-    case 'launch': return site.container ? { digest: value.value.trim(),
+    case 'copy-uploads': return model.path ? { path: model.path } : {}
+    case 'launch': return given ? { preparedId: given.id, ...servingChoice(serving.value).values } : site.container ? { digest: value.value.trim(),
       ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }), ...servingChoice(serving.value).values }
       : { origin: value.value, ...servingChoice(serving.value).values }
     case 'approve-origin': return { origin: value.value.trim() }
@@ -192,6 +198,7 @@ const invalidRuntime=computed(()=>{
   if ('drainSeconds' in v && (!Number.isInteger(v.drainSeconds)||v.drainSeconds<1||v.drainSeconds>60))return 'Choose a drain limit of 1–60 seconds.'
   return ''
 })
+const copied = computed(() => copying && model.path ? folderCopy(review.value?.copy, model.path) : null)
 const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
 const facts = computed(() => {
   const p = review.value
@@ -214,7 +221,7 @@ const facts = computed(() => {
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',migrating.value?'The saved migration runs':'No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
-  if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],['Maximum','1 GiB · 10,000 entries · 30 minutes']] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
+  if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],...(model.path ? copied.value.facts : [['Maximum','1 GiB · 10,000 entries · 30 minutes']])] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
   if (retiring) return [['Environment ID',site.id],
     ['Traffic',p.visibility === 'local' ? 'Local only' : p.visibility === 'public' ? 'Public internet' : 'Not published'],
     ['Revision','r'+p.revision],['Dependencies','No dependent stage'],['Site backup timer','Inactive']]
@@ -225,7 +232,7 @@ const facts = computed(() => {
     ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
-    ['Pinned address', p.address], ['Digest', p.release], ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
+    ['Pinned address', p.address], ...(validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)]] : [['Digest', p.release]]), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']
@@ -238,10 +245,10 @@ const ready = computed(() => {
   if (promotion && p && !uncertain.value && (expired.value || (!checking.value && site.container && !schema.value))) return false
   if (checking.value && p) return true
   if (!p && ['approve-repository', 'launch'].includes(action) &&
-      (!sourcesReady.value || different.value || !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
-  if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!value.value
+      (!sourcesReady.value || different.value || !given && !value.value.trim() || (action === 'launch' && site.container && !approved.value))) return false
+  if (!p) return action === 'activate' ? !!visibility.value : action !== 'launch' || !!given || !!value.value
   if (uncertain.value) return true
-  if ((retiring || copying) && !consent.value) return false
+  if ((retiring || copying) && !consent.value || copied.value?.refusal) return false
   return (!asks.value.domain || domain.value === p.domain) &&
     (!p.publish || acknowledged.value) && (!asks.value.password || password.value.length > 0)
 })
@@ -329,6 +336,7 @@ async function submit() {
       ...(files.value==='Private copy' ? ['Uploads are still empty. Stop production before copying.'] : []),
       ...(lifetime.value!=='Manual' ? ['Retirement is still manual. Choose '+lifetime.value+' to enroll.'] : [])
     ].join(' ')
+    if (given) model.dropFiles()
     model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
@@ -337,6 +345,7 @@ async function submit() {
     if (uncertain.value) review.value = p
     else if (!review.value) key = submission = undefined
     if (action === 'activate' && !sent && ['migration_needs_deployment', 'commands_unapproved'].includes(e.code)) refusedCommands.value = e.code
+    if (given && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) model.dropFiles()
     if (model.access && action === 'launch') locked.value = refusedAccess(e, approved.value)
     problem.value = uncertain.value ? 'This may have been accepted. Retry safely with the same request or check Activity.'
       : servingRefusal(e) || errors[e.code] || (e.status === 429 ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message || 'Check the site and try again.')
@@ -357,6 +366,8 @@ onMounted(async () => {
     now.value = stage && !site.rev ? { note: 'The first staging release repeats production, including its port and health path.' } : servingNow(settings)
     folder.value = saved.value?.active || ''
     approved.value = sources.repository
+    // A staging copy of a site from files runs the PHP image of its production.
+    if (action === 'approve-repository' && !approved.value && stage && model.production) value.value = (await readSources(model.production, signal)).repository || ''
     truncated.value = sources.truncated
     origins.value = sources.origins.map(o => o.url)
     sourcesReady.value = true
@@ -415,7 +426,8 @@ onUnmounted(() => { password.value = ''; controller.abort() })
         <UInput v-model="value" variant="none" class="controlField" placeholder="https://app.example.org" required />
         <small>HTTPS on port 443 or http://127.0.0.1 on ports 10000–19999.</small>
       </label>
-      <label v-if="action === 'launch' && site.container">Image digest
+      <dl v-if="given"><div><dt>Files</dt><dd>{{ given.name }}</dd></div></dl>
+      <label v-else-if="action === 'launch' && site.container">Image digest
         <UInput v-model="value" variant="none" class="controlField" placeholder="sha256:…" :readonly="stage && !site.rev && !!site.sourceDigest" required />
       </label>
       <label v-if="places">Folder
@@ -424,7 +436,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       </label>
       <small v-if="places" id="folderNote" :class="{ red: folderError }" aria-live="polite">{{ busy ? 'Reading the current folder…' : folderError || folderLock ||
           (type === 'php' ? 'Where files are served from, such as public.' : 'Where the application starts, such as web.') + ' Leave it empty for the image’s own folder.' }}</small>
-      <small v-else-if="action === 'launch' && site.container">The first staging release repeats production, including its folder.</small>
+      <small v-else-if="action === 'launch' && site.container && (!stage || !site.rev)">The first staging release repeats production, including its folder.</small>
       <label v-if="chooseOrigin || action === 'launch' && !site.container">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
@@ -442,6 +454,8 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <FolderNotes :notes="placed.warnings" />
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
+      <p v-if="copied?.note">{{ copied.note }}</p>
+      <p v-if="copied?.refusal" class="red" role="alert">{{ copied.refusal }} <code v-if="copied.path">{{ copied.path }}</code></p>
       <UCheckbox class="choice" v-if="copying" v-model="consent" :disabled="uncertain" label="I agree to copy these files, which may include personal data, into staging" />
       <template v-if="retiring">
         <p v-if="review.continuing" class="caution">An earlier retirement stopped partway. Continue only after checking this environment ID.</p>

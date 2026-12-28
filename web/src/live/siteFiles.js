@@ -65,5 +65,5 @@ export function siteFolders({ change, use, read }) {
       if (m.loading) Object.assign(m, { loading: false, locked: 'Could not read the writable folders. Refresh to try again.' })
     }
   }
-  return { create, load, follow, on: (area, page) => area === 'update' || area === 'site' && page === 'Settings' }
+  return { create, load, follow, on: (area, page) => area === 'update' || area === 'site' && ['Settings', 'Staging'].includes(page) }
 }

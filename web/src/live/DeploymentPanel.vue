@@ -1,9 +1,10 @@
 <script setup>
-import { inject, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import SiteResult from '../../dashboard/SiteResult.vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { readCandidate, readCI, readSources } from '../deployments'
 import { utc } from '../presentation'
+import { chosenFiles } from './staging.js'
 import { filesText, releaseFolder } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
 
@@ -15,6 +16,9 @@ function review(action) {
   openReview(props.site, action, ['discard', 'activate'].includes(action) ? candidate.value : null)
 }
 const panel = ref('')
+// The files of a site are checked first. That happens on Deploy update.
+const elsewhere = computed(() => !props.site.project ? '' : !props.site.staging ? 'Choose Deploy above to check and deploy files.'
+  : props.site.rev && !chosenFiles(props.site.stagingOf?.id) ? 'Open ' + props.site.stagingOf?.name + ', check the files with Deploy and choose Try in staging.' : '')
 const candidate = ref(null)
 const state = ref('loading')
 const detail = ref(null)
@@ -103,7 +107,7 @@ function toggle(section) {
           <UButton variant="link" color="neutral" class="btn" @click="review('discard')">Discard candidate</UButton>
         </template>
         <template v-else>
-          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
+          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" :disabled="!!elsewhere" :title="elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
           <small v-if="site.type === 2">Prepare static files on the server, then refresh to review the candidate.</small>
           <UButton v-else variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
         </template>

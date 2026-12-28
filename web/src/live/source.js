@@ -12,7 +12,7 @@ import { openPreview } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
-import { codeLabel, codeView } from '../files'
+import { asText, codeLabel, codeView } from '../files'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { certificateEnd } from '../../dashboard/domainReview.js'
 import { calendarDay, sl } from '../../dashboard/model.js'
@@ -26,6 +26,7 @@ import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
 import { keepOps, siteOps } from './ops.js'
 import { sitePhp } from './php.js'
+import { chosenFiles, forgetFiles, stagingFiles } from './staging.js'
 import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -516,14 +517,17 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const ops = siteOps({ s, c, curr })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
+  stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
-  const review = (site, verb, candidate) => {
+  const review = (site, verb, candidate, path, serving) => {
     const action = site.staging ? 'stage-' + verb : verb
+    const production = site.staging ? site.stagingOf?.id || curr.value?.id : ''
+    const files = verb === 'launch' && production ? chosenFiles(production) : null
     open({
-    kind: 'deployment', action, site, candidate, title: jobName({ operation: action }),
-    send: c.applicationRequest, failure: c.lookupFailure, access: s.access,
+    kind: 'deployment', action, site, candidate, production, files, path, serving, title: jobName({ operation: action }),
+    send: c.applicationRequest, failure: c.lookupFailure, access: s.access, dropFiles: () => forgetFiles(production),
     accepted: trackAction
     })
   }
@@ -639,6 +643,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       ['Source', sourceName(job.source)],
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
       ['Result', jobResult(job.state, job.resultCode, job.operation, job) + (job.acknowledged ? ' · Review acknowledged' : '')],
+      ...(job.resultPath ? [['File', asText(job.resultPath)]] : []),
       ['Submitted', job.submittedAt ? utc(job.submittedAt) : 'Unknown'],
       ...(job.startedAt ? [['Started', utc(job.startedAt)]] : []),
       ...(job.finishedAt ? [['Finished', utc(job.finishedAt)]] : []),
@@ -1368,7 +1373,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     dropStage(a) {
       deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
     },
-    clone(a, op = 'stage-prepare') {
+    clone(a, op, _name, _migrate, serving, _image, files) {
+      if (files) return s.projects.tryInStaging(a, files, serving)
+      op ||= 'stage-prepare'
       if (!a.stage) return deployment(a, op)
       deployment({ id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true },'retire')
       modal.value.replacing = true

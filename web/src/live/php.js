@@ -46,6 +46,10 @@ export function sitePhp({ s, c, curr, go, change }) {
       get error() { return model.applyError }, set error(text) { model.applyError = text },
       get done() { return model.done }, set done(text) { model.done = text }
     }
+    if (stage) {
+      p.versionDialog = null
+      return p.tryInStaging(site, { prepared, commit: model.result.commit, file: model.result.file, version: form.version })
+    }
     model.applying = true
     model.applyError = ''
     let omit
