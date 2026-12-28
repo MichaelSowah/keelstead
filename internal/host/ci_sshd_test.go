@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
@@ -285,6 +286,12 @@ func TestRealSSHSettings(t *testing.T) {
 	if _, err := os.Lstat("/run/sshd"); !os.IsNotExist(err) {
 		t.Fatal("made a folder for another failure", err)
 	}
+	// Whatever the settings refuse, a line from before stays in sight.
+	const file = "/root/.ssh/authorized_keys"
+	k := ciTestKey(t)
+	line := oldLineOf(Grant{Domain: "shop.test", SiteID: uuid.NewString(), Mode: "local", Actor: k.Fingerprint}, k)
+	must(t, os.MkdirAll(filepath.Dir(file), 0700))
+	must(t, os.WriteFile(file, []byte(line), 0600))
 	for _, c := range []struct{ config, want string }{
 		{"", ""},
 		{"PermitRootLogin no", "root_login"},
@@ -309,8 +316,12 @@ func TestRealSSHSettings(t *testing.T) {
 		{"Port nonsense", "ssh_unavailable"},
 	} {
 		must(t, os.WriteFile(conf, []byte(c.config+"\n"), 0644))
-		if got := sshProblem(service.Look(t.Context()).Problem); got != c.want {
+		look := service.Look(t.Context())
+		if got := sshProblem(look.Problem); got != c.want {
 			t.Errorf("%q: %q, want %q", c.config, got, c.want)
+		}
+		if elsewhere := strings.Contains(c.config, "/etc/ssh/keys"); (len(look.Entries) == 0) != elsewhere {
+			t.Errorf("%q: %v", c.config, look.Entries)
 		}
 	}
 	if info, err := os.Lstat("/run/sshd"); err != nil || info.Mode() != os.ModeDir|0755 {

@@ -360,3 +360,46 @@ func TestCIRecords(t *testing.T) {
 	fillCI(t, s, shop, strings.Repeat("1", 64))
 	check(1)
 }
+
+// Each restore ends the lines before it, also one that root wrote after the
+// last restore. The journal keeps this for every site, and says it once.
+func TestSecondRestoreEndsCILines(t *testing.T) {
+	for _, version := range []int{32, 34} {
+		s, _, old := setupFixture(t, version)
+		key := hostKey(t, s)
+		shop, fp := earlierSite(t, s, old.ServerID, "shop.example.com"), strings.Repeat("1", 64)
+		want := func(ended bool) {
+			t.Helper()
+			got, err := s.CILineEnded(shop.ID, fp)
+			if version == 34 && err == nil {
+				if k, e := s.CIKey(shop.ID, fp); e == nil {
+					got = k.State != KeyActive
+				}
+			}
+			if err != nil || got != ended {
+				t.Fatal(version, got, err)
+			}
+		}
+		want(false)
+		for range 2 {
+			target, err := s.Server()
+			workerCheck(t, err)
+			target.ID, target.Job = uuid.NewString(), uuid.NewString()
+			next := vault.Generate()
+			workerCheck(t, s.Rebind(target, 1, key, next, uuid.NewString()))
+			key = next
+			want(true)
+			if version == 32 {
+				for range 2 {
+					workerCheck(t, s.WriteCILine(shop.ID, fp))
+				}
+				want(false)
+			}
+		}
+		var marks, sites, written int
+		workerCheck(t, s.db.QueryRow("SELECT (SELECT count(*) FROM jobs WHERE operation='ci.end'),(SELECT count(*) FROM sites),(SELECT count(*) FROM jobs WHERE operation='ci.key')").Scan(&marks, &sites, &written))
+		if marks != sites || written != min(1, 34-version) {
+			t.Fatal(marks, sites, written)
+		}
+	}
+}
