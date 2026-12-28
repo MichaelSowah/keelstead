@@ -41,6 +41,7 @@ type fakeComposer struct {
 	down   int // So many sweeps fail.
 	answer string
 	run    func(run engine.PackageRun, app string) engine.PackageResult
+	list   func(run engine.PackageRun, kept string) engine.PackageResult
 	pull   func(context.Context) error
 	wait   func(context.Context, engine.PackageRun)
 }
@@ -64,6 +65,13 @@ func (f *fakeComposer) RunPackages(ctx context.Context, run engine.PackageRun) (
 		if f.wait(ctx, run); ctx.Err() != nil {
 			return engine.PackageResult{Code: 137}, ctx.Err()
 		}
+	}
+	if slices.Contains(run.Args, "audit") {
+		if f.list == nil {
+			f.t.Error("asked for the list")
+			return engine.PackageResult{}, nil
+		}
+		return f.list(run, folderOf(run, inCache)+"/repo/https---repo.packagist.org"), nil
 	}
 	if slices.Contains(run.Args, "check-platform-reqs") {
 		if f.answer != "" {
@@ -413,6 +421,111 @@ func TestPackagesTime(t *testing.T) {
 	if r := c.refusal(err, composer.TimeLimit); r.What != "seconds" || r.Limit != 1 {
 		t.Fatal(r)
 	}
+}
+
+const publicLock = `{"packages":[{"name":"acme/x","version":"1.0.0","dist":{"type":"zip","url":"https://files.example.com/x.zip"},"notification-url":"https://packagist.org/downloads/"},
+	{"name":"secret/y","version":"1.0.0","dist":{"type":"zip","url":"https://files.example.com/y.zip"}}]}`
+
+func TestPackagesHarmful(t *testing.T) {
+	const clean = `{"filter":[]}`
+	keep := func(kept string) {
+		must(t, os.MkdirAll(kept, 0700))
+		must(t, os.WriteFile(kept+"/packages.json", []byte(`{"filter":{"metadata":true,"lists":{"malware":{"enabled":true}},"summary-url":"/s"}}`), 0600))
+		must(t, os.WriteFile(kept+"/filter-summary.json", []byte(`{"filter":{"malware":{}}}`), 0600))
+	}
+	for name, tc := range map[string]struct {
+		address, root string
+		list          func(run engine.PackageRun, kept string) engine.PackageResult
+		notices       []string
+		harmful       bool
+		runs          int
+	}{
+		"clean": {"93.184.215.17", `{"config":{"policy":false}}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			keep(kept)
+			return engine.PackageResult{Answer: []byte(clean)}
+		}, nil, false, 4},
+		"harmful": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			return engine.PackageResult{Code: 1, Answer: []byte(`{"filter":{"acme/x":[{"listName":"malware","reason":"it steals"}]}}`)}
+		}, nil, true, 2},
+		"wrong answer": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			return engine.PackageResult{Code: 100, Answer: []byte("oops"), Raw: "Could not resolve host: repo.packagist.org"}
+		}, []string{composer.MalwareUnchecked}, false, 4},
+		"a link instead": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			keep(kept + "x")
+			must(t, os.Symlink(kept+"x", kept))
+			return engine.PackageResult{Answer: []byte(clean)}
+		}, []string{composer.MalwareUnchecked}, false, 4},
+		"too slow": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			if run.Limit > time.Minute {
+				t.Error("it can take", run.Limit)
+			}
+			return engine.PackageResult{Code: 137, TimedOut: true}
+		}, []string{composer.MalwareUnchecked}, false, 4},
+		"no address":      {"", `{}`, nil, []string{composer.MalwareUnchecked}, false, 3},
+		"private address": {"10.0.0.1", `{}`, nil, []string{composer.MalwareUnchecked}, false, 3},
+		"not used":        {"93.184.215.17", `{"repositories":[{"packagist.org":false}]}`, nil, nil, false, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newComposerTest(t)
+			c.names["files.example.com"], c.names[composer.ListHost] = "93.184.215.10", tc.address
+			c.allowed["files.example.com"] = packageAccess{Secret: []byte("a-long-secret")}
+			if tc.list != nil {
+				c.fake.list = func(run engine.PackageRun, kept string) engine.PackageResult {
+					app := folderOf(run, inApp)
+					lock := string(read(t, app+"/composer.lock"))
+					if !strings.Contains(lock, `{"name":"acme/x","version":"1.0.0"}`) || strings.Contains(lock, "secret/y") || strings.Contains(string(read(t, app+"/composer.json")), `"policy":false`) {
+						t.Error("the wrong project:", lock)
+					}
+					if len(run.Hosts) != 1 || run.Hosts[composer.ListHost] == nil || folderOf(run, inSecrets) != "" || len(run.Mask) != 0 || len(c.asked) != 0 {
+						t.Error("a secret, or another host:", run)
+					}
+					if rule := c.rules[len(c.rules)-1]; !strings.Contains(rule, "{ 93.184.215.17 timeout") || strings.Count(rule, "timeout") != 1 {
+						t.Error(rule)
+					}
+					for _, m := range run.Folders {
+						if m.Writable != (m.Target == inCache) {
+							t.Error("writable:", m)
+						}
+					}
+					if slices.Contains(run.Env, "COMPOSER_POLICY=0") {
+						t.Error("the check is switched off")
+					}
+					return tc.list(run, kept)
+				}
+			}
+			report, _, err := c.install(map[string]string{"composer.json": tc.root, "composer.lock": publicLock})
+			if tc.harmful {
+				if r := c.refusal(err, composer.PackageHarmful); r.Package != "acme/x" || r.Version != "1.0.0" || r.Reason != "it steals" {
+					t.Fatalf("%+v", r)
+				}
+			} else if err != nil || !slices.Equal(report.Notices, tc.notices) {
+				t.Fatal(report, err)
+			}
+			if len(c.fake.runs) != tc.runs {
+				t.Error(len(c.fake.runs), "runs")
+			}
+			for _, r := range c.fake.runs {
+				if !slices.Contains(r.Args, "audit") && (!slices.Contains(r.Env, "COMPOSER_POLICY=0") || r.Hosts[composer.ListHost] != nil) {
+					t.Error("the policy of the project counts, or the host of the list is open:", r)
+				}
+			}
+			if n := len(c.rules); n > 0 && strings.Contains(c.rules[n-1], "add") {
+				t.Error("left open:", c.rules)
+			}
+		})
+	}
+}
+
+// The rules count for this check too, and no notice hides that.
+func TestPackagesHarmfulWithoutRules(t *testing.T) {
+	c := newComposerTest(t)
+	c.names["files.example.com"], c.names[composer.ListHost] = "93.184.215.10", "93.184.215.17"
+	c.fake.list = func(engine.PackageRun, string) engine.PackageResult {
+		_, _ = c.m.tools.packages.nft(t.Context(), "destroy table")
+		return engine.PackageResult{Code: 1}
+	}
+	_, _, err := c.install(map[string]string{"composer.json": `{}`, "composer.lock": publicLock})
+	c.refusal(err, composer.NetworkPolicy)
 }
 
 // The image has a limit of its own, and counts for the whole.

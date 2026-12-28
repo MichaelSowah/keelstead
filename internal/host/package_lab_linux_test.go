@@ -98,6 +98,46 @@ func labBomb(count int, size int64) []byte {
 	return out.Bytes()
 }
 
+// labList is Packagist, as Composer 2.11.4 reads it. The file says how it is.
+func labList(w http.ResponseWriter, r *http.Request) {
+	data, _ := os.ReadFile("/root/list-mode")
+	mode, way := strings.TrimSpace(string(data)), `"summary-url":"/list/summary.json"`
+	if strings.HasPrefix(mode, "api") {
+		way = `"api-url":"/list/api"`
+	}
+	const entry = `"constraint":"1.0.0","reason":"it steals keys","id":"L-1","source":"lab","url":"https://example.com/L-1"}]}}`
+	answer := ""
+	switch {
+	case mode == "slow":
+		<-r.Context().Done()
+		return
+	case mode == "error":
+		w.WriteHeader(http.StatusInternalServerError)
+	case mode == "page":
+		answer = "<html>be right back</html>"
+	case mode == "empty":
+		answer = `{"packages":[]}`
+	case r.URL.Path == "/packages.json":
+		answer = `{"packages":[],"metadata-url":"/p2/%package%.json","notify-batch":"/downloads/","security-advisories":{"metadata":true,"api-url":"https://packagist.org/api/security-advisories/"},"filter":{"metadata":true,"lists":{"malware":{"enabled":true}},` + way + `}}`
+	case r.URL.Path == "/list/summary.json" && mode == "clean":
+		answer = `{"filter":{"malware":{"bad/one":"*","acme/x":"<1.0"}}}`
+	case r.URL.Path == "/list/summary.json":
+		answer = `{"filter":{"malware":{"bad/one":"*","acme/x":"1.0.0"}}}`
+	case r.URL.Path == "/list/api":
+		body, _ := io.ReadAll(r.Body)
+		_ = os.WriteFile("/root/world.post", body, 0600)
+		answer = `{"filter":[]}`
+		if mode == "api" {
+			answer = `{"filter":{"malware":[{"package":"acme/x",` + entry
+		}
+	case r.URL.Path == "/p2/acme/x.json" && mode == "harmful":
+		answer = `{"packages":{"acme/x":[]},"filter":{"malware":[{` + entry
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+	_, _ = io.WriteString(w, answer)
+}
+
 // TestPackageWorld is the internet of the lab, and no test.
 func TestPackageWorld(t *testing.T) {
 	log := os.Getenv("KEELSTEAD_TEST_WORLD")
@@ -119,6 +159,8 @@ func TestPackageWorld(t *testing.T) {
 		user, pass, basic := r.BasicAuth()
 		bearer := slices.Contains([]string{"Bearer " + labSecret, "token " + labSecret}, r.Header.Get("Authorization"))
 		switch {
+		case r.Host == composer.ListHost:
+			labList(w, r)
 		case r.Host == "slow.example.com":
 			w.WriteHeader(200)
 			w.(http.Flusher).Flush()
@@ -211,6 +253,7 @@ type labPackage struct {
 	name, url, sum, kind string
 	platform             map[string]string
 	real                 bool // Not made by labZip.
+	public               bool // From Packagist.
 }
 
 func (l *lab) project(root string, packages ...labPackage) string {
@@ -230,8 +273,12 @@ func (l *lab) project(root string, packages ...labPackage) string {
 			locked = append(locked, map[string]any{"name": p.name, "version": "1.0.0", "type": "library", "dist": dist, "autoload": map[string]any{"classmap": []string{"."}}})
 			continue
 		}
+		from := "https://repo.example.com/downloads/"
+		if p.public {
+			from = "https://packagist.org/downloads/"
+		}
 		locked = append(locked, map[string]any{"name": p.name, "version": "1.0.0", "type": kind, "dist": dist, "require": p.platform, "bin": []string{"bin/tool"},
-			"autoload": map[string]any{"files": []string{"src/boot.php"}, "classmap": []string{"src/"}}, "extra": map[string]any{"class": "AcmeX\\Plugin"}, "notification-url": "https://packagist.org/downloads/"})
+			"autoload": map[string]any{"files": []string{"src/boot.php"}, "classmap": []string{"src/"}}, "extra": map[string]any{"class": "AcmeX\\Plugin"}, "notification-url": from})
 	}
 	if locked == nil {
 		locked = []map[string]any{}
@@ -345,7 +392,7 @@ func TestPackageLabInstall(t *testing.T) {
 	if out := l.shell("cd " + app + " && ls; find vendor -name 'ran-*'; readlink vendor/acme/local; cat vendor/acme/hub/path.txt; grep -c 'App..Kernel' vendor/composer/autoload_classmap.php"); out != "vendor\n../../packages/local\n/repos/acme/hub/zipball/11\n" {
 		t.Fatalf("%q", out)
 	}
-	if got := l.requests(); !slices.Contains(got, "files.example.com/plugin.zip") || !slices.Contains(got, "codeload.github.com/repos/acme/hub/zipball/1") || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "packagist.org") }) {
+	if got := l.requests(); !slices.Contains(got, "files.example.com/plugin.zip") || !slices.Contains(got, "codeload.github.com/repos/acme/hub/zipball/1") || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "repo.example.com") }) {
 		t.Fatal(got)
 	}
 
@@ -528,6 +575,156 @@ func TestPackageLabHosts(t *testing.T) {
 			if n != 1 {
 				t.Error(host, "was looked up", n, "times")
 			}
+		}
+	})
+}
+
+// The list of harmful packages is asked before anything of a package is here.
+// No setting of the project counts, and no private name is sent.
+func TestPackageLabHarmful(t *testing.T) {
+	l := newLab(t)
+	l.hosts["private.example.com"] = packageAccess{User: "me", Secret: []byte(labSecret)}
+	project := func(root string) string {
+		return l.project(root, labPackage{name: "acme/x", url: "https://files.example.com/list.zip", public: true}, labPackage{name: "secret/plan", url: "https://private.example.com/plan.zip"})
+	}
+	mode := func(name string) { must(l.T, os.WriteFile("/root/list-mode", []byte(name), 0600)) }
+	defer mode("clean")
+	listed := func() (list, rest []string) {
+		for _, r := range l.requests() {
+			if strings.HasPrefix(r, composer.ListHost+"/") {
+				list = append(list, strings.TrimPrefix(r, composer.ListHost))
+			} else {
+				rest = append(rest, r)
+			}
+		}
+		return
+	}
+	private := func(list []string) {
+		l.Helper()
+		body, _ := os.ReadFile("/root/world.post")
+		if text := fmt.Sprint(list) + string(body); strings.Contains(text, "secret") || strings.Contains(text, "plan") {
+			l.Error("a private name or a secret was sent:", text)
+		}
+	}
+	listed()
+	_ = os.Remove("/root/world.post")
+
+	for name, root := range map[string]string{
+		"nothing set":       `{}`,
+		"no policy":         `{"config":{"policy":false}}`,
+		"no block":          `{"config":{"policy":{"malware":{"block":false,"audit":"ignore"}}}}`,
+		"malware off":       `{"config":{"policy":{"malware":false}}}`,
+		"only for updates":  `{"config":{"policy":{"malware":{"block-scope":"update"}}}}`,
+		"package ignored":   `{"config":{"policy":{"malware":{"ignore":["acme/x"],"ignore-source":["lab"]}}}}`,
+		"repository filter": `{"repositories":[{"type":"composer","url":"https://repo.packagist.org","filter":false},{"packagist.org":false}]}`,
+	} {
+		l.part(name, func(t *testing.T) {
+			mode("harmful")
+			_, _, err := l.install(t.Context(), project(root))
+			r := l.refused(err, composer.PackageHarmful)
+			if r.Package != "acme/x" || r.Version != "1.0.0" || r.Reason != "it steals keys" {
+				t.Fatalf("%+v", r)
+			}
+			list, rest := listed()
+			if len(rest) != 0 || !slices.Equal(list, []string{"/packages.json", "/list/summary.json", "/p2/acme/x.json"}) {
+				t.Fatal(list, rest)
+			}
+			private(list)
+		})
+	}
+	good := func(root string, notices ...string) []string {
+		l.Helper()
+		report, app, err := l.install(l.Context(), project(root))
+		if err != nil {
+			var r *composer.Refusal
+			if errors.As(err, &r) {
+				l.Log(r.Output)
+			}
+			l.Fatal(err)
+		}
+		if !slices.Equal(report.Notices, notices) {
+			l.Fatal("notices:", report.Notices)
+		}
+		if out := l.shell("ls " + app + "/vendor/acme " + app + "/vendor/secret"); !strings.Contains(out, "x\n") || !strings.Contains(out, "plan\n") {
+			l.Fatal(out)
+		}
+		list, _ := listed()
+		private(list)
+		return list
+	}
+	l.part("clean", func(t *testing.T) {
+		mode("clean")
+		if list := good(`{}`); !slices.Equal(list, []string{"/packages.json", "/list/summary.json"}) {
+			t.Fatal(list)
+		}
+	})
+	for _, name := range []string{"error", "page", "empty", "details missing"} {
+		l.part(name, func(t *testing.T) {
+			mode(name)
+			if list := good(`{"config":{"policy":{"ignore-unreachable":false}}}`, composer.MalwareUnchecked); len(list) == 0 {
+				t.Fatal("not asked")
+			}
+		})
+	}
+	l.part("slow", func(t *testing.T) {
+		mode("slow")
+		start := time.Now()
+		good(`{"config":{"policy":{"ignore-unreachable":false}}}`, composer.MalwareUnchecked)
+		if took := time.Since(start); took > packageList+20*time.Second {
+			t.Error(took)
+		} else {
+			t.Log("took", took)
+		}
+	})
+	for name, address := range map[string]string{"down": "93.184.215.99", "refused": "93.184.215.13", "no address": ""} {
+		l.part(name, func(t *testing.T) {
+			mode("clean")
+			if name == "refused" {
+				l.shell("ip netns exec world nft add table ip lab; ip netns exec world nft 'add chain ip lab in { type filter hook input priority 0; }'; ip netns exec world nft add rule ip lab in ip daddr 93.184.215.13 tcp dport 443 reject with tcp reset")
+				defer l.shell("ip netns exec world nft delete table ip lab")
+			}
+			l.m.tools.packages.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+				if host != composer.ListHost {
+					return lookupHost(ctx, host)
+				}
+				if address == "" {
+					return nil, errors.New("no such host")
+				}
+				return []netip.Addr{netip.MustParseAddr(address)}, nil
+			}
+			defer func() { l.m.tools.packages.lookup = nil }()
+			start := time.Now()
+			if list := good(`{"config":{"policy":{"ignore-unreachable":false}}}`, composer.MalwareUnchecked); len(list) != 0 {
+				t.Fatal(list)
+			}
+			t.Log("took", time.Since(start))
+		})
+	}
+	l.part("asked by name", func(t *testing.T) {
+		mode("api clean")
+		if list := good(`{}`); !slices.Equal(list, []string{"/packages.json", "/list/api"}) {
+			t.Fatal(list)
+		}
+		body, err := os.ReadFile("/root/world.post")
+		if err != nil || string(body) != `{"packages":["pkg:\/\/composer\/acme\/x"],"lists":["malware"]}` {
+			t.Fatal(string(body), err)
+		}
+		t.Log("sent:", string(body))
+		mode("api")
+		_, _, err = l.install(t.Context(), project(`{}`))
+		l.refused(err, composer.PackageHarmful)
+		listed()
+	})
+	l.part("not from Packagist", func(t *testing.T) {
+		mode("harmful")
+		if list := good(`{"repositories":[{"packagist.org":false}]}`); len(list) != 0 {
+			t.Fatal(list)
+		}
+		if _, _, err := l.install(t.Context(), l.project(`{}`, labPackage{name: "secret/plan", url: "https://private.example.com/plan.zip"})); err != nil {
+			t.Fatal(err)
+		}
+		if list, _ := listed(); len(list) != 0 {
+			t.Fatal(list)
 		}
 	})
 }

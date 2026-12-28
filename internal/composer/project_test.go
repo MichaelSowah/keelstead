@@ -181,7 +181,6 @@ func TestExplain(t *testing.T) {
 		"PHP memory":   {"PHP Fatal error:  Allowed memory size of 469762048 bytes exhausted (tried to allocate 1 bytes)", TooLarge, ""},
 		"full":         {"file_put_contents(): Write of 8192 bytes failed with errno=28 No space left on device", TooLarge, ""},
 		"other":        {"Your lock file does not contain a compatible set of packages.", Failed, ""},
-		"ignored":      {"Filter list data could not be fetched from some sources (ignored per policy.ignore-unreachable); matches may be incomplete:\n  - curl error 6 while downloading https://repo.packagist.org/packages.json: Could not resolve host: repo.packagist.org\nThe 'https://repo.example.com/x.zip' URL required authentication (HTTP 401).", PackageAccess, "repo.example.com"},
 		"no host":      {"Failed to connect to <script>alert(1)</script> port 8443 after 1 ms: x", Failed, ""},
 		"no host, 443": {"Failed to connect to a_b/../c port 443 after 1 ms: x", Failed, ""},
 		"IPv6":         {"Failed to connect to 2606:4700::50 port 8443 after 1 ms: x", HostBlocked, "[2606:4700::50]:8443"},

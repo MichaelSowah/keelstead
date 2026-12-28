@@ -20,6 +20,7 @@ const (
 	ExtensionMissing = "extension_missing"
 	LockMissing      = "lock_missing"
 	PackageAccess    = "package_access"
+	PackageHarmful   = "package_harmful"
 	HostBlocked      = "host_blocked"
 	NeedsGit         = "package_needs_git"
 	Failed           = "composer_failed"
@@ -36,6 +37,8 @@ type Refusal struct {
 	Code string
 	// Host is without a scheme, and has its port if that is not 443.
 	Host, Package string
+	// Version is that of a harmful package. Reason is then what the list says.
+	Version string
 	// Extension has no ext- in front. Needs is the constraint of the project.
 	Extension, Needs string
 	// PHP is the version that was tried, Available all of this release.
@@ -67,6 +70,11 @@ func (r *Refusal) Error() string {
 		text = r.Host + " needs an access secret, or refuses the one it got"
 	case HostBlocked:
 		text = "a package is downloaded from " + r.Host
+		if r.Reason != "" {
+			text += ": " + r.Reason
+		}
+	case PackageHarmful:
+		text = fmt.Sprintf("%s %s is on the list of harmful packages of Packagist", r.Package, r.Version)
 		if r.Reason != "" {
 			text += ": " + r.Reason
 		}
@@ -146,17 +154,13 @@ var (
 	noLogin    = regexp.MustCompile(`Could not authenticate against ([A-Za-z0-9.-]+)`)
 	notFound   = regexp.MustCompile(`"https://api\.github\.com/repos/[^"]+" file could not be downloaded \(HTTP/[0-9.]+ 404`)
 	noMemory   = regexp.MustCompile(`Allowed memory size of [0-9]+ bytes exhausted`)
-	// Composer asks its repositories for lists of bad packages. It goes on
-	// without the answer of one that is closed here, and says so.
-	ignored = regexp.MustCompile(`(?m)^.*\(ignored per policy\.ignore-unreachable\).*\n(?:  - .*\n)*`)
-	noSpace = regexp.MustCompile(`No space left on device|possibly out of free disk space`)
+	noSpace    = regexp.MustCompile(`No space left on device|possibly out of free disk space`)
 )
 
 // Explain finds the cause in the output of a run that failed. Servers can write
 // into that text, so the answer is only a message: whoever opens a host asks
 // the operator's list first.
 func Explain(out string) *Refusal {
-	out = ignored.ReplaceAllString(out, "")
 	if noSpace.MatchString(out) {
 		return &Refusal{Code: TooLarge, What: "folder"}
 	}

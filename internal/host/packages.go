@@ -34,9 +34,10 @@ type packageRequest struct {
 	Image engine.PHPImage
 	// Job is a new UUID.
 	Job string
-	// Hosts tells what the operator saved for a host. All of GitHub is
-	// github.com. It is asked for hosts that the project needs, and for one that
-	// a package host sends Composer to.
+	// Hosts tells what the operator saved for a host as a secret of Composer. All
+	// of GitHub is github.com. It is asked for hosts that the project needs, and
+	// for one that a package host sends Composer to. It never returns the token
+	// that fetches a repository from GitHub: packages of strangers run beside it.
 	Hosts func(ctx context.Context, host string) (access packageAccess, ok bool, err error)
 }
 
@@ -52,6 +53,8 @@ type packageAccess struct {
 type packageReport struct {
 	Count            int
 	Plugins, Scripts []string
+	// Notices are composer.MalwareUnchecked, or nothing.
+	Notices []string
 }
 
 // installPackages runs Composer for a project and adds the folder vendor to the

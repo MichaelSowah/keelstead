@@ -57,6 +57,9 @@ type Project struct {
 	Local []string
 	// Checksums are the SHA-1 sums that composer.lock has for some packages.
 	Checksums map[string][]string
+	// Packagist has the version of every package that comes from there, if the
+	// project uses it. Their names are in lower case, as Composer writes them.
+	Packagist map[string]string
 }
 
 var (
@@ -163,6 +166,7 @@ func Read(project, lock []byte) (p Project, err error) {
 		}
 	}
 	p.Checksums = map[string][]string{}
+	public := usesPackagist(root["repositories"])
 	for _, raw := range locked.list("packages") {
 		o := fields(raw)
 		pkg := o.text("name")
@@ -183,6 +187,12 @@ func Read(project, lock []byte) (p Project, err error) {
 		kind := o.text("type")
 		if kind == "composer-plugin" || kind == "composer-installer" {
 			plugins[pkg] = true
+		}
+		if public && fromPackagist(o) {
+			if p.Packagist == nil {
+				p.Packagist = map[string]string{}
+			}
+			p.Packagist[strings.ToLower(pkg)] = o.text("version")
 		}
 		name(fields(o["source"]).text("url"))
 		dist := fields(o["dist"])

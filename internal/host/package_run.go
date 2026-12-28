@@ -32,10 +32,11 @@ import (
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
-// Composer runs three times in a locked container, always with the PHP image of
-// the site, and gets no more than each part needs:
+// Composer runs up to four times in a locked container, always with the PHP
+// image of the site, and gets no more than each part needs:
 //
 //	check     composer.json and composer.lock             no network, no secret
+//	list      names and versions from Packagist           one host, no secret
 //	download  the same, and local packages of the project  network, secrets, kept downloads
 //	finish    the whole project                            no network, no secret
 //
@@ -50,6 +51,7 @@ import (
 const (
 	packageLimit  = 10 * time.Minute
 	packagePull   = 5 * time.Minute
+	packageList   = time.Minute
 	packageRounds = 8
 	programPath   = "/usr/local/lib/keelstead/composer.phar"
 	projectFile   = 16 << 20
@@ -126,6 +128,7 @@ type packageJob struct {
 	open    map[string][]netip.Addr
 	closed  map[string]error // Hosts that Composer may be able to do without.
 	access  map[string]packageAccess
+	notices []string
 }
 
 func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in packageRequest, step func(string)) (report packageReport, err error) {
@@ -204,7 +207,7 @@ func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in pac
 		}
 		return report, err
 	}
-	return packageReport{j.project.Packages, j.project.Plugins, j.project.Scripts}, nil
+	return packageReport{j.project.Packages, j.project.Plugins, j.project.Scripts, j.notices}, nil
 }
 
 func (j *packageJob) late() *composer.Refusal {
@@ -264,6 +267,9 @@ func (j *packageJob) install(ctx context.Context, d *tree.Draft, source *os.File
 	if err := j.platform(ctx); err != nil {
 		return err
 	}
+	if err := j.harmful(ctx); err != nil {
+		return err
+	}
 	step("download")
 	// The downloads depend on these three and nothing else.
 	inputs := c.digest(j.in.Image.Image, composer.Program.SHA256)
@@ -274,7 +280,7 @@ func (j *packageJob) install(ctx context.Context, d *tree.Draft, source *os.File
 	if err := c.rest(source); err != nil {
 		return j.disk(err)
 	}
-	r, err := j.compose(ctx, nil, "install", "--no-dev", "--optimize-autoloader", "--prefer-dist")
+	r, err := j.compose(ctx, composerRun{folder: "app", write: true, args: []string{"install", "--no-dev", "--optimize-autoloader", "--prefer-dist"}})
 	if err != nil {
 		return err
 	}
@@ -313,45 +319,70 @@ const (
 	composerAt = inProgram + "/composer.phar"
 )
 
-// checkCommand is the one that only reads.
-const checkCommand = "check-platform-reqs"
+// composerRun is one Composer command, with only what is named here.
+type composerRun struct {
+	args []string
+	// folder is the project, a part of the work folder.
+	folder string
+	write  bool
+	// cache is another part of it, which the command can always write to.
+	cache   string
+	secrets bool
+	hosts   map[string][]netip.Addr
+	// policy lets the project say which lists of bad packages are asked.
+	policy bool
+	limit  time.Duration // Shorter than what is left.
+}
 
-// compose runs one Composer command. Without hosts it has no network, no secret
-// and no kept download. Composer tells scripts and plugins about every command,
-// so every command gets the two options.
-func (j *packageJob) compose(ctx context.Context, hosts map[string][]netip.Addr, args ...string) (engine.PackageResult, error) {
+// compose runs one Composer command. Composer tells scripts and plugins about
+// every command, so every command gets the two options.
+func (j *packageJob) compose(ctx context.Context, c composerRun) (engine.PackageResult, error) {
 	left := j.tools.limit - time.Since(j.started)
 	if left < time.Second {
 		return engine.PackageResult{}, j.late()
+	}
+	own := c.limit > 0 && c.limit < left
+	if own {
+		left = c.limit
 	}
 	work, memory := j.host.packageWork(), j.host.packageMemory()
 	env := []string{
 		"HOME=/tmp", "COLUMNS=4096", "COMPOSER=composer.json", "COMPOSER_NO_INTERACTION=1", "COMPOSER_FUND=0", "COMPOSER_IPRESOLVE=4",
 		"COMPOSER_MEMORY_LIMIT=" + phpMemory, "COMPOSER_VENDOR_DIR=" + inApp + "/vendor", "COMPOSER_BIN_DIR=" + inApp + "/vendor/bin", "COMPOSER_HTACCESS_PROTECT=0",
 	}
-	folders := []site.Mount{{Source: filepath.Join(work, "app"), Target: inApp, Writable: args[0] != checkCommand}, {Source: filepath.Join(memory, "program"), Target: inProgram}}
-	if len(hosts) > 0 {
-		env = append(env, "COMPOSER_HOME="+inSecrets, "COMPOSER_CACHE_DIR="+inCache, "COMPOSER_CACHE_FILES_DIR="+inCache+"/files", "COMPOSER_CACHE_REPO_DIR="+inCache+"/repo", "COMPOSER_CACHE_VCS_DIR="+inCache+"/vcs")
-		folders = append(folders, site.Mount{Source: filepath.Join(work, "cache"), Target: inCache, Writable: true}, site.Mount{Source: filepath.Join(memory, "secrets"), Target: inSecrets})
+	folders := []site.Mount{{Source: filepath.Join(work, c.folder), Target: inApp, Writable: c.write}, {Source: filepath.Join(memory, "program"), Target: inProgram}}
+	if c.cache != "" {
+		env = append(env, "COMPOSER_CACHE_DIR="+inCache, "COMPOSER_CACHE_FILES_DIR="+inCache+"/files", "COMPOSER_CACHE_REPO_DIR="+inCache+"/repo", "COMPOSER_CACHE_VCS_DIR="+inCache+"/vcs")
+		folders = append(folders, site.Mount{Source: filepath.Join(work, c.cache), Target: inCache, Writable: true})
+	}
+	if c.secrets {
+		env = append(env, "COMPOSER_HOME="+inSecrets)
+		folders = append(folders, site.Mount{Source: filepath.Join(memory, "secrets"), Target: inSecrets})
 	} else {
-		env = append(env, "COMPOSER_HOME=/tmp/composer", "COMPOSER_DISABLE_NETWORK=1")
+		env = append(env, "COMPOSER_HOME=/tmp/composer")
+	}
+	if len(c.hosts) == 0 {
+		env = append(env, "COMPOSER_DISABLE_NETWORK=1")
+	}
+	if !c.policy {
+		env = append(env, "COMPOSER_POLICY=0")
 	}
 	r, err := j.docker.RunPackages(ctx, engine.PackageRun{
 		Server: j.in.Site.ServerID, Job: j.in.Job, Image: j.in.Image.Image, ImageID: j.image,
-		Args: append([]string{"php", composerAt, "--no-ansi", "--no-interaction", "--no-scripts", "--no-plugins"}, args...), Env: env,
-		Folders: folders, WorkingDir: inApp, Hosts: hosts, Limit: left, Mask: j.secrets(),
+		Args: append([]string{"php", composerAt, "--no-ansi", "--no-interaction", "--no-scripts", "--no-plugins"}, c.args...), Env: env,
+		Folders: folders, WorkingDir: inApp, Hosts: c.hosts, Limit: left, Mask: j.secrets(),
 	})
-	if err != nil {
+	if err != nil || !r.TimedOut {
 		return r, err
 	}
-	if r.TimedOut {
-		if time.Since(j.started) < j.tools.limit-time.Second {
-			// It was not our limit but that of the caller.
-			return r, context.DeadlineExceeded
-		}
-		return r, j.withOutput(j.late(), r)
+	if ctx.Err() == nil && own {
+		return r, nil
 	}
-	return r, nil
+	if time.Since(j.started) < j.tools.limit-time.Second {
+		// It was not our limit but that of the caller.
+		return r, context.DeadlineExceeded
+	}
+	return r, j.withOutput(j.late(), r)
 }
 
 func (j *packageJob) withOutput(f *composer.Refusal, r engine.PackageResult) *composer.Refusal {
@@ -380,7 +411,7 @@ func (j *packageJob) failed(r engine.PackageResult) *composer.Refusal {
 
 // platform compares the project with the real PHP, before any download.
 func (j *packageJob) platform(ctx context.Context) error {
-	r, err := j.compose(ctx, nil, checkCommand, "--lock", "--no-dev", "--format=json")
+	r, err := j.compose(ctx, composerRun{folder: "app", args: []string{"check-platform-reqs", "--lock", "--no-dev", "--format=json"}})
 	if err != nil {
 		return err
 	}
@@ -402,12 +433,75 @@ func (j *packageJob) platform(ctx context.Context) error {
 	return err
 }
 
-// download gets the packages. Only here does Composer have a network.
+// harmful asks Packagist for its list of harmful packages, before anything of
+// them is here. Without an answer the installation goes on, with a notice.
+func (j *packageJob) harmful(ctx context.Context) error {
+	if len(j.project.Packagist) == 0 || len(j.project.Needed) == 0 {
+		return nil
+	}
+	own, err := j.tools.own()
+	if err != nil {
+		return err
+	}
+	all, err := packageAddresses(ctx, j.tools.lookup, own, composer.ListHost)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		j.notices = append(j.notices, composer.MalwareUnchecked)
+		return nil
+	}
+	const folder, cache = "list", "list-cache"
+	at, kept := filepath.Join(j.host.packageWork(), folder), filepath.Join(j.host.packageWork(), cache)
+	project, lock := j.project.ListFiles()
+	if err = errors.Join(os.Mkdir(at, 0755), os.Chmod(at, 0755), os.Mkdir(kept, 0700), os.Lchown(kept, siteUser, siteGroup)); err != nil {
+		return j.disk(err)
+	}
+	for name, data := range map[string][]byte{"composer.json": project, "composer.lock": lock} {
+		file := filepath.Join(at, name)
+		if err = errors.Join(os.WriteFile(file, data, 0644), os.Chmod(file, 0644)); err != nil {
+			return j.disk(err)
+		}
+	}
+	r, err := j.online(ctx, composerRun{folder: folder, cache: cache, args: composer.ListArgs, hosts: map[string][]netip.Addr{composer.ListHost: all}, policy: true, limit: packageList})
+	if err != nil {
+		return err
+	}
+	refusal, checked := j.project.Malware(composer.ListAnswer{Code: r.Code, Audit: string(r.Answer), Output: r.Raw, File: func(name string) []byte {
+		return keptAnswer(filepath.Join(kept, "repo", composer.ListFolder), name)
+	}})
+	if refusal != nil {
+		return refusal
+	}
+	if !checked || r.TimedOut {
+		j.notices = append(j.notices, composer.MalwareUnchecked)
+	}
+	return errors.Join(os.RemoveAll(at), os.RemoveAll(kept))
+}
+
+// keptAnswer reads what Composer got from Packagist. Whatever is wrong with it,
+// then the list was not read.
+func keptAnswer(dir, name string) []byte {
+	d, err := inspect.Open(dir)
+	if err != nil {
+		return nil
+	}
+	defer d.Close()
+	f, err := inspect.Child(d, name)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, _ := inspect.ReadFile(f, 4*projectFile)
+	return data
+}
+
+// download gets the packages. Only here does Composer have access secrets.
 func (j *packageJob) download(ctx context.Context, inputs string) error {
-	args := []string{"install", "--no-dev", "--prefer-dist", "--no-autoloader", "--no-progress"}
+	run := composerRun{folder: "app", write: true, args: []string{"install", "--no-dev", "--prefer-dist", "--no-autoloader", "--no-progress"}}
 	if len(j.project.Needed) == 0 {
 		// Every package comes from the project itself, or there is none.
-		r, err := j.compose(ctx, nil, args...)
+		r, err := j.compose(ctx, run)
 		if err == nil && r.Code != 0 {
 			err = j.failed(r)
 		}
@@ -424,8 +518,9 @@ func (j *packageJob) download(ctx context.Context, inputs string) error {
 	if err := j.useKept(ctx, inputs); err != nil {
 		return j.disk(err)
 	}
+	run.cache, run.secrets, run.hosts = "cache", true, j.open
 	for round := 1; ; round++ {
-		r, err := j.online(ctx, args)
+		r, err := j.online(ctx, run)
 		if err != nil || r.Code == 0 {
 			return err
 		}
@@ -486,13 +581,15 @@ func (j *packageJob) lookOthers(ctx context.Context, hosts []string) error {
 }
 
 // online opens the network for one run, and closes it in every case.
-func (j *packageJob) online(ctx context.Context, args []string) (r engine.PackageResult, err error) {
-	if err = j.writeSecrets(); err != nil {
-		return r, err
+func (j *packageJob) online(ctx context.Context, c composerRun) (r engine.PackageResult, err error) {
+	if c.secrets {
+		if err = j.writeSecrets(); err != nil {
+			return r, err
+		}
 	}
 	var all []netip.Addr
-	for _, h := range slices.Sorted(maps.Keys(j.open)) {
-		all = append(all, j.open[h]...)
+	for _, h := range slices.Sorted(maps.Keys(c.hosts)) {
+		all = append(all, c.hosts[h]...)
 	}
 	defer func() {
 		done, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
@@ -525,7 +622,7 @@ func (j *packageJob) online(ctx context.Context, args []string) (r engine.Packag
 			}
 		}
 	}()
-	r, err = j.compose(watched, j.open, args...)
+	r, err = j.compose(watched, c)
 	end(nil)
 	<-gone
 	if why := context.Cause(watched); errors.As(why, new(*composer.Refusal)) {
