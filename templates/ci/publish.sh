@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 set -euo pipefail
+# The bash of macOS goes on after a failed [[ ]], so every check ends here.
+stop() { echo "$1" >&2; exit 1; }
 engine=${ENGINE:-docker}
 meta=${METADATA:-build.json}
 tag=$(jq -er '.tag' "$meta")
-[[ $tag == "${TAG:?expected build tag}" && $tag =~ ^([^@]+):[a-zA-Z0-9_.-]+$ ]]
+[[ $tag == "${TAG:?expected build tag}" ]] || stop "TAG must be the tag of the tested build, $tag, not '$TAG'"
+[[ $tag =~ ^([^@]+):[a-zA-Z0-9_.-]+$ ]] || stop "The tag must look like example.org/team/api:build-1, with only letters, digits and _ . - after the colon and without @, not '$tag'"
 repo=${tag%:*}
 [[ $("$engine" image inspect "$tag" --format '{{.Id}}') == "$(jq -er .id "$meta")" ]] || { echo 'Build identity changed' >&2; exit 1; }
 tmp=$(mktemp -d)
