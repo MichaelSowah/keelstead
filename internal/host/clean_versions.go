@@ -221,7 +221,7 @@ func (l layout) oldFolders(s site.Site, versions []site.Candidate, n needed) (go
 	return gone, err
 }
 
-// oldDownloads removes what Composer kept for the next version of a site, once
+// oldDownloads puts away what Composer kept for the next version of a site, once
 // none of its versions and checks has packages from Composer.
 func (l layout) oldDownloads(ctx context.Context, s site.Site, versions []site.Candidate, checks []checkFile) error {
 	store := filepath.Join(l.sites, s.ApplicationID, s.ID, keptDownloads)
@@ -248,7 +248,11 @@ func (l layout) oldDownloads(ctx context.Context, s site.Site, versions []site.C
 		return err
 	}
 	defer lock.Close()
-	return os.RemoveAll(store)
+	made, err := l.siteStore(s, madeFolders) // removeAway looks there.
+	if err != nil {
+		return err
+	}
+	return os.Rename(store, filepath.Join(made, away+uuid.NewString()))
 }
 
 // cleanSoon tells the agent that a deployment left something behind.

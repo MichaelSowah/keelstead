@@ -14,6 +14,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/composer"
 	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/tree"
 )
@@ -226,8 +227,19 @@ func TestDeployWithComposer(t *testing.T) {
 		t.Fatal("took them from a run of Composer")
 	}
 	busy.Close()
-	if clean(); downloads() {
-		t.Fatal("nothing needs them")
+	aside := func() bool {
+		return slices.ContainsFunc(x.store(t, two, madeFolders), func(name string) bool { return strings.HasPrefix(name, away) })
+	}
+	// Under the locks they only get another name.
+	must(t, x.inventoryContext(t.Context(), true, func(db *inventory.Store, _ inventory.Server) error {
+		_, err := x.takeAway(t.Context(), db)
+		if downloads() || !aside() {
+			t.Fatal("nothing needs them", x.store(t, two, madeFolders))
+		}
+		return err
+	}))
+	if clean(); aside() {
+		t.Fatal(x.store(t, two, madeFolders))
 	}
 	installed(management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))})
 	if clean(); !downloads() {
