@@ -19,7 +19,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -297,6 +299,12 @@ func many(n int, name func(int) string) []item {
 	return out
 }
 
+// manyFolders are empty files that each need 31 folders of their own. No other
+// archive makes the agent build more from so little.
+func manyFolders() []item {
+	return many(190000, func(i int) string { return fmt.Sprintf("A%05d", i) + strings.Repeat("/b", tree.MaxDepth-1) })
+}
+
 type hostile struct {
 	name   string
 	format byte
@@ -319,6 +327,8 @@ func hostileArchives(t *testing.T) []hostile {
 	}
 	deep := strings.Repeat("d/", tree.MaxDepth) + "a"
 	packed := tarOf(t, "", one)
+	tooMany := Refusal{Code: TooLarge, Reason: Files, Limit: tree.MaxFiles, Found: tree.MaxFiles + 1}
+	folders := manyFolders()
 	return []hostile{
 		z("above", bad(UnsafeName, "../a"), item{name: "../a", text: "x"}),
 		z("above from a folder", bad(UnsafeName, "b/../../a"), item{name: "b/../../a", text: "x"}),
@@ -359,8 +369,14 @@ func hostileArchives(t *testing.T) []hostile {
 		x(ZIP, "damaged content", bad(Unreadable, "a"), raw(storedZIP(t, "good", 4), patch("good", "evil"))),
 		x(ZIP, "no ZIP", bad(Unreadable, ""), []byte("<html>not found</html>")),
 		x(ZIP, "cut off", bad(Unreadable, ""), good[:len(good)-30]),
-		// The writable folder counts too.
-		x(ZIP, "50,001 files", Refusal{Code: TooLarge, Reason: Files, Limit: tree.MaxFiles, Found: tree.MaxFiles + 2}, zipOf(t, many(tree.MaxFiles+1, func(i int) string { return fmt.Sprintf("a%d", i) })...)),
+		x(ZIP, "50,001 files", tooMany, zipOf(t, many(tree.MaxFiles+1, func(i int) string { return fmt.Sprintf("a%d", i) })...)),
+		// The writable folder counts too, and so does every folder above a file.
+		x(ZIP, "50,000 files and a folder", tooMany, zipOf(t, many(tree.MaxFiles, func(i int) string { return fmt.Sprintf("a%d", i) })...)),
+		x(ZIP, "a lot of folders", tooMany, zipOf(t, folders...)),
+		x(TarGz, "a lot of folders in a tar", tooMany, tarOf(t, "", folders...)),
+		x(ZIP, "50,000 folders above few files", tooMany, zipOf(t, folders[:tree.MaxFiles/tree.MaxDepth+1]...)),
+		z("capitals of a writable folder", bad(Capitals, "storage"), one, item{name: "Storage/a"}),
+		z("capitals deep in a folder", bad(Capitals, "b/C/d/e"), one, item{name: "b/c/d/e"}, item{name: "b/C/d/e"}),
 		g("hard link", bad(Special, "a"), special(tar.TypeLink, "/etc/shadow")),
 		g("character device", bad(Special, "a"), special(tar.TypeChar, "")),
 		g("block device", bad(Special, "a"), special(tar.TypeBlock, "")),
@@ -392,6 +408,58 @@ func TestHostileArchives(t *testing.T) {
 			}
 			if x.began && h.want.Reason != WrongSize && h.want.Reason != Unreadable {
 				t.Fatal("wrote before all names were checked")
+			}
+		})
+	}
+}
+
+// recorded answers like a helper that has already said everything.
+type recorded struct{ io.Reader }
+
+func (recorded) Write(p []byte) (int, error) { return len(p), nil }
+func (recorded) Close() error                { return nil }
+
+// allocated is everything that a function ever took from the heap. That is more
+// than it needs at once, and the same in every run.
+func allocated(f func()) int64 {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	f()
+	runtime.ReadMemStats(&after)
+	return int64(after.TotalAlloc - before.TotalAlloc)
+}
+
+// A small archive must not fill the memory of the server.
+func TestArchiveMemory(t *testing.T) {
+	secrets := many(190000, func(i int) string { return fmt.Sprintf("A%05d", i) + strings.Repeat("/b", 30) + "/.env" })
+	short := many(490000, func(i int) string { return strconv.FormatInt(int64(i), 36) })
+	for name, x := range map[string]struct {
+		format byte
+		data   []byte
+		reason string
+	}{
+		"folders":            {ZIP, zipOf(t, manyFolders()...), Files},
+		"folders in a tar":   {TarGz, tarOf(t, "", manyFolders()...), Files},
+		"what is left out":   {ZIP, zipOf(t, secrets...), NoFiles},
+		"a long list":        {ZIP, zipOf(t, short...), Files},
+		"a long list, a tar": {TarGz, tarOf(t, "", short...), Files},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var said bytes.Buffer
+			said.Grow(64 << 20)
+			sent := append(binary.BigEndian.AppendUint64([]byte{x.format}, uint64(len(x.data))), x.data...)
+			dir := t.TempDir()
+			helper := allocated(func() { _ = Helper(bytes.NewReader(sent), &said, dir) })
+			var err error
+			agent := allocated(func() {
+				_, err = Unpack(t.Context(), recorded{&said}, bytes.NewReader(x.data), Options{Format: x.format, Size: int64(len(x.data)), Writable: []string{"storage"}})
+			})
+			t.Logf("the helper took %d MiB, the agent %d MiB", helper>>20, agent>>20)
+			if r := Reason(err); r == nil || r.Reason != x.reason {
+				t.Error(err)
+			}
+			if helper > 256<<20 || agent > 256<<20 {
+				t.Error("too much")
 			}
 		})
 	}

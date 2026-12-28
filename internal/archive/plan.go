@@ -19,7 +19,11 @@ type Plan struct {
 	// LeftOut names what stays behind: a whole folder once, not what is in it.
 	LeftOut []string
 	kinds   map[string]byte
+	// small has every name of a folder in small letters, while the plan is made.
+	small map[place]bool
 }
+
+type place struct{ folder, name string }
 
 type Item struct {
 	Name, Target string
@@ -70,19 +74,26 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p := Plan{kinds: map[string]byte{}}
-	names, gone := map[string]bool{}, map[string]bool{}
+	p := Plan{kinds: map[string]byte{}, small: map[place]bool{}}
+	composer, gone := map[string]bool{}, map[string]bool{}
 	for _, n := range kept {
-		names[n.name] = true
+		if path.Base(n.name) == "composer.json" {
+			composer[path.Dir(n.name)] = true
+		}
 	}
 	kept = slices.DeleteFunc(kept, func(n named) bool {
-		out := leftOut(n.name, names)
+		out := leftOut(n.name, composer)
 		if out != "" && !gone[out] {
 			gone[out] = true
 			p.LeftOut = append(p.LeftOut, out)
 		}
 		return out != ""
 	})
+	// Nothing is built for more entries than a version can have. Folders that
+	// only a name mentions count while they are added.
+	if len(kept) > tree.MaxFiles {
+		return Plan{}, tooMany()
+	}
 	if err = p.add(kept); err != nil {
 		return Plan{}, err
 	}
@@ -90,18 +101,19 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 		return Plan{}, refuse(NoFiles, "")
 	}
 	for _, name := range writable {
-		if err = p.folder(name, FolderBlocked); err != nil {
+		if err = p.folder(name, name, FolderBlocked); err != nil {
 			return Plan{}, err
 		}
 	}
 	if err = p.links(); err != nil {
 		return Plan{}, err
 	}
-	if n := p.Entries(); n > tree.MaxFiles {
-		return Plan{}, large(Files, int64(n), tree.MaxFiles)
-	}
+	p.small = nil
 	return p, nil
 }
+
+// tooMany says one more than allowed: nobody counts further.
+func tooMany() error { return large(Files, tree.MaxFiles+1, tree.MaxFiles) }
 
 // safe is the rule for every name in the archive, also of what is left out.
 // The package tree checks the final names again.
@@ -134,7 +146,9 @@ func withoutTop(all []named) []named {
 	return below(all, top)
 }
 
-func below(all []named, folder string) (out []named) {
+// below keeps what is in the folder, in the same memory.
+func below(all []named, folder string) []named {
+	out := all[:0]
 	for _, n := range all {
 		if name, ok := strings.CutPrefix(n.name, folder+"/"); ok {
 			n.name = name
@@ -156,7 +170,7 @@ func inFolder(all []named, folder string) ([]named, error) {
 
 // leftOut returns what of this name stays behind: the entry itself or a folder
 // above it.
-func leftOut(name string, all map[string]bool) string {
+func leftOut(name string, composer map[string]bool) string {
 	at := 0
 	for part := range strings.SplitSeq(name, "/") {
 		end := at + len(part)
@@ -164,7 +178,7 @@ func leftOut(name string, all map[string]bool) string {
 		switch {
 		case small == ".git", small == "node_modules":
 			return whole
-		case end == len(name) && secretName(whole, small, all):
+		case end == len(name) && secretName(whole, small, composer):
 			return whole
 		}
 		at = end + 1
@@ -174,7 +188,7 @@ func leftOut(name string, all map[string]bool) string {
 
 // secretName finds files that hold a secret by their name. Private keys with
 // other names are found by what is in them.
-func secretName(name, base string, all map[string]bool) bool {
+func secretName(name, base string, composer map[string]bool) bool {
 	switch base {
 	case ".env.example":
 		return false
@@ -184,14 +198,13 @@ func secretName(name, base string, all map[string]bool) bool {
 		// Composer reads it beside composer.json. A file of this name somewhere
 		// else can be a translation.
 		dir := path.Dir(name)
-		return dir == "." || all[path.Join(dir, "composer.json")]
+		return dir == "." || composer[dir]
 	}
 	return strings.HasPrefix(base, ".env.") || strings.HasSuffix(base, ".ppk") || strings.HasSuffix(base, ".pfx") || strings.HasSuffix(base, ".p12")
 }
 
 // add takes the entries with every folder above them.
 func (p *Plan) add(all []named) error {
-	small := map[string]string{}
 	listed := map[string]bool{}
 	for _, n := range all {
 		if levels := 1 + strings.Count(n.name, "/"); levels > tree.MaxDepth {
@@ -201,32 +214,23 @@ func (p *Plan) add(all []named) error {
 			return refuse(Twice, n.name)
 		}
 		listed[n.name] = true
-		for i := 0; i <= len(n.name); i++ {
-			if i < len(n.name) && n.name[i] != '/' {
-				continue
-			}
-			part := n.name[:i]
-			key := strings.ToLower(part)
-			if other, ok := small[key]; ok && other != part {
-				return refuse(Capitals, n.name)
-			}
-			small[key] = part
-		}
-		if dir := path.Dir(n.name); dir != "." {
-			if err := p.folder(dir, FileAndFolder); err != nil {
-				return err
-			}
-		}
 		if n.kind == kindFolder {
-			if err := p.folder(n.name, FileAndFolder); err != nil {
+			if err := p.folder(n.name, n.name, FileAndFolder); err != nil {
 				return err
 			}
 			continue
 		}
+		if dir := path.Dir(n.name); dir != "." {
+			if err := p.folder(dir, n.name, FileAndFolder); err != nil {
+				return err
+			}
+		}
 		if p.kinds[n.name] != 0 {
 			return refuse(FileAndFolder, n.name)
 		}
-		p.kinds[n.name] = n.kind
+		if err := p.name(n.name, n.name, n.kind); err != nil {
+			return err
+		}
 		item := Item{Name: n.name, Target: n.target, Executable: n.executable, Size: n.size, place: n.place}
 		if n.kind == kindLink {
 			p.Links = append(p.Links, item)
@@ -242,8 +246,22 @@ func (p *Plan) add(all []named) error {
 	return nil
 }
 
+// name takes one more name, if there is room for it and no other in the same
+// folder differs only in capital letters. The entry is what the archive calls it.
+func (p *Plan) name(name, entry string, kind byte) error {
+	if p.Entries() == tree.MaxFiles {
+		return tooMany()
+	}
+	at := place{path.Dir(name), strings.ToLower(path.Base(name))}
+	if p.small[at] {
+		return refuse(Capitals, entry)
+	}
+	p.small[at], p.kinds[name] = true, kind
+	return nil
+}
+
 // folder adds a folder and those above it.
-func (p *Plan) folder(name, reason string) error {
+func (p *Plan) folder(name, entry, reason string) error {
 	switch p.kinds[name] {
 	case kindFolder:
 		return nil
@@ -252,11 +270,13 @@ func (p *Plan) folder(name, reason string) error {
 		return refuse(reason, name)
 	}
 	if dir := path.Dir(name); dir != "." {
-		if err := p.folder(dir, reason); err != nil {
+		if err := p.folder(dir, entry, reason); err != nil {
 			return err
 		}
 	}
-	p.kinds[name] = kindFolder
+	if err := p.name(name, entry, kindFolder); err != nil {
+		return err
+	}
 	p.Folders = append(p.Folders, Item{Name: name})
 	return nil
 }
