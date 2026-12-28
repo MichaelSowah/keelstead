@@ -1,0 +1,10 @@
+# The official FrankenPHP image for each PHP version and processor, by digest:
+# docker.io/dunglas/frankenphp@<digest>
+# Each digest is for one processor. PLACEHOLDER means that nobody chose one yet,
+# and build.sh refuses it.
+8.4 arm64 sha256:f30a982823b1912a263daf798490b62b4be33d5dfe73d4770ca964cb505ee6e1
+8.5 arm64 sha256:2cf993de32ec476efc36780ceba797fa4b03749d92d27fd79b987a58f31466cf
+8.6 arm64 sha256:001528b479922b717b45c8da87208ddaca0da237a7162cbcbbcf07173c7292a3
+8.4 amd64 PLACEHOLDER
+8.5 amd64 PLACEHOLDER
+8.6 amd64 PLACEHOLDER
