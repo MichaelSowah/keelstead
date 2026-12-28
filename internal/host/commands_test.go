@@ -58,6 +58,28 @@ func (d *commandLab) step(step, line string) {
 	}
 }
 
+// run is the container of a command, if there is one. A scheduled job that starts
+// looks for left containers while a deployment makes and removes them.
+func (d *setupDocker) run(id string) *labRun {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	return d.deploy.runs[id]
+}
+
+// keep adds the container of a command, or removes it.
+func (d *setupDocker) keep(id string, r *labRun) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	delete(d.deploy.runs, id)
+	if r == nil {
+		return
+	}
+	if d.deploy.runs == nil {
+		d.deploy.runs = map[string]*labRun{}
+	}
+	d.deploy.runs[id] = r
+}
+
 func (d *setupDocker) CheckProgram(_ context.Context, s site.Site, args []string) string {
 	d.deploy.step("look", strings.Join(args, " "))
 	if s.Candidate.ID == "" || s.Active.ID != s.Candidate.ID {
@@ -77,13 +99,10 @@ func (d *setupDocker) StartCommand(ctx context.Context, s site.Site, env site.En
 	if run.Args[0] == l.missing {
 		return engine.ErrProgramMissing
 	}
-	if l.runs == nil {
-		l.runs = map[string]*labRun{}
-	}
-	if l.runs[run.ID] != nil {
+	if d.run(run.ID) != nil {
 		return errors.New("container exists")
 	}
-	l.runs[run.ID] = r
+	d.keep(run.ID, r)
 	l.step("start", r.line())
 	r.result.State, r.result.Started = engine.CommandRunning, time.Now()
 	l.started = append(l.started, r.line())
@@ -92,7 +111,7 @@ func (d *setupDocker) StartCommand(ctx context.Context, s site.Site, env site.En
 }
 
 func (d *setupDocker) InspectCommand(_ context.Context, _ site.Site, run engine.CommandRun) (engine.CommandResult, error) {
-	r := d.deploy.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil {
 		return engine.CommandResult{State: engine.CommandMissing, Code: -1}, d.deploy.lost
 	}
@@ -101,7 +120,7 @@ func (d *setupDocker) InspectCommand(_ context.Context, _ site.Site, run engine.
 
 func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
 	l := &d.deploy
-	r := l.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil || l.lost != nil {
 		return d.InspectCommand(ctx, s, run)
 	}
@@ -127,7 +146,7 @@ func (d *setupDocker) WaitCommand(ctx context.Context, s site.Site, run engine.C
 }
 
 func (d *setupDocker) StopCommand(ctx context.Context, s site.Site, run engine.CommandRun) (engine.CommandResult, error) {
-	if r := d.deploy.runs[run.ID]; r != nil && r.result.State == engine.CommandRunning {
+	if r := d.run(run.ID); r != nil && r.result.State == engine.CommandRunning {
 		d.deploy.step("stop", r.line())
 		r.result = ended(143)
 	}
@@ -136,7 +155,7 @@ func (d *setupDocker) StopCommand(ctx context.Context, s site.Site, run engine.C
 
 // The engine masks. The lab shows what it was asked to hide, line by line.
 func (d *setupDocker) CommandOutput(_ context.Context, _ site.Site, run engine.CommandRun, mask []string) (string, bool, error) {
-	r := d.deploy.runs[run.ID]
+	r := d.run(run.ID)
 	if r == nil {
 		return "", false, nil
 	}
@@ -149,17 +168,19 @@ func (d *setupDocker) CommandOutput(_ context.Context, _ site.Site, run engine.C
 }
 
 func (d *setupDocker) RemoveCommand(_ context.Context, _ site.Site, run engine.CommandRun) error {
-	if r := d.deploy.runs[run.ID]; r != nil {
+	if r := d.run(run.ID); r != nil {
 		d.deploy.step("remove", r.line())
 		if r.result.State == engine.CommandRunning {
 			return errors.New("still runs")
 		}
 	}
-	delete(d.deploy.runs, run.ID)
+	d.keep(run.ID, nil)
 	return nil
 }
 
 func (d *setupDocker) LeftCommands(context.Context, string) (left []engine.LeftCommand, err error) {
+	d.lock.Lock()
+	defer d.lock.Unlock()
 	for id, r := range d.deploy.runs {
 		left = append(left, engine.LeftCommand{ID: id, Container: id, SiteID: r.site.ID, Use: r.Use})
 	}
@@ -168,7 +189,7 @@ func (d *setupDocker) LeftCommands(context.Context, string) (left []engine.LeftC
 
 func (d *setupDocker) EndCommand(_ context.Context, l engine.LeftCommand) error {
 	d.deploy.step("end", l.ID)
-	delete(d.deploy.runs, l.ID)
+	d.keep(l.ID, nil)
 	return nil
 }
 
