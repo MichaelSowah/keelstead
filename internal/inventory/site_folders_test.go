@@ -173,3 +173,38 @@ func TestFirstFolders(t *testing.T) {
 	workerCheck(t, s.OwnFolders(item))
 	want(row(cache, true, false), row(media, true, true), row(storage, false, true, "logs"), row(extra, true, true))
 }
+
+// A list that has no place for a version that waits is refused before anything of
+// that version runs. Later its switch would fail.
+func TestFoldersOfAWaitingVersion(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	item := approvedSite(t, s, old.ServerID, "shop.test")
+	list := func(paths ...string) (out []SiteFolder) {
+		for _, p := range paths {
+			out = append(out, SiteFolder{Folder: site.Folder{Path: p, Kept: true}, Listed: true})
+		}
+		return
+	}
+	workerCheck(t, s.SaveFolders(item, list("media")))
+	c, err := s.BeginRelease(item, site.Release{Image: "registry.test/shop@sha256:" + strings.Repeat("a", 64), Folder: "public",
+		Tree: site.Tree{Files: strings.Repeat("a", 64), Folders: site.EncodeFolders([]site.Folder{{Path: "storage", Kept: true}}), Origin: "zip"}}, 0)
+	workerCheck(t, err)
+	item.Candidate = c
+	before, err := s.Folders(item.ID)
+	workerCheck(t, err)
+	if err = s.SaveFolders(item, list("storage/app")); !errors.Is(err, site.FoldersWaiting) {
+		t.Fatal(err)
+	}
+	if now, err := s.Folders(item.ID); err != nil || !reflect.DeepEqual(now, before) {
+		t.Fatal(now, err)
+	}
+	// Every other list stays possible, and the version can go online.
+	workerCheck(t, s.SaveFolders(item, list("uploads")))
+	workerCheck(t, s.OwnFolders(item))
+	// Its folder is known now, so taking it off the list is a choice.
+	workerCheck(t, s.SaveFolders(item, list("storage/app")))
+	workerCheck(t, s.OwnFolders(item))
+	// So is any list once the version is gone.
+	item.Candidate.Step = "failed"
+	workerCheck(t, s.SaveFolders(item, list("storage/app/x")))
+}

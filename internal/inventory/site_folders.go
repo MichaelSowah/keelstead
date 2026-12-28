@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/google/uuid"
@@ -78,6 +79,13 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 		}
 	}
 	if err := site.ValidFolders(folders, item.Active.Folder); err != nil {
+		return err
+	}
+	old, err := s.Folders(item.ID)
+	if err != nil {
+		return err
+	}
+	if err = FitsWaiting(item, old, list); err != nil {
 		return err
 	}
 	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error {
@@ -201,6 +209,35 @@ func missingFolders(tx *sql.Tx, siteID, root string, folders []site.Folder) (mis
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	return placeFolders(known, listed, root, folders)
+}
+
+// FitsWaiting refuses a new list that has no place for a kept folder of a version
+// that waits to go online. Otherwise only its switch would fail, after its
+// commands have run. old is the list that is saved now.
+func FitsWaiting(item site.Site, old, list []SiteFolder) error {
+	c := item.Candidate
+	if !c.Open() || !c.FromFiles() {
+		return nil
+	}
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	var known, listed []site.Folder
+	for _, f := range old {
+		known = append(known, f.Folder)
+	}
+	for _, f := range list {
+		known, listed = append(known, f.Folder), append(listed, f.Folder)
+	}
+	if _, err = placeFolders(known, listed, c.Folder, folders); errors.Is(err, site.FoldersConflict) {
+		return site.FoldersWaiting
+	}
+	return err
+}
+
+func placeFolders(known, listed []site.Folder, root string, folders []site.Folder) (missing []site.Folder, err error) {
 	// The kept ones first: they must have a place.
 	for _, kept := range []bool{true, false} {
 		for _, f := range folders {
