@@ -97,6 +97,20 @@ func TestFolderCodes(t *testing.T) {
 	}
 }
 
+func TestFolderResult(t *testing.T) {
+	for _, tc := range [][4]string{
+		{copyUploads, "writable_link: app/a: b", "writable_link", "app/a: b"},
+		{copyUploads, "writable_changed", "writable_changed", ""},
+		{copyUploads, "unavailable: x", "", ""},
+		{"launch", "writable_link: x", "", ""},
+		{"launch", "folder_health", "folder_health", ""},
+	} {
+		if code, path := folderResult(tc[0], tc[1]); code != tc[2] || path != tc[3] {
+			t.Error(tc, code, path)
+		}
+	}
+}
+
 func TestDeploymentVerification(t *testing.T) {
 	for _, revoke := range []bool{false, true} {
 		l, h, r := actionLab(t)

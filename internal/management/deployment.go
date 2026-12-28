@@ -248,6 +248,7 @@ type DeploymentPlan struct {
 	// about.
 	Folders []FolderRow    `json:"folders,omitempty"`
 	Unused  []UnusedFolder `json:"unusedFolders,omitempty"`
+	Copy    *FolderCopy    `json:"copy,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`

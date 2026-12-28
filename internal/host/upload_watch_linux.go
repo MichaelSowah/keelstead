@@ -5,11 +5,20 @@ import (
 	"golang.org/x/sys/unix"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // The second walk finishes outside the writer. Keep watching the checked
 // descriptors through writer reacquisition, including moves and overflow.
 type uploadWatch int
+
+// maxWatches is how many folders one copy can watch, and 0 if nobody knows it.
+// Other programs of the same user need some too.
+func maxWatches() int {
+	text, _ := os.ReadFile("/proc/sys/fs/inotify/max_user_watches")
+	n, _ := strconv.Atoi(strings.TrimSpace(string(text)))
+	return max(n-1024, 0)
+}
 
 func watchUploads() (uploadWatch, error) {
 	fd, e := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)

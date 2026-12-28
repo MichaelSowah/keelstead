@@ -6,14 +6,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 
+	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,6 +27,69 @@ const (
 	uploadBytes = 1 << 30
 	uploadUID   = 65532
 )
+
+// copyLimits are those of one copy to staging. The copy keeps a record of each
+// entry in memory, and both sites wait until it ends.
+type copyLimits struct {
+	entries, depth int
+	bytes          int64
+	time           time.Duration
+	// once writes everything to the disk at the end, and not each file.
+	once bool
+}
+
+var (
+	uploadLimits = copyLimits{uploadCount, uploadDepth, uploadBytes, 30 * time.Minute, false}
+	keptLimits   = copyLimits{200_000, uploadDepth, 20 << 30, 2 * time.Hour, true}
+)
+
+// copyRefusal says why a tree cannot be copied, and where.
+type copyRefusal struct {
+	code site.FoldersError
+	path string
+}
+
+func (r *copyRefusal) Error() string { return fmt.Sprintf("%s (%q)", r.code, r.path) }
+func (r *copyRefusal) Unwrap() error { return errUpload }
+
+func refuseCopy(code site.FoldersError, path string) error {
+	return &copyRefusal{code, archive.Shown(path)}
+}
+
+// copyCause names what makes an entry unfit for a copy, or is empty.
+func copyCause(st *unix.Stat_t, dev uint64, uid int) site.FoldersError {
+	kind := st.Mode & unix.S_IFMT
+	switch {
+	case kind == unix.S_IFLNK:
+		return site.FoldersLink
+	case uint64(st.Dev) != dev:
+		return site.FoldersMount
+	case kind != unix.S_IFDIR && kind != unix.S_IFREG:
+		return site.FoldersSpecial
+	case int(st.Uid) != uid:
+		return site.FoldersOwner
+	case kind == unix.S_IFREG && st.Nlink != 1:
+		return site.FoldersHardLink
+	}
+	return ""
+}
+
+// copyFailure is the result of a job that could not copy a kept folder.
+func copyFailure(err error) string {
+	var known *copyRefusal
+	switch {
+	case errors.As(err, &known):
+		if known.path != "" {
+			return string(known.code) + ": " + known.path
+		}
+		return string(known.code)
+	case errors.Is(err, backup.ErrSpace) || errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT):
+		return string(site.FoldersSpace)
+	case errors.Is(err, context.DeadlineExceeded):
+		return string(site.FoldersTime)
+	}
+	return string(site.FoldersUnsafe)
+}
 
 var errUpload = errors.New("unsafe or changed private files")
 
@@ -54,26 +121,36 @@ func checkedUploadStat(f *os.File, scratchChild bool) (uploadEntry, error) {
 
 type watchKey struct{}
 type uploadWalk struct {
-	ctx       context.Context
-	files     map[string]uploadEntry
-	remaining int64
-	buf       []byte
-	leaveOut  []string // Paths in the source that are not copied.
+	ctx      context.Context
+	limits   copyLimits
+	entries  int
+	bytes    int64
+	buf      []byte
+	leaveOut []string // Paths in the source that are not copied.
+	// each gets every entry with its digest, a folder after what is in it.
+	each func(name string, e uploadEntry) error
 }
 
 func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
-	if w.ctx.Err() != nil || depth > uploadDepth || len(w.files) > uploadCount {
-		return errUpload
+	switch {
+	case w.ctx.Err() != nil:
+		return refuseCopy(site.FoldersTime, "")
+	case depth > w.limits.depth:
+		return refuseCopy(site.FoldersDeep, name)
+	case w.entries > w.limits.entries: // The first one is the folder itself.
+		return refuseCopy(site.FoldersEntries, "")
 	}
+	w.entries++
 	st, err := uploadStat(src)
 	if err != nil {
-		return err
+		return refuseCopy(site.FoldersChanged, name)
 	}
-	w.files[name] = st
 	var digest [32]byte
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		if watch, ok := w.ctx.Value(watchKey{}).(uploadWatch); ok {
-			if err = watch.add(src); err != nil {
+			if err = watch.add(src); errors.Is(err, unix.ENOSPC) {
+				return refuseCopy(site.FoldersWatches, "")
+			} else if err != nil {
 				return err
 			}
 		}
@@ -92,10 +169,13 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 			}
 		}
 	} else {
-		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 || st.Size > w.remaining {
+		if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 {
 			return errUpload
 		}
-		w.remaining -= st.Size
+		if st.Size > w.limits.bytes-w.bytes {
+			return refuseCopy(site.FoldersLarge, "")
+		}
+		w.bytes += st.Size
 		h := sha256.New()
 		var writer io.Writer = h
 		if dst != nil {
@@ -103,8 +183,8 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 		}
 		left := st.Size
 		for left > 0 {
-			if err = w.ctx.Err(); err != nil {
-				return err
+			if w.ctx.Err() != nil {
+				return refuseCopy(site.FoldersTime, "")
 			}
 			n := min(int64(len(w.buf)), left)
 			if dst != nil {
@@ -112,7 +192,9 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 					return err
 				}
 			}
-			if _, err = io.ReadFull(src, w.buf[:n]); err != nil {
+			if _, err = io.ReadFull(src, w.buf[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
+				return refuseCopy(site.FoldersChanged, name)
+			} else if err != nil {
 				return err
 			}
 			if _, err = writer.Write(w.buf[:n]); err != nil {
@@ -123,23 +205,34 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 		copy(digest[:], h.Sum(nil))
 	}
 	if end, e := uploadStat(src); e != nil || st != end {
-		return errUpload
+		return refuseCopy(site.FoldersChanged, name)
 	}
 	st.Digest = digest
-	w.files[name] = st
-	if dst != nil {
-		return dst.Sync()
+	if dst != nil && !w.limits.once {
+		if err = dst.Sync(); err != nil {
+			return err
+		}
 	}
-	return nil
+	return w.each(name, st)
 }
 
 func (w *uploadWalk) child(parent, out *os.File, rel, name string, depth int) error {
 	if slices.Contains(w.leaveOut, filepath.Join(rel, name)) {
 		return nil
 	}
+	var at, in unix.Stat_t
+	if e := unix.Fstat(int(parent.Fd()), &in); e != nil {
+		return e
+	}
+	if unix.Fstatat(int(parent.Fd()), name, &at, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return refuseCopy(site.FoldersChanged, filepath.Join(rel, name))
+	}
+	if cause := copyCause(&at, uint64(in.Dev), uploadUID); cause != "" {
+		return refuseCopy(cause, filepath.Join(rel, name))
+	}
 	child, e := inspect.Child(parent, name)
 	if e != nil {
-		return e
+		return refuseCopy(site.FoldersChanged, filepath.Join(rel, name))
 	}
 	defer child.Close()
 	var dst *os.File
@@ -180,29 +273,148 @@ func (w *uploadWalk) child(parent, out *os.File, rel, name string, depth int) er
 	return w.visit(child, dst, filepath.Join(rel, name), depth+1)
 }
 
-func treePass(ctx context.Context, src, dst *os.File, leaveOut []string) (map[string]uploadEntry, error) {
+func (l copyLimits) pass(ctx context.Context, src, dst *os.File, leaveOut []string, each func(string, uploadEntry) error) error {
 	if _, e := src.Seek(0, 0); e != nil {
-		return nil, e
+		return e
 	}
-	w := uploadWalk{ctx: ctx, files: map[string]uploadEntry{}, remaining: uploadBytes, buf: make([]byte, 256<<10), leaveOut: leaveOut}
+	w := uploadWalk{ctx: ctx, limits: l, buf: make([]byte, 256<<10), leaveOut: leaveOut, each: each}
 	defer clear(w.buf)
-	return w.files, w.visit(src, dst, "", 0)
+	return w.visit(src, dst, "", 0)
 }
-func verifyUpload(ctx context.Context, src, dst *os.File, first map[string]uploadEntry, leaveOut []string) error {
-	copied, e := treePass(ctx, dst, nil, nil)
-	if e != nil || len(copied) != len(first) {
-		return errUpload
+
+// copyTree copies everything to dst and returns what it read.
+func (l copyLimits) copyTree(ctx context.Context, src, dst *os.File, leaveOut []string) (map[string]uploadEntry, error) {
+	files := map[string]uploadEntry{}
+	err := l.pass(ctx, src, dst, leaveOut, func(name string, e uploadEntry) error {
+		files[name] = e
+		return nil
+	})
+	if err == nil && l.once {
+		err = flushFolder(dst)
 	}
-	for name, f := range first {
-		got, ok := copied[name]
-		dir := f.Mode&unix.S_IFMT == unix.S_IFDIR
-		if !ok || got.UID != uploadUID || got.GID != uploadUID || got.Digest != f.Digest || (got.Dev == f.Dev && got.Inode == f.Inode) || dir && got.Mode != unix.S_IFDIR|0700 || !dir && (got.Size != f.Size || got.Mode != unix.S_IFREG|0600) {
-			return errUpload
+	return files, err
+}
+
+// verify reads the copy and then the source again, and compares each entry with
+// the first pass.
+func (l copyLimits) verify(ctx context.Context, src, dst *os.File, first map[string]uploadEntry, leaveOut []string) error {
+	same := func(from *os.File, leaveOut []string, equal func(got, want uploadEntry) bool) error {
+		n := 0
+		err := l.pass(ctx, from, nil, leaveOut, func(name string, got uploadEntry) error {
+			if want, ok := first[name]; !ok || !equal(got, want) {
+				return refuseCopy(site.FoldersChanged, name)
+			}
+			n++
+			return nil
+		})
+		if err == nil && n != len(first) {
+			return refuseCopy(site.FoldersChanged, "")
+		}
+		return err
+	}
+	err := same(dst, nil, func(got, f uploadEntry) bool {
+		mode := uint32(unix.S_IFREG | 0600)
+		if f.Mode&unix.S_IFMT == unix.S_IFDIR {
+			mode = unix.S_IFDIR | 0700
+		} else if got.Size != f.Size {
+			return false
+		}
+		return got.Mode == mode && got.UID == uploadUID && got.GID == uploadUID && got.Digest == f.Digest && (got.Dev != f.Dev || got.Inode != f.Inode)
+	})
+	if err != nil {
+		return err
+	}
+	return same(src, leaveOut, func(got, f uploadEntry) bool { return got == f })
+}
+
+// copyCheck looks for everything that would stop a copy, without reading a file.
+// The site can still run and change its folder, so the copy checks it all again.
+type copyCheck struct {
+	ctx      context.Context
+	limits   copyLimits
+	leaveOut []string
+	uid      int
+	dev      uint64
+	folders  int
+	out      management.FolderCopy
+}
+
+func (c *copyCheck) below(dir *os.File, rel string, depth int) error {
+	c.folders++
+	return eachName(c.ctx, dir, func(name string) error {
+		name, at := filepath.Join(rel, name), name
+		if slices.Contains(c.leaveOut, name) {
+			return nil
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(int(dir.Fd()), at, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return nil // It is gone.
+		}
+		if cause := copyCause(&st, c.dev, c.uid); cause != "" {
+			return refuseCopy(cause, name)
+		}
+		if depth == c.limits.depth {
+			return refuseCopy(site.FoldersDeep, name)
+		}
+		if c.out.Entries++; c.out.Entries > c.limits.entries {
+			c.out.Limit = int64(c.limits.entries)
+			return refuseCopy(site.FoldersEntries, "")
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFREG {
+			if c.out.Bytes += st.Size; c.out.Bytes > c.limits.bytes {
+				c.out.Limit = c.limits.bytes
+				return refuseCopy(site.FoldersLarge, "")
+			}
+			return nil
+		}
+		next, err := inspect.Child(dir, at)
+		if err != nil {
+			return nil // The site moved it in this moment.
+		}
+		defer next.Close()
+		return c.below(next, name, depth+1)
+	})
+}
+
+// reviewCopy reports what a copy of src to the disk of place would take, or why
+// it cannot be made.
+func reviewCopy(ctx context.Context, limits copyLimits, src *os.File, place string, leaveOut []string) (management.FolderCopy, error) {
+	ctx, cancel := context.WithTimeout(ctx, copyReview)
+	defer cancel()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(src.Fd()), &st); err != nil {
+		return management.FolderCopy{}, err
+	}
+	c := copyCheck{ctx: ctx, limits: limits, leaveOut: leaveOut, uid: siteUser, dev: uint64(st.Dev)}
+	if _, err := src.Seek(0, 0); err != nil {
+		return c.out, err
+	}
+	err := c.below(src, "", 0)
+	if most := maxWatches(); err == nil && most > 0 && c.folders > most {
+		c.out.Limit, c.out.Found = int64(most), int64(c.folders)
+		err = refuseCopy(site.FoldersWatches, "")
+	}
+	if err == nil {
+		// Each entry takes a block beside its bytes.
+		need := uint64(c.out.Bytes) + 8192*uint64(c.out.Entries+1)
+		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: place, Bytes: need}); errors.Is(err, backup.ErrSpace) {
+			room, _ := backup.Room(ctx, place)
+			c.out.Limit, c.out.Found = int64(room), int64(need)
+			err = refuseCopy(site.FoldersSpace, "")
 		}
 	}
-	last, e := treePass(ctx, src, nil, leaveOut)
-	if e != nil || !maps.Equal(last, first) {
-		return errUpload
+	var known *copyRefusal
+	switch {
+	case errors.As(err, &known):
+		c.out.Refusal, c.out.Path = string(known.code), known.path
+	case errors.Is(err, context.DeadlineExceeded):
+		// The next try finds more of it in the memory of the server.
+		c.out.Refusal = string(site.FoldersSlow)
+	default:
+		return c.out, err
 	}
-	return ctx.Err()
+	return c.out, nil
 }
+
+// copyReview fits into the time of a request.
+var copyReview = 3500 * time.Millisecond

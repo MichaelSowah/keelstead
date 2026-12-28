@@ -38,6 +38,8 @@ func TestStartWithEmptyFolders(t *testing.T) {
 		return p
 	}
 	empty := WithEmptyFolders(t.Context())
+	_, err := h.ChangeSettings(h.domain, map[string]site.Setting{site.AddressVariable: {Value: "https://" + h.domain}})
+	must(t, err)
 	one := h.deploy(version("one"))
 	h.deploy(version("two"))
 	set("next")
@@ -57,6 +59,16 @@ func TestStartWithEmptyFolders(t *testing.T) {
 	if plan(true).Digest != offered.Digest || h.now().Revision != 3 {
 		t.Fatal("another plan")
 	}
+	// It would run them again for other variables or additions, so it does not
+	// offer to skip them.
+	h.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		return site.Addition{Values: []string{"PHP_X=1"}}, nil
+	}
+	plan(false)
+	h.tools.additions = nil
+	set("changed")
+	plan(true) // Saved for later, so a rollback does not use it.
+	set("next")
 	must(t, h.Rollback(empty, h.domain, 3))
 	s := h.now()
 	if s.Active.Tree.Files != one.Active.Tree.Files || s.Revision != 4 || len(h.started()) != 0 {

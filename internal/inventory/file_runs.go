@@ -39,11 +39,14 @@ CREATE TABLE file_command_runs(
 CREATE INDEX file_command_site ON file_command_runs(site_id);
 `
 
-const (
-	maxFileOutput = 64 << 10
-	// fileOutputs is how many runs of a site keep their output.
-	fileOutputs = 10
-)
+const maxFileOutput = 64 << 10
+
+// clearFileOutput drops the output of every run of a site but the newest one that
+// failed, and one that is still open. The states and exit codes stay.
+const clearFileOutput = `UPDATE file_command_runs SET output='',cut=0 WHERE site_id=?1 AND output<>'' AND job_id<>
+ COALESCE((SELECT job_id FROM file_command_runs WHERE site_id=?1 AND state NOT IN ('planned','started','ok','skipped') ORDER BY rowid DESC LIMIT 1),'')
+ AND NOT EXISTS(SELECT 1 FROM file_command_runs o JOIN jobs j ON j.id=o.job_id
+  WHERE o.job_id=file_command_runs.job_id AND o.state IN ('planned','started') AND j.finished_at IS NULL)`
 
 // FileRun is one command that creates files, in one run of all of them. States
 // are those of a command step, and StepMissing. Exit is nil without a status.
@@ -68,10 +71,6 @@ func (s *Store) PlanFileRuns(siteID, job, folders string, list []site.NumberedCo
  SELECT ?,id,target,?,?,?,'planned' FROM jobs WHERE id=? AND target=? AND finished_at IS NULL`, uuid.NewString(), folders, c.Number, c.Text, job, siteID); err != nil {
 			return err
 		}
-	}
-	if _, err = tx.Exec(`UPDATE file_command_runs SET output='',cut=0 WHERE site_id=?1 AND output<>'' AND job_id NOT IN
- (SELECT job_id FROM file_command_runs WHERE site_id=?1 GROUP BY job_id ORDER BY MAX(rowid) DESC LIMIT ?2)`, siteID, fileOutputs); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -119,6 +118,13 @@ func (s *Store) FinishFileRun(id, state string, exit int, output string, cut boo
 		if _, err = tx.Exec("UPDATE file_command_runs SET state='skipped' WHERE state='planned' AND job_id=(SELECT job_id FROM file_command_runs WHERE id=?)", id); err != nil {
 			return err
 		}
+	}
+	var siteID string
+	if err = tx.QueryRow("SELECT site_id FROM file_command_runs WHERE id=?", id).Scan(&siteID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(clearFileOutput, siteID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

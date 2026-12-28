@@ -231,3 +231,36 @@ func TestInventoryRecoveryEvidence(t *testing.T) {
 		}
 	}
 }
+
+// The digest covers what the commands that create files did, without what they
+// printed.
+func TestInventoryRecoveryFileRuns(t *testing.T) {
+	h := newFilesLab(t)
+	r := commitOf(t, h.SiteManager, "one")
+	r.Tree.Commands = cacheCommands
+	h.deploy(r)
+	f := recoveryFile{path: h.host.database(), check: inventory.CheckRecoveryLayout}
+	for stmt, seen := range map[string]bool{
+		"UPDATE file_command_runs SET exit_code=1 WHERE number=1":         true,
+		"UPDATE file_command_runs SET command='php two' WHERE number=1":   true,
+		"DELETE FROM file_command_runs WHERE number=2":                    true,
+		"UPDATE file_command_runs SET output='text',cut=1 WHERE number=1": false,
+	} {
+		release, err := f.reserve(t.Context())
+		must(t, err)
+		q := inspect.Queries(f.tx)
+		before, err := f.recoveryState(t.Context(), q, inventory.FilesSchemaVersion)
+		must(t, err)
+		done, err := f.tx.ExecContext(t.Context(), stmt)
+		must(t, err)
+		if n, _ := done.RowsAffected(); n != 1 {
+			t.Fatal(stmt, n)
+		}
+		after, err := f.recoveryState(t.Context(), q, inventory.FilesSchemaVersion)
+		release()
+		must(t, err)
+		if (before.records != after.records) != seen {
+			t.Error(stmt)
+		}
+	}
+}

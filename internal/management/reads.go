@@ -649,7 +649,10 @@ type JobStatus struct {
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
 	// Registry is where the image is that a job could not download.
-	Registry           string `json:"registry,omitempty"`
+	Registry string `json:"registry,omitempty"`
+	// ResultPath is the file that a copy to staging stopped at. The site chose
+	// its name, so only show it.
+	ResultPath         string `json:"resultPath,omitempty"`
 	WaitCode           string `json:"waitCode"`
 	BlocksLaterChanges bool   `json:"blocksLaterChanges"`
 	HoldID             string `json:"holdId,omitempty"`
