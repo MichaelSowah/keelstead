@@ -584,8 +584,18 @@ func TestPackageLabHosts(t *testing.T) {
 func TestPackageLabHarmful(t *testing.T) {
 	l := newLab(t)
 	l.hosts["private.example.com"] = packageAccess{User: "me", Secret: []byte(labSecret)}
-	project := func(root string) string {
+	unnamed := func(root string) string {
 		return l.project(root, labPackage{name: "acme/x", url: "https://files.example.com/list.zip", public: true}, labPackage{name: "secret/plan", url: "https://private.example.com/plan.zip"})
+	}
+	// An ordinary project says where its private package comes from.
+	project := func(root string) string {
+		var m map[string]any
+		must(l.T, json.Unmarshal([]byte(root), &m))
+		list, _ := m["repositories"].([]any)
+		m["repositories"] = append(list, map[string]any{"type": "package", "package": map[string]any{"name": "secret/plan", "version": "1.0.0", "dist": map[string]any{"type": "zip", "url": "https://private.example.com/plan.zip"}}})
+		data, err := json.Marshal(m)
+		must(l.T, err)
+		return unnamed(string(data))
 	}
 	mode := func(name string) { must(l.T, os.WriteFile("/root/list-mode", []byte(name), 0600)) }
 	defer mode("clean")
@@ -666,6 +676,24 @@ func TestPackageLabHarmful(t *testing.T) {
 			}
 		})
 	}
+	l.part("unknown origin", func(t *testing.T) {
+		mode("clean")
+		report, _, err := l.install(t.Context(), unnamed(`{}`))
+		list, _ := listed()
+		if err != nil || !slices.Equal(report.Notices, []string{composer.MalwareUnchecked}) || !slices.Equal(list, []string{"/packages.json", "/list/summary.json"}) {
+			t.Fatal(report, list, err)
+		}
+		mode("api clean")
+		if _, _, err = l.install(t.Context(), unnamed(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+		list, _ = listed()
+		private(list)
+		mode("harmful")
+		_, _, err = l.install(t.Context(), unnamed(`{}`))
+		l.refused(err, composer.PackageHarmful)
+		listed()
+	})
 	l.part("slow", func(t *testing.T) {
 		mode("slow")
 		start := time.Now()
@@ -1037,6 +1065,8 @@ func TestPackageLabRestart(t *testing.T) {
 	for _, c := range []struct{ name, command, text string }{
 		{"flushed", "nft flush ruleset", "no network rules"},
 		{"one rule more", "nft insert rule inet keelstead_composer protect_network accept", "no network rules"},
+		// This unit is active then, so nothing starts it again.
+		{"started", "systemctl start nftables.service", "no network rules"},
 		{"restarted", "systemctl restart nftables.service", again},
 		{"reloaded", "systemctl reload nftables.service", again},
 	} {
@@ -1093,6 +1123,49 @@ func TestPackageLabRestart(t *testing.T) {
 	}
 	if _, _, err := l.install(t.Context(), l.project(`{}`, labPackage{name: "acme/x", url: "https://files.example.com/after.zip"})); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The rules of the sites follow nftables.service too, and neither Docker nor a
+// site stops for it.
+func TestPackageLabSites(t *testing.T) {
+	l := newLab(t)
+	server := strings.TrimSpace(l.shell("docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' other"))
+	closed := func() bool {
+		l.Helper()
+		out := l.shell(`docker exec other php -r '$s = @fsockopen($argv[1], 22, $e, $m, 1); echo $s ? "open" : "closed";' ` + server)
+		if out != "open" && out != "closed" {
+			l.Fatal(out)
+		}
+		return out == "closed"
+	}
+	same := func() string {
+		return l.shell("systemctl show -p MainPID docker.service; docker inspect --format '{{.State.StartedAt}} {{.State.Pid}}' other")
+	}
+	defer l.shell("systemctl stop nftables.service; systemctl reset-failed; systemctl restart keelstead-network.service keelstead-composer.service docker.service; docker start other >/dev/null")
+	if !closed() {
+		t.Fatal("open before")
+	}
+	l.shell("nft flush ruleset")
+	if closed() {
+		t.Fatal("this test cannot see an open port")
+	}
+	l.shell("systemctl start nftables.service; systemctl restart keelstead-composer.service")
+	before := same()
+	for _, c := range []string{"restart", "reload"} {
+		l.shell("systemctl " + c + " nftables.service")
+		start := time.Now()
+		for networkReady() != nil && time.Since(start) < 5*time.Second {
+			time.Sleep(20 * time.Millisecond)
+		}
+		took := time.Since(start)
+		if err := networkReady(); err != nil || !closed() {
+			t.Errorf("open after a %s: %v", c, err)
+		}
+		if now := same(); now != before {
+			t.Errorf("a %s stopped something: %s, before %s", c, now, before)
+		}
+		t.Log("closed after a", c, took)
 	}
 }
 

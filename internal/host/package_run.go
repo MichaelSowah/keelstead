@@ -249,8 +249,30 @@ func (j *packageJob) read(source *os.File) error {
 	if err != nil {
 		return fmt.Errorf("cannot read composer.lock: %w", err)
 	}
-	j.project, err = composer.Read(project, lock)
-	return err
+	if j.project, err = composer.Read(project, lock); err != nil {
+		return err
+	}
+	if j.project.Front != "" && !hasFile(source, j.project.Front) {
+		return j.project.NoFront()
+	}
+	return nil
+}
+
+// hasFile reports whether an ordinary file is there, without following a link.
+func hasFile(dir *os.File, name string) bool {
+	for {
+		first, rest, more := strings.Cut(name, "/")
+		f, err := inspect.Child(dir, first)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		if !more {
+			i, err := f.Stat()
+			return err == nil && i.Mode().IsRegular()
+		}
+		dir, name = f, rest
+	}
 }
 
 func (j *packageJob) install(ctx context.Context, d *tree.Draft, source *os.File, step func(string)) error {
@@ -434,8 +456,13 @@ func (j *packageJob) platform(ctx context.Context) error {
 }
 
 // harmful asks Packagist for its list of harmful packages, before anything of
-// them is here. Without an answer the installation goes on, with a notice.
+// them is here. Without an answer the installation goes on, with a notice. So
+// does one with a package that may be from Packagist: its name is not sent.
 func (j *packageJob) harmful(ctx context.Context) error {
+	unchecked := func() { j.notices = []string{composer.MalwareUnchecked} }
+	if j.project.Unknown {
+		unchecked()
+	}
 	if len(j.project.Packagist) == 0 || len(j.project.Needed) == 0 {
 		return nil
 	}
@@ -448,7 +475,7 @@ func (j *packageJob) harmful(ctx context.Context) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		j.notices = append(j.notices, composer.MalwareUnchecked)
+		unchecked()
 		return nil
 	}
 	const folder, cache = "list", "list-cache"
@@ -474,7 +501,7 @@ func (j *packageJob) harmful(ctx context.Context) error {
 		return refusal
 	}
 	if !checked || r.TimedOut {
-		j.notices = append(j.notices, composer.MalwareUnchecked)
+		unchecked()
 	}
 	return errors.Join(os.RemoveAll(at), os.RemoveAll(kept))
 }
@@ -605,10 +632,13 @@ func (j *packageJob) online(ctx context.Context, c composerRun) (r engine.Packag
 	}
 	// Somebody can load other rules at any time. Then the container ends.
 	look := func(ctx context.Context) error {
-		err := packagesOpen(ctx, j.tools.nft, all)
-		// Rules that are gone say more than addresses that are closed.
-		if e := j.tools.ready(ctx, j.tools.nft); e != nil || err != nil && !errors.As(err, new(*composer.Refusal)) {
-			err = errors.Join(networkRefusal(), e, err)
+		err := j.tools.ready(ctx, j.tools.nft)
+		if err == nil {
+			// Rules that are gone say more than addresses that are closed.
+			err = packagesOpen(ctx, j.tools.nft, all)
+		}
+		if err != nil && !errors.As(err, new(*composer.Refusal)) {
+			err = errors.Join(networkRefusal(), err)
 		}
 		return err
 	}

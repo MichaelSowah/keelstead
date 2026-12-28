@@ -33,7 +33,7 @@ func TestReadProject(t *testing.T) {
 		{"name":"acme/one","version":"v1","dist":{"type":"zip","url":"https://api.github.com/repos/acme/one/zipball/1","shasum":""},"source":{"type":"git","url":"https://git.example.org/acme/one.git"}},
 		{"name":"acme/two","dist":{"type":"zip","url":"https://user:pw@files.example.com:443/two.zip","shasum":"da39a3ee5e6b4b0d3255bfef95601890afd80709","mirrors":[{"url":"https://mirror.example.com/%package%.zip","preferred":true}]}},
 		{"name":"acme/meta","type":"metapackage"},
-		{"name":"acme/plugin","type":"composer-plugin","dist":{"type":"path","url":"./packages/plugin/"},"transport-options":{"symlink":false,"relative":true}},
+		{"name":"acme/plugin","type":"composer-plugin","dist":{"type":"path","url":"./packages/plugin/"},"transport-options":{"symlink":false,"relative":true,"reference":"none","versions":{"acme/plugin":"1.0.0"}}},
 		{"name":"acme/file","dist":{"type":"zip","url":"artifacts/file.zip"},"transport-options":[]}
 	],"packages-dev":[{"name":"dev/only","type":"composer-plugin","source":{"type":"git","url":"https://dev.example.com/x"}}]}`))
 	if err != nil {
@@ -52,8 +52,25 @@ func TestReadProject(t *testing.T) {
 }
 
 // PHP writes an empty list where an object is empty.
+const scaffold = `{"name":"Drupal/core-composer-scaffold","type":"composer-plugin","dist":{"type":"zip","url":"https://a.example.com/x"}}`
+
+func TestReadScaffold(t *testing.T) {
+	for root, want := range map[string]string{
+		`{}`: "index.php",
+		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"web/"}}}}`:       "web/index.php",
+		`{"extra":{"drupal-scaffold":{"locations":{"web-root":"./docs/web"}}}}`: "docs/web/index.php",
+	} {
+		if p, err := Read([]byte(root), lock(scaffold)); err != nil || p.Front != want || len(p.Plugins) != 1 {
+			t.Error(root, p.Front, err)
+		}
+	}
+	if p, err := Read([]byte(`{}`), lock(public("acme/one", "1"))); err != nil || p.Front != "" {
+		t.Error(p.Front, err)
+	}
+}
+
 func TestReadEmptyParts(t *testing.T) {
-	p, err := Read([]byte(`{"scripts":[],"config":{"disable-tls":false},"repositories":{"private":{"type":"composer","url":"https://repo.example.com"}}}`), []byte(`{"packages":[],"packages-dev":[],"platform":[]}`))
+	p, err := Read([]byte(`{"scripts":[],"config":{"disable-tls":false,"cafile":null,"capath":""},"repositories":{"private":{"type":"composer","url":"https://repo.example.com"}}}`), []byte(`{"packages":[],"packages-dev":[],"platform":[]}`))
 	if err != nil || p.Packages != 0 || !slices.Equal(p.Named, []string{"repo.example.com"}) {
 		t.Fatal(p, err)
 	}
@@ -66,30 +83,32 @@ func TestReadRefuses(t *testing.T) {
 		lock []byte
 		want Refusal
 	}{
-		"no TLS":          {`{"config":{"disable-tls":true}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
-		"no TLS, as text": {`{"config":{"disable-tls":"true"}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
-		"options":         {`{}`, lock(`{"name":"acme/x","dist":{"type":"zip","url":"https://a.example.com/x"},"transport-options":{"ssl":{"verify_peer":false}}}`), Refusal{Code: Failed, Package: "acme/x", Reason: "transport-options"}},
-		"local options":   {`{}`, lock(`{"name":"acme/x","dist":{"type":"path","url":"x"},"transport-options":{"symlink":true,"http":{}}}`), Refusal{Code: Failed, Package: "acme/x", Reason: "transport-options"}},
-		"Symfony":         {`{}`, lock(`{"name":"Symfony/runtime","type":"composer-plugin","dist":{"type":"zip","url":"https://a.example.com/x"}}`), Refusal{Code: Failed, Package: "Symfony/runtime", Reason: "vendor folder"}},
-		"git only":        {`{}`, lock(`{"name":"acme/tool","source":{"type":"git","url":"https://github.com/acme/tool"}}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
-		"null dist":       {`{}`, lock(`{"name":"acme/tool","dist":null}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
-		"http":            {`{}`, lock(zip("http://files.example.com/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com", Package: "acme/x"}},
-		"another port":    {`{}`, lock(zip("https://files.example.com:8443/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com:8443", Package: "acme/x"}},
-		"address":         {`{}`, lock(zip("https://169.254.169.254/x.zip")), Refusal{Code: HostBlocked, Host: "169.254.169.254", Package: "acme/x"}},
-		"IPv6":            {`{}`, lock(zip("https://[::1]/x.zip")), Refusal{Code: HostBlocked, Host: "[::1]", Package: "acme/x"}},
-		"number":          {`{}`, lock(zip("https://2130706433/x.zip")), Refusal{Code: HostBlocked, Host: "2130706433", Package: "acme/x"}},
-		"short name":      {`{}`, lock(zip("https://localhost/x.zip")), Refusal{Code: HostBlocked, Host: "localhost", Package: "acme/x"}},
-		"another kind":    {`{}`, lock(zip("ssh2://files.example.com/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com", Package: "acme/x"}},
-		"outside":         {`{}`, lock(pkg("acme/x", `{"type":"path","url":"../other"}`)), Refusal{Code: Failed, Package: "acme/x"}},
-		"absolute":        {`{}`, lock(pkg("acme/x", `{"type":"path","url":"/etc"}`)), Refusal{Code: Failed, Package: "acme/x"}},
-		"in vendor":       {`{}`, lock(pkg("acme/x", `{"type":"path","url":"vendor/x"}`)), Refusal{Code: Failed, Package: "acme/x"}},
-		"file":            {`{}`, lock(zip("file:///etc/passwd")), Refusal{Code: Failed, Package: "acme/x"}},
-		"whole project":   {`{}`, lock(pkg("acme/x", `{"type":"path","url":"."}`)), Refusal{Code: Failed, Package: "acme/x"}},
-		"folder":          {`{"config":{"vendor-dir":"lib"}}`, lock(""), Refusal{Code: Failed}},
-		"bad name":        {`{}`, lock(zip("https://a.example.com/x")[:0] + `{"name":"../x","dist":{"type":"zip","url":"https://a.example.com/x"}}`), Refusal{Code: Failed}},
-		"no JSON":         {`{`, lock(""), Refusal{Code: Failed}},
-		"no JSON in lock": {`{}`, []byte(`[`), Refusal{Code: Failed}},
-		"no packages":     {`{}`, []byte(`{}`), Refusal{Code: Failed}},
+		"no TLS":           {`{"config":{"disable-tls":true}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
+		"no TLS, as text":  {`{"config":{"disable-tls":"true"}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
+		"own authority":    {`{"config":{"cafile":"ca.pem"}}`, lock(""), Refusal{Code: Failed, Reason: "config.cafile"}},
+		"authority folder": {`{"config":{"capath":"certs"}}`, lock(""), Refusal{Code: Failed, Reason: "config.capath"}},
+		"Drupal outside":   {`{"extra":{"drupal-scaffold":{"locations":{"web-root":"../web"}}}}`, lock(scaffold), Refusal{Code: Failed, Package: "drupal/core-composer-scaffold", Reason: "vendor folder"}},
+		"options":          {`{}`, lock(`{"name":"acme/x","dist":{"type":"zip","url":"https://a.example.com/x"},"transport-options":{"ssl":{"verify_peer":false}}}`), Refusal{Code: Failed, Package: "acme/x", Reason: "transport-options"}},
+		"Symfony":          {`{}`, lock(`{"name":"Symfony/runtime","type":"composer-plugin","dist":{"type":"zip","url":"https://a.example.com/x"}}`), Refusal{Code: Failed, Package: "Symfony/runtime", Reason: "vendor folder"}},
+		"git only":         {`{}`, lock(`{"name":"acme/tool","source":{"type":"git","url":"https://github.com/acme/tool"}}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
+		"null dist":        {`{}`, lock(`{"name":"acme/tool","dist":null}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
+		"http":             {`{}`, lock(zip("http://files.example.com/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com", Package: "acme/x"}},
+		"another port":     {`{}`, lock(zip("https://files.example.com:8443/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com:8443", Package: "acme/x"}},
+		"address":          {`{}`, lock(zip("https://169.254.169.254/x.zip")), Refusal{Code: HostBlocked, Host: "169.254.169.254", Package: "acme/x"}},
+		"IPv6":             {`{}`, lock(zip("https://[::1]/x.zip")), Refusal{Code: HostBlocked, Host: "[::1]", Package: "acme/x"}},
+		"number":           {`{}`, lock(zip("https://2130706433/x.zip")), Refusal{Code: HostBlocked, Host: "2130706433", Package: "acme/x"}},
+		"short name":       {`{}`, lock(zip("https://localhost/x.zip")), Refusal{Code: HostBlocked, Host: "localhost", Package: "acme/x"}},
+		"another kind":     {`{}`, lock(zip("ssh2://files.example.com/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com", Package: "acme/x"}},
+		"outside":          {`{}`, lock(pkg("acme/x", `{"type":"path","url":"../other"}`)), Refusal{Code: Failed, Package: "acme/x"}},
+		"absolute":         {`{}`, lock(pkg("acme/x", `{"type":"path","url":"/etc"}`)), Refusal{Code: Failed, Package: "acme/x"}},
+		"in vendor":        {`{}`, lock(pkg("acme/x", `{"type":"path","url":"vendor/x"}`)), Refusal{Code: Failed, Package: "acme/x"}},
+		"file":             {`{}`, lock(zip("file:///etc/passwd")), Refusal{Code: Failed, Package: "acme/x"}},
+		"whole project":    {`{}`, lock(pkg("acme/x", `{"type":"path","url":"."}`)), Refusal{Code: Failed, Package: "acme/x"}},
+		"folder":           {`{"config":{"vendor-dir":"lib"}}`, lock(""), Refusal{Code: Failed}},
+		"bad name":         {`{}`, lock(zip("https://a.example.com/x")[:0] + `{"name":"../x","dist":{"type":"zip","url":"https://a.example.com/x"}}`), Refusal{Code: Failed}},
+		"no JSON":          {`{`, lock(""), Refusal{Code: Failed}},
+		"no JSON in lock":  {`{}`, []byte(`[`), Refusal{Code: Failed}},
+		"no packages":      {`{}`, []byte(`{}`), Refusal{Code: Failed}},
 	} {
 		_, err := Read([]byte(c.json), c.lock)
 		var got *Refusal

@@ -428,6 +428,7 @@ const publicLock = `{"packages":[{"name":"acme/x","version":"1.0.0","dist":{"typ
 
 func TestPackagesHarmful(t *testing.T) {
 	const clean = `{"filter":[]}`
+	const named = `{"repositories":[{"type":"package","package":{"name":"secret/y"}}]}`
 	keep := func(kept string) {
 		must(t, os.MkdirAll(kept, 0700))
 		must(t, os.WriteFile(kept+"/packages.json", []byte(`{"filter":{"metadata":true,"lists":{"malware":{"enabled":true}},"summary-url":"/s"}}`), 0600))
@@ -440,30 +441,38 @@ func TestPackagesHarmful(t *testing.T) {
 		harmful       bool
 		runs          int
 	}{
-		"clean": {"93.184.215.17", `{"config":{"policy":false}}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+		"clean": {"93.184.215.17", `{"config":{"policy":false},"repositories":[{"type":"package","package":{"name":"secret/y"}}]}`, func(run engine.PackageRun, kept string) engine.PackageResult {
 			keep(kept)
 			return engine.PackageResult{Answer: []byte(clean)}
 		}, nil, false, 4},
-		"harmful": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+		"harmful": {"93.184.215.17", named, func(run engine.PackageRun, kept string) engine.PackageResult {
 			return engine.PackageResult{Code: 1, Answer: []byte(`{"filter":{"acme/x":[{"listName":"malware","reason":"it steals"}]}}`)}
 		}, nil, true, 2},
-		"wrong answer": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+		"wrong answer": {"93.184.215.17", named, func(run engine.PackageRun, kept string) engine.PackageResult {
 			return engine.PackageResult{Code: 100, Answer: []byte("oops"), Raw: "Could not resolve host: repo.packagist.org"}
 		}, []string{composer.MalwareUnchecked}, false, 4},
-		"a link instead": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+		"a link instead": {"93.184.215.17", named, func(run engine.PackageRun, kept string) engine.PackageResult {
 			keep(kept + "x")
 			must(t, os.Symlink(kept+"x", kept))
 			return engine.PackageResult{Answer: []byte(clean)}
 		}, []string{composer.MalwareUnchecked}, false, 4},
-		"too slow": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+		"too slow": {"93.184.215.17", named, func(run engine.PackageRun, kept string) engine.PackageResult {
 			if run.Limit > time.Minute {
 				t.Error("it can take", run.Limit)
 			}
 			return engine.PackageResult{Code: 137, TimedOut: true}
 		}, []string{composer.MalwareUnchecked}, false, 4},
-		"no address":      {"", `{}`, nil, []string{composer.MalwareUnchecked}, false, 3},
-		"private address": {"10.0.0.1", `{}`, nil, []string{composer.MalwareUnchecked}, false, 3},
-		"not used":        {"93.184.215.17", `{"repositories":[{"packagist.org":false}]}`, nil, nil, false, 3},
+		"no address":      {"", named, nil, []string{composer.MalwareUnchecked}, false, 3},
+		"private address": {"10.0.0.1", named, nil, []string{composer.MalwareUnchecked}, false, 3},
+		"unknown origin": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			keep(kept)
+			return engine.PackageResult{Answer: []byte(clean)}
+		}, []string{composer.MalwareUnchecked}, false, 4},
+		"unknown, harmful": {"93.184.215.17", `{}`, func(run engine.PackageRun, kept string) engine.PackageResult {
+			return engine.PackageResult{Code: 1, Answer: []byte(`{"filter":{"acme/x":[{"listName":"malware","reason":"it steals"}]}}`)}
+		}, nil, true, 2},
+		"unknown, no address": {"", `{}`, nil, []string{composer.MalwareUnchecked}, false, 3},
+		"not used":            {"93.184.215.17", `{"repositories":[{"packagist.org":false}]}`, nil, nil, false, 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newComposerTest(t)
@@ -526,6 +535,36 @@ func TestPackagesHarmfulWithoutRules(t *testing.T) {
 	}
 	_, _, err := c.install(map[string]string{"composer.json": `{}`, "composer.lock": publicLock})
 	c.refusal(err, composer.NetworkPolicy)
+}
+
+func TestPackagesOnlyUnknown(t *testing.T) {
+	c := newComposerTest(t)
+	c.names["files.example.com"] = "93.184.215.10"
+	report, _, err := c.install(map[string]string{"composer.json": `{}`, "composer.lock": lockOf("https://files.example.com/x.zip", "")})
+	if err != nil || !slices.Equal(report.Notices, []string{composer.MalwareUnchecked}) || len(c.fake.runs) != 3 {
+		t.Fatal(report, len(c.fake.runs), err)
+	}
+}
+
+// Drupal starts without its plugin if the project has what that one writes.
+func TestPackagesScaffold(t *testing.T) {
+	files := map[string]string{"composer.json": `{"extra":{"drupal-scaffold":{"locations":{"web-root":"web/"}}}}`,
+		"composer.lock": `{"packages":[{"name":"drupal/core-composer-scaffold","type":"composer-plugin","dist":{"type":"zip","url":"https://files.example.com/x.zip"}}]}`}
+	c := newComposerTest(t)
+	c.names["files.example.com"] = "93.184.215.10"
+	for _, other := range []string{"index.php", "web/index.php/x"} {
+		files[other] = "<?php"
+		_, _, err := c.install(files)
+		if r := c.refusal(err, composer.Failed); r.Package != "drupal/core-composer-scaffold" || !strings.Contains(r.Reason, "vendor folder") || len(c.fake.runs) != 0 {
+			t.Fatalf("%+v", r)
+		}
+		delete(files, other)
+	}
+	files["web/index.php"] = "<?php"
+	report, _, err := c.install(files)
+	if err != nil || !slices.Equal(report.Plugins, []string{"drupal/core-composer-scaffold"}) {
+		t.Fatal(report, err)
+	}
 }
 
 // The image has a limit of its own, and counts for the whole.
@@ -604,7 +643,7 @@ func TestPackagesWatched(t *testing.T) {
 	broken.Store(false)
 	breaks = func() { _, _ = c.m.tools.packages.nft(t.Context(), "destroy table") }
 	_, _, err = c.install(files)
-	if r := c.refusal(err, composer.NetworkPolicy); !strings.Contains(r.Error(), "loaded again") {
+	if r := c.refusal(err, composer.NetworkPolicy); !strings.Contains(r.Error(), "loaded again") || r.Command != "" {
 		t.Fatal(r)
 	}
 	// Composer can notice it first.
@@ -614,13 +653,21 @@ func TestPackagesWatched(t *testing.T) {
 	_, _, err = c.install(files)
 	c.refusal(err, composer.NetworkPolicy)
 	c.m.tools.packages.watch = 10 * time.Millisecond
-	c.fake.wait, c.fake.run = nil, nil
+	// Nobody looks any more when the run is over. The last run shows it.
+	c.fake.run = nil
+	first, checked := checks.Load()+1, false
+	c.fake.wait = func(_ context.Context, run engine.PackageRun) {
+		if after := checks.Load(); len(run.Hosts) == 0 && after > first {
+			time.Sleep(50 * time.Millisecond)
+			if checked = true; checks.Load() != after {
+				t.Error("still watching after the download")
+			}
+		}
+	}
 	_, _, err = c.install(files)
 	must(t, err)
-	after := checks.Load()
-	time.Sleep(50 * time.Millisecond)
-	if checks.Load() != after {
-		t.Error("still watching after the download")
+	if !checked {
+		t.Error("no run after the download")
 	}
 }
 
@@ -825,7 +872,8 @@ func TestPackagePolicy(t *testing.T) {
 	}
 	must(t, f.protectPackages(io.Discard, run))
 	must(t, f.protectPackages(io.Discard, run))
-	for _, line := range []string{"After=nftables.service", "PartOf=nftables.service", "ReloadPropagatedFrom=nftables.service", "ExecReload=/usr/sbin/nft -f " + packagePolicyPath, "WantedBy=docker.service nftables.service"} {
+	for _, line := range []string{"After=nftables.service", "PartOf=nftables.service", "ReloadPropagatedFrom=nftables.service",
+		"ExecStart=/usr/sbin/nft -f " + policyPath, "ExecReload=/usr/sbin/nft -f " + policyPath, "ExecStart=/usr/sbin/nft -f " + packagePolicyPath, "ExecReload=/usr/sbin/nft -f " + packagePolicyPath, "WantedBy=docker.service nftables.service"} {
 		if !strings.Contains(packageUnit, "\n"+line+"\n") {
 			t.Error("the unit does not follow nftables.service:", line)
 		}
@@ -842,6 +890,34 @@ func TestPackagePolicy(t *testing.T) {
 		if f.packagesReady(t.Context(), answer(c.text, c.err)) == nil {
 			t.Error("accepted", c.text)
 		}
+	}
+	// Docker needs the unit of the sites, so a restart of it stops every site.
+	if strings.Contains(bridgeUnit, "PartOf") || !strings.Contains(bridgeUnit, "RequiredBy=docker.service") {
+		t.Error("the unit of the sites follows another one")
+	}
+	// nft can fail once while Docker changes its rules.
+	for fails, ok := range map[int]bool{1: true, 2: false} {
+		left := fails
+		once := func(text string) nftCommand {
+			left = fails
+			return func(context.Context, string, ...string) (string, error) {
+				if left--; left >= 0 {
+					return "", errors.New("busy")
+				}
+				return text, nil
+			}
+		}
+		if err := f.packagesReady(t.Context(), once(live)); (err == nil) != ok {
+			t.Error("the rules,", fails, "failures:", err)
+		}
+		if err := packagesOpen(t.Context(), once("1.2.3.4"), []netip.Addr{netip.MustParseAddr("1.2.3.4")}); (err == nil) != ok {
+			t.Error("the addresses,", fails, "failures:", err)
+		}
+	}
+	reads := 0
+	changed := func(context.Context, string, ...string) (string, error) { reads++; return "other", nil }
+	if f.packagesReady(t.Context(), changed) == nil || reads != 1 {
+		t.Error("waited although the rules are others")
 	}
 	if strings.Contains(bridgeRules, engine.PackageBridge) || strings.HasPrefix(engine.PackageBridge, "ks-app-") {
 		t.Error("Composer and the sites share rules")

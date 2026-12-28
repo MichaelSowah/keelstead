@@ -36,9 +36,20 @@ const maxHosts = 100
 var essential = map[string]string{
 	"symfony/runtime":                     "it writes vendor/autoload_runtime.php, which Symfony starts with",
 	"typo3/cms-composer-installers":       "it writes the list of packages that TYPO3 starts with",
-	"drupal/core-composer-scaffold":       "it puts the files of Drupal into the web folder",
 	"johnpbloch/wordpress-core-installer": "it puts WordPress into a folder of its own",
 	"roots/wordpress-core-installer":      "it puts WordPress into a folder of its own",
+}
+
+// Many Drupal projects have the files of this plugin in their repository.
+const scaffolder = "drupal/core-composer-scaffold"
+
+func missing(plugin, why string) *Refusal {
+	return &Refusal{Code: Failed, Package: plugin, Reason: "the site cannot start without the plugin " + plugin + ", because " + why + ". Plugins do not run here. Run composer install --no-dev on your computer and send the project with its vendor folder"}
+}
+
+// NoFront is the refusal of a project without its file Front.
+func (p Project) NoFront() *Refusal {
+	return missing(scaffolder, "it writes index.php and other files of Drupal into the web folder, and the project does not have them")
 }
 
 // Project is what Keelstead has to know before Composer runs.
@@ -60,6 +71,12 @@ type Project struct {
 	// Packagist has the version of every package that comes from there, if the
 	// project uses it. Their names are in lower case, as Composer writes them.
 	Packagist map[string]string
+	// Unknown is whether the project uses Packagist and has a package that
+	// neither comes from there nor from a repository in composer.json.
+	Unknown bool
+	// Front is a file that has to be in the project, because the plugin that
+	// writes it does not run. NoFront is the refusal without it.
+	Front string
 }
 
 var (
@@ -137,6 +154,11 @@ func Read(project, lock []byte) (p Project, err error) {
 	if v := string(fields(root["config"])["disable-tls"]); v != "" && v != "false" {
 		return p, &Refusal{Code: Failed, Reason: "composer.json switches off the protection of downloads with config.disable-tls; remove that setting"}
 	}
+	for _, name := range []string{"cafile", "capath"} {
+		if v := string(fields(root["config"])[name]); v != "" && v != "null" && v != `""` {
+			return p, &Refusal{Code: Failed, Reason: "composer.json trusts certificates of its own with config." + name + "; remove that setting"}
+		}
+	}
 	scripts := fields(root["scripts"])
 	for _, name := range events {
 		if v := string(scripts[name]); v != "" && v != "[]" && v != `""` && v != "null" {
@@ -153,8 +175,10 @@ func Read(project, lock []byte) (p Project, err error) {
 	if json.Unmarshal(root["repositories"], &repositories) != nil {
 		repositories = slices.Collect(maps.Values(fields(root["repositories"])))
 	}
+	from := origins{links: set{}, names: set{}}
 	for _, r := range repositories {
 		o := fields(r)
+		from.add(o)
 		name(o.text("url"))
 		inline := o.list("package")
 		if inline == nil {
@@ -175,14 +199,14 @@ func Read(project, lock []byte) (p Project, err error) {
 		}
 		p.Packages++
 		if why := essential[strings.ToLower(pkg)]; why != "" {
-			return p, &Refusal{Code: Failed, Package: pkg, Reason: "the site cannot start without the plugin " + pkg + ", because " + why + ". Plugins do not run here. Run composer install --no-dev on your computer and send the project with its vendor folder"}
+			return p, missing(pkg, why)
 		}
-		// A package from a folder has these two. All others change how a
-		// download is checked or what is sent with it.
-		for option := range fields(o["transport-options"]) {
-			if option != "symlink" && option != "relative" {
-				return p, &Refusal{Code: Failed, Package: pkg, Reason: "composer.lock has transport-options for the package " + pkg + ", which change how it is downloaded; remove the options of its repository in composer.json and run composer update"}
+		if strings.EqualFold(pkg, scaffolder) {
+			at := path.Clean(fields(fields(fields(root["extra"])["drupal-scaffold"])["locations"]).text("web-root"))
+			if path.IsAbs(at) || at == ".." || strings.HasPrefix(at, "../") {
+				return p, p.NoFront()
 			}
+			p.Front = path.Join(at, "index.php")
 		}
 		kind := o.text("type")
 		if kind == "composer-plugin" || kind == "composer-installer" {
@@ -216,6 +240,12 @@ func Read(project, lock []byte) (p Project, err error) {
 				return p, &Refusal{Code: HostBlocked, Host: h, Package: pkg, Reason: "packages can only come over HTTPS, on port 443, from a host with a full name"}
 			}
 			needed[h] = true
+			// They change how a download is checked or what is sent with it. A
+			// package from a folder has harmless ones.
+			if len(fields(o["transport-options"])) > 0 {
+				return p, &Refusal{Code: Failed, Package: pkg, Reason: "composer.lock has transport-options for the package " + pkg + ", which change how it is downloaded; remove the options of its repository in composer.json and run composer update"}
+			}
+			p.Unknown = p.Unknown || public && !fromPackagist(o) && !from.has(o)
 		}
 		for _, m := range dist.list("mirrors") {
 			if h, ok := host(fields(m).text("url")); ok {
