@@ -209,7 +209,7 @@ const invalid = computed(() => problems.value.host || problems.value.port)
 const changing = computed(() => host.value !== props.model.host || +port.value !== +props.model.port)
 let sent = ''
 watch(
-  () => [props.model.loading, props.model.host, props.model.port, props.model.error],
+  () => [props.model.loading, props.model.host, props.model.port, props.model.addressError],
   ([loading, h, p, error], previous) => {
     if (loading) return
     if (!hostEdited.value || host.value === h) {
@@ -419,6 +419,7 @@ function download() {
             <small v-if="portEdited && problems.port" id="ciPortError" class="red">{{ problems.port }}</small>
           </div>
         </div>
+        <p v-if="m.addressError" role="alert" class="red">{{ m.addressError }}</p>
         <div class="taskTable taskGap">
           <table>
             <thead>

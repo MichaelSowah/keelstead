@@ -43,10 +43,10 @@ const validKey = (k: CiKey) => typeof k.id === 'string' && /^[0-9a-f]{64}$/.test
   ['waiting', 'active', 'stopped', 'old'].includes(k.state) && code(k.reason) && time(k.endsAt) && time(k.lastUse) &&
   command(k.install, install) && command(k.remove, remove)
 const validValue = (v: CiValue) => /^[A-Z0-9_]{1,512}$/.test(v.name) && ['variable', 'secret'].includes(v.kind) && text(v.value, 4096)
-// A person or GitHub wrote some of it. asText makes it safe to show.
-const longText = (s: unknown) => typeof s === 'string' && s.length <= 1 << 20
+// A file is copied as it is, so it can hold nothing that a person would not see.
+const file = (s: unknown) => typeof s === 'string' && s.length <= 1 << 20 && s.split('\n').every((line) => text(line.replaceAll('\t', ' '), 1 << 20))
 const workflowPath = (s: unknown) => s === '' || typeof s === 'string' && /^\.github\/workflows\/[A-Za-z0-9._-]{1,255}$/.test(s)
-const validForm = (f: CiForm) => list(f.values, 10, validValue) && longText(f.workflow) && workflowPath(f.workflowPath)
+const validForm = (f: CiForm) => list(f.values, 10, validValue) && file(f.workflow) && workflowPath(f.workflowPath)
 export const validPush = (p: unknown): p is CiPush => {
   const x = p as CiPush
   return !!x && typeof x === 'object' && (x.jobId === undefined || validID(x.jobId)) && validID(x.environmentId) && text(x.domain, 253) &&
@@ -56,8 +56,8 @@ export const validPush = (p: unknown): p is CiPush => {
 export const validCiAccess = (x: CiAccess) => !!x && ['image', 'files'].includes(x.kind) && text(x.host, 253) &&
   Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 && list(x.keys, 1000, validKey) &&
   validForm(x) && code(x.workflowReason) && maybe(x.environment, 253) &&
-  (x.repository === undefined || !!x.repository && validForm(x.repository)) && longText(x.branch) &&
-  (x.files === undefined || list(x.files, 20, (f) => text(f.path, 255) && longText(f.text))) && typeof x.runCommands === 'boolean' &&
+  (x.repository === undefined || !!x.repository && validForm(x.repository)) && typeof x.branch === 'string' &&
+  (x.files === undefined || list(x.files, 20, (f) => text(f.path, 255) && file(f.text))) && typeof x.runCommands === 'boolean' &&
   maybe(x.noBackup) && (x.last === undefined || validPush(x.last)) && time(x.lastUse) && code(x.reason) && code(x.ssh) && command(x.upgradeCommand, upgrade)
 export const validCiKeys = (x: CiKeyList) => !!x && command(x.upgradeCommand, upgrade) && code(x.ssh) &&
   list(x.items, 10000, (k) => validKey(k) && validID(k.environmentId) && text(k.domain, 253))

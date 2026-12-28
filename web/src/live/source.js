@@ -25,6 +25,7 @@ import { siteData } from './data.js'
 import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
+import { ciPage } from './ci.js'
 import { keepOps, siteOps } from './ops.js'
 import { sitePhp } from './php.js'
 import { chosenFiles, forgetFiles, stagingFiles } from './staging.js'
@@ -517,6 +518,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
+  ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
@@ -1192,7 +1194,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   }
 
   function sync() {
-    const hash = decodeURIComponent(route.hash.slice(1))
+    const [hash, part] = /^#deployments\/ci(\/commands)?$/.test(route.hash) ? ['deployments', route.hash] : [decodeURIComponent(route.hash.slice(1)), '']
+    s.ci.page = route.name === 'site' && !!part
+    s.ci.focus = part.endsWith('/commands')
+    s.ci.dialog = null
     s.sid = route.name === 'site' ? String(route.params.id) : 0
     s.area = route.name === 'site' ? 'site' : ['server', 'activity', 'job'].includes(route.name) ? 'server' : 'sites'
     if (route.name === 'sites' && (hash === 'add-site' || hash.startsWith('add-site/'))) {

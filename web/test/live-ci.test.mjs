@@ -1,0 +1,223 @@
+// The page Set up CI of a live site and the keys of the whole server, run as
+// the console runs them. Only the API is a stand-in.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import { nextTick, reactive, ref } from 'vue'
+
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+  server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+after(() => vite.close())
+globalThis.document = { hidden: false }
+const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
+const { ciPage } = await vite.ssrLoadModule('/src/live/ci.js')
+const { Failure } = await vite.ssrLoadModule('/src/api.ts')
+
+const [shop, job, other] = [1, 2, 3].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
+const digest = 'd'.repeat(64)
+const publicKey = 'ssh-ed25519 ' + 'A'.repeat(68)
+const print = (c) => 'SHA256:' + c.repeat(43)
+const key = (c, state, more = {}) => ({ id: c.repeat(64), name: 'key-' + c, fingerprint: print(c.toUpperCase()), state, ...more })
+const form = { values: [{ name: 'DEPLOY_HOST', kind: 'variable', value: '192.0.2.1' }], workflow: 'name: x', workflowPath: '.github/workflows/keelstead-shop.test.yml' }
+const access = (more = {}) => ({ kind: 'files', host: '192.0.2.1', port: 22, keys: [key('a', 'active'), key('b', 'stopped', { reason: 'went_online' }), key('c', 'old', { name: '' })], ...form, environment: 'shop.test', repository: form, branch: '', runCommands: false, ...more })
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+const settled = async (check, tries = 1000) => { for (let i = 0; i < tries && !check(); i++) await wait(10); assert(check(), 'timed out') }
+
+async function openConsole(t, { page = access(), more = {}, s: state = {} } = {}) {
+  const api = { page, sent: [], asked: [], reads: [], lose: 0, refuse: {}, plans: {}, job: { state: 'succeeded', resultCode: 'complete' }, keys: { items: [{ ...key('a', 'active'), environmentId: shop, domain: 'shop.test' }, { ...key('d', 'stopped'), environmentId: other, domain: 'other.test' }] } }
+  globalThis.fetch = async (url) => {
+    const path = String(url).replace('/api/v1/', '').replace('environments/' + shop + '/', '')
+    api.reads.push(path)
+    if (path.startsWith('jobs/')) return Response.json({ id: job, operation: api.operation, waitCode: 'none', environmentId: api.of || shop, siteActive: true, domain: 'shop.test', revision: 7, scope: 'site', ...api.job })
+    if (path === 'server/settings') return Response.json({ version: 'v0.4.6', inventorySchema: 32, queueSchema: 7, recovery: 'confirmed' })
+    const x = path === 'server/ci' ? api.keys : path === 'ci/access' ? api.page : new Failure(404)
+    return x instanceof Failure ? Response.json({ code: x.code }, { status: x.status }) : Response.json(structuredClone(x))
+  }
+  const record = () => keepOps({ id: shop, name: 'shop.test', rev: 7, type: 0, container: true, detailLoaded: true, db: [], settings: {}, workers: [], ...more })
+  const curr = ref(record())
+  const s = reactive({ login: false, sid: shop, area: 'site', page: 'Deployments', tab: '', projects: {}, sites: [], ...state })
+  const c = {
+    used: ref(0), domains: ref([]), site: ref({ id: shop }), refreshed: 0, idle: () => false, lookupFailure() {},
+    async refresh() { this.refreshed++; curr.value = record() },
+    async ciRequest(action, id, signal, body) {
+      api.asked.push([action, JSON.parse(JSON.stringify(body)), id])
+      if (api.lose-- > 0) throw new Failure()
+      if (api.refuse[action]) throw api.refuse[action]
+      return structuredClone(await api.answer?.(action, body) || api.page)
+    },
+    async applicationRequest(action, id, signal, body, sent) {
+      api.sent.push([action + (sent ? '!' : ''), JSON.parse(JSON.stringify(body)), id])
+      if (action === 'reauth') { if (body.password === 'wrong') throw new Failure(403, 'reauth_denied'); return }
+      if (!sent) return { action, domain: id === other ? 'other.test' : 'shop.test', revision: 7, publish: false, requires: ['password'], planDigest: digest, ...api.plans[action] }
+      api.operation = action
+      return { jobId: job }
+    }
+  }
+  const pushed = [], guards = []
+  const router = { push: async (to) => { pushed.push(to) }, beforeEach: (f) => { guards.push(f) } }
+  siteOps({ s, c, curr })
+  ciPage({ s, router })
+  t.after(async () => { s.login = true; await nextTick() })
+  await wait(5)
+  if (s.area === 'site') await settled(() => !curr.value.ci.loading)
+  return { s, c, curr, api, pushed, guards, m: curr.value.ci }
+}
+
+test('the page of CI has its keys at once and survives a refresh', async (t) => {
+  const { s, c, curr, m, api } = await openConsole(t)
+  assert.deepEqual(m.keys.map((k) => [k.name, k.state, k.siteId, k.siteName]), [['key-a', 'active', shop, 'shop.test'], ['key-b', 'stopped', shop, 'shop.test'], ['Key CCCCCCCC', 'old', shop, 'shop.test']])
+  assert.deepEqual([m.locked, m.reason, m.runCommands, m.host], ['', '', false, '192.0.2.1'])
+  // What was read stays while the next read is on its way, and when it fails.
+  api.page = new Failure(503, 'unavailable')
+  await c.refresh()
+  await wait(20)
+  assert.equal(curr.value.ci, m)
+  assert.deepEqual([m.loading, m.keys.length, m.unread], [false, 3, false])
+  s.login = true
+  assert.equal(curr.value.ci, undefined)
+})
+test('a page that was never read says so, and names no command that an older inventory refuses', async (t) => {
+  const { s, m } = await openConsole(t, { page: new Failure(503, 'unavailable') })
+  assert.deepEqual([m.unread, m.keys.length], [true, 0])
+  assert.match(m.locked, /Could not read/)
+  s.login = true
+  const old = await openConsole(t, { page: access({ values: [], keys: [], host: '', port: 0, workflow: '', workflowPath: '', repository: undefined, environment: undefined, reason: 'upgrade_needed', upgradeCommand: 'keelstead inventory upgrade --to=34' }) })
+  assert.equal(old.m.lockCommand, 'keelstead inventory upgrade --to=33')
+  assert.match(old.m.locked, /newer inventory/)
+  old.s.login = true
+  const proxy = await openConsole(t, { more: { container: false, type: 4 } })
+  assert.equal(proxy.m.reason, 'proxy')
+  assert(!proxy.api.reads.includes('ci/access'))
+})
+test('a new key is sent again after a lost answer, and only with its public half', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  const made = key('e', 'waiting', { name: 'github', install: "keelstead ci install shop.test --key='" + publicKey + "'", endsAt: '2026-12-29T10:00:00Z' })
+  api.answer = async () => (api.page = access({ keys: [made, ...access().keys] }))
+  api.lose = 2
+  const work = s.ci.create(curr.value, { name: 'github', publicKey }, false)
+  assert(m.busy)
+  assert.equal(await work, true)
+  assert.deepEqual(api.asked, Array(3).fill(['add', { name: 'github', publicKey }, shop]))
+  assert.deepEqual([m.created, m.keys[0].id, m.keys[0].manual, m.busy, m.error], [made.id, made.id, false, false, ''])
+  // One that came from a terminal is marked, so its owner is not asked for it.
+  const pasted = await s.ci.create(curr.value, { name: 'github', publicKey }, true)
+  assert(pasted && m.keys[0].manual)
+})
+test('a key that nobody confirmed is never shown as made', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  api.lose = 9
+  assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+  assert.match(m.error, /Could not confirm the new key/)
+  assert.deepEqual([m.created, m.busy], ['', false])
+  api.lose = 0
+  for (const [code, says] of [['key_known', /already used/], ['too_many_waiting', /5 keys wait/], ['not_online', /first version online yourself/]]) {
+    api.refuse.add = new Failure(409, code)
+    assert.equal(await s.ci.create(curr.value, { name: 'github', publicKey }, false), false)
+    assert.match(m.error, says)
+  }
+})
+test('stopping needs no password, allowing again does', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  s.ci.confirm(curr.value, 'stop', m.keys[0])
+  assert.deepEqual([s.ci.dialog.title, s.ci.dialog.password, s.ci.dialog.site], ['Stop key-a?', false, 'shop.test'])
+  api.answer = async () => (api.page = access({ keys: [key('a', 'stopped')] }))
+  await s.ci.dialog.send({})
+  assert.deepEqual(api.asked, [['stop', { keyId: 'a'.repeat(64) }, shop]])
+  assert.deepEqual([s.ci.dialog.done, s.ci.dialog.busy, m.keys[0].state], ['key-a stopped.', false, 'stopped'])
+  api.plans['ci-allow'] = { ciKey: { id: 'a'.repeat(64), name: 'key-a', fingerprint: print('A') } }
+  s.ci.confirm(curr.value, 'allow', m.keys[0])
+  await s.ci.dialog.send({ password: 'wrong' })
+  assert.match(s.ci.dialog.error, /Password incorrect/)
+  assert.equal(api.sent.some(([a]) => a === 'ci-allow!'), false)
+  api.page = access()
+  await s.ci.dialog.send({ password: 'long password' })
+  assert.deepEqual(api.sent.at(-1), ['ci-allow!', { keyId: 'a'.repeat(64), expectedRevision: 7, planDigest: digest }, shop])
+  assert.deepEqual([s.ci.dialog.done, m.keys[0].state], ['key-a allowed again.', 'active'])
+  assert(!JSON.stringify(s.ci).includes('long password'))
+})
+test('a key that changed since the dialog opened is not allowed', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  api.plans['ci-allow'] = { ciKey: { id: 'b'.repeat(64), reason: '' } }
+  s.ci.confirm(curr.value, 'allow', m.keys[1]) // It says that a push now reaches every visitor.
+  await s.ci.dialog.send({ password: 'long password' })
+  assert.match(s.ci.dialog.error, /changed/)
+  assert(!api.sent.some(([a]) => a === 'ci-allow!'))
+})
+test('the switch of a copy says that there is no backup, and turning it off is direct', async (t) => {
+  const words = 'Keelstead makes no backup of a staging copy.'
+  const { s, curr, m, api } = await openConsole(t, { page: access({ noBackup: words }) })
+  s.ci.confirm(curr.value, 'enable')
+  assert.equal(s.ci.dialog.noBackup, words)
+  // The review must say the same.
+  await s.ci.dialog.send({ password: 'long password' })
+  assert.match(s.ci.dialog.error, /changed/)
+  api.plans['ci-commands-on'] = { noBackup: words }
+  api.page = access({ noBackup: words, runCommands: true })
+  await s.ci.dialog.send({ password: 'long password' })
+  assert.deepEqual([m.runCommands, s.ci.dialog.done], [true, 'CI can run saved commands.'])
+  s.ci.confirm(curr.value, 'disable')
+  assert.equal(s.ci.dialog.password, false)
+  api.page = access({ noBackup: words })
+  await s.ci.dialog.send({})
+  assert.deepEqual([api.asked.at(-1)[0], m.runCommands], ['commands-off', false])
+})
+test('the address is saved for itself, and a refusal stays beside it', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  api.refuse.address = new Failure(400, 'invalid', 0, '', 'host')
+  await s.ci.setAddress(curr.value, { host: 'x', port: 22 })
+  assert.deepEqual([m.addressError, m.error], ['Check this field.', ''])
+  api.refuse = {}
+  api.page = access({ host: 'deploy.test', port: 2222 })
+  await s.ci.setAddress(curr.value, { host: 'deploy.test', port: 2222 })
+  assert.deepEqual([m.addressError, m.host, m.port], ['', 'deploy.test', 2222])
+  await s.ci.discard(curr.value, { ...key('e', 'waiting') })
+  assert.deepEqual([api.asked.at(-1), m.done], [['discard', { keyId: 'e'.repeat(64) }, shop], 'Waiting key discarded.'])
+})
+test('the last push is text, with the sentence of its exact code', async (t) => {
+  const last = { environmentId: shop, domain: 'shop.test', commit: 'a'.repeat(40), state: 'failed', reason: 'needs_operator', message: 'Somebody has to look.', code: 'migration_doubt', command: 'x\u202ey', sentAt: '2026-12-28T10:00:00Z' }
+  const { m } = await openConsole(t, { page: access({ last }) })
+  assert.deepEqual([m.last.commit, m.last.command], ['aaaaaaa', 'x�y'])
+  assert.match(m.last.why, /last migration failed/)
+})
+test('the open page follows a waiting key', async (t) => {
+  const waiting = access({ keys: [key('a', 'waiting')] })
+  const x = await openConsole(t, { page: waiting })
+  const reads = () => x.api.reads.filter((p) => p === 'ci/access').length
+  x.s.ci.page = true
+  await settled(() => reads() >= 2)
+  x.api.page = access()
+  await settled(() => x.m.keys[0].state === 'active')
+})
+test('all keys of the server, also of a site that is not open', async (t) => {
+  const { s, api, pushed } = await openConsole(t, { s: { area: 'server', page: 'Settings', tab: 'CI access', sid: 0 } })
+  await settled(() => !s.ci.loading)
+  assert.deepEqual(s.ci.keys.map((k) => [k.siteId, k.siteName, k.state]), [[shop, 'shop.test', 'active'], [other, 'other.test', 'stopped']])
+  api.plans['ci-allow'] = { ciKey: { id: 'd'.repeat(64) } }
+  api.of = other
+  s.ci.confirm({ id: other, name: 'other.test', rev: 3 }, 'allow', s.ci.keys[1])
+  await s.ci.dialog.send({ password: 'long password' })
+  assert.equal(s.ci.dialog.done, 'key-d allowed again.')
+  await s.ci.open({ id: other }, true)
+  assert.deepEqual(pushed, [{ name: 'site', params: { id: other }, hash: '#deployments/ci/commands' }])
+  // A read that fails keeps the list, and says so.
+  api.keys = new Failure(503, 'unavailable')
+  s.tab = ''; await nextTick(); s.tab = 'CI access'
+  await settled(() => s.ci.error)
+  assert.equal(s.ci.keys.length, 2)
+})
+test('leaving the page asks first, also with the buttons of the browser', async (t) => {
+  const { s, guards, pushed } = await openConsole(t)
+  const [guard] = guards
+  const to = { fullPath: '/server' }, from = { fullPath: '/environments/1#deployments/ci' }
+  s.ci.page = true
+  assert.notEqual(guard(to, from), false)
+  let next
+  s.ci.beforeLeave = (go) => { next = go; return true }
+  assert.equal(guard(to, from), false)
+  assert.notEqual(guard(from, from), false)
+  next()
+  assert.deepEqual(pushed, ['/server'])
+  // The end of the session never waits for an answer.
+  s.login = true
+  assert.notEqual(guard(to, from), false)
+})

@@ -1,6 +1,7 @@
 // What the commands of one deployment did. The output is text and stays text.
 import { validID, type Job } from './api.ts'
 import { validPush } from './ci.ts'
+import { jobResult, unnamed } from './presentation.ts'
 import { asText } from './files.ts'
 
 const states = ['waiting', 'running', 'done', 'skipped', 'command_failed', 'command_timeout', 'command_unknown', 'program_missing']
@@ -25,8 +26,13 @@ const valid = (c: any): c is CommandRow => !!c && Number.isSafeInteger(c.positio
 
 export type CommandJob = Partial<Job> & { operation: string; revision?: number; safetyBackup?: string; commands?: unknown }
 // What CI sent and why it stopped. The server has a sentence for each reason.
-export const pushView = (p: unknown) => !validPush(p) ? null
-  : { ...p, commit: asText(p.commit, 7), image: asText(p.image), message: asText(p.message), command: asText(p.command, 4096), noBackup: asText(p.noBackup) }
+export function pushView(p: unknown) {
+  if (!validPush(p)) return null
+  const message = asText(p.message), said = p.code ? jobResult('failed', p.code, 'update') : ''
+  // The sentence of the exact code, unless the first one says it already.
+  const why = said === unnamed || p.code === p.reason || message.startsWith(p.code + '. ') ? '' : said
+  return { ...p, commit: asText(p.commit, 7), image: asText(p.image), message, why, command: asText(p.command, 4096), noBackup: asText(p.noBackup) }
+}
 export function commandResult(job: CommandJob) {
   const sent = Array.isArray(job.commands) ? job.commands : []
   const rows = sent.length <= 21 && sent.every(valid) ? sent as CommandRow[] : []
