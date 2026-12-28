@@ -196,13 +196,18 @@ the table:
 - `workflowReason` replaces a workflow that cannot be written. `files` are the
   files that an image needs beside the workflow. `ssh` is why the server takes
   no new key now. The keys that work stay.
-- `last` is what CI sent last: state (running, done or failed), commit, sentAt,
-  message, code, why, command, noBackup and jobId. `check` is the refusal of the
+- `last` is what CI sent last: state (running, done or failed), keyName (empty
+  if the key has no name), commit, sentAt, message, code, why, command, noBackup and jobId. `check` is the refusal of the
   file check, for fileRefusal. CiPush shows them on the page of CI, in
   CommandResults, and in Deployments if the push never became a job.
 - `noBackup` is the sentence of a staging copy, which gets no backup. It
   replaces the one about backups at the switch and in its confirmation.
 - `addressError` is the refusal of a new address. What was typed stays.
+- `makeKey` and `addKey` come with a callback for a key that was not added. It
+  gets `'unknown'` if the server can have the key, `'known'` if it had it before
+  and it waits no longer, or `false`. After `'unknown'` the component keeps the
+  private key and sends the same key again.
+- `stale` says that the page can be old, because several reads failed.
 - A model of PHP settings can have `note`, why there are no values to edit: a
   finished image, no version online yet, or a failed read.
 - DeploymentDialog and ApplicationDialog show PhpReview for every rollback and

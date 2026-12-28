@@ -112,12 +112,12 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | An answer | `stale_plan` | The site or the key changed. Nothing was done. Try again. | None |
 | An answer | `too_many_waiting`, `too_many_keys` | 5 keys wait, or 10 are active. Discard or stop one. | None |
 | An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
-| An answer | `unavailable` | The change was not made. After **Add**: without an entry in the log, no key is added. | `keelstead doctor` |
+| An answer | `unavailable`, or none at all | The page says that it could not confirm the change, and reads again what is saved, because the server can fail after it saved a change. After **Make key**, press it again: the same key is sent, and Keelstead adds it only once. Before **Allow again** or the switch sends anything, the sentence is: The change was not made. | `keelstead doctor` |
 | The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | The workflow | `branch_name` in `workflowReason` | The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
 
-**The last push.** The page shows when CI deployed last, the commit that CI reported, and how it ended. If a push stopped, it gives the sentence that CI got and the exact reason, for example which file of the archive cannot be used. **Deployments** shows the same: a push that became a job stands there with its stages and commands, like every other job, and also in **Activity** with the source **CI**. A push that was refused before stands beside **Set up CI**.
+**The last push.** The page shows when CI deployed last, the name of the key, the commit that CI reported, and how it ended. A key keeps its name here after it is removed, and one that was installed by hand has none. If a push stopped, it gives the sentence that CI got and the exact reason, for example which file of the archive cannot be used. **Deployments** shows the same: a push that became a job stands there with its stages and commands, like every other job, and also in **Activity** with the source **CI**. A push that was refused before stands beside **Set up CI**.
 
 The reasons under `ssh` stop only a new key: `ci install` refuses with the same sentence and changes nothing. Keys that are installed keep working, and the page still lists them, stops them and shows how to remove them. If the settings cannot be read, it looks in root's usual files.
 
