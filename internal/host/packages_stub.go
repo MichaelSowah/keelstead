@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"errors"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
@@ -18,6 +19,7 @@ import (
 // folder of root with the unpacked project.
 type packageRequest struct {
 	Site    site.Site
+	Origin  string // As in FileSource.
 	Project string
 	Image   engine.PHPImage
 	Job     string
@@ -35,8 +37,14 @@ type packageReport struct {
 	Plugins, Scripts []string
 }
 
+// errCIPackages means that a check let files of CI through that need Composer.
+var errCIPackages = errors.New("Composer never runs for files that CI sent")
+
 // installPackages adds the checked vendor folder to the draft.
 func (m SiteManager) installPackages(ctx context.Context, d *tree.Draft, in packageRequest, step func(string)) (packageReport, error) {
+	if in.Origin == "ci" {
+		return packageReport{}, errCIPackages
+	}
 	if m.tools.packages != nil {
 		return m.tools.packages(ctx, d, in, step)
 	}

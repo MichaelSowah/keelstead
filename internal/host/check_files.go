@@ -64,6 +64,9 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	}
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
+		if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
+			return nil, errors.Join(agent.Refusal("vendor_missing"), errors.New("files from CI need the complete vendor folder"))
+		}
 		packages = p.Has("composer.json") && !sent
 		if packages && !p.Has("composer.lock") {
 			return nil, errors.Join(agent.Refusal("lock_missing"), errors.New("composer.lock is missing; add it to the project, or send the vendor folder"))
@@ -143,7 +146,7 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	// Composer needs to know which site this is. The rest of it, variables too,
 	// is nobody's business there.
 	s := site.Site{ID: r.site.ID, ApplicationID: r.site.ApplicationID, EnvironmentName: r.site.EnvironmentName, ServerID: r.site.ServerID}
-	in := packageRequest{Site: s, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
+	in := packageRequest{Site: s, Origin: r.rec.Origin, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
 		Hosts: func(ctx context.Context, host string) (packageAccess, bool, error) {
 			a, user, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
 			if err != nil || a.ID == "" {
