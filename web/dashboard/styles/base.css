@@ -1966,7 +1966,6 @@ button.siteRow:hover {
   .root {
     --space: 16px;
   }
-  .topbar .brand span,
   .accountbtn strong {
     display: none;
   }
