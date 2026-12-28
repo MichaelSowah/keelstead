@@ -7,8 +7,8 @@ export const databaseNote = (listed) =>
     ? 'This site does not use its Keelstead database now. If it uses its own database connection, Keelstead has no backup of that database.'
     : 'Keelstead has no database for this site. If it uses its own database connection, Keelstead has no backup of that database.'
 // Beside a data command that ended well before with the same version.
-export const finishedNote = (text, promotion = false) => 'Already finished for this version: ' + text + '. ' +
-  (promotion ? 'Promoting again runs it again.' : 'It runs again with this deployment. Leave it out if it must not run twice.')
+export const finishedNote = (text, { choose = false, promotion = false }) => 'Already finished for this version: ' + text + '. ' +
+  (promotion ? 'Promoting again runs it again.' : 'It runs again with this deployment.' + (choose ? ' Leave it out if it must not run twice.' : ''))
 export const laravelMigration = 'php artisan migrate --force'
 // The same characters and rules as CommandWords in internal/site/command.go.
 // Only a space and a tab separate words, and nothing invisible gets through.

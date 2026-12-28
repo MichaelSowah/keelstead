@@ -22,7 +22,7 @@ defineEmits(['include', 'backup', 'review'])
       :label="(cmd.fileCommand?'File command '+cmd.position:cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
       @update:model-value="$emit('include', i, $event)"
     />
-    <small v-if="cmd.finished && cmd.include" role="status">{{ finishedNote(cmd.text) }}</small>
+    <small v-if="cmd.finished && cmd.include" role="status">{{ finishedNote(cmd.text, { choose: true }) }}</small>
     </template>
     <UCheckbox
       label="Back up first"

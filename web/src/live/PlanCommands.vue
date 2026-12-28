@@ -16,10 +16,10 @@ const name = (cmd) => cmd.migration ? 'Migration' : (cmd.fileCommand ? 'File com
       <template v-for="cmd in review.commands" :key="name(cmd)">
       <UCheckbox class="choice" :disabled="disabled || !review.approved || cmd.fileCommand" :model-value="cmd.include"
         :label="name(cmd) + ' · ' + cmd.text" @update:model-value="$emit('include', cmd.position, $event)" />
-      <small v-if="cmd.finished && cmd.include">{{ finishedNote(cmd.text) }}</small>
+      <small v-if="cmd.finished && cmd.include">{{ finishedNote(cmd.text, { choose }) }}</small>
       </template>
     </template>
-    <p v-for="cmd in choose ? [] : review.commands" :key="name(cmd)">{{ name(cmd) }} · <code>{{ cmd.text }}</code><small v-if="promotion && cmd.finished"><br />{{ finishedNote(cmd.text, true) }}</small></p>
+    <p v-for="cmd in choose ? [] : review.commands" :key="name(cmd)">{{ name(cmd) }} · <code>{{ cmd.text }}</code><small v-if="cmd.finished"><br />{{ finishedNote(cmd.text, { promotion }) }}</small></p>
     <p v-if="review.retryMigration" class="caution">The previous migration failed or its result is unknown. Check your database before trying again.</p>
   </section>
 </template>

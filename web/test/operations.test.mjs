@@ -194,8 +194,8 @@ test('needs attention takes the fresher answer about failing jobs', () => {
   assert.deepEqual(failingJobs({}), [])
 })
 test('the update names the database only when the commands get it', () => {
-  assert.equal(finishedNote('php a'), 'Already finished for this version: php a. It runs again with this deployment. Leave it out if it must not run twice.')
-  assert.equal(finishedNote('php a', true), 'Already finished for this version: php a. Promoting again runs it again.')
+  assert.equal(finishedNote('php a', { choose: true }), 'Already finished for this version: php a. It runs again with this deployment. Leave it out if it must not run twice.')
+  assert.equal(finishedNote('php a', { promotion: true }), 'Already finished for this version: php a. Promoting again runs it again.')
   assert.match(databaseNote(true), /does not use its Keelstead database now.*If it uses its own.*no backup/)
   assert.match(databaseNote(false), /no database for this site.*If it uses its own.*no backup/)
 })
