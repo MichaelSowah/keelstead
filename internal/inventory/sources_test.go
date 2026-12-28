@@ -6,6 +6,7 @@ package inventory
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -74,6 +75,11 @@ func TestPreparedFiles(t *testing.T) {
 	}
 	workerCheck(t, s.DropPrepared(ids...))
 	if list, err = s.PreparedFiles(ctx, ""); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	named := Prepared{ID: uuid.NewString(), Origin: "github", Revision: strings.Repeat("c", 40), Name: "acme/shop", Folder: "backend", Image: "x", Size: 9, SHA256: digestOf("1"), Files: digestOf("a"), Report: "{}"}
+	workerCheck(t, s.SavePrepared(shop, named))
+	if list, err = s.PreparedFiles(ctx, shop.ID); err != nil || len(list) != 1 || list[0].Name != "acme/shop" || list[0].Folder != "backend" || list[0].Image != "x" {
 		t.Fatal(list, err)
 	}
 	good := Prepared{ID: uuid.NewString(), Origin: "zip", Image: shopImage + digestOf("f"), Size: 9, SHA256: digestOf("1"), Files: digestOf("a"), Report: "{}"}

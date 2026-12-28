@@ -134,10 +134,9 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	if err := r.step("packages"); err != nil {
 		return err
 	}
-	used := map[string]bool{}
 	in := packageRequest{Site: r.site, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
 		Hosts: func(ctx context.Context, host string) (packageAccess, bool, error) {
-			a, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
+			a, user, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
 			if err != nil || a.ID == "" {
 				return packageAccess{}, false, err
 			}
@@ -145,23 +144,12 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 				clear(token)
 				return packageAccess{}, false, agent.Refusal("two_factor_required")
 			}
-			used[a.ID] = true
-			return packageAccess{User: a.Username, Secret: token}, true, nil
+			if !slices.Contains(r.rec.Access, a.ID) {
+				r.rec.Access = append(r.rec.Access, a.ID)
+			}
+			return packageAccess{User: user, Secret: token}, true, nil
 		}}
 	got, err := r.m.installPackages(ctx, draft, in, func(string) { r.tell() })
-	if r.site.ID != "" {
-		r.m.host.noteAccess(ctx, func(all map[string]accessNote) {
-			for id, n := range all {
-				n.Sites = slices.DeleteFunc(n.Sites, func(s string) bool { return s == r.site.ID })
-				all[id] = n
-			}
-			for id := range used {
-				n := all[id]
-				n.Sites = append(n.Sites, r.site.ID)
-				all[id] = n
-			}
-		})
-	}
 	if err != nil {
 		return err
 	}

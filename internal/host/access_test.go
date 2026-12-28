@@ -125,7 +125,7 @@ func TestAccessLifecycle(t *testing.T) {
 	if out != (agent.Result{State: agent.Failed, Info: "token_refused"}) || !slices.Equal(p.Sites, []string{x.domain}) {
 		t.Fatal(out, p.Sites)
 	}
-	if a, token, err := x.savedAccess(t.Context(), "github", "Acme"); err != nil || a.ID != hub.ID || string(token) != registryToken {
+	if a, _, token, err := x.savedAccess(t.Context(), "github", "Acme"); err != nil || a.ID != hub.ID || string(token) != registryToken {
 		t.Fatal(a, err)
 	}
 	in.Secret = []byte(registryToken)
@@ -137,7 +137,7 @@ func TestAccessLifecycle(t *testing.T) {
 	if _, out = x.change(t, "access-replace", bare); out != complete {
 		t.Fatal(out)
 	}
-	if a, token, err := x.savedAccess(t.Context(), "composer", "repo.example.com"); err != nil || a.ID != repo.ID || a.Token || token != nil {
+	if a, _, token, err := x.savedAccess(t.Context(), "composer", "repo.example.com"); err != nil || a.ID != repo.ID || a.Token || token != nil {
 		t.Fatal(a, err)
 	}
 	for _, id := range []string{hub.ID, repo.ID, open.ID} {
@@ -222,6 +222,10 @@ func TestAccessRefusals(t *testing.T) {
 			t.Fatal(bad, err)
 		}
 	}
+	// A user name without a token would open nothing.
+	if _, _, err := x.ManagementDeployment(t.Context(), "", "access-add", composerSecret("repo.example.com", "ada", "")); planCode(err) != "invalid" {
+		t.Fatal(err)
+	}
 	noToken(t, labRoot(x.SiteManager), x.saved(t))
 }
 
@@ -249,15 +253,15 @@ func planCode(err error) string {
 func TestAccessInBackups(t *testing.T) {
 	x := newSourceLab(t)
 	x.change(t, "access-add", gitHubSecret("acme", registryToken))
-	x.change(t, "access-add", composerSecret("repo.example.com", "ada", registryToken))
+	x.change(t, "access-add", composerSecret("repo.example.com", "marker-user", registryToken))
 	for _, scope := range []string{x.domain, ""} {
 		r, _, data := openBackup(t, x.SiteManager, x.key, scope)
 		if has := bytes.Contains(data, []byte("repo.example.com")); has != (scope == "") {
 			t.Errorf("backup of %q names the package host: %v", scope, has)
 		}
-		for _, form := range testutil.Encoded("ada", registryToken) {
-			if form != "ada" && bytes.Contains(data, []byte(form)) {
-				t.Errorf("backup of %q holds the token", scope)
+		for _, form := range append(testutil.Encoded("marker-user", registryToken), "marker-user") {
+			if bytes.Contains(data, []byte(form)) {
+				t.Errorf("backup of %q holds the user name or the token", scope)
 			}
 		}
 		if scope != "" {
@@ -268,8 +272,11 @@ func TestAccessInBackups(t *testing.T) {
 		must(t, err)
 		_, err = run(plan.Confirmation)
 		must(t, err)
-		if a, token, err := target.savedAccess(t.Context(), "github", "acme"); err != nil || !a.Token || string(token) != registryToken {
+		if a, _, token, err := target.savedAccess(t.Context(), "github", "acme"); err != nil || !a.Token || string(token) != registryToken {
 			t.Fatal(a, err)
+		}
+		if a, user, token, err := target.savedAccess(t.Context(), "composer", "repo.example.com"); err != nil || user != "marker-user" || string(token) != registryToken {
+			t.Fatal(a, user, err)
 		}
 	}
 }

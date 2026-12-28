@@ -46,7 +46,7 @@ type commitAnswer struct {
 // and may be used. While GitHub refuses requests, none is sent.
 func (m SiteManager) ask(ctx context.Context, repository string, secrets bool, run func(c github.Client, token string) error) error {
 	owner, _, _ := strings.Cut(repository, "/")
-	a, token, err := m.savedAccess(ctx, inventory.AccessGitHub, owner)
+	a, _, token, err := m.savedAccess(ctx, inventory.AccessGitHub, owner)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (m SiteManager) ask(ctx context.Context, repository string, secrets bool, r
 	}
 	err = run(m.gitHub(), string(token))
 	if a.Token {
-		m.host.checkedAccess(ctx, a.ID, err)
+		m.checkedAccess(ctx, a, err)
 	}
 	var refused *github.Error
 	if errors.As(err, &refused) && refused.Code == github.RateLimited {

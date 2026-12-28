@@ -71,7 +71,7 @@ const schema29Hash = "721247a3c39c1beb212e5205a42591c873888ca7fbfcc48c87f103d2a8
 const schema30Hash = "b50ebd96f104c95b05ecd41da92bf72e55d2a07d0126aec9917ee9ca71db04e3"
 const schema31Hash = "adaf7c8f1cc7a418bac302000a2cdb92a0f8b9ccf331f99e770889df0dcf9044"
 const schema32Hash = "41d3f73541a5a13ced975491819f15c8b5e0128db2946d9176374db705bf41be"
-const schema33Hash = "63876628886ffed7af5425801257e0488f776a7d209731f7ed28f9d53a750960"
+const schema33Hash = "043cdfa4a891a3294a9bdf154ae0d4c9cf1ed656b52a79b9ac2d68f4f54803d3"
 
 var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash}
 

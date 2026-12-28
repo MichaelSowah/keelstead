@@ -28,6 +28,8 @@ type Code struct {
 	// Origin is zip, github or ci, and Revision the commit if there is one.
 	Origin   string `json:"origin"`
 	Revision string `json:"revision,omitempty"`
+	// Name is the ZIP, or the repository of the commit.
+	Name string `json:"name,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`

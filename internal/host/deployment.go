@@ -96,7 +96,7 @@ func codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision}
+	return &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
 }
 
 func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, op string, in management.Selection) (management.DeploymentPlan, error) {

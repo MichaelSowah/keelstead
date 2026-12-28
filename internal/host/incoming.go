@@ -18,7 +18,6 @@ import (
 //
 //	<parent of sites>/incoming/upload-<id>/   a ZIP that the browser is sending
 //	<parent of sites>/incoming/check-<id>/    one check: its record and its archive
-//	<parent of sites>/incoming/access.json    the last use of access secrets
 //
 // Only root can enter it. Nothing in it belongs to a site or to a backup, and
 // everything in it ends after 24 hours.

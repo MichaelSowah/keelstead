@@ -60,6 +60,16 @@ type checkRecord struct {
 	Files string `json:",omitempty"`
 	// Example are the names in .env.example.
 	Example []string `json:",omitempty"`
+	// Access are the IDs of the package hosts that Composer asked for.
+	Access []string `json:",omitempty"`
+}
+
+// name is what the history shows beside the commit or instead of it.
+func (r checkRecord) name() string {
+	if r.Origin == "github" {
+		return r.From.Repository
+	}
+	return r.View.File
 }
 
 // checkOrder is what somebody asked for, with the facts of the site.
@@ -602,7 +612,7 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	old, list := r.old, r.oldList
-	r.rec.Size, r.rec.SHA256, r.rec.Example = old.Size, old.SHA256, old.Example
+	r.rec.Size, r.rec.SHA256, r.rec.Example, r.rec.Access = old.Size, old.SHA256, old.Example, old.Access
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
 	for _, n := range old.View.Notices {
@@ -649,7 +659,8 @@ func (r *checkRun) keep(ctx context.Context, publish func(context.Context) (stri
 		if err = takesFiles(db, s); err != nil {
 			return err
 		}
-		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Image: ready.Image, Size: ready.Size, SHA256: ready.SHA256, Files: files, Report: string(report)})
+		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Name: ready.name(), Folder: ready.From.Folder, Image: ready.Image,
+			Size: ready.Size, SHA256: ready.SHA256, Files: files, Report: string(report), Access: ready.Access})
 	})
 }
 

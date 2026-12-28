@@ -154,7 +154,7 @@ func TestCheckOfACommit(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	rows := x.prepared(t)
-	if len(rows) != 1 || rows[0].ID != c.ID || rows[0].Revision != id || rows[0].Origin != "github" || rows[0].SHA256 == "" || rows[0].Size == 0 {
+	if len(rows) != 1 || rows[0].ID != c.ID || rows[0].Revision != id || rows[0].Origin != "github" || rows[0].Name != "acme/shop" || rows[0].SHA256 == "" || rows[0].Size == 0 {
 		t.Fatalf("%+v", rows)
 	}
 	list, err := tree.Verify(t.Context(), x.host.treeRoot(), rows[0].Files)
@@ -210,7 +210,7 @@ func TestCheckOfAZip(t *testing.T) {
 	upload := x.upload(t, data)
 	in := management.CheckInput{Source: "files", Upload: upload, Writable: []management.WritableFolder{{Path: "var/cache", Kind: "version"}}}
 	c := x.checked(t, env, in)
-	if c.State != "ready" || c.File != "shop.zip" || c.Commit != nil || c.Files != 2 || c.Packages.State != "none" || c.Detected.Preset != "other" || c.Detected.Root != "." || len(c.Writable) != 1 {
+	if c.State != "ready" || c.File != "shop.zip" || c.Commit != nil || c.Files != 2 || c.Packages.State != "none" || c.Detected.Preset != "other" || c.Detected.Root != "." || len(c.Writable) != 1 || x.prepared(t)[0].Name != "shop.zip" {
 		t.Fatalf("%+v %+v", c, c.Refusal)
 	}
 	list, err := tree.Read(x.host.treeRoot(), x.prepared(t)[0].Files)
@@ -919,4 +919,22 @@ func TestPackagesOfAProject(t *testing.T) {
 		t.Fatalf("%+v", c.Refusal)
 	}
 	noToken(t, labRoot(x.SiteManager), c)
+	uses := func(want int) {
+		t.Helper()
+		for _, a := range x.saved(t) {
+			if len(a.Sites) != want {
+				t.Fatalf("%+v", a)
+			}
+		}
+	}
+	// A failed check changes nothing. One that needs no host ends the use, and
+	// the same files as before need the hosts again.
+	uses(1)
+	x.checked(t, env, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "x"}))})
+	uses(0)
+	in.PHP = ""
+	if again := x.checked(t, env, in); again.State != "ready" {
+		t.Fatalf("%+v", again.Refusal)
+	}
+	uses(1)
 }

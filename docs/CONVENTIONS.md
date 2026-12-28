@@ -72,7 +72,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
-| Waiting files | `/srv/keelstead/incoming/` | Root only. ZIP files on their way, checks and the last use of access secrets. Ends after 24 hours. In no backup |
+| Waiting files | `/srv/keelstead/incoming/` | Root only. ZIP files on their way and checks. Ends after 24 hours. In no backup |
 | Prepared files | `/srv/keelstead/files/DIGEST/app/` | Root only above `app`. The unpacked files of versions and finished checks |
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |

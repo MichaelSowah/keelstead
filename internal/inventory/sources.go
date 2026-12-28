@@ -100,10 +100,16 @@ func takesFiles(item site.Site) error {
 // Prepared are checked files that wait for a deployment.
 type Prepared struct {
 	ID, SiteID, Origin, Revision, Image string
-	Size                                int64
-	SHA256, Files                       string
+	// Name is the ZIP, or the repository of the commit. Folder is the project
+	// folder.
+	Name, Folder  string
+	Size          int64
+	SHA256, Files string
 	// Report is what the check found, as JSON.
 	Report, Created string
+	// Access are the package hosts that the check needed. Reading leaves it
+	// empty: AccessSecrets has them.
+	Access []string
 }
 
 // PreparedPerSite is how many of them a site keeps.
@@ -127,11 +133,14 @@ func (s *Store) SavePrepared(item site.Site, p Prepared) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = change(tx, `INSERT INTO prepared_files(id,site_id,origin,revision,image,size,sha256,state,files,report) VALUES(?,?,?,?,?,?,?,'ready',?,?)`,
-		p.ID, item.ID, p.Origin, p.Revision, p.Image, p.Size, p.SHA256, p.Files, p.Report); err != nil {
+	if err = change(tx, `INSERT INTO prepared_files(id,site_id,origin,revision,name,folder,image,size,sha256,state,files,report) VALUES(?,?,?,?,?,?,?,?,?,'ready',?,?)`,
+		p.ID, item.ID, p.Origin, p.Revision, p.Name, p.Folder, p.Image, p.Size, p.SHA256, p.Files, p.Report); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`DELETE FROM prepared_files WHERE site_id=?1 AND id NOT IN (SELECT id FROM prepared_files WHERE site_id=?1 ORDER BY created_at DESC,rowid DESC LIMIT ?2)`, item.ID, PreparedPerSite); err != nil {
+		return err
+	}
+	if err = useAccess(tx, item.ID, p.Access); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -143,7 +152,7 @@ func (s *Store) PreparedFiles(ctx context.Context, siteID string) ([]Prepared, e
 	if ready, err := s.FilesReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,site_id,origin,revision,image,size,sha256,files,report,created_at FROM prepared_files
+	rows, err := s.db.QueryContext(ctx, `SELECT id,site_id,origin,revision,name,folder,image,size,sha256,files,report,created_at FROM prepared_files
  WHERE state='ready' AND (?1='' OR site_id=?1) ORDER BY created_at DESC,rowid DESC`, siteID)
 	if err != nil {
 		return nil, err
@@ -152,7 +161,7 @@ func (s *Store) PreparedFiles(ctx context.Context, siteID string) ([]Prepared, e
 	var list []Prepared
 	for rows.Next() {
 		var p Prepared
-		if err = rows.Scan(&p.ID, &p.SiteID, &p.Origin, &p.Revision, &p.Image, &p.Size, &p.SHA256, &p.Files, &p.Report, &p.Created); err != nil {
+		if err = rows.Scan(&p.ID, &p.SiteID, &p.Origin, &p.Revision, &p.Name, &p.Folder, &p.Image, &p.Size, &p.SHA256, &p.Files, &p.Report, &p.Created); err != nil {
 			return nil, err
 		}
 		list = append(list, p)

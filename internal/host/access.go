@@ -4,11 +4,10 @@
 package host
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,44 +23,10 @@ import (
 
 func (m SiteManager) gitHub() github.Client { return github.Client{Transport: m.tools.github} }
 
-// accessNote is what became known about an access secret since it was saved. It
-// is only a note for the operator, so losing it does no harm.
-type accessNote struct {
-	At     time.Time
-	Result string
-	// Sites used it for the packages of their last check.
-	Sites []string `json:",omitempty"`
-}
-
-func (l layout) accessNotes() string { return filepath.Join(l.incoming(), "access.json") }
-
-func (l layout) readAccessNotes() map[string]accessNote {
-	notes := map[string]accessNote{}
-	if raw, err := os.ReadFile(l.accessNotes()); err != nil || json.Unmarshal(raw, &notes) != nil || notes == nil {
-		return map[string]accessNote{}
-	}
-	return notes
-}
-
-// noteAccess never fails and never waits long.
-func (l layout) noteAccess(ctx context.Context, change func(map[string]accessNote)) {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	done, err := l.openIncoming(ctx)
-	if err != nil {
-		return
-	}
-	defer done()
-	notes := l.readAccessNotes()
-	change(notes)
-	if raw, err := json.Marshal(notes); err == nil {
-		_ = publishWith(l.accessNotes(), func(tmp string) error { return os.WriteFile(tmp, raw, 0600) }, os.Rename)
-	}
-}
-
-// checkedAccess keeps what GitHub or a package host said about a secret.
-func (l layout) checkedAccess(ctx context.Context, id string, err error) {
-	result := "ok"
+// checkedAccess keeps what GitHub said about a token. It is a note for the
+// operator, so nothing fails or waits because it cannot be written.
+func (m SiteManager) checkedAccess(ctx context.Context, a inventory.AccessSecret, err error) {
+	result := inventory.AccessOK
 	if err != nil {
 		var refused *github.Error
 		if !errors.As(err, &refused) || refused.Code != github.TokenRefused && refused.Code != github.PendingApproval {
@@ -69,37 +34,26 @@ func (l layout) checkedAccess(ctx context.Context, id string, err error) {
 		}
 		result = refused.Code
 	}
-	l.noteAccess(ctx, func(all map[string]accessNote) {
-		n := all[id]
-		n.At, n.Result = time.Now().UTC(), result
-		all[id] = n
-	})
-}
-
-// lastAccessCheck prefers a note that is newer than the secret itself. GitHub
-// accepted a token when it was saved. Nobody can ask a package host that.
-func lastAccessCheck(a inventory.AccessSecret, n accessNote) (result, at string) {
-	saved, _ := time.Parse(time.DateTime, a.Saved)
-	switch {
-	case n.Result != "" && !n.At.Before(saved):
-		return n.Result, n.At.UTC().Format(time.RFC3339)
-	case a.Kind == inventory.AccessGitHub && a.Token:
-		return "ok", utc(a.Saved)
+	if busy, err := tryLock(m.host.data); err != nil || busy == nil {
+		return
+	} else {
+		busy.Close()
 	}
-	return "none", ""
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	_ = m.inventoryContext(ctx, true, func(db *inventory.Store, _ inventory.Server) error { return db.CheckedAccess(ctx, a, result) })
 }
 
-func accessUse(a inventory.AccessSecret, n accessNote) management.AccessUse {
-	last, _ := lastAccessCheck(a, n)
-	return management.AccessUse{ID: a.ID, Kind: a.Kind, Name: a.Name, Token: a.Token, LastCheck: last}
+func accessUse(a inventory.AccessSecret) management.AccessUse {
+	return management.AccessUse{ID: a.ID, Kind: a.Kind, Name: a.Name, Token: a.Token, LastCheck: cmp.Or(a.Result, "none")}
 }
 
 // accessSites names the sites whose repository or packages need this secret.
-func accessSites(a inventory.AccessSecret, n accessNote, sites []site.Site, sources map[string]site.Source) []string {
+func accessSites(a inventory.AccessSecret, sites []site.Site, sources map[string]site.Source) []string {
 	names := []string{}
 	for _, s := range sites {
 		owner, _, _ := strings.Cut(sources[s.ID].Repository, "/")
-		if a.Kind == inventory.AccessGitHub && owner != "" && strings.EqualFold(owner, a.Name) || a.Kind == inventory.AccessComposer && slices.Contains(n.Sites, s.ID) {
+		if a.Kind == inventory.AccessGitHub && owner != "" && strings.EqualFold(owner, a.Name) || slices.Contains(a.Sites, s.ID) {
 			names = append(names, s.Domain)
 		}
 	}
@@ -109,7 +63,6 @@ func accessSites(a inventory.AccessSecret, n accessNote, sites []site.Site, sour
 // ManagementAccess is the list for the dashboard. It has no token.
 func (m SiteManager) ManagementAccess(ctx context.Context) (out management.AccessList, err error) {
 	out.Items = []management.SavedAccess{}
-	notes := m.host.readAccessNotes()
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		ready, e := db.FilesReady()
 		if e == nil && !ready {
@@ -124,14 +77,36 @@ func (m SiteManager) ManagementAccess(ctx context.Context) (out management.Acces
 			return e
 		}
 		for _, a := range list {
-			n := notes[a.ID]
-			row := management.SavedAccess{AccessUse: accessUse(a, n), Username: a.Username, SavedAt: utc(a.Saved), Sites: accessSites(a, n, sites, sources)}
-			_, row.CheckedAt = lastAccessCheck(a, n)
+			row := management.SavedAccess{AccessUse: accessUse(a), SavedAt: utc(a.Saved), Sites: accessSites(a, sites, sources)}
+			if a.Checked != "" {
+				row.CheckedAt = utc(a.Checked)
+			}
+			if a.Kind == inventory.AccessComposer {
+				user, token, e := m.accessLogin(db, a)
+				clear(token)
+				if e != nil {
+					return e
+				}
+				row.Username = user
+			}
 			out.Items = append(out.Items, row)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// accessLogin has no token if none is saved.
+func (m SiteManager) accessLogin(db *inventory.Store, a inventory.AccessSecret) (user string, token []byte, err error) {
+	if !a.Token {
+		return "", nil, nil
+	}
+	key, err := os.ReadFile(m.host.key())
+	if err != nil {
+		return "", nil, err
+	}
+	defer clear(key)
+	return db.AccessLogin(key, a.ID)
 }
 
 func accessFacts(ctx context.Context, db *inventory.Store) (list []inventory.AccessSecret, sites []site.Site, sources map[string]site.Source, err error) {
@@ -164,7 +139,6 @@ func (m SiteManager) accessReview(ctx context.Context, db *inventory.Store, h in
 	}
 	p = management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: h.ID}
 	var a inventory.AccessSecret
-	var note accessNote
 	if op == management.AddAccess {
 		if inventory.AccessFor(list, in.Kind, in.Name).ID != "" {
 			return p, b, agent.Refusal("access_exists")
@@ -176,13 +150,15 @@ func (m SiteManager) accessReview(ctx context.Context, db *inventory.Store, h in
 			return p, b, agent.Refusal("not_found")
 		}
 		a = list[at]
-		note = m.host.readAccessNotes()[a.ID]
-		p.Sites = accessSites(a, note, sites, sources)
+		p.Sites = accessSites(a, sites, sources)
 	}
 	if a.Kind == inventory.AccessGitHub && op != management.RemoveAccess && (!in.WithToken || in.Username != "") {
 		return p, b, agent.Refusal("invalid")
 	}
-	use := accessUse(a, note)
+	if in.Username != "" && !in.WithToken {
+		return p, b, agent.Refusal("invalid") // A user name alone opens nothing.
+	}
+	use := accessUse(a)
 	if a.ID == "" {
 		use.LastCheck = ""
 	}
@@ -192,7 +168,7 @@ func (m SiteManager) accessReview(ctx context.Context, db *inventory.Store, h in
 	p.Access = &use
 	// The list of sites is only a hint here. A check that runs meanwhile may
 	// change it, and must not make this review stale.
-	p.Plan = planHash("access/v1", op, b, a.ID, a.Kind, a.Name, a.Username, a.Saved, a.Token, in.Username, in.WithToken)
+	p.Plan = planHash("access/v1", op, b, a.ID, a.Kind, a.Name, a.Saved, a.Token, in.Username, in.WithToken)
 	return p, b, nil
 }
 
@@ -264,27 +240,20 @@ func (m SiteManager) changeAccess(ctx context.Context, db *inventory.Store, op s
 	if op == management.ReplaceAccess {
 		return db.ReplaceAccess(ctx, key, in.Credential, in.Username, in.Secret)
 	}
-	return db.AddAccess(ctx, key, inventory.AccessSecret{ID: uuid.NewString(), Kind: in.Kind, Name: in.Name, Username: in.Username}, in.Secret)
+	return db.AddAccess(ctx, key, inventory.AccessSecret{ID: uuid.NewString(), Kind: in.Kind, Name: in.Name}, in.Username, in.Secret)
 }
 
 // savedAccess reads the secret of an owner or a host. Its ID is empty if there
 // is none. The caller clears the token.
-func (m SiteManager) savedAccess(ctx context.Context, kind, name string) (a inventory.AccessSecret, token []byte, err error) {
+func (m SiteManager) savedAccess(ctx context.Context, kind, name string) (a inventory.AccessSecret, user string, token []byte, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		list, e := db.AccessSecrets(ctx)
 		if e != nil {
 			return e
 		}
-		if a = inventory.AccessFor(list, kind, name); !a.Token {
-			return nil
-		}
-		key, e := os.ReadFile(m.host.key())
-		if e != nil {
-			return e
-		}
-		defer clear(key)
-		token, e = db.Secret(key, inventory.AccessScope(a.ID))
+		a = inventory.AccessFor(list, kind, name)
+		user, token, e = m.accessLogin(db, a)
 		return e
 	})
-	return a, token, err
+	return a, user, token, err
 }
