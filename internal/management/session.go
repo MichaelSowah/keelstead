@@ -188,7 +188,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", "job_cancelled", "two_factor_saved":
+		case "verified", UploadCancel, "job_cancelled", "two_factor_saved":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -241,6 +241,16 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Audit)
 		case "credentials":
 			_ = enc.Encode(res.Registries)
+		case UploadBegin, UploadPiece, UploadFinish, "upload":
+			_ = enc.Encode(res.Upload)
+		case CheckBegin, CheckStop, "check":
+			_ = enc.Encode(res.Check)
+		case CommitsLookup:
+			_ = enc.Encode(res.Commits)
+		case "files":
+			_ = enc.Encode(res.Files)
+		case "access":
+			_ = enc.Encode(res.Access)
 		case "server_settings":
 			_ = enc.Encode(res.ServerSettings)
 		case "logs":
@@ -335,6 +345,14 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "two_factor_required", "credentials_stored", "upgrade_required",
 				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 				status = http.StatusConflict
+			case "access_exists", "token_refused", "pending_approval", "github_unreachable", "no_repository", "no_php_image", "not_ready", "prepared_changed", "piece_order", "wrong_size", "wrong_sum":
+				status = http.StatusConflict
+			case "too_large":
+				status = http.StatusRequestEntityTooLarge
+			case "disk_full":
+				status = http.StatusInsufficientStorage
+			case "rate_limited", "upload_limit", "check_limit", "check_running":
+				status = http.StatusTooManyRequests
 			case "credential_refused", "credential_exists":
 				status = http.StatusConflict
 			default:
@@ -373,6 +391,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if res.Credential != nil {
 				body["credential"] = res.Credential
 			}
+			res.Refusal.describe(body)
 			if res.Command != "" {
 				body["command"] = res.Command
 			}

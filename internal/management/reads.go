@@ -409,6 +409,11 @@ var AuditEvents = map[string]bool{
 	"credential-add.accepted": true, "credential-add.transition": true,
 	"credential-replace.accepted": true, "credential-replace.transition": true,
 	"credential-remove.accepted": true, "credential-remove.transition": true,
+	"access-add.accepted": true, "access-add.transition": true,
+	"access-replace.accepted": true, "access-replace.transition": true,
+	"access-remove.accepted": true, "access-remove.transition": true,
+	"source-save.accepted": true, "source-save.transition": true,
+	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true,
 	"domain-add.accepted": true, "domain-add.transition": true,
 	"domain-edit.accepted": true, "domain-edit.transition": true,
 	"domain-remove.accepted": true, "domain-remove.transition": true,
@@ -767,6 +772,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "credentials"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/access" {
+		req.Action = "access"
+		return
+	}
 	if r.URL.Path == "/api/v1/server/settings" {
 		req.Action = "server_settings"
 		return
@@ -796,14 +805,14 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return
 			}
 		}
 	}
-	for prefix, action := range map[string]string{list + "/": "environment", "/api/v1/jobs/": "job"} {
+	for prefix, action := range map[string]string{list + "/": "environment", "/api/v1/jobs/": "job", "/api/v1/files/uploads/": "upload", "/api/v1/files/checks/": "check"} {
 		if id, ok := strings.CutPrefix(r.URL.Path, prefix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 			req.Action, req.Target = action, id
 			return

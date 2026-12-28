@@ -91,6 +91,13 @@ type Selection struct {
 	Registry   string  `json:"registry,omitempty"`
 	Username   string  `json:"username,omitempty"`
 	Token      *string `json:"token,omitempty"`
+	// Secret is an entered token of GitHub or of a Composer host. Like a
+	// certificate it stays in the memory of the agent. WithToken says in the
+	// queue that there is one, and only the agent sets it.
+	Secret    []byte `json:"-"`
+	WithToken bool   `json:"withToken,omitempty"`
+	// Where the files of the site come from. An empty one means ZIP files.
+	Source *site.Source `json:"source,omitempty"`
 	// Where a version answers, and how long a container may finish its
 	// requests. Empty keeps the value of the site. Memory is above.
 	Port   int    `json:"port,omitempty"`
@@ -221,7 +228,11 @@ type DeploymentPlan struct {
 
 	// The saved login this plan is about or needs, and the sites that use it.
 	Credential *CredentialUse `json:"credential,omitempty"`
-	Sites      []string       `json:"sites,omitempty"`
+	Access     *AccessUse     `json:"access,omitempty"`
+	// Where files come from now, and after this change.
+	CurrentSource *site.Source `json:"currentSource,omitempty"`
+	Source        *site.Source `json:"source,omitempty"`
+	Sites         []string     `json:"sites,omitempty"`
 
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
@@ -329,7 +340,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || CredentialAction(op)
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op)
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -346,7 +357,7 @@ func ExpiryAction(op string) bool {
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
-	case "credential-add", "credential-replace":
+	case "credential-add", "credential-replace", AddAccess, ReplaceAccess, RemoveAccess:
 		return []string{"password", "code"}
 	case "credential-remove":
 		return []string{}
@@ -362,7 +373,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron:
+	case SaveCommands, SaveCron, SaveSource:
 		domain = false
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
@@ -402,14 +413,14 @@ func NeedsCode(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -498,6 +509,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	}
 	if CredentialAction(op) {
 		in, _, ok = parseCredential(action, raw)
+		return in, ok
+	}
+	if AccessAction(op) {
+		in, _, ok = parseAccess(action, raw)
+		return in, ok
+	}
+	if op == SaveSource {
+		in, _, ok = parseSourceSave(preview, raw)
 		return in, ok
 	}
 	if NameAction(op) {

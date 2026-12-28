@@ -207,6 +207,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
+	if mine, refused := parseFiles(r, q); mine {
+		return refused
+	}
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {
@@ -364,6 +367,16 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}
+			if op == SaveSource+"_preview" {
+				if _, field, _ := parseSourceSave(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if AccessAction(strings.TrimSuffix(op, "_preview")) {
+				if _, field, _ := parseAccess(op, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()
 				if field := site.RefusedField(err); field != "" {
@@ -373,6 +386,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			return
 		} else if in.Certificate != nil {
 			in.Certificate.Clear()
+		} else {
+			clear(in.Secret)
 		}
 	} else if _, ok := ParseAction(op, data); !ok {
 		return
