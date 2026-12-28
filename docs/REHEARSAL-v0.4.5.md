@@ -1,7 +1,6 @@
 # v0.4.5 VPS rehearsal
 
-**Draft for v0.4.5-rc.1. It cannot run yet:** the release candidate does not exist and the PHP images are not published. `RC_COMMIT`, `RC_PACKAGE_SHA256`,
-`RC_DASHBOARD_SHA256`, `PHP_REPOSITORY`, `PHP_84_SHA256` and `PHP_85_SHA256` stand for the missing values, and step 1 stops while one is left. Read the [stop rules](#stop-rules) and
+**For v0.4.5-rc.1,** built from `308d83f`, with the public PHP images of 28 December 2026. It has not run on the test server yet. Read the [stop rules](#stop-rules) and
 the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, makes and deletes one DNS record, types
@@ -198,7 +197,7 @@ trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 M=$HOME/ks045-live
 cd "$(cat "$M/repo")"
 H=root@$(cat "$M/host")
-source=RC_COMMIT
+source=308d83f62df361da56e2e590759e53038edfb8f1
 first=rehearsal-045.keelstead.dev
 # none COMMAND: it works and prints nothing. absent COMMAND: a search that finds nothing, and did not fail
 none() { local out; out=$("$@") || { echo "Failed: $*"; return 1; }; if test -n "$out"; then echo "Expected nothing from $*: $out"; return 1; fi; }
@@ -231,11 +230,11 @@ GOPROXY=off CGO_ENABLED=0 go build -trimpath -o "$M/keelstead-mac" ./cmd/keelste
 "$M/keelstead-mac" version
 cat >"$M/packages" <<'LIST'
 old v0.4.4-rc.1 033dd9dc3ee4a3b9e32769dfd81bfa378bc26d4a 20f513ea2a014dc1df9705dae43c1dac235b970e8d7a1becc5a3fa9b2db78b63 ec09007a518b0e045b209c3bd37246410de48e53477045a9ff7e81c43f1c1c3b
-rc v0.4.5-rc.1 RC_COMMIT RC_PACKAGE_SHA256 RC_DASHBOARD_SHA256
+rc v0.4.5-rc.1 308d83f62df361da56e2e590759e53038edfb8f1 255fc3eff6beebb0807839139e19e74ca09dc34942c1863f45d9f4d291cc431e 4eeb62cbc9834e2216872f6b803bf45f1d6250cc7f37b066b64956bb7c4a30c1
 LIST
 cat >"$M/images" <<'LIST'
-8.4 PHP_REPOSITORY@sha256:PHP_84_SHA256
-8.5 PHP_REPOSITORY@sha256:PHP_85_SHA256
+8.4 ghcr.io/keelstead/php@sha256:10f650069702e85455fda106da8e1b74f16a21673a4ea0ee2e4bc67e7f30f145
+8.5 ghcr.io/keelstead/php@sha256:96b106098ef4a04aaaa0e7597e395b8f8d92b97f6b2e67709c2fd2a4c6fe8787
 LIST
 while read -r key v rev sum dash; do
   file="bin/$v/keelstead-$v-linux-amd64.tar.gz"
