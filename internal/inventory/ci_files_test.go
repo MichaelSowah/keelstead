@@ -29,7 +29,11 @@ func TestCIFiles(t *testing.T) {
 	}
 	last := func(key string, want CIFiles) {
 		t.Helper()
-		if got, err := s.LastCIFiles(shop.ID, key); err != nil || got != want {
+		got, err := s.LastCIFiles(shop.ID, key)
+		if (got.Created == "") != (want.ID == "") {
+			t.Fatal("no time", got)
+		}
+		if got.Created = ""; err != nil || got != want {
 			t.Fatalf("%+v, want %+v, %v", got, want, err)
 		}
 	}
@@ -37,18 +41,28 @@ func TestCIFiles(t *testing.T) {
 	first, other := begin(one, "a"), begin(two, "b")
 	last(one, first)
 	last(two, other)
-	workerCheck(t, s.EndCIFiles(first.ID, "", "busy"))
-	first.State, first.Reason = CIFilesFailed, "busy"
+	workerCheck(t, s.EndCIFiles(first.ID, CIEnd{Reason: "command_failed", Code: "command_timeout", Command: "php artisan seed"}))
+	first.State, first.Reason, first.Code, first.Command = CIFilesFailed, "command_failed", "command_timeout", "php artisan seed"
 	last(one, first)
-	// Only the newest without a version stays, and what ends later is gone.
+	// The first end counts, whoever comes later.
+	workerCheck(t, s.EndCIFiles(first.ID, CIEnd{Reason: "interrupted"}))
+	last(one, first)
 	next := begin(one, "c")
-	workerCheck(t, s.EndCIFiles(first.ID, "", "busy"))
 	last(one, next)
-	if n := countCI(t, s.db, "ci_files", shop.ID); n != 2 {
-		t.Fatal(n)
+	if got, err := s.SentByCI(first.ID); err != nil || got.Command != first.Command {
+		t.Fatal(got, err)
+	}
+	if got, err := s.SentByCI(uuid.NewString()); err != nil || got.ID != "" {
+		t.Fatal(got, err)
+	}
+	if list, err := s.RunningCIFiles(shop.ID); err != nil || len(list) != 2 || list[0].ID != other.ID || list[1].ID != next.ID {
+		t.Fatal(list, err)
+	}
+	if got, err := s.NewestCIFiles(shop.ID); err != nil || got.ID != next.ID {
+		t.Fatal(got, err)
 	}
 	job := ciRequest(t, s, shop.ID, one, "public", "2026-01-01 00:00:00")
-	workerCheck(t, s.EndCIFiles(next.ID, job, ""))
+	workerCheck(t, s.EndCIFiles(next.ID, CIEnd{Job: job}))
 	next.State, next.Job = CIFilesDone, job
 	last(one, next)
 	if sum, err := s.CIFilesOf(job); err != nil || sum != next.SHA256 {
@@ -58,7 +72,16 @@ func TestCIFiles(t *testing.T) {
 		t.Fatal(sum, err)
 	}
 	begin(one, "d")
-	if n := countCI(t, s.db, "ci_files", shop.ID); n != 3 {
+	// An image needs no commit and no SHA-256 of its own.
+	image := CIFiles{ID: uuid.NewString(), SiteID: shop.ID, Fingerprint: one, Expected: 4, Image: "registry.test/shop@sha256:" + strings.Repeat("e", 64)}
+	workerCheck(t, s.BeginCIFiles(image))
+	image.State = CIFilesRunning
+	last(one, image)
+	// Those without a version do not pile up.
+	for range keptCIFiles + 5 {
+		begin(one, "d")
+	}
+	if n := countCI(t, s.db, "ci_files", shop.ID); n != keptCIFiles+3 {
 		t.Fatal(n)
 	}
 	k, err := s.CIKey(shop.ID, one)
@@ -103,7 +126,7 @@ func TestCIFilesOfALaterVersion(t *testing.T) {
 		t.Helper()
 		v := CIFiles{ID: uuid.NewString(), SiteID: item.ID, Fingerprint: key, Expected: item.Revision, Revision: item.Active.Tree.Revision, SHA256: strings.Repeat(sum, 64)}
 		workerCheck(t, s.BeginCIFiles(v))
-		workerCheck(t, s.EndCIFiles(v.ID, item.Active.ID, ""))
+		workerCheck(t, s.EndCIFiles(v.ID, CIEnd{Job: item.Active.ID}))
 		return v.SHA256
 	}
 	one, two := strings.Repeat("a", 40), strings.Repeat("b", 40)
@@ -138,4 +161,43 @@ func TestCIFilesOfALaterVersion(t *testing.T) {
 	again := record(shop, "6")
 	of(shop.Active, again)
 	of(restarted(t, s, "shop.test", phpText(5)).Active, again)
+}
+
+// A version of CI is recorded together with the files or the image that it was
+// made from, and with the key.
+func TestBeginCIRelease(t *testing.T) {
+	s, _, old := setupFixture(t, 34)
+	approvedSite(t, s, old.ServerID, "shop.test")
+	key := strings.Repeat("1", 64)
+	item := reload(t, s, "shop.test")
+	rows{t, s}.must(addKey, item.ID, key, "active", 1, nil)
+	v := CIFiles{ID: uuid.NewString(), SiteID: item.ID, Fingerprint: key, Revision: strings.Repeat("c", 40), SHA256: strings.Repeat("5", 64)}
+	workerCheck(t, s.BeginCIFiles(v))
+	begin := func(domain string) (site.Candidate, error) {
+		r := commit("a")
+		r.Tree.Origin, r.Tree.Revision = "ci", v.Revision
+		now := reload(t, s, domain)
+		return s.BeginCIRelease(now, r, now.Revision, key, "public")
+	}
+	workerCheck(t, s.BeginRequest(v.ID, "update", item.ID, [32]byte{1}))
+	c, err := begin("shop.test")
+	workerCheck(t, err)
+	got, err := s.SentByCI(v.ID)
+	if err != nil || got.Job != c.ID || got.State != CIFilesRunning {
+		t.Fatal(got, err)
+	}
+	history, err := s.CIHistory(item.ID)
+	if err != nil || len(history) != 1 || history[0].Job != c.ID || history[0].Actor != key {
+		t.Fatal(history, err)
+	}
+	workerCheck(t, s.StopCIKey(item.ID, key, false))
+	approvedSite(t, s, old.ServerID, "other.test")
+	other := reload(t, s, "other.test")
+	rows{t, s}.must(addKey, other.ID, strings.Repeat("2", 64), "active", 1, nil)
+	if _, err = begin("other.test"); err == nil {
+		t.Fatal("a version for a key of another site")
+	}
+	if countCI(t, s.db, "candidates", other.ID) != 0 {
+		t.Fatal("left a version")
+	}
 }

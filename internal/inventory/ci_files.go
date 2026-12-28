@@ -6,6 +6,8 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // States of files from CI.
@@ -15,50 +17,109 @@ const (
 	CIFilesFailed  = "failed"
 )
 
-// CIFiles are files that CI sent completely. Expected is the revision of the
-// site that the sender saw, Revision the commit it names, and Job the version
-// that was made from them.
+// keptCIFiles is how many of a site stay that never got a version.
+const keptCIFiles = 25
+
+// CIFiles is what CI sent: complete files with the commit that the sender names
+// as Revision, or an Image for a job of the agent. Expected is the revision of
+// the site that the sender saw, and Job the version that was made from it.
 type CIFiles struct {
 	ID, SiteID, Fingerprint string
 	Expected                int64
-	Revision, SHA256        string
+	Revision, SHA256, Image string
 	State, Reason, Job      string
+	Code, Command, Created  string
 }
 
-// BeginCIFiles records them, unless the key was stopped meanwhile.
+// CIEnd is what became of it. Without a Reason, Job is the version online.
+type CIEnd struct{ Job, Reason, Code, Command string }
+
+// BeginCIFiles records it, unless the key was stopped meanwhile. What this key
+// sent before has no process and no job any more.
 func (s *Store) BeginCIFiles(v CIFiles) error {
 	return s.changeCI(func(tx *sql.Tx) error {
 		if err := useCIKey(tx, v.SiteID, v.Fingerprint); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("DELETE FROM ci_files WHERE site_id=? AND fingerprint=? AND job_id IS NULL", v.SiteID, v.Fingerprint); err != nil {
+		if _, err := tx.Exec("UPDATE ci_files SET state='failed',reason='interrupted' WHERE site_id=? AND fingerprint=? AND state='running'", v.SiteID, v.Fingerprint); err != nil {
 			return err
 		}
-		return change(tx, "INSERT INTO ci_files(id,site_id,fingerprint,expected_revision,revision,sha256,state) VALUES(?,?,?,?,?,?,'running')",
-			v.ID, v.SiteID, v.Fingerprint, v.Expected, v.Revision, v.SHA256)
+		if _, err := tx.Exec(`DELETE FROM ci_files WHERE site_id=?1 AND job_id IS NULL AND state='failed' AND rowid NOT IN (
+ SELECT rowid FROM ci_files WHERE site_id=?1 AND job_id IS NULL AND state='failed' ORDER BY rowid DESC LIMIT ?2)`, v.SiteID, keptCIFiles); err != nil {
+			return err
+		}
+		return change(tx, "INSERT INTO ci_files(id,site_id,fingerprint,expected_revision,revision,sha256,image,state) VALUES(?,?,?,?,?,?,?,'running')",
+			v.ID, v.SiteID, v.Fingerprint, v.Expected, v.Revision, v.SHA256, v.Image)
 	})
 }
 
-// EndCIFiles records the version that is online now, or the reason why there is
-// none. If the site was deleted meanwhile, there is nothing to record.
-func (s *Store) EndCIFiles(id, job, reason string) error {
+// EndCIFiles records the end once. If the site was deleted meanwhile, there is
+// nothing to record.
+func (s *Store) EndCIFiles(id string, e CIEnd) error {
 	return s.changeCI(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE ci_files SET state=CASE ?3 WHEN '' THEN 'done' ELSE 'failed' END,reason=?3,job_id=COALESCE(NULLIF(?2,''),job_id) WHERE id=?1`, id, job, reason)
+		_, err := tx.Exec(`UPDATE ci_files SET state=CASE ?3 WHEN '' THEN 'done' ELSE 'failed' END,reason=?3,job_id=COALESCE(NULLIF(?2,''),job_id),code=?4,command=?5
+ WHERE id=?1 AND state='running'`, id, e.Job, e.Reason, e.Code, e.Command)
 		return err
 	})
 }
 
-// LastCIFiles returns the newest of one key, or nothing.
-func (s *Store) LastCIFiles(siteID, fingerprint string) (v CIFiles, err error) {
-	if ready, e := s.CIReady(); e != nil || !ready {
-		return v, e
+// BeginCIRelease is BeginRelease for a job of CI. The request of the job is what
+// CI sent, so status finds the version of it, also after a kill.
+func (s *Store) BeginCIRelease(item site.Site, r site.Release, expected int64, actor, mode string) (site.Candidate, error) {
+	if err := s.Upgrade(); err != nil {
+		return site.Candidate{}, err
 	}
-	err = s.db.QueryRow(`SELECT id,site_id,fingerprint,expected_revision,revision,sha256,state,reason,COALESCE(job_id,'') FROM ci_files
- WHERE site_id=? AND fingerprint=? ORDER BY rowid DESC LIMIT 1`, siteID, fingerprint).Scan(&v.ID, &v.SiteID, &v.Fingerprint, &v.Expected, &v.Revision, &v.SHA256, &v.State, &v.Reason, &v.Job)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
+	if actor == "" || s.request == "" {
+		return site.Candidate{}, errors.New("missing CI identity")
+	}
+	return s.beginCandidate(item, r, expected, actor, mode, "", nil)
+}
+
+const ciFilesColumns = "SELECT id,site_id,fingerprint,expected_revision,revision,sha256,image,state,reason,COALESCE(job_id,''),code,command,created_at FROM ci_files"
+
+func (s *Store) sentByCI(where string, args ...any) (list []CIFiles, err error) {
+	if ready, e := s.CIReady(); e != nil || !ready {
+		return nil, e
+	}
+	rows, err := s.db.Query(ciFilesColumns+" WHERE "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v CIFiles
+		if err = rows.Scan(&v.ID, &v.SiteID, &v.Fingerprint, &v.Expected, &v.Revision, &v.SHA256, &v.Image, &v.State, &v.Reason, &v.Job, &v.Code, &v.Command, &v.Created); err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	return list, rows.Err()
+}
+
+func (s *Store) oneSentByCI(where string, args ...any) (v CIFiles, err error) {
+	list, err := s.sentByCI(where, args...)
+	if len(list) > 0 {
+		v = list[0]
 	}
 	return v, err
+}
+
+// LastCIFiles returns the newest of one key, or nothing.
+func (s *Store) LastCIFiles(siteID, fingerprint string) (CIFiles, error) {
+	return s.oneSentByCI("site_id=? AND fingerprint=? ORDER BY rowid DESC LIMIT 1", siteID, fingerprint)
+}
+
+// NewestCIFiles returns the newest of all keys of a site, or nothing.
+func (s *Store) NewestCIFiles(siteID string) (CIFiles, error) {
+	return s.oneSentByCI("site_id=? ORDER BY rowid DESC LIMIT 1", siteID)
+}
+
+// SentByCI finds what belongs to a job of the agent, or nothing.
+func (s *Store) SentByCI(id string) (CIFiles, error) { return s.oneSentByCI("id=?", id) }
+
+// RunningCIFiles are those of a site without a recorded end, the oldest first.
+func (s *Store) RunningCIFiles(siteID string) ([]CIFiles, error) {
+	return s.sentByCI("site_id=? AND state='running' ORDER BY rowid", siteID)
 }
 
 // CIFilesOf returns the SHA-256 of what CI sent for a version, or nothing. New

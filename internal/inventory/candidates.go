@@ -167,6 +167,12 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		if err = useCIKey(tx, item.ID, actor); err != nil {
 			return c, err
 		}
+		if s.request != "" {
+			// Only a job of the agent has a request. It is what CI sent.
+			if err = change(tx, "UPDATE ci_files SET job_id=? WHERE id=? AND site_id=? AND fingerprint=? AND state='running'", id, s.request, item.ID, actor); err != nil {
+				return c, err
+			}
+		}
 	}
 	if item.Config > 0 {
 		if err = change(tx, "UPDATE candidates SET config=? WHERE job_id=?", item.Config, id); err != nil {

@@ -250,6 +250,11 @@ func TestCITablesRefuse(t *testing.T) {
 		"a reason while it runs":     sent("reason='busy'"),
 		"a reason with a path":       sent("state='failed',reason='/etc'"),
 		"done without a version":     sent("state='done'"),
+		"files and an image":         sent("image='registry.test/x'"),
+		"neither files nor an image": sent("sha256='',revision=''"),
+		"a code with a path":         sent("state='failed',reason='busy',code='/etc'"),
+		"a code while it runs":       sent("code='busy'"),
+		"a command while it runs":    sent("command='php x'"),
 		"two files for one version":  r.add("UPDATE ci_files SET job_id=?", version),
 		"commands of a missing site": r.add("INSERT INTO ci_commands(site_id,allowed) VALUES('x',1)"),
 	} {

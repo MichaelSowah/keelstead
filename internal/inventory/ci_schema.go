@@ -34,10 +34,12 @@ const NewestVersion = CISchemaVersion
 // release_php belongs to a version, like its port. No row means that the image
 // decides, as before this schema.
 //
-// ci_files are the files that CI sent completely: what the sender says about
-// them, and what became of them. status answers from it after a lost
-// connection. A row stays with its version. Without one, a key keeps only its
-// newest.
+// ci_files is what CI sent: files that arrived completely, or an image for a job
+// of the agent. It has what the sender says about them and what became of them.
+// status answers from it after a lost connection. The ID is also the one of the
+// job. reason is all that CI hears. code is the exact one for the dashboard, and
+// command the text of the command that it is about, never its output. A row
+// stays with its version, and only the newest of those without one stay.
 const ciKeysSchema = `
 CREATE TABLE ci_keys(
  site_id TEXT NOT NULL REFERENCES sites(id),
@@ -81,12 +83,18 @@ CREATE TABLE ci_files(
  site_id TEXT NOT NULL REFERENCES sites(id),
  fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64 AND fingerprint NOT GLOB '*[^0-9a-f]*'),
  expected_revision INTEGER NOT NULL CHECK(expected_revision>=0),
- revision TEXT NOT NULL CHECK(length(revision) IN (40,64) AND revision NOT GLOB '*[^0-9a-f]*'),
- sha256 TEXT NOT NULL CHECK(length(sha256)=64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
+ revision TEXT NOT NULL DEFAULT '' CHECK(length(revision) IN (0,40,64) AND revision NOT GLOB '*[^0-9a-f]*'),
+ sha256 TEXT NOT NULL DEFAULT '' CHECK(length(sha256) IN (0,64) AND sha256 NOT GLOB '*[^0-9a-f]*'),
+ image TEXT NOT NULL DEFAULT '' CHECK(length(image)<=512),
  state TEXT NOT NULL CHECK(state IN ('running','done','failed')),
  reason TEXT NOT NULL DEFAULT '' CHECK(length(reason)<=32 AND reason NOT GLOB '*[^a-z_]*'),
+ code TEXT NOT NULL DEFAULT '' CHECK(length(code)<=48 AND code NOT GLOB '*[^a-z0-9_]*'),
+ command TEXT NOT NULL DEFAULT '' CHECK(length(CAST(command AS BLOB))<=4096),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  job_id TEXT UNIQUE REFERENCES candidates(job_id),
- CHECK((reason<>'')=(state='failed')), CHECK(state<>'done' OR job_id IS NOT NULL)
+ CHECK((sha256='')=(revision='') AND (sha256='')=(image<>'')),
+ CHECK((reason<>'')=(state='failed')), CHECK(code||command='' OR state='failed'),
+ CHECK(state<>'done' OR job_id IS NOT NULL)
 ) STRICT;
 PRAGMA user_version=34;`
 
