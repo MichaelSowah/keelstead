@@ -69,12 +69,12 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 	return backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: need + 1<<20})
 }
 
-// treesFit refuses a restore before it changes anything if the files of these
-// sites do not fit on the disk.
+// treesFit refuses a restore before it changes anything if the files, uploads
+// and kept folders of these sites do not fit on the disk.
 func (l layout) treesFit(ctx context.Context, tmp string, sites map[string]backup.Environment, entries []backup.Entry) error {
 	var need int64
 	for _, e := range entries {
-		if parts := strings.SplitN(e.Name, "/", 4); len(parts) == 4 && parts[2] == keptFolders {
+		if parts := strings.SplitN(e.Name, "/", 4); len(parts) == 4 && (parts[2] == keptFolders || parts[2] == "uploads") {
 			need += e.Size + fileCost
 		}
 	}

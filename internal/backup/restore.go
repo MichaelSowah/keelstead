@@ -28,6 +28,16 @@ func UnpackSite(ctx context.Context, src io.Reader, id, dir string) (Manifest, s
 
 func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manifest, string, error) {
 	var empty Manifest
+	if file, ok := src.(*os.File); ok {
+		// It is copied and then unpacked beside the copy.
+		st, err := file.Stat()
+		if err == nil {
+			err = CheckSpace(ctx, SpaceNeed{Path: dir, Bytes: 2 * uint64(st.Size())})
+		}
+		if err != nil {
+			return empty, "", err
+		}
+	}
 	f, err := os.CreateTemp(dir, ".verified-*")
 	if err != nil {
 		return empty, "", err
@@ -54,7 +64,7 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 	} else if m.Scope != "host" {
 		return empty, "", errors.New("fresh-server restore requires a whole-host backup")
 	}
-	if err = m.roomForKept(ctx, dir); err != nil {
+	if err = m.roomFor(ctx, dir); err != nil {
 		return empty, "", err
 	}
 	if _, err = f.Seek(0, 0); err != nil {
@@ -111,4 +121,14 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 		}
 	}
 	return m, fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+// roomFor checks once more when all members are known. Many small files take
+// more than their bytes.
+func (m Manifest) roomFor(ctx context.Context, dir string) error {
+	var need uint64
+	for _, e := range m.Entries {
+		need += uint64(e.Size) + 4096
+	}
+	return CheckSpace(ctx, SpaceNeed{Path: dir, Bytes: need})
 }

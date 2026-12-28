@@ -393,16 +393,3 @@ func (m *Manifest) checkKept(entries []Entry) error {
 	}
 	return nil
 }
-
-// roomForKept refuses to unpack kept folders that would take the reserve of the
-// disk. They have no limit of their size.
-func (m Manifest) roomForKept(ctx context.Context, dir string) error {
-	if !slices.ContainsFunc(m.Environments, func(e Environment) bool { return len(e.Kept) > 0 }) {
-		return nil
-	}
-	var need uint64
-	for _, e := range m.Entries {
-		need += uint64(e.Size) + 4096
-	}
-	return CheckSpace(ctx, SpaceNeed{Path: dir, Bytes: need})
-}
