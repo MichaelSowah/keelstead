@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // Submit every action through the agent as the console does. A missing
@@ -20,6 +21,8 @@ func TestActionRequirements(t *testing.T) {
 	const image = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	type M = map[string]any
 	stage := M{"stageDomain": "copy.test", "baselineId": id}
+	php := site.DefaultPHP()
+	php.Directives = []site.Directive{{Name: "precision", Value: 10}}
 	for _, tc := range []struct {
 		op    string
 		body  M
@@ -31,6 +34,7 @@ func TestActionRequirements(t *testing.T) {
 		{op: "memory", body: M{"memoryMiB": 512}},
 		{op: "runtime", body: M{"port": 3000, "healthPath": "/up", "memoryMiB": 512, "graceSeconds": 30, "restart": true}},
 		{op: "runtime", body: M{"graceSeconds": 30}},
+		{op: "runtime", body: M{"php": php, "restart": true}},
 		{op: "launch", body: M{"digest": image}},
 		{op: "launch", body: M{"digest": image, "port": 3000}},
 		{op: "update", body: M{"digest": image, "backup": true}},
@@ -76,6 +80,7 @@ func TestActionRequirements(t *testing.T) {
 		{op: "stage-discard", body: M{"candidateId": id}},
 		{op: "stage-memory", body: M{"memoryMiB": 512}},
 		{op: "stage-runtime", body: M{"port": 3000, "restart": true}},
+		{op: "stage-runtime", body: M{"php": php, "restart": true}},
 		{op: "stage-root", body: M{"folder": "web"}},
 		{op: "stage-approve-repository", body: M{"repository": "ghcr.io/team/demo"}},
 		{op: "stage-approve-origin", body: M{"origin": "https://example.test"}, want: []string{"domain", "password"}},
