@@ -62,9 +62,15 @@ func (c Candidate) SameCode(o Candidate) bool {
 func (c Candidate) FromFiles() bool { return c.Tree.Files != "" }
 
 // Reserves reports a variable that a site cannot set because Keelstead or the
-// server in the image does.
+// server in the image does. For a version that has started, that includes what
+// an Addition sets.
 func (c Candidate) Reserves(name string) bool {
-	return ServerVariable(name) || c.FromFiles() && (name == "PHP_INI_SCAN_DIR" || name == "PHPRC")
+	if ServerVariable(name) || !c.FromFiles() {
+		return ServerVariable(name)
+	}
+	var list Contents
+	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
+	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
 }
 
 // Folder is a writable folder inside the project. A kept one belongs to the
@@ -177,6 +183,11 @@ type Mount struct {
 type Contents struct {
 	Mounts []Mount
 	Values []string `json:",omitempty"`
+}
+
+// Sets reports a variable that these contents give a container.
+func (c Contents) Sets(name string) bool {
+	return slices.ContainsFunc(c.Values, func(v string) bool { key, _, _ := strings.Cut(v, "="); return key == name })
 }
 
 // Addition is what a version can give its containers beside code and writable

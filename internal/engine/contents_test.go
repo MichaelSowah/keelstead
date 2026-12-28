@@ -194,9 +194,21 @@ func TestReservedInContents(t *testing.T) {
 	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", site.VisitorVariable, "FRANKENPHP_CONFIG"} {
 		o := createOptions(s, "bridge", "20000")
 		applyEnvironment(&o, site.Environment{Values: []string{name + "=x"}})
-		if err := applyContents(s, &o); !errors.Is(err, site.FolderSetting) {
+		if err := applyContents(s, &o); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
+	}
+	// What an addition sets, a site cannot set as well.
+	list, err := s.Candidate.SavedContents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list.Values = append(list.Values, "TMPDIR=/keelstead/tmp")
+	s.Candidate.Tree.Contents = list.Encode()
+	o := createOptions(s, "bridge", "20000")
+	applyEnvironment(&o, site.Environment{Values: []string{"TMPDIR=/uploads"}})
+	if err := applyContents(s, &o); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatal(err)
 	}
 }
 

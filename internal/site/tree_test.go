@@ -122,3 +122,16 @@ func TestSavedContents(t *testing.T) {
 		t.Error("accepted a version without a list")
 	}
 }
+
+func TestReservesAdditions(t *testing.T) {
+	c := Candidate{Tree: Tree{Files: "x", Contents: Contents{Values: []string{VisitorVariable + "=/x", "TMPDIR=/keelstead/tmp"}}.Encode()}}
+	for name, want := range map[string]bool{"TMPDIR": true, "TMP": false, "TMPDIR=": false, "PHPRC": true, "APP_ENV": false} {
+		if c.Reserves(name) != want {
+			t.Error(name)
+		}
+	}
+	c.Tree.Contents = ""
+	if c.Reserves("TMPDIR") {
+		t.Fatal("reserved without an addition")
+	}
+}

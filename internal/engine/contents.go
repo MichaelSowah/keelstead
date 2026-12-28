@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path"
@@ -50,7 +51,7 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 	}
 	for _, v := range opts.Config.Env {
 		if name, _, _ := strings.Cut(v, "="); name != site.FolderVariable && s.Candidate.Reserves(name) {
-			return site.FolderSetting
+			return fmt.Errorf("%w: %s", site.FolderSetting, name)
 		}
 	}
 	opts.HostConfig.Mounts = binds(list)

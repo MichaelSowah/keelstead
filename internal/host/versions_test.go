@@ -573,6 +573,34 @@ func TestAdditionToVersions(t *testing.T) {
 	if _, err = h.launch(r); err == nil {
 		t.Fatal("used a file that was changed")
 	}
+	// A variable of the site with the same name is refused by name, before any
+	// container, and in the form as soon as a version with it is online.
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, os.Chmod(filepath.Join(ini, "site.ini"), 0444))
+	add := h.tools.additions
+	h.tools.additions = func(s site.Site, c site.Candidate) (site.Addition, error) {
+		a, err := add(s, c)
+		a.Values = append(a.Values, "TMPDIR=/keelstead/tmp")
+		return a, err
+	}
+	creates := h.docker.creates
+	if _, err = h.launch(r); !errors.Is(err, agent.Refusal(site.FolderSetting)) || !strings.Contains(err.Error(), "TMPDIR") || h.docker.creates != creates {
+		t.Fatal(err)
+	}
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Unset: true}}); err != nil {
+		t.Fatal(err)
+	}
+	h.deploy(r)
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatal(err)
+	}
+	value := "/uploads"
+	form := management.Selection{Name: "TMPDIR", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
+	if _, _, err = h.ManagementDeployment(t.Context(), h.now().ID, "env-set", form); !errors.Is(err, agent.Refusal(site.FolderSetting)) {
+		t.Fatal(err)
+	}
 	for name, bad := range map[string]site.Addition{
 		"over the code":   {Name: "a", Folder: "/app/public"},
 		"without a name":  {Folder: "/keelstead/php"},

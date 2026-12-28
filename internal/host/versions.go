@@ -127,6 +127,11 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err = m.addToVersion(*s, *c, &contents); err != nil {
 		return err
 	}
+	for _, v := range env.Values {
+		if name, _, _ := strings.Cut(v, "="); contents.Sets(name) {
+			return fmt.Errorf("%w: %s", site.FolderSetting, name)
+		}
+	}
 	x := folderMaker{m.host, *s, app, list}
 	key, err := m.madeKey(*c, append(slices.Clone(env.Values), contents.Values...))
 	if err != nil {
