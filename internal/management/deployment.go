@@ -700,6 +700,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 				ok = folder() && ok
 			}
 			ok = answers() && ok
+		} else if stage && take("preparedId") {
+			ok = backup.ValidID(in.Prepared) && answers()
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil && answers() && in.Port == 0

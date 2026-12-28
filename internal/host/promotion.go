@@ -183,7 +183,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err != nil {
 		return err
 	}
-	receipt, err := m.safetyBackup(ctx, db, h, p, o.Version, out)
+	receipt, err := m.safetyBackup(beforeFiles(ctx, p.Target.Tree), db, h, p, o.Version, out)
 	if err != nil {
 		return err
 	}
@@ -283,9 +283,6 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	stage, e := db.Site(o.Stage)
 	if e != nil {
 		return e
-	}
-	if e = m.checkSaved(db, prod.ID); e != nil {
-		return e // It begins with a backup of production.
 	}
 	if stage.BaselineID == "" || stage.BaselineID != o.Baseline || stage.Revision <= 0 || stage.Revision != o.StageRevision || stage.Stopped || stage.Mode != "local" || stage.Config != stage.Active.Config {
 		return errors.New("expected the reviewed active staging revision, settings and baseline")

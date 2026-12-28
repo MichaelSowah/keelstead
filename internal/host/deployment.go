@@ -202,7 +202,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		b.Pair = pair
 		op = management.StageVerb(op)
-		if op == "activate" && in.Visibility != "local" || op == "approve-repository" && in.Repository != source.Repository || op == "launch" && s.Container() && (s.Repository != source.Repository || s.Revision == 0 && in.Digest != releaseDigest(source.Active)) {
+		if op == "activate" && in.Visibility != "local" || op == "approve-repository" && in.Repository != source.Repository || op == "launch" && s.Container() && (s.Repository != source.Repository || s.Revision == 0 && in.Prepared == "" && in.Digest != releaseDigest(source.Active)) {
 			return p, stale
 		}
 		p.Baseline = s.BaselineID
@@ -302,8 +302,26 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			owner, next.Folder, next.Files = source, source.Active.Folder, source.Active.Files
+			next.Tree = source.Active.Tree.Choice()
+			p.TargetCode = m.codeOf(source.Active)
 		} else if !stage && s.Revision > 0 && next.Folder != s.Active.Folder {
 			return p, folderRefusal(site.FolderStaging)
+		}
+		if in.Prepared != "" {
+			f, e := m.stageFiles(ctx, db, source, s, in.Prepared)
+			var saved map[string]site.Setting
+			if e == nil {
+				saved, e = db.Settings(s, s.Config, nil)
+			}
+			if e == nil {
+				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
+			}
+			if e != nil {
+				return p, e
+			}
+			next.Image, next.Tree = f.image.Image, f.tree
+			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
+			_, in.Digest, _ = strings.Cut(next.Image, "@")
 		}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e

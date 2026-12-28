@@ -63,6 +63,48 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 	return f, nil
 }
 
+// stageFiles are files that were checked for the site, for its staging copy. The
+// copy keeps its own folders, and begins with those of the site.
+func (m SiteManager) stageFiles(ctx context.Context, db *inventory.Store, prod, stage site.Site, id string) (f newFiles, err error) {
+	owner := stage
+	if !stage.Active.FromFiles() {
+		owner = prod
+	}
+	folders, commands, err := nextFolders(owner)
+	if err != nil {
+		return f, err
+	}
+	if err = takesFiles(db, stage); err != nil {
+		return f, err
+	}
+	return m.filesFor(ctx, db, prod, id, folders, commands)
+}
+
+// launchStaged starts them. The plan is the reviewed one, so these are the files
+// it showed.
+func (m SiteManager) launchStaged(ctx context.Context, domain string, in management.Selection, expected int64) (c site.Candidate, err error) {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, stage site.Site) error {
+		prod, e := db.StagingSource(stage)
+		if e != nil {
+			return e
+		}
+		f, e := m.stageFiles(ctx, db, prod, stage, in.Prepared)
+		if e == nil {
+			e = f.verified(ctx, m)
+		}
+		if e != nil {
+			return e
+		}
+		r := site.Release{Image: f.image.Image, Folder: stage.Active.Folder, Names: stage.Active.Names, Serving: in.Answers(), Tree: f.tree}
+		if stage.Revision == 0 {
+			r.Folder, r.Names = prod.Active.Folder, prod.Active.Names
+		}
+		c, e = m.launchPrivate(ctx, db, stage, r, expected, "")
+		return e
+	})
+	return
+}
+
 // LaunchPrepared starts checked files privately, for root in a terminal. The
 // site keeps its own variables and folders, and activates it like an image. The
 // first version gets the folders of the check.

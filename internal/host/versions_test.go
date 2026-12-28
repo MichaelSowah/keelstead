@@ -1009,14 +1009,10 @@ func TestStagingAndPromotionFromFiles(t *testing.T) {
 	h.docker.deploy.versions = nil
 	made = 0
 
-	h.tools.partial = false
-	if _, _, err = h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
-		t.Fatal(err)
-	}
-	h.tools.partial = true
+	h.tools.partial = false // The backup of a promotion needs no help from the lab.
 	p, _, err := h.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
 	must(t, err)
-	if len(p.Commands) != 3 {
+	if len(p.Commands) != 3 || !p.WithoutFiles {
 		t.Fatalf("the promotion leaves out its commands: %+v", p.CommandReview)
 	}
 	if !reflect.DeepEqual(p.TargetCode, &management.Code{Files: three.Tree.Files, Origin: "zip"}) || p.CurrentCode == nil || p.CurrentCode.Files != one.Tree.Files {
@@ -1076,7 +1072,8 @@ func TestPrepareFilesEntry(t *testing.T) {
 }
 
 // Until backups hold files, nothing saves such a site alone and nothing deletes
-// it. A full backup works, and says by name what is not in it.
+// it. A deployment and a promotion begin with a backup that says what it lacks. So
+// does a full one, by name.
 func TestBackupWithoutFiles(t *testing.T) {
 	h := newFilesLab(t)
 	other := h.with(t, "plain.test")
@@ -1104,10 +1101,7 @@ func TestBackupWithoutFiles(t *testing.T) {
 	}
 	must(t, h.withInventory(true, func(db *inventory.Store, server inventory.Server) error {
 		for name, run := range map[string]func() error{
-			"safety": func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
-			"promotion": func() error {
-				return h.preparePromotion(t.Context(), db, s, PromotionRequest{Stage: h.domain}, new(PromotionPlan))
-			},
+			"safety":   func() error { _, e := h.backupLocked(t.Context(), db, server, h.domain, "test"); return e },
 			"database": func() error { _, e := h.removalPlan(t.Context(), db, s, "second"); return e },
 		} {
 			refused(name, run())

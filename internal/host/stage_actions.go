@@ -253,9 +253,6 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if e = wholeDatabases(prod); e != nil {
 		return p, e
 	}
-	if e = m.checkSaved(db, prod.ID); e != nil {
-		return p, e
-	}
 	var plan PromotionPlan
 	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
 	if e = m.preparePromotion(ctx, db, prod, o, &plan); e != nil {
@@ -317,7 +314,7 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
-	p.InternalConfirmation = plan.Confirmation
+	p.InternalConfirmation, p.WithoutFiles = plan.Confirmation, plan.Target.FromFiles()
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e
 	}
