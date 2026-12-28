@@ -6,7 +6,6 @@ package backup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
@@ -28,7 +27,7 @@ const (
 	// keptEntries is the limit of all kept folders in one archive, and keptText
 	// that of the space they take in its manifest.
 	keptEntries = 200_000
-	keptText    = 48 << 20
+	keptText    = 72 << 20
 	// keptDepth is how many folders are open at the same time.
 	keptDepth = 48
 	// keptPath leaves room for the place of a restored folder. A longer path
@@ -42,9 +41,6 @@ const (
 	// only once.
 	patience = 100
 )
-
-// ErrKeptMany stops a backup, because nobody knows which files matter.
-var ErrKeptMany = fmt.Errorf("the kept folders have more than %d files, or very long names; leave out a subfolder that can be made again", keptEntries)
 
 // KeptFolder is one that a site keeps for all its versions. Its files are
 // sites/ID/kept/NAME, see site.Folder.
@@ -100,15 +96,9 @@ func (f *KeptFolder) name(at, reason string) {
 
 func (f KeptFolder) folder() string { return site.Folder{Path: f.Path}.Name() }
 
-// KeptSize is what the kept folders for one archive take.
-type KeptSize struct {
-	Bytes, Largest int64
-	entries, text  int
-}
-
-// Add looks at another kept folder without reading a file.
-func (s *KeptSize) Add(ctx context.Context, f KeptFolder, dir string) error {
-	w := keptWalk{ctx: ctx, f: &f, size: s}
+// Kept looks at a kept folder of a site without reading a file.
+func (s *Sizes) Kept(ctx context.Context, siteID string, f KeptFolder, dir string) error {
+	w := keptWalk{ctx: ctx, f: &f, sizes: s, site: siteID, prefix: KeptMember(siteID, f.Path)}
 	return w.open(dir)
 }
 
@@ -130,7 +120,7 @@ func (w *Writer) Kept(siteID string, f *KeptFolder, dir, tmp string) error {
 
 func (w *Writer) kept(siteID string, f *KeptFolder, dir string, scratch io.ReadWriteSeeker) error {
 	f.Named, f.Count = nil, 0
-	walk := keptWalk{ctx: w.ctx, f: f, size: &w.keptSize, out: w, prefix: KeptMember(siteID, f.Path), scratch: scratch}
+	walk := keptWalk{ctx: w.ctx, f: f, sizes: &w.sizes, site: siteID, out: w, prefix: KeptMember(siteID, f.Path), scratch: scratch}
 	return walk.open(dir)
 }
 
@@ -142,12 +132,13 @@ func KeptMember(siteID, folder string) string {
 type keptWalk struct {
 	ctx     context.Context
 	f       *KeptFolder
-	size    *KeptSize
+	sizes   *Sizes
+	site    string
+	prefix  string
 	dev     uint64
 	changed int
 	// Without an archive it only measures.
 	out     *Writer
-	prefix  string
 	scratch io.ReadWriteSeeker
 }
 
@@ -232,7 +223,8 @@ func (k *keptWalk) child(dir *os.File, name, at string, depth int) error {
 		return nil
 	}
 	if kind == unix.S_IFREG {
-		return k.file(dir, &st, name, at)
+		k.sizes.add(k.site, k.f.Path, 0, 0, takes(&st))
+		return k.file(dir, name, at)
 	}
 	next, err := inspect.Child(dir, name)
 	if err != nil {
@@ -261,13 +253,20 @@ func (k *keptWalk) lost(at string, err error) error {
 // count refuses early what the archive could not hold in the end. It also counts
 // what is only named, or a site could keep this going for hours.
 func (k *keptWalk) count(at string) error {
-	k.size.entries++
-	k.size.text += 256 + 6*len(at) - 5*plain(at)
-	if k.size.entries > keptEntries || k.size.text > keptText {
+	all := &k.sizes.kept
+	own := k.sizes.add(k.site, k.f.Path, 1, entryText(k.prefix+"/"+at), 0)
+	if k.out == nil {
+		// Only what the site has itself can stop here, see Sizes.Check.
+		all = &own.size
+	}
+	if all.many() {
 		return ErrKeptMany
 	}
 	return nil
 }
+
+// entryText is the most that an entry with this name takes in the manifest.
+func entryText(name string) int { return 200 + 6*len(name) - 5*plain(name) }
 
 // plain counts the bytes that take one byte in the manifest.
 func plain(name string) (n int) {
@@ -291,10 +290,8 @@ func (k *keptWalk) add(e Entry, at string) error {
 	return k.out.add(e, k.scratch)
 }
 
-func (k *keptWalk) file(dir *os.File, st *unix.Stat_t, name, at string) error {
+func (k *keptWalk) file(dir *os.File, name, at string) error {
 	if k.out == nil {
-		k.size.Bytes += takes(st)
-		k.size.Largest = max(k.size.Largest, takes(st))
 		return nil
 	}
 	for try := 1; ; try++ {

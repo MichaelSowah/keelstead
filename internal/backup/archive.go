@@ -32,7 +32,7 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
-const maxManifest = 64 << 20
+const maxManifest = 96 << 20
 const maxEntries = 250000
 
 // maxValues is what the lists of a manifest can have beside its members, such
@@ -137,9 +137,13 @@ type Writer struct {
 	tar     *tar.Writer
 	entries []Entry
 	names   map[string]bool
-	// keptSize is what the kept folders have taken so far.
-	keptSize KeptSize
+	// text is what the entries take in the manifest.
+	text  int
+	sizes Sizes
 }
+
+// errMany stops at the entry that does not fit, not after the last one.
+var errMany = errors.New("too many files, or very long names, for one backup")
 
 func ValidID(id string) bool {
 	u, err := uuid.Parse(id)
@@ -163,8 +167,12 @@ func (w *Writer) write(e Entry, fill func(io.Writer) error) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	if !validName(e.Name) || w.names[e.Name] || len(w.entries) >= maxEntries {
-		return errors.New("invalid, duplicate or excessive backup entries")
+	if !validName(e.Name) || w.names[e.Name] {
+		return errors.New("invalid or duplicate backup entries")
+	}
+	// The manifest also has the records of the sites, and a member of its own.
+	if w.text += entryText(e.Name); w.text > maxManifest-8<<20 || len(w.entries) >= maxEntries-1 {
+		return errMany
 	}
 	w.names[e.Name] = true
 	h := &tar.Header{Name: e.Name, Typeflag: tar.TypeReg, Size: e.Size, Mode: int64(e.Mode), Uid: e.UID, Gid: e.GID, Format: tar.FormatPAX}
@@ -288,7 +296,7 @@ func Encrypt(ctx context.Context, dst io.Writer, recipient age.Recipient, m *Man
 	}
 	w := Writer{ctx: ctx, tar: tar.NewWriter(enc), names: map[string]bool{}}
 	if err = capture(&w); err != nil {
-		return err
+		return w.sizes.Blame(err)
 	}
 	m.Format = 1
 	m.Completed = time.Now().UTC()

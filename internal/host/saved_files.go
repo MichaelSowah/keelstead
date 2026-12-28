@@ -31,7 +31,7 @@ import (
 // this early, a backup of the whole server can still save each other site alone.
 func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []site.Site) error {
 	var need uint64
-	var kept backup.KeptSize
+	var kept backup.Sizes
 	seen := map[string]bool{}
 	for _, s := range sites {
 		folders, err := keptFoldersOf(db, s.ID)
@@ -41,9 +41,11 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 		for _, f := range folders {
 			dir, err := l.keptData(s, f.Path)
 			if err == nil {
-				err = kept.Add(ctx, f, dir)
+				err = kept.Kept(ctx, s.ID, f, dir)
 			}
-			if err != nil {
+			if errors.Is(err, backup.ErrKeptMany) {
+				return blamed(kept.Blame(err), sites)
+			} else if err != nil {
 				return fmt.Errorf("%s: the kept folder %s: %w", s.Domain, f.Path, err)
 			}
 		}
@@ -66,15 +68,39 @@ func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []sit
 		}
 		need += uint64(list.StreamSize())
 	}
+	if err := kept.Check(); err != nil {
+		return blamed(err, sites)
+	}
 	// The largest file is copied once more, see backup.Writer.Kept.
-	if need += uint64(kept.Bytes + kept.Largest); need == 0 {
+	bytes := uint64(kept.Bytes() + kept.Largest)
+	if need+bytes == 0 {
 		return nil
 	}
 	root, err := l.captureRoot()
 	if err != nil {
 		return err
 	}
-	return backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: need + 1<<20})
+	need += 1 << 20
+	if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: need + bytes}); err == nil {
+		return nil
+	}
+	if e := backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: need}); e != nil {
+		return e // There is no room at all.
+	}
+	return blamed(kept.Blame(err), sites)
+}
+
+// blamed gives the site that is to blame its name.
+func blamed(err error, sites []site.Site) error {
+	var b *backup.Blame
+	if errors.As(err, &b) {
+		for _, s := range sites {
+			if s.ID == b.SiteID {
+				b.Site = s.Domain
+			}
+		}
+	}
+	return err
 }
 
 // treesFit refuses a restore before it changes anything if the files, uploads

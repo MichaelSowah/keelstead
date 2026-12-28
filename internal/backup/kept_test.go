@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -119,9 +120,9 @@ func TestKeptFolder(t *testing.T) {
 	equal(t, l.f.Named, []Named{{"all", NamedLink}, {"photos/link", NamedLink}, {"pipe", NamedSpecial}, {"twin1", NamedHardLink}, {"twin2", NamedHardLink}})
 	equal(t, l.f.Count, 5)
 
-	var size KeptSize
-	check(t, size.Add(t.Context(), l.f, dir))
-	equal(t, []int64{size.Bytes, size.Largest}, []int64{8, 3})
+	var sizes Sizes
+	check(t, sizes.Kept(t.Context(), keptSite, l.f, dir))
+	equal(t, []int64{sizes.Bytes(), sizes.Largest}, []int64{8, 3})
 	if l.f.Count != 5 {
 		t.Fatal("measuring named something")
 	}
@@ -251,22 +252,30 @@ func TestKeptFolderLimits(t *testing.T) {
 	// All kept folders of an archive share the limits, also what is only named.
 	dir = project(t, map[string]string{"a": "", "b": ""})
 	check(t, os.Symlink("a", filepath.Join(dir, "c")))
-	for name, size := range map[string]KeptSize{"entries": {entries: keptEntries - 4}, "names": {text: keptText - 4*256 - 3}} {
-		l = newKeptLab(t)
-		l.w.keptSize = size
-		check(t, l.save(dir, nil))
-		l = newKeptLab(t)
-		size.entries, size.text = size.entries+1, size.text+1
-		l.w.keptSize = size
-		if err := l.save(dir, nil); !errors.Is(err, ErrKeptMany) {
-			t.Error(name, err)
-		}
-		if err := size.Add(t.Context(), l.f, dir); !errors.Is(err, ErrKeptMany) {
-			t.Error(name, err)
-		}
+	text := 0
+	for _, name := range []string{"", "/a", "/b", "/c"} {
+		text += entryText(KeptMember(keptSite, "storage/app") + name)
 	}
-	if keptText+(4<<20) > maxManifest || keptEntries >= maxEntries {
-		t.Fatal("the limits do not fit into an archive")
+	for name, full := range map[string]size{"entries": {files: keptEntries - 4}, "names": {text: keptText - text - 1}} {
+		for more := range 2 {
+			l = newKeptLab(t)
+			l.w.sizes.add("other", "x", full.files+more, full.text+more, 0)
+			if err := l.save(dir, nil); (err != nil) != (more == 1) || err != nil && !errors.Is(err, ErrKeptMany) {
+				t.Error(name, more, err)
+			}
+			// What others have does not stop the look at one folder.
+			var sizes Sizes
+			sizes.add("other", "x", full.files+more, full.text+more, 0)
+			check(t, sizes.Kept(t.Context(), keptSite, l.f, dir))
+			if err := sizes.Check(); (err != nil) != (more == 1) {
+				t.Error(name, more, err)
+			}
+			sizes = Sizes{}
+			sizes.add(keptSite, "x", full.files+more, full.text+more, 0)
+			if err := sizes.Kept(t.Context(), keptSite, l.f, dir); (err != nil) != (more == 1) {
+				t.Error(name, more, err)
+			}
+		}
 	}
 }
 
@@ -283,7 +292,7 @@ func TestKeptFolderListsANameTwice(t *testing.T) {
 	defer scratch.Close()
 	var st unix.Stat_t
 	check(t, unix.Fstat(int(dir.Fd()), &st))
-	k := keptWalk{ctx: t.Context(), f: &l.f, size: &KeptSize{}, dev: uint64(st.Dev), out: &l.w, prefix: KeptMember(keptSite, l.f.Path), scratch: scratch}
+	k := keptWalk{ctx: t.Context(), f: &l.f, sizes: &Sizes{}, dev: uint64(st.Dev), out: &l.w, prefix: KeptMember(keptSite, l.f.Path), scratch: scratch}
 	check(t, k.child(dir, "a", "a", 1))
 	check(t, k.child(dir, "b", "b", 1))
 	equal(t, l.files(), map[string]string{"/": "", "a": "one", "b/": "", "b/c": "two"})
@@ -293,13 +302,11 @@ func TestKeptFolderListsANameTwice(t *testing.T) {
 // The estimate is never smaller than what the manifest takes.
 func TestKeptFolderText(t *testing.T) {
 	for _, name := range []string{"", "plain", `"<&>\`, "\x01\x02", "ü語", "\u2028"} {
-		k := keptWalk{size: &KeptSize{}}
-		check(t, k.count(name))
-		w := Writer{ctx: t.Context(), tar: tar.NewWriter(io.Discard), names: map[string]bool{}}
 		member := KeptMember(keptSite, "storage") + "/" + name
-		check(t, w.JSON("x", Entry{Name: member, UID: 65532, GID: 65532, Mode: 0777, Size: 1 << 40, SHA256: strings.Repeat("a", 64)}))
-		if got := int(w.entries[0].Size) + 1; got > k.size.text {
-			t.Errorf("%q takes %d, counted %d", name, got, k.size.text)
+		w := Writer{ctx: t.Context(), tar: tar.NewWriter(io.Discard), names: map[string]bool{}}
+		check(t, w.JSON("x", Entry{Name: member, UID: math.MaxUint32, GID: math.MaxUint32, Mode: 0777, Size: math.MaxInt64, SHA256: strings.Repeat("a", 64), Holes: true}))
+		if got, counted := int(w.entries[0].Size)+1, entryText(member); got > counted {
+			t.Errorf("%q takes %d, counted %d", name, got, counted)
 		}
 	}
 }
@@ -360,5 +367,50 @@ func TestKeptFoldersOfAnArchive(t *testing.T) {
 	check(t, run([]KeptFolder{folder}, deep...))
 	if run([]KeptFolder{folder}, append(deep, dir(at))...) == nil {
 		t.Error("accepted a deep folder")
+	}
+}
+
+// Every file that the limit promises has its place, also with a usual path.
+func TestKeptLimitsFit(t *testing.T) {
+	name := KeptMember(keptSite, "storage/app") + "/" + strings.Repeat("p", 80)
+	if keptEntries*entryText(name) > keptText || keptText > maxManifest-(16<<20) || keptEntries+1000 > maxEntries {
+		t.Fatal("the limits do not fit into an archive")
+	}
+	// Uploads and other files count too, and an archive fails at the first one
+	// that is too many.
+	for text, ok := range map[int]bool{maxManifest - 8<<20 - entryText("a"): true, maxManifest - 8<<20: false} {
+		w := Writer{ctx: t.Context(), tar: tar.NewWriter(io.Discard), names: map[string]bool{}, text: text}
+		if err := w.Bytes("a", nil); (err == nil) != ok || err != nil && !errors.Is(err, errMany) {
+			t.Error(text, err)
+		}
+	}
+}
+
+func TestBlame(t *testing.T) {
+	var s Sizes
+	s.add("small", "storage", 1, 100, 10)
+	s.add("wide", "a", keptEntries/2, 100, 10)
+	s.add("wide", "b", keptEntries/2-1, 100, 20)
+	s.add("heavy", "storage", 3, 100, 5<<20)
+	s.add("heavy", "", 4, 100, 9<<20)
+	equal(t, s.kept, size{keptEntries + 3, 400, 40 + 5<<20})
+	for name, tc := range map[string]struct {
+		err    error
+		id     string
+		folder string
+	}{
+		"entries": {s.Check(), "wide", "a"},
+		"space":   {fmt.Errorf("x: %w", ErrSpace), "heavy", ""},
+		"other":   {io.ErrUnexpectedEOF, "", ""},
+		"disk":    {errors.Join(ErrSpace, unix.EIO), "", ""},
+	} {
+		var b *Blame
+		err := s.Blame(tc.err)
+		if errors.As(err, &b) != (tc.id != "") || !errors.Is(err, tc.err) || b != nil && (b.SiteID != tc.id || b.Folder != tc.folder) {
+			t.Error(name, err)
+		}
+	}
+	if err := (&Sizes{}).Blame(ErrSpace); err != ErrSpace {
+		t.Fatal(err)
 	}
 }

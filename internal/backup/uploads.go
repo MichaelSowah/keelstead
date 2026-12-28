@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,6 +46,7 @@ func (w *Writer) uploadDir(name string, dir *os.File, scratch io.ReadWriteSeeker
 	if err := w.add(Entry{Name: name, Directory: true, UID: int(st.Uid), GID: int(st.Gid), Mode: int(st.Mode & 0777)}, dir); err != nil {
 		return err
 	}
+	w.upload(name, 0)
 	entries, err := children(dir)
 	if err != nil {
 		return err
@@ -55,6 +57,13 @@ func (w *Writer) uploadDir(name string, dir *os.File, scratch io.ReadWriteSeeker
 		}
 	}
 	return nil
+}
+
+// upload counts an entry of the uploads of a site.
+func (w *Writer) upload(name string, bytes int64) {
+	if parts := strings.SplitN(name, "/", 3); len(parts) == 3 && parts[0] == "sites" {
+		w.sizes.add(parts[1], "", 1, entryText(name), bytes)
+	}
 }
 
 const uploadAttempts = 3
@@ -94,7 +103,11 @@ func (w *Writer) uploadChild(name string, dir *os.File, child os.DirEntry, scrat
 		if err := w.ctx.Err(); err != nil {
 			return err
 		}
-		entry, err := stageUpload(w.ctx, dir, child, scratch)
+		entry, err := stageUpload(w.ctx, dir, child, scratch, func(bytes int64) {
+			if attempt == 1 {
+				w.upload(name, bytes)
+			}
+		})
 		if err == nil {
 			entry.Name = name
 			return w.add(entry, scratch)
@@ -113,7 +126,7 @@ func (w *Writer) uploadChild(name string, dir *os.File, child os.DirEntry, scrat
 	}
 }
 
-func stageUpload(ctx context.Context, dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker) (Entry, error) {
+func stageUpload(ctx context.Context, dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker, begins func(bytes int64)) (Entry, error) {
 	f, err := openChild(dir, child)
 	if err != nil {
 		return Entry{}, err
@@ -129,6 +142,7 @@ func stageUpload(ctx context.Context, dir *os.File, child os.DirEntry, scratch i
 	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 {
 		return Entry{}, errors.New("backup requires single-link regular uploads")
 	}
+	begins(takes(&before))
 	// Reopen its name on retry so an atomic rename picks up the new inode.
 	n, holes, short, err := stageFile(ctx, scratch, f, &before, uploadHoles)
 	if err != nil {

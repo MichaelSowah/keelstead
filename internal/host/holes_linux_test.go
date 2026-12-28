@@ -5,12 +5,17 @@ package host
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -101,5 +106,51 @@ func TestUploadCopyKeepsHoles(t *testing.T) {
 		if st.Size != size || st.Blocks*512 > 2<<20 {
 			t.Error(name, st.Size, st.Blocks)
 		}
+	}
+}
+
+// The number of files in the documentation is one that a backup really takes. A
+// site with more than its share stops only the backup of all sites together, and
+// it is the one that is named.
+func TestBackupOfManyKeptFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("200,000 files")
+	}
+	h := newFilesLab(t)
+	h.with(t, "plain.test")
+	small := h.other(t, "a-small.test")
+	one := small.deploy(commitOf(t, h.SiteManager, "two"))
+	s := h.deploy(commitOf(t, h.SiteManager, "one"))
+	storage := h.mount(s.Active, "/app/storage")
+	count := func(dir string) (n int) {
+		must(t, filepath.WalkDir(dir, func(string, fs.DirEntry, error) error { n++; return nil }))
+		return
+	}
+	left := 200_000 - count(storage) - count(small.mount(one.Active, "/app/storage"))
+	must(t, os.MkdirAll(storage+"/app/many", 0755))
+	left--
+	for i := range left {
+		must(t, os.WriteFile(fmt.Sprintf("%s/app/many/%080d", storage, i), nil, 0600))
+	}
+	r, err := h.Backup(t.Context(), "", "test")
+	if err != nil || len(r.Kept) != 0 {
+		t.Fatal(err, r.Kept)
+	}
+	must(t, os.WriteFile(filepath.Join(small.mount(one.Active, "/app/storage"), "one-more"), nil, 0600))
+	_, err = h.Backup(t.Context(), "", "test")
+	var partial *PartialBackup
+	if !errors.Is(err, backup.ErrKeptMany) || !errors.As(err, &partial) || !strings.Contains(err.Error(), h.domain+": the kept folder storage has the most") || len(partial.Saved) != 3 {
+		t.Fatal(err)
+	}
+	// More than that is too much for any backup, and still only its own problem.
+	must(t, os.WriteFile(storage+"/a", nil, 0600))
+	for range 20 {
+		f, err := os.CreateTemp(storage, "more")
+		must(t, err)
+		must(t, f.Close())
+	}
+	_, err = h.Backup(t.Context(), "", "test")
+	if !errors.As(err, &partial) || !strings.Contains(err.Error(), h.domain+": the kept folder storage has the most") || !slices.Equal(partial.Skipped, []string{h.domain}) || len(partial.Saved) != 2 {
+		t.Fatal(err)
 	}
 }

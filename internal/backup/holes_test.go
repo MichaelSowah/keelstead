@@ -76,10 +76,10 @@ func TestFileWithHoles(t *testing.T) {
 	hollow(t, filepath.Join(kept, "empty"), hollowSize, nil)
 	small := filepath.Join(uploads, "small")
 	hollow(t, small, uploadHoles, nil)
-	var size KeptSize
-	check(t, size.Add(t.Context(), KeptFolder{Path: "storage"}, kept))
-	if size.Bytes > 64<<20 {
-		t.Fatal(size.Bytes)
+	var sizes Sizes
+	check(t, sizes.Kept(t.Context(), keptSite, KeptFolder{Path: "storage"}, kept))
+	if sizes.Bytes() > 64<<20 {
+		t.Fatal(sizes.Bytes())
 	}
 	key, err := age.GenerateHybridIdentity()
 	check(t, err)

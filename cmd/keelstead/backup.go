@@ -53,6 +53,9 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 			if a.Reason != "" {
 				detail += " reason=" + a.Reason
 			}
+			if a.Blame != "" {
+				detail += " largest=" + strconv.Quote(a.Blame)
+			}
 			if a.RetryOf != "" {
 				detail += " retry-of=" + a.RetryOf
 			}

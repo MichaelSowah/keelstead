@@ -5,11 +5,17 @@ package host
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/keelstead/keelstead/internal/backup"
 )
 
 const hollowSize, hollowEnd = 1 << 40, "the end"
@@ -71,4 +77,71 @@ func TestBackupOfFileWithHoles(t *testing.T) {
 	}
 	copied := on(second.SiteManager, second, "copy.test")
 	sameHollow(t, filepath.Join(copied.mount(copied.now().Active, "/app/storage"), "big"))
+}
+
+func dirSize(t *testing.T, dir string) (n int64) {
+	t.Helper()
+	must(t, filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+			n += info.Size()
+		}
+		return nil
+	}))
+	return
+}
+
+// Real data of one site can need more than the disk has. The others get their
+// backup, whether it was there before or came while the backup was running.
+func TestBackupWithoutRoomForOneSite(t *testing.T) {
+	for name, later := range map[string]bool{"before": false, "during": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newFilesLab(t)
+			h.with(t, "a-plain.test")
+			h.with(t, "z-plain.test")
+			small := h.other(t, "small.test")
+			s := small.deploy(commitOf(t, h.SiteManager, "two"))
+			put(t, h.mount(s.Active, "/app/storage"), map[string]string{"app/a": "a"})
+			s = h.deploy(commitOf(t, h.SiteManager, "one"))
+			big := filepath.Join(h.mount(s.Active, "/app/storage"), "big")
+			fill := func() { must(t, os.WriteFile(big, bytes.Repeat([]byte("x"), 48<<20), 0600)) }
+			if !later {
+				fill()
+			}
+			ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+				used := dirSize(t, h.host.backups())
+				if _, err := os.Lstat(big); err != nil && used > 0 {
+					fill()
+				}
+				return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, 40<<20-used))}, nil
+			})
+			_, err := h.Backup(ctx, "", "test")
+			var partial *PartialBackup
+			if !errors.Is(err, backup.ErrSpace) || !errors.As(err, &partial) || !strings.Contains(err.Error(), h.domain+": the kept folder storage has the most") {
+				t.Fatal(err)
+			}
+			if len(partial.Saved) != 3 || !slices.Equal(partial.Skipped, []string{h.domain}) {
+				t.Fatal(partial.Skipped, len(partial.Saved))
+			}
+			history, err := h.BackupHistory()
+			must(t, err)
+			if i := slices.IndexFunc(history, func(a Attempt) bool { return a.Scope == "host" }); history[i].Blame != h.domain+" storage" || history[i].State != "partial" {
+				t.Fatal(history[i])
+			}
+			if later {
+				return
+			}
+			// Without any room nobody is to blame, and nothing is tried.
+			full := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+				return backup.Capacity{Device: 1, Total: 10 << 30, Available: 1<<30 + 1000}, nil
+			})
+			if _, err = h.Backup(full, "", "test"); !errors.Is(err, backup.ErrSpace) || strings.Contains(err.Error(), "the most") || errors.As(err, &partial) && len(partial.Saved) > 3 {
+				t.Fatal(err)
+			}
+		})
+	}
 }

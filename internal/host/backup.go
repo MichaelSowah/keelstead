@@ -199,7 +199,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 	if err := m.host.checkFiles(ctx, db, all); err != nil {
 		return Receipt{}, err
 	}
-	return m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
+	r, err := m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
 		if domain == "" {
 			if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
 				return err
@@ -256,6 +256,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 		return nil
 	})
+	return r, blamed(err, all)
 }
 
 func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {
