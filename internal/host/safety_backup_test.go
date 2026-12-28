@@ -12,6 +12,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -35,6 +37,9 @@ func TestSafetyBackupBringsTheSiteBack(t *testing.T) {
 			t.Fatal(out)
 		}
 		must(t, os.Remove(link))
+		if w, err := x.ManagementJobBackup(uuid.NewString()); err != nil || len(w.Kept) != 0 {
+			t.Fatalf("of another job: %+v %v", w, err)
+		}
 		w, err := x.ManagementJobBackup(j.ID)
 		if err != nil || len(w.Kept) != 1 || w.Kept[0].NotSaved != 1 || w.Kept[0].Changed != 0 || w.Kept[0].Files[0].Path != "app/link" {
 			t.Fatalf("%+v %v", w, err)
