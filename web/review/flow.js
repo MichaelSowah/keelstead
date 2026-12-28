@@ -381,6 +381,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (creating) {
         if (exists(a.name)) return fail('changed')
         s.sites.unshift(a)
+        setupOperations(a,s,exists)
+        s.ci.prepare(a)
         if (r.daily)
           s.schedules.push({
             Scope: a.name,
@@ -456,6 +458,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         if (schedule.Scope === temporary) schedule.Scope = domain
       }
       a.privatePreview = false
+      for (const key of a.ci?.keys || []) {
+        if (key.state !== 'stopped') Object.assign(key, { state: 'stopped', reason: 'went_online' })
+      }
       if(a.ops)a.ops.domains=domains(a,s,exists)
       job('Site published', a.name)
       result(a, a.name + ' is online over HTTPS.')

@@ -12,6 +12,7 @@ import WorkerDialog from './WorkerDialog.vue'
 import Domains from './Domains.vue'
 import AccessSecrets from './AccessSecrets.vue'
 import WritableFolders from './WritableFolders.vue'
+import CiAccess from './CiAccess.vue'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
 import RuntimeSettings from './RuntimeSettings.vue'
@@ -19,7 +20,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -38,13 +39,17 @@ export default {
   <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card bottom"
     :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
   <AccessSecrets v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='Integrations'" panels :model="s.projects" :enabled="s.access?.enabled" @open="s.projects?.open" @enable="s.access.open('enable')"/>
+  <div class="card pad bottom taskRow" v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'">
+    <strong>CI access</strong><small v-if="!s.ci">Not connected yet</small><UButton variant="link" class="btn" :disabled="!s.ci" @click="go('Settings',null,'CI access')">Manage keys</UButton>
+  </div>
+  <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
   <DashboardPanel
     v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="title==='Runtimes'?s.projects?.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="title==='CI access'?null:title==='Runtimes'?s.projects?.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -65,7 +70,8 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <PhpRuntimes v-if="title==='Runtimes'" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
+    <CiAccess v-if="title==='CI access'" :sites="active" :model="s.ci" @open="s.ci.open($event)" @stop="s.ci.confirm($event.site,'stop',$event)" @allow="s.ci.confirm($event.site,'allow',$event)" @discard="s.ci.discard($event.site,$event)"/>
+    <PhpRuntimes v-else-if="title==='Runtimes'" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source={}" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
@@ -146,7 +152,7 @@ export default {
     </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">A site made from an image stays one. Create a new site to use files.<UButton class="btn" variant="link" disabled>Edit release source · Not connected yet</UButton></div>
     <div class="pad config" v-if="recs?.config">
-      <RuntimeSettings :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-if="title==='Runtime' && s.runtime" :key="curr.id"
+      <RuntimeSettings :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
         :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"

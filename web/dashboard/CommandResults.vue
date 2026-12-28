@@ -1,12 +1,19 @@
 <script setup>
+import {ciReasons,ciLabel} from './ci.js'
 import { tail, states } from './commands.js'
 import CopyCommand from './CopyCommand.vue'
-defineProps({ result: Object })
-defineEmits(['backup'])
+defineProps({ result: Object,ci:Boolean })
+defineEmits(['backup','switch','migration'])
 </script>
 <template>
-  <div v-if="result?.commands?.length || result?.ci_skipped_commands" class="commandResults taskGap">
-    <p v-if="result.ci_skipped_commands" class="banner">This version came from CI. Commands did not run.</p>
+  <div v-if="result?.commands?.length || result?.ci_skipped_commands || result?.keyName" class="commandResults taskGap">
+    <strong v-if="result.keyName&&!result.reason">{{ciLabel(result)}}</strong>
+    <div v-if="result.reason" class="banner">{{ciReasons[result.reason]||result.reason}}
+      <UButton v-if="result.reason==='needs_operator'" class="link" variant="link" @click="$emit('migration')">Review migration</UButton>
+    </div>
+    <div v-if="result.ci_skipped_commands" class="banner"><template v-if="!result.keyName">This version came from CI. </template>Data commands · Did not run. CI may not run them for this site.
+      <UButton variant="link" class="link" :disabled="!ci" @click="$emit('switch')">{{ci?'Let CI run saved commands':'Not connected yet'}}</UButton>
+    </div>
     <template v-for="(r, i) in result.commands" :key="i">
       <div class="taskLine">
         <div class="taskRow">

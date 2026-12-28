@@ -90,3 +90,34 @@ File scenarios in Design review simulate refusals, loss of connection, changed
 settings and rollback failure. Use a repository containing “private” for the
 token path, code 123456 and test credentials only. No archive is read, no
 command is run and no token is stored.
+
+## v0.4.6
+
+The review adapter lives in `review/ci.js` and `review/php.js`. Site 101
+has files, a key installed by hand, a skipped command list and staging with
+different PHP limits. Site 102 has a stopped key, a waiting key whose private
+half is gone and a failed migration. Site 104 shows completed commands. Site
+105 shows PHP settings controlled by the image.
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 10 | CiDeployment opens CiSetup. The site model has kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, settingsURL, localCommand, upgradeCommand, runCommands, lastUse, reason, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, endsAt, lastUse, install and remove. | makeKey or addKey emits only name and publicKey. discard, stop and allow identify a key. setAddress emits host and port. setRunCommands emits a boolean. close returns to Deployments. CiConfirm emits submit with the password when required and close. |
+| 11 | CiAccess with CiKeys reads sites and their ci.keys, plus the server model's loading and error. The Integrations link opens the existing CI access tab. | open(site), stop, allow and discard. Each selected key includes its site. Add opens the same setup for the selected site. |
+| 12 | RuntimeSettings passes phpModel to PhpSettings. rows has threads, scriptMemory, executionTime, inputTime, inputVars, uploadLimit, postLimit, opcache and directives. Each row supplies active, editable, reason, kind and applicable unit, min and max. directives holds name/value pairs. The model provides allowed (name, kind, min, max, unit and options), serverMemory, opcacheMemory, tmpMemory, siteMemory, routeLimit and form status. | edit, editing(boolean), save(values) and routing. RuntimeSettings forwards editPhp, savePhp and routing. Rollback and promotion use phpSettings from the target release with the current site memory. |
+| 13 | Release history uses release.ci. CommandResults reads keyName, optional commit, ci_skipped_commands, commands, reason and backupID on the site, job or release. | switch opens CI at the command permission. migration opens Migrations. backup opens the site's backups. |
+
+The browser generator is an injected function. The review returns a **nonworking**
+example pair. The private example lives only in CiSetup until hidden or the
+view closes. For integration, supply a browser-side OpenSSH generator and
+refresh key state from the server. The review simulates installation after
+5.5 seconds. CI scenarios can keep a key waiting or show the manual fallback.
+No SSH action runs. The example workflow downloads locally and contains no
+credential. The install, remove and upgrade strings are illustrative. Supply
+the definitive commands and workflow with the connected model.
+
+The approved plan keeps file commands running even when CI data commands
+are off. Only pushes that run data commands need the corresponding backup.
+PHP size limits use MiB. The review uses the browser time zone list plus UTC.
+The connected server should supply PHP's exact list. PHP settings have their
+own save and restart form in Runtime so the general Save for later action
+cannot defer them.

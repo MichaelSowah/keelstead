@@ -152,7 +152,7 @@ export default { components: { CommandResults, ImageAccess, ServingFields, Audit
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">
             <p v-if="modal.text" role="status">{{ modal.text }}</p>
             <p v-if="modal.refreshError" role="alert">The page could not refresh. The job result above is unchanged.</p>
-            <CommandResults v-if="modal.commandResult" :result="modal.commandResult" @backup="go('Backups',modal.commandSite);closePanel()"/>
+            <CommandResults v-if="modal.commandResult" :result="modal.commandResult" :ci="!!s.ci" @switch="s.ci.open(modal.commandSite,true)" @migration="go('Deployments',modal.commandSite,'Migrations')"  @backup="go('Backups',modal.commandSite);closePanel()"/>
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">
                 <dt>{{ key }}</dt>

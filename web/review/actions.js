@@ -1,4 +1,7 @@
 // Simulated actions for the design review. The installed console never imports this file.
+import {setupPhp, phpFacts, applyPhp} from './php.js'
+import {phpValues} from '../dashboard/php.js'
+import {reviewCi} from './ci.js'
 import {projects} from './projects.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
@@ -22,9 +25,12 @@ export function reviewActions(ctx) {
   s.runtime=reviewRuntime(s,activate)
   s.projects=projects(s,{go,clone,activate,confirm})
   for(const site of s.sites)setupOperations(site,s,exists)
+  s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
   function route() {
+    s.ci.page=false
+    s.ci.dialog=null
     fsUI.picking = false
     flow.variable = null
     flow.database = null
@@ -51,6 +57,10 @@ export function reviewActions(ctx) {
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
       setupOperations(a,s,exists)
+      setupPhp(a,activate)
+      s.ci.prepare(a)
+      s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
+      s.ci.focus=location.hash.endsWith('/commands')
       a.disk ??= fileSet(a)
 
       if (s.sid !== a.id) {
@@ -339,7 +349,7 @@ export function reviewActions(ctx) {
     const can = j.state === 'Review' || (j.state === 'Waiting' && j.capture)
     confirm(
       j.name,
-      j.ci_skipped_commands?'This version came from CI. Commands did not run.':modes[j.state] || 'Inspect the operation before retrying.',
+      modes[j.state] || 'Inspect the operation before retrying.',
       can ? (j.state === 'Review' ? 'Acknowledge' : 'Cancel job') : 'Done',
       () => {
         if (can) {
@@ -410,6 +420,7 @@ export function reviewActions(ctx) {
       (v) => {
         const stage = makeStage(a, v['Staging domain'], v['Runtime version'], v.Database)
         Object.assign(stage, {
+          phpSettings:a.ops?.php?phpValues(a.ops.php.rows):undefined,
           serving:{...current(a),...v.serving},image,prepared,
           uploads: v.Uploads,
           expires: v.Expiry,
@@ -529,10 +540,12 @@ export function reviewActions(ctx) {
       applySaved(a)
     }
     if(variablesCurrent)pendingLimits(a)
+    if(a.lastCommands?.keyName)a.lastCommands=null
     a.rev++
     a.version = version
     a.stopped = false
     a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true}:{}),rev: a.rev, title, age: 0, version, by: source })
+    if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
     if (!task) job(title, a.name)
@@ -550,6 +563,7 @@ export function reviewActions(ctx) {
         makeBackup(a)
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
+        applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
         activate(a, 'Promoted from staging', st.version)
@@ -563,6 +577,7 @@ export function reviewActions(ctx) {
           ['Production', a.name],
           ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
           ...servingChanges(current(a),st.serving),
+          ...phpFacts(a,st.phpSettings),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
           ['Database', st.migration],
@@ -580,6 +595,7 @@ export function reviewActions(ctx) {
     function restore(){
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      applyPhp(a,r.phpSettings)
       applyRuntime(a,r)
       activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
       if(a.project)Object.assign(a.releases[0],{commit:r.commit,file:r.file,folders:r.folders})
@@ -598,6 +614,7 @@ export function reviewActions(ctx) {
           ['Current', 'r' + a.rev],
           ['Target', 'r' + r.rev + ' · ' + r.title],
           ...servingChanges(current(a),r,true),
+          ...phpFacts(a,r.phpSettings),
           ...(r.changedVariables?.length ? [['Variables changed since then', r.changedVariables.join(', ')]] : [])
         ]
       }

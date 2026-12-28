@@ -1,0 +1,36 @@
+<script setup>
+import { useDashboard } from './context.js'
+import { ciReasons } from './ci.js'
+import CiSetup from './CiSetup.vue'
+import CopyCommand from './CopyCommand.vue'
+const { s, curr, go } = useDashboard()
+</script>
+<template>
+  <CiSetup
+    v-if="s.ci?.page && curr.ci"
+    :key="curr.id"
+    :model="curr.ci"
+    :sample="!s.live"
+    :switch-first="s.ci.focus"
+    :generate="s.ci.generate"
+    @close="go('Deployments', curr)"
+    @make-key="s.ci.create(curr, $event)"
+    @add-key="s.ci.create(curr, $event, true)"
+    @set-address="s.ci.setAddress(curr, $event)"
+    @stop="s.ci.confirm(curr, 'stop', $event)"
+    @allow="s.ci.confirm(curr, 'allow', $event)"
+    @discard="s.ci.discard(curr, $event)"
+    @set-run-commands="s.ci.confirm(curr, $event ? 'enable' : 'disable')"
+  />
+  <div v-else class="card pad bottom">
+    <div class="taskRow">
+      <strong>Deploy on push</strong>
+      <small v-if="!curr.ci">Not connected yet</small>
+      <small v-else-if="curr.ci.reason">{{ ciReasons[curr.ci.reason] }}</small>
+      <UButton class="btn" variant="link" :disabled="!curr.ci || !!curr.ci.reason" @click="s.ci.open(curr)"
+        >Set up CI</UButton
+      >
+    </div>
+    <CopyCommand v-if="curr.ci?.reason === 'upgrade_needed'" :command="curr.ci.upgradeCommand" />
+  </div>
+</template>

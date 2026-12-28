@@ -95,6 +95,7 @@ export function domains(a, s, exists) {
           row.main = true
           for (const schedule of s.schedules) if (schedule.Scope === a.name) schedule.Scope = row.name
           a.name = row.name
+          for(const key of a.ci?.keys||[])if(key.state==='old')key.state='stopped'
           if (a.stage) a.stage.baseline = -1
           d.rows.sort((x, y) => Number(y.main) - Number(x.main))
         }

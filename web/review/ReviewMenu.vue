@@ -5,7 +5,14 @@ const flow = s.flow
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
-    <details v-if="s.projects && (flow.project&&flow.page==='configure'||flow.plan?.project&&flow.page==='update'||s.projects.versionDialog||curr?.project&&s.page==='Deployments')" class="reviewScenarios fileScenarios">
+    <details v-if="s.ci && s.page==='Deployments'" class="reviewScenarios">
+      <summary>CI scenarios</summary>
+      <label><input type="checkbox" v-model="s.ci.manual"/> Browser cannot make a key</label>
+      <label><input type="checkbox" v-model="s.ci.delay"/> Leave new keys waiting</label>
+      <label><input type="checkbox" v-model="s.ci.refuse"/> Refuse confirmation</label>
+      <label><input type="checkbox" v-model="s.ci.upgrade"/> Upgrade needed</label>
+    </details>
+    <details v-if="!s.ci?.page && s.projects && (flow.project&&flow.page==='configure'||flow.plan?.project&&flow.page==='update'||s.projects.versionDialog||curr?.project&&s.page==='Deployments')" class="reviewScenarios fileScenarios">
       <summary>File scenarios</summary>
       <label>Next check<select class="taskInput" v-model="s.projects.failure"><option value="">Successful</option><option v-for="code in s.projects.failures">{{code}}</option></select></label>
       <label><input type="checkbox" v-model="s.projects.warnings"/> Show file warnings</label>
