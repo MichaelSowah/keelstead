@@ -45,12 +45,36 @@ func (m SiteManager) commandsPlan(ctx context.Context, db *inventory.Store, s si
 	if err != nil {
 		return p, err
 	}
+	files, err := fileCommandsOf(db, s, old, *in.CommandSet)
+	if err != nil {
+		return p, folderRefusal(err)
+	}
 	p.Scope = s.EnvironmentName
+	listFileCommands(&p, files)
 	listCommands(&p, inventory.SavedCommands{Number: old.Number, Approved: old.Approved}, list, nil)
 	p.Plan = planHash("commands/v1", b.Server, b.Inventory, s.ID, s.Revision, s.Database, old, in.CommandSet)
 	// Not a part of the plan: it is a hint about another version.
-	m.missing(ctx, s, list, func(i int) { p.Commands[i].Missing = true })
+	m.missing(ctx, s, append(files, list...), func(i int) { p.Commands[i].Missing = true })
 	return p, nil
+}
+
+// fileCommandsOf returns the commands that create files as they are after a set
+// is saved. That approves also the ones it does not name.
+func fileCommandsOf(db *inventory.Store, s site.Site, old inventory.SavedCommands, set site.CommandSet) ([]site.NumberedCommand, error) {
+	if set.Files == nil {
+		return old.FileList()
+	}
+	list, err := set.FileList()
+	if err == nil && len(list) > 0 {
+		err = db.CanSaveFiles(s)
+	}
+	return list, err
+}
+
+func listFileCommands(p *management.DeploymentPlan, list []site.NumberedCommand) {
+	for _, c := range list {
+		p.Commands = append(p.Commands, management.PlannedCommand{Position: c.Number, File: true, Text: c.Text, Words: c.Words, Limit: c.Limit, Include: true})
+	}
 }
 
 // missing reports the commands whose program the version online does not have.
@@ -103,6 +127,9 @@ type CommandSetPlan struct {
 	Domain   string
 	Current  int64
 	Commands []site.NumberedCommand
+	// Files are the commands that create files, also when the set does not name
+	// them.
+	Files    []site.NumberedCommand
 	Database string
 	Token    string
 }
@@ -130,6 +157,9 @@ func planCommandSet(db *inventory.Store, s site.Site, set site.CommandSet) (p Co
 	}
 	old, err := db.Commands(s.ID)
 	if err != nil {
+		return p, err
+	}
+	if p.Files, err = fileCommandsOf(db, s, old, set); err != nil {
 		return p, err
 	}
 	p.Domain, p.Current = s.Domain, old.Number
@@ -191,7 +221,8 @@ func (m SiteManager) CommandSet(domain string) (set inventory.SavedCommands, err
 func (m SiteManager) ManagementCommands(ctx context.Context, id string) (out management.CommandState, err error) {
 	out.Commands = []management.CommandLine{}
 	var s site.Site
-	var list []site.NumberedCommand
+	var list, files []site.NumberedCommand
+	takesFiles := false
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		s = found
 		if !s.Container() {
@@ -216,17 +247,28 @@ func (m SiteManager) ManagementCommands(ctx context.Context, id string) (out man
 		if out.CISkipped, e = db.CISkipped(s.Active.ID); e != nil {
 			return e
 		}
-		list, e = set.List()
+		if list, e = set.List(); e != nil {
+			return e
+		}
+		if files, e = set.FileList(); e != nil {
+			return e
+		}
+		takesFiles, e = db.TakesFiles(s)
 		return e
 	})
 	if err != nil {
 		return
 	}
-	lines := make([]management.CommandLine, len(list))
-	for i, c := range list {
+	all := append(files, list...)
+	lines := make([]management.CommandLine, len(all))
+	for i, c := range all {
 		lines[i] = management.CommandLine{Text: c.Text, Words: c.Words, Limit: c.Limit}
 	}
-	m.missing(ctx, s, list, func(i int) { lines[i].Missing = true })
+	m.missing(ctx, s, all, func(i int) { lines[i].Missing = true })
+	if takesFiles {
+		out.Files = append([]management.CommandLine{}, lines[:len(files)]...)
+	}
+	lines = lines[len(files):]
 	if len(list) > 0 && isMigration(list[0]) {
 		out.Migration, lines = &lines[0], lines[1:]
 	}
@@ -246,12 +288,19 @@ func utc(text string) string {
 // maxOutputs bounds the text of all commands in one answer, as JSON.
 const maxOutputs = 2 << 20
 
-// ManagementCommandResults reads the commands of a request with their output.
+// ManagementCommandResults reads the commands of a request with their output,
+// those that create files first.
 func (m SiteManager) ManagementCommandResults(ctx context.Context, request string) (out []management.CommandResult, err error) {
 	var v inventory.Version
 	var list []site.NumberedCommand
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
-		var e error
+		runs, e := db.RequestFileRuns(request)
+		if e != nil {
+			return e
+		}
+		if out, e = fileResults(runs); e != nil {
+			return e
+		}
 		if v, e = db.RequestVersion(request); e != nil || v.ID == "" {
 			return e
 		}
@@ -262,7 +311,7 @@ func (m SiteManager) ManagementCommandResults(ctx context.Context, request strin
 		return e
 	})
 	if err != nil || v.ID == "" {
-		return nil, err
+		return out, err
 	}
 	outputs := map[string]activity.Output{}
 	// Without the text the results are still worth reading.
@@ -286,13 +335,7 @@ func (m SiteManager) ManagementCommandResults(ctx context.Context, request strin
 			return nil, errors.New("a result has no command")
 		}
 		r := management.CommandResult{Position: step.Number, Migration: isMigration(list[i]), Text: list[i].Text, Words: list[i].Words,
-			State: commandState(step.State), ExitCode: step.Exit, StartedAt: utc(step.Started)}
-		if from, e := time.Parse(time.DateTime, step.Started); e == nil {
-			if to, e := time.Parse(time.DateTime, step.Finished); e == nil {
-				seconds := int64(to.Sub(from) / time.Second)
-				r.Duration = &seconds
-			}
-		}
+			State: commandState(step.State), ExitCode: step.Exit, StartedAt: utc(step.Started), Duration: seconds(step.Started, step.Finished)}
 		if o, ok := outputs[step.Job]; ok && step.Job != "" {
 			r.Output, r.Cut = strings.ToValidUTF8(string(o.Body), "\uFFFD"), o.Cut
 			size, _ := json.Marshal(r.Output)
@@ -305,6 +348,44 @@ func (m SiteManager) ManagementCommandResults(ctx context.Context, request strin
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// fileResults shows one run of a request: the last one that failed or goes on,
+// otherwise the first. A request can start two versions, such as the new one and
+// then the old one again.
+func fileResults(runs []inventory.FileRun) (out []management.CommandResult, err error) {
+	job := ""
+	for _, r := range runs {
+		if job == "" || r.State != inventory.StepOK && r.State != inventory.StepSkipped {
+			job = r.Job
+		}
+	}
+	for _, r := range runs {
+		if r.Job != job {
+			continue
+		}
+		words, err := site.CommandWords(r.Command)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, management.CommandResult{Position: r.Number, File: true, Text: r.Command, Words: words, State: commandState(r.State),
+			ExitCode: r.Exit, StartedAt: utc(r.Started), Duration: seconds(r.Started, r.Finished), Output: r.Output, Cut: r.Cut})
+	}
+	return out, nil
+}
+
+// seconds is how long a command took, or nil before its end.
+func seconds(started, finished string) *int64 {
+	from, err := time.Parse(time.DateTime, started)
+	if err != nil {
+		return nil
+	}
+	to, err := time.Parse(time.DateTime, finished)
+	if err != nil {
+		return nil
+	}
+	n := int64(to.Sub(from) / time.Second)
+	return &n
 }
 
 func commandState(step string) string {

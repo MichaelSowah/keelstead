@@ -6,6 +6,7 @@ package site
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	VisitorVariable = "KEELSTEAD_VISITOR_FILES"
 	// WritableFolders is how many a version can have.
 	WritableFolders = 8
+	maxLeaveOut     = 32
 )
 
 // Tree is what a version from files has beside its image. All of it is empty for
@@ -108,6 +110,14 @@ func (c Candidate) Reserves(name string) bool {
 	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
 }
 
+// SettingTaken refuses a variable that a version reserves, by its name.
+func SettingTaken(name string) error {
+	if ServerVariable(name) {
+		return fmt.Errorf("%w: %s", FolderSetting, name)
+	}
+	return fmt.Errorf("%w: %s", FilesSetting, name)
+}
+
 // Folder is a writable folder inside the project. A kept one belongs to the
 // site, like its uploads. Any other belongs to one version.
 type Folder struct {
@@ -133,6 +143,9 @@ const (
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
 	FoldersAddress FoldersError = "writable_address"
+	FoldersFile    FoldersError = "writable_file"
+	FoldersUsed    FoldersError = "writable_used"
+	FoldersUnsafe  FoldersError = "writable_unsafe"
 )
 
 func (e FoldersError) known() bool {
@@ -151,6 +164,12 @@ func (e FoldersError) Error() string {
 		return "vendor holds the code of packages and cannot be writable"
 	case FoldersAddress:
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
+	case FoldersFile:
+		return "the project has a file or a link at this path, not a folder"
+	case FoldersUsed:
+		return "a version that can still start, a container or the list of writable folders needs this folder"
+	case FoldersUnsafe:
+		return "this folder has a link, a special file, more than 10,000 files or more than 1 GiB, or it changed during the copy"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -184,6 +203,20 @@ func ValidFolders(list []Folder, root string) error {
 			if other := strings.ToLower(o.Path); inside(name, other) || inside(other, name) {
 				return FoldersNested
 			}
+		}
+	}
+	return nil
+}
+
+// ValidLeaveOut checks the subfolders that backups and copies leave out. Their
+// paths start inside the kept folder.
+func ValidLeaveOut(list []string) error {
+	if len(list) > maxLeaveOut {
+		return FoldersInvalid
+	}
+	for i, name := range list {
+		if name == "." || ValidFolder(name) != nil || slices.Contains(list[:i], name) {
+			return FoldersInvalid
 		}
 	}
 	return nil
@@ -300,7 +333,9 @@ const (
 	FilesType    FilesError = "files_type"
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
+	FilesCommand FilesError = "file_command_failed"
 	FilesUnsaved FilesError = "files_unsaved"
+	FilesSetting FilesError = "files_setting"
 )
 
 func (e FilesError) Error() string {
@@ -317,8 +352,12 @@ func (e FilesError) Error() string {
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case FilesUnsaved:
 		return "a backup does not hold the kept folders of a site from files yet, so this site cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its files, database and settings"
+	case FilesSetting:
+		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
+	case FilesCommand:
+		return "a command that creates files did not end well, so this version did not start; the result of the change shows its output"
 	}
 	return string(e)
 }

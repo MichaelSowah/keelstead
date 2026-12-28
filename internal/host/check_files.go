@@ -89,7 +89,7 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
-	r.found(res)
+	preset := r.found(res)
 	if d := r.rec.View.Detected; r.writable == nil {
 		// The form gets these folders filled in, so they have to be there.
 		for _, w := range d.Writable {
@@ -99,6 +99,10 @@ func (r *checkRun) unpack(ctx context.Context) error {
 				}
 			}
 		}
+	}
+	// They are part of the files, so what somebody reviews is what goes online.
+	if err = preset.AddLinks(func(name string) bool { return res.HasFolder(name) || res.Has(name) }, draft.Link); err != nil {
+		return err
 	}
 	if packages {
 		if err = r.install(ctx, draft); err != nil {
@@ -197,8 +201,9 @@ func exampleNames(data []byte) (names []string) {
 	return names
 }
 
-// found describes the project before anything is added to it.
-func (r *checkRun) found(res archive.Result) {
+// found describes the project before anything is added to it. It returns the
+// preset whose values it suggests.
+func (r *checkRun) found(res archive.Result) (preset site.Preset) {
 	v := &r.rec.View
 	v.Files, v.Bytes = len(res.Files), res.Bytes
 	v.Packages = &management.Packages{State: "none"}
@@ -219,7 +224,7 @@ func (r *checkRun) found(res archive.Result) {
 		r.notice("lfs", []string{".gitattributes"})
 	}
 	r.rec.Example = exampleNames(res.Texts[".env.example"])
-	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []string{}, Health: "/"}
+	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/"}
 	if res.Has("public/index.php") {
 		d.Root = "public"
 	}
@@ -227,11 +232,24 @@ func (r *checkRun) found(res archive.Result) {
 		Require map[string]any `json:"require"`
 	}
 	if json.Unmarshal(res.Texts["composer.json"], &composer) == nil && composer.Require["laravel/framework"] != nil && res.Has("artisan") {
-		d.Preset, d.Root, d.Health = "laravel", "public", "/up"
-		d.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}
-		d.Commands = []string{"php artisan package:discover"}
+		preset = site.LaravelPreset()
+		d.Preset, d.Root, d.Health = management.Laravel, preset.Root, preset.Health
+		for _, f := range preset.Folders {
+			d.Writable = append(d.Writable, management.NewFolder(f.Folder, f.LeaveOut))
+		}
+		for _, c := range preset.Files {
+			d.Commands = append(d.Commands, suggested(c))
+		}
+		line := suggested(*preset.Migration)
+		d.Migration = &line
 	}
 	v.Detected = d
+	return preset
+}
+
+func suggested(c site.Command) management.CommandLine {
+	words, _ := site.CommandWords(c.Text) // A test checks every preset.
+	return management.CommandLine{Text: c.Text, Words: words, Limit: c.Limit}
 }
 
 // built finds what the usual front-end tools write.

@@ -18,6 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
@@ -118,7 +119,6 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 // start.
 func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	h := newFilesLab(t)
-	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { return nil }
 	r := commitOf(t, h.SiteManager, "one", cacheOnly...)
 	r.Tree.Commands = site.EncodeCommands([]site.Command{{Text: "php artisan optimize", Limit: 5}})
 	h.deploy(r)
@@ -126,15 +126,13 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	good.deploy(commitOf(t, h.SiteManager, "two", cacheOnly...))
 	b, _, data := openBackup(t, h.SiteManager, h.key, "")
 	target, _ := newServer(t)
-	target.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error {
-		return errors.New("php artisan optimize ended with 1")
-	}
+	h.docker.deploy.inside = func(*labRun) engine.CommandResult { return ended(1) }
 	target, run := target.withRestore(t, h.SiteManager, b.ID, data)
 	plan, err := run("")
 	must(t, err)
 	plan, err = run(plan.Confirmation)
 	must(t, err)
-	if len(plan.NotStarted) != 1 || plan.NotStarted[0].Domain != h.domain || !strings.Contains(plan.NotStarted[0].Reason, "ended with 1") {
+	if len(plan.NotStarted) != 1 || plan.NotStarted[0].Domain != h.domain || !strings.Contains(plan.NotStarted[0].Reason, site.FilesCommand.Error()) {
 		t.Fatal(plan.NotStarted)
 	}
 	if back, err := target.recorded(h.domain); err != nil || !back.Stopped {
@@ -151,14 +149,13 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 // Whoever stops a restore stops all of it.
 func TestRestoreStoppedInACommand(t *testing.T) {
 	h := newFilesLab(t)
-	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { return nil }
 	r := commitOf(t, h.SiteManager, "one", cacheOnly...)
 	r.Tree.Commands = site.EncodeCommands([]site.Command{{Text: "php artisan optimize", Limit: 5}})
 	h.deploy(r)
 	b, _, data := openBackup(t, h.SiteManager, h.key, "")
 	target, _ := newServer(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	target.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, _ fileRun) error { cancel(); return ctx.Err() }
+	h.docker.deploy.inside = func(*labRun) engine.CommandResult { cancel(); return ended(1) }
 	target, run := target.withRestore(t, h.SiteManager, b.ID, data)
 	plan, err := run("")
 	must(t, err)

@@ -30,8 +30,8 @@ type RestorePlan struct {
 	RecoveryPoint                time.Time
 	Sites                        []site.Site
 	Retired                      int
-	// WithoutFiles are sites, by their old names, that come back without their
-	// kept folders. They stay stopped.
+	// WithoutFiles are sites, by their old names, whose kept folders are not in
+	// the backup. A site that is online from files stays stopped.
 	WithoutFiles []string
 	// NotStarted are the others that the restore had to leave stopped.
 	NotStarted []NotStarted
@@ -396,7 +396,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	images := map[string]string{}
 	var d candidateEngine
 	for _, s := range all[:n] {
-		if s.Direct() || s.Revision == 0 || byID[s.ID].WithoutFiles {
+		if s.Direct() || s.Revision == 0 || byID[s.ID].WithoutFiles && s.Active.FromFiles() {
 			continue
 		}
 		if d == nil {
@@ -495,7 +495,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		if s.Revision == 0 || s.Direct() {
 			continue
 		}
-		if byID[s.ID].WithoutFiles {
+		if byID[s.ID].WithoutFiles && s.Active.FromFiles() {
 			// It must not start with empty folders where its data was, and it
 			// must not stop the others.
 			if err = db.RestoreStopped(s); err != nil {

@@ -191,10 +191,10 @@ func TestContentsLeaveImagesAlone(t *testing.T) {
 
 func TestReservedInContents(t *testing.T) {
 	s := filesSite()
-	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", site.VisitorVariable, "FRANKENPHP_CONFIG"} {
+	for name, want := range map[string]error{"PHP_INI_SCAN_DIR": site.FilesSetting, "PHPRC": site.FilesSetting, site.VisitorVariable: site.FolderSetting, "FRANKENPHP_CONFIG": site.FolderSetting} {
 		o := createOptions(s, "bridge", "20000")
 		applyEnvironment(&o, site.Environment{Values: []string{name + "=x"}})
-		if err := applyContents(s, &o); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), name) {
+		if err := applyContents(s, &o); !errors.Is(err, want) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
 	}
@@ -207,7 +207,7 @@ func TestReservedInContents(t *testing.T) {
 	s.Candidate.Tree.Contents = list.Encode()
 	o := createOptions(s, "bridge", "20000")
 	applyEnvironment(&o, site.Environment{Values: []string{"TMPDIR=/uploads"}})
-	if err := applyContents(s, &o); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), "TMPDIR") {
+	if err := applyContents(s, &o); !errors.Is(err, site.FilesSetting) || !strings.Contains(err.Error(), "TMPDIR") {
 		t.Fatal(err)
 	}
 }

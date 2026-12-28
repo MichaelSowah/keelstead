@@ -41,6 +41,7 @@ type setupDocker struct {
 	env                     site.Environment
 	command                 site.Environment
 	args                    []string
+	mounts                  []string // Folders that some container has.
 	migrations              int
 	// What the image check answers, and whether migrations miss our database.
 	definition string
@@ -1243,4 +1244,9 @@ func TestManagementImage(t *testing.T) {
 			t.Error(code, e)
 		}
 	}
+}
+
+// Mounted answers from the folders that a test gives to some container.
+func (d *setupDocker) Mounted(_ context.Context, folder string) (bool, error) {
+	return slices.Contains(d.mounts, folder), nil
 }

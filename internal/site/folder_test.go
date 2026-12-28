@@ -81,7 +81,7 @@ func TestFolderCodes(t *testing.T) {
 		}
 	}
 	for _, code := range []string{string(FoldersInvalid), string(FoldersMany), string(FoldersNested), string(FoldersServed), string(FoldersVendor), string(FoldersMissing), string(FoldersAddress),
-		string(FilesUpgrade), string(FilesOnly), string(FilesImage), string(FilesType), string(FilesMissing), string(FilesBuild)} {
+		string(FilesUpgrade), string(FilesOnly), string(FilesImage), string(FilesType), string(FilesMissing), string(FilesBuild), string(FilesSetting)} {
 		if !FolderCode(code) {
 			t.Error("no message for", code)
 		}

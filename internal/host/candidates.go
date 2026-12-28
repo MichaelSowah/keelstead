@@ -356,7 +356,7 @@ func (m SiteManager) removeCandidate(db *inventory.Store, docker candidateEngine
 			return err
 		}
 	}
-	if err := docker.Remove(ctx, s); err != nil {
+	if err := errors.Join(docker.Remove(ctx, s), endFileCommands(ctx, docker, s)); err != nil {
 		return fmt.Errorf("cleanup incomplete, retry site discard: %w", err)
 	}
 	m.host.dropTemporary(s, c.ID)

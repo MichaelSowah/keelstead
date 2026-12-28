@@ -275,6 +275,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.RoutingVersion)
 		case "commands":
 			_ = enc.Encode(res.Commands)
+		case "folders":
+			_ = enc.Encode(res.Folders)
 		case "cron":
 			_ = enc.Encode(res.Cron)
 		case "cron_runs":

@@ -49,6 +49,8 @@ const (
 	// Beside it are the folders of the version, whose names have no such sign
 	// at their start, and none starts with a dot.
 	madeReady = "+ready"
+	// madeEmpty is there instead after WithEmptyFolders.
+	madeEmpty = "+empty"
 	unmade    = ".new-"
 	// noVisitorFiles is the default of the server in our images.
 	noVisitorFiles = "/.keelstead-none"
@@ -134,13 +136,22 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	for _, v := range env.Values {
 		if name, _, _ := strings.Cut(v, "="); contents.Sets(name) {
-			return fmt.Errorf("%w: %s", site.FolderSetting, name)
+			return site.SettingTaken(name)
 		}
 	}
 	x := folderMaker{m.host, *s, app, list}
 	key, err := m.madeKey(*c, append(slices.Clone(env.Values), contents.Values...))
 	if err != nil {
 		return err
+	}
+	empty := false
+	if c.Tree.Commands != "" && ctx.Value(emptyFoldersKey{}) != nil {
+		// Only for the very folders whose commands failed.
+		failed, err := db.FailedFolders(s.ID, *c)
+		if err != nil {
+			return err
+		}
+		empty = failed == key
 	}
 	again, err := x.madeBefore(key, folders)
 	if err == nil && again && c.Tree.Commands != "" {
@@ -151,6 +162,10 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 		return err
 	}
 	if !again {
+		// One that nobody waits for may still write into the old folders.
+		if err = m.endFileCommands(ctx, *s); err != nil {
+			return err
+		}
 		if err = x.make(ctx, key, folders); err != nil {
 			return err
 		}
@@ -177,10 +192,28 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil || again {
 		return err
 	}
-	if err = m.createFiles(ctx, db, *s, env); err != nil {
-		return err
+	if empty {
+		return x.ready(key, madeEmpty)
 	}
-	return x.ready(key)
+	if c.Tree.Commands != "" {
+		dir, err := m.host.siteStore(*s, madeFolders, key)
+		if err != nil {
+			return err
+		}
+		// The mark must not reach the disk before what the commands wrote.
+		if err = written(dir, func() error { return m.createFiles(ctx, db, *s, env) }); err != nil {
+			return err
+		}
+	}
+	return x.ready(key, madeReady)
+}
+
+type emptyFoldersKey struct{}
+
+// WithEmptyFolders is for a rollback that failed at a command that creates files.
+// The old version then starts with the files that were sent, without that command.
+func WithEmptyFolders(ctx context.Context) context.Context {
+	return context.WithValue(ctx, emptyFoldersKey{}, true)
 }
 
 // openCommands does the same for commands that run before their version exists,
@@ -232,7 +265,7 @@ func (m SiteManager) sweepVersions(db *inventory.Store, h inventory.Server, busy
 	}
 	for _, s := range items {
 		if s.ServerID == h.ID && s.Container() && !busy.has(s.Domain) {
-			err = errors.Join(err, m.sweepTemporary(db, s))
+			err = errors.Join(err, m.sweepTemporary(db, s), sweepDrafts(filepath.Join(m.host.sites, s.ApplicationID, s.ID, keptFolders)))
 		}
 	}
 	return err
@@ -320,48 +353,6 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	h.Write([]byte("folders-per-version/v1\n"))
 	h.Write(data)
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
-}
-
-// fileRun is one run of the commands that create files. The folders of the
-// version in site.Candidate exist and are on its saved list, and nothing of it
-// has started.
-type fileRun struct {
-	site site.Site
-	env  site.Environment
-	// job is open in the journal for as long as the commands run: the start of
-	// the version, or a job of its own if that start is not a job. Step D records
-	// each command with its number, its output and its end for this job, and ends
-	// a container without such a record.
-	job string
-	// commands have their words and their limits. The context ends after all
-	// limits together.
-	commands []site.NumberedCommand
-}
-
-// createFiles is where the commands that create files run. An error stops the
-// start, and the folders are made anew next time. Running them is Step D of
-// v0.4.5. Until then a version that has such commands is refused.
-func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s site.Site, env site.Environment) (err error) {
-	run := fileRun{site: s, env: env, job: s.Candidate.ID}
-	if run.commands, err = s.Candidate.Tree.FileCommands(); err != nil || len(run.commands) == 0 {
-		return err
-	}
-	if m.tools.fileCommands == nil {
-		return site.FilesBuild
-	}
-	starts := s.Candidate.Step == "creating"
-	if !starts {
-		if run.job, err = db.BeginFiles(s); err != nil {
-			return err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.Candidate.Tree.CommandTime())
-	defer cancel()
-	err = m.tools.fileCommands(ctx, db, run)
-	if !starts {
-		err = errors.Join(err, db.EndFiles(run.job, err == nil))
-	}
-	return err
 }
 
 // addToVersion is the one place where a version gets more than its code and its
@@ -490,7 +481,12 @@ func (x folderMaker) madeBefore(key string, folders []site.Folder) (bool, error)
 	} else if err != nil {
 		return false, err
 	}
-	if err = private(filepath.Join(dir, madeReady), false); errors.Is(err, os.ErrNotExist) {
+	err = private(filepath.Join(dir, madeReady), false)
+	if errors.Is(err, os.ErrNotExist) && key == x.site.Active.Tree.Key {
+		// The version online went there without its commands. It can start again.
+		err = private(filepath.Join(dir, madeEmpty), false)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
 		return false, err
@@ -545,12 +541,12 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 }
 
 // ready marks the folders of a key as complete.
-func (x folderMaker) ready(key string) error {
+func (x folderMaker) ready(key, mark string) error {
 	dir, err := x.host.siteStore(x.site, madeFolders, key)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, madeReady), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(filepath.Join(dir, mark), os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
@@ -561,6 +557,9 @@ func (x folderMaker) ready(key string) error {
 // writer of the site.
 func sweepDrafts(parent string) error {
 	entries, err := os.ReadDir(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), unmade) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(parent, e.Name())))

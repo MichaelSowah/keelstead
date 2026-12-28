@@ -93,7 +93,7 @@ func TestFilesFields(t *testing.T) {
 		`{"source":"git","repository":"a/b","branch":"a..b"}`:                                           "branch",
 		`{"source":"git","repository":"a/b","projectFolder":"../x"}`:                                    "projectFolder",
 		`{"source":"git","repository":"a/b","phpVersion":"7.4"}`:                                        "phpVersion",
-		`{"source":"git","repository":"a/b","writableFolders":[{"path":"vendor","kind":"kept"}]}`:       "writableFolders",
+		`{"source":"git","repository":"a/b","writableFolders":[{"path":"storage"}]}`:                    "writableFolders",
 		`{"source":"git","repository":"a/b","writableFolders":[{"path":"storage","kind":"both"}]}`:      "writableFolders",
 		`{"source":"files","uploadId":"17d50b48-8983-429e-baeb-7ec122d43c75","projectFolder":"/etc/x"}`: "projectFolder",
 	} {
@@ -112,6 +112,14 @@ func TestFilesFields(t *testing.T) {
 		if w.Code != 400 || !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
 			t.Error(source, w.Code, w.Body)
 		}
+	}
+	// Which rule a folder breaks is for the check, which has a code for each.
+	in, _, ok := ParseCheck([]byte(`{"source":"git","repository":"a/b","writableFolders":[{"path":"vendor","kind":"kept","leaveOut":["x"]}]}`), false)
+	if !ok || len(in.Writable) != 1 || len(in.Writable[0].LeaveOut) != 1 {
+		t.Error(in, ok)
+	}
+	if _, _, ok = ParseCheck([]byte(`{"source":"git","repository":"a/b","writableFolders":[{"path":"a","kind":"kept","bytes":1}]}`), false); ok {
+		t.Error("took an unknown field")
 	}
 	if _, ok := ParseDeployment("source-save_preview", []byte(`{"source":{"repository":"","branch":"","projectFolder":"app"}}`)); !ok {
 		t.Error("back to ZIP files is refused")

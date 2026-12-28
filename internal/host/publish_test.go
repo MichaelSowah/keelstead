@@ -86,7 +86,12 @@ func privateLaravel(t *testing.T) (*setupHost, *hookRoutes, site.Site) {
 
 func privateSite(t *testing.T, form *management.Setup) (*setupHost, *hookRoutes, site.Site) {
 	t.Helper()
-	h := setupHostLab(t, 29)
+	return privateSiteAt(t, 29, form)
+}
+
+func privateSiteAt(t *testing.T, schema int, form *management.Setup) (*setupHost, *hookRoutes, site.Site) {
+	t.Helper()
+	h := setupHostLab(t, schema)
 	routes := &hookRoutes{router: h.router}
 	h.router = routes
 	h.tools.points = func(context.Context, string) (string, error) { return "here", nil }

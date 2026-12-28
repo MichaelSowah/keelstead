@@ -67,7 +67,7 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 		}
 		for name := range vars {
 			if c.Reserves(name) {
-				return fmt.Errorf("%w: %s", site.FolderSetting, name)
+				return site.SettingTaken(name)
 			}
 		}
 	}

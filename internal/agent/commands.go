@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/management"
 )
@@ -58,6 +59,21 @@ func commandState(ctx context.Context, reader managementReader, id string) (*man
 	return &state, err
 }
 
+// folderState reads the writable folders of a site.
+func folderState(ctx context.Context, reader managementReader, id string) (*management.FolderState, error) {
+	lookup, ok := reader.(interface {
+		ManagementFolders(context.Context, string) (management.FolderState, error)
+	})
+	if !ok {
+		return nil, errors.New("folders unavailable")
+	}
+	state, err := lookup.ManagementFolders(ctx, id)
+	return &state, err
+}
+
+// commandOps can start a version, which can make its folders and run commands.
+const commandOps = deploymentOps + "," + updateOps + ",'restart','start','database-app-password'," + variableOps
+
 // commandResults reads what the commands of a job did. Every other job has none.
 func commandResults(ctx context.Context, reader managementReader, id, op string) ([]management.CommandResult, error) {
 	lookup, ok := reader.(interface {
@@ -66,8 +82,7 @@ func commandResults(ctx context.Context, reader managementReader, id, op string)
 	if !ok {
 		return nil, nil
 	}
-	switch op {
-	case "update", "setup", "setup-continue", "activate", "stage-activate", "stage-promote":
+	if strings.Contains(commandOps, "'"+op+"'") {
 		return lookup.ManagementCommandResults(ctx, id)
 	}
 	return nil, nil

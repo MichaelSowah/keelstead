@@ -509,7 +509,7 @@ Read the current revision and candidate ID with `site status`. First activation 
 |---|---|
 | `keelstead site activate DOMAIN --candidate=ID --local --expected-revision=N` | Serve a `.test` site on `127.0.0.1:8443` using the local Caddy CA. See the [tested example](../README.md#activate-local-https). |
 | `keelstead site activate DOMAIN --candidate=ID --public --expected-revision=N` | Expose the application over public HTTPS for an owned hostname. See the [tested example](../README.md#activate-public-https). |
-| `keelstead site rollback DOMAIN --expected-revision=N` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires matching configuration revisions. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
+| `keelstead site rollback DOMAIN --expected-revision=N [--empty-folders]` | With two or more successful revisions and no open candidate, activate the preceding distinct release as revision N+1. Check the retained static manifest or approved upstream again. Container rollback requires matching configuration revisions. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. `--empty-folders` is for a site from files whose rollback failed at a command that creates files: that version starts with the files that were sent, without those commands. |
 | `keelstead site reconcile` | Check for a [running one-off command](#one-off-application-commands) first. Resume an interrupted start or stop, restore the last committed route, drain replaced containers or remove incomplete launches. Review uncertain one-off commands before retrying. Resume an interrupted site deletion with a fresh preview and confirmation. Ready private candidates remain available. |
 
 Public activation requires an owned hostname with correct DNS and external connectivity for [automatic HTTPS](https://caddyserver.com/docs/automatic-https). The operator controls DNS and inbound firewall rules. Public routes redirect HTTP on port 80 to the registered HTTPS hostname with status 308, preserving path and query. Verification connects locally to Caddy with the site's hostname and requires a trusted certificate, HTTP 200 and the expected revision header. Test external reachability independently.
@@ -749,6 +749,7 @@ keelstead site commands set orders.example.com --migration='php artisan migrate 
 | `keelstead site commands set DOMAIN [--migration=LINE] [--command=LINE]...` | Show the new set and print a token. Nothing is saved yet. |
 | `keelstead site commands set DOMAIN ... --confirm=TOKEN` | Save exactly the set of that preview. Nothing runs. |
 | `keelstead site commands set DOMAIN --none` | Run no commands from now on. |
+| `keelstead site commands set DOMAIN ... --file-command=LINE` | For a site from files: a command that creates files, such as `php artisan package:discover`. Without this option the saved ones stay. `--no-file-commands` removes them. |
 
 - **`set` replaces the whole set.** A line that you leave out is gone. The order of `--command` is the order in which they run.
 - **`--limit=MINUTES` belongs to the line before it.** Without it a migration may take 15 minutes and a command 5.
@@ -775,6 +776,7 @@ keelstead site files list orders.example.com
 | `keelstead site files show DOMAIN ID` | Print one check with its notices, or why it failed. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it.
+- For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.

@@ -36,8 +36,6 @@ type siteTools struct {
 	points   func(ctx context.Context, name string) (string, error)
 	// additions gives a version from files more than its code and folders.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
-	// fileCommands runs the commands that create the files of a new version.
-	fileCommands func(context.Context, *inventory.Store, fileRun) error
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper

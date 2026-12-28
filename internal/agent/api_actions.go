@@ -212,10 +212,10 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			p.Requires = management.Requires(management.DeploymentPlan{Action: "rollback", Publish: p.Publish})
 			res.Rollback, requires = &p, p.Requires
 			input.Domain, input.ExpectedRevision = p.Domain, in.Revision
-			input.Publish = p.Publish
+			input.Publish, input.EmptyFolders = p.Publish, in.EmptyFolders
 			if !confirmed(p.Requires, in.TypedDomain, p.Domain) {
 				refusal = "invalid"
-			} else if p.Publish != in.Publish || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
+			} else if p.Publish != in.Publish || in.EmptyFolders && !p.EmptyFolders || !p.Eligible || p.CurrentRevision != in.Revision || p.Digest != in.Digest || b.Environment != r.Target {
 				refusal = "stale_plan"
 			}
 		} else {

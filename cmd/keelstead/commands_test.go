@@ -26,7 +26,8 @@ func (f *fakeCommands) CommandSet(string) (inventory.SavedCommands, error) { ret
 
 func (f *fakeCommands) PreviewCommandSet(domain string, set site.CommandSet) (host.CommandSetPlan, error) {
 	list, _ := set.List()
-	p := host.CommandSetPlan{Domain: domain, Commands: list, Token: "abc"}
+	files, _ := set.FileList()
+	p := host.CommandSetPlan{Domain: domain, Commands: list, Files: files, Token: "abc"}
 	if set.Migration != nil {
 		p.Database = "store"
 	}
@@ -71,7 +72,18 @@ func TestCommandsCommand(t *testing.T) {
 	}
 	f.saved = inventory.SavedCommands{Number: 3, CommandSet: site.CommandSet{Commands: []site.Command{{Text: "php a", Limit: 5}}}}
 	run(0, []string{"show", domain}, "version 3", "came from a backup", `Command 1 (at most 5 min): ["php" "a"]`)
-	for _, args := range [][]string{{}, {"show"}, {"show", domain, "x"}, {"set", domain}, {"run", domain}, {"set", domain, "--limit=5", "--none"},
+	run(0, []string{"set", domain, "--none", "--file-command=php artisan package:discover", "--limit=7", "--confirm=abc"}, "Version 4 saved")
+	if len(f.set.Files) != 1 || f.set.Files[0].Limit != 7 || !f.set.Empty() {
+		t.Fatal(f.set)
+	}
+	run(0, []string{"set", domain, "--none", "--file-command=php a"}, "these commands create files", `Creates files 1 (at most 5 min): ["php" "a"]`)
+	run(0, []string{"set", domain, "--none", "--no-file-commands", "--confirm=abc"}, "Version 4 saved")
+	if f.set.Files == nil || len(f.set.Files) != 0 {
+		t.Fatal(f.set)
+	}
+	f.saved = inventory.SavedCommands{Number: 3, Approved: true, CommandSet: site.CommandSet{Files: []site.Command{{Text: "php a", Limit: 5}}}}
+	run(0, []string{"show", domain}, `Creates files 1 (at most 5 min): ["php" "a"]`)
+	for _, args := range [][]string{{"set", domain, "--none", "--no-file-commands", "--file-command=php a"}, {"set", domain, "--file-command=php a"}, {}, {"show"}, {"show", domain, "x"}, {"set", domain}, {"run", domain}, {"set", domain, "--limit=5", "--none"},
 		{"set", domain, "--none", "--command=php a"}, {"set", domain, "--command=php a", "--limit=5", "--limit=6"}, {"set", domain, "--command=php a", "--limit=0"},
 		{"set", domain, "--migration=php a", "--migration=php b"}, {"set", domain, "--command=php a", "more"}} {
 		run(2, args, "keelstead site commands set DOMAIN --none")

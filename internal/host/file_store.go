@@ -371,8 +371,8 @@ func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from Fil
 		return out, err
 	}
 	if in.Writable != nil {
-		if o.writable, err = management.WritableFolders(in.Writable); err != nil {
-			return out, folderRefusal(err)
+		if err = o.choose(in.Writable); err != nil {
+			return out, err
 		}
 	} else if o.site.Active.FromFiles() {
 		if o.writable, err = o.site.Active.WritableFolders(); err != nil {

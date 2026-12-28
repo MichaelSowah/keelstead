@@ -186,7 +186,7 @@ func suspendFiles(tx *sql.Tx, version int) error {
 	if version < FilesSchemaVersion {
 		return nil
 	}
-	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; UPDATE release_files SET key='',contents=''")
+	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; DELETE FROM file_command_runs; UPDATE release_files SET key='',contents=''")
 	return err
 }
 

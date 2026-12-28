@@ -28,6 +28,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -153,7 +154,9 @@ func TestCheckOfACommit(t *testing.T) {
 			t.Error(code, got)
 		}
 	}
-	if d := c.Detected; d == nil || d.Preset != "laravel" || d.Root != "public" || d.Health != "/up" || len(d.Writable) != 2 || !slices.Equal(d.Commands, []string{"php artisan package:discover"}) {
+	if d := c.Detected; d == nil || d.Preset != "laravel" || d.Root != "public" || d.Health != "/up" || len(d.Writable) != 2 ||
+		!reflect.DeepEqual(d.Writable[0], management.WritableFolder{Path: "storage", Kind: "kept", LeaveOut: site.LaravelPreset().Folders[0].LeaveOut}) ||
+		len(d.Commands) != 1 || d.Commands[0].Text != "php artisan package:discover" || d.Commands[0].Limit != 5 || len(d.Commands[0].Words) != 3 || d.Migration == nil || d.Migration.Text != "php artisan migrate --force" {
 		t.Fatalf("%+v", d)
 	}
 	rows := x.prepared(t)
@@ -518,7 +521,7 @@ func TestCheckRefusals(t *testing.T) {
 	x.clear(t)
 	in := zipped(map[string]string{"storage": "x"})
 	in.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}}
-	if r := refused("a file in the way", "archive_refused", in); r.Reason != "folder_blocked" {
+	if r := refused("a file in the way", "writable_file", in); r.Reason != "" || r.Entry != "storage" {
 		t.Fatal(r)
 	}
 	in.Upload, in.PHP = x.upload(t, zipFiles(t, map[string]string{"a.php": "x"})), "8.6"
@@ -1230,5 +1233,145 @@ func TestPackagesOfAProject(t *testing.T) {
 	in.Upload = x.upload(t, zipFiles(t, map[string]string{"composer.json": "{}", "composer.lock": "{}", "new.php": "x"}))
 	if c = x.checked(t, "", in); c.State != "ready" || !reflect.DeepEqual(asked.Site, site.Site{ServerID: s.ServerID}) || asked.Job != c.ID {
 		t.Fatalf("%+v %+v %+v", c, c.Refusal, asked)
+	}
+}
+
+// laravelZip is a project as Laravel makes it, with vendor and without the link
+// that "php artisan storage:link" would add.
+func laravelZip(t *testing.T, front, artisan string) []byte {
+	return zipFiles(t, map[string]string{
+		"shop/public/index.php": front, "shop/artisan": artisan, "shop/version.txt": "zip", "shop/vendor/autoload.php": "<?php", "shop/vendor/laravel/framework/a.php": "<?php",
+		"shop/composer.json": `{"require":{"laravel/framework":"^12"}}`, "shop/bootstrap/cache/.gitignore": "*",
+		"shop/storage/app/public/.gitignore": "*", "shop/storage/framework/views/.gitignore": "*",
+	})
+}
+
+// fromZip goes the way of the form: a check without a site, its suggestions, a
+// check of the site with them, and the version of what that one prepared.
+func (x *sourceLab) fromZip(t *testing.T, data []byte) site.Release {
+	t.Helper()
+	upload := x.upload(t, data)
+	first := x.checked(t, "", management.CheckInput{Source: "files", Upload: upload})
+	if first.State != "ready" || first.Detected.Preset != "laravel" {
+		t.Fatalf("%+v %+v", first, first.Refusal)
+	}
+	d := first.Detected
+	c := x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: upload, Writable: d.Writable})
+	if c.State != "ready" || !reflect.DeepEqual(c.Writable, d.Writable) {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	folders, err := management.WritableFolders(c.Writable, d.Root)
+	must(t, err)
+	var commands []site.Command
+	for _, l := range d.Commands {
+		commands = append(commands, site.Command{Text: l.Text, Limit: l.Limit})
+	}
+	row := x.prepared(t)[0]
+	reviewed, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+first.ID))
+	must(t, err)
+	if row.ID != c.ID || row.Files != reviewed.rec.Files {
+		t.Fatal("the site gets other files than the form", row)
+	}
+	return site.Release{Image: row.Image, Folder: d.Root, Names: true, Tree: site.Tree{Files: row.Files, Folders: site.EncodeFolders(folders), Commands: site.EncodeCommands(commands), Origin: row.Origin, Name: row.Name}}
+}
+
+// A ZIP of a Laravel project becomes the first version with what the check
+// suggests. The link for public files is part of what was checked.
+// TestFoldersDocker does the same with the real images.
+func TestZipToFirstVersion(t *testing.T) {
+	x := newSourceLab(t)
+	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: sourceImage}} }
+	laravel(t, x.docker)
+	r := x.fromZip(t, laravelZip(t, "<?php", "<?php"))
+	list, err := tree.Read(x.host.treeRoot(), r.Tree.Files)
+	must(t, err)
+	if !slices.ContainsFunc(list.Entries, func(e tree.Entry) bool {
+		return e.Path == "public/storage" && e.Kind == tree.Link && e.Target == "../storage/app/public"
+	}) {
+		t.Fatal("no link", list.Entries)
+	}
+	if got, err := list.Visitors(r.Folder, []string{"storage", "bootstrap/cache"}); err != nil || !slices.Equal(got, []string{"/storage"}) {
+		t.Fatal(got, err)
+	}
+	s := x.deploy(r)
+	if s.Revision != 1 || s.Active.Tree.Files != r.Tree.Files || s.Active.Tree.Name != "shop.zip" {
+		t.Fatalf("%+v", s.Active)
+	}
+	if got := x.started(); !slices.Equal(got, []string{"php artisan package:discover"}) {
+		t.Fatal(got)
+	}
+	if runs := x.runs(s.Active.ID); len(runs) != 1 || runs[0].State != inventory.StepOK {
+		t.Fatalf("%+v", runs)
+	}
+	contents, err := s.Active.SavedContents()
+	must(t, err)
+	if !slices.ContainsFunc(contents.Values, func(v string) bool {
+		return strings.HasPrefix(v, site.VisitorVariable+"=") && strings.Contains(v, "/storage")
+	}) {
+		t.Fatal("PHP would run uploaded files", contents.Values)
+	}
+	if state := x.folders(); len(state.Folders) != 2 || !state.Folders[1].Public || state.Folders[1].Path != "storage" {
+		t.Fatalf("%+v", state)
+	}
+}
+
+// The check never replaces a link or a folder of the project.
+func TestCheckKeepsAnOwnLink(t *testing.T) {
+	for name, own := range map[string]string{"a folder": "public/storage/logo.svg", "a file": "public/storage"} {
+		x := newSourceLab(t)
+		files := map[string]string{"public/index.php": "<?php", "artisan": "x", "composer.json": `{"require":{"laravel/framework":"^12"}}`, "vendor/a.php": "x", own: "mine"}
+		c := x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))})
+		if c.State != "ready" {
+			t.Fatalf("%s: %+v", name, c.Refusal)
+		}
+		list, err := tree.Read(x.host.treeRoot(), x.prepared(t)[0].Files)
+		must(t, err)
+		if slices.ContainsFunc(list.Entries, func(e tree.Entry) bool { return e.Kind == tree.Link }) || !list.HasFolder("storage") {
+			t.Fatal(name, list.Entries)
+		}
+	}
+}
+
+// The form of a new site and the settings of one refuse a folder with the same
+// code.
+func TestFolderCodesAreTheSame(t *testing.T) {
+	x := newSourceLab(t)
+	x.deploy(commitOf(t, x.SiteManager, "one"))
+	s := x.now()
+	upload := x.upload(t, zipFiles(t, map[string]string{"public/index.php": "x", "notes": "x"}))
+	many := []management.WritableFolder{}
+	for i := range site.WritableFolders + 1 {
+		many = append(many, versionRow(fmt.Sprint("f", i)))
+	}
+	leave := versionRow("a")
+	leave.LeaveOut = []string{"b"}
+	code := func(err error, c management.FileCheck) string {
+		if err != nil {
+			return planCode(err)
+		} else if c.Refusal != nil {
+			return c.Refusal.Code
+		}
+		return c.State
+	}
+	for want, rows := range map[string][]management.WritableFolder{
+		"writable_many": many, "writable_nested": {keptRow("a"), versionRow("a/b")}, "writable_vendor": {keptRow("vendor")},
+		"writable_invalid": {keptRow("../a")}, "writable_invalid ": {keptRow("a", "../b")}, "writable_invalid  ": {leave},
+		"writable_file": {keptRow("public/index.php")}, "writable_served": {keptRow("public")},
+	} {
+		want = strings.TrimSpace(want)
+		_, _, err := x.ManagementDeployment(t.Context(), s.ID, management.SaveFolders, management.Selection{Folders: rows})
+		if err == nil || planCode(err) != want {
+			t.Error("settings", rows, err, want)
+		}
+		for _, id := range []string{"", s.ID} {
+			c, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: upload, Writable: rows}, true)
+			if err == nil {
+				c = x.wait(t, c.ID)
+			}
+			// Nobody knows the root folder of a new site yet.
+			if got := code(err, c); got != want && !(id == "" && want == "writable_served" && got == "ready") {
+				t.Error("check", id, rows, got, want)
+			}
+		}
 	}
 }

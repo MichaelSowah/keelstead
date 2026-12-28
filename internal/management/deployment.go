@@ -65,6 +65,10 @@ type Selection struct {
 	Omit []int `json:"omit,omitempty"`
 	// The commands to save.
 	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
+	// The writable folders to save. Path is the one whose data is deleted, or
+	// copied to staging in place of the uploads.
+	Folders []WritableFolder `json:"folders,omitzero"`
+	Path    string           `json:"path,omitempty"`
 	// The scheduled job to save, or the ID of the one to change.
 	Cron    *CronInput `json:"cron,omitempty"`
 	CronJob string     `json:"jobId,omitempty"`
@@ -239,6 +243,11 @@ type DeploymentPlan struct {
 
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
+	// The writable folders after a save, and those whose data stays on the
+	// server without being on the list. Or the one that a deletion or a copy is
+	// about.
+	Folders []FolderRow    `json:"folders,omitempty"`
+	Unused  []UnusedFolder `json:"unusedFolders,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
@@ -378,8 +387,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron, SaveSource:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder:
 		domain = false
+	case SaveFolders:
+		domain, password = false, false
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -423,7 +434,7 @@ func NeedsCode(op string) bool {
 func CodeWhileOn(op string) bool { return op == RemoveAccess }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -587,6 +598,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
+		// Without a path it copies the uploads.
+		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -612,6 +625,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = ok && (!take("restart") || in.Restart)
 	case SaveCommands:
 		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
+	case SaveFolders:
+		if ok = take("folders"); ok {
+			in.Folders, ok = parseFolders(raw, "folders")
+		}
+	case DeleteFolder:
+		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
 	case SaveCron:
 		ok = take("cron")
 		if ok {
