@@ -68,8 +68,10 @@ type siteRecords struct {
 		Site                       string `json:"site_id"`
 		Repository, Branch, Folder string
 	} `json:"file_sources"`
-	Commands []commandRecord `json:"command_sets"`
-	Cron     []cronRecord    `json:"cron_jobs"`
+	Writable     []folderRecord  `json:"site_folders"`
+	Commands     []commandRecord `json:"command_sets"`
+	FileCommands []commandRecord `json:"file_command_sets"`
+	Cron         []cronRecord    `json:"cron_jobs"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -142,10 +144,13 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 	if err := s.importSource(item, source, records); err != nil {
 		return err
 	}
+	if err := s.importFolders(item, source, records.Writable); err != nil {
+		return err
+	}
 	if err := importServing(source, records); err != nil {
 		return err
 	}
-	if err := s.importCommands(item, source, records.Commands); err != nil {
+	if err := s.importCommands(item, source, records.Commands, records.FileCommands); err != nil {
 		return err
 	}
 	if err := s.importCron(item, source, records.Cron); err != nil {
@@ -221,9 +226,7 @@ func (s *Store) importLimits(item, source site.Site, records siteRecords) error 
 }
 
 // importSource keeps where the next files come from. The site needs an access
-// secret of this server for a private repository: a site backup has none. The
-// saved list of commands that create files belongs here too, with Step D of
-// v0.4.5.
+// secret of this server for a private repository: a site backup has none.
 func (s *Store) importSource(item, source site.Site, records siteRecords) error {
 	for _, r := range records.Sources {
 		if r.Site != source.ID || len(records.Sources) > 1 {

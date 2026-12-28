@@ -38,7 +38,11 @@ A host set also includes retired environments, a checked SQLite snapshot, Keelst
 - **Damaged or missing files** stop the backup of the whole server, with the name of the site. Keelstead then saves the other sites one by one, as for every [failed backup](#attempts-and-local-retention).
 - **During a backup** the site can be deployed again as soon as its data is copied. The clean-up leaves files that a backup reads.
 - **Folders for each version** are never in a backup. The restore makes them again and runs the commands that create files.
-- **Kept folders are not in a backup yet.** So a site from files cannot be backed up alone, promoted to, retired or deleted: `files_unsaved`. A backup of the whole server names each site whose kept folders have data. That site comes back stopped, with its files, database and settings.
+- **Kept folders are in the backup,** also those that left the list and still have data. Subfolders on the leave-out list are not, such as a cache, so they are missing after a restore until the site makes them again. The data is in place before the site starts, so the first start does not fill the folder anew.
+- **What a backup cannot hold is named, never followed:** links, files with a second name (hard links), sockets and other special files, other mounts, names that are not valid text, and very long or deep paths. The backup lists the first 20 of each folder and counts all. They are missing after a restore.
+- **A file that changes while it is read does not stop the backup.** Keelstead tries it up to three times. If it still changes, it is saved as it was read last, a growing one up to its size at that moment, and **named**, because it can be damaged. This is the same for logs, caches, sessions and every other file: Keelstead cannot know which one matters. Leave out what the site can make again, and keep real data in a database.
+- **Limits:** 200,000 files and folders in the kept folders of one backup, or fewer with very long names. A backup of the whole server that reaches it saves each site alone. The size is limited only by the disk, which keeps its usual reserve. After a restore everything in a kept folder belongs to the site.
+- **A site from files cannot be retired or deleted yet:** `files_unsaved`.
 
 If the version of a site cannot be made ready on the new server, for example because a command fails, that site stays stopped and the restore names the reason. The others start. Correct the cause and deploy its commit again.
 

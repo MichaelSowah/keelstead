@@ -11,13 +11,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/host"
-	"github.com/keelstead/keelstead/internal/site"
 )
 
 func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
@@ -57,6 +55,7 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 				fmt.Fprintln(out, " ", u)
 			}
 		}
+		printKept(out, p.Kept)
 		if *check {
 			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
 		} else if p.Stopped || p.Revision == 0 {
@@ -77,12 +76,7 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 	for _, s := range plan.Sites {
 		fmt.Fprintf(out, "%s %s revision=%d database=%t uploads=%t stopped=%t\n", s.Domain, s.Type, s.Revision, s.Database.ID != "", s.Uploads, s.Stopped)
 	}
-	for _, name := range plan.WithoutFiles {
-		fmt.Fprintf(out, "Warning: the kept folders of %s are not in this backup. Its files, database and settings are.\n", name)
-		if slices.ContainsFunc(plan.Sites, func(s site.Site) bool { return s.Domain == name && s.Active.FromFiles() }) {
-			fmt.Fprintf(out, "%s comes back stopped.\n", name)
-		}
-	}
+	printKept(out, plan.Kept)
 	for _, s := range plan.NotStarted {
 		fmt.Fprintf(out, "Warning: %s is stopped, because its version could not be made ready: %q\n", s.Domain, s.Reason)
 	}

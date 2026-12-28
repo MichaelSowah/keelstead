@@ -199,9 +199,9 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 
 // importCommands takes the newest set of a backup. It needs the password again,
 // because the archive may come from somebody else's server.
-func (s *Store) importCommands(item, source site.Site, records []commandRecord) error {
+func (s *Store) importCommands(item, source site.Site, records, files []commandRecord) error {
 	var newest commandRecord
-	for _, r := range records {
+	for _, r := range slices.Concat(records, files) {
 		if r.Site != source.ID || r.Number < 1 {
 			return errors.New("foreign command set")
 		}
@@ -219,7 +219,18 @@ func (s *Store) importCommands(item, source site.Site, records []commandRecord) 
 	if err := json.Unmarshal([]byte(newest.Commands), &set); err != nil {
 		return errors.New("invalid command set in the backup")
 	}
-	if set.Empty() {
+	// The commands that create files have the number of the same set.
+	for _, r := range files {
+		if r.Number == newest.Number {
+			if len(set.Files) > 0 {
+				return errors.New("invalid command set in the backup")
+			}
+			if err := json.Unmarshal([]byte(r.Commands), &set.Files); err != nil {
+				return errors.New("invalid command set in the backup")
+			}
+		}
+	}
+	if set.Empty() && len(set.Files) == 0 {
 		return nil
 	}
 	tx, err := s.db.Begin()

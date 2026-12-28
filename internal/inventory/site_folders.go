@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/google/uuid"
@@ -228,4 +229,63 @@ func copyFolders(tx *sql.Tx, version int, source, target string) error {
 	}
 	_, err := tx.Exec("INSERT INTO site_folders(site_id,path,kept,listed,leave_out) SELECT ?,path,kept,listed,leave_out FROM site_folders WHERE site_id=? AND listed=1", target, source)
 	return err
+}
+
+type folderRecord struct {
+	Site     string `json:"site_id"`
+	Path     string
+	Kept     int
+	Listed   int
+	LeaveOut string  `json:"leave_out"`
+	Made     *string `json:"made_at"`
+}
+
+// importFolders gives a restored site the list of its backup. A kept folder that
+// has data is recorded at once, so that the first version does not fill it anew.
+// The caller puts the data there before the inventory is published.
+func (s *Store) importFolders(item, source site.Site, records []folderRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return errors.Join(err, s.TooOld(site.FilesUpgrade))
+	}
+	bad := errors.New("invalid writable folders in the backup")
+	var listed []site.Folder
+	for _, r := range records {
+		var leave []string
+		if r.Site != source.ID || json.Unmarshal([]byte(r.LeaveOut), &leave) != nil || site.ValidLeaveOut(leave) != nil ||
+			site.ValidFolders([]site.Folder{{Path: r.Path}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
+			return bad
+		}
+		if r.Listed == 1 {
+			listed = append(listed, site.Folder{Path: r.Path, Kept: r.Kept == 1})
+		}
+	}
+	// Not against the folder that visitors see: it can have changed since.
+	if site.ValidFolders(listed, "") != nil {
+		return bad
+	}
+	save := func(tx *sql.Tx) error {
+		for _, r := range records {
+			if err := change(tx, "INSERT INTO site_folders(site_id,path,kept,listed,leave_out,made_at) VALUES(?,?,?,?,?,CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
+				item.ID, r.Path, r.Kept, r.Listed, r.LeaveOut, r.Made != nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if source.Revision > 0 {
+		// The list is settled, so the version that comes back does not replace it.
+		return s.folderJob(item, SaveFoldersOp, save)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = save(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

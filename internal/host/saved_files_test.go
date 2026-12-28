@@ -58,12 +58,12 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 	h.other(t, "empty.test")
 
 	r, m, data := openBackup(t, h.SiteManager, h.key, "")
-	if len(r.WithoutFiles) != 0 || !slices.Equal(savedFiles(m), []string{now.Tree.Files}) {
-		t.Fatal(r.WithoutFiles, savedFiles(m))
+	if len(r.Kept) != 0 || !slices.Equal(savedFiles(m), []string{now.Tree.Files}) {
+		t.Fatal(r.Kept, savedFiles(m))
 	}
 	for _, env := range m.Environments {
-		if env.Files != env.Site.Active.Tree.Files || env.WithoutFiles {
-			t.Error(env.Site.Domain, env.Files, env.WithoutFiles)
+		if env.Files != env.Site.Active.Tree.Files || len(env.Kept) != 0 {
+			t.Error(env.Site.Domain, env.Files, env.Kept)
 		}
 	}
 
@@ -74,8 +74,8 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 	}
 	plan, err := run("")
 	must(t, err)
-	if _, err = os.Lstat(target.host.treeRoot()); !errors.Is(err, os.ErrNotExist) || len(plan.WithoutFiles) != 0 {
-		t.Fatal("the preview changed the server", err, plan.WithoutFiles)
+	if _, err = os.Lstat(target.host.treeRoot()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the preview changed the server", err)
 	}
 	h.docker.creates, h.docker.pulls = 0, 0
 	plan, err = run(plan.Confirmation)
@@ -146,27 +146,6 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	}
 }
 
-// A site can have data in a kept folder and run a finished image, which never
-// uses it. The restore says that the data is missing, and starts the site.
-func TestRestoreImageWithKeptFolder(t *testing.T) {
-	h := newFilesLab(t)
-	plain := h.with(t, "plain.test")
-	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
-		s, err := db.Site(plain)
-		must(t, err)
-		return db.RecordKeptFolder(s.ID, "storage")
-	}))
-	b, _, data := openBackup(t, h.SiteManager, h.key, "")
-	target, run := restoreFixture(t, h.SiteManager, b.ID, data)
-	plan, err := run("")
-	must(t, err)
-	plan, err = run(plan.Confirmation)
-	must(t, err)
-	if back, err := target.recorded(plain); err != nil || back.Stopped || !slices.Equal(plan.WithoutFiles, []string{plain}) {
-		t.Fatal(back.Stopped, plan.WithoutFiles, err)
-	}
-}
-
 // Whoever stops a restore stops all of it.
 func TestRestoreStoppedInACommand(t *testing.T) {
 	h := newFilesLab(t)
@@ -206,7 +185,7 @@ func TestTreesFit(t *testing.T) {
 		ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
 			return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + room)}, nil
 		})
-		return m.host.treesFit(ctx, tmp, map[string]backup.Environment{"a": {Files: r.Tree.Files}, "b": {Files: r.Tree.Files}, "c": {}})
+		return m.host.treesFit(ctx, tmp, map[string]backup.Environment{"a": {Files: r.Tree.Files}, "b": {Files: r.Tree.Files}, "c": {}}, nil)
 	}
 	need := list.Bytes + int64(len(list.Entries))*fileCost
 	other := newFilesLab(t).SiteManager
@@ -359,23 +338,16 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	h := newFilesLab(t)
 	release := commitOf(t, h.SiteManager, "one", cacheOnly...)
 	h.deploy(release)
-	h.tools.partial = true
 	zip, _, unnamed := openBackup(t, h.SiteManager, h.key, h.domain)
-	h.tools.partial = false
 	source := site.Source{Repository: "acme/shop", Branch: "main", Folder: "app"}
 	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 		s, err := db.Site(h.domain)
 		must(t, err)
 		return db.SaveSource(s, source, site.Source{})
 	}))
-	// Alone it is still refused, until its kept folders are saved too.
-	if _, err := h.Backup(t.Context(), h.domain, "test"); !errors.Is(err, site.FilesUnsaved) {
-		t.Fatal(err)
-	}
-	h.tools.partial = true
 	r, m, data := openBackup(t, h.SiteManager, h.key, h.domain)
-	if !slices.Equal(savedFiles(m), []string{release.Tree.Files}) || m.Environments[0].WithoutFiles {
-		t.Fatal(savedFiles(m), m.Environments[0].WithoutFiles)
+	if !slices.Equal(savedFiles(m), []string{release.Tree.Files}) {
+		t.Fatal(savedFiles(m))
 	}
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
@@ -388,7 +360,7 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	}
 	sent := filepath.Join(t.TempDir(), "zip.tar") // A site without a repository.
 	must(t, os.WriteFile(sent, unnamed, 0600))
-	if _, err := restore(older.SiteManager, t.Context(), zip.ID, sent, ""); !errors.Is(err, agent.Refusal(site.FilesUpgrade)) {
+	if _, err := restore(older.SiteManager, t.Context(), zip.ID, sent, ""); !errors.Is(err, site.FilesUpgrade) {
 		t.Fatal("restored files into an older inventory", err)
 	}
 	target := newFilesLab(t)
@@ -420,18 +392,6 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 		}
 		return nil
 	}))
-
-	// With data in a kept folder it must not come back without it.
-	h.deploy(commitOf(t, h.SiteManager, "two"))
-	r, m, data = openBackup(t, h.SiteManager, h.key, h.domain)
-	must(t, os.WriteFile(path, data, 0600))
-	if !m.Environments[0].WithoutFiles {
-		t.Fatal("not said")
-	}
-	fresh := newFilesLab(t)
-	if _, err = restore(fresh.SiteManager, t.Context(), r.ID, path, ""); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
-		t.Fatal(err)
-	}
 }
 
 // The inventory of a backup is input. A bad source goes no further.
@@ -442,7 +402,6 @@ func TestRestoreOneSiteWithBadRecords(t *testing.T) {
 		"folder":     "UPDATE file_sources SET folder='../other'",
 	} {
 		h := newFilesLab(t)
-		h.tools.partial = true
 		h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
 		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 			s, err := db.Site(h.domain)
@@ -466,7 +425,6 @@ func TestRestoreOneSiteWithBadRecords(t *testing.T) {
 // A stopped site comes back stopped and without a version, so without files.
 func TestRestoreOneStoppedSite(t *testing.T) {
 	h := newFilesLab(t)
-	h.tools.partial = true
 	h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
 	must(t, h.Lifecycle(t.Context(), h.domain, "stop", h.now().Revision))
 	r, _, data := openBackup(t, h.SiteManager, h.key, h.domain)

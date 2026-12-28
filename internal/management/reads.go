@@ -208,8 +208,25 @@ type RecoveryPoint struct {
 	SizeBytes   int64  `json:"sizeBytes"`
 	Offsite     bool   `json:"offsite"`
 	Check       string `json:"check"`
-	// WithoutFiles names the sites whose kept folders are not in it.
-	WithoutFiles []string `json:"withoutFiles,omitempty"`
+	// Kept has the kept folders in which something needs a look.
+	Kept []KeptWarning `json:"kept,omitempty"`
+}
+
+// KeptWarning is a kept folder in a backup that lacks some of its files, or has
+// them only as they were while they changed. Count is the number of all, and
+// Files has the first of them. Text says it for each Reason: link, hard_link,
+// special, mount, deep, name or changed.
+type KeptWarning struct {
+	Site   string     `json:"site"`
+	Folder string     `json:"folder"`
+	Count  int        `json:"count"`
+	Files  []KeptFile `json:"files"`
+}
+
+type KeptFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Text   string `json:"text"`
 }
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.

@@ -32,19 +32,37 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
-	// WithoutFiles names the sites whose kept folders are not in this backup.
-	WithoutFiles []string `json:",omitempty"`
+	// Kept has the kept folders in which a file could not be saved, or only as
+	// it was while it changed.
+	Kept []KeptWarning `json:",omitempty"`
 }
 
-// checkSaved refuses what would save, change or delete a site as if a backup
-// had all of it. The files of its version are in every backup, its kept folders
-// in none. Once they are, this goes away, and so does backup.WithoutFiles.
+// KeptWarning is a kept folder with entries that need a look.
+type KeptWarning struct {
+	Site string
+	backup.KeptFolder
+}
+
+// checkSaved refuses to retire a site from files, because the record that proves
+// that a backup has all of a retired site does not name files yet.
 func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
 	has, err := db.HasFiles(id)
 	if err == nil && has && !m.tools.partial {
 		err = folderRefusal(site.FilesUnsaved)
 	}
 	return err
+}
+
+func keptWarnings(sites []backup.Environment) (out []KeptWarning) {
+	for _, env := range sites {
+		for _, f := range env.Kept {
+			if f.Count > 0 {
+				f.LeaveOut = nil
+				out = append(out, KeptWarning{env.Site.Domain, f})
+			}
+		}
+	}
+	return
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -109,11 +127,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 			}
 		}
 		if domain != "" {
-			s, e := db.Site(domain)
-			if e == nil {
-				e = m.checkSaved(db, s.ID)
-			}
-			if e != nil {
+			if _, e := db.Site(domain); e != nil {
 				return e
 			}
 		}
@@ -156,9 +170,6 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err = m.checkSaved(db, item.ID); err != nil {
-			return Receipt{}, err
-		}
 		ready := db.BackupReady
 		for i := range item.Further {
 			if d := &item.Further[i]; d.ID == removing {
@@ -185,7 +196,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 	}
 	all := append(items, retired...)
-	if err := m.host.checkTrees(ctx, all); err != nil {
+	if err := m.host.checkFiles(ctx, db, all); err != nil {
 		return Receipt{}, err
 	}
 	return m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
@@ -208,9 +219,6 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
-			if env.WithoutFiles, err = db.HasKeptData(s.ID); err != nil {
-				return err
-			}
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
@@ -391,13 +399,15 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 	}
 	// Capture the databases first so append-only uploads that were committed
 	// before its snapshot are available when we enumerate their directories.
+	// The same goes for kept folders.
 	for _, d := range s.Databases() {
 		if err := dump(d); err != nil {
 			return err
 		}
 	}
-	// Kept folders belong here, after the databases like uploads, without the
-	// folders that the site leaves out. Then env.WithoutFiles is not needed.
+	if err = l.saveKept(ctx, tmp, w, db, env); err != nil {
+		return err
+	}
 	if !s.Uploads {
 		return nil
 	}
@@ -463,11 +473,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if m.Scope == "host" && p != nil {
 		r.InventorySHA256 = p.inventorySHA256
 	}
-	for _, env := range m.Environments {
-		if env.WithoutFiles {
-			r.WithoutFiles = append(r.WithoutFiles, env.Site.Domain)
-		}
-	}
+	r.Kept = keptWarnings(m.Environments)
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}

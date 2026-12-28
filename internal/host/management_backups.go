@@ -91,7 +91,7 @@ func (m SiteManager) listRecoveryPoints(ctx context.Context, server, scope strin
 			}
 			items = append(items, management.RecoveryPoint{
 				ID: r.ID, CompletedAt: r.Completed.UTC().Format(time.RFC3339), SizeBytes: r.Size,
-				Offsite: offsite[r.ID], Check: check, WithoutFiles: r.WithoutFiles,
+				Offsite: offsite[r.ID], Check: check, Kept: keptFolderWarnings(r.Kept),
 			})
 		}
 	}
@@ -152,4 +152,15 @@ func readSchedule(dir, server, id, scope string) *management.BackupSchedule {
 	link, err := os.Lstat(filepath.Join(dir, "timers.target.wants", name+".timer"))
 	s.Active = err == nil && link.Mode()&os.ModeSymlink != 0
 	return s
+}
+
+func keptFolderWarnings(list []KeptWarning) (out []management.KeptWarning) {
+	for _, w := range list {
+		k := management.KeptWarning{Site: w.Site, Folder: w.Path, Count: w.Count}
+		for _, n := range w.Named {
+			k.Files = append(k.Files, management.KeptFile{Path: n.Path, Reason: n.Reason, Text: n.Text()})
+		}
+		out = append(out, k)
+	}
+	return
 }

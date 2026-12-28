@@ -253,9 +253,6 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if e = wholeDatabases(prod); e != nil {
 		return p, e
 	}
-	if e = m.checkSaved(db, prod.ID); e != nil {
-		return p, e
-	}
 	var plan PromotionPlan
 	o := PromotionRequest{Stage: st.Domain, Production: prod.Domain, Baseline: st.BaselineID, StageRevision: st.Revision, Upstream: in.Origin}
 	if e = m.preparePromotion(ctx, db, prod, o, &plan); e != nil {

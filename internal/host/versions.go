@@ -321,7 +321,7 @@ func (m SiteManager) sweepVersions(ctx context.Context, db *inventory.Store, h i
 	if ready, err := db.FilesReady(); err != nil || !ready {
 		return err
 	}
-	err := tree.Sweep(m.host.treeRoot())
+	err := errors.Join(tree.Sweep(m.host.treeRoot()), m.host.sweepImports(db))
 	items, e := db.Sites()
 	if e != nil {
 		return errors.Join(err, e)

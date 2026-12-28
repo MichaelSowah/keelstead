@@ -102,7 +102,6 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 		t.Fatal(first, again)
 	}
 
-	x.tools.partial = true
 	all, _, server := openBackup(t, x.SiteManager, x.key, "")
 	one, _, single := openBackup(t, x.SiteManager, x.key, x.domain)
 	l.requests()
@@ -113,7 +112,7 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	must(t, err)
 	plan, err = run(plan.Confirmation)
 	must(t, err)
-	if len(plan.NotStarted)+len(plan.WithoutFiles) != 0 {
+	if len(plan.NotStarted)+len(plan.Kept) != 0 {
 		t.Fatalf("%+v", plan)
 	}
 	defer remove(target, x.domain)

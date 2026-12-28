@@ -54,9 +54,9 @@ type Environment struct {
 	// Files names the files that the active version of this site runs. They are
 	// in this archive, see Writer.Files. A finished image has none.
 	Files string `json:",omitempty"`
-	// WithoutFiles says that this site has kept folders with data, and that
-	// they are not in this archive.
-	WithoutFiles bool `json:",omitempty"`
+	// Kept are the kept folders with data of this site. They are in this
+	// archive too, see Writer.Kept.
+	Kept []KeptFolder `json:",omitempty"`
 }
 
 // DatabaseCopy describes one database in an archive. Each is consistent by
@@ -130,6 +130,8 @@ type Writer struct {
 	tar     *tar.Writer
 	entries []Entry
 	names   map[string]bool
+	// keptSize is what the kept folders have taken so far.
+	keptSize KeptSize
 }
 
 func ValidID(id string) bool {
@@ -349,7 +351,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			} else if len(m.Environments) != 1 || m.Scope != m.Environments[0].Site.ID || seen["host/inventory.db"] {
 				return m, errors.New("invalid environment scope")
 			}
-			if err := m.checkFiles(seen); err != nil {
+			if err := errors.Join(m.checkFiles(seen), m.checkKept(entries)); err != nil {
 				return m, err
 			}
 			further := 0

@@ -172,9 +172,6 @@ func putAway(dir string) error {
 // removeAway removes for a limited time what was put away on this server. What
 // is left has the same name, so the next pass finds it.
 func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
-	if _, err := os.Lstat(l.treeRoot()); err != nil {
-		return nil // This server has no files.
-	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	sites, err := inspect.Open(l.sites)
@@ -200,17 +197,27 @@ func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
 		})
 	}
 	id := func(name string) bool { return uuid.Validate(name) == nil }
+	gone := func(dir *os.File) error {
+		return eachName(ctx, dir, func(name string) error {
+			if strings.HasPrefix(name, away) {
+				failed = errors.Join(failed, removeFolder(ctx, dir, name))
+			}
+			return nil
+		})
+	}
 	store := func(name string) bool { return name == keptFolders || name == madeFolders || name == temporaries }
+	if err = gone(sites); err != nil { // See dropImport.
+		return errors.Join(err, failed)
+	}
+	if _, none := os.Lstat(l.treeRoot()); none != nil {
+		return failed // This server has no files.
+	}
+	if _, err = sites.Seek(0, io.SeekStart); err != nil {
+		return errors.Join(err, failed)
+	}
 	err = below(sites, id, func(app *os.File) error {
 		return below(app, id, func(s *os.File) error {
-			return below(s, store, func(dir *os.File) error {
-				return eachName(ctx, dir, func(name string) error {
-					if strings.HasPrefix(name, away) {
-						failed = errors.Join(failed, removeFolder(ctx, dir, name))
-					}
-					return nil
-				})
-			})
+			return below(s, store, gone)
 		})
 	})
 	return errors.Join(err, failed)

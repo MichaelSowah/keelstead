@@ -54,6 +54,9 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 	} else if m.Scope != "host" {
 		return empty, "", errors.New("fresh-server restore requires a whole-host backup")
 	}
+	if err = m.roomForKept(ctx, dir); err != nil {
+		return empty, "", err
+	}
 	if _, err = f.Seek(0, 0); err != nil {
 		return empty, "", err
 	}
@@ -81,12 +84,11 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 			if strings.HasPrefix(name, filesFolder) {
 				break // Verify has read this file, and only package tree unpacks it.
 			}
-			// Kept folders get their own name here, beside uploads.
 			parts := strings.SplitN(name, "/", 4)
 			if len(parts) == 4 && parts[0] == "sites" && ValidID(parts[1]) && parts[2] == "databases" && furtherDump(parts[3]) && !entry.Directory {
 				break
 			}
-			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump" && parts[2] != "node.json")) {
+			if len(parts) < 3 || parts[0] != "sites" || !ValidID(parts[1]) || (parts[2] != "uploads" && parts[2] != "kept" && parts[2] != "static" && (len(parts) != 3 || entry.Directory || parts[2] != "records.json" && parts[2] != "postgres.dump" && parts[2] != "node.json")) {
 				return empty, "", errors.New("unexpected restore member")
 			}
 		}

@@ -9,7 +9,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -17,17 +22,31 @@ import (
 )
 
 // A backup has the files of the active version of each site, with what Composer
-// installed. So a restore needs neither GitHub nor a package host, only the
-// public PHP image. Earlier versions are not there: their commit can be deployed
+// installed, and its kept folders. So a restore needs neither GitHub nor a
+// package host, only the public PHP image. Earlier versions are not there: their commit can be deployed
 // again.
 
-// checkTrees refuses a backup before it writes anything if files are damaged or
+// checkFiles refuses a backup before it writes anything if files are damaged or
 // the disk has no room for all of them. They are saved without compression. Known
 // this early, a backup of the whole server can still save each other site alone.
-func (l layout) checkTrees(ctx context.Context, sites []site.Site) error {
+func (l layout) checkFiles(ctx context.Context, db *inventory.Store, sites []site.Site) error {
 	var need uint64
+	var kept backup.KeptSize
 	seen := map[string]bool{}
 	for _, s := range sites {
+		folders, err := keptFoldersOf(db, s.ID)
+		if err != nil {
+			return err
+		}
+		for _, f := range folders {
+			dir, err := l.keptData(s, f.Path)
+			if err == nil {
+				err = kept.Add(ctx, f, dir)
+			}
+			if err != nil {
+				return fmt.Errorf("%s: the kept folder %s: %w", s.Domain, f.Path, err)
+			}
+		}
 		name := s.Active.Tree.Files
 		if name == "" || seen[name] {
 			continue
@@ -39,7 +58,8 @@ func (l layout) checkTrees(ctx context.Context, sites []site.Site) error {
 		}
 		need += uint64(list.StreamSize())
 	}
-	if need == 0 {
+	// The largest file is copied once more, see backup.Writer.Kept.
+	if need += uint64(kept.Bytes + kept.Largest); need == 0 {
 		return nil
 	}
 	root, err := l.captureRoot()
@@ -51,8 +71,13 @@ func (l layout) checkTrees(ctx context.Context, sites []site.Site) error {
 
 // treesFit refuses a restore before it changes anything if the files of these
 // sites do not fit on the disk.
-func (l layout) treesFit(ctx context.Context, tmp string, sites map[string]backup.Environment) error {
+func (l layout) treesFit(ctx context.Context, tmp string, sites map[string]backup.Environment, entries []backup.Entry) error {
 	var need int64
+	for _, e := range entries {
+		if parts := strings.SplitN(e.Name, "/", 4); len(parts) == 4 && parts[2] == keptFolders {
+			need += e.Size + fileCost
+		}
+	}
 	seen := map[string]bool{}
 	for _, env := range sites {
 		name := env.Files
@@ -78,6 +103,120 @@ func (l layout) treesFit(ctx context.Context, tmp string, sites map[string]backu
 		return nil
 	}
 	return roomFor(ctx, filepath.Dir(l.treeRoot()), need)
+}
+
+// keptFoldersOf returns the kept folders with data of a site, also those that
+// are no longer on its list.
+func keptFoldersOf(db *inventory.Store, siteID string) (out []backup.KeptFolder, err error) {
+	list, err := db.Folders(siteID)
+	for _, f := range list {
+		if f.Kept && f.Made {
+			out = append(out, backup.KeptFolder{Path: f.Path, LeaveOut: f.LeaveOut})
+		}
+	}
+	return
+}
+
+// keptData finds the data of a kept folder. It must be there.
+func (l layout) keptData(s site.Site, folder string) (string, error) {
+	dir := filepath.Join(l.sites, s.ApplicationID, s.ID, keptFolders, site.Folder{Path: folder}.Name())
+	there, err := writableFolder(dir)
+	if err == nil && !there {
+		err = fmt.Errorf("it is missing at %s; if you were deleting it, delete it again", dir)
+	}
+	return dir, err
+}
+
+// saveKept adds the kept folders of a site to a backup.
+func (l layout) saveKept(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, env *backup.Environment) (err error) {
+	if env.Kept, err = keptFoldersOf(db, env.Site.ID); err != nil {
+		return err
+	}
+	for i := range env.Kept {
+		f := &env.Kept[i]
+		if captureSnapshot(ctx) != nil {
+			if err = agent.Waiting(ctx, "copying "+f.Path+" of "+env.Site.Domain); err != nil {
+				return err
+			}
+		}
+		dir, err := l.keptData(env.Site, f.Path)
+		if err == nil {
+			err = w.Kept(env.Site.ID, f, dir, tmp)
+		}
+		if err != nil {
+			return fmt.Errorf("the kept folder %s: %w", f.Path, err)
+		}
+	}
+	return nil
+}
+
+// checkKept compares the kept folders of a backup with the inventory. A site
+// must never start with an empty folder where its data was.
+func checkKept(db *inventory.Store, siteID string, saved []backup.KeptFolder) error {
+	want, err := keptFoldersOf(db, siteID)
+	if err != nil {
+		return err
+	}
+	same := func(a, b backup.KeptFolder) bool { return a.Path == b.Path }
+	if !slices.EqualFunc(want, saved, same) {
+		return errors.New("the kept folders in the backup are not those of the site")
+	}
+	return nil
+}
+
+// restoreKept puts the kept folders of a backup in place, each complete or not
+// at all. The files of the site source go to s. The archive decides neither the
+// owner nor special rights. Verify has checked the names, and only root can
+// enter tmp and the place of a draft.
+func (l layout) restoreKept(ctx context.Context, tmp string, s site.Site, source string, saved []backup.KeptFolder, entries []backup.Entry) error {
+	if len(saved) == 0 {
+		return nil
+	}
+	parent, err := l.siteStore(s, keptFolders)
+	if err != nil {
+		return err
+	}
+	for _, f := range saved {
+		draft := filepath.Join(parent, unmade+uuid.NewString())
+		if err = written(parent, func() error { return copyKept(ctx, tmp, draft, backup.KeptMember(source, f.Path), entries) }); err == nil {
+			err = renameNew(draft, filepath.Join(parent, site.Folder{Path: f.Path}.Name()))
+		}
+		if err != nil {
+			return errors.Join(fmt.Errorf("the kept folder %s: %w", f.Path, err), putAway(draft))
+		}
+	}
+	return syncFile(parent)
+}
+
+func copyKept(ctx context.Context, tmp, draft, member string, entries []backup.Entry) error {
+	var folders []backup.Entry
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.Name, member)
+		if !ok || rel != "" && rel[0] != '/' {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := backup.CheckSpace(ctx, backup.SpaceNeed{Path: filepath.Dir(draft), Bytes: uint64(e.Size) + fileCost}); err != nil {
+			return err
+		}
+		if e.Directory {
+			if err := os.Mkdir(draft+rel, 0700); err != nil {
+				return err
+			}
+			folders = append(folders, e)
+		} else if err := copyInto(filepath.Join(tmp, e.Name), draft+rel, os.FileMode(e.Mode)&0777); err != nil {
+			return err
+		}
+	}
+	for _, e := range slices.Backward(folders) {
+		dir := draft + strings.TrimPrefix(e.Name, member)
+		if err := errors.Join(os.Chmod(dir, os.FileMode(e.Mode)&0777), os.Lchown(dir, siteUser, siteGroup)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // loadTree brings files of a backup into the store and keeps the clean-up away
