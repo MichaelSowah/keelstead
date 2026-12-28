@@ -111,7 +111,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	addresses, err := list.Visitors(c.Folder, writable)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", site.FoldersAddress, err)
 	}
 	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}, Values: []string{visitorFiles(addresses)}}
 	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {

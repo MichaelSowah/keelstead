@@ -151,7 +151,7 @@ func (l List) check() error {
 	}
 	for _, e := range l.Entries {
 		if e.Kind == Link {
-			if _, err := all.resolve(e.Path); err != nil {
+			if _, err := all.resolve(e.Path, nil); err != nil {
 				return err
 			}
 		}
@@ -162,10 +162,12 @@ func (l List) check() error {
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // resolve follows every link in a path. What does not exist stays in the
-// answer: a site can create it later if it is in a writable folder.
-func (all index) resolve(name string) (string, error) {
+// answer: a site can create it later if it is in a writable folder. The path
+// ends where it enters one. What is there belongs to the site, which can
+// replace a link in it at any time.
+func (all index) resolve(name string, writable []string) (string, error) {
 	todo, at := strings.Split(name, "/"), "."
-	for links := 0; len(todo) > 0; {
+	for links := 0; len(todo) > 0 && !insideAny(at, writable); {
 		part := todo[0]
 		todo = todo[1:]
 		switch part {
@@ -203,7 +205,16 @@ func inside(name, folder string) bool {
 	return name == folder || strings.HasPrefix(name, folder+"/")
 }
 
+func insideAny(name string, folders []string) bool {
+	return slices.ContainsFunc(folders, func(f string) bool { return inside(name, f) })
+}
+
+// Programs matches a path that the server in Keelstead's PHP images never
+// serves from a writable folder. Its file has the same text.
+const Programs = `(?i)\.(php[0-9]?|phtml|phar|inc)([./]|$)`
+
 var (
+	programs      = regexp.MustCompile(Programs)
 	webAddress    = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	errAddresses  = errors.New("too many web addresses lead into a writable folder; remove links from the root folder")
 	errAddressing = errors.New("a link below the root folder goes in a circle, so Keelstead cannot tell which web addresses lead into a writable folder")
@@ -211,7 +222,9 @@ var (
 
 // Visitors returns the web addresses that lead into a writable folder, below
 // the root folder or through a link from there. A file that a visitor uploads
-// must never run, so the server in the image runs none at these addresses.
+// must never run, so the server in the image runs none at these addresses. It
+// also runs an index.php for an address that does not name it, so none of them
+// can have the name of a program.
 func (l List) Visitors(root string, writable []string) ([]string, error) {
 	all := l.index()
 	children := map[string][]Entry{}
@@ -234,12 +247,15 @@ func (l List) Visitors(root string, writable []string) ([]string, error) {
 			if steps++; steps > 4*MaxFiles {
 				return errAddresses
 			}
-			real, err := all.resolve(e.Path)
+			real, err := all.resolve(e.Path, writable)
 			if err != nil {
 				return err
 			}
 			next := address + "/" + path.Base(e.Path)
-			if slices.ContainsFunc(writable, func(w string) bool { return inside(real, w) }) {
+			if insideAny(real, writable) {
+				if programs.MatchString(next) {
+					return fmt.Errorf("the site could replace the program at the web address %q, because it leads into a writable folder", next)
+				}
 				if !webAddress.MatchString(next) {
 					return fmt.Errorf("visitors can reach a writable folder at %q; its address can only have letters, digits, dots, hyphens and underscores", next)
 				}

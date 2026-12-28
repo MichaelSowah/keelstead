@@ -216,6 +216,14 @@ func TestVisitors(t *testing.T) {
 			t.Error(c.root, c.writable, got, err)
 		}
 	}
+	// The site owns every link in a writable folder and can replace it.
+	through := list(func(d *Draft) error {
+		return errors.Join(d.Folder("storage"), d.Folder("lib/deep"), d.Folder("public"), d.Link("storage/out", "../lib"),
+			d.Link("public/z", "../storage/out"), d.Link("public/y", "../storage/out/deep"), d.Link("public/x", "z/deep"), d.Link("public/lib", "../lib"))
+	})
+	if got, err := through.Visitors("public", []string{"storage"}); err != nil || !reflect.DeepEqual(got, []string{"/x", "/y", "/z"}) {
+		t.Error(got, err)
+	}
 	for name, write := range map[string]func(*Draft) error{
 		"a circle": func(d *Draft) error {
 			return errors.Join(d.Folder("public/uploads"), d.Link("public/self", "."))
@@ -227,6 +235,24 @@ func TestVisitors(t *testing.T) {
 		if got, err := list(write).Visitors("public", []string{"uploads", "public/uploads"}); err == nil {
 			t.Error("accepted", name, got)
 		}
+	}
+	// The server runs an index.php without its name in the address.
+	for _, link := range []string{"index.php", "sub/index.php", "INDEX.PHP", "old.phtml", "a.php.txt", "run.php/files", "x.phar"} {
+		l := list(func(d *Draft) error {
+			return errors.Join(d.Folder("uploads"), d.Link("public/"+link, strings.Repeat("../", 1+strings.Count(link, "/"))+"uploads/x"))
+		})
+		if got, err := l.Visitors("public", []string{"uploads"}); err == nil || !strings.Contains(err.Error(), "could replace the program") {
+			t.Error("accepted", link, got, err)
+		}
+	}
+	php := list(func(d *Draft) error {
+		return errors.Join(d.Folder("uploads"), d.Link("lib/index.php", "../uploads/x"), d.Link("public/lib", "../lib"), d.Link("public/phpinfo", "../uploads"))
+	})
+	if got, err := php.Visitors("public", []string{"uploads"}); err == nil || !strings.Contains(err.Error(), "could replace the program") {
+		t.Error("accepted a program behind another link", got, err)
+	}
+	if got, err := php.Visitors("public", []string{"other"}); err != nil || got != nil {
+		t.Error(got, err)
 	}
 	// A circle without a writable folder is harmless.
 	calm := list(func(d *Draft) error {

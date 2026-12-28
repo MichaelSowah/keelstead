@@ -248,6 +248,13 @@ func TestVersionNeedsItsFiles(t *testing.T) {
 	r = good
 	r.Tree.Folders = site.EncodeFolders([]site.Folder{{Path: "cache"}})
 	refused("a folder that is not there", r, site.FoldersMissing)
+	d, err := tree.Begin(h.host.treeRoot())
+	must(t, err)
+	must(t, errors.Join(d.File("public/app.php", false, 0, strings.NewReader("")), d.Folder("storage"), d.Folder("bootstrap/cache"), d.Link("public/index.php", "../storage/index.php")))
+	r = good
+	r.Tree.Files, err = d.Publish(t.Context())
+	must(t, err)
+	refused("a program that the site can write", r, agent.Refusal(site.FoldersAddress))
 	r = good
 	r.Tree.Commands = `["php artisan config:cache"]`
 	refused("commands of Step D", r, site.FilesBuild)

@@ -91,6 +91,7 @@ const (
 	FoldersServed  FoldersError = "writable_served"
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
+	FoldersAddress FoldersError = "writable_address"
 )
 
 func (e FoldersError) known() bool {
@@ -107,6 +108,8 @@ func (e FoldersError) Error() string {
 		return "the root folder that visitors see cannot be writable"
 	case FoldersVendor:
 		return "vendor holds the code of packages and cannot be writable"
+	case FoldersAddress:
+		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}

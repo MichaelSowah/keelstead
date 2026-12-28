@@ -21,6 +21,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 var ownImage = "registry.test/php@sha256:" + strings.Repeat("a", 64)
@@ -369,6 +370,10 @@ func TestOwnServerFile(t *testing.T) {
 	block := ownPHPServer[strings.Index(ownPHPServer, "@kept"):strings.Index(ownPHPServer, "php_server")]
 	if strings.Replace(ownPHPServer, block, "", 1) != phpServer {
 		t.Fatal("our file has another change than the one rule")
+	}
+	// tree refuses these names for what a site can write.
+	if !strings.Contains(ownPHPServer, "@code path_regexp "+tree.Programs+"\n") {
+		t.Fatal("the server and the check of the files know other programs")
 	}
 	for _, c := range []struct {
 		text      string
