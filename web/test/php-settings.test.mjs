@@ -3,10 +3,12 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
 import { nextTick, reactive, ref } from 'vue'
+import { mount } from './fixtures/mount.mjs'
 import { phpPlan } from '../dashboard/php.js'
 
-const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', plugins: [vue()],
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 globalThis.document = { hidden: false }
@@ -96,6 +98,19 @@ test('names of directives and both sides of a review are checked', () => {
   const odd = { ...now, directives: [{ name: 'a b', value: 1 }] }
   assert(validPhpReview({ current: now, next: now, memoryMiB: 1, limitMiB: 2 }))
   for (const x of [{ current: odd, next: now }, { current: now, next: odd }, { current: now }]) assert(!validPhpReview({ memoryMiB: 1, limitMiB: 2, ...x }))
+})
+test('a review of a deployment with settings of PHP that make no sense is not shown', async (t) => {
+  const { default: dialog } = await vite.ssrLoadModule('/src/live/DeploymentDialog.vue')
+  const review = async (php) => {
+    const plan = { action: 'restart', domain: 'shop.test', revision: 7, planDigest: digest, requires: ['password'], publish: false, workers: 0, memoryMiB: 512, php }
+    const { state, close } = mount(dialog, { model: { action: 'restart', site: { id: shop, name: 'shop.test', rev: 7, type: 0, container: true }, send: async () => plan, failure() {} } })
+    t.after(close)
+    await wait(5)
+    return [!!state.review, state.php?.changes, /changed/.test(state.problem)]
+  }
+  const plan = (next) => ({ current: now, next, memoryMiB: 124, limitMiB: 512 })
+  assert.deepEqual(await review(plan({ ...now, threads: 3 })), [true, [['PHP threads', '2 → 3']], false])
+  for (const next of [{ ...now, threads: 'x' }, { ...now, directives: [{ name: 'a b', value: 1 }] }, null]) assert.deepEqual(await review(plan(next)), [false, undefined, true], JSON.stringify(next))
 })
 test('a staging copy saves its own settings', async (t) => {
   const { api, m } = await openConsole(t, { site: { staging: true, stagingOf: 'x' } })

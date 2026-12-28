@@ -5,15 +5,14 @@ import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { createRenderer, nextTick, reactive, ssrContextKey } from 'vue'
+import { nextTick, reactive } from 'vue'
+import { mount } from './fixtures/mount.mjs'
 
 const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', plugins: [vue()],
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 globalThis.window = new EventTarget()
 const { default: screen } = await vite.ssrLoadModule('/dashboard/CiSetup.vue')
-const nothing = () => {}
-const { createApp } = createRenderer({ insert: nothing, remove: nothing, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText: nothing, setElementText: nothing, patchProp: nothing, parentNode: () => null, nextSibling: () => null })
 const settled = async () => { for (let i = 0; i < 6; i++) await nextTick() }
 
 const waiting = ({ name, publicKey }) => ({ id: 'id-' + name, name, state: 'waiting', install: "keelstead ci install shop.test --key='" + publicKey + "'" })
@@ -21,17 +20,17 @@ function open(t, more = {}) {
   const model = reactive({ keys: [], busy: false, loading: false, error: '', host: '', port: 22, values: [], ...more })
   const x = { model, made: 0, sent: [], events: [], failed: null, leave: null }
   const heard = (name) => (...said) => { x.events.push([name, ...said.filter((v) => typeof v !== 'function')]) }
-  const app = createApp({ ...screen, render: () => null, ssrRender: undefined }, {
+  const { state: form, close } = mount(screen, {
     model, generate: async () => { x.made++; return { publicKey: 'ssh-ed25519 PUBLIC' + x.made, privateKey: 'PRIVATE' + x.made } },
     onMakeKey(payload, failed) { heard('makeKey')(payload, failed); x.sent.push(payload); x.failed = failed; model.busy = true },
     onAddKey: heard('addKey'), onClose: heard('close'), onDiscard: heard('discard'), onStop: heard('stop'), onAllow: heard('allow'), onSetAddress: heard('setAddress'), onSetRunCommands: heard('setRunCommands'),
     onGuard: (guard) => { x.leave = guard }
   })
-  const form = x.form = app.provide(ssrContextKey, {}).mount({}).$.setupState
+  x.form = form
   x.press = async (name) => { if (name) form.name = name; await form.create(); await settled() }
   // What the page does with an answer: the list first, then the callback.
   x.answers = async (answer, keys, error = '') => { Object.assign(model, { busy: false, error, ...(keys && { keys }) }); if (answer !== true) x.failed(answer); await settled() }
-  x.close = () => app.unmount()
+  x.close = close
   t.after(() => { try { x.close() } catch { /* closed already */ } })
   return x
 }

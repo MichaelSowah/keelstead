@@ -5,7 +5,11 @@ import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { nextTick, reactive, ref } from 'vue'
 
-const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+// Every request that asks for a password, as src/update.ts gets it.
+globalThis.asks = []
+const noted = { name: 'noted', enforce: 'pre', resolveId: (id, from) => id === '../update' && from?.endsWith('/live/ops.js') ? '\0noted' : null,
+  load: (id) => id === '\0noted' ? "import { reviewed as real } from '/src/update.ts'\nexport const reviewed = (send, ask) => { globalThis.asks.push(ask); return real(send, ask) }" : null }
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', plugins: [noted],
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 globalThis.document = { hidden: false }
@@ -219,6 +223,19 @@ test('stopping needs no password, allowing again does', async (t) => {
   assert.deepEqual(api.sent.at(-1), ['ci-allow!', { keyId: 'a'.repeat(64), expectedRevision: 7, planDigest: digest }, shop])
   assert.deepEqual([s.ci.dialog.done, m.keys[0].state], ['key-a allowed again.', 'active'])
   assert(!JSON.stringify(s.ci).includes('long password'))
+})
+test('no password stays after its request, however that ends', async (t) => {
+  const { s, curr, m, api } = await openConsole(t)
+  api.plans['ci-allow'] = { ciKey: { id: 'b'.repeat(64), reason: 'went_online' } }
+  s.ci.confirm(curr.value, 'allow', m.keys[1])
+  for (const password of ['wrong', 'long password']) {
+    asks.length = 0
+    const work = s.ci.dialog.send({ password })
+    assert.deepEqual(asks.map((a) => a.password), [password])
+    await work
+    assert.deepEqual(asks.map((a) => a.password), [''])
+  }
+  assert.equal(s.ci.dialog.done, 'key-b allowed again.')
 })
 test('a key that changed since the dialog opened is not allowed', async (t) => {
   const { s, curr, m, api } = await openConsole(t)
