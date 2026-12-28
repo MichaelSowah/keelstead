@@ -31,11 +31,13 @@ export function siteSetup({ s, c, go }) {
     // The same for files. Null until the server said it.
     files: null, filesNote: '', filesCommand: '',
     // The files of a form, checked before the site exists.
-    project: (f) => preparation(c, f, {
-      slot: 'new', kept: () => harmless(f),
-      known: () => [...f.vars.map((v) => v.name), ...suppliedNames(f)],
-      secret: (owner) => !!s.projects?.github.some((r) => r.owner.toLowerCase() === owner.toLowerCase())
-    }),
+    project: (f) => {
+      void s.projects.load()
+      return preparation(c, f, {
+        slot: 'new', kept: () => harmless(f), secret: s.projects.secret,
+        known: () => [...f.vars.map((v) => v.name), ...suppliedNames(f)]
+      })
+    },
     create, edited, choose, proceed, reserve
   })
   s.setup = flow

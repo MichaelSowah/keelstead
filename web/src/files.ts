@@ -95,6 +95,20 @@ export function checkResult(x: FileCheck) {
   }
 }
 
+// A saved token of GitHub or for Composer packages. The token itself never
+// leaves the server.
+interface Access { id: string; kind: string; name: string; token: boolean; username?: string; savedAt: string; checkedAt?: string; sites: string[] }
+const validAccess = (a: Access) => !!a && validID(a.id) && ['github', 'composer'].includes(a.kind) && typeof a.name === 'string' && !!a.name && typeof a.token === 'boolean' &&
+  when(a.savedAt) && (a.checkedAt === undefined || when(a.checkedAt)) && texts(a.sites)
+export function accessRows(x: { items?: Access[]; upgrade?: string }) {
+  if (!Array.isArray(x?.items) || !x.items.every(validAccess)) throw new Failure()
+  const rows = (kind: string) => x.items!.filter(a => a.kind === kind).map(a => ({
+    id: a.id, [kind === 'github' ? 'owner' : 'host']: shown(a.name, 255), username: text(a.username, 255), onlyHost: kind === 'composer' && !a.token,
+    createdAt: a.savedAt, lastCheck: a.checkedAt || '', sites: a.sites.map(s => shown(s, 255))
+  }))
+  return { github: rows('github'), composer: rows('composer'), command: rootCommand(x.upgrade) ? x.upgrade : '' }
+}
+
 // Why a request about files did not work, for the same component.
 const fields: Record<string, string> = {
   repository: 'Enter owner/name or a GitHub repository address.', branch: 'Check the name of the branch.', projectFolder: 'Choose a folder inside the project.',

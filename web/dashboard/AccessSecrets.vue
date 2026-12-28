@@ -19,6 +19,8 @@ const owner = ref(''),
 const only = ref(false),
   fieldError = ref('')
 const github = computed(() => props.dialog?.kind === 'github')
+// Without two-factor login an entry can only be removed.
+const allowed = computed(() => props.enabled || props.dialog?.action === 'remove')
 const refusal = computed(
   () =>
     ({
@@ -42,8 +44,9 @@ watch(
 )
 function send(e) {
   const d = props.dialog
-  if (d.locked || d.busy || !props.enabled) return
-  if (!validCode(digits(e.currentTarget.elements.code.value))) {
+  if (d.locked || d.busy || !allowed.value) return
+  const code = e.currentTarget.elements.code
+  if (code && !validCode(digits(code.value))) {
     fieldError.value = 'Enter the six digits from your authenticator.'
     return
   }
@@ -67,7 +70,7 @@ function send(e) {
           }}{{ !model ? ' · Not connected yet' : '' }}</UButton
         >
       </div>
-      <LockNotice :model="model" />
+      <LockNotice v-if="kind === 'github'" :model="model" />
       <p v-if="model?.loading">Reading access secrets…</p>
       <p v-else-if="model?.error" class="red" role="alert">{{ model.error }}</p>
       <template v-else-if="model">
@@ -100,7 +103,7 @@ function send(e) {
                     v-for="a in ['Replace', 'Remove']"
                     class="link"
                     variant="link"
-                    :disabled="!enabled || !!model.locked"
+                    :disabled="(!enabled && a === 'Replace') || !!model.locked"
                     @click="emit('open', kind, '', false, a.toLowerCase(), r)"
                     >{{ a }}</UButton
                   >
@@ -118,7 +121,7 @@ function send(e) {
       (dialog.action === 'add' ? 'Add' : dialog.action === 'remove' ? 'Remove' : 'Replace') +
       (github ? ' GitHub token' : ' Composer secret')
     "
-    :submit="!enabled ? '' : dialog.action === 'remove' ? 'Remove' : 'Check and save'"
+    :submit="!allowed ? '' : dialog.action === 'remove' ? 'Remove' : 'Check and save'"
     :disabled="!!dialog.locked"
     :busy="dialog.busy"
     :done="dialog.done"
@@ -128,7 +131,7 @@ function send(e) {
   >
     <LockNotice :model="dialog" />
     <fieldset :disabled="dialog.busy || !!dialog.locked">
-      <template v-if="!enabled"
+      <template v-if="!allowed"
         >Turn on two-factor login first.
         <UButton class="link" variant="link" @click="emit('enable')">Turn on</UButton></template
       >
@@ -183,7 +186,7 @@ function send(e) {
               required
           /></label>
         </template>
-        <OperatorFields :sample="sample" code />
+        <OperatorFields :sample="sample" :code="enabled" />
       </template>
     </fieldset>
   </TaskDialog>

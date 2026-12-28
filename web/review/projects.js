@@ -288,7 +288,7 @@ export function projects(s, { go, clone, activate, job }) {
     submit(kind, action, { id, owner, host, username, password, code, token, onlyHost = false }) {
       const d = p.dialog
       const error =
-        !s.access.enabled || password === 'wrong' || code !== '123456'
+        password === 'wrong' || (s.access.enabled ? code !== '123456' : action !== 'remove')
           ? 'login'
           : token === 'pending'
             ? 'pending_approval'

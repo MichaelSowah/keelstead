@@ -32,7 +32,9 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     }
   }
   const m = reactive({
-    form, id: '', busy: false, step: 0, stopped: false, error: null, result: null, upload: null, privateMissing: false,
+    form, id: '', busy: false, step: 0, stopped: false, error: null, result: null, upload: null,
+    // GitHub answers the same for a repository that is missing and for a private one.
+    get privateMissing() { return form.source === 'git' && m.error?.code === 'not_found' && !secret(m.error.owner) },
     locked: '', lockCommand: '', commits: [], checked: '',
     // A changed form needs a new check. The one that goes on is of no use then.
     reset() { if (fileIdentity(form) !== about) clear() },
@@ -47,12 +49,11 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     if (m.busy && m.id) c.filesRequest('stop', m.id, free(), {}).catch(() => {})
     flight?.abort()
     about = ''
-    Object.assign(m, { id: '', busy: false, step: 0, stopped: false, error: null, result: null, privateMissing: false })
+    Object.assign(m, { id: '', busy: false, step: 0, stopped: false, error: null, result: null })
   }
   function fail(error) {
     m.busy = false
     m.error = error
-    m.privateMissing = form.source === 'git' && error.code === 'not_found' && !secret(error.owner)
   }
   async function begin() {
     if (m.busy || m.locked) return

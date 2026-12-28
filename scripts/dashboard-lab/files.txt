@@ -148,7 +148,7 @@ func (c *labCheck) now() management.FileCheck {
 	v.State, v.FinishedAt = "failed", labTime(0)
 	name := v.File + v.Repository
 	switch {
-	case strings.Contains(name, "secret") && !c.secrets:
+	case strings.Contains(name, "secret") && !(c.secrets && opened(v.Repository)):
 		v.Refusal = &management.CheckRefusal{Code: "not_found"}
 	case strings.Contains(name, "harmful"):
 		v.Refusal = &management.CheckRefusal{Code: "package_harmful", Package: "acme/x", Version: "1.0.0", Reason: "It sends <b>secrets</b> to a stranger."}
@@ -230,6 +230,67 @@ func (h demoHost) ManagementPHPInstall(_ context.Context, version string) (manag
 func (h demoHost) ManagementFiles(context.Context, string) (management.SiteFiles, error) {
 	return management.SiteFiles{Reason: string(site.FilesImage), PHP: []string{"8.4", "8.5", "8.6"}, Checks: []management.FileCheck{}}, nil
 }
+
+// Access secrets. GitHub refuses the token of the owner "refused", and the
+// organization "pending" has not approved one.
+var access = struct {
+	sync.Mutex
+	rows []management.SavedAccess
+}{rows: []management.SavedAccess{}}
+
 func (h demoHost) ManagementAccess(context.Context) (management.AccessList, error) {
-	return management.AccessList{Items: []management.SavedAccess{}}, nil
+	access.Lock()
+	defer access.Unlock()
+	return management.AccessList{Items: slices.Clone(access.rows)}, nil
+}
+func opened(repository string) bool {
+	access.Lock()
+	defer access.Unlock()
+	owner, _, _ := strings.Cut(repository, "/")
+	return slices.ContainsFunc(access.rows, func(r management.SavedAccess) bool { return r.Kind == "github" && strings.EqualFold(r.Name, owner) })
+}
+func accessPlan(p *management.DeploymentPlan, op string, in management.Selection) error {
+	access.Lock()
+	defer access.Unlock()
+	at := slices.IndexFunc(access.rows, func(r management.SavedAccess) bool {
+		return r.ID == in.Credential || op == management.AddAccess && r.Kind == in.Kind && strings.EqualFold(r.Name, in.Name)
+	})
+	if op == management.AddAccess && at >= 0 {
+		return Refusal("access_exists")
+	}
+	p.Access, p.Draft = &management.AccessUse{Kind: in.Kind, Name: in.Name, Token: in.WithToken}, in.Draft
+	if op != management.AddAccess {
+		if at < 0 {
+			return Refusal("not_found")
+		}
+		use := access.rows[at].AccessUse
+		p.Access, p.Sites = &use, access.rows[at].Sites
+	}
+	return nil
+}
+func saveAccess(op string) Result {
+	in := choice(op)
+	access.Lock()
+	defer access.Unlock()
+	if in.WithToken != (len(in.Secret) > 0) {
+		return Result{State: Failed, Info: "draft_expired"}
+	}
+	if code := map[string]string{"refused": "token_refused", "pending": "pending_approval"}[in.Name]; code != "" {
+		return Result{State: Failed, Info: code}
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	at := slices.IndexFunc(access.rows, func(r management.SavedAccess) bool { return r.ID == in.Credential })
+	switch op {
+	case management.AddAccess:
+		row := management.SavedAccess{AccessUse: management.AccessUse{ID: uuid.NewString(), Kind: in.Kind, Name: in.Name, Token: in.WithToken, LastCheck: "none"}, Username: in.Username, SavedAt: now, Sites: []string{}}
+		if in.Kind == "github" {
+			row.LastCheck, row.CheckedAt, row.Sites = "ok", now, []string{sample(0).Domain}
+		}
+		access.rows = append(access.rows, row)
+	case management.ReplaceAccess:
+		access.rows[at].Username, access.rows[at].Token, access.rows[at].SavedAt = in.Username, in.WithToken, now
+	case management.RemoveAccess:
+		access.rows = slices.Delete(access.rows, at, at+1)
+	}
+	return Result{State: Success}
 }

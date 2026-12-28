@@ -982,6 +982,8 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if op := result.Job.Operation; management.CredentialAction(op) {
 				out = saveCredential(op)
+			} else if management.AccessAction(op) {
+				out = saveAccess(op)
 			} else if op == "update" || management.StageVerb(op) == "runtime" {
 				out = serve(result.Job.ID, result.Job.EnvironmentID, op, result.Job.Revision)
 				if choice(result.Job.EnvironmentID+op).Digest == "sha256:"+strings.Repeat("9", 64) {
@@ -1009,11 +1011,14 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if management.ScheduleAction(op) {
 			p.PriorDaily, p.PriorOffsite = "02:15", true
 		}
-		if management.CredentialAction(op) {
+		if management.SecretAction(op) {
 			if in.ReviewedPlan != "" {
 				data.Lock()
 				data.chosen[op] = in
 				data.Unlock()
+			}
+			if management.AccessAction(op) {
+				return p, b, accessPlan(&p, op, in)
 			}
 			return p, b, credentialPlan(&p, op, in)
 		}
