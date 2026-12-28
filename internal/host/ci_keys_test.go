@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -447,6 +448,10 @@ func TestOldCILinesInTheList(t *testing.T) {
 	if len(p.Keys) != 3 || keyState(p, used) != "old" || keyState(p, unused) != "old" || p.LastUse == "" {
 		t.Fatalf("%+v", p.Keys)
 	}
+	// The line of an old key is no line of a new one, even while the key works.
+	if _, err = c.ListedCI(s.ID, used.Fingerprint); !errors.Is(err, inventory.CIStoppedKey) {
+		t.Fatal(err)
+	}
 	for _, k := range []sshkeys.Key{used, unused} {
 		if p = c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint}); keyState(p, k) != "stopped" {
 			t.Fatal(p.Keys)
@@ -465,7 +470,6 @@ func TestOldCILinesInTheList(t *testing.T) {
 	if string(read(t, c.file)) != string(file) {
 		t.Fatal("the dashboard changed root's file")
 	}
-	// The line of an old key is no line of a new one.
 	if _, err = c.ListedCI(s.ID, removed.Fingerprint); !errors.Is(err, inventory.CIStoppedKey) {
 		t.Fatal(err)
 	}
@@ -503,6 +507,15 @@ func TestCIKeyBelongsToOneSite(t *testing.T) {
 	}
 	if err := c.deploy(t, other, k, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) {
 		t.Fatal("reached another site", err)
+	}
+	if _, err := c.BindCI(s.Domain, "local", k.Fingerprint); !errors.Is(err, inventory.CIKeyKnown) {
+		t.Fatal("made an old line for a new key", err)
+	}
+	// An old line of one site says nothing about another.
+	byHand := ciTestKey(t)
+	c.appendLine(t, oldLineOf(oldGrant(other, "local", byHand), byHand))
+	if _, _, err := c.RemoveCI(t.Context(), s.Domain, byHand.Fingerprint); !errors.Is(err, inventory.CIKeyMissing) {
+		t.Fatal(err)
 	}
 	// A line for another repository or a wrong revision changes nothing either.
 	for _, x := range []struct {
@@ -708,5 +721,120 @@ func TestCIChangesAtOnce(t *testing.T) {
 	c.refused(t, s, management.CIAddKey, management.CIInput{Name: "more", PublicKey: ciTestKey(t).Line}, "too_many_waiting", "")
 	if _, err := os.Lstat(filepath.Join(c.host.data, "inventory.db-journal")); err == nil {
 		t.Fatal("left a journal")
+	}
+}
+
+// A long deployment holds the server. Stop does not wait for it, and a stopped
+// key does not wait for its turn either.
+func TestStopDoesNotWait(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := c.install(t, s, "github")
+	g, err := c.ListedCI(s.ID, k.Fingerprint)
+	must(t, err)
+	held, err := lock(c.host.data)
+	must(t, err)
+	defer held.Close()
+	start := time.Now()
+	if p := c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint}); keyState(p, k) != "stopped" {
+		t.Fatal(p.Keys)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err = c.DeployCI(ctx, g, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) || time.Since(start) > 3*time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+}
+
+// An old line names the visibility. One that no longer fits is dead, unless
+// the key has a second line that does.
+func TestOldCILineForAnotherVisibility(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := ciTestKey(t)
+	c.appendLine(t, oldLineOf(oldGrant(s, "public", k), k))
+	if p := c.page(t, s); keyState(p, k) != "stopped address_changed" {
+		t.Fatal(p.Keys)
+	}
+	c.appendLine(t, oldLineOf(oldGrant(s, "local", k), k))
+	if p := c.page(t, s); keyState(p, k) != "old" {
+		t.Fatal(p.Keys)
+	}
+}
+
+// A password counts for the one stopped key that the review showed.
+func TestAllowCIReview(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	a, b := c.install(t, s, "one"), c.install(t, s, "two")
+	refused := func(id string, in management.Selection, want string) {
+		t.Helper()
+		_, _, err := c.ManagementDeployment(t.Context(), id, management.AllowCI, in)
+		var code agent.Refusal
+		if !errors.As(err, &code) || string(code) != want {
+			t.Fatal(err, want)
+		}
+	}
+	refused(s.ID, management.Selection{CIKey: a.Fingerprint}, "key_missing")
+	refused(s.ID, management.Selection{CIKey: ciTestKey(t).Fingerprint}, "key_missing")
+	plan := func(k sshkeys.Key) management.DeploymentPlan {
+		t.Helper()
+		c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint})
+		p, _, err := c.ManagementDeployment(t.Context(), s.ID, management.AllowCI, management.Selection{CIKey: k.Fingerprint})
+		must(t, err)
+		return p
+	}
+	if one, two := plan(a), plan(b); one.Plan == two.Plan || one.CIKey.Name != "one" || two.CIKey.Name != "two" {
+		t.Fatalf("%+v %+v", one, two)
+	}
+	files, err := c.Create(site.Spec{Domain: "files.test", Type: "static", Health: "/"})
+	must(t, err)
+	for _, op := range []string{management.AllowCI, management.CICommandsOn} {
+		if _, _, err = c.ManagementDeployment(t.Context(), files.ID, op, management.Selection{CIKey: a.Fingerprint}); err == nil {
+			t.Fatal(op, "on a static site")
+		}
+	}
+}
+
+// A site with ten active keys gets no other one, and no line that opens nothing.
+func TestInstallCIWithoutRoom(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	for i := range inventory.MaxActiveKeys {
+		c.install(t, s, "key-"+string(rune('a'+i)))
+	}
+	k, file := ciTestKey(t), read(t, c.file)
+	c.change(t, s, management.CIAddKey, management.CIInput{Name: "more", PublicKey: k.Line})
+	if _, err := c.InstallCI(t.Context(), s.Domain, k); !errors.Is(err, inventory.CITooActive) || string(read(t, c.file)) != string(file) {
+		t.Fatal(err)
+	}
+}
+
+// What root does in the terminal is in the log of the dashboard, too.
+func TestTerminalKeysInTheLog(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	_, stop := labAgent(t, c.SiteManager)
+	stop()
+	k := c.install(t, s, "github")
+	_, _, err := c.RemoveCI(t.Context(), s.Domain, k.Fingerprint)
+	must(t, err)
+	a, err := agent.OpenAdmin(filepath.Join(c.host.data, "queue.db"))
+	must(t, err)
+	defer a.Close()
+	var log strings.Builder
+	must(t, a.Export(t.Context(), &log))
+	for _, event := range []string{"ci.install", "ci.remove"} {
+		if strings.Count(log.String(), event) != 1 || strings.Contains(log.String(), k.Line) {
+			t.Fatal(event, log.String())
+		}
+	}
+}
+
+func TestPublicIPv4(t *testing.T) {
+	for address, want := range map[string]bool{"8.8.8.8": true, "10.1.2.3": false, "192.168.1.1": false, "172.17.0.1": false, "100.64.0.9": false, "127.0.0.1": false, "169.254.1.1": false, "2001:db8::1": false, "2606:4700::1": false} {
+		if publicIPv4(netip.MustParseAddr(address)) != want {
+			t.Error(address)
+		}
 	}
 }
