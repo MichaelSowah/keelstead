@@ -65,14 +65,12 @@ export function secretDialog({ c, s, dialog, texts, errors: shown = [] }) {
       accept: (plan) => plan.action === action && validID(plan.serverId) && (action.endsWith('-remove') || validID(plan.draftId)),
       body: (plan) => ({ ...kept, ...(plan.draftId && { draftId: plan.draftId }), expectedRevision: 0, planDigest: plan.planDigest })
     }
-    const forget = () => {
-      ask.password = ask.code = ''
-      delete selection.token
-    }
+    // Nothing sends the password and code twice.
+    const forget = () => { ask.password = ask.code = '' }
     return { input: JSON.stringify([action, kept]), forget, ask: reviewed((verb, target, signal, body, key) => {
       const sent = c.applicationRequest(verb, target, signal, body, key)
       // The body is on its way. Nothing here needs the secrets again.
-      if (verb === 'reauth') ask.password = ask.code = ''
+      if (verb === 'reauth') forget()
       delete selection.token
       return sent
     }, ask) }
