@@ -2,6 +2,9 @@
 import RuntimeFields from './RuntimeFields.vue'
 import PublishWarning from "./PublishWarning.vue"
 import FolderNotes from './FolderNotes.vue'
+import PhpReview from '../../dashboard/PhpReview.vue'
+import { phpPlan } from '../../dashboard/php.js'
+import { validPhpReview } from '../phpSettings'
 import PlanCommands from './PlanCommands.vue'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, request, validID } from '../api'
@@ -204,6 +207,11 @@ const copied = computed(() => copying && model.path ? folderCopy(review.value?.c
 const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
 // Versions from files have the same image, so its digest cannot tell them apart.
 const versions = (p, image) => validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)]] : [[image, p.release]]
+// A promotion always says what PHP needs. Other changes only if there is news.
+const php = computed(() => {
+  const x = phpPlan(review.value?.php, site.ops?.php)
+  return x && (promotion || x.changes.length || x.memory.over) ? x : null
+})
 const facts = computed(() => {
   const p = review.value
   if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
@@ -281,6 +289,7 @@ async function submit() {
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (clone && result.stageDomain !== selection.stageDomain) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || !needs(result.requires) || typeof result.publish !== 'boolean' ||
+          result.php !== undefined && !validPhpReview(result.php) ||
           candidate && result.candidateId !== candidate.id) throw new Failure(409, 'stale_plan')
       if (promotion && (!site.stage || result.stageDomain !== site.stage.name ||
           result.stageRevision !== site.stage.revision || !Number.isFinite(Date.parse(result.checkedAt)))) throw new Failure(409, 'stale_plan')
@@ -456,6 +465,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     </template>
     <template v-else-if="review">
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
+      <PhpReview v-if="php" :facts="php" />
       <FolderNotes :notes="placed.warnings" />
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
       <p v-if="copied?.note">{{ copied.note }}</p>

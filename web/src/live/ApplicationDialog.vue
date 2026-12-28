@@ -3,6 +3,9 @@ import ApplicationTypes from '../../dashboard/ApplicationTypes.vue'
 import { typeIndex } from '../../dashboard/data.js'
 import PublishWarning from './PublishWarning.vue'
 import FolderNotes from './FolderNotes.vue'
+import PhpReview from '../../dashboard/PhpReview.vue'
+import { phpPlan } from '../../dashboard/php.js'
+import { validPhpReview } from '../phpSettings'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
@@ -37,6 +40,7 @@ const refusals = {
   port_range_overlap: 'The server’s temporary ports overlap the local service range.',
   stopped: 'Start this site before rolling back.',
   candidate_pending: 'Activate or discard the pending candidate before rolling back.',
+  insufficient_storage: 'The disk of the server does not have enough room for the uploads that this version accepts. Free some space, then try again.',
   no_previous: 'No earlier distinct release is available.',
   unavailable: 'Check site status and service health on the server before trying again.',
   domain_taken: 'This domain is already in use. Choose another domain.',
@@ -52,6 +56,7 @@ const blocked = computed(() => plan.value && (rollback ? !plan.value.eligible : 
 const folder = computed(() => rollback && plan.value
   ? folderReview(plan.value, Object.keys(typeIndex).find(key => typeIndex[key] === model.site.type) || '', 'rollback', !!model.site.staging)
   : { facts: [], warnings: [] })
+const php = computed(() => rollback ? phpPlan(plan.value?.php, model.site.ops?.php) : null)
 const facts = computed(() => {
   const p = plan.value
   if (rollback) return [
@@ -128,7 +133,7 @@ async function send() {
       preview ? (rollback ? {} : application()) : submitted, key)
     controller.signal.throwIfAborted()
     if (preview) {
-      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires) || [result.currentCode, result.targetCode].some(x => x && !validCode(x))
+      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires) || [result.currentCode, result.targetCode].some(x => x && !validCode(x)) || result.php !== undefined && !validPhpReview(result.php)
         : !result.application || result.application.type !== form.type)) throw new Failure()
       if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
       if (result.publish) model.title = 'Publish local service'
@@ -189,6 +194,7 @@ onUnmounted(() => controller.abort())
         <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
       </template>
       <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
+      <PhpReview v-if="php" :facts="php" />
       <FolderNotes :notes="folder.warnings" />
       <template v-if="plan.publish">
         <strong>Public internet · {{ plan.origin }} · {{ plan.address }}</strong>

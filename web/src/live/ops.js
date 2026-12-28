@@ -11,6 +11,7 @@ import { siteCi } from './ci.js'
 import { siteCommands } from './commands.js'
 import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
+import { sitePhpSettings } from './phpSettings.js'
 import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
@@ -115,7 +116,7 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, use, read, programs }
-  const parts = { ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools) }
+  const parts = { ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools) }
 
   watch(() => s.login, (login) => {
     if (!login) return
