@@ -266,6 +266,9 @@ async function pushes(lab, path) {
   await p.getByText('The deployment by CI stopped').waitFor()
   await p.getByText('a1b2c3d, reported by CI').waitFor()
   await everywhere('ci-refused')
+  await open(path, '#deployments')
+  await p.getByText('The deployment by CI stopped').waitFor()
+  await everywhere('ci-refused-deployments')
 
   // A job that runs, and then goes online.
   push({ state: 'running', job: true })

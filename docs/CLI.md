@@ -609,7 +609,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 
 ### PHP settings
 
-**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a site from files on one of Keelstead's PHP images. A site from its own image sets them in that image. They are changed on the page Runtime of the dashboard, and there is no command for them.
+**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a site from files on one of Keelstead's PHP images. A site from its own image sets them in that image. They are changed in the dashboard, under [**Settings → Runtime**](DEPLOYMENT.md#php-settings), and there is no command for them.
 
 | Setting | Allowed | Without saved settings |
 |---|---|---|

@@ -31,9 +31,9 @@ For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Comp
 
 **New in v0.4.6.** This needs [inventory schema 34](CLI.md#inventory-schema-34). It works for every site that runs a container and is online, also a private one. A new site's first version you put online yourself, because a CI key never decides who can see a site.
 
-The page has a list of keys, the values for GitHub, and a ready workflow for this site.
+Open the site, then **Deployments → Set up CI**. The page has a list of keys, the values for GitHub, and a ready workflow for this site. **Server → Settings → CI access** lists the keys of all sites. You can stop them there too.
 
-1. **Add a key.** The browser makes it, or you paste a public Ed25519 key. Only the public half goes to Keelstead. It is `waiting` and opens nothing.
+1. **Make a key.** Enter a name and choose **Make key**. Your browser makes the key and sends only the public half to Keelstead. **The page shows the private key once.** Copy it to GitHub before you leave. The page asks first if you try to leave, and nobody can show it again. If you lost it, discard the key and make a new one. If your browser cannot make this kind of key, the page shows a command for your own computer and takes the public key from it. A new key is `waiting` and opens nothing.
 2. **Install it.** As root on the server, run the command that the page shows. It works for 24 hours:
 
    ```bash
@@ -41,7 +41,7 @@ The page has a list of keys, the values for GitHub, and a ready workflow for thi
    ```
 
    It asks the SSH service where root's keys are, adds one line there and changes no SSH setting. The other lines, the owner and the rights of the file stay as they are.
-3. **Copy the values and the files** of the page to GitHub, as described [below](#where-the-values-belong-at-github). The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust. **Add the workflow file to the branch that deploys, because a push works only with the file on that branch, and to the default branch as well if you want the button Run workflow, which GitHub shows only then.**
+3. **Copy the values and the files** of the page to GitHub. First choose where you keep the key, **GitHub environment (recommended)** or **Repository secrets**. Both are described [below](#where-the-values-belong-at-github). The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust. **Add the workflow file to the branch that deploys, because a push works only with the file on that branch, and to the default branch as well if you want the button Run workflow, which GitHub shows only then.**
 
 A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not count. The new line in root's file names only the site and the key. It works only while the list in Keelstead allows it, and survives a new main name.
 
@@ -88,7 +88,7 @@ In both ways, whoever can push to the branch that deploys can put a version onli
 
 ### What the page says
 
-One table for every reason. DOMAIN is the main name of the site. The page never runs a command by itself.
+One table for every reason. DOMAIN is the main name of the site. The page never runs a command by itself. A sentence in the table is the one on the screen, unless the last column says otherwise.
 
 | Where | Reason | Sentence | Command |
 |---|---|---|---|
@@ -101,19 +101,22 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | `ssh` | `accept_env` | The SSH service takes variables from a client that could change what the program does. | The same. See `acceptenv`. |
 | `ssh` | `keys_file` | Root's file with keys is a link, belongs to someone else, or others can write to it. | `ls -l /root/.ssh` |
 | `ssh` | `ssh_unavailable` | The settings of the SSH service cannot be read. | `sshd -t` shows what is wrong |
-| A key | `went_online` | The site went online since. Allow the key again, or make a new one. | None. **Allow again** needs the password. |
+| A key | `went_online` | Stopped when the site went online. A push now reaches every visitor. | None. **Allow again** needs the password. |
 | A key | `address_changed` | The line names the earlier address or visibility. Make a new key. | The one in `remove` |
 | A key | `no_line` | The key deployed before, but its line is no longer in root's file. | The one in `remove` blocks it for good |
-| A key | `waiting` (its state) | Install this key as root. It ends at `endsAt`. | The one in `install` |
+| A key | `waiting` (its state) | Waiting for the key… Run this once as root on the server. Below it stands when the key ends by itself. | The one in `install` |
 | An answer | `key_known` | This key was already used in Keelstead. Make a new one. | None |
 | An answer | `key_missing` | There is no such key any more. | None |
 | An answer | `key_not_waiting` | The 24 hours are over. Make a new key. | None |
+| An answer | `stale_plan` | The site or the key changed. Nothing was done. Try again. | None |
 | An answer | `too_many_waiting`, `too_many_keys` | 5 keys wait, or 10 are active. Discard or stop one. | None |
 | An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
 | An answer | `unavailable` | The change was not made. After **Add**: without an entry in the log, no key is added. | `keelstead doctor` |
 | The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | The workflow | `branch_name` in `workflowReason` | The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
+
+**The last push.** The page shows when CI deployed last, the commit that CI reported, and how it ended. If a push stopped, it gives the sentence that CI got and the exact reason, for example which file of the archive cannot be used. **Deployments** shows the same: a push that became a job stands there with its stages and commands, like every other job, and also in **Activity** with the source **CI**. A push that was refused before stands beside **Set up CI**.
 
 The reasons under `ssh` stop only a new key: `ci install` refuses with the same sentence and changes nothing. Keys that are installed keep working, and the page still lists them, stops them and shows how to remove them. If the settings cannot be read, it looks in root's usual files.
 

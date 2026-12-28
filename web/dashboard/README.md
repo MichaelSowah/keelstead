@@ -28,8 +28,8 @@ One design, one stylesheet, one component library, two data sources.
 - `src/live/` supplies data and actions from the management API.
 
 `src/live/source.js` lists what it connects: today the Sites list, site Overview and Backups, the Deployments
-release history, the Domains panel, the Database tab, worker groups and the scheduler, the Backups panels,
-Settings (Domain settings, Runtime and Environment), the Staging tab, the server Overview summary, and Activity jobs (with job details) and deployments. Every
+release history with Set up CI, the Domains panel, the Database tab, worker groups and the scheduler, the Backups panels,
+Settings (Domain settings, Runtime and Environment), the Staging tab, CI access in the server settings, the server Overview summary, and Activity jobs (with job details) and deployments. Every
 other page, server tab and panel shows **Not connected yet** instead of its content, so the console never shows
 sample data. A button whose action the source does not provide is dimmed, labelled **Not connected yet**, and
 cannot be activated by pointer or keyboard. The review source lists nothing, so it shows every screen. Sign in keeps the

@@ -82,6 +82,15 @@ keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --e
 
 Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
+#### PHP settings
+
+**New in v0.4.6.** For a site from PHP files, open **Settings → Runtime** and choose **Edit PHP settings**. You can set the threads, the memory for each script, the time and upload limits, page optimization and [some directives](CLI.md#php-settings).
+
+- **Save and restart** starts a new version of the same files at once. It is never kept for the next deployment. The page shows before what changes, and how much memory all threads can use together. More than the memory limit of the site is a warning, not an error.
+- **If the new version does not start,** the site stays as it is and your entries stay in the form.
+- **Rollback and promotion** can bring other settings, because they belong to the version. The review lists each one that changes.
+- **A finished image** sets PHP itself, so the page only says **Set by the image**. A new site can change them after its first deployment. On a restored copy they cannot be changed.
+
 #### Laravel behind Keelstead
 
 **New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them.
