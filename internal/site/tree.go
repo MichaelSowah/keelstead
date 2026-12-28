@@ -6,6 +6,7 @@ package site
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -104,6 +105,14 @@ func (c Candidate) Reserves(name string) bool {
 	var list Contents
 	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
 	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
+}
+
+// SettingTaken refuses a variable that a version reserves, by its name.
+func SettingTaken(name string) error {
+	if ServerVariable(name) {
+		return fmt.Errorf("%w: %s", FolderSetting, name)
+	}
+	return fmt.Errorf("%w: %s", FilesSetting, name)
 }
 
 // Folder is a writable folder inside the project. A kept one belongs to the
@@ -299,6 +308,7 @@ const (
 	FilesMissing FilesError = "files_missing"
 	FilesBuild   FilesError = "files_unavailable"
 	FilesUnsaved FilesError = "files_unsaved"
+	FilesSetting FilesError = "files_setting"
 )
 
 func (e FilesError) Error() string {
@@ -315,6 +325,8 @@ func (e FilesError) Error() string {
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case FilesUnsaved:
 		return "a backup does not hold the files of this site yet, so it cannot be backed up alone, promoted to, retired or deleted; a backup of the whole server has its database and settings"
+	case FilesSetting:
+		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:
 		return "this part of deploying files is not built yet"
 	}

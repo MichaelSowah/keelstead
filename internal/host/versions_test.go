@@ -805,7 +805,6 @@ func TestFoldersStop(t *testing.T) {
 	}
 }
 
-// v0.4.6 adds its PHP settings here.
 // Everything in a folder is on the disk before the folder gets its name.
 func TestFoldersAreWritten(t *testing.T) {
 	h := newFilesLab(t)
@@ -842,6 +841,7 @@ func TestFoldersAreWritten(t *testing.T) {
 	}
 }
 
+// v0.4.6 adds its PHP settings here.
 func TestAdditionToVersions(t *testing.T) {
 	h := newFilesLab(t)
 	text := "memory_limit=128M\n"
@@ -889,20 +889,24 @@ func TestAdditionToVersions(t *testing.T) {
 		return a, err
 	}
 	creates := h.docker.creates
-	if _, err = h.launch(r); !errors.Is(err, agent.Refusal(site.FolderSetting)) || !strings.Contains(err.Error(), "TMPDIR") || h.docker.creates != creates {
+	if _, err = h.launch(r); !errors.Is(err, agent.Refusal(site.FilesSetting)) || !strings.Contains(err.Error(), "TMPDIR") || h.docker.creates != creates {
 		t.Fatal(err)
 	}
 	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Unset: true}}); err != nil {
 		t.Fatal(err)
 	}
 	h.deploy(r)
-	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); !errors.Is(err, site.FolderSetting) || !strings.Contains(err.Error(), "TMPDIR") {
+	if _, err = h.ChangeSettings(h.domain, map[string]site.Setting{"TMPDIR": {Value: "/uploads"}}); !errors.Is(err, site.FilesSetting) || !strings.Contains(err.Error(), "TMPDIR") {
 		t.Fatal(err)
 	}
 	value := "/uploads"
 	form := management.Selection{Name: "TMPDIR", Kind: "setting", Mode: "add", Value: &value, Draft: "test"}
-	if _, _, err = h.ManagementDeployment(t.Context(), h.now().ID, "env-set", form); !errors.Is(err, agent.Refusal(site.FolderSetting)) {
+	if _, _, err = h.ManagementDeployment(t.Context(), h.now().ID, "env-set", form); !errors.Is(err, agent.Refusal(site.FilesSetting)) {
 		t.Fatal(err)
+	}
+	// The message must not send anybody to the image, which knows nothing of it.
+	if text := site.FilesSetting.Error(); strings.Contains(text, "SERVER_ROOT") || strings.Contains(text, "image") {
+		t.Error(text)
 	}
 	for name, bad := range map[string]site.Addition{
 		"over the code":   {Name: "a", Folder: "/app/public"},

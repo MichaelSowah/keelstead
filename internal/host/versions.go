@@ -134,7 +134,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	for _, v := range env.Values {
 		if name, _, _ := strings.Cut(v, "="); contents.Sets(name) {
-			return fmt.Errorf("%w: %s", site.FolderSetting, name)
+			return site.SettingTaken(name)
 		}
 	}
 	x := folderMaker{m.host, *s, app, list}

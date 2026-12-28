@@ -145,13 +145,13 @@ func TestReservedOnFiles(t *testing.T) {
 	workerCheck(t, err) // Today's sites keep this freedom.
 	image = reload(t, s, "image.test")
 	c := site.Candidate{Image: commit("a").Image, Folder: "public", Tree: commit("a").Tree}
-	if err = s.CheckFolder(image, c); !errors.Is(err, site.FolderSetting) {
+	if err = s.CheckFolder(image, c); !errors.Is(err, site.FilesSetting) {
 		t.Fatal(err)
 	}
 	approvedSite(t, s, old.ServerID, "shop.test")
 	shop := switchedTo(t, s, begun(t, s, "shop.test", "a"))
-	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", site.VisitorVariable, "SERVER_ROOT"} {
-		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, site.FolderSetting) {
+	for name, want := range map[string]error{"PHP_INI_SCAN_DIR": site.FilesSetting, "PHPRC": site.FilesSetting, site.VisitorVariable: site.FolderSetting, "SERVER_ROOT": site.FolderSetting} {
+		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, want) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
 	}
