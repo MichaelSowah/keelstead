@@ -34,6 +34,6 @@ for _ in {1..60}; do
   [[ $state == running || $state == degraded ]] && break
   sleep 1
 done
-[[ $state == running || $state == degraded ]]
+[[ $state == running || $state == degraded ]] || { echo "the guest did not start: $state" >&2; exit 1; }
 podman cp "$tmp/lab" "$guest:/tmp/lab"
 podman exec -e KS_ISOLATED_GUEST=1 "$guest" /tmp/lab -test.v -test.run '^Test(DashboardSystemTimer|PersistentSchedules|PrivateUploads|UploadWalkLimits)$' -test.timeout=2m

@@ -3,9 +3,9 @@
 # Disposable, offline Ubuntu container only. Mount matching binaries and a
 # throwaway public age recipient under /build. No host volumes for state.
 set -euo pipefail
-[[ ${KEELSTEAD_AGENT_LAB:-} == 1 && $EUID == 0 && ( -f /run/.containerenv || -f /.dockerenv ) ]]
+[[ ${KEELSTEAD_AGENT_LAB:-} == 1 && $EUID == 0 && ( -f /run/.containerenv || -f /.dockerenv ) ]] || exit 1
 for dir in /etc/keelstead /var/lib/keelstead /srv/keelstead /etc/postgresql /run/keelstead; do
-    [[ ! -e "$dir" ]]
+    [[ ! -e "$dir" ]] || { echo "$dir exists" >&2; exit 1; }
 done
 export PATH=/build:$PATH
 umask 077
