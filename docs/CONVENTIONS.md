@@ -18,7 +18,7 @@ Use `example.com` and its subdomains for hosted sites in examples. Keep the proj
 
 ## Source and images
 
-The Go module path, the GitHub organization and the repository are in use. Nothing is published in the registry yet.
+The Go module path, the GitHub organization and the repository are in use. The registry holds the PHP images below.
 
 | Purpose | Name |
 |---|---|

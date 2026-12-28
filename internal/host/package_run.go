@@ -450,8 +450,10 @@ func (j *packageJob) platform(ctx context.Context) error {
 			j.withOutput(f, r)
 		}
 		f.PHP = j.in.Image.PHP
-		for _, p := range engine.PHPImages() {
-			f.Available = append(f.Available, p.PHP)
+		for _, p := range engine.PHPImages() { // An older image of a version stays in the list.
+			if !slices.Contains(f.Available, p.PHP) {
+				f.Available = append(f.Available, p.PHP)
+			}
 		}
 	}
 	return err

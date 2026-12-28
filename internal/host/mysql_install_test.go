@@ -244,6 +244,7 @@ func TestMySQLRecovery(t *testing.T) {
 
 func TestMySQLInLists(t *testing.T) {
 	m, _ := previewLab(t)
+	m.connect = func() (candidateEngine, error) { return nil, os.ErrPermission } // MySQL needs no Docker.
 	previous, oldRun := mysqlInstalled, runCommand
 	t.Cleanup(func() { mysqlInstalled, runCommand = previous, oldRun })
 	runCommand = func(_ context.Context, path string, args ...string) ([]byte, error) {

@@ -63,8 +63,11 @@ for v in ('8.4', '8.5', '8.6'):
             sys.exit('FAIL php-%s.tar has %s, and the package knows %s' % (v, entry['digest'], found[2] if found else 'no published image'))
         published.append(found[1].split('/')[0])
         continue
-    text, n = re.subn(r'\{PHP: "%s"' % re.escape(v), '{PHP: "%s", Version: "%s.0", Built: "2026-12-20", Image: "127.0.0.1:5015/demo/app@%s"' % (v, v, entry['digest']), text)
-    assert n == 1, v
+    # Its own image takes the place of the published ones of this version.
+    old = re.findall(r'(?m)^\t\{PHP: "%s".*, (Support: "[0-9-]+")\},\n' % re.escape(v), text)
+    own = '\t{PHP: "%s", Version: "%s.0", Built: "2026-12-20", Image: "127.0.0.1:5015/demo/app@%s", %s},\n' % (v, v, entry['digest'], old[0])
+    text = re.sub(r'(?m)^\t\{PHP: "%s".*\n' % re.escape(v), lambda m, first=[own]: first.pop() if first else '', text)
+    assert text.count('{PHP: "%s"' % v) == 1, v
 if package:
     [host] = set(published)
     (tmp / 'extra/registry.txt').write_text(host)

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -412,6 +413,32 @@ func TestStartCommandFromFiles(t *testing.T) {
 	}
 }
 
+// The list that the release carries. A site from files runs only these images.
+func TestPublishedPHPImages(t *testing.T) {
+	entry := regexp.MustCompile(`^ghcr\.io/keelstead/php@sha256:[0-9a-f]{64}$`)
+	seen, newest := map[string]bool{}, map[string]string{}
+	for _, p := range PHPImages() {
+		if !entry.MatchString(p.Image) || seen[p.Image] || !strings.HasPrefix(p.Version, p.PHP+".") || !ownPHP(p.Image) {
+			t.Error("wrong entry", p)
+		}
+		for _, day := range []string{p.Built, p.Support} {
+			if _, err := time.Parse(time.DateOnly, day); err != nil {
+				t.Error(p.Image, err)
+			}
+		}
+		if last := newest[p.PHP]; last != "" && last < p.Built {
+			t.Error("an older image is in front of", p)
+		}
+		seen[p.Image], newest[p.PHP] = true, p.Built
+	}
+	if len(PHPImages()) != len(phpImages) || newest["8.4"] == "" || newest["8.5"] == "" || newest["8.6"] == "" {
+		t.Fatal("a PHP version has no image", PHPImages())
+	}
+	if ownPHP("ghcr.io/keelstead/php:8.5") || ownPHP("ghcr.io/keelstead/php@sha256:"+strings.Repeat("a", 64)) {
+		t.Fatal("another image counts as published")
+	}
+}
+
 func TestOwnServerFile(t *testing.T) {
 	own := strings.ReplaceAll(ownPHPServer, "\n", "\n\t")
 	block := ownPHPServer[strings.Index(ownPHPServer, "@kept"):strings.Index(ownPHPServer, "php_server")]
@@ -430,7 +457,8 @@ func TestOwnServerFile(t *testing.T) {
 			t.Error(c.own, c.text)
 		}
 	}
-	// Nothing is published, so nothing is accepted.
+	// An entry without a digest is no image, so nothing is accepted.
+	publishImages(t, PHPImage{PHP: "8.5"})
 	if len(PHPImages()) != 0 || ownPHP("") || ownPHP(ownImage) {
 		t.Fatal("a placeholder counts as an image")
 	}
