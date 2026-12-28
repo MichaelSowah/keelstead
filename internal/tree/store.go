@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
@@ -31,8 +32,12 @@ import (
 const (
 	listFile = "list.json"
 	draft    = ".new-"
+	replaced = ".old-"
 	listSize = 32 << 20
 )
+
+// Only tests change it.
+var flush = Flush
 
 // Dir is the folder that a container gets.
 func Dir(root, name string) (string, error) {
@@ -65,10 +70,13 @@ func syncDir(dir string) error {
 // Draft is a tree that is not published. Nothing can use it.
 type Draft struct {
 	root, dir string
-	list      List
-	seen      map[string]string
-	folders   map[string]bool
-	failed    error
+	// open is its folder, locked. The system drops the lock when the program
+	// ends, so Sweep knows a draft that nobody works on.
+	open    *os.File
+	list    List
+	seen    map[string]string
+	folders map[string]bool
+	failed  error
 }
 
 // Begin starts a tree. The caller has checked that the disk has room for it.
@@ -84,10 +92,52 @@ func Begin(root string) (*Draft, error) {
 		return nil, err
 	}
 	d := &Draft{root: root, dir: dir, seen: map[string]string{}, folders: map[string]bool{}}
-	if err := os.Mkdir(filepath.Join(dir, "app"), 0700); err != nil {
+	var err error
+	if d.open, err = os.Open(dir); err == nil {
+		err = unix.Flock(int(d.open.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	}
+	if err == nil {
+		err = os.Mkdir(filepath.Join(dir, "app"), 0700)
+	}
+	if err != nil {
 		return nil, errors.Join(err, d.Discard())
 	}
 	return d, nil
+}
+
+// Sweep removes the drafts that a stopped program left. It leaves those that
+// somebody works on, and new ones, which may have no lock yet.
+func Sweep(root string) error {
+	_, drafts, err := Trees(root)
+	for _, name := range drafts {
+		err = errors.Join(err, sweep(filepath.Join(root, name)))
+	}
+	return err
+}
+
+func sweep(dir string) error {
+	i, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) || err == nil && (!i.IsDir() || time.Since(i.ModTime()) < time.Minute) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	// Published in this moment, it has another name and is no draft any more.
+	if now, err := os.Lstat(dir); err != nil || !os.SameFile(now, i) {
+		return nil
+	}
+	return os.RemoveAll(dir)
 }
 
 // Discard removes what was written. After Publish it does nothing.
@@ -96,8 +146,15 @@ func (d *Draft) Discard() error {
 		return nil
 	}
 	err := os.RemoveAll(d.dir)
-	d.dir = ""
+	d.close()
 	return err
+}
+
+func (d *Draft) close() {
+	d.dir = ""
+	if d.open != nil {
+		d.open.Close()
+	}
 }
 
 // add checks an entry before anything of it is on the disk, and makes the
@@ -177,9 +234,6 @@ func (d *Draft) File(name string, executable bool, size int64, src io.Reader) er
 	if err == nil {
 		err = out.Chmod(mode(executable))
 	}
-	if err == nil {
-		err = out.Sync()
-	}
 	d.list.Bytes += size
 	d.list.Entries[len(d.list.Entries)-1].SHA256 = hex.EncodeToString(hash.Sum(nil))
 	return d.fail(err)
@@ -205,7 +259,8 @@ func (d *Draft) Link(name, target string) error {
 }
 
 // Publish reads everything again and moves the tree to its digest, in one step.
-// If the same tree is already there and complete, that one is kept.
+// If the same tree is already there and complete, that one is kept. A damaged
+// one is replaced.
 func (d *Draft) Publish(ctx context.Context) (string, error) {
 	if d.failed != nil || d.dir == "" {
 		return "", errors.Join(errors.New("these files are incomplete"), d.failed)
@@ -215,51 +270,85 @@ func (d *Draft) Publish(ctx context.Context) (string, error) {
 		return "", d.fail(err)
 	}
 	name := d.list.Digest()
-	if _, err := Verify(ctx, d.root, name); err == nil {
-		return name, d.Discard()
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("the saved files %s are damaged: %w", name, err)
-	}
-	data := d.list.encode()
-	if len(data) > listSize {
-		return "", d.fail(errors.New("the names of the files are too long together"))
-	}
-	if err := write(filepath.Join(d.dir, listFile), data); err != nil {
-		return "", d.fail(err)
-	}
-	app := filepath.Join(d.dir, "app")
-	for _, e := range slices.Backward(d.list.Entries) {
-		if e.Kind != Folder {
+	complete, there := false, false
+	// Another program can publish the same files at the same time.
+	for range 5 {
+		_, damage := Verify(ctx, d.root, name)
+		if damage == nil {
+			return name, d.Discard()
+		}
+		if err := ctx.Err(); err != nil {
+			return "", d.fail(err) // It says nothing about the saved files.
+		}
+		if !complete {
+			if err := d.complete(ctx); err != nil {
+				return "", d.fail(err)
+			}
+			complete = true
 			continue
 		}
-		dir := filepath.Join(app, filepath.FromSlash(e.Path))
-		if err := errors.Join(os.Chmod(dir, 0755), syncDir(dir)); err != nil {
+		dir := filepath.Join(d.root, name)
+		if there || !errors.Is(damage, os.ErrNotExist) {
+			if err := setAside(dir); err != nil {
+				return "", d.fail(err)
+			}
+		}
+		err := os.Rename(d.dir, dir)
+		if err == nil {
+			d.close()
+			return name, syncDir(d.root)
+		}
+		if there = errors.Is(err, os.ErrExist); !there {
 			return "", d.fail(err)
 		}
 	}
-	if err := errors.Join(os.Chmod(app, 0755), syncDir(app), syncDir(d.dir)); err != nil {
-		return "", d.fail(err)
-	}
-	if err := verify(ctx, d.dir, d.list); err != nil {
-		return "", d.fail(err)
-	}
-	if err := os.Rename(d.dir, filepath.Join(d.root, name)); err != nil {
-		return "", d.fail(err)
-	}
-	d.dir = ""
-	return name, syncDir(d.root)
+	return "", d.fail(fmt.Errorf("cannot save the files %s", name))
 }
 
-func write(file string, data []byte) error {
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+// complete writes the list and the permissions, and compares what is there. All
+// of it is on the disk when it returns.
+func (d *Draft) complete(ctx context.Context) error {
+	data := d.list.encode()
+	if len(data) > listSize {
+		return errors.New("the names of the files are too long together")
+	}
+	if err := os.WriteFile(filepath.Join(d.dir, listFile), data, 0600); err != nil {
 		return err
 	}
-	defer f.Close()
-	if _, err = f.Write(data); err != nil {
+	app := filepath.Join(d.dir, "app")
+	for _, e := range slices.Backward(d.list.Entries) {
+		if e.Kind == Folder {
+			if err := os.Chmod(filepath.Join(app, filepath.FromSlash(e.Path)), 0755); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Chmod(app, 0755); err != nil {
 		return err
 	}
-	return f.Sync()
+	if err := verify(ctx, d.dir, d.list); err != nil {
+		return err
+	}
+	return flush(d.open)
+}
+
+// setAside gives a damaged tree another name. A container that runs with it
+// keeps it until it starts anew, so it is not removed here. See Replaced.
+func setAside(dir string) error {
+	i, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil && i.IsDir() {
+		err = os.Chmod(dir, 0700)
+	}
+	if err == nil {
+		err = os.Rename(dir, filepath.Join(filepath.Dir(dir), replaced+filepath.Base(dir)+"-"+uuid.NewString()))
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // Somebody else was faster.
+	}
+	return err
 }
 
 // Read returns the list of a tree without reading its files again.
@@ -309,8 +398,24 @@ func Trees(root string) (trees, drafts []string, err error) {
 			trees = append(trees, name)
 		case strings.HasPrefix(name, draft):
 			drafts = append(drafts, name)
+		case strings.HasPrefix(name, replaced):
 		default:
 			err = errors.Join(err, fmt.Errorf("unknown entry %q beside the prepared files", name))
+		}
+	}
+	return
+}
+
+// Replaced lists damaged trees that were replaced. One can go once no container
+// started before that runs any more. That is part of Step E of v0.4.5.
+func Replaced(root string) (old []string, err error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), replaced) {
+			old = append(old, e.Name())
 		}
 	}
 	return

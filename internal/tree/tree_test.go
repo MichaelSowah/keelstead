@@ -9,8 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func check(t *testing.T, err error) {
@@ -140,9 +143,10 @@ func TestVerifyFindsChanges(t *testing.T) {
 			return errors.Join(os.Remove(f), os.Symlink("/bin/sh", f))
 		},
 		"second name": func(dir string) error {
-			return os.Link(filepath.Join(dir, "bin/tool"), filepath.Join(dir, "../../tool"))
+			return os.Link(filepath.Join(dir, "bin/tool"), filepath.Join(dir, "../../../tool"))
 		},
 		"list":     func(dir string) error { return os.WriteFile(filepath.Join(dir, "../list.json"), []byte("{}"), 0600) },
+		"no list":  func(dir string) error { return os.Remove(filepath.Join(dir, "../list.json")) },
 		"open top": func(dir string) error { return os.Chmod(filepath.Dir(dir), 0755) },
 	} {
 		root := store(t)
@@ -153,14 +157,133 @@ func TestVerifyFindsChanges(t *testing.T) {
 		if _, err = Verify(t.Context(), root, digest); err == nil {
 			t.Error("not found:", name)
 		}
-		// A damaged tree is never taken for the new one.
+		mounted, err := os.Open(filepath.Dir(dir))
+		check(t, err)
+		// The same files again replace it. A container can still have the old
+		// ones open, so they are only moved away.
 		d, err := Begin(root)
 		check(t, err)
 		check(t, errors.Join(file(d, "public/index.php", "one"), file(d, "bin/tool", "#!/bin/sh"), d.Link("public/storage", "../storage/app/public"), d.Folder("storage/app/public")))
-		if _, err = d.Publish(t.Context()); err == nil {
-			t.Error("used a damaged tree:", name)
+		if again, err := d.Publish(t.Context()); err != nil || again != digest {
+			t.Error("not replaced:", name, err)
+		}
+		if _, err = Verify(t.Context(), root, digest); err != nil {
+			t.Error("still damaged:", name, err)
+		}
+		trees, drafts, err := Trees(root)
+		if err != nil || len(trees) != 1 || len(drafts) != 0 {
+			t.Error(name, trees, drafts, err)
+		}
+		old, err := Replaced(root)
+		if err != nil || len(old) != 1 {
+			t.Fatal(name, old, err)
+		}
+		was, _ := mounted.Stat()
+		mounted.Close()
+		if i, err := os.Stat(filepath.Join(root, old[0])); err != nil || !os.SameFile(i, was) || i.Mode().Perm() != 0700 {
+			t.Error("removed the old files:", name, err)
 		}
 	}
+}
+
+// A stop in the middle of reading says nothing about the saved files.
+func TestStopIsNoDamage(t *testing.T) {
+	root := store(t)
+	digest := project(t, root, "one")
+	d, err := Begin(root)
+	check(t, err)
+	check(t, errors.Join(file(d, "public/index.php", "one"), file(d, "bin/tool", "#!/bin/sh"), d.Link("public/storage", "../storage/app/public"), d.Folder("storage/app/public")))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = d.Publish(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if old, err := Replaced(root); err != nil || len(old) != 0 {
+		t.Fatal(old, err)
+	}
+	if _, err = Verify(t.Context(), root, digest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Two preparations of the same files can end at the same moment.
+func TestPublishTogether(t *testing.T) {
+	root := store(t)
+	var drafts []*Draft
+	for range 8 {
+		d, err := Begin(root)
+		check(t, err)
+		check(t, file(d, "index.php", "one"))
+		drafts = append(drafts, d)
+	}
+	var all sync.WaitGroup
+	for _, d := range drafts {
+		all.Go(func() {
+			if _, err := d.Publish(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if trees, left, err := Trees(root); err != nil || len(trees) != 1 || len(left) != 0 {
+		t.Fatal(trees, left, err)
+	}
+	if old, err := Replaced(root); err != nil || len(old) != 0 {
+		t.Fatal("replaced good files", old, err)
+	}
+}
+
+// Everything is on the disk before the files get their name, with one request
+// for all of them.
+func TestPublishWritesOnce(t *testing.T) {
+	root, real, calls := store(t), flush, 0
+	defer func() { flush = real }()
+	flush = func(f *os.File) error {
+		calls++
+		if _, err := os.Lstat(filepath.Join(f.Name(), listFile)); err != nil || !strings.HasPrefix(filepath.Base(f.Name()), draft) {
+			t.Error("too early or too late", f.Name(), err)
+		}
+		return errors.New("disk failed")
+	}
+	d, err := Begin(root)
+	check(t, err)
+	check(t, errors.Join(file(d, "a", "a"), file(d, "b", "b")))
+	if _, err = d.Publish(t.Context()); err == nil || calls != 1 {
+		t.Fatal(calls, err)
+	}
+	if trees, _, err := Trees(root); err != nil || len(trees) != 0 {
+		t.Fatal(trees, err)
+	}
+}
+
+func TestSweep(t *testing.T) {
+	root := store(t)
+	check(t, Sweep(root)) // Nothing is there yet.
+	open, err := Begin(root)
+	check(t, err)
+	check(t, file(open, "index.php", "one"))
+	digest := project(t, root, "two")
+	long := time.Now().Add(-time.Hour)
+	for name, age := range map[string]time.Time{"stopped": long, "just made": time.Now()} {
+		dir := filepath.Join(root, draft+name)
+		check(t, os.MkdirAll(filepath.Join(dir, "app/a"), 0700))
+		check(t, os.Chtimes(dir, age, age))
+	}
+	check(t, os.Symlink(t.TempDir(), filepath.Join(root, draft+"link")))
+	check(t, os.Chtimes(open.dir, long, long))
+	check(t, Sweep(root))
+	_, left, err := Trees(root)
+	slices.Sort(left)
+	want := []string{filepath.Base(open.dir), draft + "just made", draft + "link"}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(left, want) {
+		t.Fatal(left, err)
+	}
+	// The one that somebody works on ends well, and so did the other project.
+	_, err = open.Publish(t.Context())
+	check(t, err)
+	_, err = Verify(t.Context(), root, digest)
+	check(t, err)
 }
 
 // A program that stops leaves a draft or a whole tree, never half a tree.

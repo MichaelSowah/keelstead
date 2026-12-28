@@ -539,6 +539,42 @@ func TestFoldersStop(t *testing.T) {
 }
 
 // v0.4.6 adds its PHP settings here.
+// Everything in a folder is on the disk before the folder gets its name.
+func TestFoldersAreWritten(t *testing.T) {
+	h := newFilesLab(t)
+	flush := flushFolder
+	t.Cleanup(func() { flushFolder = flush })
+	var seen []string
+	flushFolder = func(f *os.File) error {
+		// Kept folders are written from the folder that holds them.
+		must(t, filepath.WalkDir(f.Name(), func(name string, e os.DirEntry, err error) error {
+			rel, _ := filepath.Rel(filepath.Join(h.host.sites, h.now().ID, h.now().ID), name)
+			for i, part := range strings.Split(rel, "/") {
+				if i == 1 && !strings.HasPrefix(part, unmade) {
+					t.Error("has its name already", rel)
+				}
+			}
+			if err == nil && !e.IsDir() {
+				seen = append(seen, filepath.Base(name))
+			}
+			return err
+		}))
+		return flush(f)
+	}
+	_, err := h.launch(commitOf(t, h.SiteManager, "one"))
+	must(t, err)
+	slices.Sort(seen)
+	if !slices.Equal(seen, []string{"base.php", "seed.txt"}) {
+		t.Fatal(seen)
+	}
+	// Without it nothing starts.
+	h = newFilesLab(t)
+	flushFolder = func(*os.File) error { return errors.New("the disk is broken") }
+	if _, err = h.launch(commitOf(t, h.SiteManager, "one")); err == nil || !strings.Contains(err.Error(), "the disk is broken") || h.docker.creates != 0 {
+		t.Fatal(err)
+	}
+}
+
 func TestAdditionToVersions(t *testing.T) {
 	h := newFilesLab(t)
 	text := "memory_limit=128M\n"

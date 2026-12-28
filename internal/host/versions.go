@@ -55,6 +55,9 @@ const (
 // They own what a site can write. Only tests change them.
 var siteUser, siteGroup = 65532, 65532
 
+// Only tests change it.
+var flushFolder = tree.Flush
+
 func (l layout) treeRoot() string { return filepath.Join(filepath.Dir(l.sites), "files") }
 
 // siteStore returns a closed folder of the site, and makes what is missing.
@@ -401,16 +404,23 @@ func (x folderMaker) make(ctx context.Context, key string, folders []site.Folder
 	if err = os.Mkdir(draft, 0700); err != nil {
 		return err
 	}
-	for _, f := range folders {
-		if !f.Kept {
-			if err = x.fill(ctx, filepath.Join(draft, f.Name()), f); err != nil {
-				return errors.Join(err, os.RemoveAll(draft))
+	err = written(draft, func() error {
+		for _, f := range folders {
+			if f.Kept {
+				continue
+			}
+			if err := x.fill(ctx, filepath.Join(draft, f.Name()), f); err != nil {
+				return err
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return errors.Join(err, os.RemoveAll(draft))
 	}
 	// Nothing runs with an incomplete one, so nobody uses what goes away.
 	dir := filepath.Join(parent, key)
-	if err = errors.Join(syncFile(draft), os.RemoveAll(dir)); err != nil {
+	if err = os.RemoveAll(dir); err != nil {
 		return err
 	}
 	if err = os.Rename(draft, dir); err != nil {
@@ -490,7 +500,7 @@ func (x folderMaker) fillKept(ctx context.Context, parent, dir string, f site.Fo
 		return err
 	}
 	draft, old := filepath.Join(parent, unmade+uuid.NewString()), filepath.Join(parent, unmade+uuid.NewString())
-	if err := x.fill(ctx, draft, f); err != nil {
+	if err := written(parent, func() error { return x.fill(ctx, draft, f) }); err != nil {
 		return errors.Join(err, os.RemoveAll(draft))
 	}
 	if there {
@@ -513,8 +523,22 @@ func (x folderMaker) below(folder string, fn func(e tree.Entry, rel string) erro
 	return nil
 }
 
+// written calls write and returns when all it wrote is on the disk of dir.
+func written(dir string, write func() error) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err = write(); err != nil {
+		return err
+	}
+	return flushFolder(f)
+}
+
 // fill copies a folder of the version to a new place that only root can reach.
-// The version is verified and read-only, so its paths can be trusted.
+// The version is verified and read-only, so its paths can be trusted. The
+// caller writes it to the disk, see written.
 func (x folderMaker) fill(ctx context.Context, dir string, f site.Folder) error {
 	var size uint64
 	_ = x.below(f.Path, func(e tree.Entry, _ string) error { size += uint64(e.Bytes) + 4096; return nil })
@@ -545,7 +569,7 @@ func (x folderMaker) fill(ctx context.Context, dir string, f site.Folder) error 
 	})
 	// The site owns a folder only when everything in it is complete.
 	for _, name := range slices.Backward(folders) {
-		err = errors.Join(err, syncFile(name), os.Lchown(name, siteUser, siteGroup))
+		err = errors.Join(err, os.Lchown(name, siteUser, siteGroup))
 	}
 	return err
 }
@@ -564,7 +588,7 @@ func copyInto(from, to string, mode os.FileMode) error {
 	if _, err = dst.ReadFrom(src); err != nil {
 		return err
 	}
-	return errors.Join(dst.Chmod(mode), dst.Chown(siteUser, siteGroup), dst.Sync())
+	return errors.Join(dst.Chmod(mode), dst.Chown(siteUser, siteGroup))
 }
 
 // addFolders adds folders that a kept folder lacks. The site can change it at
