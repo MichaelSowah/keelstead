@@ -75,7 +75,7 @@ func (m SiteManager) cleanVersions(ctx context.Context) error {
 	for _, dir := range gone {
 		err = errors.Join(err, os.RemoveAll(dir))
 	}
-	return later(ctx, err)
+	return later(ctx, errors.Join(err, l.removeAway(ctx, removeBudget)))
 }
 
 // later forgets that the server had no time.
@@ -115,7 +115,7 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store, h invent
 		if gone = append(gone, left...); err != nil {
 			return gone, err
 		}
-		if err = m.sweepTemporary(db, s); err != nil {
+		if err = m.sweepTemporary(ctx, db, s); err != nil {
 			return gone, err
 		}
 	}
@@ -195,12 +195,14 @@ func (l layout) oldFolders(s site.Site, versions []site.Candidate, n needed) (go
 			err = errors.Join(err, e)
 		}
 		for _, entry := range entries {
-			dir := filepath.Join(parent, entry.Name())
-			if strings.HasPrefix(entry.Name(), unmade) {
-				gone = append(gone, dir) // The start that made it is over.
+			name := entry.Name()
+			dir := filepath.Join(parent, name)
+			// A start that left a draft is over.
+			if strings.HasPrefix(name, away) || !strings.HasPrefix(name, unmade) && (n.has(dir) || slices.ContainsFunc(wanted, func(w string) bool { return w == dir || strings.HasPrefix(w, dir+"/") })) {
 				continue
 			}
-			if n.has(dir) || slices.ContainsFunc(wanted, func(w string) bool { return w == dir || strings.HasPrefix(w, dir+"/") }) {
+			if store == madeFolders {
+				err = errors.Join(err, putAway(dir)) // The site wrote there, see removeAway.
 				continue
 			}
 			aside := filepath.Join(parent, unmade+uuid.NewString())

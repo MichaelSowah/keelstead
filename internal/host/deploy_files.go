@@ -70,6 +70,17 @@ func (f savedFiles) folders() (list []site.Folder) {
 	return
 }
 
+// leaveOut is what a first version brings for its kept folders.
+func (f savedFiles) leaveOut() map[string][]string {
+	out := map[string][]string{}
+	for _, w := range f.Folders {
+		if w.Kind == management.KeptFolder && w.LeaveOut != nil {
+			out[w.Path] = w.LeaveOut
+		}
+	}
+	return out
+}
+
 // of gives a version these folders and commands.
 func (f savedFiles) of(t site.Tree) site.Tree {
 	t.Folders, t.Commands = site.EncodeFolders(f.folders()), f.commands
@@ -174,25 +185,26 @@ func (m SiteManager) launchStaged(ctx context.Context, domain string, in managem
 func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, folder *string, expected int64) (c site.Candidate, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		f, e := m.chosenFiles(ctx, db, s, id)
-		if e == nil && s.Active.ID == "" {
+		var leaveOut map[string][]string
+		if settled, err := db.FoldersSettled(s.ID); e == nil && err == nil && !settled {
 			f, e = m.firstFiles(ctx, db, s, f, chosenFolder(s, folder))
+			leaveOut = f.leaveOut()
+		} else if e == nil {
+			e = err
 		}
 		if e == nil {
 			e = f.verified(ctx, m)
 		}
 		if e == nil {
-			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree, Saved: true}, expected, "")
+			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree, Saved: true, LeaveOut: leaveOut}, expected, "")
 		}
 		return e
 	})
 	return
 }
 
-// firstFiles does so if nobody saved a list yet.
+// firstFiles does so, also if an earlier first version failed.
 func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site.Site, f newFiles, root string) (newFiles, error) {
-	if f.Folders != nil {
-		return f, nil
-	}
 	var r checkRecord
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return f, err

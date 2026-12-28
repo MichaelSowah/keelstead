@@ -25,6 +25,10 @@ type Release struct {
 	// Tree are the ones that are saved for the site. The transaction that records
 	// it checks that. Otherwise it repeats a version with its own.
 	Saved bool
+	// LeaveOut is what backups and copies leave out of each kept folder, by its
+	// path. Only the first version of a site brings it, see inventory.SaveFolders
+	// for the later ones.
+	LeaveOut map[string][]string
 }
 
 // Release repeats a version. Its port and health path belong to its image. The

@@ -18,7 +18,6 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
-	"github.com/keelstead/keelstead/internal/site"
 )
 
 // A kept folder of production goes to a new staging copy as uploads do: while
@@ -66,10 +65,26 @@ func TestKeptFolderCopy(t *testing.T) {
 				_, _, err := h.ManagementDeployment(t.Context(), st.ID, copyAction, in)
 				return err
 			}
-			if review(in) == nil {
+			// The review looks at the folder before anybody stops production.
+			look := func(refusal, path string) {
+				t.Helper()
+				p, _, err := h.ManagementDeployment(t.Context(), st.ID, copyAction, in)
+				if err != nil || p.Copy == nil || p.Copy.Refusal != refusal || p.Copy.Path != path || management.Refused(p) != refusal {
+					t.Fatalf("%+v %v, expected %s", p.Copy, err, refusal)
+				}
+			}
+			look("writable_running", "")
+			live := filepath.Join(h.host.sites, prod.ApplicationID, prod.ID, keptFolders, "storage")
+			must(t, os.Symlink("/etc", filepath.Join(live, "way\nout")))
+			look("writable_link", "way?out")
+			must(t, os.Remove(filepath.Join(live, "way\nout")))
+			sent := in
+			sent.ReviewedPlan = strings.Repeat("a", 64)
+			if review(sent) == nil {
 				t.Fatal("production runs")
 			}
 			must(t, h.Lifecycle(t.Context(), prod.Domain, "stop", prod.Revision))
+			look("", "")
 			if review(management.Selection{Path: "bootstrap/cache"}) == nil || review(management.Selection{Path: "logs"}) == nil || review(management.Selection{}) == nil {
 				t.Fatal("copied something else")
 			}
@@ -114,6 +129,11 @@ func TestKeptFolderCopy(t *testing.T) {
 				must(t, syscall.Mkfifo(filepath.Join(src, "pipe"), 0600))
 				must(t, os.Chown(filepath.Join(src, "pipe"), siteUser, siteGroup))
 			}
+			wrong := map[string]string{"link": "writable_link: app/way", "a folder that is a link": "writable_link: app/way", "hard link": "writable_hard_link: ", "socket": "writable_special: pipe",
+				"changed": "writable_changed: app/public/photo.jpg", "swapped": "writable_"}[tc]
+			if code, path, _ := strings.Cut(wrong, ": "); path != "" && tc != "changed" {
+				look(code, path)
+			}
 			j, r := reviewDeployment(t, h.SiteManager, st, copyAction, in)
 			r.Selection.StageDomain = prod.Domain
 			uploadCheckpoint = func(p string) {
@@ -152,7 +172,7 @@ func TestKeptFolderCopy(t *testing.T) {
 				good = true
 			}
 			res := h.Execute(t.Context(), j, r, func() bool { return true })
-			if good != (res.State == agent.Success) || !good && res.Info != string(site.FoldersUnsafe) {
+			if good != (res.State == agent.Success) || !good && !strings.HasPrefix(res.Info, wrong) {
 				t.Fatal(res)
 			}
 			if left, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(dst)), ".upload-*")); err != nil || len(left) != 0 {

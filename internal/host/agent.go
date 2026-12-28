@@ -298,7 +298,6 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		defer free()
 	}
-	removed := "" // The data of a deleted folder, which nothing uses any more.
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.checkBinding(db, h, r, &j.Binding)
 		if err != nil {
@@ -432,7 +431,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			return nil
 		}
 		if r.Operation == management.DeleteFolder {
-			result, removed = m.deleteFolder(ctx, db, r)
+			result = m.deleteFolder(ctx, db, r)
 			return nil
 		}
 		if management.DatabaseAction(r.Operation) {
@@ -479,8 +478,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		result = outcome
 		return nil
 	})
-	if removed != "" {
-		_ = os.RemoveAll(removed) // Without the lock. What stays, the next sweep removes.
+	if r.Operation == management.DeleteFolder {
+		// Somebody wants the space. What does not go in time, keepRemoving removes.
+		_ = m.host.removeAway(ctx, 5*time.Second)
 	}
 	// The writer can die after submission but before a rollback can yield
 	// a conflicting backup. Fail this request and keep dispatch running.
@@ -1180,6 +1180,15 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.serveFiles(checking, tick.C)
 	}()
 	defer func() { stopChecking(); <-checked }()
+	removing, stopRemoving := context.WithCancel(ctx)
+	removed := make(chan struct{})
+	go func() {
+		defer close(removed)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		m.keepRemoving(removing, tick.C)
+	}()
+	defer func() { stopRemoving(); <-removed }()
 	if l == production {
 		optional, cancel := context.WithCancel(ctx)
 		stopped := make(chan struct{})

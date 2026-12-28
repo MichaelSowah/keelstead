@@ -750,6 +750,25 @@ func TestLaunchPreparedFirst(t *testing.T) {
 	if v.Folder != root || v.Tree.Folders != site.EncodeFolders(twoFolders) {
 		t.Fatalf("%+v", v)
 	}
+	// Another try before anything is online can have other folders.
+	must(t, x.Discard("shop.test", v.ID))
+	rows := []management.WritableFolder{{Path: "storage", Kind: "kept", LeaveOut: []string{"logs"}}, {Path: "var", Kind: "version", LeaveOut: []string{}}}
+	c = x.checked(t, s.ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("two", nil))), Writable: rows})
+	v, err = x.LaunchPrepared(t.Context(), "shop.test", c.ID, &root, 0)
+	must(t, err)
+	must(t, x.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if saved, err := listedFolders(db, s.ID); err != nil || !reflect.DeepEqual(saved, rows) {
+			t.Fatalf("%+v %v", saved, err)
+		}
+		return nil
+	}))
 	must(t, x.Activate(t.Context(), "shop.test", v.ID, "local", 0))
 	x.made(t, s.ID)
+	// Now the saved list counts, whatever a check had.
+	c = x.checked(t, s.ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("three", nil))), Writable: []management.WritableFolder{{Path: "other", Kind: "version"}}})
+	again, err := x.LaunchPrepared(t.Context(), "shop.test", c.ID, nil, 1)
+	must(t, err)
+	if again.Tree.Files == v.Tree.Files || again.Tree.Folders != v.Tree.Folders {
+		t.Fatalf("%+v", again)
+	}
 }

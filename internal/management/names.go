@@ -74,6 +74,9 @@ func Refused(p DeploymentPlan) string {
 	if p.Certificate != nil && len(p.Certificate.Missing) > 0 {
 		return "not_covered"
 	}
+	if p.Copy != nil {
+		return p.Copy.Refusal
+	}
 	return ""
 }
 

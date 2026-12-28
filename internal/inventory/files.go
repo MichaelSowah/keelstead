@@ -44,7 +44,7 @@ func validTree(item site.Site, c site.Candidate) error {
 }
 
 // Save the files in the transaction that creates their candidate.
-func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, saved bool) error {
+func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) error {
 	if err := treeChoice(item, c); err != nil || !c.FromFiles() {
 		return err
 	}
@@ -55,12 +55,12 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, saved bool) error {
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
 	}
-	if saved {
+	if r.Saved {
 		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
 			return err
 		}
 	}
-	if err := firstFolders(tx, item.ID, c); err != nil {
+	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
 		return err
 	}
 	return change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
@@ -213,16 +213,27 @@ func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
 	return
 }
 
-// A folder without a row is not on the list for the next version, see firstFolders.
-const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,0,CURRENT_TIMESTAMP)
- ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`
+func keptFolder(tx *sql.Tx, siteID, path string) error {
+	return change(tx, "UPDATE site_folders SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP) WHERE site_id=? AND path=? AND kept=1", siteID, path)
+}
 
 // RecordKeptFolder says that a kept folder has data of the site. Whoever copies
 // or restores one must call it before the first version of the site starts, or
 // that version replaces the data.
 func (s *Store) RecordKeptFolder(siteID, path string) error {
-	_, err := s.db.Exec(keptFolder, siteID, path)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	f := site.Folder{Path: path, Kept: true}
+	if err = addToList(tx, siteID, "", f); err != nil {
+		return err
+	}
+	if err = keptFolder(tx, siteID, path); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // OwnFolders says so for every kept folder of the version in Candidate, before a
@@ -248,12 +259,20 @@ func ownFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
 		return nil
 	}
 	list, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	if err = addToList(tx, siteID, c.Folder, list...); err != nil {
+		return err
+	}
 	for _, f := range list {
-		if err == nil && f.Kept {
-			_, err = tx.Exec(keptFolder, siteID, f.Path)
+		if f.Kept {
+			if err = keptFolder(tx, siteID, f.Path); err != nil {
+				return err
+			}
 		}
 	}
-	return err
+	return nil
 }
 
 // filesOf selects the digest of the files of a candidate, empty for a finished
