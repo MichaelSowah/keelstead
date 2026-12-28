@@ -8,6 +8,7 @@ import { Failure, historyRanges, request, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
+import { keptLines } from '../keptFiles'
 import { openPreview } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
@@ -103,6 +104,7 @@ const recoveryFrom = (b, site) => ({
   size: sizeLabel(b.sizeBytes),
   remote: b.offsite,
   status: checkNames[b.check],
+  kept: keptLines(b, !site.id),
   facts: [
     ['Backup ID', b.id],
     ['Created', new Date(b.completedAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'],

@@ -172,7 +172,16 @@ export interface RecoveryPoint {
   sizeBytes: number
   offsite: boolean
   check: 'passed' | 'failed' | 'unchecked'
+  kept?: KeptWarning[]
+  keptMore?: number
 }
+// A kept folder in a backup that lacks some of its files, or has them as they
+// were while they changed. The numbers count all, files has the first ones.
+export interface KeptWarning { site: string; folder: string; notSaved: number; changed: number; files: KeptFile[] }
+export interface KeptFile { path: string; text: string; saved: boolean }
+const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0
+const validKept = (k: KeptWarning) => !!k && typeof k.site === 'string' && typeof k.folder === 'string' && whole(k.notSaved) && whole(k.changed) &&
+  Array.isArray(k.files) && k.files.every(f => !!f && typeof f.path === 'string' && typeof f.text === 'string' && typeof f.saved === 'boolean')
 export interface BackupSchedule {
   daily: string
   offsite: boolean
@@ -186,7 +195,8 @@ export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule |
 export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
   Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
-  ['passed', 'failed', 'unchecked'].includes(b.check)
+  ['passed', 'failed', 'unchecked'].includes(b.check) &&
+  (b.kept === undefined || Array.isArray(b.kept) && b.kept.every(validKept)) && (b.keptMore === undefined || whole(b.keptMore))
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
   l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
   /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
