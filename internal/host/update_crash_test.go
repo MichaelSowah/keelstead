@@ -163,6 +163,10 @@ func updateCrashChild(t *testing.T, root string) {
 			return crashRunner{crashEngine{&testDocker{port: uint16(port)}, at}, &setupDocker{}}, nil
 		}
 	}
+	if os.Getenv("KS_PUSH") != "" {
+		m.tools.images = func() []engine.PHPImage { at.hit(); return approvedImages() }
+		m.tools.additions = nil
+	}
 	ctx := agent.WithProgress(t.Context(), func(string) { at.hit() })
 	out := m.Execute(ctx, j, r, func() bool { at.hit(); return true })
 	if out.State != agent.Success {
@@ -241,29 +245,35 @@ func (d repairRunner) Remove(ctx context.Context, s site.Site) error {
 	return d.replicaDocker.Remove(ctx, s)
 }
 
-// crashUpdate kills one update and names the row of the recovery table it
-// ended in. Any other state fails the test.
-func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point int, in management.Selection, image string) string {
-	online := s.Revision
+// crashJob runs a job in a process that dies at a point, and reports if it ended
+// before that.
+func crashJob(t *testing.T, m SiteManager, port uint16, j agent.Job, r agent.Request, point int, env ...string) bool {
+	t.Helper()
 	routes := m.router.(*testRoutes)
 	root := filepath.Dir(m.host.data)
 	saved, e := json.Marshal(routes.file)
 	must(t, e)
 	must(t, os.WriteFile(root+"/routes.json", saved, 0600))
-	j, r := reviewDeployment(t, m, s, "update", in)
 	job, e := json.Marshal(j)
 	must(t, e)
 	input, e := json.Marshal(r)
 	must(t, e)
 	child := exec.Command(os.Args[0], "-test.run=^TestUpdateCrash$")
-	child.Env = append(os.Environ(), "KS_FILES="+in.Prepared, "KS_UPDATE_CHILD="+root, "KS_POINT="+strconv.Itoa(point), "KS_JOB="+string(job), "KS_INPUT="+string(input), "KS_PORT="+strconv.Itoa(int(d.port)))
+	child.Env = append(append(os.Environ(), "KS_UPDATE_CHILD="+root, "KS_POINT="+strconv.Itoa(point), "KS_JOB="+string(job), "KS_INPUT="+string(input), "KS_PORT="+strconv.Itoa(int(port))), env...)
 	log, err := child.CombinedOutput()
-	finished := err == nil
-	if !finished && (child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL) {
+	if err != nil && (child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL) {
 		t.Fatalf("missing kill %v %s", err, log)
 	}
 	must(t, json.Unmarshal(read(t, root+"/routes.json"), &routes.file))
+	return err == nil
+}
 
+// crashUpdate kills one update and names the row of the recovery table it
+// ended in. Any other state fails the test.
+func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point int, in management.Selection, image string) string {
+	online := s.Revision
+	j, r := reviewDeployment(t, m, s, "update", in)
+	finished := crashJob(t, m, d.port, j, r, point, "KS_FILES="+in.Prepared)
 	if in.Prepared == "" {
 		repairEngine(&m, d)
 	} else {
@@ -279,20 +289,7 @@ func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point 
 	}
 	after, e := m.recorded(s.Domain)
 	must(t, e)
-	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-		if e := requireSettled(db); e != nil {
-			return e
-		}
-		items, e := db.Sites()
-		if e != nil {
-			return e
-		}
-		want, e := routing.Render(items)
-		if e == nil && !equal(want, routes.file) {
-			t.Fatal("visitors do not reach the recorded version")
-		}
-		return e
-	}))
+	visitorsReach(t, m)
 	if finished {
 		if got.State != agent.Success || after.Revision != online+1 {
 			t.Fatal(got, after)
@@ -331,6 +328,117 @@ func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point 
 	}
 	if after.Revision != online+1 || after.Active.Image != image {
 		t.Fatal(fmt.Sprint("the next step did not work from ", row), after)
+	}
+	return row
+}
+
+// visitorsReach compares the live routes with the recorded versions.
+func visitorsReach(t *testing.T, m SiteManager) {
+	t.Helper()
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		if e := requireSettled(db); e != nil {
+			return e
+		}
+		items, e := db.Sites()
+		if e != nil {
+			return e
+		}
+		want, e := routing.Render(items)
+		if e == nil && !equal(want, m.router.(*testRoutes).file) {
+			t.Fatal("visitors do not reach the recorded version")
+		}
+		return e
+	}))
+}
+
+// The agent dies at every contact with the outside during a push with a backup,
+// a command that creates files and one that can change data. What status says is
+// always true about the data, and a second run never repeats a finished command.
+func TestPushCrash(t *testing.T) {
+	ownFolders(t)
+	var lock sync.Mutex
+	seen := map[string]int{}
+	t.Run("points", func(t *testing.T) {
+		for n := 1; n <= 75; n++ {
+			t.Run(strconv.Itoa(n), func(t *testing.T) {
+				t.Parallel()
+				row := crashPush(t, n)
+				lock.Lock()
+				defer lock.Unlock()
+				seen[row]++
+			})
+		}
+	})
+	t.Log(seen)
+	for _, row := range []string{"interrupted without a backup", "interrupted with a backup", "command_failed", "not_switched", "switched", "finished"} {
+		if seen[row] == 0 {
+			t.Error("never interrupted at:", row)
+		}
+	}
+}
+
+func crashPush(t *testing.T, point int) string {
+	x := newPushLab(t)
+	x.sql(t, "UPDATE candidates SET container_id='container'") // As in TestDeployFilesCrash.
+	x.save(t, x.domain, site.CommandSet{Files: []site.Command{{Text: "php cache.php", Limit: 1}}, Commands: []site.Command{{Text: clearLine, Limit: 5}}})
+	must(t, x.atOnce(t.Context(), func(db *inventory.Store) error { return db.SetCICommands(x.g.SiteID, true) }))
+	s := x.now()
+	j, r := x.filesJob(t, x.g, "two")
+	finished := crashJob(t, x.SiteManager, x.docker.port, j, r, point, "KS_FILES=1", "KS_PUSH=1")
+	m, connect := x.SiteManager, x.connect
+	m.connect = func() (candidateEngine, error) {
+		d, err := connect()
+		return repairRunner{d.(*setupDocker)}, err
+	}
+	got := m.Recover(j)
+	if again := m.Recover(j); again != got {
+		t.Fatal("changed its mind", got, again)
+	}
+	visitorsReach(t, m)
+	x.SiteManager = m
+	now, last := x.now(), x.last(t)
+	v, ran := sentBy(t, m, j.ID), x.results(t, j.ID)
+	if last.ID != j.ID || string(last.Reason) != v.Reason || last.State != v.State || last.State == "running" {
+		t.Fatalf("%+v %+v", last, v)
+	}
+	if now.Revision == s.Revision+1 {
+		if last.State != "done" || last.Job != now.Active.ID || ran != "1 ok 0" {
+			t.Fatalf("%+v %q", last, ran)
+		}
+		if status, err := m.CIStatus(x.g); err != nil || status.SHA256 != v.SHA256 {
+			t.Fatalf("%+v %v", status, err) // A second run skips the files.
+		}
+		if finished {
+			return "finished"
+		}
+		return "switched"
+	}
+	if finished || now.Revision != s.Revision || now.Active.ID != s.Active.ID || last.State != "failed" {
+		t.Fatalf("%v %+v", got, last)
+	}
+	row, want := string(last.Reason), CIInterrupted
+	switch ran {
+	case "", "1 planned", "1 skipped":
+		row += " without a backup"
+		if list := attemptsOf(t, m, j.ID); len(list) > 0 {
+			row = v.Reason + " with a backup"
+		}
+	case "1 ok 0":
+		want = CINotSwitched
+	default:
+		want = CICommandFailed
+	}
+	if last.Reason != want {
+		t.Fatal(last.Reason, ran, got)
+	}
+	// The second run of the same files.
+	j, r = x.filesJob(t, x.g, "two")
+	out := m.Execute(t.Context(), j, r, func() bool { return true })
+	switch {
+	case want == CINotSwitched && (out.Info == "commands_finished" || out.Info == "candidate_pending"):
+	case want != CINotSwitched && out.State == agent.Success:
+	default:
+		t.Fatal("again", want, out)
 	}
 	return row
 }

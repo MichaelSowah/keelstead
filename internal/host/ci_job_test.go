@@ -443,14 +443,14 @@ func TestOwnerContinuesAPush(t *testing.T) {
 }
 
 // ownImages puts the PHP images where the site may take its versions from.
-func (x *pushLab) ownImages() {
-	x.tools.images = func() (list []engine.PHPImage) {
-		for _, p := range labImages() {
-			_, digest, _ := strings.Cut(p.Image, "@")
-			list = append(list, engine.PHPImage{PHP: p.PHP, Image: stageRepo + "@" + digest})
-		}
-		return list
+func (x *pushLab) ownImages() { x.tools.images = approvedImages }
+
+func approvedImages() (list []engine.PHPImage) {
+	for _, p := range labImages() {
+		_, digest, _ := strings.Cut(p.Image, "@")
+		list = append(list, engine.PHPImage{PHP: p.PHP, Image: stageRepo + "@" + digest})
 	}
+	return list
 }
 
 // filesJob sends files that passed their check to the agent.
