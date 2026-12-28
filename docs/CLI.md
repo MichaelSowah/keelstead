@@ -110,7 +110,7 @@ Keelstead copies migration history, generates new database credentials, applies 
 
 ### Preview a container site
 
-On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Check the [managed staging controls](#staging-integration-controls) and configure application-specific test adapters before starting the image.
+On an existing v0.1.6 host, [upgrade the bridge policy](INSTALLATION.md#upgrading-a-v016-test-host) first. Continue from allocation above. Replace the example repository with the exact repository of the active production image. Approve it separately for staging. Only the staging copy of a [site from files](milestones/v0.4.5-plan.md#owner-decisions) takes production's approval by itself, and only if production runs one of Keelstead's own PHP images. Check the [managed staging controls](#staging-integration-controls) and configure application-specific test adapters before starting the image.
 
 ```bash
 SOURCE=orders.example.com
