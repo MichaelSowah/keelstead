@@ -282,22 +282,36 @@ func (s *Store) CILineEnded(siteID, fingerprint string) (bool, error) {
 }
 
 // WriteCILine lets the line work that root writes for a restored site. Before
-// schema 34 only the journal can say so, and the upgrade reads it.
-func (s *Store) WriteCILine(siteID, fingerprint string) error {
+// schema 34 only the journal can say so, and the upgrade reads it. If record
+// fails, the line opens nothing.
+func (s *Store) WriteCILine(siteID, fingerprint string, record func() error) error {
 	ready, err := s.CIReady()
 	if err != nil {
 		return err
 	}
-	if ready {
-		return s.changeCI(func(tx *sql.Tx) error {
-			_, err := tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed) VALUES(?,?,'','','active',1,1)
- ON CONFLICT(site_id,fingerprint) DO NOTHING`, siteID, fingerprint)
-			return err
-		})
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ?1,?2,?3,'complete',CURRENT_TIMESTAMP
+	defer tx.Rollback()
+	var r sql.Result
+	if ready {
+		r, err = tx.Exec(`INSERT INTO ci_keys(site_id,fingerprint,name,public_key,state,old,installed) VALUES(?,?,'','','active',1,1)
+ ON CONFLICT(site_id,fingerprint) DO NOTHING`, siteID, fingerprint)
+	} else {
+		r, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ?1,?2,?3,'complete',CURRENT_TIMESTAMP
  WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE operation=?2 AND target=?3)`, uuid.NewString(), ciWritten, siteID+"/"+fingerprint)
-	return err
+	}
+	if err != nil {
+		return err
+	}
+	if n, e := r.RowsAffected(); e != nil || n == 0 {
+		return e
+	}
+	if err = record(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AllowCIKey gives a stopped key its right back. One that was stopped before its

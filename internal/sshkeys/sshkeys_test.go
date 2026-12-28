@@ -291,6 +291,39 @@ func TestSecondWriter(t *testing.T) {
 			t.Fatal(got)
 		}
 	})
+	// Another program put its file here at the last moment, and then it cannot go
+	// back. It is the only copy.
+	t.Run("the way back fails", func(t *testing.T) {
+		defer func(was func(string, string) error) { exchange = was }(exchange)
+		s, path := lab(t, ubuntu)
+		first, second, k := newKey(t), newKey(t), newKey(t)
+		must(t, os.WriteFile(path, []byte(first.Line+"\n"), 0600))
+		between = func(string) {}
+		swaps := 0
+		exchange = func(a, b string) error {
+			if swaps++; swaps > 1 {
+				return errors.New("no way back")
+			}
+			must(t, os.Rename(a, a+".x"))
+			must(t, os.WriteFile(a, []byte(second.Line+"\n"), 0600))
+			return os.Rename(a+".x", b)
+		}
+		err := s.Install(t.Context(), siteID, k)
+		if err == nil || !strings.Contains(err.Error(), "no way back") {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(filepath.Dir(path), "keelstead-saved-")
+		names, _ := filepath.Glob(kept + "*")
+		if len(names) != 1 || !strings.Contains(err.Error(), names[0]) || read(t, names[0]) != second.Line+"\n" {
+			t.Fatal(names, err)
+		}
+		// A later run cleans up after itself, never this one.
+		exchange = func(string, string) error { return errors.ErrUnsupported }
+		must(t, s.Install(t.Context(), siteID, newKey(t)))
+		if read(t, names[0]) != second.Line+"\n" {
+			t.Fatal("lost")
+		}
+	})
 	t.Run("a file appears", func(t *testing.T) {
 		s, path := lab(t, ubuntu)
 		first, k := newKey(t), newKey(t)

@@ -70,7 +70,10 @@ func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
 	}); err != nil || !ended {
 		return g, err
 	}
-	return g, m.atOnce(context.Background(), func(db *inventory.Store) error { return db.WriteCILine(s.ID, actor) })
+	ctx := context.Background()
+	return g, m.atOnce(ctx, func(db *inventory.Store) error {
+		return db.WriteCILine(s.ID, actor, func() error { return m.auditTerminal(ctx, "ci.key", s.ID, actor) })
+	})
 }
 
 // Read back only the committed identity and candidate job after a dropped

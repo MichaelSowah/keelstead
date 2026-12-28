@@ -426,7 +426,7 @@ var AuditEvents = map[string]bool{
 	"ci-allow.accepted": true, "ci-allow.transition": true,
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
-	"ci.install": true, "ci.remove": true,
+	"ci.install": true, "ci.remove": true, "ci.key": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,

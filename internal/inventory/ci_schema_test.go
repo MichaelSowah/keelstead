@@ -391,7 +391,7 @@ func TestSecondRestoreEndsCILines(t *testing.T) {
 			want(true)
 			if version == 32 {
 				for range 2 {
-					workerCheck(t, s.WriteCILine(shop.ID, fp))
+					workerCheck(t, s.WriteCILine(shop.ID, fp, func() error { return nil }))
 				}
 				want(false)
 			}

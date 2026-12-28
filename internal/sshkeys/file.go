@@ -151,6 +151,16 @@ func (s Service) edit(path string, create bool, change func([]byte) ([]byte, err
 	return d.Sync()
 }
 
+// keep saves the file of another program that could not go back. A later run
+// removes only files with the temporary name.
+func keep(name, path string, why error) error {
+	saved := filepath.Join(filepath.Dir(name), "keelstead-saved-"+strings.TrimPrefix(filepath.Base(name), temporary))
+	if err := os.Rename(name, saved); err != nil {
+		return refuse(KeysFile, "another program replaced %s, and its file cannot be saved: %w", path, errors.Join(why, err))
+	}
+	return refuse(KeysFile, "another program replaced %s, and its file could not go back; it is in %s: %w", path, saved, why)
+}
+
 const temporary = ".keelstead-keys-"
 
 func leftovers(dir string) []string {
@@ -259,7 +269,10 @@ func (s Service) replace(path string, create bool, change func([]byte) ([]byte, 
 		// What came out must be the file that was read. If another program put
 		// its own there meanwhile, it goes back and the change starts again.
 		if same, e := isFile(next.Name(), old); e != nil || !same {
-			return true, errors.Join(e, exchange(next.Name(), path))
+			if back := exchange(next.Name(), path); back != nil {
+				return false, errors.Join(e, keep(next.Name(), path, back))
+			}
+			return true, e
 		}
 	}
 	if err != nil {

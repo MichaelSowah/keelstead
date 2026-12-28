@@ -921,6 +921,19 @@ func TestOldCILineWhenSSHRefuses(t *testing.T) {
 	}
 }
 
+// A file that cannot be read may have the line, so Stop blocks the key anyway.
+func TestStopWithAnUnreadableFile(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := ciTestKey(t)
+	c.appendLine(t, oldLineOf(oldGrant(s, "local", k), k))
+	c.appendLine(t, "#"+strings.Repeat("x", 1<<20)+"\n")
+	c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint})
+	if _, err := c.DeployCI(t.Context(), oldGrant(s, "local", k), ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) {
+		t.Fatal(err)
+	}
+}
+
 // Stop first closes the way in, and asks the SSH service only about a key that
 // the list does not know.
 func TestStopComesBeforeSSH(t *testing.T) {

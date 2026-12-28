@@ -301,9 +301,10 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 	err := m.atOnce(ctx, change)
 	if action == management.CIStopKey && errors.Is(err, inventory.CIKeyMissing) {
 		// A key from before the list can have its line and nothing else. Only
-		// this one has to wait for the SSH service.
-		entries, _ := m.ssh().List(ctx)
-		if slices.ContainsFunc(entries, func(e sshkeys.Entry) bool { return e.Old() && e.SiteID == s.ID && e.Fingerprint == in.ID }) {
+		// this one has to wait for the SSH service. A file that cannot be read
+		// may have it too.
+		entries, unread := m.ssh().List(ctx)
+		if unread != nil || slices.ContainsFunc(entries, func(e sshkeys.Entry) bool { return e.Old() && e.SiteID == s.ID && e.Fingerprint == in.ID }) {
 			err = m.atOnce(ctx, func(db *inventory.Store) error { return db.StopCIKey(s.ID, in.ID, true) })
 		}
 	}

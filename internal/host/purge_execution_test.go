@@ -42,13 +42,18 @@ func purgeLabAt(t *testing.T, target int) (purgeRunner, age.Identity) {
 		err = upgradeInventory(t, t.Context(), m, v, r.ID)
 		must(t, err)
 	}
+	return purgerOf(t, m), key
+}
+
+func purgerOf(t *testing.T, m SiteManager) purgeRunner {
+	t.Helper()
 	_, stop := labAgent(t, m)
 	stop()
 	etc := filepath.Join(filepath.Dir(m.host.data), "etc")
 	must(t, os.MkdirAll(etc+"/caddy", 0755))
 	must(t, os.MkdirAll(etc+"/systemd/system/timers.target.wants", 0755))
 	must(t, os.WriteFile(etc+"/caddy/Caddyfile", []byte("# unrelated\n"), 0644))
-	return crashPurger(m), key
+	return crashPurger(m)
 }
 func approvePurge(PurgeCheck) error { return nil }
 func retiredStatic(t *testing.T, x purgeRunner) site.Site {

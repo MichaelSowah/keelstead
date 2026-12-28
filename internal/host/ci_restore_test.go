@@ -4,10 +4,14 @@
 package host
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/sshkeys"
@@ -73,6 +77,27 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 			s = n.site(t, "shop.example.com")
 			none("public", s.Domain)
 
+			// A line that works at once needs its entry in the log.
+			call, stop := labAgent(t, target)
+			call.call("pause", "", nil)
+			stop()
+			queue := filepath.Join(target.host.data, "queue.db")
+			full := func(q string) {
+				db, err := sql.Open("sqlite", "file:"+queue)
+				must(t, err)
+				_, err = db.Exec(q)
+				must(t, errors.Join(err, db.Close()))
+			}
+			full("CREATE TRIGGER full BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'disk full'); END")
+			silent := ciTestKey(t)
+			if _, err = n.BindCI(s.Domain, "public", silent.Fingerprint); err == nil || !strings.Contains(err.Error(), "disk full") {
+				t.Fatal("made without a log", err)
+			}
+			if _, err = n.DeployCI(ctx, oldGrant(s, "public", silent), ciImage("d"), s.Revision); !errors.Is(err, inventory.CIStoppedKey) {
+				t.Fatal("works without a log", err)
+			}
+			full("DROP TRIGGER full")
+
 			// Root writes a line for this server. It works, also after the upgrade
 			// and after another line was used.
 			fresh, idle := ciTestKey(t), ciTestKey(t)
@@ -81,6 +106,20 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 				must(t, err)
 				n.appendLine(t, oldLineOf(g, k))
 			}
+			a, err := agent.OpenAdmin(queue)
+			must(t, err)
+			for _, k := range []sshkeys.Key{fresh, idle, silent} {
+				var out strings.Builder
+				must(t, a.Export(ctx, &out))
+				want := 1
+				if k == silent {
+					want = 0
+				}
+				if got := strings.Count(out.String(), sshkeys.Display(k.Fingerprint)); got != want || !strings.Contains(out.String(), "ci.key") {
+					t.Fatal(got, out.String())
+				}
+			}
+			a.Close()
 			_, err = n.DeployCI(ctx, oldGrant(s, "public", fresh), ciImage("d"), s.Revision)
 			must(t, err)
 			// A site that is new here never had an earlier line.
@@ -113,5 +152,46 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// The marks of a restore stay in the journal, also for a site that was retired
+// before the backup. They do not keep its files from being purged.
+func TestPurgeAfterARestore(t *testing.T) {
+	x, key := purgeLabAt(t, 34)
+	old := retiredStatic(t, x)
+	r, _, data := openBackup(t, x.manager, key, "")
+	target, newID := newServer(t)
+	target, restore := target.withRestore(t, x.manager, r.ID, data)
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	ended := func() (n int) {
+		t.Helper()
+		must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+			was, err := db.CILinesEnded(old.ID)
+			if was {
+				n = 1
+			}
+			return errors.Join(err, db.CheckSnapshot())
+		}))
+		return
+	}
+	if ended() != 1 {
+		t.Fatal("no mark")
+	}
+	y := purgerOf(t, target)
+	r, _, _ = openBackup(t, target, newID, "")
+	check, err := y.check(t.Context(), old.ID, r.ID)
+	must(t, err)
+	state, err := y.confirm(t.Context(), old.ID, check.Token, approvePurge)
+	must(t, err)
+	if state.Finished == "" || ended() != 1 {
+		t.Fatal(state)
+	}
+	_, b, _ := openBackup(t, target, newID, "")
+	if len(b.Coverage.Targets) != 0 {
+		t.Fatal(b.Coverage.Targets)
 	}
 }
