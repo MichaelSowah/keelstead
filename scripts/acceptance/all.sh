@@ -52,6 +52,7 @@ labs=(
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
   'files files.py saved' 'files files.py promote 0' 'files files.py promote 1' 'files files.py promote 2'
   'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
+  'files files.py away live' 'files files.py away plain' 'files files.py answers'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
