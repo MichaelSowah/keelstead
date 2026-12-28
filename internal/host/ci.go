@@ -52,7 +52,9 @@ func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
 		return g, err
 	}
 	return g, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-		if k, e := db.CIKey(s.ID, actor); e == nil && !k.Old {
+		if listed, e := db.ListedCIKey(actor); e != nil {
+			return e
+		} else if listed {
 			return inventory.CIKeyKnown
 		}
 		return g.allowed(db)

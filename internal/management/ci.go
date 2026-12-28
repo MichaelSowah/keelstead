@@ -59,6 +59,10 @@ const (
 // and the visibility that the site had before.
 const CIAddressChanged = "address_changed"
 
+// CINoLine is why an old key that deployed before cannot do it now: its line is
+// no longer in root's file. It works again if the line comes back.
+const CINoLine = "no_line"
+
 // CIRefusals are the refusals of a change of keys.
 var CIRefusals = []string{
 	CIUpgradeNeeded, CINotOnline, CISiteStopped, CIAddressChanged,

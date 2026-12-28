@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -513,6 +514,9 @@ func TestCIKeyBelongsToOneSite(t *testing.T) {
 	if _, err := c.BindCI(s.Domain, "local", k.Fingerprint); !errors.Is(err, inventory.CIKeyKnown) {
 		t.Fatal("made an old line for a new key", err)
 	}
+	if _, err := c.BindCI(other.Domain, "local", k.Fingerprint); !errors.Is(err, inventory.CIKeyKnown) {
+		t.Fatal("made an old line for the key of another site", err)
+	}
 	// An old line of one site says nothing about another.
 	byHand := ciTestKey(t)
 	c.appendLine(t, oldLineOf(oldGrant(other, "local", byHand), byHand))
@@ -838,5 +842,123 @@ func TestPublicIPv4(t *testing.T) {
 		if publicIPv4(netip.MustParseAddr(address)) != want {
 			t.Error(address)
 		}
+	}
+}
+
+// Settings that refuse a new key hide no old line, and none is out of reach.
+func TestOldCILineWhenSSHRefuses(t *testing.T) {
+	for name, c := range map[string]struct {
+		change [2]string
+		ask    error
+		want   string
+	}{
+		"program":   {change: [2]string{"authorizedkeyscommand none", "authorizedkeyscommand /usr/bin/x"}, want: "keys_program"},
+		"login":     {change: [2]string{"prohibit-password", "no"}, want: "root_login"},
+		"file":      {change: [2]string{"authorizedkeysfile ", "authorizedkeysfile %x/keys "}, want: "keys_file"},
+		"variables": {change: [2]string{"port 2222", "port 2222\nacceptenv *"}, want: "accept_env"},
+		"no answer": {ask: errors.New("sshd is gone"), want: "ssh_unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := ciLab(t, 34)
+			s := l.online(t, "shop.test", "local")
+			mine, stop, remove := l.install(t, s, "github"), ciTestKey(t), ciTestKey(t)
+			l.appendLine(t, oldLineOf(oldGrant(s, "local", stop), stop))
+			l.appendLine(t, oldLineOf(oldGrant(s, "local", remove), remove))
+			l.config = strings.Replace(l.config, c.change[0], c.change[1], 1)
+			l.asked = func() error { return c.ask }
+			p := l.page(t, s)
+			if p.SSH != c.want || keyState(p, mine) != "active" || keyState(p, stop) != "old" || keyState(p, remove) != "old" {
+				t.Fatalf("%q %+v", p.SSH, p.Keys)
+			}
+			if list, err := l.ManagementCIKeys(t.Context()); err != nil || len(list.Items) != 3 || list.SSH != c.want {
+				t.Fatalf("%v %+v", err, list)
+			}
+			if p = l.change(t, s, management.CIStopKey, management.CIInput{ID: stop.Fingerprint}); keyState(p, stop) != "stopped" {
+				t.Fatal(p.Keys)
+			}
+			if _, err := l.DeployCI(t.Context(), oldGrant(s, "local", stop), ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) {
+				t.Fatal(err)
+			}
+			_, _, _ = l.RemoveCI(t.Context(), s.Domain, remove.Fingerprint)
+			if _, err := l.DeployCI(t.Context(), oldGrant(s, "local", remove), ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) || strings.Contains(string(read(t, l.file)), remove.Line) {
+				t.Fatal(err)
+			}
+			// The keys that are there keep working.
+			must(t, l.deploy(t, s, mine, ciImage("b"), 1))
+		})
+	}
+}
+
+// Stop first closes the way in, and asks the SSH service only about a key that
+// the list does not know.
+func TestStopComesBeforeSSH(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := c.install(t, s, "github")
+	c.asked = func() error {
+		if err := c.deploy(t, s, k, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) {
+			t.Error("asked before the stop", err)
+		}
+		return nil
+	}
+	c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint})
+}
+
+// ci remove takes out a line whatever the list says, and says what it could not
+// do.
+func TestRemoveAlwaysTakesTheLine(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	gone := func(k sshkeys.Key) bool { return !strings.Contains(string(read(t, c.file)), k.Line) }
+	// An installation was cut off after the line, and the key ended.
+	half := ciTestKey(t)
+	c.appendLine(t, sshkeys.Restricted(s.ID, half)+"\n")
+	if _, _, err := c.RemoveCI(t.Context(), s.Domain, half.Fingerprint); err != nil || !gone(half) {
+		t.Fatal(err)
+	}
+	c.refused(t, s, management.CIAddKey, management.CIInput{Name: "again", PublicKey: half.Line}, "key_known", "")
+
+	// The list cannot be written.
+	k := c.install(t, s, "github")
+	db, err := sql.Open("sqlite", "file:"+c.host.database()+"?_txlock=immediate")
+	must(t, err)
+	defer db.Close()
+	tx, err := db.Begin()
+	must(t, err)
+	_, left, err := c.RemoveCI(t.Context(), s.Domain, k.Fingerprint)
+	if err == nil || left || !gone(k) || !strings.Contains(err.Error(), "its line is out of root's file") {
+		t.Fatal(left, err)
+	}
+	must(t, tx.Rollback())
+	if _, _, err = c.RemoveCI(t.Context(), s.Domain, k.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.deploy(t, s, k, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) {
+		t.Fatal(err)
+	}
+	if _, _, err = c.RemoveCI(t.Context(), s.Domain, ciTestKey(t).Fingerprint); !errors.Is(err, inventory.CIKeyMissing) {
+		t.Fatal(err)
+	}
+}
+
+// The entry of an old key without a line is not shown as an installed one. If a
+// file cannot be read, nobody knows.
+func TestOldCIKeyWithoutALine(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := ciTestKey(t)
+	_, err := c.DeployCI(t.Context(), oldGrant(s, "local", k), ciImage("b"), 1)
+	must(t, err)
+	if p := c.page(t, s); keyState(p, k) != "old no_line" {
+		t.Fatal(p.Keys)
+	}
+	c.asked = func() error { return errors.New("no answer") }
+	if p := c.page(t, s); keyState(p, k) != "old" {
+		t.Fatal(p.Keys)
+	}
+	c.asked = func() error { return nil }
+	c.appendLine(t, oldLineOf(oldGrant(s, "local", k), k))
+	if p := c.page(t, s); keyState(p, k) != "old" {
+		t.Fatal(p.Keys)
 	}
 }

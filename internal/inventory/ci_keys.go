@@ -110,6 +110,16 @@ func (s *Store) CIKey(siteID, fingerprint string) (CIKey, error) {
 	return k, err
 }
 
+// ListedCIKey reports a key that the dashboard gave to a site, whichever it is
+// and whatever became of it. No old line may be made for one.
+func (s *Store) ListedCIKey(fingerprint string) (listed bool, err error) {
+	if ready, e := s.CIReady(); e != nil || !ready {
+		return false, e
+	}
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM ci_keys WHERE fingerprint=? AND old=0)", fingerprint).Scan(&listed)
+	return
+}
+
 // CIOperation is the journal entry of a change that waited in the queue.
 const CIOperation = "site.ci"
 
@@ -152,9 +162,10 @@ func (s *Store) changeCI(fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// keyRoom counts the keys of the dashboard. Old ones came without a limit.
 func keyRoom(tx *sql.Tx, siteID, state string) error {
 	var n int
-	if err := tx.QueryRow("SELECT count(*) FROM ci_keys WHERE site_id=? AND state=?", siteID, state).Scan(&n); err != nil {
+	if err := tx.QueryRow("SELECT count(*) FROM ci_keys WHERE site_id=? AND state=? AND old=0", siteID, state).Scan(&n); err != nil {
 		return err
 	}
 	if state == KeyWaiting && n >= MaxWaitingKeys {
@@ -215,21 +226,21 @@ func (s *Store) InstallCIKey(siteID, fingerprint string) error {
 	})
 }
 
-// StopCIKey blocks a key at once. The caller has found the line of an old key
-// that has no entry yet.
-func (s *Store) StopCIKey(siteID, fingerprint string, old bool) error {
-	return s.blockCIKey(siteID, fingerprint, KeyStopped, old)
+// StopCIKey blocks a key at once. With line, the caller has found one for a key
+// that may have no entry yet.
+func (s *Store) StopCIKey(siteID, fingerprint string, line bool) error {
+	return s.blockCIKey(siteID, fingerprint, KeyStopped, line)
 }
 
 // RemoveCIKey blocks a key for good. Its line is out of root's file, but it may
 // come back by hand or with a restored file.
-func (s *Store) RemoveCIKey(siteID, fingerprint string, old bool) error {
-	return s.blockCIKey(siteID, fingerprint, KeyRemoved, old)
+func (s *Store) RemoveCIKey(siteID, fingerprint string, line bool) error {
+	return s.blockCIKey(siteID, fingerprint, KeyRemoved, line)
 }
 
-func (s *Store) blockCIKey(siteID, fingerprint, state string, old bool) error {
+func (s *Store) blockCIKey(siteID, fingerprint, state string, line bool) error {
 	return s.changeCI(func(tx *sql.Tx) error {
-		if old {
+		if line {
 			if err := knownCIKey(tx, siteID, fingerprint); err != nil {
 				return err
 			}
@@ -251,8 +262,8 @@ func knownCIKey(tx *sql.Tx, siteID, fingerprint string) error {
 // installation waits again. The caller has checked the password.
 func (s *Store) AllowCIKey(siteID, fingerprint string) error {
 	return s.changeCI(func(tx *sql.Tx) error {
-		var installed bool
-		err := tx.QueryRow("SELECT installed FROM ci_keys WHERE site_id=? AND fingerprint=? AND state='stopped'", siteID, fingerprint).Scan(&installed)
+		var installed, old bool
+		err := tx.QueryRow("SELECT installed,old FROM ci_keys WHERE site_id=? AND fingerprint=? AND state='stopped'", siteID, fingerprint).Scan(&installed, &old)
 		if errors.Is(err, sql.ErrNoRows) {
 			return CIKeyMissing
 		}
@@ -263,8 +274,10 @@ func (s *Store) AllowCIKey(siteID, fingerprint string) error {
 		if installed {
 			state = KeyActive
 		}
-		if err = keyRoom(tx, siteID, state); err != nil {
-			return err
+		if !old {
+			if err = keyRoom(tx, siteID, state); err != nil {
+				return err
+			}
 		}
 		if err = change(tx, "UPDATE ci_keys SET state=?3,reason='',ends_at=CASE ?3 WHEN 'waiting' THEN datetime('now',?4) END WHERE site_id=?1 AND fingerprint=?2",
 			siteID, fingerprint, state, keyWaits); err != nil {

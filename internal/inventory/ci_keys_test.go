@@ -120,6 +120,13 @@ func TestCIKeyLimits(t *testing.T) {
 	workerCheck(t, s.StopCIKey(shop.ID, print(0), false))
 	workerCheck(t, s.InstallCIKey(shop.ID, extra))
 	refuses(t, CITooActive, s.AllowCIKey(shop.ID, print(0)))
+
+	// Keys from before the list take no room, and need none.
+	workerCheck(t, s.StopCIKey(shop.ID, print(70), true))
+	workerCheck(t, s.AllowCIKey(shop.ID, print(70)))
+	wantState(t, s, shop, print(70), "active")
+	workerCheck(t, s.StopCIKey(shop.ID, print(1), false))
+	workerCheck(t, s.AllowCIKey(shop.ID, print(0)))
 }
 
 // goOnline takes a release through the same steps as a deployment.

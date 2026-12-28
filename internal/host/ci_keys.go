@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -151,38 +152,40 @@ func (m SiteManager) auditTerminal(ctx context.Context, event, target string) {
 	}
 }
 
-// RemoveCI blocks a key for good and then takes its line out. left reports
-// another line with the same key, which stays. A key is blocked even if the SSH
-// service does not answer.
+// RemoveCI blocks a key for good and takes its line out. left reports another
+// line with the same key, which stays. One half is done even if the other one
+// fails, and the error says which.
 func (m SiteManager) RemoveCI(ctx context.Context, domain, fingerprint string) (s site.Site, left bool, err error) {
 	if s, err = m.recorded(domain); err != nil {
 		return
 	}
-	service := m.ssh()
-	old, unread := oldLine(ctx, service, s.ID, fingerprint)
-	if err = m.atOnce(ctx, func(db *inventory.Store) error {
-		if ready, e := db.CIReady(); e != nil {
-			return e
-		} else if !ready {
-			return db.TooOld(inventory.CIUpgrade)
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		ready, e := db.CIReady()
+		if e == nil && !ready {
+			e = db.TooOld(inventory.CIUpgrade)
 		}
-		return db.RemoveCIKey(s.ID, fingerprint, old)
+		return e
 	}); err != nil {
-		err = errors.Join(err, unread)
 		return
 	}
-	m.auditTerminal(ctx, "ci.remove", s.ID)
-	left, err = service.Remove(ctx, s.ID, fingerprint)
-	return
-}
-
-// oldLine reports whether root's file has a line from before the list.
-func oldLine(ctx context.Context, service sshkeys.Service, siteID, fingerprint string) (bool, error) {
-	entries, err := service.List(ctx)
-	for _, e := range entries {
-		if e.Old() && e.SiteID == siteID && e.Fingerprint == fingerprint {
-			return true, err
-		}
+	service := m.ssh()
+	entries, unread := service.List(ctx)
+	// A line can be there without an entry: from before the list, or because an
+	// installation was cut off and the key ended since.
+	line := unread != nil || slices.ContainsFunc(entries, func(e sshkeys.Entry) bool { return e.SiteID == s.ID && e.Fingerprint == fingerprint })
+	blocked := m.atOnce(ctx, func(db *inventory.Store) error { return db.RemoveCIKey(s.ID, fingerprint, line) })
+	if errors.Is(blocked, inventory.CIKeyMissing) {
+		return s, false, blocked
 	}
-	return false, err
+	left, err = service.Remove(ctx, s.ID, fingerprint)
+	switch {
+	case err != nil && blocked == nil:
+		err = fmt.Errorf("the key is blocked and cannot deploy, but its line may still be there: %w", err)
+	case err == nil && blocked != nil:
+		err = fmt.Errorf("its line is out of root's file, but the key could not be blocked in case the line comes back: %w", blocked)
+	case err != nil:
+		err = fmt.Errorf("the key may still work: %w", errors.Join(blocked, err))
+	}
+	m.auditTerminal(ctx, "ci.remove", s.ID)
+	return
 }
