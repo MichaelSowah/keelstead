@@ -302,6 +302,23 @@ func useCIKey(tx *sql.Tx, siteID, actor string) error {
 	return changed(r, err, CIStoppedKey)
 }
 
+// keyStillWorks refuses to put a version online whose key was stopped since. The
+// transaction has written already, so a stop comes either before this question,
+// or after the version is online.
+func keyStillWorks(tx *sql.Tx, candidateID string) error {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion {
+		return err
+	}
+	var stopped bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ci_requests q JOIN candidates c ON c.job_id=q.job_id
+ JOIN ci_keys k ON k.site_id=c.site_id AND k.fingerprint=q.actor WHERE q.job_id=? AND k.state<>'active')`, candidateID).Scan(&stopped)
+	if err == nil && stopped {
+		err = CIStoppedKey
+	}
+	return err
+}
+
 // stopPrivateKeys ends the keys that were made while only the owner saw the
 // site, in the transaction that opens it to everyone. An old line names what
 // visitors see itself, so one for a site that was never online may put it there.

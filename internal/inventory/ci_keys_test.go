@@ -281,3 +281,31 @@ func TestCIKeysNeedTheUpgrade(t *testing.T) {
 		t.Fatal(CIUpgrade.Error())
 	}
 }
+
+// The switch itself asks for the key, before it starts and in the step that
+// makes the version count.
+func TestStoppedKeyAtTheSwitch(t *testing.T) {
+	s, _, old := setupFixture(t, 34)
+	shop := approvedSite(t, s, old.ServerID, "shop.example.com")
+	key := addActive(t, s, shop, 1)
+	c, err := s.BeginCI(shop, "registry.test/shop@sha256:"+digestOf("a"), key, "local")
+	workerCheck(t, err)
+	shop.Candidate = c
+	shop = readied(t, s, shop)
+	workerCheck(t, s.StopCIKey(shop.ID, key, false))
+	_, err = s.BeginRoute(shop, "local", "site.activate")
+	refuses(t, CIStoppedKey, err)
+	if p, e := s.PendingRoute(); e != nil || p.ID != "" {
+		t.Fatal(p, e)
+	}
+	workerCheck(t, s.AllowCIKey(shop.ID, key))
+	p, err := s.BeginRoute(shop, "local", "site.activate")
+	workerCheck(t, err)
+	workerCheck(t, s.StopCIKey(shop.ID, key, false))
+	refuses(t, CIStoppedKey, s.CommitRoute(p))
+	if now, e := s.Site(shop.Domain); e != nil || now.Revision != 0 {
+		t.Fatal(now, e)
+	}
+	workerCheck(t, s.AllowCIKey(shop.ID, key))
+	workerCheck(t, s.CommitRoute(p))
+}

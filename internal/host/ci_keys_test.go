@@ -962,3 +962,68 @@ func TestOldCIKeyWithoutALine(t *testing.T) {
 		t.Fatal(p.Keys)
 	}
 }
+
+// A stop that is confirmed while visitors are being switched takes the version
+// back. Whoever is told "stopped" can rely on it.
+func TestCIStopsDuringTheSwitch(t *testing.T) {
+	for _, how := range []string{management.CIStopKey, "remove"} {
+		t.Run(how, func(t *testing.T) {
+			c := ciLab(t, 34)
+			s := c.online(t, "shop.test", "local")
+			k := c.install(t, s, "github")
+			routes := &hookRoutes{router: c.router}
+			c.router = routes
+			before := c.engine.removes
+			var stopped bool
+			routes.installed = func() error {
+				if how == "remove" {
+					_, _, err := c.RemoveCI(t.Context(), s.Domain, k.Fingerprint)
+					must(t, err)
+				} else if p := c.change(t, s, how, management.CIInput{ID: k.Fingerprint}); keyState(p, k) != "stopped" {
+					t.Error(p.Keys)
+				}
+				stopped = true
+				return nil
+			}
+			inner := routes.router.(*testRoutes)
+			was := inner.file
+			if err := c.deploy(t, s, k, ciImage("b"), 1); !stopped || !errors.Is(err, inventory.CIStoppedKey) || strings.Contains(err.Error(), "uncertain") {
+				t.Fatal(stopped, err)
+			}
+			now := c.site(t, s.Domain)
+			if now.Revision != 1 || now.Active.Image != ciImage("a") || now.Candidate.Open() || !equal(inner.file, was) || c.engine.removes == before {
+				t.Fatalf("%+v", now)
+			}
+			// Nothing waits for a repair: the site can be changed again at once.
+			other := c.install(t, s, "other")
+			must(t, c.deploy(t, s, other, ciImage("c"), 1))
+			if now = c.site(t, s.Domain); now.Revision != 2 || now.Active.Image != ciImage("c") {
+				t.Fatal(now)
+			}
+		})
+	}
+}
+
+// The way back can fail too. Then the version stays for the repair.
+func TestCIStopWithAFailedWayBack(t *testing.T) {
+	c := ciLab(t, 34)
+	s := c.online(t, "shop.test", "local")
+	k := c.install(t, s, "github")
+	inner := c.router.(*testRoutes)
+	routes := &hookRoutes{router: inner}
+	c.router = routes
+	was := inner.file
+	routes.installed = func() error {
+		c.change(t, s, management.CIStopKey, management.CIInput{ID: k.Fingerprint})
+		inner.failRestore = true
+		return nil
+	}
+	if err := c.deploy(t, s, k, ciImage("b"), 1); !errors.Is(err, inventory.CIStoppedKey) || !strings.Contains(err.Error(), "site reconcile") {
+		t.Fatal(err)
+	}
+	inner.failRestore = false
+	must(t, c.Reconcile(t.Context()))
+	if now := c.site(t, s.Domain); now.Revision != 1 || now.Active.Image != ciImage("a") || !equal(inner.file, was) {
+		t.Fatalf("%+v", now)
+	}
+}

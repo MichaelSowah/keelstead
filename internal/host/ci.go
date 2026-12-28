@@ -161,7 +161,14 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 			s.Candidate.Failure = e.Error()
 			return errors.Join(e, removeCandidate(db, docker, s, "failed"))
 		}
-		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); e != nil {
+		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); errors.Is(e, inventory.CIStoppedKey) {
+			// Stopped during the switch. Without the way back, the repair needs
+			// this version.
+			if p, open := db.PendingRoute(); open != nil || p.ID != "" {
+				return errors.Join(e, open)
+			}
+			return errors.Join(e, removeCandidate(db, docker, s, "failed"))
+		} else if e != nil {
 			return e
 		}
 		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active"}

@@ -255,6 +255,10 @@ func (m SiteManager) publishAs(ctx context.Context, db *inventory.Store, s site.
 	} else {
 		err = db.CommitRoute(p)
 	}
+	if errors.Is(err, inventory.CIStoppedKey) {
+		// This refusal wrote nothing, so the earlier version still counts.
+		return errors.Join(err, m.restore(db, p, s, before, after))
+	}
 	if err != nil {
 		return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
 	}

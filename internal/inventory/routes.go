@@ -218,6 +218,9 @@ func (s *Store) beginRoute(item site.Site, address, mode, operation string, with
 	if _, err = tx.Exec("INSERT INTO route_changes(job_id,site_id,revision,candidate_id,mode) VALUES(?,?,?,?,?)", p.ID, item.ID, p.Revision, p.CandidateID, p.Mode); err != nil {
 		return Change{}, err
 	}
+	if err = keyStillWorks(tx, p.CandidateID); err != nil {
+		return Change{}, err
+	}
 	if address != "" {
 		p.Previous = item.Domain
 		// Repairs need the new name before the site has it.
@@ -242,6 +245,9 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 	}
 	defer tx.Rollback()
 	if err = change(tx, `UPDATE route_changes SET committed=1 WHERE job_id=? AND candidate_id=? AND revision=? AND committed=0`, p.ID, p.CandidateID, p.Revision); err != nil {
+		return err
+	}
+	if err = keyStillWorks(tx, p.CandidateID); err != nil {
 		return err
 	}
 	if err = change(tx, `UPDATE site_policies SET latest_job=NULL,active_revision=?
