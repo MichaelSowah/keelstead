@@ -201,3 +201,79 @@ func TestBeginCIRelease(t *testing.T) {
 		t.Fatal("left a version")
 	}
 }
+
+// pushed is a job of CI whose version is ready and has its commands planned.
+func pushed(t *testing.T, s *Store, domain, key, digit string) (site.Site, string, CIFiles) {
+	t.Helper()
+	item := reload(t, s, domain)
+	v := CIFiles{ID: uuid.NewString(), SiteID: item.ID, Fingerprint: key, Expected: item.Revision, Revision: strings.Repeat("c", 40), SHA256: strings.Repeat(digit, 64)}
+	workerCheck(t, s.BeginCIFiles(v))
+	workerCheck(t, s.BeginRequest(v.ID, "update", item.ID, [32]byte{1}))
+	set, err := s.Commands(item.ID)
+	workerCheck(t, err)
+	item.Candidate, err = s.BeginCIRelease(item, commit(digit), item.Revision, key, "local")
+	workerCheck(t, err)
+	item = readied(t, s, item)
+	version, err := s.NewVersion(item, item.Candidate.ID, set, nil)
+	workerCheck(t, err)
+	return item, version, v
+}
+
+// The record that a command starts and the question for the key are one write,
+// so nothing starts after a stop.
+func TestCIStepNeedsItsKey(t *testing.T) {
+	s, _, old := setupFixture(t, 34)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	_, err := s.SaveCommands(shop, testSet("php one"), 0)
+	workerCheck(t, err)
+	key := addActive(t, s, shop, 1)
+	item, version, v := pushed(t, s, "shop.test", key, "a")
+	runStep(t, s, version, 0, StepOK, 0)
+	workerCheck(t, s.StopCIKey(shop.ID, key, false))
+	_, err = s.BeginStep(version, 1)
+	refuses(t, CIStoppedKey, err)
+	if got := states(t, s, version); got != "ok:0 planned" {
+		t.Fatal(got)
+	}
+	workerCheck(t, s.AllowCIKey(shop.ID, key))
+	runStep(t, s, version, 1, StepOK, 0)
+	// Nor does it go online.
+	workerCheck(t, s.StopCIKey(shop.ID, key, false))
+	_, err = s.BeginRoute(item, "local", "site.activate")
+	refuses(t, CIStoppedKey, err)
+	workerCheck(t, s.FinishRequest("failed", UpdateReady))
+	workerCheck(t, s.EndCIFiles(v.ID, CIEnd{Reason: "not_switched"}))
+	// What waits then is the decision of the owner, not of the key.
+	s.request = ""
+	workerCheck(t, s.BeginRequest(uuid.NewString(), "activate", shop.ID, [32]byte{2}))
+	if now := switchedTo(t, s, item); now.Active.ID != item.Candidate.ID {
+		t.Fatal(now)
+	}
+}
+
+// Whoever waits for a job that never came can give it up, but not one that began.
+func TestDropCIFiles(t *testing.T) {
+	s, _, old := setupFixture(t, 34)
+	shop := approvedSite(t, s, old.ServerID, "shop.test")
+	key := addActive(t, s, shop, 1)
+	send := func() CIFiles {
+		v := CIFiles{ID: uuid.NewString(), SiteID: shop.ID, Fingerprint: key, Image: "registry.test/shop@sha256:" + digestOf("a")}
+		workerCheck(t, s.BeginCIFiles(v))
+		return v
+	}
+	v := send()
+	if done, err := s.DropCIFiles(v.ID, CIEnd{Reason: "busy", Code: "change_pending"}); err != nil || !done {
+		t.Fatal(done, err)
+	}
+	if got, err := s.SentByCI(v.ID); err != nil || got.Reason != "busy" || got.Code != "change_pending" {
+		t.Fatal(got, err)
+	}
+	v = send()
+	workerCheck(t, s.BeginRequest(v.ID, "update", shop.ID, [32]byte{1}))
+	if done, err := s.DropCIFiles(v.ID, CIEnd{Reason: "busy"}); err != nil || done {
+		t.Fatal(done, err)
+	}
+	if got, err := s.SentByCI(v.ID); err != nil || got.State != CIFilesRunning {
+		t.Fatal(got, err)
+	}
+}

@@ -360,15 +360,33 @@ func useCIKey(tx *sql.Tx, siteID, actor string) error {
 
 // keyStillWorks refuses to put a version online whose key was stopped since. The
 // transaction has written already, so a stop comes either before this question,
-// or after the version is online.
-func keyStillWorks(tx *sql.Tx, candidateID string) error {
+// or after the version is online. A job of the dashboard is the decision of its
+// owner, also about a version that CI left behind.
+func keyStillWorks(tx *sql.Tx, job, candidateID string) error {
 	var v int
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion {
 		return err
 	}
 	var stopped bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ci_requests q JOIN candidates c ON c.job_id=q.job_id
- JOIN ci_keys k ON k.site_id=c.site_id AND k.fingerprint=q.actor WHERE q.job_id=? AND k.state<>'active')`, candidateID).Scan(&stopped)
+ JOIN ci_keys k ON k.site_id=c.site_id AND k.fingerprint=q.actor WHERE q.job_id=?2 AND k.state<>'active')
+ AND NOT EXISTS(SELECT 1 FROM jobs WHERE id=?1 AND request_id IS NOT NULL AND request_id NOT IN (SELECT id FROM ci_files))`, job, candidateID).Scan(&stopped)
+	if err == nil && stopped {
+		err = CIStoppedKey
+	}
+	return err
+}
+
+// mayRunCommand asks for the key of a job of CI, in the transaction that records
+// the start of a command that can change data. It has written already.
+func (s *Store) mayRunCommand(tx *sql.Tx) error {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < CISchemaVersion || s.request == "" {
+		return err
+	}
+	var stopped bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ci_files f WHERE f.id=?
+ AND NOT EXISTS(SELECT 1 FROM ci_keys k WHERE k.site_id=f.site_id AND k.fingerprint=f.fingerprint AND k.state='active'))`, s.request).Scan(&stopped)
 	if err == nil && stopped {
 		err = CIStoppedKey
 	}

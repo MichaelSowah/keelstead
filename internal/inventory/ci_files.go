@@ -56,11 +56,28 @@ func (s *Store) BeginCIFiles(v CIFiles) error {
 // EndCIFiles records the end once. If the site was deleted meanwhile, there is
 // nothing to record.
 func (s *Store) EndCIFiles(id string, e CIEnd) error {
-	return s.changeCI(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE ci_files SET state=CASE ?3 WHEN '' THEN 'done' ELSE 'failed' END,reason=?3,job_id=COALESCE(NULLIF(?2,''),job_id),code=?4,command=?5
- WHERE id=?1 AND state='running'`, id, e.Job, e.Reason, e.Code, e.Command)
+	_, err := s.endCIFiles(id, e, "")
+	return err
+}
+
+// DropCIFiles records it only if no job began with this, and reports if it did
+// so. Its job refuses from then on, should it still come.
+func (s *Store) DropCIFiles(id string, e CIEnd) (bool, error) {
+	return s.endCIFiles(id, e, " AND NOT EXISTS(SELECT 1 FROM request_journal WHERE id=?1)")
+}
+
+func (s *Store) endCIFiles(id string, e CIEnd, unless string) (done bool, err error) {
+	err = s.changeCI(func(tx *sql.Tx) error {
+		r, err := tx.Exec(`UPDATE ci_files SET state=CASE ?3 WHEN '' THEN 'done' ELSE 'failed' END,reason=?3,job_id=COALESCE(NULLIF(?2,''),job_id),code=?4,command=?5
+ WHERE id=?1 AND state='running'`+unless, id, e.Job, e.Reason, e.Code, e.Command)
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		done = n > 0
 		return err
 	})
+	return done && err == nil, err
 }
 
 // BeginCIRelease is BeginRelease for a job of CI. The request of the job is what
