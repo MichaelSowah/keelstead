@@ -144,6 +144,29 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
 - **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
 
+### PHP files from GitHub and ZIP files
+
+**New in v0.4.5.** Files arrive from somebody else, so nothing trusts them before they are checked.
+
+- **A helper reads the archive.** systemd starts [one for each archive](../packaging/systemd/keelstead-archive@.service), with a user of its own, no network, no access to the folders of Keelstead, 384 MiB of memory and 10 minutes. The agent sends it the bytes and gets plain entries back: name, kind, runnable or not, size and content.
+- **The agent treats that helper as hostile.** It checks every name, size, link and limit again and writes the files itself, below a new folder that only root can open. It refuses paths that lead out, devices, two names that differ only in capital letters, encrypted archives, more data than declared and links that leave the project.
+- **Limits:** 100 MiB sent, 500 MiB unpacked, 50,000 files, folders 32 deep. The agent checks the free disk space first and keeps the same reserve as for backups.
+- **Left out and named:** `.git`, `node_modules`, `.env` files except `.env.example`, private keys, `auth.json` and `.npmrc`. This finds common mistakes, not every secret. Keep secrets out of the repository.
+- **A ZIP** goes to the agent in pieces and not through the job queue. The agent compares size and SHA-256 at the end. At most two wait on the server, for at most 24 hours.
+- **GitHub:** the agent asks only `api.github.com` and follows to GitHub's own archive address, always over HTTPS and never through a proxy. The commit inside the archive must be the requested one. The API service still has no network.
+- **A check changes nothing that is online.** A deployment uses exactly the files that its review showed. If the source, the PHP image or the folders changed since, it answers `prepared_changed`.
+- **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
+
+### Access secrets
+
+**New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:
+
+- **Add, replace and remove** need the password and a code. So **Remove** also waits until two-factor login is on.
+- **The GitHub token goes only to `api.github.com`,** never to the address of the archive, a log, a job, an answer or a container. GitHub is asked before the token is saved, so a wrong one never replaces one that works. Create a fine-grained token with **Contents: read-only**.
+- **A Composer secret** goes only to the container that installs the packages of a site, and only if the project needs its host. Keelstead cannot test it before that, so its last check shows **none** at first. A host without a token is only allowed for downloads.
+- **While two-factor login is off,** the dashboard refuses to look up or check files with a saved token.
+- **Backups:** a backup of the whole server contains them, encrypted. A backup of one site does not.
+
 ### Private previews
 
 **New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
