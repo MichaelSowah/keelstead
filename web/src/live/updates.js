@@ -9,9 +9,11 @@ import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
+import { leftCheck } from './leftChecks'
+import { updateFiles } from './updateFiles.js'
 import { upgradeStep } from './inventory.js'
 import { publishDialog, publishProblem } from '../publish'
-import { migrationNote, openRequests, releaseDigest, updateView } from '../update'
+import { migrationNote, openRequests, releaseDigest, releaseLabel, updateView } from '../update'
 import { commandResult } from '../commandResults'
 import { commandMessages, upgradeNote } from '../siteMessages'
 import { errors } from './refusals.js'
@@ -190,14 +192,21 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   }
 
   // The form. Leaving the page drops it. Nothing is sent before Deploy update.
-  function open(site, origin = s.area === 'site' && s.page === 'Deployments' ? 'Deployments' : 'Overview') {
+  let wanted
+  function open(site, origin = s.area === 'site' && s.page === 'Deployments' ? 'Deployments' : 'Overview', given = {}) {
     flow.origin = origin
-    flow.plan = null
+    dropPlan()
+    wanted = { site: site.id, ...given }
     void router.push({ name: 'site', params: { id: site.id }, hash: '#deploy-update' })
   }
-  watch(() => [s.login, s.area, route.hash, curr.value], async (_, __, cleanup) => {
+  function dropPlan() {
+    flow.plan?.project?.close()
+    flow.plan = null
+  }
+  const source = () => curr.value?.ops?.source
+  watch(() => [s.login, s.area, route.hash, curr.value, source()?.loading, source()?.unread], async (_, __, cleanup) => {
     const site = curr.value
-    if (s.area !== 'update' || s.login) return (flow.plan = null)
+    if (s.area !== 'update' || s.login) return dropPlan()
     if (!site?.detailLoaded) return
     const [, job, from] = route.hash.split('/')
     if (flow.job !== job) Object.assign(flow, { job, from: validID(from) ? from : '', view: null, problem: '', retry: '' })
@@ -206,15 +215,24 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (job) return progressPage(job, site, flight.signal)
     if (!site.container || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
     if (flow.plan?.a.id === site.id) { flow.plan.a = site; return }
+    // Only the server knows whether this site runs files or an image.
+    if (source()?.loading) return
+    flow.problem = source()?.unread ? 'Could not read the source of this site. Refresh to try again.' : ''
+    if (flow.problem) return
+    const { release, left } = wanted?.site === site.id ? wanted : {}
+    wanted = undefined
+    dropPlan()
     flow.plan = {
-      a: site, kind: 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
+      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
       migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
       // Undefined until the server says which commands are saved.
       commands: undefined, approved: false, canSave: false, set: 0, commandNote: 'Reading the saved commands…', reading: true,
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
+    if (site.project) prepare(plan, release, left || (release ? null : leftCheck(site.id)))
     void savedCommands(plan, flight.signal)
+    if (site.project) return
     try {
       const sources = await readSources(site.id, flight.signal)
       plan.repository = sources.repository
@@ -225,7 +243,23 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       c.lookupFailure(e)
     }
   }, { immediate: true })
-  const lineOf = (x) => [!!x.migration, x.text, x.limit]
+  function prepare(plan, release, left) {
+    const { a } = plan
+    const { serving, backup, set, omit } = left?.form || {}
+    if (serving && typeof serving === 'object') plan.serving = serving
+    if (typeof backup === 'boolean') plan.backup = backup
+    // The same set of commands with the same choice. Another one is shown anew.
+    plan.omitted = Array.isArray(omit) ? { set, omit } : null
+    plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, kept: () => ({ serving: plan.serving, backup: plan.backup,
+      ...(plan.commands ? { set: plan.set, omit: omitted(plan.commands) } : plan.omitted) }) })
+    plan.project.addVariables = (names) => s.projects.addVariables(a, names)
+    plan.version = plan.project.form.version
+    void s.projects.load()
+  }
+  const omitted = (commands) => (commands || []).filter((x) => !x.include && !x.fileCommand).map((x) => x.position)
+  const lineOf = (x) => [!!x.fileCommand, !!x.migration, x.text, x.limit]
+  const folderOf = (x) => x.path + ' ' + x.kind
+  const folders = (rows) => (rows || []).map(folderOf).sort().join('\n')
   // What runs before this version goes online. Everything that is approved is
   // ticked. Without a saved set the older choice for Laravel stays.
   async function savedCommands(plan, signal) {
@@ -233,14 +267,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     try {
       const x = await upgradeStep(await request('environments/' + plan.a.id + '/commands', signal), signal)
       if (signal.aborted) return
-      if (!Array.isArray(x.commands)) throw new Failure()
+      if (!Array.isArray(x.commands) || x.fileCommands && !Array.isArray(x.fileCommands)) throw new Failure()
       plan.set = x.set || 0
       plan.canSave = !x.upgrade
       plan.commandNote = upgradeNote(x.upgrade) || 'No commands saved.'
       plan.approved = x.approved === true
       plan.database = x.database || ''
-      plan.commands = x.upgrade || !plan.set ? undefined : [...(x.migration ? [{ ...x.migration, migration: true, position: 0 }] : []), ...x.commands.map((c, i) => ({ ...c, position: i + 1 }))]
-        .map((c) => ({ ...c, include: plan.approved }))
+      plan.commands = x.upgrade || !plan.set ? undefined : [...(x.fileCommands || []).map((c, i) => ({ ...c, fileCommand: true, position: i + 1 })),
+        ...(x.migration ? [{ ...x.migration, migration: true, position: 0 }] : []), ...x.commands.map((c, i) => ({ ...c, position: i + 1 }))]
+        .map((c) => ({ ...c, include: plan.approved && (c.fileCommand || plan.omitted?.set !== plan.set || !plan.omitted.omit.includes(c.position)) }))
       if (plan.commands?.some((c) => c.migration && c.include)) plan.migrate = plan.backup = true
       else if (plan.commands) plan.migrate = false
     } catch (e) {
@@ -253,14 +288,17 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
     const listed = plan.commands
-    const { digest, image, error } = releaseDigest(plan.source, plan.repository)
-    const label = flow.full ? plan.title.trim() : ''
+    const files = plan.project?.result
+    if (plan.project && !files) return (plan.error = 'Check the files first.')
+    const { digest, image, error } = files ? {} : releaseDigest(plan.source, plan.repository)
+    // The history names a version by its commit or ZIP.
+    const label = files ? releaseLabel(files.commit?.message || files.file) : flow.full ? plan.title.trim() : ''
     const migrate = !listed && flow.full && plan.migrate
-    const omit = (listed || []).filter((x) => !x.include).map((x) => x.position)
+    const omit = omitted(listed)
     const serving = servingChoice(plan.serving)
     if (!plan.retry) {
       if (error) return (plan.error = error)
-      if (flow.full && !label) return (plan.error = 'Enter a release label.')
+      if (!files && flow.full && !label) return (plan.error = 'Enter a release label.')
       if ([...label].length > 128) return (plan.error = 'Use up to 128 characters for the release label.')
       if (serving.error) return (plan.error = serving.error)
       if (migrate && !plan.password) return (plan.error = 'Enter your operator password to run migrations.')
@@ -278,21 +316,28 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       }
       const password = plan.password || entered || ''
       plan.password = ''
-      const id = await send(plan.a, 'update', { digest: resolved, ...(label && { label }), ...serving.values,
+      const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id } : { digest: resolved }), ...(label && { label }), ...serving.values,
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
         // Nothing runs that this form does not show.
-        { check: (x) => JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set) })
+        { check: (x) => (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set) })
       stop()
+      if (files) {
+        // The site has its own copy now. Try again finds the same check.
+        flow.sent = { site: plan.a.id, left: { ...leftCheck(plan.a.id), upload: undefined } }
+        plan.project.discard()
+      }
       await router.replace({ hash: '#deploy-update/' + id })
+      if (files && flow.plan === plan) flow.plan = null
     } catch (e) {
       if (flight.signal.aborted) return
       plan.retry = unanswered(plan.a, 'update')
       // The last migration failed or nobody knows how it ended. That is the
       // only reason why a saved command needs the password again.
       if (e.code === 'review_required' && e.plan?.retryMigration) return (plan.retryMigration = true)
+      if (files && !plan.retry && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) return plan.project.expire(e.code)
       if (e.code === 'stale_plan' && !plan.retry) {
         const { signal } = new AbortController()
-        await Promise.all([savedCommands(plan, signal), c.refresh()])
+        await Promise.all([savedCommands(plan, signal), files && plan.a.ops.folders.load(), c.refresh()])
         return (plan.error = 'This site or its commands changed. Nothing was done. Check the form and try again.')
       }
       plan.error = servingRefusal(e) || (migrate && e.code === 'invalid'
@@ -349,7 +394,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   async function choose(action) {
     const site = curr.value
     if (!site || flow.busy) return
-    if (action === 'again') return open(site, flow.origin)
+    if (action === 'again') return open(site, flow.origin, flow.sent?.site === site.id && flow.sent.left.check ? flow.sent : {})
     if (action === 'job') return router.push('/jobs/' + flow.job)
     if (action === 'overview') return go(flow.origin, site)
     const op = action === 'continue' ? 'activate' : 'discard'

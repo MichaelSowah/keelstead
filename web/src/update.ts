@@ -26,6 +26,9 @@ export function releaseDigest(image: string, repository: string): { digest?: str
   return { digest }
 }
 
+// Printable text of at most 128 characters, as the server takes a label.
+export const releaseLabel = (text: string) => [...text.replace(/[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/gu, ' ').trim()].slice(0, 128).join('').trim()
+
 const labels = {
   backup: 'Backing up the site', download: 'Getting the new version',
   test: 'Testing the update privately', migrate: 'Running database migrations', switch: 'Switching visitors to the update'

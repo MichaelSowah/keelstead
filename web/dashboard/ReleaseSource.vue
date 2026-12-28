@@ -43,8 +43,8 @@ function save(e) {
         >Edit{{ project && !model ? ' · Not connected yet' : '' }}</UButton
       >
     </div>
-    <p v-if="!project">A site made from an image stays one. Create a new site to use files.</p>
-    <p v-else-if="model?.loading">Reading source…</p>
+    <p v-if="model?.loading">Reading source…</p>
+    <p v-else-if="!project">A site made from an image stays one. Create a new site to use files.</p>
     <form v-else-if="draft && model" @submit.prevent="save">
       <fieldset :disabled="model.busy || !!model.locked">
         <label class="taskField"

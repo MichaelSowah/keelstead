@@ -365,3 +365,167 @@ test('put online says when the saved commands are newer', async (t) => {
   await going
   assert.match(x.update.results[shop].text, /The new commands run with the next deployment\.$/)
 })
+
+// A site from files. Its commits, checks and folders are plain data too.
+const [checkID, zipID] = [7, 8].map(uuid)
+const commit = (letter, message) => ({ id: letter.repeat(40), shortId: letter.repeat(7), message, author: 'Sam', at: '2026-12-27T10:00:00Z', url: '', online: false })
+const newest = commit('a', 'Add reviews'), older = commit('b', 'Fix total')
+const checked = (more) => ({ id: checkID, environmentId: shop, source: 'git', state: 'ready', steps: ['get', 'unpack', 'packages'].map((id) => ({ id, state: 'done' })), expiresAt: '2026-12-29T10:00:00Z',
+  phpVersion: '8.5', files: 3, bytes: 30, migrations: [], notices: [], writableFolders: [], commit: newest, ...more })
+async function filesConsole(t, { source = 'git', commits = [newest, older], ...more } = {}) {
+  const store = new Map()
+  globalThis.sessionStorage = new Proxy({}, { ownKeys: () => [...store.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+    get: (_, name) => ({ getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) })[name] })
+  const x = await openConsole(t)
+  Object.assign(x, { store, asked: [], check: checked(), commits, unread: null })
+  const load = async () => { x.loaded = (x.loaded || 0) + 1 }
+  Object.assign(x.site, { type: 0, project: { source, repository: 'team/shop', branch: '', projectFolder: '', version: '8.5' },
+    ops: { source: { loading: false, unread: false }, folders: { rows: [{ path: 'storage', kind: 'kept', bytes: 5 }], load } }, ...more })
+  x.s.projects = { secret: () => false, load() {}, addVariables() {} }
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => url.includes('/files/checks/')
+    ? new Response(JSON.stringify(x.check || { code: 'not_found' }), { status: x.check ? 200 : 404, headers: { 'Content-Type': 'application/json' } }) : given(url)
+  x.c.filesRequest = async (action, id, signal, body) => {
+    x.asked.push([action, body])
+    if (action === 'commits') { if (x.unread) throw x.unread; return { repository: 'team/shop', branch: 'main', items: x.commits, checkedAt: '2026-12-28T10:00:00Z' } }
+    return action === 'check' ? x.check : {}
+  }
+  x.server.plan = (action, body) => ({ project: { id: body.preparedId }, writableFolders: [{ path: 'storage', kind: 'kept' }], ...x.review })
+  x.open = async (given) => {
+    x.flow.open(x.site, 'Overview', given)
+    await until(() => x.router.currentRoute.value.hash === '#deploy-update', 'not opened')
+    await x.visit('update')
+    await until(() => x.update.plan && !x.update.plan.reading, 'no form')
+    return x.update.plan
+  }
+  return x
+}
+
+test('a site from files deploys exactly the files that were checked', async (t) => {
+  const x = await filesConsole(t)
+  x.server.commands = { set: 2, approved: true, database: 'app', fileCommands: [{ text: 'php a', limit: 5 }], migration: { text: 'php m', limit: 5 }, commands: [{ text: 'php b', limit: 5 }] }
+  x.review = { set: 2, commands: [{ fileCommand: true, text: 'php a', limit: 5 }, { migration: true, text: 'php m', limit: 5 }, { text: 'php b', limit: 5 }] }
+  const plan = await x.open()
+  const m = plan.project
+  await until(() => m.checked, 'no commits')
+  assert.deepEqual([m.form.commit, m.commits.length, x.asked], [newest.id, 2, [['commits', {}]]])
+  assert.deepEqual(plan.commands.map((c) => [!!c.fileCommand, c.position, c.include]), [[true, 1, true], [false, 0, true], [false, 1, true]])
+  await x.update.deploy()
+  assert.equal(plan.error, 'Check the files first.')
+  await m.check()
+  assert.deepEqual(x.asked.at(-1), ['check', { source: 'git', commit: newest.id, phpVersion: '8.5' }])
+  plan.commands[2].include = false
+  await x.update.deploy({ password: 'x' })
+  assert.deepEqual(x.server.updates[0], { preparedId: checkID, label: 'Add reviews', backup: true, omit: [1] })
+  assert.match(x.router.currentRoute.value.hash, /^#deploy-update\/4/)
+  // The check has done its work. Trying again finds it.
+  assert.deepEqual([x.update.plan, x.store.size], [null, 0])
+  x.job(restart, 'update', 'failed', { resultCode: 'checks_failed' })
+  await x.update.choose('again')
+  await until(() => x.update.plan?.project?.result, 'the check is not there')
+  assert.equal(x.update.plan.project.form.commit, newest.id)
+})
+
+test('an update that was left is found with its choices', async (t) => {
+  const x = await filesConsole(t)
+  x.server.commands = { set: 2, approved: true, migration: null, commands: [{ text: 'php b', limit: 5 }, { text: 'php c', limit: 5 }] }
+  const plan = await x.open()
+  await until(() => plan.project.checked, 'no commits')
+  plan.project.form.commit = older.id
+  x.check = checked({ commit: older })
+  await plan.project.check()
+  plan.commands[1].include = false
+  plan.serving = { healthPath: '/up' }
+  plan.backup = true
+  await x.visit('site')
+  assert.equal(x.update.plan, null)
+  // The branch went on. The chosen commit stays, and its check with it.
+  x.commits = [newest, older]
+  x.asked.length = 0
+  const again = await x.open()
+  await until(() => again.project.checked && again.project.result, 'not found again')
+  assert.deepEqual([again.project.form.commit, again.project.commits.map((c) => c.message)], [older.id, ['Fix total', 'Add reviews']])
+  assert.deepEqual([again.commands.map((c) => c.include), { ...again.serving }, again.backup], [[true, false], { healthPath: '/up' }, true])
+  assert.deepEqual(x.asked, [['commits', {}]])
+  // Another set of commands is shown anew.
+  await x.visit('site')
+  x.server.commands.set = 3
+  assert.deepEqual((await x.open()).commands.map((c) => c.include), [true, true])
+})
+
+test('files that no longer fit ask for another check, and other folders are shown first', async (t) => {
+  const x = await filesConsole(t)
+  const plan = await x.open()
+  const m = plan.project
+  await until(() => m.checked, 'no commits')
+  await m.check()
+  x.review = { writableFolders: [{ path: 'storage', kind: 'version' }] }
+  await x.update.deploy()
+  assert.match(plan.error, /Nothing was done/)
+  assert.equal(x.loaded, 1)
+  x.review = { project: { id: zipID } }
+  await x.update.deploy()
+  assert.match(plan.error, /Nothing was done/)
+  x.review = {}
+  x.server.refuses = 'prepared_changed'
+  plan.error = ''
+  await x.update.deploy()
+  assert.deepEqual([plan.error, m.error.code, m.result], ['', 'prepared_changed', null])
+  assert.equal(x.server.sent.length, 1)
+})
+
+test('a commit of the history stays chosen, and a private repository says so', async (t) => {
+  const x = await filesConsole(t, { source: 'files' })
+  const release = { rev: 3, title: 'Old total', publishedAt: '2026-12-20T10:00:00Z', commit: { id: 'c'.repeat(40), shortId: 'ccccccc' } }
+  const m = (await x.open({ release })).project
+  await until(() => m.checked, 'no commits')
+  await m.refresh()
+  assert.deepEqual(x.asked, [['commits', {}], ['commits', { now: true }]])
+  assert.deepEqual([m.form.source, m.form.commit, m.commits[0].message, m.commits.length], ['git', release.commit.id, 'Old total', 3])
+  x.unread = new Failure(404, 'not_found')
+  await m.refresh()
+  assert(m.privateMissing && !m.refreshing && m.commits.length === 3)
+  await x.visit('site')
+  x.site.project.source = 'git'
+  const zip = (await x.open({ release: { rev: 2, file: 'shop.zip' } })).project
+  assert.deepEqual([zip.form.source, zip.form.file, zip.commits], ['files', '', []])
+})
+
+test('the source must be known before the form is there', async (t) => {
+  const x = await filesConsole(t)
+  x.site.ops.source.loading = true
+  x.flow.open(x.site)
+  await until(() => x.router.currentRoute.value.hash === '#deploy-update', 'not opened')
+  await x.visit('update')
+  assert.equal(x.update.plan, null)
+  Object.assign(x.site.ops.source, { loading: false, unread: true })
+  await nextTick()
+  assert.match(x.update.problem, /Could not read the source/)
+  x.site.ops.source.unread = false
+  await until(() => x.update.plan?.project, 'no form')
+  assert.equal(x.update.problem, '')
+})
+
+test('the history wins over a check that was left', async (t) => {
+  const x = await filesConsole(t)
+  x.store.set('keelstead.files.' + shop, JSON.stringify({ check: checkID, form: { source: 'git', commit: newest } }))
+  const m = (await x.open({ release: { rev: 2, file: 'shop.zip' } })).project
+  await new Promise((done) => setTimeout(done, 20))
+  assert.deepEqual([m.form.source, m.result, m.busy], ['files', null, false])
+})
+
+test('trying a ZIP again needs no archive, and commands that nobody approved stay out', async (t) => {
+  const x = await filesConsole(t)
+  x.server.commands = { set: 1, approved: false, fileCommands: [{ text: 'php a', limit: 5 }], migration: null, commands: [{ text: 'php b', limit: 5 }] }
+  x.review = { commands: [{ fileCommand: true, text: 'php a', limit: 5 }, { text: 'php b', limit: 5 }] }
+  x.store.set('keelstead.files.' + shop, JSON.stringify({ check: checkID, form: { source: 'files', file: 'shop.zip' }, upload: { id: zipID, size: 30 } }))
+  x.check = checked({ source: 'files', commit: undefined, fileName: 'shop.zip' })
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => url.includes('/files/uploads/') ? new Response(JSON.stringify({ id: zipID, name: 'shop.zip', size: 30, sent: 30, state: 'done', pieceSize: 30, next: 1, expiresAt: '2026-12-29T10:00:00Z' })) : given(url)
+  const plan = await x.open()
+  await until(() => plan.project.result, 'not found again')
+  await x.update.deploy()
+  assert.deepEqual(x.server.updates[0], { preparedId: checkID, label: 'shop.zip', omit: [1] })
+  assert.deepEqual(x.asked, [['cancel', {}]])
+  assert.equal(x.update.sent.left.upload, undefined)
+})

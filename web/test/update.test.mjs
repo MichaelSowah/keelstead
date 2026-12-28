@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { needs, releaseDigest, updateView, validStages } from '../src/update.ts'
+import { needs, releaseDigest, releaseLabel, updateView, validStages } from '../src/update.ts'
 import { jobName, jobResult, waitReasons } from '../src/presentation.ts'
 import { deploymentActions } from '../src/api.ts'
 
@@ -202,4 +202,9 @@ test('continuing and keeping the current version end with a clear result', () =>
   assert.equal(run('restart', 'cancelled').text, 'The restart was cancelled.')
   assert.match(run('restart', 'failed', { resultCode: 'worker_drain_pending' }).text, /A worker is still finishing a job\. Nothing was switched\. Activate or discard the waiting copy/)
   assert.doesNotMatch(run('start', 'failed').text, /still on revision/)
+})
+
+test('a commit message becomes a label that the server takes', () => {
+  assert.equal(releaseLabel('Fix the cart\n\nMore\u202e'), 'Fix the cart  More')
+  assert.equal([...releaseLabel('é😀'.repeat(100))].length, 128)
 })

@@ -83,12 +83,21 @@ export const workerMessages: Record<string, string> = {
   stale_plan: 'The site changed. Review this group again.',
   needs_32: needs32
 }
+const changed = { stale_plan: 'The site changed. Nothing was done. Try again.' }
+export const sourceMessages: Record<string, string> = {
+  invalid: 'The server did not accept this source. Check the repository, the branch and the project folder.', ...changed
+}
+export const folderMessages: Record<string, string> = {
+  invalid: 'The server did not accept these folders. Check each path.', not_found: 'This folder has no data any more. Refresh the page.', ...changed
+}
 export function siteMessages(operation: string): Record<string, string> {
   return /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages
       : operation === 'commands-save' ? commandMessages
         : operation.startsWith('cron') ? cronMessages
-          : operation === 'worker-save' ? workerMessages : {}
+          : operation === 'worker-save' ? workerMessages
+            : operation === 'source-save' ? sourceMessages
+              : ['folders-save', 'folder-delete'].includes(operation) ? folderMessages : {}
 }
 // Codes that say the same wherever they come from. The others need their screen.
 const { value_too_large: _a, invalid: _b, stale_plan: _c, ...commands } = commandMessages

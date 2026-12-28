@@ -36,7 +36,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
   }
   const record = (extra) => keepOps({ id: shop, name: 'shop.test', rev: 7, type: 0, container: true, staging: false, detailLoaded: true, db: [], settings: {}, workers: [], ...more, ...extra })
   const curr = ref(record())
-  const s = reactive({ login: false, sid: shop, area: 'site', page })
+  const s = reactive({ login: false, sid: shop, area: 'site', page, projects: {} })
   const c = {
     used: ref(0), site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
     async refresh() { this.refreshed++; curr.value = record() },
@@ -247,7 +247,7 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   await r.apply(9)
   assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
   // Once at the start, once after the lines were out of date, once at the end.
-  assert.equal(api.reads.length, 3)
+  assert.equal(api.reads.filter((path) => path === 'routing').length, 3)
   // The page saves the document it was given again, and reads the site again.
   r.save(JSON.parse(JSON.stringify(r.draft)))
   curr.value = { ...curr.value, detailLoaded: false }
@@ -442,6 +442,29 @@ test('saving commands asks for the password, sends plain lines and runs nothing'
   await m.save({ set: 3, migration: null, commands: [], password: 'long password' })
   assert.match(m.error, /changed\. Review/)
 })
+test('the commands of a site from files come with those that create files', async (t) => {
+  const { s, api, ops } = await openConsole(t, 'Deployments', { commands: saved({ fileCommands: [line('php artisan package:discover'), line('gone', 5, true)] }) })
+  const m = ops.commands
+  await settled(() => !m.loading)
+  assert.deepEqual([m.fileCommands.map((c) => c.text), m.inspect('gone')], [['php artisan package:discover', 'gone'], true])
+  api.plans['commands-save'] = ({ commandSet }) => ({ ...asks, set: 3, commands: [{ fileCommand: true, text: 'gone', missing: true, position: 1 }, ...commandSet.commands.map((c) => ({ ...c, position: 1, missing: false }))] })
+  m.inspect('php8')
+  await wait(750)
+  assert.equal(m.inspect('php8'), false)
+  api.sent = []
+  await m.save({ set: 3, fileCommands: [{ ...line('php a'), extra: 1 }], migration: null, commands: [], password: 'x' })
+  assert.deepEqual(api.sent[0][1], { commandSet: { fileCommands: [{ text: 'php a', limit: 5 }], migration: null, commands: [] } })
+  // An image has none, and saving does not invent any.
+  api.answers.commands = saved()
+  api.sent = []
+  await m.save({ set: 3, migration: null, commands: [], password: 'x' })
+  assert.deepEqual([m.fileCommands, api.sent[0][1]], [undefined, { commandSet: { migration: null, commands: [] } }])
+  s.login = true
+  await nextTick()
+  const wrong = await openConsole(t, 'Deployments', { commands: saved({ fileCommands: 'php' }) })
+  await settled(() => !wrong.ops.commands.loading)
+  assert(wrong.ops.commands.locked)
+})
 test('a program is looked up once, and never during a change', async (t) => {
   const { api, ops } = await openConsole(t, 'Deployments', { commands: saved({ commands: [line('gone --all', 5, true)] }) })
   const m = ops.commands
@@ -616,4 +639,99 @@ test('a worker group is saved from its form, and an own command needs the passwo
   assert.equal(w.error, '')
   await w.save({ group: 'taken', replicas: 1, drainSeconds: 20, definitionId: 'app-worker-v1' })
   assert.equal(w.done, 'Worker group saved.')
+})
+
+const project = (more = {}) => ({ source: { repository: 'team/shop', branch: 'main', projectFolder: 'api' }, phpVersions: ['8.4', '8.5'], phpVersion: '8.4', checks: [], ...more })
+const folder = (path, more = {}) => ({ path, kind: 'kept', leaveOut: [], bytes: 5, used: true, public: false, ...more })
+test('a site from files says so, and keeps that while it is read again', async (t) => {
+  const { c, curr, api, ops } = await openConsole(t, 'Deployments', { files: project({ newerImage: { from: '8.4.1', to: '8.4.2' } }) })
+  await settled(() => !ops.source.loading)
+  assert.deepEqual({ ...curr.value.project }, { source: 'git', repository: 'team/shop', branch: 'main', projectFolder: 'api', version: '8.4' })
+  assert.deepEqual([curr.value.version, { ...curr.value.newerImage }], ['8.4', { from: '8.4.1', to: '8.4.2' }])
+  api.answers.files = new Failure(503, 'unavailable')
+  curr.value = { ...curr.value, detailLoaded: false }
+  await nextTick()
+  await c.refresh()
+  await wait(20)
+  assert.deepEqual([curr.value.project.repository, ops.source.unread], ['team/shop', false])
+})
+test('a site from an image has no project, and an unread one is unknown', async (t) => {
+  const image = await openConsole(t, 'Deployments', { files: project({ reason: 'files_image' }) })
+  await settled(() => !image.ops.source.loading)
+  assert.deepEqual([image.curr.value.project, image.ops.source.unread, image.ops.folders.root], [undefined, false, ''])
+  image.s.login = true
+  await nextTick()
+  const lost = await openConsole(t, 'Deployments')
+  await settled(() => !lost.ops.source.loading)
+  assert.deepEqual([lost.curr.value.project, lost.ops.source.unread], [undefined, true])
+  lost.s.login = true
+  await nextTick()
+  const node = await openConsole(t, 'Deployments', {}, { type: 3 })
+  assert.deepEqual([node.ops.source, node.ops.folders], [undefined, undefined])
+})
+test('a new source needs the password and is read again', async (t) => {
+  const { api, ops } = await openConsole(t, 'Deployments', { files: project() })
+  const m = ops.source
+  await settled(() => !m.loading)
+  api.plans['source-save'] = () => asks
+  api.answers.files = project({ source: { repository: '', branch: '' } })
+  await m.save({ source: 'files', repository: 'team/shop', branch: 'main', projectFolder: '/api/', password: 'long password' })
+  assert.deepEqual(api.sent[0][1], { source: { repository: '', branch: '', projectFolder: '' } })
+  assert.deepEqual(api.sent.map(([a]) => a), ['source-save', 'reauth!', 'source-save!'])
+  assert.deepEqual([m.done, m.project.source], ['Source saved. Your online version is unchanged.', 'files'])
+  assert(!JSON.stringify(m).includes('long password'))
+  m.edit()
+  assert.equal(m.done, '')
+  await m.save({ source: 'git', repository: 'https://github.com/team/shop.git', branch: ' ', projectFolder: '/api/', password: 'x' })
+  assert.deepEqual(api.sent[3][1], { source: { repository: 'team/shop', branch: '', projectFolder: 'api' } })
+  api.refuse['source-save'] = new Failure(400, 'invalid', 0, '', 'branch')
+  await m.save({ source: 'git', repository: 'team/shop', branch: 'a b', projectFolder: '', password: 'x' })
+  assert.match(m.error, /Check the repository, the branch/)
+})
+test('writable folders are saved without a password, and data is deleted with it', async (t) => {
+  const rows = [folder('storage', { leaveOut: ['logs'], public: true }), folder('cache', { kind: 'version', bytes: null })]
+  const { api, ops } = await openConsole(t, 'Settings', { folders: { root: 'public', folders: rows, unused: [{ path: 'old<b>', bytes: null, used: false }] } })
+  const m = ops.folders
+  await settled(() => !m.loading)
+  assert.deepEqual([m.root, m.rows.map((r) => [r.path, r.kind, r.bytes, r.public]), { ...m.unused[0] }], ['public', [['storage', 'kept', 5, true], ['cache', 'version', null, false]], { path: 'old<b>', bytes: null, used: false }])
+  await m.save([...m.rows, { path: '/media/', kind: 'kept', leaveOut: [], bytes: 0 }])
+  assert.deepEqual(api.sent[0][1], { folders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }, { path: 'cache', kind: 'version' }, { path: 'media', kind: 'kept' }] })
+  assert.deepEqual([api.sent.length, m.done], [2, 'Saved. Used with the next deployment.'])
+  m.close()
+  assert.equal(m.done, '')
+  api.plans['folder-delete'] = () => asks
+  await m.deleteData({ path: 'old', password: 'long password' })
+  assert.deepEqual([api.sent[2][1], m.done], [{ path: 'old' }, 'Folder data deleted.'])
+  assert.equal(api.reads.filter((x) => x === 'folders').length, 3)
+  api.refuse['folder-delete'] = new Failure(404, 'not_found')
+  await m.deleteData({ path: 'old', password: 'long password' })
+  assert.equal(m.error, 'This folder has no data any more. Refresh the page.')
+  for (const [code, want] of [['writable_waiting', /waits to go online/], ['writable_used', /can still start/], ['writable_new_code', /./]]) {
+    api.refuse['folders-save'] = new Failure(409, code)
+    await m.save(m.rows)
+    assert.match(m.error, want)
+    assert(!m.error.includes(code))
+  }
+})
+test('opening or closing a form during its save still shows how that ended', async (t) => {
+  const { ops } = await openConsole(t, 'Deployments', { files: project(), folders: { root: 'public', folders: [folder('storage')], unused: [] } })
+  await settled(() => !ops.source.loading)
+  const saved = ops.source.save({ source: 'files', repository: '', branch: '', projectFolder: '' })
+  assert.equal(ops.source.busy, true)
+  ops.source.edit()
+  await saved
+  assert.equal(ops.source.done, 'Source saved. Your online version is unchanged.')
+  await ops.folders.load()
+  const kept = ops.folders.save([folder('storage')])
+  assert.equal(ops.folders.busy, true)
+  ops.folders.close()
+  await kept
+  assert.equal(ops.folders.done, 'Saved. Used with the next deployment.')
+})
+test('folders that could not be read stay closed', async (t) => {
+  const { api, ops } = await openConsole(t, 'Settings', { folders: { folders: [{ path: 'x' }], unused: [] } })
+  await settled(() => !ops.folders.loading)
+  assert.match(ops.folders.locked, /Could not read the writable folders/)
+  await ops.folders.save([])
+  assert.equal(api.sent.length, 0)
 })

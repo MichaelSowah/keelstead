@@ -502,7 +502,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   provide('deploymentFailure', c.lookupFailure)
   const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action, candidate) => review(site, action, candidate),
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
-  siteProjects({ s, c })
+  siteProjects({ s, c, go: (...args) => go(...args) })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })

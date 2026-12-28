@@ -87,7 +87,7 @@ function choose(e) {
                 >Check for changes</UButton
               ><small>{{ checkedTime(model.checked) }}</small>
             </div>
-            <p v-if="!model.commits.some((c) => !c.online)">No changes since the version that is online.</p>
+            <p v-if="model.checked && !model.commits.some((c) => !c.online)">No changes since the version that is online.</p>
             <div class="commitList">
               <label v-for="c in model.commits.filter((c) => !c.online).slice(0, 100)" :key="c.id">
                 <input type="radio" v-model="form.commit" :value="c.id" name="commit" />

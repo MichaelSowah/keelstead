@@ -10,14 +10,15 @@ export function siteCommands({ change, use, read, programs }) {
   function create(site) {
     if (!site.container) return
     const m = reactive({
-      loading: true, set: undefined, approved: true, migration: null, commands: [], locked: '', busy: false, error: '', done: '',
+      // Only a site from files has fileCommands, even if the list is empty.
+      loading: true, set: undefined, approved: true, fileCommands: undefined, migration: null, commands: [], locked: '', busy: false, error: '', done: '',
       inspect: (program) => !m.locked && programs.of(site.id).inspect(program),
       edit() { if (!m.busy) use(m); m.error = m.done = '' },
-      async save({ set, migration, commands, password }) {
+      async save({ set, fileCommands, migration, commands, password }) {
         if (m.locked) return
         const ok = await change({ id: site.id, ...m.site }, m, {
           action: 'commands-save', password, done: 'Commands saved. Nothing ran.',
-          selection: { commandSet: { migration: migration && plain(migration), commands: commands.map(plain) } },
+          selection: { commandSet: { ...(fileCommands && { fileCommands: fileCommands.map(plain) }), migration: migration && plain(migration), commands: commands.map(plain) } },
           accept: (plan) => (plan.set || 0) === set
         })
         if (ok !== undefined) await load(site, m)
@@ -30,9 +31,9 @@ export function siteCommands({ change, use, read, programs }) {
     try {
       const x = await read(site, 'commands', 'commands')
       if (!x) return
-      if (!Array.isArray(x.commands)) throw new Failure()
-      programs.of(site.id).learn([x.migration, ...x.commands])
-      Object.assign(m, { loading: false, locked: upgradeNote(x.upgrade), approved: x.upgrade || !x.set || x.approved, migration: x.migration, commands: x.commands, set: x.set })
+      if (!Array.isArray(x.commands) || x.fileCommands && !Array.isArray(x.fileCommands)) throw new Failure()
+      programs.of(site.id).learn([...(x.fileCommands || []), x.migration, ...x.commands])
+      Object.assign(m, { loading: false, locked: upgradeNote(x.upgrade), approved: x.upgrade || !x.set || x.approved, fileCommands: x.fileCommands, migration: x.migration, commands: x.commands, set: x.set })
     } catch {
       if (m.loading) Object.assign(m, { loading: false, set: 0, locked: unread })
       else m.error ||= unread

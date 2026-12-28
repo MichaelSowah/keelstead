@@ -172,7 +172,7 @@ export default {
           Edit
         </UButton>
       </div>
-      <WritableFolders v-if="title==='Runtime' && curr.type===0 && (curr.project||!s.projects)" settings :sample="!s.live" :root="curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
+      <WritableFolders v-if="title==='Runtime' && curr.type===0 && (curr.project||!s.projects)" settings :sample="!s.live" :root="curr.ops?.folders?.root??curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
       <template v-if="editing?.key === title">
         <form class="editArea" @submit.prevent="saveEdit" @keydown.esc.stop="editing = null" autocomplete="off">
           <p v-if="editing.text">{{ editing.text }}</p>

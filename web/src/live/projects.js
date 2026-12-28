@@ -8,13 +8,18 @@ import { secretDialog } from './secrets.js'
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase()
 
-export function siteProjects({ s, c }) {
+export function siteProjects({ s, c, go }) {
   let reading, work, shown = 0
   const p = reactive({
     github: [], composer: [], loading: false, error: '', locked: '', lockCommand: '', dialog: null,
     // Without two-factor login the server does not use a saved token.
     secret: (owner) => !!s.access?.enabled && p.github.some((r) => same(r.owner, owner)),
-    load, open, submit
+    load, open, submit,
+    source: (site, fields) => site.ops.source.save(fields),
+    async addVariables(site, names) {
+      await go('Settings', site, 'Environment')
+      s.flow.editVariable(site, undefined, false, names)
+    }
   })
   s.projects = p
 

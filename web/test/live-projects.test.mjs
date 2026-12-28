@@ -169,3 +169,10 @@ test('of two windows only the last one opens', async (t) => {
   await first
   assert.equal(p.dialog.kind, 'composer')
 })
+
+test('the source of a site is saved by its own form', (t) => {
+  const { p } = openConsole(t)
+  const sent = []
+  p.source({ ops: { source: { save: (x) => sent.push(x) } } }, { source: 'files' })
+  assert.deepEqual(sent, [{ source: 'files' }])
+})

@@ -6,7 +6,7 @@ const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as numb
 const when = (s: unknown): s is string => typeof s === 'string' && !Number.isNaN(Date.parse(s))
 // Control characters could hide a part of a name.
 const shown = (s: string, max = 1024) => s.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '�').slice(0, max)
-const text = (s: unknown, max?: number) => typeof s === 'string' ? shown(s, max) : ''
+export const asText = (s: unknown, max?: number) => typeof s === 'string' ? shown(s, max) : ''
 
 // What an administrator runs as root: a command of Keelstead, or the start of
 // one of its services.
@@ -34,13 +34,23 @@ export function validRefusal(data: any): FileRefusal | undefined {
   if (typeof data.output === 'string' && data.output) out.output = data.output.slice(-65536)
   if (!Object.keys(out).length) return
   if (rootCommand(data.command)) out.command = data.command
-  return { code: text(data.code, 64), ...out }
+  return { code: asText(data.code, 64), ...out }
 }
 
 export interface Commit { id: string; shortId: string; message: string; author: string; at: string; url: string; online: boolean }
 export const validCommit = (c: Commit) => !!c && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(c.id) && !!c.shortId && c.id.startsWith(c.shortId) &&
   [c.message, c.author, c.at, c.url].every(s => typeof s === 'string') && typeof c.online === 'boolean'
 export const commitView = (c: Commit) => ({ ...c, message: shown(c.message.split('\n')[0]), author: shown(c.author, 256) })
+
+// What a version from files runs: a ZIP or a commit, and its PHP version.
+export interface Code { files: string; origin: 'zip' | 'github' | 'ci'; revision?: string; name?: string; phpVersion?: string }
+export const validCode = (c: Code) => !!c && typeof c.files === 'string' && ['zip', 'github', 'ci'].includes(c.origin) &&
+  [c.revision, c.name, c.phpVersion].every(s => s === undefined || typeof s === 'string')
+// As the history names it. A version from CI is sent again by CI.
+export const codeView = (c?: Code) => !c ? {} : { version: asText(c.phpVersion, 16),
+  ...(c.origin === 'zip' && { file: asText(c.name) || 'ZIP archive' }),
+  ...(c.origin === 'github' && c.revision && { commit: { id: c.revision, shortId: asText(c.revision, 7) }, repository: asText(c.name) }) }
+export const codeLabel = (c: Code) => [asText(c.name), asText(c.revision, 7), c.phpVersion && 'PHP ' + asText(c.phpVersion, 16)].filter(Boolean).join(' · ')
 
 export interface Folder { path: string; kind: 'kept' | 'version'; leaveOut?: string[] }
 export interface Line { text: string; limit: number }
@@ -75,7 +85,7 @@ export const folderRow = (f: Folder) => ({ path: shown(f.path), kind: f.kind, le
 export function checkError(r: { code: string; command?: string } | undefined, about: { repository?: string; branch?: string } = {}) {
   const { code: _, found, until, needs, version, ...rest }: Partial<FileRefusal> = validRefusal(r) || {}
   return {
-    code: text(r?.code, 64) || 'unavailable', ...rest, ...(rootCommand(r?.command) && { command: r.command }),
+    code: asText(r?.code, 64) || 'unavailable', ...rest, ...(rootCommand(r?.command) && { command: r.command }),
     measured: found, retryAt: until, version: needs, packageVersion: version,
     owner: (about.repository || '').split('/')[0], branch: about.branch || ''
   }
@@ -83,7 +93,7 @@ export function checkError(r: { code: string; command?: string } | undefined, ab
 export function checkResult(x: FileCheck) {
   const d = x.detected
   return {
-    id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: text(x.fileName, 255),
+    id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
     migrations: x.migrations.map(s => shown(s)),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
@@ -103,10 +113,36 @@ const validAccess = (a: Access) => !!a && validID(a.id) && ['github', 'composer'
 export function accessRows(x: { items?: Access[]; upgrade?: string }) {
   if (!Array.isArray(x?.items) || !x.items.every(validAccess)) throw new Failure()
   const rows = (kind: string) => x.items!.filter(a => a.kind === kind).map(a => ({
-    id: a.id, [kind === 'github' ? 'owner' : 'host']: shown(a.name, 255), username: text(a.username, 255), onlyHost: kind === 'composer' && !a.token,
+    id: a.id, [kind === 'github' ? 'owner' : 'host']: shown(a.name, 255), username: asText(a.username, 255), onlyHost: kind === 'composer' && !a.token,
     createdAt: a.savedAt, lastCheck: a.checkedAt || '', sites: a.sites.map(s => shown(s, 255))
   }))
   return { github: rows('github'), composer: rows('composer'), command: rootCommand(x.upgrade) ? x.upgrade : '' }
+}
+
+// The source of a site, its folders and the commits of its branch.
+export function siteFiles(x: any) {
+  if (!x || !texts(x.phpVersions) || typeof x.phpVersion !== 'string' || !Array.isArray(x.checks)) throw new Failure()
+  const { from, to } = x.newerImage || {}
+  const { repository, branch, projectFolder } = x.source || {}
+  return {
+    // Empty for a site that takes files.
+    reason: asText(x.reason, 64), versions: x.phpVersions as string[], version: x.phpVersion as string,
+    newerImage: from && to ? { from: shown(from, 32), to: shown(to, 32) } : null,
+    source: { source: repository ? 'git' : 'files', repository: asText(repository, 255), branch: asText(branch, 255), projectFolder: asText(projectFolder) }
+  }
+}
+const size = (n: unknown) => n === null || count(n)
+export function folderList(x: any) {
+  if (!Array.isArray(x?.folders) || !x.folders.every((f: any) => validFolderRow(f) && size(f.bytes)) || !Array.isArray(x.unused) || !x.unused.every((f: any) => typeof f?.path === 'string' && size(f.bytes))) throw new Failure()
+  return {
+    root: asText(x.root),
+    rows: x.folders.map((f: any) => ({ ...folderRow(f), bytes: f.bytes as number | null, used: !!f.used, public: !!f.public })),
+    unused: x.unused.map((f: any) => ({ path: shown(f.path), bytes: f.bytes as number | null, used: !!f.used }))
+  }
+}
+export function commitList(x: any) {
+  if (typeof x?.repository !== 'string' || !Array.isArray(x.items) || !x.items.every(validCommit) || !when(x.checkedAt)) throw new Failure()
+  return { commits: (x.items as Commit[]).map(commitView), checked: x.checkedAt as string }
 }
 
 // Why a request about files did not work, for the same component.

@@ -13,7 +13,8 @@ export function programs({ c, still }) {
       const flight = new AbortController()
       try {
         const plan = await c.applicationRequest('commands-save', id, flight.signal, { commandSet: { migration: null, commands: [{ text: quoted([program]), limit: 1 }] } })
-        missing[program] = !!plan.commands?.[0]?.missing
+        // A site from files also names its saved commands for files, and first.
+        missing[program] = !!plan.commands?.findLast((x) => !x.fileCommand)?.missing
       } catch { missing[program] = false } // It is only a hint.
     }
     return states[id] = {

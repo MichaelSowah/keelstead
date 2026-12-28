@@ -74,7 +74,7 @@ function stage() {
       <template v-if="plan.project">
         <ProjectFiles update :form="plan.project.form" :model="plan.project" @check="plan.project.check" @stop="plan.project.stop" @refresh="plan.project.refresh" @upload="plan.project.send" @cancel-upload="plan.project.cancelUpload" @reset="plan.project.reset" @add-token="s.projects.open" @add-variables="plan.project.addVariables($event)"/>
         <div v-if="plan.project.result" class="taskReview">
-          <strong>PHP {{plan.version}} · {{a.settings['Root directory']}}</strong>
+          <strong>PHP {{plan.version}} · {{a.ops?.folders?.root??a.settings['Root directory']}}</strong>
           <p v-if="!a.ops?.folders">Writable folders · Not connected yet</p>
           <p v-for="row in a.ops?.folders?.rows">{{row.path}} · {{row.kind==='kept'?'Kept':'New for each version'}}</p>
         </div>
