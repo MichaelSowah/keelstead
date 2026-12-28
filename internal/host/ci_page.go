@@ -153,15 +153,22 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	if out.Host != "" && look.HostKey != "" {
 		known = sshkeys.KnownHosts(out.Host, out.Port, look.HostKey)
 	}
-	out.Values = []management.CIValue{
-		{Name: "DEPLOY_HOST", Kind: "variable", Value: out.Host},
-		{Name: "DEPLOY_PORT", Kind: "variable", Value: strconv.Itoa(out.Port)},
-		{Name: "IMAGE_REPOSITORY", Kind: "variable", Value: s.Repository},
-		{Name: "DEPLOY_KEY", Kind: "secret"},
-		{Name: "DEPLOY_KNOWN_HOSTS", Kind: "secret", Value: known},
+	files := out.Kind == "files"
+	values := func(inRepository bool) (list []management.CIValue) {
+		add := func(name, kind, value string) {
+			list = append(list, management.CIValue{Name: templates.Name(name, s.Domain, inRepository), Kind: kind, Value: value})
+		}
+		add("DEPLOY_HOST", "variable", out.Host)
+		add("DEPLOY_PORT", "variable", strconv.Itoa(out.Port))
+		if !files {
+			add("IMAGE_REPOSITORY", "variable", s.Repository)
+		}
+		add("DEPLOY_KEY", "secret", "")
+		add("DEPLOY_KNOWN_HOSTS", "secret", known)
+		return list
 	}
-	if out.Kind == "files" {
-		out.Values = slices.DeleteFunc(out.Values, func(v management.CIValue) bool { return v.Name == "IMAGE_REPOSITORY" })
+	out.Values, out.Repository = values(false), &management.CIForm{Values: values(true)}
+	if files {
 		out.Environment = s.Domain
 		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image}
 		if templates.SafeBranch(source.Branch) {
@@ -171,17 +178,24 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		}
 		if text, ok := v.Workflow(); ok {
 			out.Workflow, out.WorkflowPath = text, v.Path()
+			v.InRepository = true
+			out.Repository.Workflow, _ = v.Workflow()
+			out.Repository.WorkflowPath = v.Path()
 		} else if s.Active.ID != "" {
 			out.WorkflowReason = management.CIProjectFolder
 		}
 		return out, nil
 	}
+	out.Environment = "production"
 	v := templates.Image{Domain: s.Domain, Runtime: ciRuntime(s), Health: s.Health, Port: s.Port}
 	if text, ok := v.Workflow(); ok {
-		out.Workflow, out.WorkflowPath = text, templates.WorkflowPath
+		out.Workflow, out.WorkflowPath = text, v.Path()
+		v.InRepository = true
+		out.Repository.Workflow, _ = v.Workflow()
+		out.Repository.WorkflowPath = v.Path()
 	}
-	files, err := templates.BuildFiles()
-	for _, f := range files {
+	build, err := templates.BuildFiles()
+	for _, f := range build {
 		out.Files = append(out.Files, management.CIFile{Path: f.Path, Text: f.Text})
 	}
 	return out, err

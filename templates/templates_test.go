@@ -29,10 +29,10 @@ func TestImageWorkflow(t *testing.T) {
 		t.Fatal("a key in the workflow")
 	}
 	for _, bad := range []Image{
-		{"shop.example\n", "php84", "/up", 80}, {"a b", "php84", "/up", 80}, {"${{ secrets.X }}", "php84", "/up", 80},
-		{"shop.example", "ruby", "/up", 80}, {"shop.example", "", "/up", 80},
-		{"shop.example", "php84", "/up'}}", 80}, {"shop.example", "php84", "/$(id)", 80}, {"shop.example", "php84", "", 80},
-		{"shop.example", "php84", "/up", 0}, {"shop.example", "php84", "/up", 65536},
+		{Domain: "shop.example\n", Runtime: "php84", Health: "/up", Port: 80}, {Domain: "a b", Runtime: "php84", Health: "/up", Port: 80}, {Domain: "${{ secrets.X }}", Runtime: "php84", Health: "/up", Port: 80},
+		{Domain: "shop.example", Runtime: "ruby", Health: "/up", Port: 80}, {Domain: "shop.example", Runtime: "", Health: "/up", Port: 80},
+		{Domain: "shop.example", Runtime: "php84", Health: "/up'}}", Port: 80}, {Domain: "shop.example", Runtime: "php84", Health: "/$(id)", Port: 80}, {Domain: "shop.example", Runtime: "php84", Health: "", Port: 80},
+		{Domain: "shop.example", Runtime: "php84", Health: "/up", Port: 0}, {Domain: "shop.example", Runtime: "php84", Health: "/up", Port: 65536},
 	} {
 		if text, ok := bad.Workflow(); ok || text != "" {
 			t.Error("accepted", bad)

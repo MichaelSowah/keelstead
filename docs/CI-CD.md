@@ -41,7 +41,7 @@ The page has a list of keys, the values for GitHub, and a ready workflow for thi
    ```
 
    It asks the SSH service where root's keys are, adds one line there and changes no SSH setting. The other lines, the owner and the rights of the file stay as they are.
-3. **Copy the values and the files** of the page to GitHub. The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust.
+3. **Copy the values and the files** of the page to GitHub, as described [below](#where-the-values-belong-at-github). The page suggests the address and port of the server. Change them if GitHub must use others, for example behind a firewall that forwards a port. Compare the host key in `DEPLOY_KNOWN_HOSTS` over a connection you already trust.
 
 A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not count. The new line in root's file names only the site and the key. It works only while the list in Keelstead allows it, and survives a new main name.
 
@@ -58,6 +58,30 @@ A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not cou
 - **The log** in the dashboard names the fingerprint of the key for every change. A key is not added or installed if its entry cannot be written.
 - **A restore of the server ends every key**, also those made with `ci key` and also when the backup is older than schema 34. The lines can still be in root's file if it is the same machine, but they open nothing. Add new keys, or run `ci key` again and use the line it prints. That line works at once, so the command writes it to the log first, and prints none if it cannot. A single site that you import gets a new ID, so earlier lines never fit it. This needs a restore done with v0.4.6 or later. An older version does not know what was stopped since, so take the lines out of root's file yourself before you restore with it.
 - **Run saved commands** can be switched on for a site, with a password. This version only stores the choice.
+
+### Where the values belong at GitHub
+
+Two ways do the same. The page has the values and the workflow for both, made from one template. **Use the environment if your plan has it.**
+
+| | Environment (the default) | Secrets of the repository |
+|---|---|---|
+| Where GitHub has it | Public repositories on every plan. Private ones with GitHub Pro for a personal account, or GitHub Team for an organization. | Everywhere, also private repositories on GitHub Free |
+| Who can read the key | Only a workflow run on the branch that deploys | **Everybody who can push any branch to the repository** |
+| In the answer of the page | `values`, `workflow`, `workflowPath`, and the name in `environment` | The same three in `repository` |
+
+**With an environment:**
+
+1. At GitHub, open **Settings → Environments** of the repository and make the environment that the page names. For a site from images it is `production`, for a site from PHP files its address.
+2. **Restrict it to the branch that deploys.** Under **Deployment branches**, choose **Selected branches and tags**, then **Add deployment branch or tag rule**. Choose the Ref type **Branch**, enter the branch that the page names, and choose **Add rule**. Without this rule, anybody who can push another branch could change the workflow there and read `DEPLOY_KEY`.
+3. Add the values of the page to this environment, the secrets as environment secrets. Only `IMAGE_REPOSITORY` must be a variable of the repository, because the build needs it too.
+
+Make the environment before the first run. If a workflow names one that does not exist, GitHub makes it without the rule and without secrets.
+
+**With the secrets of the repository:** take the values and the workflow in `repository`, and add the values under **Settings → Secrets and variables → Actions**. Their names contain the site, such as `DEPLOY_KEY_SHOP_EXAMPLE_COM`, so several sites fit in one repository. A dot becomes `_` and a hyphen `__`. Optional variables like `APP_DIR` get the same ending. Do not use the workflow for the environment here: GitHub does not describe what such a run does in a private repository without environments.
+
+This protects less. Everybody who can push a branch to the repository can read the key. The key can only send new versions of this one site, and you can stop it in Keelstead at any time. But a version can read and change the data and the variables of its site.
+
+In both ways, whoever can push to the branch that deploys can put a version online and read the key.
 
 ### What the page says
 
@@ -102,10 +126,10 @@ The SSH service must stay as it is for this. Keelstead never loosens it. If root
 
 **New in v0.4.6. The last step, putting the version online, is not connected yet and answers `needs_operator`.** The page of such a site has `kind` `files` and its own workflow. There is no image, no `IMAGE_REPOSITORY` and no file to copy except the workflow.
 
-1. At GitHub, make an environment with the name in `environment`, which is the address of the site. Put the four values there. So several sites can come from one repository, and none gets the key of another.
+1. At GitHub, make the environment with the name in `environment`, which is the address of the site, and **restrict it to the branch that deploys**, because anybody who can push another branch could otherwise read `DEPLOY_KEY`. Put the four values there. A private repository on GitHub Free has no environments and uses the [secrets of the repository](#where-the-values-belong-at-github). Both ways keep several sites in one repository apart, and none gets the key of another by mistake.
 2. Save the workflow under `workflowPath`, such as `.github/workflows/keelstead-shop.example.com.yml`. Each site has its own file.
 
-**The branch.** The workflow deploys the branch that is saved for the site in Keelstead, or the default branch of the repository if none is saved. The page names it in `branch`, where empty means the default branch. A saved name with characters other than letters, numbers, `.`, `_`, `-` and `/` is not used: `branchReason` is then `branch_name`, and the default branch deploys. The workflow file must be on the branch that deploys. If you save another branch, copy the workflow again.
+**The branch.** The workflow deploys the branch that is saved for the site in Keelstead, or the default branch of the repository if none is saved. The page names it in `branch`, where empty means the default branch. A saved name with characters other than letters, numbers, `.`, `_`, `-` and `/` is not used: `branchReason` is then `branch_name`, and the default branch deploys. The workflow file must be on the branch that deploys. If you save another branch, copy the workflow again and change the rule of the environment.
 
 On every push to this branch it installs the packages with the PHP image of the site, runs `npm ci` and `npm run build` if `package.json` has a script `build`, and runs the Composer script `test` if there is one. Tests run in a copy, with the development packages and with `.env.example` as `.env`. What they write is not sent. Commit `composer.lock`, and `package-lock.json` if you have a build script.
 
@@ -143,7 +167,7 @@ CI never runs migrations or [saved commands](DEPLOYMENT.md#saved-commands). If t
 
 1. Set the repository variable `IMAGE_REPOSITORY` to the exact lowercase GHCR repository approved on the host. The package can be public or, from v0.4.3, private. For a private one, first save a credential for it in the dashboard, with a token that can only read packages. The server uses it for every deployment of this site. The workflow and the deployment key never see it. Up to v0.4.2 the package must be public.
 2. Optionally set `APP_DIR`, `GO_MAIN`, `GO_FILES`, `HEALTH` and `PORT` on the repository. Defaults are `.`, `./cmd/api`, no extra folders, `/health` and `8080`. The application must serve a read-only endpoint returning 200 under the [container restrictions](SECURITY.md#private-container-settings) without production secrets during the image smoke test.
-3. Create a protected `production` environment. Restrict deployments to the default branch and configure reviewers. Set its `DEPLOY_HOST` variable to the hostname or IPv4 address of the SSH server. From v0.4.6, set the variable `DEPLOY_PORT` if the server does not use port 22, and write the known_hosts entry as `[HOST]:PORT`. Add `DEPLOY_KEY` and `DEPLOY_KNOWN_HOSTS` as environment secrets. Verify the host key through a trusted channel before saving the matching known_hosts entry.
+3. Create a protected `production` environment. [Restrict deployments to the default branch](#where-the-values-belong-at-github), because anybody who can push another branch could otherwise read `DEPLOY_KEY`, and configure reviewers. **A private repository on GitHub Free has no environments.** There, take out the line `environment: production` and add the same names as variables and secrets of the repository. Everybody who can push a branch to the repository can then read the key. It can only send new versions of this one site, which can read and change the data of that site, and you can stop it at any time. For several sites in one repository, use the workflow of the page [Set up CI](#set-up-ci-in-the-dashboard), whose names contain the site. Set its `DEPLOY_HOST` variable to the hostname or IPv4 address of the SSH server. From v0.4.6, set the variable `DEPLOY_PORT` if the server does not use port 22, and write the known_hosts entry as `[HOST]:PORT`. Add `DEPLOY_KEY` and `DEPLOY_KNOWN_HOSTS` as secrets of the environment. Verify the host key through a trusted channel before saving the matching known_hosts entry.
 4. Review the workflow and pinned action revisions. Run **Deploy to Keelstead** with the runtime and expected revision. The build job has read-only source access. The publisher receives package write permission and checks the loaded image ID against the tested build. The deployment job has no repository checkout or package write permission. Review the release metadata before approving deployment.
 5. Check the returned digest, revision and job against the release artifact and `keelstead ci history "$SITE"`. Check the endpoint separately from outside the host for public sites. After a failed run, start a new full workflow with a reviewed revision. Artifacts and temporary tags are scoped to one attempt.
 

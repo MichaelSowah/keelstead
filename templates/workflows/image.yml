@@ -1,4 +1,4 @@
-# Made by Keelstead for @DOMAIN@. Save it as .github/workflows/keelstead.yml.
+# Made by Keelstead for @DOMAIN@. Save it as @PATH@.
 # It contains no secret. The build files belong in the folder .keelstead/ci.
 name: Deploy to Keelstead
 on:
@@ -12,9 +12,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: ${{ vars.IMAGE_REPOSITORY }}:ci-${{ github.run_id }}-${{ github.run_attempt }}
-  APP_DIR: ${{ vars.APP_DIR || '.' }}
-  RUNTIME: ${{ vars.RUNTIME || '@RUNTIME@' }}
+  TAG: ${{ vars.IMAGE_REPOSITORY@SITE@ }}:ci-${{ github.run_id }}-${{ github.run_attempt }}
+  APP_DIR: ${{ vars.APP_DIR@SITE@ || '.' }}
+  RUNTIME: ${{ vars.RUNTIME@SITE@ || '@RUNTIME@' }}
 
 jobs:
   build:
@@ -33,10 +33,10 @@ jobs:
           cache: false
       - name: Test and smoke-check the packaged service
         env:
-          GO_MAIN: ${{ vars.GO_MAIN || './cmd/api' }}
-          GO_FILES: ${{ vars.GO_FILES }}
-          HEALTH: ${{ vars.HEALTH || '@HEALTH@' }}
-          PORT: ${{ vars.PORT || '@PORT@' }}
+          GO_MAIN: ${{ vars.GO_MAIN@SITE@ || './cmd/api' }}
+          GO_FILES: ${{ vars.GO_FILES@SITE@ }}
+          HEALTH: ${{ vars.HEALTH@SITE@ || '@HEALTH@' }}
+          PORT: ${{ vars.PORT@SITE@ || '@PORT@' }}
         run: |
           bash .keelstead/ci/build.sh
           docker save -o service.tar "$TAG"
@@ -80,21 +80,21 @@ jobs:
   deploy:
     needs: publish
     runs-on: ubuntu-24.04
-    environment: production
+    @PLACE@
     permissions: {}
     steps:
       - name: Deploy the image and check the answer
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
-          HOST: ${{ vars.DEPLOY_HOST }}
-          PORT: ${{ vars.DEPLOY_PORT || '22' }}
-          KEY: ${{ secrets.DEPLOY_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST@SITE@ }}
+          PORT: ${{ vars.DEPLOY_PORT@SITE@ || '22' }}
+          KEY: ${{ secrets.DEPLOY_KEY@SITE@ }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@SITE@ }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
-          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST and DEPLOY_PORT."
-          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY and DEPLOY_KNOWN_HOSTS."
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@SITE@ and DEPLOY_PORT@SITE@."
+          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@."
           [[ $IMAGE =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]] || fail "The build gave no image."
           umask 077
           tmp=$(mktemp -d)
@@ -118,7 +118,7 @@ jobs:
             jq -e --arg image "$IMAGE" --argjson old "$revision" \
               '.image==$image and .revision==($old+1) and (.job|length>0)' "$tmp/answer" > /dev/null
           }
-          ask status || fail "Keelstead did not answer. Check DEPLOY_HOST, DEPLOY_PORT, DEPLOY_KEY and DEPLOY_KNOWN_HOSTS."
+          ask status || fail "Keelstead did not answer. Check DEPLOY_HOST@SITE@, DEPLOY_PORT@SITE@, DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@."
           revision=$(jq -er '.revision|numbers' "$tmp/answer")
           if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
           code=0

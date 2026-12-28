@@ -615,11 +615,12 @@ func TestCIPageOfFiles(t *testing.T) {
 	if p.WorkflowPath != ".github/workflows/keelstead-"+x.domain+".yml" || !strings.Contains(p.Workflow, "APP_DIR: '.'\n") || !strings.Contains(p.Workflow, "PHP_IMAGE: '"+s.Active.Image+"'") {
 		t.Fatal(p.WorkflowPath, p.Workflow)
 	}
+	inRepository(t, p)
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main", Folder: "apps/shop"})
 	if p = x.ci.page(t, s); !strings.Contains(p.Workflow, "APP_DIR: 'apps/shop'\n") {
 		t.Fatal(p.Workflow)
 	}
-	if p.Branch != "main" || p.BranchReason != "" || !strings.Contains(p.Workflow, "if: github.ref == 'refs/heads/main'\n") {
+	if p.Branch != "main" || p.BranchReason != "" || !strings.Contains(p.Workflow, "if: github.ref == 'refs/heads/main'\n") || !strings.Contains(p.Repository.Workflow, "if: github.ref == 'refs/heads/main'\n") {
 		t.Fatal(p.Branch, p.Workflow)
 	}
 	// Such a name could leave its place in the workflow.
@@ -629,7 +630,7 @@ func TestCIPageOfFiles(t *testing.T) {
 	}
 	// This name would need quoting in a shell.
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main", Folder: "my shop"})
-	if p = x.ci.page(t, s); p.Workflow != "" || p.WorkflowPath != "" || p.WorkflowReason != management.CIProjectFolder {
+	if p = x.ci.page(t, s); p.Repository.Workflow != "" || p.Repository.WorkflowPath != "" || len(p.Repository.Values) != 4 || p.Workflow != "" || p.WorkflowPath != "" || p.WorkflowReason != management.CIProjectFolder {
 		t.Fatalf("%+v", p)
 	}
 	_, err := x.Create(site.Spec{Domain: "new.test", Type: "php", Health: "/", Port: 8080})

@@ -83,6 +83,90 @@ func TestFilesBranch(t *testing.T) {
 	}
 }
 
+// GitHub has environments for private repositories only on some plans. The other
+// form comes from the same template: only the names and the place differ.
+func TestRepositoryWorkflow(t *testing.T) {
+	used := regexp.MustCompile(`(?:vars|secrets)\.(\w+)`)
+	names := func(text string) (list []string) {
+		for _, m := range used.FindAllStringSubmatch(text, -1) {
+			list = append(list, m[1])
+		}
+		return list
+	}
+	both := func(domain string) map[string][2]string {
+		one, two := shop, phpShop
+		one.Domain, two.Domain = domain, domain
+		out := map[string][2]string{}
+		text, ok := one.Workflow()
+		one.InRepository = true
+		other, ok2 := one.Workflow()
+		if out["image"] = [2]string{text, other}; !ok || !ok2 || one.Path() != ".github/workflows/keelstead-"+domain+".yml" || !strings.Contains(other, one.Path()) {
+			t.Fatal(one.Path())
+		}
+		text, ok = two.Workflow()
+		two.InRepository = true
+		other, ok2 = two.Workflow()
+		if out["files"] = [2]string{text, other}; !ok || !ok2 || two.Path() != one.Path() {
+			t.Fatal(two.Path())
+		}
+		return out
+	}
+	forms := both("shop.example")
+	for kind, f := range forms {
+		var w workflow
+		if err := yaml.Unmarshal([]byte(f[0]), &w); err != nil || w.Jobs["deploy"].Environment != map[string]string{"image": "production", "files": "shop.example"}[kind] {
+			t.Error(kind, err, w.Jobs["deploy"].Environment)
+		}
+		w = workflow{}
+		if err := yaml.Unmarshal([]byte(f[1]), &w); err != nil || w.Jobs["deploy"].Environment != "" {
+			t.Error(kind, err, w.Jobs["deploy"].Environment)
+		}
+		list := names(f[1])
+		if len(list) < 4 || len(list) != len(names(f[0])) {
+			t.Error(kind, list)
+		}
+		for i, name := range list {
+			if name != Name(names(f[0])[i], "shop.example", true) || !strings.HasSuffix(name, "_SHOP_EXAMPLE") {
+				t.Error(kind, name)
+			}
+		}
+		// Without the names and the place, both are the same text.
+		same := func(text string) string {
+			text = strings.ReplaceAll(text, "_SHOP_EXAMPLE", "")
+			text = regexp.MustCompile(`(?m)^    (# Everybody .*|environment: .*)\n`).ReplaceAllString(text, "")
+			return strings.NewReplacer("keelstead-shop.example.yml", "keelstead.yml", " in the environment shop.example.", ".", " in the repository.", ".").Replace(text)
+		}
+		if same(f[0]) != same(f[1]) {
+			t.Errorf("%s: the two forms differ\n%s\n%s", kind, same(f[0]), same(f[1]))
+		}
+	}
+	// Every name in a message is one that the page tells to make.
+	for _, name := range regexp.MustCompile(`DEPLOY_[A-Z_]*[A-Z]`).FindAllString(forms["image"][1]+forms["files"][1], -1) {
+		if !strings.HasSuffix(name, "_SHOP_EXAMPLE") {
+			t.Error("a message says", name)
+		}
+	}
+	// Two sites in one repository share no name.
+	for kind, other := range both("other.example") {
+		for _, name := range names(other[1]) {
+			if slices.Contains(names(forms[kind][1]), name) {
+				t.Error(kind, "shares", name)
+			}
+		}
+	}
+	valid, seen := regexp.MustCompile(`^DEPLOY_KEY_[A-Z0-9_]+$`), map[string]string{}
+	for _, domain := range []string{"a-b.example", "a.b.example", "a--b.example", "ab.example", "1.a.example", "xn--a-b.example", "xn-a--b.example"} {
+		name := Name("DEPLOY_KEY", domain, true)
+		if seen[name] != "" || !valid.MatchString(name) {
+			t.Error(domain, name, seen[name])
+		}
+		seen[name] = domain
+	}
+	if Name("DEPLOY_KEY", "shop.example", false) != "DEPLOY_KEY" {
+		t.Error("another name in an environment")
+	}
+}
+
 type workflow struct {
 	On          map[string]any
 	Permissions map[string]string
@@ -103,15 +187,19 @@ type workflow struct {
 	}
 }
 
-// Without actionlint here, this checks what it would say about these two files:
+// Without actionlint here, this checks what it would say about these files:
 // they are YAML with only known keys, every action is pinned, no expression
 // stands in a shell, and the shell parses.
 func TestWorkflowsAreSound(t *testing.T) {
 	one, _ := shop.Workflow()
 	two, _ := phpShop.Workflow()
+	image, php := shop, phpShop
+	image.InRepository, php.InRepository = true, true
+	three, _ := image.Workflow()
+	four, _ := php.Workflow()
 	pinned := regexp.MustCompile(`^actions/[a-z-]+@[0-9a-f]{40}$`)
 	var known []string
-	for name, text := range map[string]string{"image": one, "files": two} {
+	for name, text := range map[string]string{"image": one, "files": two, "image in the repository": three, "files in the repository": four} {
 		var w workflow
 		d := yaml.NewDecoder(strings.NewReader(strings.Replace(text, "\nname:", "\nx-name:", 1)))
 		if err := d.Decode(&w); err != nil {

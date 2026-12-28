@@ -268,6 +268,10 @@ func TestCIPageValues(t *testing.T) {
 	if p.WorkflowPath != ".github/workflows/keelstead.yml" || !strings.Contains(p.Workflow, "|| 'go' }}") || !strings.Contains(p.Workflow, "shop.test") {
 		t.Fatal(p.Workflow)
 	}
+	inRepository(t, p)
+	if p.Environment != "production" {
+		t.Fatal(p.Environment)
+	}
 	p = c.change(t, s, management.CISetAddress, management.CIInput{Host: "Server.Example.", Port: 22})
 	if p.Host != "server.example" || p.Port != 22 || value(p, "DEPLOY_KNOWN_HOSTS", "secret") != "server.example "+c.hostKey || value(p, "DEPLOY_PORT", "variable") != "22" {
 		t.Fatalf("%+v", p.Values)
@@ -305,12 +309,29 @@ func TestCIPageValues(t *testing.T) {
 	}
 }
 
+// inRepository checks the second form: the same values under names of this site,
+// and a workflow that reads exactly these.
+func inRepository(t *testing.T, p management.CIAccess) {
+	t.Helper()
+	r := p.Repository
+	if r == nil || len(r.Values) != len(p.Values) || r.Workflow == "" || strings.Contains(r.Workflow, "\n    environment:") || !strings.Contains(p.Workflow, "\n    environment: ") || !strings.HasSuffix(r.WorkflowPath, ".test.yml") {
+		t.Fatalf("%+v", r)
+	}
+	for i, v := range r.Values {
+		w := p.Values[i]
+		kind := map[string]string{"variable": "vars.", "secret": "secrets."}[v.Kind]
+		if !strings.HasPrefix(v.Name, w.Name+"_") || v.Kind != w.Kind || v.Value != w.Value || !strings.Contains(r.Workflow, kind+v.Name+" ") || !strings.Contains(p.Workflow, kind+w.Name+" ") {
+			t.Error(v, w)
+		}
+	}
+}
+
 func TestCIPageReasons(t *testing.T) {
 	c := ciLab(t, 34)
 	add := management.CIInput{Name: "x", PublicKey: ciTestKey(t).Line}
 	_, err := c.Create(site.Spec{Domain: "files.test", Type: "static", Health: "/"})
 	must(t, err)
-	if p := c.page(t, c.site(t, "files.test")); p.Reason != "static" || p.Workflow != "" || p.Keys == nil || p.Values == nil {
+	if p := c.page(t, c.site(t, "files.test")); p.Reason != "static" || p.Repository != nil || p.Workflow != "" || p.Keys == nil || p.Values == nil {
 		t.Fatalf("%+v", p)
 	}
 	c.refused(t, c.site(t, "files.test"), management.CIAddKey, add, "invalid", "")

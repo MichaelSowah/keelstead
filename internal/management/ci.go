@@ -118,9 +118,11 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // keys_file or ssh_unavailable. docs/CI-CD.md has the sentence for each.
 //
 // Kind is image or files. Files are the build files that the workflow for
-// images needs. Environment is where at GitHub the values of a site from files
-// belong, because one repository can have several sites. WorkflowReason says why
-// there is no workflow: project_folder.
+// images needs. Values, Workflow and WorkflowPath are for the environment at
+// GitHub that Environment names. GitHub can hand out its secrets to one branch
+// only, but has it for private repositories only on some plans. Repository is
+// the same for a repository without environments. WorkflowReason says why there
+// is no workflow: project_folder.
 //
 // Branch is the one that the workflow deploys. Empty is the default branch of
 // the repository, and BranchReason says why it is not the saved one: branch_name.
@@ -134,6 +136,7 @@ type CIAccess struct {
 	WorkflowPath   string    `json:"workflowPath"`
 	WorkflowReason string    `json:"workflowReason,omitempty"`
 	Environment    string    `json:"environment,omitempty"`
+	Repository     *CIForm   `json:"repository,omitempty"`
 	Branch         string    `json:"branch"`
 	BranchReason   string    `json:"branchReason,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
@@ -142,6 +145,14 @@ type CIAccess struct {
 	Reason         string    `json:"reason,omitempty"`
 	UpgradeCommand string    `json:"upgradeCommand,omitempty"`
 	SSH            string    `json:"ssh,omitempty"`
+}
+
+// CIForm are the values and the workflow for the secrets and variables of a whole
+// repository. Every name contains the site, so several sites fit in one.
+type CIForm struct {
+	Values       []CIValue `json:"values"`
+	Workflow     string    `json:"workflow"`
+	WorkflowPath string    `json:"workflowPath"`
 }
 
 // CIKey is one key. State is waiting, active, stopped or old. Reason is
