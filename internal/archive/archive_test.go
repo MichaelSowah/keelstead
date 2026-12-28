@@ -581,6 +581,7 @@ func TestHostileHelper(t *testing.T) {
 		"a list without end":  endless,
 		"an empty piece":      say('e', file("a", 1), 'l', none, 'p', none, 'p', []byte("a"), 'f', none, 'd', none),
 		"two commits":         say('c', []byte(commit), 'c', []byte(commit), 'e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
+		"an empty commit":     say('c', none, 'e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
 		"a long commit":       say('c', []byte(strings.Repeat("a", 65)), 'e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'd', none),
 		"more after the end":  say('e', file("a", 1), 'l', none, 'p', []byte("a"), 'f', none, 'p', []byte("a")),
 	} {

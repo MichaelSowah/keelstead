@@ -92,3 +92,29 @@ func TestPreparedFiles(t *testing.T) {
 	}
 	workerCheck(t, s.SavePrepared(shop, good))
 }
+
+// Only what was really online on this very site stays good.
+func TestWasOnline(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	shop, other := approvedSite(t, s, old.ServerID, "shop.test"), approvedSite(t, s, old.ServerID, "other.test")
+	id := strings.Repeat("a", 40)
+	want := func(shopSeen bool) {
+		t.Helper()
+		for siteID, want := range map[string]bool{shop.ID: shopSeen, other.ID: false, "": false} {
+			if got, err := s.WasOnline(t.Context(), siteID, "Acme/Shop", id); err != nil || got != want {
+				t.Fatal(siteID, got, err)
+			}
+		}
+	}
+	item := begun(t, s, "shop.test", "a")
+	want(false)
+	route := uuid.NewString()
+	_, err := s.db.Exec("INSERT INTO jobs(id,operation,target,step) VALUES(?,'site.activate',?,'complete')", route, shop.ID)
+	workerCheck(t, err)
+	_, err = s.db.Exec("INSERT INTO route_changes(job_id,site_id,candidate_id,revision,mode,committed) VALUES(?,?,?,1,'local',0)", route, shop.ID, item.Candidate.ID)
+	workerCheck(t, err)
+	want(false) // The switch began and never ended.
+	_, err = s.db.Exec("UPDATE route_changes SET committed=1 WHERE job_id=?", route)
+	workerCheck(t, err)
+	want(true)
+}
