@@ -72,6 +72,6 @@ func (s *Store) CIFilesOf(job string) (sum string, err error) {
  SELECT f.sha256 FROM release_files v JOIN candidates c ON c.job_id=v.job_id JOIN environments e ON e.id=c.site_id
  JOIN release_files r ON r.files=v.files AND r.origin=v.origin AND r.revision=v.revision
  JOIN ci_files f ON f.job_id=r.job_id JOIN environments o ON o.id=f.site_id AND o.application_id=e.application_id
- WHERE v.job_id=?1 AND v.origin='ci' ORDER BY f.rowid DESC LIMIT 1),'')`, job).Scan(&sum)
+ WHERE v.job_id=?1 ORDER BY f.rowid DESC LIMIT 1),'')`, job).Scan(&sum)
 	return sum, err
 }

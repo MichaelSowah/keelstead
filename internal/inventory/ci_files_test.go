@@ -87,17 +87,18 @@ func TestCIFilesOfALaterVersion(t *testing.T) {
 			t.Fatalf("%q, want %q, %v", got, want, err)
 		}
 	}
-	// ci makes a version from files that CI sent, and record says so.
-	ci := func(domain, digit, revision string) site.Site {
+	// from makes a version, and record says that CI sent its files.
+	from := func(origin, domain, digit, revision string) site.Site {
 		t.Helper()
 		v := commit(digit)
-		v.Tree.Origin, v.Tree.Revision = "ci", revision
+		v.Tree.Origin, v.Tree.Revision = origin, revision
 		item := reload(t, s, domain)
 		var err error
 		item.Candidate, err = s.BeginRelease(item, v, item.Revision)
 		workerCheck(t, err)
 		return switchedTo(t, s, readied(t, s, item))
 	}
+	ci := func(domain, digit, revision string) site.Site { return from("ci", domain, digit, revision) }
 	record := func(item site.Site, sum string) string {
 		t.Helper()
 		v := CIFiles{ID: uuid.NewString(), SiteID: item.ID, Fingerprint: key, Expected: item.Revision, Revision: item.Active.Tree.Revision, SHA256: strings.Repeat(sum, 64)}
@@ -129,7 +130,7 @@ func TestCIFilesOfALaterVersion(t *testing.T) {
 	// The same files of another commit, or from somewhere else, or on another
 	// site are not what CI sent here.
 	of(ci("shop.test", "a", two).Active, "")
-	of(switchedTo(t, s, begun(t, s, "shop.test", "a")).Active, "")
+	of(from("github", "shop.test", "a", one).Active, "")
 	of(ci("other.test", "a", one).Active, "")
 	// Sent again for this commit, the newest counts.
 	shop = ci("shop.test", "a", one)
