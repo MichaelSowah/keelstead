@@ -197,7 +197,11 @@ func memberDigest(prefix string, members []Entry) string {
 	slices.SortFunc(members, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	projection := make([][]any, 0, len(members))
 	for _, f := range members {
-		projection = append(projection, []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256})
+		member := []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256}
+		if f.Holes {
+			member = append(member, "holes")
+		}
+		projection = append(projection, member)
 	}
 	return coverageHash(projection)
 }

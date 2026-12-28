@@ -4,6 +4,7 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -93,7 +94,7 @@ func (w *Writer) uploadChild(name string, dir *os.File, child os.DirEntry, scrat
 		if err := w.ctx.Err(); err != nil {
 			return err
 		}
-		entry, err := stageUpload(dir, child, scratch)
+		entry, err := stageUpload(w.ctx, dir, child, scratch)
 		if err == nil {
 			entry.Name = name
 			return w.add(entry, scratch)
@@ -112,7 +113,7 @@ func (w *Writer) uploadChild(name string, dir *os.File, child os.DirEntry, scrat
 	}
 }
 
-func stageUpload(dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker) (Entry, error) {
+func stageUpload(ctx context.Context, dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker) (Entry, error) {
 	f, err := openChild(dir, child)
 	if err != nil {
 		return Entry{}, err
@@ -128,16 +129,12 @@ func stageUpload(dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker) (E
 	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Nlink != 1 {
 		return Entry{}, errors.New("backup requires single-link regular uploads")
 	}
-	if _, err := scratch.Seek(0, io.SeekStart); err != nil {
+	// Reopen its name on retry so an atomic rename picks up the new inode.
+	n, holes, short, err := stageFile(ctx, scratch, f, &before, uploadHoles)
+	if err != nil {
 		return Entry{}, err
-	}
-	// Limit a growing file to its initial size, and reopen its name on
-	// retry so an atomic rename picks up the new inode.
-	if _, err := io.CopyN(scratch, f, before.Size); err != nil {
-		if errors.Is(err, io.EOF) {
-			return Entry{}, errUploadChanged
-		}
-		return Entry{}, err
+	} else if short {
+		return Entry{}, errUploadChanged
 	}
 	if err := unix.Fstatat(int(dir.Fd()), f.Name(), &after, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return Entry{}, err
@@ -147,8 +144,5 @@ func stageUpload(dir *os.File, child os.DirEntry, scratch io.ReadWriteSeeker) (E
 		before.Uid != after.Uid || before.Gid != after.Gid || after.Nlink != 1 {
 		return Entry{}, errUploadChanged
 	}
-	if _, err := scratch.Seek(0, io.SeekStart); err != nil {
-		return Entry{}, err
-	}
-	return Entry{UID: int(before.Uid), GID: int(before.Gid), Mode: int(before.Mode & 0777), Size: before.Size}, nil
+	return Entry{UID: int(before.Uid), GID: int(before.Gid), Mode: int(before.Mode & 0777), Size: n, Holes: holes}, nil
 }

@@ -128,6 +128,8 @@ type Entry struct {
 	UID, GID, Mode int
 	Size           int64
 	SHA256         string
+	// Holes says that the member has only the data of the file, see saveParts.
+	Holes bool `json:",omitempty"`
 }
 
 type Writer struct {
@@ -168,6 +170,8 @@ func (w *Writer) write(e Entry, fill func(io.Writer) error) error {
 	h := &tar.Header{Name: e.Name, Typeflag: tar.TypeReg, Size: e.Size, Mode: int64(e.Mode), Uid: e.UID, Gid: e.GID, Format: tar.FormatPAX}
 	if e.Directory {
 		h.Typeflag = tar.TypeDir
+	} else if e.Holes {
+		h.Typeflag = typeHoles
 	}
 	if err := w.tar.WriteHeader(h); err != nil {
 		return err
@@ -319,7 +323,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if err != nil {
 			return m, fmt.Errorf("incomplete backup: %w", err)
 		}
-		if !validName(h.Name) || seen[h.Name] || len(entries) >= maxEntries || h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
+		if !validName(h.Name) || seen[h.Name] || len(entries) >= maxEntries || h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir && (h.Typeflag != typeHoles || !mayHaveHoles(h.Name)) {
 			return m, errors.New("unexpected backup member")
 		}
 		seen[h.Name] = true
@@ -422,7 +426,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			if err != nil {
 				return m, err
 			}
-			entries = append(entries, Entry{h.Name, false, h.Uid, h.Gid, int(h.Mode), h.Size, fmt.Sprintf("%x", sha256.Sum256(coverage))})
+			entries = append(entries, Entry{Name: h.Name, UID: h.Uid, GID: h.Gid, Mode: int(h.Mode), Size: h.Size, SHA256: fmt.Sprintf("%x", sha256.Sum256(coverage))})
 			continue
 		}
 		hash := sha256.New()
@@ -431,6 +435,8 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 			var list tree.List
 			list, err = tree.Check(context.Background(), io.TeeReader(tr, hash), name)
 			n = list.StreamSize()
+		} else if h.Typeflag == typeHoles {
+			n, err = h.Size, checkParts(io.TeeReader(tr, hash))
 		} else {
 			n, err = io.Copy(hash, tr)
 		}
@@ -441,6 +447,6 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 		if strings.HasSuffix(h.Name, "/node.json") && strings.Count(h.Name, "/") == 2 && strings.HasPrefix(h.Name, "sites/") {
 			nodeRecords[h.Name] = digest
 		}
-		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest})
+		entries = append(entries, Entry{h.Name, h.Typeflag == tar.TypeDir, h.Uid, h.Gid, int(h.Mode), n, digest, h.Typeflag == typeHoles})
 	}
 }

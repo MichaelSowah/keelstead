@@ -1,0 +1,215 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package backup
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"golang.org/x/sys/unix"
+)
+
+const hollowSize = 1 << 40
+
+// hollow makes a file of a terabyte that has data only at these places. Between
+// them is more than what any disk joins.
+func hollow(t *testing.T, path string, size int64, data map[int64]string) {
+	t.Helper()
+	f, err := os.Create(path)
+	check(t, err)
+	defer f.Close()
+	check(t, f.Truncate(size))
+	for at, text := range data {
+		_, err = f.WriteAt([]byte(text), at)
+		check(t, err)
+	}
+	check(t, f.Sync())
+	var st unix.Stat_t
+	check(t, unix.Fstat(int(f.Fd()), &st))
+	if takes(&st) > 64<<20 {
+		t.Skip("this disk has no holes")
+	}
+}
+
+var hollowData = map[int64]string{0: "begin", 300 << 20: strings.Repeat("middle", 1<<18), hollowSize - 3: "end"}
+
+func sameHollow(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Open(path)
+	check(t, err)
+	defer f.Close()
+	var st unix.Stat_t
+	check(t, unix.Fstat(int(f.Fd()), &st))
+	if st.Size != hollowSize || takes(&st) > 64<<20 {
+		t.Fatal("size", st.Size, "takes", takes(&st))
+	}
+	for at, text := range hollowData {
+		got := make([]byte, len(text))
+		if _, err = f.ReadAt(got, at); err != nil || string(got) != text {
+			t.Fatal(at, err)
+		}
+	}
+	zeros := make([]byte, 1<<20)
+	if _, err = f.ReadAt(zeros, 100<<20); err != nil || bytes.ContainsFunc(zeros, func(r rune) bool { return r != 0 }) {
+		t.Fatal("no zeros", err)
+	}
+}
+
+// A file with a terabyte of holes takes what its data takes, in the archive, in
+// scratch and after a restore, both in a kept folder and in uploads.
+func TestFileWithHoles(t *testing.T) {
+	kept := project(t, map[string]string{"plain": "text"})
+	uploads := project(t, map[string]string{"plain": "text"})
+	for _, dir := range []string{kept, uploads} {
+		hollow(t, filepath.Join(dir, "big"), hollowSize, hollowData)
+	}
+	hollow(t, filepath.Join(kept, "empty"), hollowSize, nil)
+	small := filepath.Join(uploads, "small")
+	hollow(t, small, uploadHoles, nil)
+	var size KeptSize
+	check(t, size.Add(t.Context(), KeptFolder{Path: "storage"}, kept))
+	if size.Bytes > 64<<20 {
+		t.Fatal(size.Bytes)
+	}
+	key, err := age.GenerateHybridIdentity()
+	check(t, err)
+	var archive bytes.Buffer
+	m := Manifest{ID: "33333333-3333-4333-8333-333333333333", Scope: "host"}
+	folder := KeptFolder{Path: "storage"}
+	check(t, Encrypt(t.Context(), &archive, key.Recipient(), &m, func(w *Writer) error {
+		return errors.Join(w.Kept(keptSite, &folder, kept, t.TempDir()), w.Uploads("sites/"+keptSite+"/uploads", uploads, t.TempDir()))
+	}))
+	if archive.Len() > 200<<20 {
+		t.Fatal("the archive has the zeros", archive.Len())
+	}
+	equal(t, folder.Count, 0)
+	plain, err := age.Decrypt(&archive, key)
+	check(t, err)
+	out := t.TempDir()
+	tr := tar.NewReader(plain)
+	types := map[string]byte{}
+	for _, e := range m.Entries {
+		h, err := tr.Next()
+		check(t, err)
+		types[strings.TrimPrefix(e.Name, "sites/"+keptSite+"/")] = h.Typeflag
+		if e.Holes != (h.Typeflag == typeHoles) || e.Size != h.Size {
+			t.Fatal(e, h)
+		}
+		if e.Directory {
+			continue
+		}
+		stored := filepath.Join(t.TempDir(), "x")
+		b, err := io.ReadAll(tr)
+		check(t, err)
+		check(t, os.WriteFile(stored, b, 0600))
+		src, err := os.Open(stored)
+		check(t, err)
+		dst, err := os.Create(filepath.Join(out, strings.ReplaceAll(e.Name, "/", "+")))
+		check(t, err)
+		check(t, e.Restore(dst, src))
+		src.Close()
+		check(t, dst.Close())
+	}
+	equal(t, types, map[string]byte{"kept/storage": '5', "kept/storage/plain": '0', "kept/storage/big": 'H', "kept/storage/empty": 'H',
+		"uploads": '5', "uploads/plain": '0', "uploads/big": 'H', "uploads/small": '0'})
+	prefix := filepath.Join(out, "sites+"+keptSite+"+")
+	sameHollow(t, prefix+"kept+storage+big")
+	sameHollow(t, prefix+"uploads+big")
+	info, err := os.Stat(prefix + "kept+storage+empty")
+	if err != nil || info.Size() != hollowSize {
+		t.Fatal(info, err)
+	}
+}
+
+// The file is cut off or gets data while it is copied.
+func TestFileWithHolesDuringCopy(t *testing.T) {
+	dir := project(t, nil)
+	path := filepath.Join(dir, "big")
+	hollow(t, path, hollowSize, hollowData)
+	l := newKeptLab(t)
+	writes := 0
+	check(t, l.save(dir, func() {
+		if writes++; writes == 2 {
+			check(t, os.Truncate(path, 400<<20))
+		}
+	}))
+	equal(t, l.f.Count, 0)
+	equal(t, len(l.w.entries), 2)
+	l = newKeptLab(t)
+	check(t, l.save(dir, func() {
+		writes++
+		check(t, os.Truncate(path, int64(500+writes%7)<<20))
+		now := time.Now().Add(time.Duration(writes) * time.Hour)
+		check(t, os.Chtimes(path, now, now))
+	}))
+	equal(t, l.f.Named, []Named{{"big", NamedChanged}})
+}
+
+func TestBadParts(t *testing.T) {
+	parts := func(list ...any) []byte {
+		var b bytes.Buffer
+		for _, x := range list {
+			if text, ok := x.(string); ok {
+				b.WriteString(text)
+			} else {
+				check(t, binary.Write(&b, binary.BigEndian, uint64(x.(int))))
+			}
+		}
+		return b.Bytes()
+	}
+	for name, b := range map[string][]byte{
+		"empty":        nil,
+		"no end":       parts(0, 3, "abc"),
+		"short":        parts(0, 3, "ab"),
+		"back":         parts(4, 3, "abc", 2, 1, "x", 9, 0),
+		"end too soon": parts(4, 3, "abc", 6, 0),
+		"more":         parts(9, 0, "x"),
+		"negative":     parts(-1, 0),
+		"long":         parts(1, -1, "x"),
+		"half a head":  parts(4),
+	} {
+		if err := checkParts(bytes.NewReader(b)); !errors.Is(err, errHoles) {
+			t.Error(name, err)
+		}
+	}
+	check(t, checkParts(bytes.NewReader(parts(4, 3, "abc", 7, 2, "de", 9, 0))))
+}
+
+// Only what a site wrote can be saved as parts, and an archive must say so in
+// both places.
+func TestVerifyHoles(t *testing.T) {
+	stream := make([]byte, partHead)
+	stream[7] = 9
+	for name, tc := range map[string]struct {
+		member string
+		data   []byte
+		claims bool
+		want   string
+	}{
+		"records":  {"sites/" + keptSite + "/records.json", stream, true, "unexpected backup member"},
+		"host":     {"host/kept/a/b", stream, true, "unexpected backup member"},
+		"damaged":  {"sites/" + keptSite + "/uploads/a", stream[:9], true, "holes"},
+		"not said": {"sites/" + keptSite + "/uploads/a", stream, false, "member mismatch"},
+	} {
+		var b bytes.Buffer
+		w := Writer{ctx: t.Context(), tar: tar.NewWriter(&b), names: map[string]bool{}}
+		check(t, w.add(Entry{Name: tc.member, Size: int64(len(tc.data)), Mode: 0600, Holes: true}, bytes.NewReader(tc.data)))
+		w.entries[0].Holes = tc.claims
+		m := Manifest{Format: 1, ID: "33333333-3333-4333-8333-333333333333", Entries: w.entries}
+		check(t, w.JSON("manifest.json", m))
+		check(t, w.tar.Close())
+		if _, err := Verify(&b, m.ID); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Error(name, err)
+		}
+	}
+}

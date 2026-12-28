@@ -214,7 +214,7 @@ func copyKept(ctx context.Context, tmp, draft, member string, entries []backup.E
 				return err
 			}
 			folders = append(folders, e)
-		} else if err := copyInto(filepath.Join(tmp, e.Name), draft+rel, os.FileMode(e.Mode)&0777); err != nil {
+		} else if err := putFile(filepath.Join(tmp, e.Name), draft+rel, os.FileMode(e.Mode)&0777, e.Restore); err != nil {
 			return err
 		}
 	}

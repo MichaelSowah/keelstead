@@ -370,11 +370,21 @@ func (l layout) importUploads(tmp string, s site.Site, source string, entries []
 	if err != nil {
 		return err
 	}
-	src := filepath.Join(tmp, "sites", source, "uploads")
-	if err = os.CopyFS(root, os.DirFS(src)); err != nil {
-		return err
-	}
 	prefix := "sites/" + source + "/uploads/"
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.Name, prefix)
+		if !ok {
+			continue
+		}
+		if e.Directory {
+			err = os.MkdirAll(filepath.Join(root, rel), 0700)
+		} else {
+			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, e.Restore)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	for _, e := range slices.Backward(entries) {
 		rel, ok := strings.CutPrefix(e.Name, prefix)
 		if !ok {

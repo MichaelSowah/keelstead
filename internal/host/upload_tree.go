@@ -179,30 +179,40 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 		}
 		w.bytes += st.Size
 		h := sha256.New()
-		var writer io.Writer = h
-		if dst != nil {
-			writer = io.MultiWriter(dst, h)
-		}
 		left := st.Size
 		for left > 0 {
 			if w.ctx.Err() != nil {
 				return refuseCopy(site.FoldersTime, "")
 			}
 			n := min(int64(len(w.buf)), left)
-			if dst != nil {
-				if err = backup.CheckSpace(w.ctx, backup.SpaceNeed{Path: filepath.Dir(dst.Name()), Bytes: uint64(n)}); err != nil {
-					return err
-				}
-			}
 			if _, err = io.ReadFull(src, w.buf[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
 				return refuseCopy(site.FoldersChanged, name)
 			} else if err != nil {
 				return err
 			}
-			if _, err = writer.Write(w.buf[:n]); err != nil {
+			_, _ = h.Write(w.buf[:n])
+			left -= n
+			if dst == nil {
+				continue
+			}
+			if !slices.ContainsFunc(w.buf[:n], func(b byte) bool { return b != 0 }) {
+				// A hole reads as zeros, and must not take room in the copy.
+				if _, err = dst.Seek(n, io.SeekCurrent); err != nil {
+					return err
+				}
+				continue
+			}
+			if err = backup.CheckSpace(w.ctx, backup.SpaceNeed{Path: filepath.Dir(dst.Name()), Bytes: uint64(n)}); err != nil {
 				return err
 			}
-			left -= n
+			if _, err = dst.Write(w.buf[:n]); err != nil {
+				return err
+			}
+		}
+		if dst != nil {
+			if err = dst.Truncate(st.Size); err != nil {
+				return err
+			}
 		}
 		copy(digest[:], h.Sum(nil))
 	}

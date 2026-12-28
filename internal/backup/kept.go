@@ -293,8 +293,8 @@ func (k *keptWalk) add(e Entry, at string) error {
 
 func (k *keptWalk) file(dir *os.File, st *unix.Stat_t, name, at string) error {
 	if k.out == nil {
-		k.size.Bytes += st.Size
-		k.size.Largest = max(k.size.Largest, st.Size)
+		k.size.Bytes += takes(st)
+		k.size.Largest = max(k.size.Largest, takes(st))
 		return nil
 	}
 	for try := 1; ; try++ {
@@ -338,24 +338,17 @@ func (k *keptWalk) stage(dir *os.File, name, at string) (e *Entry, same bool, er
 		k.f.name(at, NamedChanged)
 		return nil, false, nil
 	}
-	if _, err = k.scratch.Seek(0, io.SeekStart); err != nil {
-		return nil, false, err
-	}
-	// A file that grows ends where it did at the start, as a log should.
-	n, err := io.CopyN(k.scratch, f, before.Size)
-	if err != nil && err != io.EOF {
-		return nil, false, err
-	}
-	if _, err = k.scratch.Seek(0, io.SeekStart); err != nil {
+	n, holes, short, err := stageFile(k.ctx, k.scratch, f, &before, 0)
+	if err != nil {
 		return nil, false, err
 	}
 	err = unix.Fstatat(int(dir.Fd()), name, &after, unix.AT_SYMLINK_NOFOLLOW)
 	if err != nil && !errors.Is(err, unix.ENOENT) {
 		return nil, false, err
 	}
-	same = err == nil && n == before.Size && before.Dev == after.Dev && before.Ino == after.Ino && before.Size == after.Size &&
+	same = err == nil && !short && before.Dev == after.Dev && before.Ino == after.Ino && before.Size == after.Size &&
 		before.Mtim == after.Mtim && before.Ctim == after.Ctim
-	return &Entry{UID: int(before.Uid), GID: int(before.Gid), Mode: int(before.Mode & 0777), Size: n}, same, nil
+	return &Entry{UID: int(before.Uid), GID: int(before.Gid), Mode: int(before.Mode & 0777), Size: n, Holes: holes}, same, nil
 }
 
 // checkKept compares the kept folders with the list of each site. A path can

@@ -793,6 +793,13 @@ func (x folderMaker) fill(ctx context.Context, dir string, f site.Folder) error 
 }
 
 func copyInto(from, to string, mode os.FileMode) error {
+	return putFile(from, to, mode, func(dst, src *os.File) error {
+		_, err := dst.ReadFrom(src)
+		return err
+	})
+}
+
+func putFile(from, to string, mode os.FileMode, fill func(dst, src *os.File) error) error {
 	src, err := os.OpenFile(from, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -803,7 +810,7 @@ func copyInto(from, to string, mode os.FileMode) error {
 		return err
 	}
 	defer dst.Close()
-	if _, err = dst.ReadFrom(src); err != nil {
+	if err = fill(dst, src); err != nil {
 		return err
 	}
 	return errors.Join(dst.Chmod(mode), dst.Chown(siteUser, siteGroup))
