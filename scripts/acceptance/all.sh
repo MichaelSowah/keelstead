@@ -14,15 +14,16 @@
 #   IMAGES           what setup/run.sh left in OUT
 #   MYSQL_IMAGES     the same with ENGINE=mysql
 #   MYSQL_DEBS       as in mysql/run.sh
+#   COMPOSER_PHAR    the pinned composer.phar
 #   PHP_IMAGES       as in files/lab.sh, if not localhost/keelstead-php
 #   LOGS             a folder for one log of each lab
 #   GUESTS           how many guests may run at a time, 3 unless set
 # Arguments choose labs by their number. Without any, all of them run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${LOGS:?}"
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
-export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
   'postgresql setup.py databases' 'mysql setup.py databases'
@@ -38,7 +39,7 @@ labs=(
   'runtime serving.py kill update 3' 'runtime serving.py kill update 4'
   'commands commands.py plain' 'commands commands.py laravel' 'commands commands.py stops' 'commands commands.py cron'
   'commands commands.py registry' 'runtime back.py'
-  'files files.py whole' 'files files.py many' 'files files.py kill 0' 'files files.py kill 1'
+  'files files.py whole' 'files files.py composer' 'files files.py many' 'files files.py kill 0' 'files files.py kill 1'
   'files files.py kill 2' 'files files.py kill 3'
   'source staging/run.sh' 'source registry.sh' 'source update/run.sh'
 )

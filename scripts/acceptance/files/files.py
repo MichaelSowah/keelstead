@@ -4,6 +4,7 @@
 #   files.py whole    a small framework and a Laravel application, unchanged:
 #                     setup, updates, another PHP version, staging, promotion
 #                     and rollback, beside a site with a finished image
+#   files.py composer the real Composer makes vendor, and again for another PHP
 #   files.py many     twenty deployments with steady disk use, and the clean-up
 #                     while a cron job and a container use an old version
 #   files.py kill N   kill the agent at every 4th write of an update, from N
@@ -297,6 +298,40 @@ def whole(web):
     silent()
 
 
+def composer(web):
+    """A project without packages of others, so nothing needs a network."""
+    os.makedirs('/usr/local/lib/keelstead', 0o755, exist_ok=True)
+    shutil.copy(LAB / 'extra/composer.phar', '/usr/local/lib/keelstead/composer.phar')
+    os.chmod('/usr/local/lib/keelstead/composer.phar', 0o644)
+    lock = {'content-hash': '0' * 32, 'packages': [], 'packages-dev': [], 'aliases': [], 'minimum-stability': 'stable', 'stability-flags': {}, 'prefer-stable': False,
+            'prefer-lowest': False, 'platform': {'php': '>=8.4'}, 'platform-dev': {}, 'plugin-api-version': '2.6.0'}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for path, body in {
+                'composer.json': json.dumps({'name': 'acme/small', 'require': {'php': '>=8.4'}, 'autoload': {'psr-4': {'Acme\\': 'src/'}}, 'scripts': {'post-install-cmd': 'touch /app/ran'}}),
+                'composer.lock': json.dumps(lock), 'src/Page.php': "<?php\nnamespace Acme;\nclass Page { static function text() { return 'loaded on ' . PHP_VERSION; } }\n",
+                'public/index.php': "<?php\nrequire __DIR__ . '/../vendor/autoload.php';\necho Acme\\Page::text(), file_exists('/app/ran') ? ' ran' : '';\n"}.items():
+            z.writestr(path, body)
+    check = web.zipped('small.zip', out.getvalue(), writableFolders=[])
+    assert check['packages']['state'] == 'installed' and 'plugins_skipped' in json.dumps(check['notices']), check
+    env, job = add(web, 'small.test', check, preset='generic php', healthPath='/', encryptionKey=None, database=False, migrate=False, writableFolders=[])
+    assert job['state'] == 'succeeded', job
+    code, body = get('small.test')
+    assert code == 200 and re.fullmatch(r'loaded on 8\.5\.\d+', body), (code, body)
+    first = set(trees())
+    check = web.check({'source': 'online', 'phpVersion': '8.6'}, env)
+    assert check['packages']['state'] == 'installed' and [s['state'] for s in check['steps']][0] == 'skipped', check
+    act(web, 'update', env, {'preparedId': check['id']})
+    assert get('small.test')[1].startswith('loaded on 8.6.'), get('small.test')
+    act(web, 'rollback', env)
+    assert get('small.test')[1].startswith('loaded on 8.5.'), get('small.test')
+    # The same packages make the same files, so nothing is stored twice.
+    print('     versions stored: %d, then %d' % (len(first), len(trees())), flush=True)
+    assert not os.path.exists('/srv/keelstead/packages/work.img') and not run('docker', 'ps', '-aq', '--filter', 'label=dev.keelstead.packages').stdout
+    ok('Composer makes vendor without scripts, and again for another PHP version, and nothing of it stays behind')
+    silent()
+
+
 def used():
     """Everything that a deployment can leave behind, in bytes."""
     return sum(int(run('du', '-sxB1', str(p)).stdout.split()[0]) for p in [STORE, '/srv/keelstead/sites', '/var/lib/keelstead', '/var/lib/docker'] if os.path.exists(p))
@@ -417,10 +452,10 @@ def main():
     sites.interrupted = lambda _: None
     install('overlay2', True)
     listen(5015, Large)
-    for version in ['8.4', '8.5', '8.6'] if mode == 'whole' else ['8.5']:
+    for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
         offer(version)
     web = setup.operator = Console()
-    {'whole': whole, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
+    {'whole': whole, 'composer': composer, 'many': many}.get(mode, lambda w: killed(w, int(sys.argv[2])))(web)
     ks('site', 'reconcile')
     ks('doctor')
     print('FILES-OK')

@@ -5,16 +5,17 @@
 # PostgreSQL. Neither project is changed for Keelstead.
 #   NFT_DEB      as in sites.sh
 #   LAB_CADDY    the Caddy of a real installation
+#   COMPOSER_PHAR the pinned composer.phar
 #   APP_IMAGE    a local image with a Laravel application in /app, with vendor
 #   PHP_IMAGES   the name of the images of packaging/php, tags 8.4, 8.5 and 8.6
-# Arguments: 'files.py whole', 'files.py many', 'files.py kill N'.
+# Arguments: 'files.py whole', 'files.py composer', 'files.py many', 'files.py kill N'.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # Checked before the trap: the bash of macOS ends with 0 when an input is
 # missing and a trap runs, as if the lab had passed.
-: "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "${LAB_CADDY:?Supply the Caddy of a real installation}"
+: "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}" "${LAB_CADDY:?Supply the Caddy of a real installation}" "${COMPOSER_PHAR:?Supply the pinned composer.phar}"
 app=${APP_IMAGE:-localhost/ks-setup:one} php=${PHP_IMAGES:-localhost/keelstead-php}
-for f in "$NFT_DEB" "$LAB_CADDY"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
+for f in "$NFT_DEB" "$LAB_CADDY" "$COMPOSER_PHAR"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
 for i in "$app" "$php:8.4" "$php:8.5" "$php:8.6"; do
   podman image exists "$i" || { echo "FAIL no image $i"; exit 1; }
 done
@@ -68,8 +69,9 @@ return new class extends Migration
 pack('glueful.zip', here / 'project')
 P
 cp "$here/files.py" "$tmp/extra/"
+cp "$COMPOSER_PHAR" "$tmp/extra/composer.phar"
 export GOFLAGS="${GOFLAGS:-} -overlay=$tmp/overlay.json"
-if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3'; fi
+if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py composer' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3'; fi
 parts=()
 for p in "$@"; do parts+=("extra/$p"); done
 LAB_EXTRA=$tmp/extra bash "$here/../folder/sites.sh" "${parts[@]}"
