@@ -4,6 +4,7 @@
 package host
 
 import (
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 var (
@@ -341,5 +343,58 @@ func TestContinueTakesSavedFiles(t *testing.T) {
 	}
 	if got := x.docker.deploy.started; !slices.Equal(got, []string{oldCache.Text, oldCache.Text, oldCache.Text, newCache.Text, migrateLine}) {
 		t.Fatal(got)
+	}
+}
+
+// A check makes every folder that the next version needs, also for the files
+// that are online and for the staging copy, whose list is its own.
+func TestChecksMakeSavedFolders(t *testing.T) {
+	x := newDeployLab(t)
+	x.staged(t)
+	storage, made := site.Folder{Path: "storage", Kept: true}, site.Folder{Path: "var/new"}
+	x.list(t, x.domain, storage, made)
+	x.list(t, filesStage, storage, site.Folder{Path: "var/try"})
+	sent := page("two", map[string]string{"vendor/acme/tool/tool.php": "sent", "composer.json": "{}", "app/tool.php": "own"})
+	c := x.zipped(t, sent)
+	if !reflect.DeepEqual(c.Writable, management.FolderRows([]site.Folder{storage, made})) {
+		t.Fatalf("%+v", c.Writable)
+	}
+	has := func(s site.Site, folder string) {
+		t.Helper()
+		folders, err := s.Active.WritableFolders()
+		must(t, err)
+		if !slices.ContainsFunc(folders, func(f site.Folder) bool { return f.Path == folder }) {
+			t.Fatalf("%+v", folders)
+		}
+	}
+	has(x.stageOnline(t, management.Selection{Prepared: c.ID}), "var/try")
+	has(applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID}), "var/new")
+
+	x.list(t, x.domain, storage, made, site.Folder{Path: "var/later"})
+	c = x.checked(t, x.now().ID, management.CheckInput{Source: "online"})
+	if c.State != "ready" || c.Packages.State != "sent" {
+		t.Fatalf("%+v", c)
+	}
+	before := x.now().Active.Tree
+	s := applyDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID})
+	has(s, "var/later")
+	if s.Active.Tree.Files == before.Files || s.Active.Tree.Origin != "zip" || s.Active.Tree.Name != before.Name {
+		t.Fatalf("%+v", s.Active.Tree)
+	}
+	app, err := tree.Dir(x.host.treeRoot(), s.Active.Tree.Files)
+	must(t, err)
+	for name, want := range sent {
+		if got := string(read(t, filepath.Join(app, name))); got != want {
+			t.Fatal(name, got)
+		}
+	}
+	// A file is where a folder must be.
+	c = x.checked(t, x.now().ID, management.CheckInput{Source: "online", Writable: []management.WritableFolder{{Path: "app/tool.php/x", Kind: management.VersionFolder}}})
+	if c.State != "failed" || c.Refusal == nil || c.Refusal.Code != "writable_file" || c.Refusal.Entry != "app/tool.php" {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
+	// The same list needs no other files.
+	if c = x.checked(t, x.now().ID, management.CheckInput{Source: "online"}); x.prepared(t)[0].Files != s.Active.Tree.Files {
+		t.Fatalf("%+v", c)
 	}
 }

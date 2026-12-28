@@ -90,7 +90,11 @@ type checkOrder struct {
 	rec  checkRecord
 	// writable is nil if nobody has chosen folders yet.
 	writable []site.Folder
-	image    engine.PHPImage
+	// saved are the folders of the next version of the site, and also is every
+	// other one that must be there: those of its staging copy can be different.
+	saved []management.WritableFolder
+	also  []string
+	image engine.PHPImage
 	// commit was chosen by hand. Otherwise it is the newest.
 	commit string
 	// names are the variables that the site has.
@@ -195,8 +199,26 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 			return e
 		}
 		o.names = slices.Collect(maps.Keys(names))
-		o.rec.From, e = db.FileSource(o.site.ID)
-		return e
+		if o.rec.From, e = db.FileSource(o.site.ID); e != nil {
+			return e
+		}
+		if o.saved, e = listedFolders(db, o.site.ID); e != nil {
+			return e
+		}
+		also := o.saved
+		if stage, _, ok, e := db.StagingCopy(ctx, o.site); e != nil {
+			return e
+		} else if ok {
+			more, e := listedFolders(db, stage.ID)
+			if e != nil {
+				return e
+			}
+			also = append(slices.Clone(also), more...)
+		}
+		for _, w := range also {
+			o.also = append(o.also, w.Path)
+		}
+		return nil
 	})
 	if err != nil {
 		return o, err
@@ -210,8 +232,14 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 }
 
 // choose takes the folders of the form, with the rules and codes of the settings
-// of a site.
+// of a site. Without any it takes the saved ones.
 func (o *checkOrder) choose(rows []management.WritableFolder) (err error) {
+	if rows == nil {
+		rows = o.saved
+	}
+	if rows == nil {
+		return nil
+	}
 	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder); err != nil {
 		return folderRefusal(err)
 	}
@@ -239,10 +267,8 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if find == nil {
 		o.rec.From = site.Source{Repository: in.Repository, Branch: in.Branch, Folder: in.Folder}
 	}
-	if in.Writable != nil {
-		if err = o.choose(in.Writable); err != nil {
-			return o, err
-		}
+	if err = o.choose(in.Writable); err != nil {
+		return o, err
 	}
 	o.rec.View.Source = in.Source
 	if in.Source == "online" {
@@ -688,7 +714,18 @@ func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 }
 
 func (r *checkRun) fits(list tree.List) bool {
-	return !slices.ContainsFunc(r.writable, func(f site.Folder) bool { return !list.HasFolder(f.Path) })
+	return !slices.ContainsFunc(r.folders(), func(name string) bool { return !list.HasFolder(name) })
+}
+
+// folders are all that the files must have.
+func (o checkOrder) folders() []string {
+	all := slices.Clone(o.also)
+	for _, f := range o.writable {
+		if !slices.Contains(all, f.Path) {
+			all = append(all, f.Path)
+		}
+	}
+	return all
 }
 
 // again uses the files of an earlier check instead of making the same ones.

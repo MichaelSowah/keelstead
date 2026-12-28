@@ -401,14 +401,8 @@ func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from Fil
 	if err != nil {
 		return out, err
 	}
-	if in.Writable != nil {
-		if err = o.choose(in.Writable); err != nil {
-			return out, err
-		}
-	} else if o.site.Active.FromFiles() {
-		if o.writable, err = o.site.Active.WritableFolders(); err != nil {
-			return out, err
-		}
+	if err = o.choose(in.Writable); err != nil {
+		return out, err
 	}
 	o.rec.View.Source, o.rec.View.File = "files", name
 	o.rec.Origin, o.rec.Revision, o.rec.Size, o.rec.SHA256 = from.Origin, from.Revision, from.Size, from.SHA256

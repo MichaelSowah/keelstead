@@ -40,19 +40,27 @@ func nextFiles(db *inventory.Store, s site.Site) (f savedFiles, err error) {
 	if _, f.commands, err = nextTree(db, s); err != nil {
 		return f, err
 	}
-	list, err := db.Folders(s.ID)
-	if err != nil {
+	if f.Folders, err = listedFolders(db, s.ID); err != nil {
 		return f, err
-	}
-	f.Folders = []management.WritableFolder{}
-	for _, v := range list {
-		if v.Listed {
-			f.Folders = append(f.Folders, folderSetting(v))
-		}
 	}
 	set, err := db.Commands(s.ID)
 	f.Set, f.Approved = set.Number, set.Approved
 	return f, err
+}
+
+// listedFolders is nil if nobody ever saved a list for the site.
+func listedFolders(db *inventory.Store, siteID string) (rows []management.WritableFolder, err error) {
+	list, err := db.Folders(siteID)
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	rows = []management.WritableFolder{}
+	for _, f := range list {
+		if f.Listed {
+			rows = append(rows, folderSetting(f))
+		}
+	}
+	return rows, nil
 }
 
 func (f savedFiles) folders() (list []site.Folder) {
@@ -78,7 +86,7 @@ func (f savedFiles) review(p *management.DeploymentPlan) error {
 	p.Commands = nil
 	listFileCommands(p, list)
 	p.Commands = append(p.Commands, rest...)
-	p.Writable = f.Folders
+	p.Writable = append([]management.WritableFolder{}, f.Folders...)
 	if f.Set > 0 {
 		p.Set, p.Approved = f.Set, f.Approved
 	}
@@ -182,8 +190,8 @@ func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, fold
 
 // firstFiles does so if nobody saved a list yet.
 func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site.Site, f newFiles, root string) (newFiles, error) {
-	if list, err := db.Folders(s.ID); err != nil || len(list) > 0 {
-		return f, err
+	if f.Folders != nil {
+		return f, nil
 	}
 	var r checkRecord
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {

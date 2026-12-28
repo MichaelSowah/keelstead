@@ -59,9 +59,7 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if r.rec.Origin == "github" {
 		o.Format, o.Commit = archive.TarGz, r.rec.Revision
 	}
-	for _, f := range r.writable {
-		o.Writable = append(o.Writable, f.Path)
-	}
+	o.Writable = r.folders()
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
 		packages = p.Has("composer.json") && !sent
@@ -127,7 +125,8 @@ func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
 }
 
 // reuse makes a new version of the files that are online. They stay as they are
-// unless Composer made their vendor folder: its packages are for one PHP version.
+// unless Composer made their vendor folder, because its packages are for one PHP
+// version, or the site now needs a folder that they do not have.
 func (r *checkRun) reuse(ctx context.Context) error {
 	root := r.m.host.treeRoot()
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
@@ -153,13 +152,15 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		if slices.ContainsFunc(names, inVendor) {
 			v.Packages.State, v.Packages.Count = "sent", packagesIn(names)
 		}
-		r.skip("unpack")
-		r.skip("packages")
-		r.compare(list)
-		return r.keep(ctx, func(context.Context) (string, error) {
-			_, err := tree.Read(root, r.rec.Again)
-			return r.rec.Again, err
-		})
+		if r.fits(list) {
+			r.skip("unpack")
+			r.skip("packages")
+			r.compare(list)
+			return r.keep(ctx, func(context.Context) (string, error) {
+				_, err := tree.Read(root, r.rec.Again)
+				return r.rec.Again, err
+			})
+		}
 	}
 	if err = r.step("unpack"); err != nil {
 		return err
@@ -180,7 +181,17 @@ func (r *checkRun) reuse(ctx context.Context) error {
 	if err = copyProject(limit, root, r.rec.Again, list, project); err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
-	if err = r.install(ctx, draft); err != nil {
+	for _, name := range r.folders() {
+		if i := slices.IndexFunc(list.Entries, func(e tree.Entry) bool { return e.Kind != tree.Folder && strings.HasPrefix(name+"/", e.Path+"/") }); i >= 0 {
+			return &management.CheckRefusal{Code: string(site.FoldersFile), Entry: list.Entries[i].Path, Text: "a file or a link is where a writable folder must be"}
+		}
+		if err = project.Folder(name); err != nil {
+			return err
+		}
+	}
+	if !list.Installed {
+		r.skip("packages")
+	} else if err = r.install(ctx, draft); err != nil {
 		return err
 	}
 	return r.publish(ctx, draft)
@@ -188,7 +199,7 @@ func (r *checkRun) reuse(ctx context.Context) error {
 
 func inVendor(name string) bool { return name == "vendor" || strings.HasPrefix(name, "vendor/") }
 
-// copyProject copies a verified tree without the packages.
+// copyProject copies a verified tree without the packages that Composer made.
 func copyProject(ctx context.Context, root, name string, list tree.List, to *projectCopy) error {
 	app, err := tree.Dir(root, name)
 	if err != nil {
@@ -204,7 +215,7 @@ func copyProject(ctx context.Context, root, name string, list tree.List, to *pro
 			return err
 		}
 		switch {
-		case inVendor(e.Path):
+		case list.Installed && inVendor(e.Path):
 		case e.Kind == tree.Folder:
 			err = to.Folder(e.Path)
 		case e.Kind == tree.Link:
