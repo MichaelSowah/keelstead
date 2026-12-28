@@ -60,16 +60,34 @@ func (l List) encode() []byte {
 // Digest names the tree. It covers all names, contents and permissions.
 func (l List) Digest() string { return fmt.Sprintf("%x", sha256.Sum256(l.encode())) }
 
+// Shown makes a name from an archive safe to show and to store. It cuts a long
+// one in the middle.
+func Shown(name string) string {
+	if len(name) > 2000 {
+		name = name[:1000] + name[len(name)-1000:]
+	}
+	name = strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(name, "?"))
+	if r := []rune(name); len(r) > 200 {
+		name = string(r[:100]) + "…" + string(r[len(r)-99:])
+	}
+	return name
+}
+
 // SafePath accepts a path that stays inside the project, whatever it looks like.
 func SafePath(name string) error {
 	if name == "" || len(name) > 1024 || !utf8.ValidString(name) || path.IsAbs(name) || path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
-		return fmt.Errorf("unsafe path %q", name)
+		return fmt.Errorf("unsafe path %q", Shown(name))
 	}
 	if strings.ContainsFunc(name, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || r == utf8.RuneError }) {
-		return fmt.Errorf("unsupported character in the path %q", name)
+		return fmt.Errorf("unsupported character in the path %q", Shown(name))
 	}
 	if slices.ContainsFunc(strings.Split(name, "/"), func(p string) bool { return len(p) > 255 }) {
-		return fmt.Errorf("a name in %q is too long", name)
+		return fmt.Errorf("a name in %q is too long", Shown(name))
 	}
 	return nil
 }
@@ -84,10 +102,10 @@ func ValidName(name string) error {
 		return err
 	}
 	if !strings.HasPrefix(name, "vendor/") && strings.ContainsFunc(name, func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }) {
-		return fmt.Errorf("unsupported character in the path %q", name)
+		return fmt.Errorf("unsupported character in the path %q", Shown(name))
 	}
 	if strings.Count(name, "/") >= MaxDepth {
-		return fmt.Errorf("%q has more than %d levels", name, MaxDepth)
+		return fmt.Errorf("%q has more than %d levels", Shown(name), MaxDepth)
 	}
 	return nil
 }
@@ -96,7 +114,7 @@ func ValidName(name string) error {
 // its start. After a name, ".." would follow whatever that name is by then, and
 // a site can replace what is in its writable folders.
 func validTarget(name, target string) error {
-	bad := fmt.Errorf("the link %q leads out of the project or has an unsupported form", name)
+	bad := fmt.Errorf("the link %q leads out of the project or has an unsupported form", Shown(name))
 	if target == "" || path.IsAbs(target) || path.Clean(target) != target {
 		return bad
 	}
@@ -133,34 +151,34 @@ func (l List) check() error {
 			return errors.New("unsorted list of files")
 		}
 		if other, ok := seen[strings.ToLower(e.Path)]; ok {
-			return fmt.Errorf("%q and %q differ only in capital letters", other, e.Path)
+			return fmt.Errorf("%q and %q differ only in capital letters", Shown(other), Shown(e.Path))
 		}
 		seen[strings.ToLower(e.Path)] = e.Path
 		if dir := path.Dir(e.Path); dir != "." && all[dir].Kind != Folder {
-			return fmt.Errorf("%q is not in a folder", e.Path)
+			return fmt.Errorf("%q is not in a folder", Shown(e.Path))
 		}
 		plain := e.Bytes == 0 && e.SHA256 == "" && !e.Executable
 		switch e.Kind {
 		case "":
 			if !digest.MatchString(e.SHA256) || e.Bytes < 0 || e.Target != "" {
-				return fmt.Errorf("invalid file %q", e.Path)
+				return fmt.Errorf("invalid file %q", Shown(e.Path))
 			}
 			if total += e.Bytes; total > MaxBytes {
 				return fmt.Errorf("more than %d MiB unpacked", MaxBytes>>20)
 			}
 		case Folder:
 			if !plain || e.Target != "" {
-				return fmt.Errorf("invalid folder %q", e.Path)
+				return fmt.Errorf("invalid folder %q", Shown(e.Path))
 			}
 		case Link:
 			if !plain {
-				return fmt.Errorf("invalid link %q", e.Path)
+				return fmt.Errorf("invalid link %q", Shown(e.Path))
 			}
 			if err := validTarget(e.Path, e.Target); err != nil {
 				return err
 			}
 		default:
-			return fmt.Errorf("unsupported entry %q", e.Path)
+			return fmt.Errorf("unsupported entry %q", Shown(e.Path))
 		}
 	}
 	if total != l.Bytes {
@@ -192,7 +210,7 @@ func (all index) resolve(name string, writable []string) (string, error) {
 			continue
 		case "..":
 			if at == "." {
-				return "", fmt.Errorf("the link %q leads out of the project", name)
+				return "", fmt.Errorf("the link %q leads out of the project", Shown(name))
 			}
 			at = path.Dir(at)
 			continue
@@ -200,7 +218,7 @@ func (all index) resolve(name string, writable []string) (string, error) {
 		at = path.Join(at, part)
 		if e := all[at]; e.Kind == Link {
 			if links++; links > maxLinks {
-				return "", fmt.Errorf("the link %q goes in a circle", name)
+				return "", fmt.Errorf("the link %q goes in a circle", Shown(name))
 			}
 			at = path.Dir(at)
 			todo = append(strings.Split(e.Target, "/"), todo...)
@@ -271,10 +289,10 @@ func (l List) Visitors(root string, writable []string) ([]string, error) {
 			next := address + "/" + path.Base(e.Path)
 			if insideAny(real, writable) {
 				if programs.MatchString(next) {
-					return fmt.Errorf("the site could replace the program at the web address %q, because it leads into a writable folder", next)
+					return fmt.Errorf("the site could replace the program at the web address %q, because it leads into a writable folder", Shown(next))
 				}
 				if !webAddress.MatchString(next) {
-					return fmt.Errorf("visitors can reach a writable folder at %q; its address can only have letters, digits, dots, hyphens and underscores", next)
+					return fmt.Errorf("visitors can reach a writable folder at %q; its address can only have letters, digits, dots, hyphens and underscores", Shown(next))
 				}
 				if out = append(out, next); len(out) > 32 {
 					return errAddresses

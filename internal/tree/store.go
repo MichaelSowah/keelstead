@@ -177,9 +177,9 @@ func (d *Draft) add(e Entry) (string, error) {
 	}
 	if other, ok := d.seen[strings.ToLower(e.Path)]; ok {
 		if other == e.Path {
-			return "", fmt.Errorf("%q is there twice", e.Path)
+			return "", fmt.Errorf("%q is there twice", Shown(e.Path))
 		}
-		return "", fmt.Errorf("%q and %q differ only in capital letters", other, e.Path)
+		return "", fmt.Errorf("%q and %q differ only in capital letters", Shown(other), Shown(e.Path))
 	}
 	if dir := path.Dir(e.Path); dir != "." {
 		if err := d.Folder(dir); err != nil {
@@ -208,7 +208,7 @@ func (d *Draft) Folder(name string) error {
 		if d.folders[name] {
 			return nil
 		}
-		return d.fail(fmt.Errorf("%q is a file and a folder", name))
+		return d.fail(fmt.Errorf("%q is a file and a folder", Shown(name)))
 	}
 	dir, err := d.add(Entry{Path: name, Kind: Folder})
 	if err == nil {
@@ -235,7 +235,7 @@ func (d *Draft) File(name string, executable bool, size int64, src io.Reader) er
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(src, size+1))
 	if err == nil && n != size {
-		err = fmt.Errorf("%q does not have the size that was announced", name)
+		err = fmt.Errorf("%q does not have the size that was announced", Shown(name))
 	}
 	if err == nil {
 		err = out.Chmod(mode(executable))
@@ -486,7 +486,7 @@ func verify(ctx context.Context, dir string, l List) error {
 }
 
 func changed(name string, err error) error {
-	return errors.Join(fmt.Errorf("the prepared files were changed at %q", name), err)
+	return errors.Join(fmt.Errorf("the prepared files were changed at %q", Shown(name)), err)
 }
 
 func readLink(dir *os.File, name string) (string, error) {

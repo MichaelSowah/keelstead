@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
+
+	"github.com/keelstead/keelstead/internal/archive"
 )
 
 // Unpack reads a verified private snapshot twice. Only regular files and
@@ -102,25 +105,36 @@ func unpack(ctx context.Context, src io.Reader, id, dir string, one bool) (Manif
 				return empty, "", errors.New("unexpected restore member")
 			}
 		}
-		if err = root.MkdirAll(path.Dir(name), 0700); err != nil {
-			return empty, "", err
-		}
-		if entry.Directory {
-			if err = root.Mkdir(name, 0700); err != nil {
-				return empty, "", err
-			}
-			continue
-		}
-		out, e := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return empty, "", e
-		}
-		_, e = io.CopyN(out, tr, h.Size)
-		if err = errors.Join(e, out.Close()); err != nil {
-			return empty, "", err
+		if err = entry.unpack(root, tr); err != nil {
+			return empty, "", entry.Failed(err)
 		}
 	}
 	return m, fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+func (e Entry) unpack(root *os.Root, src io.Reader) error {
+	if err := root.MkdirAll(path.Dir(e.Name), 0700); err != nil {
+		return err
+	}
+	if e.Directory {
+		return root.Mkdir(e.Name, 0700)
+	}
+	out, err := root.OpenFile(e.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.CopyN(out, src, e.Size)
+	return errors.Join(err, out.Close())
+}
+
+// Failed says at which member a restore stopped. The system repeats the whole
+// name, which can be very long.
+func (e Entry) Failed(err error) error {
+	var at *fs.PathError
+	if errors.As(err, &at) {
+		err = at.Err
+	}
+	return fmt.Errorf("cannot restore %q: %w", archive.Shown(e.Name), err)
 }
 
 // roomFor checks once more when all members are known. Many small files take

@@ -6,9 +6,9 @@ package archive
 import (
 	"bytes"
 	"fmt"
-	"strings"
 	"syscall"
-	"unicode"
+
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // Codes of a Refusal.
@@ -88,18 +88,7 @@ func (r *Refusal) Error() string {
 }
 
 // Shown makes a name from an archive safe to show and to store.
-func Shown(name string) string {
-	name = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
-			return '?'
-		}
-		return r
-	}, strings.ToValidUTF8(name, "?"))
-	if r := []rune(name); len(r) > 200 {
-		name = string(r[:100]) + "…" + string(r[len(r)-99:])
-	}
-	return name
-}
+func Shown(name string) string { return tree.Shown(name) }
 
 func refuse(reason, name string) *Refusal {
 	return &Refusal{Code: Refused, Reason: reason, Entry: Shown(name)}

@@ -113,7 +113,7 @@ func readStream(ctx context.Context, src io.Reader, name string, add func(Entry,
 			return List{}, err
 		}
 		if e.Kind == "" && hex.EncodeToString(hash.Sum(nil)) != e.SHA256 {
-			return List{}, fmt.Errorf("%q is damaged", e.Path)
+			return List{}, fmt.Errorf("%q is damaged", Shown(e.Path))
 		}
 	}
 	if _, err = in.ReadByte(); err != io.EOF {

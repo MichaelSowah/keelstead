@@ -382,7 +382,7 @@ func (l layout) importUploads(tmp string, s site.Site, source string, entries []
 			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, e.Restore)
 		}
 		if err != nil {
-			return err
+			return e.Failed(err)
 		}
 	}
 	for _, e := range slices.Backward(entries) {

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -411,6 +412,24 @@ func TestBlame(t *testing.T) {
 		}
 	}
 	if err := (&Sizes{}).Blame(ErrSpace); err != ErrSpace {
+		t.Fatal(err)
+	}
+}
+
+// The key of a server is public, so anybody can write an archive for it. What
+// its names say must not fill the log.
+func TestUnpackCutsNames(t *testing.T) {
+	var b bytes.Buffer
+	w := Writer{ctx: t.Context(), tar: tar.NewWriter(&b), names: map[string]bool{}}
+	const site = "sites/" + keptSite + "/uploads"
+	check(t, errors.Join(w.Bytes("host/inventory.db", nil), w.Bytes("host/keelstead.yaml", nil)))
+	check(t, w.add(Entry{Name: site, Directory: true, Mode: 0700}, nil))
+	check(t, w.add(Entry{Name: site + "/" + strings.Repeat("x", 900<<10), Mode: 0600}, strings.NewReader("")))
+	m := Manifest{Format: 1, Schema: 1, KeyVersion: 1, ID: "33333333-3333-4333-8333-333333333333", ServerID: keptSite, Scope: "host", Started: time.Now(), Completed: time.Now(), Entries: w.entries}
+	check(t, w.JSON("manifest.json", m))
+	check(t, w.tar.Close())
+	_, _, err := Unpack(t.Context(), &b, m.ID, t.TempDir())
+	if !errors.Is(err, unix.ENAMETOOLONG) || len(err.Error()) > 500 {
 		t.Fatal(err)
 	}
 }
