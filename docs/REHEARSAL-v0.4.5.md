@@ -255,7 +255,7 @@ while read -r php image; do
   test "sha256:$found" = "$digest"
   echo "PHP $php is public: $digest"
 done <"$M/images"
-git ls-remote --symref https://github.com/MichaelSowah/keelstead.git HEAD | tee "$M/head"
+git ls-remote --symref https://github.com/keelstead/keelstead.git HEAD | tee "$M/head"
 grep -Fx $'ref: refs/heads/main\tHEAD' "$M/head"
 awk '$2=="HEAD" && $1!="ref:"{print $1}' "$M/head" >"$M/commit"
 git diff --exit-code "$(cat "$M/commit")" HEAD -- templates/examples/php
@@ -330,7 +330,7 @@ starts the first of three monitors. `public.log` asks every five seconds from th
 # mac 3
 absent pgrep -fl 'bash .*monitor|ssh .*9443'
 absent lsof -nP -iTCP:9443 -sTCP:LISTEN
-git merge-base --is-ancestor "$source" "$(git ls-remote --exit-code https://github.com/MichaelSowah/keelstead.git refs/heads/dev | cut -f1)"
+git merge-base --is-ancestor "$source" "$(git ls-remote --exit-code https://github.com/keelstead/keelstead.git refs/heads/dev | cut -f1)"
 from=$(date -u +%s) there=$(ssh -n "$H" date -u +%s) to=$(date -u +%s)
 echo "clock of the server $there, of this Mac $from to $to"
 test "$there" -ge $((from - 2))
@@ -902,7 +902,7 @@ The operator sends the owner the address in the last line.
    **Authorities** → **Import**. Choose `~/ks045-live/review.crt` and tick only websites. If it is there from the last run, Firefox says so. Never trust it in macOS.
 2. Open the address of step 11. **If Firefox warns about the certificate, stop and tell the operator.** Type nothing.
 3. Sign in with your **Password** and an **Authentication code** from the phone. Leave **Email address** empty.
-4. **Add site** → **PHP** → **Repository**. In the field **Repository** type `MichaelSowah/keelstead`. Leave **Branch** empty. Open **Advanced** and type `templates/examples/php` as **Project folder**.
+4. **Add site** → **PHP** → **Repository**. In the field **Repository** type `keelstead/keelstead`. Leave **Branch** empty. Open **Advanced** and type `templates/examples/php` as **Project folder**.
 5. Press **Check files** and wait for *Files checked*. It shows the newest commit and *PHP packages · Installed by Composer: 0*, because the example needs none.
 6. **Who can open this site?** *Everyone*. **Domain** `rehearsal-045.keelstead.dev`.
 7. Remove the tick at *Create a private PostgreSQL database*. Under **Advanced settings** remove the tick at *Back up daily at 02:00 UTC*. **PHP version** stays *8.5*.
@@ -934,7 +934,7 @@ grep -E '^Keelstead PHP 8\.5\.[0-9]+$' "$W/page"
 keelstead site domain "$first" --list | tee "$W/names"
 awk -v n="$first" '$1==n && $2=="main" && $4=="issued" && $NF~/^(letsencrypt|zerossl)$/{ok=1} END{exit !ok}' "$W/names"
 keelstead site files list "$first" | tee "$W/source"
-grep -F 'MichaelSowah/keelstead' "$W/source"
+grep -F 'keelstead/keelstead' "$W/source"
 site_is "$second" 1 8.5
 says 1 8.5 0
 page "$second" /count
