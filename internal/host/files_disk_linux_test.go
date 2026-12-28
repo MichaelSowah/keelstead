@@ -4,15 +4,19 @@
 package host
 
 import (
+	"archive/zip"
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // Runs with KS_SMALL_DISK=1 and TMPDIR on a disk of its own of about 1.5 GB,
@@ -74,4 +78,48 @@ func TestFilesOnAFullDisk(t *testing.T) {
 	}
 	send(t, x.SiteManager, u, small)
 	finish(t, x.SiteManager, u.ID, small)
+}
+
+// Runs with KS_LARGEST_PROJECT=1 where the archive helper is installed, and says
+// how long the largest project takes that Keelstead accepts.
+func TestLargestProject(t *testing.T) {
+	if os.Getenv("KS_LARGEST_PROJECT") == "" {
+		t.Skip("needs the installed archive helper")
+	}
+	const files = tree.MaxFiles - 5000 // In 100 folders with 49 folders each.
+	x := newSourceLab(t)
+	x.tools.archives = nil
+	noise := someBytes(files * 1800)
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	left := int64(tree.MaxBytes)
+	for i := range files {
+		// Most of a file is text that packs well, so that the ZIP stays below 100 MiB.
+		size := left / int64(files-i)
+		left -= size
+		w, err := z.Create(fmt.Sprintf("d%03d/e%02d/f%05d.php", i%4900/49, i%4900%49, i))
+		must(t, err)
+		text := bytes.Repeat([]byte(" "), int(size))
+		copy(text, noise[i*1800:(i+1)*1800])
+		_, err = w.Write(text)
+		must(t, err)
+	}
+	must(t, z.Close())
+	data := b.Bytes()
+	if len(data) > management.MaxUpload {
+		t.Fatal("the ZIP is too large", len(data))
+	}
+	start := time.Now()
+	got, err := x.PrepareFiles(t.Context(), x.domain, FileSource{Origin: "zip", Size: int64(len(data)), SHA256: sumOf(data)}, bytes.NewReader(data))
+	must(t, err)
+	took := time.Since(start)
+	list, err := tree.Read(x.host.treeRoot(), got.Files)
+	must(t, err)
+	start = time.Now()
+	_, err = tree.Verify(t.Context(), x.host.treeRoot(), got.Files)
+	must(t, err)
+	t.Logf("ZIP %d MiB, %d files and folders, %d MiB: ready after %s, checked again in %s", len(data)>>20, len(list.Entries), tree.MaxBytes>>20, took.Round(time.Second/10), time.Since(start).Round(time.Second/10))
+	if took > 5*time.Minute {
+		t.Fatal("too close to the limit of 10 minutes")
+	}
 }
