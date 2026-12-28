@@ -146,6 +146,8 @@ const (
 	FoldersFile    FoldersError = "writable_file"
 	FoldersUsed    FoldersError = "writable_used"
 	FoldersUnsafe  FoldersError = "writable_unsafe"
+	// FoldersConflict is for a version of another site, such as staging.
+	FoldersConflict FoldersError = "writable_conflict"
 )
 
 // Why the data of a kept folder cannot be copied to staging.
@@ -188,6 +190,8 @@ func (e FoldersError) Error() string {
 		return "a version that can still start, a container or the list of writable folders needs this folder"
 	case FoldersUnsafe:
 		return "this folder could not be copied safely"
+	case FoldersConflict:
+		return "a kept folder of this version does not fit beside the writable folders of the site; change that list first"
 	case FoldersRunning:
 		return "this folder can be copied, but production must be stopped first"
 	case FoldersLink:

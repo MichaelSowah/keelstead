@@ -170,6 +170,9 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 			return err
 		}
 	}
+	if err = x.dropUnowned(ctx, db, folders); err != nil {
+		return err
+	}
 	for _, f := range folders {
 		var dir string
 		if f.Kept {
@@ -611,6 +614,41 @@ func (x folderMaker) keep(ctx context.Context, db *inventory.Store, f site.Folde
 		return dir, err // The first switch records it.
 	}
 	return dir, db.RecordKeptFolder(x.site.ID, f.Path)
+}
+
+// dropUnowned puts away the kept folders of an earlier version that never got
+// online and that this one does not have. Nobody wrote there, and a later version
+// would take its files for data of the site.
+func (x folderMaker) dropUnowned(ctx context.Context, db *inventory.Store, folders []site.Folder) error {
+	if owned, err := db.OwnsFolders(x.site.ID); err != nil || owned {
+		return err
+	}
+	list, err := db.Folders(x.site.ID)
+	if err != nil {
+		return err
+	}
+	stay := map[string]bool{}
+	for _, f := range folders {
+		stay[f.Name()] = f.Kept
+	}
+	for _, f := range list {
+		stay[f.Name()] = stay[f.Name()] || f.Made
+	}
+	parent, err := x.host.siteStore(x.site, keptFolders)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Open(parent)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return eachName(ctx, dir, func(name string) error {
+		if stay[name] || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		return putAway(filepath.Join(parent, name))
+	})
 }
 
 // fillKept puts the files that were sent in place of what an earlier version

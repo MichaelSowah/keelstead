@@ -359,6 +359,15 @@ func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
 	must(t, h.Discard(h.domain, id))
 	// Killed between the two moves.
 	must(t, os.Rename(kept, filepath.Join(filepath.Dir(kept), unmade+"x")))
+	// Another list does not leave the folder of this version behind.
+	other := commitOf(t, h.SiteManager, "none")
+	other.Tree.Folders = site.EncodeFolders([]site.Folder{{Path: "bootstrap/cache"}})
+	c, err := h.launch(other)
+	must(t, err)
+	if names, _ := os.ReadDir(filepath.Dir(kept)); slices.ContainsFunc(names, func(e os.DirEntry) bool { return e.Name() == "storage" }) {
+		t.Fatal("left something", names)
+	}
+	must(t, h.Discard(h.domain, c.ID))
 	kept, id = private("three")
 	text("sent with three", filepath.Join(kept, "app/seed.txt"))
 	if names, _ := os.ReadDir(filepath.Dir(kept)); len(names) != 1 {
@@ -812,18 +821,18 @@ func TestFoldersStop(t *testing.T) {
 	// A kept folder: half a draft, and a whole one that is not recorded.
 	kept := filepath.Join(base, keptFolders)
 	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
-		uploads := site.Folder{Path: "storage/app", Kept: true}
+		uploads := site.Folder{Path: "media", Kept: true}
 		must(t, os.MkdirAll(filepath.Join(kept, unmade+"x"), 0700))
 		dir, err := x.keep(t.Context(), db, uploads)
 		must(t, err)
 		must(t, os.WriteFile(filepath.Join(dir, "mine"), nil, 0600))
-		labSQL(t, h.SiteManager, "DELETE FROM site_folders WHERE path='storage/app'")
+		labSQL(t, h.SiteManager, "DELETE FROM site_folders WHERE path='media'")
 		_, err = x.keep(t.Context(), db, uploads)
 		must(t, err)
 		if _, err = os.Lstat(filepath.Join(dir, "mine")); err != nil {
 			t.Fatal("filled twice", err)
 		}
-		made, err := db.KeptFolder(s.ID, "storage/app")
+		made, err := db.KeptFolder(s.ID, "media")
 		if !made {
 			t.Fatal("not recorded")
 		}

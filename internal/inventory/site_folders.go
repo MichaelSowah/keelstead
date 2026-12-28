@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -124,16 +125,95 @@ func (s *Store) folderJob(item site.Site, op string, save func(*sql.Tx) error) e
 	return s.commitOperation(tx, job)
 }
 
-// firstFolders makes the folders of the first version the settings of the site.
-// Afterwards only a save changes the list. A row that left it stays, so that an
-// empty list is not taken for one that was never there.
-func firstFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
-	var any bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM site_folders WHERE site_id=?)", siteID).Scan(&any); err != nil || any {
+// firstFolders makes the folders of a version the settings of the site, until one
+// is online or somebody saves the list. A first version that failed is often
+// tried again with another list. A kept folder that already has data of the site
+// keeps its row. Afterwards the version must only fit beside the list.
+func firstFolders(tx *sql.Tx, siteID string, c site.Candidate, leaveOut map[string][]string) error {
+	list, err := c.WritableFolders()
+	if err != nil {
 		return err
 	}
-	list, err := c.WritableFolders()
+	for path, leave := range leaveOut {
+		if !slices.Contains(list, site.Folder{Path: path, Kept: true}) || site.ValidLeaveOut(leave) != nil {
+			return site.FoldersInvalid
+		}
+	}
+	var settled bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1 AND committed=1)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation=?2)`, siteID, SaveFoldersOp).Scan(&settled); err != nil {
+		return err
+	}
+	if settled {
+		_, err = missingFolders(tx, siteID, c.Folder, list)
+		return err
+	}
+	if _, err = tx.Exec("UPDATE site_folders SET listed=0 WHERE site_id=?", siteID); err != nil {
+		return err
+	}
 	for _, f := range list {
+		// Without a choice an earlier one stays, such as that of production.
+		var leave any
+		if chosen, ok := leaveOut[f.Path]; ok {
+			b, err := json.Marshal(append([]string{}, chosen...))
+			if err != nil {
+				return err
+			}
+			leave = string(b)
+		}
+		if err = change(tx, `INSERT INTO site_folders(site_id,path,kept,listed,leave_out) VALUES(?1,?2,?3,1,COALESCE(?4,'[]'))
+ ON CONFLICT(site_id,path,kept) DO UPDATE SET listed=1,leave_out=COALESCE(?4,leave_out)`, siteID, f.Path, f.Kept, leave); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec("DELETE FROM site_folders WHERE site_id=? AND listed=0 AND made_at IS NULL", siteID)
+	return err
+}
+
+// missingFolders returns those of a version that the site never had. A version
+// from staging can bring some. A kept one must fit beside the list, or the next
+// version would lose sight of its data. One that somebody took off the list has a
+// row, so it does not come back.
+func missingFolders(tx *sql.Tx, siteID, root string, folders []site.Folder) (missing []site.Folder, err error) {
+	rows, err := tx.Query("SELECT path,kept,listed FROM site_folders WHERE site_id=?", siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var known, listed []site.Folder
+	for rows.Next() {
+		var f site.Folder
+		var on bool
+		if err = rows.Scan(&f.Path, &f.Kept, &on); err != nil {
+			return nil, err
+		}
+		if known = append(known, f); on {
+			listed = append(listed, f)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	// The kept ones first: they must have a place.
+	for _, kept := range []bool{true, false} {
+		for _, f := range folders {
+			if f.Kept != kept || slices.Contains(known, f) {
+				continue
+			}
+			if site.ValidFolders(append(slices.Clone(listed), f), root) == nil {
+				missing, listed = append(missing, f), append(listed, f)
+			} else if kept {
+				return nil, site.FoldersConflict
+			}
+		}
+	}
+	return missing, nil
+}
+
+// addToList gives the next version the folders that this one brings.
+func addToList(tx *sql.Tx, siteID, root string, folders ...site.Folder) error {
+	missing, err := missingFolders(tx, siteID, root, folders)
+	for _, f := range missing {
 		if err == nil {
 			err = change(tx, "INSERT INTO site_folders(site_id,path,kept,listed) VALUES(?,?,?,1)", siteID, f.Path, f.Kept)
 		}
