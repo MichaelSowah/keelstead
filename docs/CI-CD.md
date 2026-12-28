@@ -53,6 +53,7 @@ A site can have 5 waiting and 10 active keys. Keys made with `ci key` do not cou
 | `old` | It has a line made with `ci key`. It works as before, and you can stop it. With the reason `no_line`, it deployed before, but its line is gone. |
 
 - **Stop** needs no password. **Allow again** does. A stop also works while a deployment runs, and if the SSH service or the log does not answer.
+- **A check of files from CI ends when you stop the key,** within about a second. **Stop** on the check itself is for those that you started in the dashboard. For one from CI it answers `busy`, because another program does the work.
 - **Put online stops the keys of a private site**, with the reason `went_online`. They were made for something only you could see. Allow them again, or make new ones. An `old` key can't be allowed again after that, because its line names the old address.
 - **Remove** a key as root with the command that the page shows. The key is blocked for good first, then its line is taken out. If someone puts the line back by hand, it opens nothing. The command also takes out a line that the list does not know, for example after an interrupted installation. If one half fails, it does the other half and says so.
 - **The log** in the dashboard names the fingerprint of the key for every change. A key is not added or installed if its entry cannot be written.
@@ -260,7 +261,7 @@ If `last.id` is still the earlier one a minute after the connection was lost, no
 | Silence of the sender | 30 seconds |
 | The whole transfer | 10 minutes |
 | On their way or waiting | One for each key, four on the whole server |
-| Checks of files from CI | One at a time on the server, in the order in which the files were complete. None starts while the dashboard runs two. The dashboard never waits for CI. |
+| Checks of files from CI | One at a time on the server, in the order in which the files were complete. None starts while the dashboard runs two. The dashboard never waits for CI. To end one, stop its key. |
 | Waiting for that check | 10 minutes, then `busy` |
 
 A refusal is one line with a code and a fixed sentence. It never contains a path, a variable or the output of a command. The reason in detail is on the page of the site, with the check of the files.
