@@ -222,11 +222,18 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 	case "start", "stop", "restart":
 		revision := flags.Int64("expected-revision", 0, "guard against a stale deployment")
-		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || (flags.NFlag() > 0 && *revision == 0) {
+		var empty bool
+		if args[0] == "start" {
+			flags.BoolVar(&empty, "empty-folders", false, "skip the commands that create files if one failed after a restore")
+		}
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || *revision < 0 || has("expected-revision") && *revision == 0 {
 			return invalid()
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		if empty {
+			ctx = host.WithEmptyFolders(ctx)
+		}
 		if err := manager.Lifecycle(ctx, domain, args[0], *revision); err != nil {
 			return failed(err)
 		}

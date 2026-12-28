@@ -193,7 +193,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	if err != nil {
 		return err
 	}
-	receipt, err := m.safetyBackup(beforeFiles(ctx, p.Target.Tree), db, h, p, o.Version, out)
+	receipt, err := m.safetyBackup(ctx, db, h, p, o.Version, out)
 	if err != nil {
 		return err
 	}
@@ -326,6 +326,12 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	if plan.Target.FromFiles() {
 		if e = m.fits(plan.Target.Tree.Files, plan.Files.folders(), plan.Target.Folder); e != nil {
 			return e
+		}
+		if o.Confirm != "" {
+			// Before the backup. The review has no time to read every file.
+			if e = (newFiles{tree: plan.Target.Tree}).verified(ctx, m); e != nil {
+				return e
+			}
 		}
 	}
 	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {

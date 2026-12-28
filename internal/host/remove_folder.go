@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,9 @@ const (
 	removeDepth = 48
 	// removeBudget is the limit of one pass. The next one goes on.
 	removeBudget = 20 * time.Second
+	// commandBudget is for all calls of one command together. An operator waits
+	// for it, and the agent removes the rest.
+	commandBudget = time.Second
 	// away is the start of a name that nothing uses any more. Whatever has it can
 	// be removed at any time and without a lock.
 	away = ".gone-"
@@ -40,11 +44,35 @@ func eachName(ctx context.Context, dir *os.File, fn func(name string) error) err
 				return err
 			}
 		}
-		if end == io.EOF {
+		if lastName(end) {
 			return nil
 		} else if end != nil {
 			return end
 		}
+	}
+}
+
+// lastName reports whether there is nothing more to read, also because somebody
+// removed the open folder. Linux then has no such folder any more.
+func lastName(err error) bool { return err == io.EOF || errors.Is(err, os.ErrNotExist) }
+
+// childOrGone opens a folder, or returns nil if it is not there any more. Another
+// pass can remove it at any time, also between two looks. Then its name can stay
+// for a moment longer than the folder.
+func childOrGone(dir *os.File, name string) (*os.File, error) {
+	for try := 0; ; try++ {
+		child, err := inspect.Child(dir, name)
+		if err == nil {
+			return child, nil
+		}
+		var st unix.Stat_t
+		if unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == unix.ENOENT {
+			return nil, nil
+		}
+		if try == 2 {
+			return nil, err
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -53,10 +81,8 @@ func eachName(ctx context.Context, dir *os.File, fn func(name string) error) err
 // disk. A context that ends stops it, and the next call goes on with what is
 // left. One entry that cannot be removed does not keep the others.
 func removeFolder(ctx context.Context, parent *os.File, name string) error {
-	dir, err := inspect.Child(parent, name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	dir, err := childOrGone(parent, name)
+	if dir == nil {
 		return err
 	}
 	if err = emptyTree(ctx, dir); err != nil {
@@ -104,7 +130,7 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 			if l.names, end = l.dir.Readdirnames(readNames); len(l.names) > 0 {
 				continue
 			}
-			if end != io.EOF {
+			if !lastName(end) {
 				fail(end)
 			} else if l.removed {
 				// Removing can move names to a place that was already read.
@@ -123,7 +149,9 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 		l.names = l.names[1:]
 		var st unix.Stat_t
 		if err := unix.Fstatat(int(l.dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			if !errors.Is(err, unix.ENOENT) {
+			if errors.Is(err, unix.ENOENT) {
+				l.removed = true // By another pass, so read again.
+			} else {
 				fail(err)
 			}
 			continue
@@ -134,16 +162,19 @@ func emptyTree(ctx context.Context, top *os.File) (failed error) {
 		}
 		if len(open) == removeDepth {
 			// Too deep to keep every folder above it open. At the top it is not.
-			if err := unix.Renameat(int(l.dir.Fd()), name, int(top.Fd()), away+uuid.NewString()); err != nil {
+			if err := unix.Renameat(int(l.dir.Fd()), name, int(top.Fd()), away+uuid.NewString()); err != nil && !errors.Is(err, unix.ENOENT) {
 				fail(err)
 			} else {
 				l.removed, open[0].removed = true, true
 			}
 			continue
 		}
-		dir, err := inspect.Child(l.dir, name)
+		dir, err := childOrGone(l.dir, name)
 		if err != nil {
 			fail(err)
+			continue
+		} else if dir == nil {
+			l.removed = true
 			continue
 		}
 		open = append(open, &removeLevel{dir: dir, name: name})
@@ -172,9 +203,6 @@ func putAway(dir string) error {
 // removeAway removes for a limited time what was put away on this server. What
 // is left has the same name, so the next pass finds it.
 func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
-	if _, err := os.Lstat(l.treeRoot()); err != nil {
-		return nil // This server has no files.
-	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	sites, err := inspect.Open(l.sites)
@@ -200,20 +228,49 @@ func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
 		})
 	}
 	id := func(name string) bool { return uuid.Validate(name) == nil }
+	gone := func(dir *os.File) error {
+		return eachName(ctx, dir, func(name string) error {
+			if strings.HasPrefix(name, away) {
+				failed = errors.Join(failed, removeFolder(ctx, dir, name))
+			}
+			return nil
+		})
+	}
 	store := func(name string) bool { return name == keptFolders || name == madeFolders || name == temporaries }
+	if err = gone(sites); err != nil { // See dropImport.
+		return errors.Join(err, failed)
+	}
+	if _, none := os.Lstat(l.treeRoot()); none != nil {
+		return failed // This server has no files.
+	}
+	if _, err = sites.Seek(0, io.SeekStart); err != nil {
+		return errors.Join(err, failed)
+	}
 	err = below(sites, id, func(app *os.File) error {
 		return below(app, id, func(s *os.File) error {
-			return below(s, store, func(dir *os.File) error {
-				return eachName(ctx, dir, func(name string) error {
-					if strings.HasPrefix(name, away) {
-						failed = errors.Join(failed, removeFolder(ctx, dir, name))
-					}
-					return nil
-				})
-			})
+			return below(s, store, gone)
 		})
 	})
 	return errors.Join(err, failed)
+}
+
+// removalTime is what is left of a budget.
+type removalTime struct {
+	sync.Mutex
+	left time.Duration
+}
+
+var commandRemoval = &removalTime{left: commandBudget}
+
+func (r *removalTime) spend(fn func(limit time.Duration)) {
+	r.Lock()
+	defer r.Unlock()
+	if r.left <= 0 {
+		return
+	}
+	start := time.Now()
+	fn(r.left)
+	r.left -= time.Since(start)
 }
 
 // keepRemoving does so at once and at every tick, for as long as the agent runs.

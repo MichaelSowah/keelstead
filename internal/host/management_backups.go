@@ -91,7 +91,7 @@ func (m SiteManager) listRecoveryPoints(ctx context.Context, server, scope strin
 			}
 			items = append(items, management.RecoveryPoint{
 				ID: r.ID, CompletedAt: r.Completed.UTC().Format(time.RFC3339), SizeBytes: r.Size,
-				Offsite: offsite[r.ID], Check: check, WithoutFiles: r.WithoutFiles,
+				Offsite: offsite[r.ID], Check: check, KeptWarnings: keptFolderWarnings(r.Kept, r.KeptMore),
 			})
 		}
 	}
@@ -152,4 +152,27 @@ func readSchedule(dir, server, id, scope string) *management.BackupSchedule {
 	link, err := os.Lstat(filepath.Join(dir, "timers.target.wants", name+".timer"))
 	s.Active = err == nil && link.Mode()&os.ModeSymlink != 0
 	return s
+}
+
+func keptFolderWarnings(list []KeptWarning, more int) (out management.KeptWarnings) {
+	for _, w := range list {
+		k := management.KeptWarning{Site: w.Site, Folder: w.Path, Count: w.Count, NotSaved: w.Count - w.Changed, Changed: w.Changed, Files: []management.KeptFile{}}
+		for _, n := range w.Named {
+			k.Files = append(k.Files, management.KeptFile{Path: n.Path, Reason: n.Reason, Text: n.Text(), Saved: n.Saved()})
+		}
+		out.Kept = append(out.Kept, k)
+	}
+	out.KeptMore = more
+	return
+}
+
+// ManagementJobBackup has the warnings of the backup that a job made.
+func (m SiteManager) ManagementJobBackup(id string) (out management.KeptWarnings, err error) {
+	attempts, err := m.BackupHistory()
+	for _, a := range attempts {
+		if a.RequestID == id && a.State == "complete" && (a.Kind == "manual" || a.Kind == "promotion") {
+			return keptFolderWarnings(m.BackupWarnings(a.Archive)), err
+		}
+	}
+	return
 }

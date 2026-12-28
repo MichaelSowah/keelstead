@@ -99,7 +99,7 @@ func TestFoldersDocker(t *testing.T) {
 		images = append(images, image)
 	}
 	h := newFilesLab(t)
-	h.tools = siteTools{partial: true}
+	h.tools = siteTools{}
 	h.connect = func() (candidateEngine, error) {
 		d, err := engine.Local()
 		if err != nil {

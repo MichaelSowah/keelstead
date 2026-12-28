@@ -102,7 +102,7 @@ func TestDeployFiles(t *testing.T) {
 	image, err := x.phpImage("8.5")
 	must(t, err)
 	want := x.prepared(t)[0]
-	if p.Release != strings.Split(image.Image, "@")[1] || p.CurrentPHP != "8.5" || v.PHP != "8.5" || !p.WithoutFiles ||
+	if p.Release != strings.Split(image.Image, "@")[1] || p.CurrentPHP != "8.5" || v.PHP != "8.5" ||
 		p.CurrentCode.Files != x.first.Active.Tree.Files || *p.TargetCode != (management.Code{Files: want.Files, Origin: "zip", Name: "shop.zip", PHP: "8.5"}) ||
 		!reflect.DeepEqual(p.Writable, []management.WritableFolder{versionRow("bootstrap/cache"), keptRow("storage")}) {
 		t.Fatalf("%+v", p)
@@ -129,15 +129,10 @@ func TestDeployFiles(t *testing.T) {
 	if len(saved) != 1 || saved[0].State != "complete" {
 		t.Fatal(saved)
 	}
-	// The backup says itself what it lacks.
 	receipts, err := x.localReceipts(s.ServerID)
 	must(t, err)
-	if len(receipts) == 0 || receipts[0].ID != saved[0].Archive || !slices.Equal(receipts[0].WithoutFiles, []string{x.domain}) {
+	if len(receipts) == 0 || receipts[0].ID != saved[0].Archive {
 		t.Fatalf("%+v", receipts)
-	}
-	// Somebody who asks for a backup of the site expects all of it.
-	if _, err := x.Backup(t.Context(), x.domain, "test"); planCode(err) != string(site.FilesUnsaved) {
-		t.Fatal(err)
 	}
 	// The ZIP has done its work. The one of another check stays.
 	if _, err := x.Upload(t.Context(), x.zip); !errors.Is(err, site.ErrMissing) {
@@ -145,7 +140,7 @@ func TestDeployFiles(t *testing.T) {
 	}
 	// The next review compares with these files.
 	again := x.zipped(t, page("three", migrations))
-	if p = x.review(t, management.Selection{Prepared: again.ID}); len(p.Project.Migrations) != 0 || p.WithoutFiles || p.CurrentCode.Files != want.Files {
+	if p = x.review(t, management.Selection{Prepared: again.ID}); len(p.Project.Migrations) != 0 || p.CurrentCode.Files != want.Files {
 		t.Fatalf("%+v", p)
 	}
 }
@@ -350,7 +345,7 @@ func TestSetupFromFiles(t *testing.T) {
 	if v == nil || v.ID != c.ID || v.PHP != "8.5" || v.Commit.ID != commit || !slices.Equal(v.Migrations, []string{"database/migrations/1.php"}) || !slices.Equal(noticeOf(*v, "variables_missing"), []string{"MAIL_HOST"}) {
 		t.Fatalf("%+v", v)
 	}
-	if p.Repository != repository || p.Release != digest || p.WithoutFiles || !reflect.DeepEqual(p.Writable, form.Writable) ||
+	if p.Repository != repository || p.Release != digest || !reflect.DeepEqual(p.Writable, form.Writable) ||
 		p.TargetCode == nil || p.TargetCode.Revision != commit || p.TargetCode.Name != "acme/shop" || p.CurrentCode != nil {
 		t.Fatalf("%+v", p)
 	}
@@ -568,8 +563,8 @@ func TestContinueRepeatsForOtherFiles(t *testing.T) {
 	}
 	c := x.checked(t, id, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, page("two", nil)))})
 	p, j, r := x.review(t, id, "setup-continue", &management.Setup{Prepared: c.ID})
-	if !p.Migrate || !p.WithoutFiles {
-		t.Fatal("does not say that the backup lacks the kept folder", p.Migrate, p.WithoutFiles)
+	if !p.Migrate {
+		t.Fatal("does not migrate again")
 	}
 	for _, stage := range []string{"check", "migrate", "online"} {
 		if !slices.Contains(p.Stages, stage) {
@@ -618,10 +613,9 @@ func TestSetupFromFilesCrash(t *testing.T) {
 			if name == "database" {
 				again = &management.Setup{Variables: form.Variables}
 			}
-			// Tables may exist after a migration. The backup before the next one lacks
-			// the files, and says so.
+			// Tables may exist after a migration, so it runs again.
 			p, _, _ := x.review(t, id, "setup-continue", again)
-			if p.Migrate != (name == "migrate") || p.WithoutFiles != p.Migrate {
+			if p.Migrate != (name == "migrate") {
 				t.Fatalf("%+v", p)
 			}
 			if _, out := x.run(t, id, "setup-continue", again); out.State != agent.Success {

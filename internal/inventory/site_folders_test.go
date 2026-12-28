@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -172,4 +173,126 @@ func TestFirstFolders(t *testing.T) {
 	item.Candidate = try(nil, storage)
 	workerCheck(t, s.OwnFolders(item))
 	want(row(cache, true, false), row(media, true, true), row(storage, false, true, "logs"), row(extra, true, true))
+}
+
+// A restored site has the list and the commands of its backup. A folder with
+// data has its record before the first version can fill it anew.
+func TestImportFolders(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	key := hostKey(t, s)
+	shop, target := approvedSite(t, s, old.ServerID, "shop.test"), approvedSite(t, s, old.ServerID, "new.test")
+	workerCheck(t, s.SaveFolders(shop, []SiteFolder{{Folder: site.Folder{Path: "old/media", Kept: true}}, {Folder: site.Folder{Path: "storage", Kept: true}}}))
+	workerCheck(t, s.RecordKeptFolder(shop.ID, "old/media"))
+	workerCheck(t, s.RecordKeptFolder(shop.ID, "storage"))
+	workerCheck(t, s.SaveFolders(shop, []SiteFolder{{Folder: site.Folder{Path: "storage", Kept: true}, LeaveOut: []string{"logs"}}, {Folder: site.Folder{Path: "bootstrap/cache"}}}))
+	files := []site.Command{{Text: "php artisan config:cache", Limit: 5}}
+	_, err := s.SaveCommands(shop, site.CommandSet{Files: []site.Command{{Text: "php old", Limit: 5}}}, 0)
+	workerCheck(t, err)
+	_, err = s.SaveCommands(shop, site.CommandSet{Files: files}, 1)
+	workerCheck(t, err)
+	export := func(change func(map[string][]map[string]any)) []byte {
+		t.Helper()
+		records, err := s.BackupRecords(t.Context(), shop)
+		workerCheck(t, err)
+		if change != nil {
+			change(records)
+		}
+		raw, err := json.Marshal(records)
+		workerCheck(t, err)
+		return raw
+	}
+	for name, change := range map[string]func(map[string][]map[string]any){
+		"another site": func(r map[string][]map[string]any) { r["site_folders"][0]["site_id"] = target.ID },
+		"a path":       func(r map[string][]map[string]any) { r["site_folders"][1]["path"] = "../../etc" },
+		"vendor":       func(r map[string][]map[string]any) { r["site_folders"][1]["path"] = "vendor" },
+		"nested":       func(r map[string][]map[string]any) { r["site_folders"][0]["path"] = "storage/app" },
+		"twice": func(r map[string][]map[string]any) {
+			r["site_folders"] = append(r["site_folders"], r["site_folders"][2])
+		},
+		"a leave-out":            func(r map[string][]map[string]any) { r["site_folders"][2]["leave_out"] = `["../x"]` },
+		"no list":                func(r map[string][]map[string]any) { r["site_folders"][2]["leave_out"] = "x" },
+		"data per version":       func(r map[string][]map[string]any) { r["site_folders"][0]["made_at"] = "2026-01-01 00:00:00" },
+		"leaves out per version": func(r map[string][]map[string]any) { r["site_folders"][0]["leave_out"] = `["x"]` },
+		"wrong command": func(r map[string][]map[string]any) {
+			r["file_command_sets"][1]["commands"] = `[{"text":"'","limit":5}]`
+		},
+		"no command": func(r map[string][]map[string]any) { r["file_command_sets"][1]["commands"] = "x" },
+		"a number twice": func(r map[string][]map[string]any) {
+			r["file_command_sets"] = append(r["file_command_sets"], r["file_command_sets"][1])
+		},
+		"foreign command": func(r map[string][]map[string]any) { r["file_command_sets"][1]["site_id"] = target.ID },
+		"two sets": func(r map[string][]map[string]any) {
+			r["command_sets"][1]["commands"] = `{"commands":[],"fileCommands":[{"text":"php x","limit":5}]}`
+		},
+	} {
+		if s.ImportRecords(target, shop, export(change), key, key) == nil {
+			t.Error("imported", name)
+		}
+		// What came before the mistake must not stop the next one.
+		for _, f := range []string{"site_folders", "file_command_sets", "command_sets"} {
+			_, err = s.db.Exec("DELETE FROM "+f+" WHERE site_id=?", target.ID)
+			workerCheck(t, err)
+		}
+	}
+	workerCheck(t, s.ImportRecords(target, shop, export(nil), key, key))
+	want, err := s.Folders(shop.ID)
+	workerCheck(t, err)
+	if got, err := s.Folders(target.ID); err != nil || len(got) != 3 || !got[1].Made || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if c, err := s.Commands(target.ID); err != nil || c.Approved || !reflect.DeepEqual(c.Files, files) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	// The version that comes back brings its own folders, but the list stays.
+	settled := func(revision int64) bool {
+		t.Helper()
+		again := approvedSite(t, s, old.ServerID, "again"+string(rune('0'+revision))+".test")
+		from := shop
+		from.Revision = revision
+		raw := export(nil)
+		var records siteRecords
+		workerCheck(t, json.Unmarshal(raw, &records))
+		workerCheck(t, s.importFolders(again, from, records.Writable))
+		var n int
+		workerCheck(t, s.db.QueryRow("SELECT count(*) FROM jobs WHERE target=? AND operation=?", again.ID, SaveFoldersOp).Scan(&n))
+		return n == 1
+	}
+	if settled(0) || !settled(1) {
+		t.Fatal("wrong record of the list")
+	}
+}
+
+// A list that has no place for a version that waits is refused before anything of
+// that version runs. Later its switch would fail.
+func TestFoldersOfAWaitingVersion(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	item := approvedSite(t, s, old.ServerID, "shop.test")
+	list := func(paths ...string) (out []SiteFolder) {
+		for _, p := range paths {
+			out = append(out, SiteFolder{Folder: site.Folder{Path: p, Kept: true}, Listed: true})
+		}
+		return
+	}
+	workerCheck(t, s.SaveFolders(item, list("media")))
+	c, err := s.BeginRelease(item, site.Release{Image: "registry.test/shop@sha256:" + strings.Repeat("a", 64), Folder: "public",
+		Tree: site.Tree{Files: strings.Repeat("a", 64), Folders: site.EncodeFolders([]site.Folder{{Path: "storage", Kept: true}}), Origin: "zip"}}, 0)
+	workerCheck(t, err)
+	item.Candidate = c
+	before, err := s.Folders(item.ID)
+	workerCheck(t, err)
+	if err = s.SaveFolders(item, list("storage/app")); !errors.Is(err, site.FoldersWaiting) {
+		t.Fatal(err)
+	}
+	if now, err := s.Folders(item.ID); err != nil || !reflect.DeepEqual(now, before) {
+		t.Fatal(now, err)
+	}
+	// Every other list stays possible, and the version can go online.
+	workerCheck(t, s.SaveFolders(item, list("uploads")))
+	workerCheck(t, s.OwnFolders(item))
+	// Its folder is known now, so taking it off the list is a choice.
+	workerCheck(t, s.SaveFolders(item, list("storage/app")))
+	workerCheck(t, s.OwnFolders(item))
+	// So is any list once the version is gone.
+	item.Candidate.Step = "failed"
+	workerCheck(t, s.SaveFolders(item, list("storage/app/x")))
 }

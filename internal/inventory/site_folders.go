@@ -35,11 +35,41 @@ func (s *Store) Folders(siteID string) (list []SiteFolder, err error) {
 	if ready, err := s.FilesReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT path,kept,listed,leave_out,made_at IS NOT NULL FROM site_folders WHERE site_id=? ORDER BY path,kept", siteID)
+	rows, err := s.db.Query(foldersOf+" ORDER BY path,kept", siteID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanFolders(rows)
+}
+
+const (
+	foldersOf    = "SELECT path,kept,listed,leave_out,made_at IS NOT NULL FROM site_folders WHERE site_id=?"
+	keptWithData = foldersOf + " AND kept=1 AND made_at IS NOT NULL ORDER BY path"
+)
+
+// RetiredKept has the paths of the kept folders with data of every retired site.
+func (s *Store) RetiredKept() (map[string][]string, error) {
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT f.site_id,f.path FROM site_folders f JOIN archived_sites a ON a.site_id=f.site_id WHERE f.kept=1 AND f.made_at IS NOT NULL ORDER BY f.path")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kept := map[string][]string{}
+	for rows.Next() {
+		var id, path string
+		if err = rows.Scan(&id, &path); err != nil {
+			return nil, err
+		}
+		kept[id] = append(kept[id], path)
+	}
+	return kept, rows.Err()
+}
+
+func scanFolders(rows *sql.Rows) (list []SiteFolder, err error) {
 	for rows.Next() {
 		var f SiteFolder
 		var leave string
@@ -79,6 +109,13 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 		}
 	}
 	if err := site.ValidFolders(folders, item.Active.Folder); err != nil {
+		return err
+	}
+	old, err := s.Folders(item.ID)
+	if err != nil {
+		return err
+	}
+	if err = FitsWaiting(item, old, list); err != nil {
 		return err
 	}
 	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error { return listFolders(tx, item.ID, append([]SiteFolder{}, list...)) })
@@ -259,6 +296,35 @@ func missingFolders(tx *sql.Tx, siteID, root string, folders []site.Folder) (mis
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	return placeFolders(known, listed, root, folders)
+}
+
+// FitsWaiting refuses a new list that has no place for a kept folder of a version
+// that waits to go online. Otherwise only its switch would fail, after its
+// commands have run. old is the list that is saved now.
+func FitsWaiting(item site.Site, old, list []SiteFolder) error {
+	c := item.Candidate
+	if !c.Open() || !c.FromFiles() {
+		return nil
+	}
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	var known, listed []site.Folder
+	for _, f := range old {
+		known = append(known, f.Folder)
+	}
+	for _, f := range list {
+		known, listed = append(known, f.Folder), append(listed, f.Folder)
+	}
+	if _, err = placeFolders(known, listed, c.Folder, folders); errors.Is(err, site.FoldersConflict) {
+		return site.FoldersWaiting
+	}
+	return err
+}
+
+func placeFolders(known, listed []site.Folder, root string, folders []site.Folder) (missing []site.Folder, err error) {
 	// The kept ones first: they must have a place.
 	for _, kept := range []bool{true, false} {
 		for _, f := range folders {
@@ -293,4 +359,63 @@ func copyFolders(tx *sql.Tx, version int, source, target string) error {
 	}
 	_, err := tx.Exec("INSERT INTO site_folders(site_id,path,kept,listed,leave_out) SELECT ?,path,kept,listed,leave_out FROM site_folders WHERE site_id=? AND listed=1", target, source)
 	return err
+}
+
+type folderRecord struct {
+	Site     string `json:"site_id"`
+	Path     string
+	Kept     int
+	Listed   int
+	LeaveOut string  `json:"leave_out"`
+	Made     *string `json:"made_at"`
+}
+
+// importFolders gives a restored site the list of its backup. A kept folder that
+// has data is recorded at once, so that the first version does not fill it anew.
+// The caller puts the data there before the inventory is published.
+func (s *Store) importFolders(item, source site.Site, records []folderRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	if ready, err := s.FilesReady(); err != nil || !ready {
+		return errors.Join(err, s.TooOld(site.FilesUpgrade))
+	}
+	bad := errors.New("invalid writable folders in the backup")
+	var listed []site.Folder
+	for _, r := range records {
+		var leave []string
+		if r.Site != source.ID || json.Unmarshal([]byte(r.LeaveOut), &leave) != nil || site.ValidLeaveOut(leave) != nil ||
+			site.ValidFolders([]site.Folder{{Path: r.Path}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
+			return bad
+		}
+		if r.Listed == 1 {
+			listed = append(listed, site.Folder{Path: r.Path, Kept: r.Kept == 1})
+		}
+	}
+	// Not against the folder that visitors see: it can have changed since.
+	if site.ValidFolders(listed, "") != nil {
+		return bad
+	}
+	save := func(tx *sql.Tx) error {
+		for _, r := range records {
+			if err := change(tx, "INSERT INTO site_folders(site_id,path,kept,listed,leave_out,made_at) VALUES(?,?,?,?,?,CASE WHEN ? THEN CURRENT_TIMESTAMP END)",
+				item.ID, r.Path, r.Kept, r.Listed, r.LeaveOut, r.Made != nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if source.Revision > 0 {
+		// The list is settled, so the version that comes back does not replace it.
+		return s.folderJob(item, SaveFoldersOp, save)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = save(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

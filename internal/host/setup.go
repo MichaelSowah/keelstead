@@ -45,9 +45,6 @@ type siteTools struct {
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools
-	// partial lets a test save or retire a site although its files are not in
-	// a backup yet. It goes away in Step E of v0.4.5.
-	partial bool
 }
 
 func (t siteTools) scheduler() scheduler {
@@ -544,11 +541,6 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 			p.Migrate = e != nil || !empty
 		}
 		p.NoUndo = p.Migrate && s.Database.MySQL()
-		if p.Migrate {
-			if p.WithoutFiles, e = db.HasKeptData(s.ID); e != nil {
-				return p, e
-			}
-		}
 	}
 	b.Action = ""
 	p.Plan = planHash("setup-continue/v1", b, p, c, s.Repository, s.Active, s.Candidate, s.Database)
@@ -704,7 +696,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		if e == nil && first && run.approved {
 			// Tables exist, whoever made them. The password never comes alone.
 			_, e = m.trackRequest(r.ID, "manual", r.Domain, func() (Receipt, error) {
-				return m.backup(beforeFiles(ctx, run.form.candidate("").Tree), r.Domain, agent.Version, "", "")
+				return m.backup(ctx, r.Domain, agent.Version, "", "")
 			})
 			if e != nil && !storageError(e) {
 				e = errors.Join(agent.Refusal("backup_failed"), e)

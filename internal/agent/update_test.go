@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -130,10 +131,15 @@ func TestUpdateRecovery(t *testing.T) {
 }
 
 type stageHost struct {
+	kept []management.KeptWarning
 	*readHost
 	asked   []any
 	release string
 	migrate bool
+}
+
+func (h *stageHost) ManagementJobBackup(string) (management.KeptWarnings, error) {
+	return management.KeptWarnings{Kept: h.kept, KeptMore: len(h.kept)}, nil
 }
 
 func (h *stageHost) ManagementUpdate(_ context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error) {
@@ -298,8 +304,12 @@ func TestMigratingUpdateRead(t *testing.T) {
 	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString(), migrate: true}
 	j, e := l.queue.managementJob(t.Context(), h, id)
 	must(t, e)
-	if h.asked[1] != true || h.asked[4] != true || j.SafetyBackup != h.release {
-		t.Fatal(h.asked, j.SafetyBackup)
+	if h.asked[1] != true || h.asked[4] != true || j.SafetyBackup != h.release || j.Kept != nil {
+		t.Fatal(h.asked, j.SafetyBackup, j.Kept)
+	}
+	h.kept = []management.KeptWarning{{Folder: "storage", Count: 3, NotSaved: 1, Changed: 2}}
+	if j, e = l.queue.managementJob(t.Context(), h, id); e != nil || !reflect.DeepEqual(j.Kept, h.kept) || j.KeptMore != 1 {
+		t.Fatal(j, e)
 	}
 	h.migrate = false
 	if j, e = l.queue.managementJob(t.Context(), h, id); e != nil || j.SafetyBackup != "" {

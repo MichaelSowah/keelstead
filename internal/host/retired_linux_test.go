@@ -82,7 +82,7 @@ func TestRetirementMounts(t *testing.T) {
 	p.ID = "951948b2-bb85-4077-aad2-6ede633925fd"
 	p.Application = p.ID
 	must(t, p.inspectStatic(t.Context(), dir))
-	must(t, p.inspectUploads(t.Context(), m.host.sites, 65532))
+	must(t, p.inspectUploads(t.Context(), m.host.sites, 65532, true))
 	dev, err := inspect.Open("/dev")
 	must(t, err)
 	defer dev.Close()

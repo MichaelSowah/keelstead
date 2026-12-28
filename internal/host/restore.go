@@ -30,9 +30,9 @@ type RestorePlan struct {
 	RecoveryPoint                time.Time
 	Sites                        []site.Site
 	Retired                      int
-	// WithoutFiles are sites, by their old names, whose kept folders are not in
-	// the backup. A site that is online from files stays stopped.
-	WithoutFiles []string
+	// Kept has the kept folders, with the old names of their sites, in which
+	// the backup lacks something, see Receipt.
+	Kept []KeptWarning
 	// NotStarted are the others that the restore had to leave stopped.
 	NotStarted []NotStarted
 }
@@ -191,10 +191,8 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 		byID := make(map[string]backup.Environment)
 		for _, env := range manifest.Environments {
 			byID[env.Site.ID] = env
-			if env.WithoutFiles && !env.Retired {
-				plan.WithoutFiles = append(plan.WithoutFiles, env.Site.Domain)
-			}
 		}
+		plan.Kept = keptWarnings(manifest.Environments)
 		for i, s := range all {
 			if !s.Recovery || s.ServerID != target.ID {
 				return errors.New("unbound recovery site")
@@ -212,7 +210,7 @@ func (m SiteManager) Restore(ctx context.Context, id, path, confirm string, in i
 				}
 			}
 		}
-		if e = l.treesFit(ctx, tmp, byID); e != nil {
+		if e = l.treesFit(ctx, tmp, byID, manifest.Entries); e != nil {
 			return e
 		}
 		if confirm == "" {
@@ -275,12 +273,17 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 	if env.Site.ID != s.ID {
 		return errors.New("unexpected environment order")
 	}
+	if err := checkKept(db, s.ID, env.Kept); err != nil {
+		return err
+	}
 	if s.Uploads {
 		if err := private(filepath.Join(root, "uploads"), true); err != nil {
 			return err
 		}
+	}
+	if s.Uploads || len(env.Kept) > 0 {
 		if _, err := os.Lstat(filepath.Join(m.host.sites, s.ApplicationID, s.ID)); !os.IsNotExist(err) {
-			return errors.New("upload destination occupied")
+			return errors.New("the folder of this site is there already")
 		}
 	}
 	if d := s.Database; d.ID != "" && !d.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != d.Physical() || env.AppRole != d.Role(false) || env.MigrationRole != d.Role(true)) {
@@ -357,21 +360,34 @@ func (m SiteManager) environmentForRestore(db *inventory.Store, s site.Site) (si
 	return m.environment(db, s, s.Active)
 }
 
-func (l layout) restoreUploads(tmp string, s site.Site, entries []backup.Entry) error {
-	return l.importUploads(tmp, s, s.ID, entries)
+func (l layout) restoreUploads(ctx context.Context, tmp string, s site.Site, entries []backup.Entry) error {
+	return l.importUploads(ctx, tmp, s, s.ID, entries)
 }
-func (l layout) importUploads(tmp string, s site.Site, source string, entries []backup.Entry) error {
+func (l layout) importUploads(ctx context.Context, tmp string, s site.Site, source string, entries []backup.Entry) error {
 	// The new leaf has no running writers yet. Never honor arbitrary archive
 	// owners or special permission bits. Apply directory modes last.
 	root, err := l.uploadDir(s, true, 65532)
 	if err != nil {
 		return err
 	}
-	src := filepath.Join(tmp, "sites", source, "uploads")
-	if err = os.CopyFS(root, os.DirFS(src)); err != nil {
-		return err
-	}
 	prefix := "sites/" + source + "/uploads/"
+	for _, e := range entries {
+		rel, ok := strings.CutPrefix(e.Name, prefix)
+		if !ok {
+			continue
+		}
+		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: root, Bytes: uint64(e.Takes()) + fileCost}); err != nil {
+			return err
+		}
+		if e.Directory {
+			err = os.MkdirAll(filepath.Join(root, rel), 0700)
+		} else {
+			err = putFile(filepath.Join(tmp, e.Name), filepath.Join(root, rel), 0600, func(dst, src *os.File) error { return e.Restore(ctx, dst, src) })
+		}
+		if err != nil {
+			return e.Failed(err)
+		}
+	}
 	for _, e := range slices.Backward(entries) {
 		rel, ok := strings.CutPrefix(e.Name, prefix)
 		if !ok {
@@ -396,7 +412,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	images := map[string]string{}
 	var d candidateEngine
 	for _, s := range all[:n] {
-		if s.Direct() || s.Revision == 0 || byID[s.ID].WithoutFiles && s.Active.FromFiles() {
+		if s.Direct() || s.Revision == 0 {
 			continue
 		}
 		if d == nil {
@@ -467,8 +483,11 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 			}
 			defer release()
 		}
+		if err = l.restoreKept(ctx, tmp, s, s.ID, env.Kept, b.Entries); err != nil {
+			return stopped, fmt.Errorf("%s: %w", s.Domain, err)
+		}
 		if s.Uploads {
-			if err = l.restoreUploads(tmp, s, b.Entries); err != nil {
+			if err = l.restoreUploads(ctx, tmp, s, b.Entries); err != nil {
 				return stopped, err
 			}
 		}
@@ -493,14 +512,6 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	}
 	for _, s := range all[:n] {
 		if s.Revision == 0 || s.Direct() {
-			continue
-		}
-		if byID[s.ID].WithoutFiles && s.Active.FromFiles() {
-			// It must not start with empty folders where its data was, and it
-			// must not stop the others.
-			if err = db.RestoreStopped(s); err != nil {
-				return stopped, err
-			}
 			continue
 		}
 		s.Candidate = s.Active

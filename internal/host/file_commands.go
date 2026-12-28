@@ -48,7 +48,9 @@ func (m SiteManager) createFiles(ctx context.Context, db *inventory.Store, s sit
 	defer cancel()
 	err = m.runFiles(ctx, db, run)
 	if !starts {
-		err = errors.Join(err, db.EndFiles(run.job, err == nil))
+		if e := db.EndFiles(run.job, err == nil); e != nil {
+			return fmt.Errorf("the result of the commands was not saved: %w", errors.Join(errNotRun, e, err))
+		}
 	}
 	return err
 }
@@ -111,8 +113,14 @@ func createFile(ctx context.Context, db *inventory.Store, d commandRunner, run f
 	if state == inventory.StepOK {
 		return nil
 	}
+	if state == inventory.StepUnknown || start != nil && state != inventory.StepMissing && end.State != engine.CommandDone {
+		err = errors.Join(errNotRun, err)
+	}
 	return errors.Join(fmt.Errorf("%w (command %d: %s)", site.FilesCommand, c.Number, state), start, err)
 }
+
+// errNotRun is beside the refusal if it was not the command that failed.
+var errNotRun = errors.New("Docker did not run it to its end")
 
 func (m SiteManager) endFileCommands(ctx context.Context, s site.Site) error {
 	d, err := m.connect()

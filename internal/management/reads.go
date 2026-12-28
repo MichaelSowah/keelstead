@@ -212,8 +212,38 @@ type RecoveryPoint struct {
 	SizeBytes   int64  `json:"sizeBytes"`
 	Offsite     bool   `json:"offsite"`
 	Check       string `json:"check"`
-	// WithoutFiles names the sites whose kept folders are not in it.
-	WithoutFiles []string `json:"withoutFiles,omitempty"`
+	// Kept has the kept folders in which something needs a look.
+	KeptWarnings
+}
+
+// KeptWarnings has the first kept folders of a backup with such warnings.
+// KeptMore is the number of the others.
+type KeptWarnings struct {
+	Kept     []KeptWarning `json:"kept,omitempty"`
+	KeptMore int           `json:"keptMore,omitempty"`
+}
+
+// KeptWarning is a kept folder in a backup that lacks some of its files, or has
+// them only as they were while they changed. NotSaved and Changed are the
+// numbers of all, and Count is their sum. Files has the first of both kinds.
+type KeptWarning struct {
+	Site     string     `json:"site"`
+	Folder   string     `json:"folder"`
+	Count    int        `json:"count"`
+	NotSaved int        `json:"notSaved"`
+	Changed  int        `json:"changed"`
+	Files    []KeptFile `json:"files"`
+}
+
+// KeptFile is one entry. Saved is true only for the Reason changed. The others
+// are not in the backup: link, hard_link, special, mount, deep, name and
+// replaced. Text says it for each of them. The site chose the path, so only show
+// it. It is cut if it is long.
+type KeptFile struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+	Text   string `json:"text"`
+	Saved  bool   `json:"saved"`
 }
 
 // BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
@@ -490,14 +520,16 @@ type ServerBackups struct {
 }
 
 // RetiredSite is a retired environment kept for review. Environment is
-// production or staging; PurgePending is true while a purge is unfinished.
+// production or staging; PurgePending is true while a purge is unfinished. Kept
+// are the paths of the kept folders that still have data of a site from files.
 type RetiredSite struct {
-	ID           string `json:"id"`
-	Domain       string `json:"domain"`
-	Type         string `json:"type"`
-	Environment  string `json:"environment"`
-	RetiredAt    string `json:"retiredAt"`
-	PurgePending bool   `json:"purgePending"`
+	ID           string   `json:"id"`
+	Domain       string   `json:"domain"`
+	Type         string   `json:"type"`
+	Environment  string   `json:"environment"`
+	RetiredAt    string   `json:"retiredAt"`
+	PurgePending bool     `json:"purgePending"`
+	Kept         []string `json:"kept,omitempty"`
 }
 
 // DiskUsage splits the data disk into fixed categories: images, backups,
@@ -647,9 +679,12 @@ type JobPage struct {
 	NextCursor string       `json:"nextCursor"`
 }
 type JobStatus struct {
-	CanCancel         bool     `json:"canCancel,omitempty"`
-	Archive           string   `json:"archiveId,omitempty"`
-	SafetyBackup      string   `json:"safetyBackup,omitempty"`
+	CanCancel    bool   `json:"canCancel,omitempty"`
+	Archive      string `json:"archiveId,omitempty"`
+	SafetyBackup string `json:"safetyBackup,omitempty"`
+	// These are about the backup that this job made, also one before an update
+	// or a promotion.
+	KeptWarnings
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary

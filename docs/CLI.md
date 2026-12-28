@@ -429,7 +429,7 @@ Use the [working AMD64 example](../README.md#launch-a-private-docker-site) or a 
 | `site deploy DOMAIN --image=IMAGE --root=FOLDER --private` | Launch the image in a [folder of the release](#release-folders). |
 | `site discard DOMAIN --candidate=ID` | Remove the named current private container and bridge after verifying ownership. Keep the registration, cached image and history. |
 
-Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`.
+Successful launches print a loopback URL reachable on the server. The current route and revision stay unchanged. Repeating a launch checks the existing candidate. Discard unfinished candidates by their exact ID before trying a different digest. Retry an interrupted cleanup at `removing` with `site discard`. From v0.4.5 the agent also retries it every 15 seconds while Docker answers.
 
 ## Release folders
 
@@ -640,7 +640,7 @@ These commands work with all three container types. Status and list observe the 
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
 | `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. |
-| `keelstead site start DOMAIN` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. |
+| `keelstead site start DOMAIN [--empty-folders]` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. If a restore of the server could not make the version of a site from files ready, this makes it ready first: it runs the commands that create files again and creates the container. `--empty-folders` skips those commands if one of them failed the last time. |
 | `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 
 Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
@@ -880,7 +880,8 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Resource | Default result |
 |---|---|
 | Local or public route, containers and bridges | Remove or stop after confirmation |
-| Managed database, uploads and persistent storage | Retain under the original site ID with application access disabled |
+| Managed database, uploads, kept folders and the files of the online version | Retain under the original site ID with application access disabled |
+| Files of earlier versions, and files that were checked but never deployed | Remove with the next clean-up, unless something else still uses them |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
@@ -1012,6 +1013,23 @@ keelstead doctor
 
 Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and leaves ports, limits, credentials and two-factor login as they are. The queue stays at schema 7. An interrupted upgrade leaves 31 or 32 complete. Repeat the command to see which.
 
+## Inventory schema 33
+
+**New in v0.4.5.** Installing v0.4.5 changes no data. A server on schema 32 keeps every feature it had and can still [return to v0.4.4](UPGRADE-v0.4.5.md#return-to-v044). Schema 33 adds [sites from PHP files](#php-files) with Composer packages, other PHP versions and writable folders, and [access secrets](SECURITY.md#access-secrets) for private repositories and packages. Until then the dashboard and `keelstead site files` show this command instead.
+
+**This upgrade is one-way. v0.4.4 cannot open schema 33.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the [schema 32 upgrade](#inventory-schema-32) first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.5 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=33 --backup="$ID"
+keelstead doctor
+```
+
+Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and does not turn a site from a finished image into one from files. The queue stays at schema 7. An interrupted upgrade leaves 32 or 33 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -1048,6 +1066,8 @@ Confirmation repeats the hashes before taking the writer lock. Under the lock, K
 
 4. If you intend permanent removal, run the printed `--confirm=TOKEN` command within ten minutes. Type the archived domain exactly and enter the full SHA-256 of the verified off-host ciphertext. This is your attestation of off-host verification. Keep the token private. Changed plans require a fresh preview.
 5. Check the completion ID with `keelstead site purge "$ENVIRONMENT_UUID" --status`, export the audit and verify a new full backup. Existing archives can still contain removed data. Keelstead removes the target and its private holding directory. Empty shared parents such as `sites/<application-uuid>/` and `.purge/` can remain by design. Expect no Docker image cleanup or secure media erasure.
+
+**A site from files** also has its kept folders, the folders of its versions and what Composer downloaded for it. The preview lists each kept folder by its path, with its size and what the backup leaves out. **The sizes are those at the check.** What is written afterwards into a left-out folder or a folder of a version goes too. With `--waive-backup` the same holds for the kept folders. The removal takes one folder at a time and lets other work go on in between. The files of its versions go as well, unless another site, a staging copy, a check or a container still has them. [Access secrets](SECURITY.md#access-secrets) stay, because they belong to the server. Damaged files of a retired site stop the backup of the whole server. The error then names the command that removes the site.
 
 **Waiving recovery can permanently lose data.** Retired PostgreSQL environments have no coverage proof in this release, even if their dumps verify. Leave them retired unless the operator deliberately accepts that loss. The separate `--check --waive-backup` choice requires the domain and then the exact phrase `PURGE WITHOUT BACKUP`. All ownership, dependency, capacity and service checks still apply. Never use this option for the VPS trial.
 

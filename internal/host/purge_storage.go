@@ -25,6 +25,7 @@ import (
 type purgeAction struct {
 	step        inventory.PurgeStep
 	label       string
+	shown       string // For the owner, instead of the kind and the label.
 	run         func(context.Context) error
 	file        bool
 	bindHolding func() (purgeAction, error)
@@ -233,6 +234,18 @@ func (t purgeTree) holdingIdentity(remove string) (string, error) {
 // Reopen relative to validated descriptors for every unlink. An unexpected
 // child prevents rmdir. No recursive delete, symlink resolution or copy.
 func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) error {
+	return t.held(rel, ancestors, want, func(p *os.File, name string) error {
+		flags := 0
+		if want.dir() {
+			flags = unix.AT_REMOVEDIR
+		}
+		return unix.Unlinkat(descriptor(p), name, flags)
+	})
+}
+
+// held calls remove for one entry of the held tree, once it and every folder
+// above it are the reviewed ones.
+func (t purgeTree) held(rel string, ancestors []resourceID, want resourceID, remove func(*os.File, string) error) error {
 	root, err := t.open()
 	if err != nil {
 		return err
@@ -269,11 +282,7 @@ func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) e
 		if got != want {
 			return errPurgeChanged
 		}
-		flags := 0
-		if want.dir() {
-			flags = unix.AT_REMOVEDIR
-		}
-		if e = unix.Unlinkat(descriptor(p), name, flags); e != nil {
+		if e = remove(p, name); e != nil {
 			return e
 		}
 		return p.Sync()
@@ -284,6 +293,7 @@ func (t purgeTree) unlink(rel string, ancestors []resourceID, want resourceID) e
 type purgeDigest struct {
 	stamp   purgeStamp
 	content string
+	holes   *backup.Entry // What a backup has instead, see backup.HashUpload.
 }
 
 type purgeDigests map[string]purgeDigest
@@ -318,9 +328,15 @@ type purgeFiles struct {
 	seen         int
 	staticBytes  int64
 	hashBuffer   []byte
+	left         []inventory.PurgeStep // Of a removal that has begun.
+	site         *inventory.RetirementPreview
+	proof        bool // The entries are compared with a backup.
 }
 
 func (z *purgeFiles) scanRoots(ctx context.Context, l layout, app string, state inventory.PurgeState) error {
+	if state.Sequence > 0 {
+		z.left = state.Steps[state.Next:]
+	}
 	for _, tree := range []purgeTree{
 		{base: l.sites, app: app, id: state.Target, op: state.ID, kind: "uploads"},
 		{base: l.publicRoot(), id: state.Target, op: state.ID, kind: "static"},
@@ -347,11 +363,17 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 	if !utf8.ValidString(rel) {
 		return errors.New("invalid UTF-8 in removal path")
 	}
+	if t.app != "" && z.site.Schema >= inventory.FilesSchemaVersion && folderStores[rel] != "" {
+		return z.store(ctx, t, f, rel, ancestors)
+	}
 	var content string
+	var holes *backup.Entry
+	identity := func() []any { return []any{t.root, t.id, rel, ancestors, id, content} }
 	if !z.collect {
 		if content, err = z.digests.lookup(f, stamp); err != nil {
 			return err
 		}
+		holes = z.digests[f.Name()].holes
 		z.seen++
 	}
 	if id.dir() {
@@ -397,19 +419,30 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 			}
 			z.staticBytes += id.Size
 		}
-		// The walk is serial. Reuse a single buffer across all files.
-		if z.hashBuffer == nil {
-			z.hashBuffer = make([]byte, 32<<10)
+		if t.kind == "uploads" {
+			if holes, err = backup.HashUpload(ctx, f); err != nil {
+				return err
+			}
 		}
-		if content, err = retiredHash(ctx, f, id.Size, z.hashBuffer); err != nil {
+		if holes != nil {
+			// The zeros would take hours. Only a removal that an earlier version
+			// began knows the file by them.
+			content = holes.SHA256
+			step := action(t.kind, removeHeldEntry, identity(), nil).step
+			if z.left == nil || slices.Contains(z.left, step) {
+				z.digests[f.Name()] = purgeDigest{stamp, content, holes}
+				return sameStamp(f, stamp)
+			}
+		}
+		if content, err = z.hash(ctx, f, id.Size); err != nil {
 			return err
 		}
 	}
-	if after, e := entryStamp(f); e != nil || after != stamp {
-		return errPurgeChanged
+	if err = sameStamp(f, stamp); err != nil {
+		return err
 	}
 	if z.collect {
-		z.digests[f.Name()] = purgeDigest{stamp, content}
+		z.digests[f.Name()] = purgeDigest{stamp, content, holes}
 		return nil
 	}
 	if rel != "" {
@@ -417,12 +450,33 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 		if t.kind == "static" {
 			path = "static/" + rel
 		}
-		z.entries = append(z.entries, backup.Entry{Name: "sites/" + t.id + "/" + path, Directory: id.dir(), Mode: int(id.Mode & 0777), UID: int(id.UID), GID: int(id.GID), Size: id.Size, SHA256: content})
+		e := backup.Entry{Name: "sites/" + t.id + "/" + path, Directory: id.dir(), Mode: int(id.Mode & 0777), UID: int(id.UID), GID: int(id.GID), Size: id.Size, SHA256: content}
+		if holes != nil {
+			e.Size, e.SHA256, e.Holes = holes.Size, holes.SHA256, true
+		}
+		z.entries = append(z.entries, e)
 	}
-	a := action(t.kind, "remove held entry", []any{t.root, t.id, rel, ancestors, id, content}, func(ctx context.Context) error { return t.unlink(rel, ancestors, id) })
+	a := action(t.kind, removeHeldEntry, identity(), func(ctx context.Context) error { return t.unlink(rel, ancestors, id) })
 	a.file = true
 	z.files = append(z.files, a)
 	return nil
+}
+
+const removeHeldEntry = "remove held entry"
+
+func sameStamp(f *os.File, stamp purgeStamp) error {
+	if after, err := entryStamp(f); err != nil || after != stamp {
+		return errPurgeChanged
+	}
+	return nil
+}
+
+// The walk is serial. Reuse a single buffer across all files.
+func (z *purgeFiles) hash(ctx context.Context, f *os.File, size int64) (string, error) {
+	if z.hashBuffer == nil {
+		z.hashBuffer = make([]byte, 32<<10)
+	}
+	return retiredHash(ctx, f, size, z.hashBuffer)
 }
 
 func (z *purgeFiles) scan(ctx context.Context, t purgeTree, state inventory.PurgeState) error {

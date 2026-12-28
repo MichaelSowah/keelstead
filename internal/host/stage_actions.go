@@ -259,8 +259,8 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if errors.Is(e, errSameRelease) {
 			return p, agent.Refusal("same_release")
 		}
-		var folders site.FoldersError
-		if errors.As(e, &folders) || errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
+		var code agent.Refusal
+		if errors.As(folderRefusal(e), &code) && (site.FolderCode(string(code)) || code == "prepared_changed") || errors.Is(e, errUntested) || errors.Is(e, errUnapproved) || errors.Is(e, errMigrates) || errors.Is(e, errRuleHealth) {
 			return p, e
 		}
 		return p, agent.Refusal("stale_plan")
@@ -321,9 +321,6 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
 	p.InternalConfirmation = plan.Confirmation
-	if p.WithoutFiles, e = db.HasKeptData(prod.ID); e != nil {
-		return p, e
-	}
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e
 	}
@@ -380,9 +377,6 @@ func (m SiteManager) retirementPlan(ctx context.Context, db *inventory.Store, s 
 		return p, agent.Refusal("unavailable")
 	}
 	if e = wholeDatabases(s); e != nil {
-		return p, e
-	}
-	if e = m.checkSaved(db, s.ID); e != nil {
 		return p, e
 	}
 	if db.CheckRetirement(s) != nil {

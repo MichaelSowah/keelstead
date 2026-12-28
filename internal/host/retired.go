@@ -87,7 +87,11 @@ func (l layout) previewPurge(ctx context.Context, id string, r retirementReaders
 		p.Blockers = append(p.Blockers, "restore pending or marker unreadable")
 	}
 	p.check("work or reservations", emptyIfPresent(filepath.Join(l.data, ".admission")))
-	p.check("uploads "+l.sites, p.inspectUploads(ctx, l.sites, r.uploadUID))
+	what := "uploads "
+	if p.FromFiles {
+		what = "site folders "
+	}
+	p.check(what+l.sites, p.inspectUploads(ctx, l.sites, r.uploadUID, false))
 	p.check("static "+l.publicRoot(), p.inspectStatic(ctx, l.publicRoot()))
 	p.check("local receipts", p.receipts(l.backups()))
 	if err = ctx.Err(); err != nil {

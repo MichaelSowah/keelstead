@@ -42,7 +42,11 @@ func TestDashboardSchedulerDrain(t *testing.T) {
 				t.Fatal("changed while draining")
 			}
 			delete(d.stuck, "/0")
+			must(t, m.removeLeft(t.Context()))
 			must(t, m.Reconcile(t.Context()))
+			if now, e := m.recorded(s.Domain); e != nil || now.Candidate.ID != after.Candidate.ID || now.Candidate.Step != after.Candidate.Step {
+				t.Fatal("the page says that this copy waits", now.Candidate, e)
+			}
 		})
 	}
 }

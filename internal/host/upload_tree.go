@@ -159,7 +159,9 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 			if e == io.EOF {
 				break
 			}
-			if e != nil {
+			if errors.Is(e, unix.ENOENT) {
+				return refuseCopy(site.FoldersChanged, name) // Linux says this of a removed folder.
+			} else if e != nil {
 				return e
 			}
 			for _, child := range names {
@@ -177,30 +179,40 @@ func (w *uploadWalk) visit(src, dst *os.File, name string, depth int) error {
 		}
 		w.bytes += st.Size
 		h := sha256.New()
-		var writer io.Writer = h
-		if dst != nil {
-			writer = io.MultiWriter(dst, h)
-		}
 		left := st.Size
 		for left > 0 {
 			if w.ctx.Err() != nil {
 				return refuseCopy(site.FoldersTime, "")
 			}
 			n := min(int64(len(w.buf)), left)
-			if dst != nil {
-				if err = backup.CheckSpace(w.ctx, backup.SpaceNeed{Path: filepath.Dir(dst.Name()), Bytes: uint64(n)}); err != nil {
-					return err
-				}
-			}
 			if _, err = io.ReadFull(src, w.buf[:n]); err == io.EOF || err == io.ErrUnexpectedEOF {
 				return refuseCopy(site.FoldersChanged, name)
 			} else if err != nil {
 				return err
 			}
-			if _, err = writer.Write(w.buf[:n]); err != nil {
+			_, _ = h.Write(w.buf[:n])
+			left -= n
+			if dst == nil {
+				continue
+			}
+			if !slices.ContainsFunc(w.buf[:n], func(b byte) bool { return b != 0 }) {
+				// A hole reads as zeros, and must not take room in the copy.
+				if _, err = dst.Seek(n, io.SeekCurrent); err != nil {
+					return err
+				}
+				continue
+			}
+			if err = backup.CheckSpace(w.ctx, backup.SpaceNeed{Path: filepath.Dir(dst.Name()), Bytes: uint64(n)}); err != nil {
 				return err
 			}
-			left -= n
+			if _, err = dst.Write(w.buf[:n]); err != nil {
+				return err
+			}
+		}
+		if dst != nil {
+			if err = dst.Truncate(st.Size); err != nil {
+				return err
+			}
 		}
 		copy(digest[:], h.Sum(nil))
 	}
@@ -336,6 +348,7 @@ type copyCheck struct {
 	uid      int
 	dev      uint64
 	folders  int
+	disk     int64 // What the copy takes, without the holes of files.
 	out      management.FolderCopy
 }
 
@@ -361,6 +374,7 @@ func (c *copyCheck) below(dir *os.File, rel string, depth int) error {
 			return refuseCopy(site.FoldersEntries, "")
 		}
 		if st.Mode&unix.S_IFMT == unix.S_IFREG {
+			c.disk += min(st.Size, st.Blocks*512)
 			if c.out.Bytes += st.Size; c.out.Bytes > c.limits.bytes {
 				c.out.Limit = c.limits.bytes
 				return refuseCopy(site.FoldersLarge, "")
@@ -376,44 +390,51 @@ func (c *copyCheck) below(dir *os.File, rel string, depth int) error {
 	})
 }
 
-// reviewCopy reports what a copy of src to the disk of place would take, or why
-// it cannot be made.
-func reviewCopy(ctx context.Context, limits copyLimits, src *os.File, place string, leaveOut []string) (management.FolderCopy, error) {
-	ctx, cancel := context.WithTimeout(ctx, copyReview)
-	defer cancel()
+// check looks at all of src, and at the disk of place that gets the copy.
+func (l copyLimits) check(ctx context.Context, src *os.File, place string, leaveOut []string) (management.FolderCopy, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(int(src.Fd()), &st); err != nil {
 		return management.FolderCopy{}, err
 	}
-	c := copyCheck{ctx: ctx, limits: limits, leaveOut: leaveOut, uid: siteUser, dev: uint64(st.Dev)}
+	c := copyCheck{ctx: ctx, limits: l, leaveOut: leaveOut, uid: siteUser, dev: uint64(st.Dev)}
 	if _, err := src.Seek(0, 0); err != nil {
 		return c.out, err
 	}
-	err := c.below(src, "", 0)
-	if most := maxWatches(); err == nil && most > 0 && c.folders > most {
+	if err := c.below(src, "", 0); err != nil {
+		return c.out, err
+	}
+	if most := maxWatches(); most > 0 && c.folders > most {
 		c.out.Limit, c.out.Found = int64(most), int64(c.folders)
-		err = refuseCopy(site.FoldersWatches, "")
+		return c.out, refuseCopy(site.FoldersWatches, "")
 	}
-	if err == nil {
-		// Each entry takes a block beside its bytes.
-		need := uint64(c.out.Bytes) + 8192*uint64(c.out.Entries+1)
-		if err = backup.CheckSpace(ctx, backup.SpaceNeed{Path: place, Bytes: need}); errors.Is(err, backup.ErrSpace) {
-			room, _ := backup.Room(ctx, place)
-			c.out.Limit, c.out.Found = int64(room), int64(need)
-			err = refuseCopy(site.FoldersSpace, "")
-		}
+	// Each entry takes a block beside its bytes.
+	need := uint64(c.disk) + 8192*uint64(c.out.Entries+1)
+	err := backup.CheckSpace(ctx, backup.SpaceNeed{Path: place, Bytes: need})
+	if errors.Is(err, backup.ErrSpace) {
+		room, _ := backup.Room(ctx, place)
+		c.out.Limit, c.out.Found = int64(room), int64(need)
+		err = refuseCopy(site.FoldersSpace, "")
 	}
+	return c.out, err
+}
+
+// reviewCopy reports what a copy would take, or why it cannot be made, as far as
+// it can see in the time of a request. A slow disk must not keep anybody from
+// copying a large folder, so the rest is left to the copy.
+func reviewCopy(ctx context.Context, limits copyLimits, src *os.File, place string, leaveOut []string) (management.FolderCopy, error) {
+	short, cancel := context.WithTimeout(ctx, copyReview)
+	defer cancel()
+	out, err := limits.check(short, src, place, leaveOut)
 	var known *copyRefusal
 	switch {
 	case errors.As(err, &known):
-		c.out.Refusal, c.out.Path = string(known.code), known.path
-	case errors.Is(err, context.DeadlineExceeded):
-		// The next try finds more of it in the memory of the server.
-		c.out.Refusal = string(site.FoldersSlow)
+		out.Refusal, out.Path = string(known.code), known.path
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		out.Unfinished = true
 	default:
-		return c.out, err
+		return out, err
 	}
-	return c.out, nil
+	return out, nil
 }
 
 // copyReview fits into the time of a request.

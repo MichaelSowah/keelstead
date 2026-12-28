@@ -271,3 +271,23 @@ func TestUploadWalkLimits(t *testing.T) {
 		t.Fatal("time limit")
 	}
 }
+
+// The site can remove a folder while it is copied. That is a change, and the
+// owner hears it as one.
+func TestUploadWalkGoneFolder(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root only")
+	}
+	path := filepath.Join(t.TempDir(), "photos")
+	must(t, os.Mkdir(path, 0700))
+	must(t, os.Chown(path, uploadUID, uploadUID))
+	f, err := os.Open(path)
+	must(t, err)
+	defer f.Close()
+	must(t, os.Remove(path))
+	w := uploadWalk{ctx: t.Context(), limits: uploadLimits, buf: make([]byte, 1), each: func(string, uploadEntry) error { return nil }}
+	err = w.visit(f, nil, "photos", 1)
+	if got := copyFailure(err); got != string(site.FoldersChanged)+": photos" {
+		t.Fatal(got, err)
+	}
+}

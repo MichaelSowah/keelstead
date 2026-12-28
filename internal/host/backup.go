@@ -32,40 +32,106 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
-	// WithoutFiles names the sites whose kept folders are not in this backup.
-	WithoutFiles []string `json:",omitempty"`
+	// Kept has the kept folders in which a file could not be saved, or only as
+	// it was while it changed.
+	Kept []KeptWarning `json:",omitempty"`
+	// KeptMore is the number of such folders that are not in Kept.
+	KeptMore int `json:",omitempty"`
 }
 
-// checkSaved refuses what would save, change or delete a site as if a backup
-// had all of it. The files of its version are in every backup, its kept folders
-// in none. Once they are, this goes away, and so does backup.WithoutFiles.
-func (m SiteManager) checkSaved(db *inventory.Store, id string) error {
-	has, err := db.HasFiles(id)
-	if err == nil && has && !m.tools.partial {
-		err = folderRefusal(site.FilesUnsaved)
-	}
-	return err
+// KeptWarning is a kept folder with entries that need a look.
+type KeptWarning struct {
+	Site string
+	backup.KeptFolder
 }
 
-type filesKey struct{}
-
-// beforeFiles allows the backup that a deployment of files makes first. It saves
-// what a backup can save today: the files of the version that is online, the
-// database, the variables and the uploads, but not the kept folders. The review
-// says so, and the receipt names the site in WithoutFiles. When backups hold
-// them, in the second half of Step E, this goes away together with checkSaved.
-func beforeFiles(ctx context.Context, files site.Tree) context.Context {
-	if files.Files == "" {
-		return ctx
+func keptWarnings(sites []backup.Environment) (out []KeptWarning) {
+	for _, env := range sites {
+		for _, f := range env.Kept {
+			if f.Count > 0 {
+				f.LeaveOut = nil
+				out = append(out, KeptWarning{env.Site.Domain, f})
+			}
+		}
 	}
-	return context.WithValue(ctx, filesKey{}, true)
+	return
 }
 
-func (m SiteManager) checkComplete(ctx context.Context, db *inventory.Store, id string) error {
-	if ctx.Value(filesKey{}) != nil {
-		return nil
+// keptText limits what the sites write into a receipt. A page reads the receipts
+// of all backups at once.
+const keptText = 4 << 10
+
+// firstKept leaves as many names as there is room for, from each folder.
+func firstKept(all []KeptWarning) (out []KeptWarning, more int) {
+	left := keptText
+	fits := func(v any) bool {
+		b, err := json.Marshal(v)
+		if n := len(b) + len(`"Named":[],`); err != nil || n > left {
+			return false
+		} else {
+			left -= n
+		}
+		return true
 	}
-	return m.checkSaved(db, id)
+	for i, w := range all {
+		w.Named = nil
+		if !fits(w) {
+			more = len(all) - i
+			break
+		}
+		out = append(out, w)
+	}
+	for n, full := 0, false; !full; n++ {
+		full = true
+		for i := range out {
+			if named := all[i].Named; n < len(named) && fits(named[n]) {
+				out[i].Named, full = append(out[i].Named, named[n]), false
+			}
+		}
+	}
+	return
+}
+
+// PrintKept says what is not in a backup, or only as it was while it changed.
+func PrintKept(out io.Writer, list []KeptWarning, more int) {
+	for _, w := range list {
+		folder := fmt.Sprintf("the kept folder %s of %s", w.Path, w.Site)
+		for _, v := range []struct {
+			saved bool
+			count int
+			text  string
+		}{
+			{false, w.Count - w.Changed, "%d entries in %s are not saved:"},
+			{true, w.Changed, "%d files in %s changed while they were saved:"},
+		} {
+			if v.count == 0 {
+				continue
+			}
+			fmt.Fprintf(out, "Warning: "+v.text+"\n", v.count, folder)
+			for _, n := range w.Named {
+				if n.Saved() == v.saved {
+					fmt.Fprintf(out, "  %q %s\n", n.Path, n.Text())
+					v.count--
+				}
+			}
+			if v.count > 0 {
+				fmt.Fprintf(out, "  and %d more\n", v.count)
+			}
+		}
+	}
+	if more > 0 {
+		fmt.Fprintf(out, "Warning: the same in %d more kept folders\n", more)
+	}
+}
+
+// BackupWarnings has what one local backup did not save, or only while it
+// changed. Of a backup that is gone it knows nothing.
+func (m SiteManager) BackupWarnings(id string) ([]KeptWarning, int) {
+	r, err := m.readReceipt(id)
+	if err != nil {
+		return nil, 0
+	}
+	return r.Kept, r.KeptMore
 }
 
 func (l layout) backups() string { return filepath.Join(l.data, "backups") }
@@ -130,11 +196,7 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 			}
 		}
 		if domain != "" {
-			s, e := db.Site(domain)
-			if e == nil {
-				e = m.checkComplete(ctx, db, s.ID)
-			}
-			if e != nil {
+			if _, e := db.Site(domain); e != nil {
 				return e
 			}
 		}
@@ -177,9 +239,6 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err = m.checkComplete(ctx, db, item.ID); err != nil {
-			return Receipt{}, err
-		}
 		ready := db.BackupReady
 		for i := range item.Further {
 			if d := &item.Further[i]; d.ID == removing {
@@ -206,10 +265,10 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 	}
 	all := append(items, retired...)
-	if err := m.host.checkTrees(ctx, all); err != nil {
+	if err := m.host.checkFiles(ctx, db, all, len(items)); err != nil {
 		return Receipt{}, err
 	}
-	return m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
+	r, err := m.host.capture(ctx, &manifest, func(tmp string, w *backup.Writer) error {
 		if domain == "" {
 			if err := m.host.hostFiles(ctx, tmp, w, db, items); err != nil {
 				return err
@@ -229,9 +288,6 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 				return fmt.Errorf("%s: wrong server or pending candidate", s.Domain)
 			}
 			env := backup.Environment{Site: s, Retired: i >= len(items)}
-			if env.WithoutFiles, err = db.HasKeptData(s.ID); err != nil {
-				return err
-			}
 			if err := m.siteFiles(ctx, tmp, w, db, &env); err != nil {
 				return fmt.Errorf("%s: %w", s.Domain, err)
 			}
@@ -269,6 +325,7 @@ func (m SiteManager) captureLocked(ctx context.Context, db *inventory.Store, h i
 		}
 		return nil
 	})
+	return r, blamed(err, all, len(items))
 }
 
 func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, active []site.Site) error {
@@ -412,13 +469,15 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 	}
 	// Capture the databases first so append-only uploads that were committed
 	// before its snapshot are available when we enumerate their directories.
+	// The same goes for kept folders.
 	for _, d := range s.Databases() {
 		if err := dump(d); err != nil {
 			return err
 		}
 	}
-	// Kept folders belong here, after the databases like uploads, without the
-	// folders that the site leaves out. Then env.WithoutFiles is not needed.
+	if err = l.saveKept(ctx, tmp, w, db, env); err != nil {
+		return err
+	}
 	if !s.Uploads {
 		return nil
 	}
@@ -484,11 +543,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 	if m.Scope == "host" && p != nil {
 		r.InventorySHA256 = p.inventorySHA256
 	}
-	for _, env := range m.Environments {
-		if env.WithoutFiles {
-			r.WithoutFiles = append(r.WithoutFiles, env.Site.Domain)
-		}
-	}
+	r.Kept, r.KeptMore = firstKept(keptWarnings(m.Environments))
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}

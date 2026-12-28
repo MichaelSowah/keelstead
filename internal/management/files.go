@@ -229,9 +229,6 @@ type ProjectReview struct {
 	CurrentPHP string `json:"currentPhpVersion,omitempty"`
 	// Writable are the writable folders of the new version.
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
-	// WithoutFiles says that the site has kept folders with data, and that the
-	// backup made first does not have them.
-	WithoutFiles bool `json:"backupWithoutFiles,omitempty"`
 }
 
 // SiteFiles is the page of a site that runs files. Reason says why it cannot,

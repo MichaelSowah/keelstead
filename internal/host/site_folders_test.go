@@ -180,6 +180,25 @@ func TestFolderDeletionStops(t *testing.T) {
 	}
 }
 
+// The form says that a version that waits needs a folder, before anything is
+// saved or runs.
+func TestSaveFoldersWhileAVersionWaits(t *testing.T) {
+	h := newFilesLab(t)
+	s := h.now()
+	rows := func(path string) management.Selection {
+		return management.Selection{Folders: []management.WritableFolder{keptRow(path)}}
+	}
+	applyDeployment(t, h.SiteManager, s, management.SaveFolders, rows("media"))
+	waiting, err := h.launch(commitOf(t, h.SiteManager, "one"))
+	must(t, err)
+	s = h.now()
+	_, _, err = h.ManagementDeployment(t.Context(), s.ID, management.SaveFolders, rows("storage/app"))
+	refusedWith(t, err, "writable_waiting")
+	applyDeployment(t, h.SiteManager, s, management.SaveFolders, rows("uploads"))
+	must(t, h.Discard(h.domain, waiting.ID))
+	applyDeployment(t, h.SiteManager, h.now(), management.SaveFolders, rows("storage/app"))
+}
+
 // A site from images has no such page, and neither has an older inventory.
 func TestFolderPageOfOthers(t *testing.T) {
 	h, s := commandsLabAt(t, 33)

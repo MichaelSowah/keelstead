@@ -100,7 +100,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	list, err := tree.Verify(ctx, m.host.treeRoot(), c.Tree.Files)
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.Join(site.FilesMissing, err)
+		return errors.Join(c.Tree.Missing(), err)
 	}
 	if err != nil {
 		return err
@@ -272,8 +272,8 @@ func (m SiteManager) canStartEmpty(db *inventory.Store, s site.Site, c site.Cand
 
 type emptyFoldersKey struct{}
 
-// WithEmptyFolders is for a rollback that failed at a command that creates files.
-// The old version then starts with the files that were sent, without that command.
+// WithEmptyFolders is for a rollback, or a start after a restore, that failed at
+// a command that creates files. The version then starts with the files that were sent, without that command.
 func WithEmptyFolders(ctx context.Context) context.Context {
 	return context.WithValue(ctx, emptyFoldersKey{}, true)
 }
@@ -321,7 +321,7 @@ func (m SiteManager) sweepVersions(ctx context.Context, db *inventory.Store, h i
 	if ready, err := db.FilesReady(); err != nil || !ready {
 		return err
 	}
-	err := tree.Sweep(m.host.treeRoot())
+	err := errors.Join(tree.Sweep(m.host.treeRoot()), m.host.sweepImports(db))
 	items, e := db.Sites()
 	if e != nil {
 		return errors.Join(err, e)
@@ -793,6 +793,13 @@ func (x folderMaker) fill(ctx context.Context, dir string, f site.Folder) error 
 }
 
 func copyInto(from, to string, mode os.FileMode) error {
+	return putFile(from, to, mode, func(dst, src *os.File) error {
+		_, err := dst.ReadFrom(src)
+		return err
+	})
+}
+
+func putFile(from, to string, mode os.FileMode, fill func(dst, src *os.File) error) error {
 	src, err := os.OpenFile(from, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return err
@@ -803,7 +810,7 @@ func copyInto(from, to string, mode os.FileMode) error {
 		return err
 	}
 	defer dst.Close()
-	if _, err = dst.ReadFrom(src); err != nil {
+	if err = fill(dst, src); err != nil {
 		return err
 	}
 	return errors.Join(dst.Chmod(mode), dst.Chown(siteUser, siteGroup))

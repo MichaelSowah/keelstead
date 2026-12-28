@@ -399,6 +399,26 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 	})
 }
 
+// waitsForOperator reports a private release that somebody can put online. Any
+// other one belongs to a request that still works, or to nobody.
+func waitsForOperator(db *inventory.Store, c site.Candidate) (bool, error) {
+	if c.Step != "ready" {
+		return false, nil
+	}
+	// If its commands did not all finish, it can never go online.
+	if done, known, err := db.VersionDone(c.ID); err != nil || known && !done {
+		return false, err
+	}
+	if single, _, err := db.OneSwitch(c.ID); err != nil || single {
+		return false, err
+	}
+	if promotion, err := db.IsPromotion(c.ID); err != nil || promotion {
+		return false, err
+	}
+	restart, err := db.RestartOnly(c.ID)
+	return !restart, err
+}
+
 // With the writer lock held and no route change pending, any incomplete
 // launch is abandoned. Only ordinary ready candidates are operator checkpoints.
 func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
@@ -418,30 +438,21 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		single, renamed, e := db.OneSwitch(c.ID)
+		if waits, e := waitsForOperator(db, *c); e != nil {
+			return e
+		} else if waits {
+			continue
+		}
+		_, renamed, e := db.OneSwitch(c.ID)
 		if e != nil {
 			return e
 		}
 		if renamed {
 			s.Recovery = false
 		}
-		// Its commands did not all finish, so it can never go online.
 		done, known, err := db.VersionDone(c.ID)
 		if err != nil {
 			return err
-		}
-		if c.Step == "ready" && !single && (done || !known) {
-			isPromotion, err := db.IsPromotion(c.ID)
-			if err != nil {
-				return err
-			}
-			restart, err := db.RestartOnly(c.ID)
-			if err != nil {
-				return err
-			}
-			if !isPromotion && !restart {
-				continue
-			}
 		}
 		if s.ServerID != h.ID || c.ID == s.Active.ID || (c.ContainerID != "" && c.ContainerID == s.Active.ContainerID) {
 			return errors.New("invalid cleanup target")

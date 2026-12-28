@@ -181,6 +181,15 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
+		if op == "restart" || op == "rollback" || op == "stage-promote" {
+			st, info, e := s.RestartOutcome(id)
+			if e != nil {
+				return e
+			}
+			if st == state && info == result {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if nameOperation(op) {
 			st, info, e := s.DomainOutcome(op, id)
 			if e != nil {
@@ -334,6 +343,17 @@ func (s *Store) RequestOutcome(id string) (state, result string, err error) {
 
 // JournalEntry exposes only generated operation metadata, never arguments.
 type JournalEntry struct{ ID, Operation, Step, Started, Finished string }
+
+// Open reports a step that can still change what its request achieved. A private
+// release that is being removed never goes online, whenever that ends.
+func (j JournalEntry) Open() bool { return j.Finished == "" && !j.removing() }
+
+func (j JournalEntry) removing() bool {
+	return j.Step == "removing" && (j.Operation == "site.private" || strings.HasSuffix(j.Operation, prepareSuffix))
+}
+
+// openJobs is the same in the terms of the database.
+const openJobs = "finished_at IS NULL AND NOT (step='removing' AND (operation='site.private' OR operation LIKE '%" + prepareSuffix + "'))"
 
 func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 	state, _, err := s.RequestOutcome(id)
@@ -507,6 +527,24 @@ func (s *Store) stoppedStage(request string) (string, error) {
 	return code, err
 }
 
+// RestartOutcome reads the end of a restart, a rollback or a promotion that did
+// not switch. Only its commands can have changed data, and they say so.
+func (s *Store) RestartOutcome(id string) (state, result string, err error) {
+	jobs, err := s.RequestJobs(id)
+	if err != nil {
+		return "", "", err
+	}
+	for _, j := range jobs {
+		if j.Open() || j.Operation == "site.private" && j.Step == "ready" {
+			return "review", "interrupted request: inspect journal and site state", nil
+		}
+	}
+	if len(jobs) == 0 {
+		return "failed", "refused before changes", nil
+	}
+	return "failed", UpdateNotSwitched, nil
+}
+
 // UpdateOutcome reads what an update achieved from its own steps. It knows
 // no more than they prove, so an open step always needs a review.
 func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
@@ -527,7 +565,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 	releases := 0
 	result = UpdateNotSwitched
 	for _, j := range jobs {
-		if j.Finished == "" {
+		if j.Open() {
 			return review()
 		}
 		switch {
@@ -535,7 +573,7 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			releases++
 			if j.Step == "ready" {
 				result = UpdateReady
-			} else if j.Step != "failed" && j.Step != "discarded" {
+			} else if j.Step != "failed" && j.Step != "discarded" && !j.removing() {
 				return review()
 			}
 		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":

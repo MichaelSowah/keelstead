@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -18,7 +19,15 @@ import (
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
-func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
+func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, agent.Binding, error) {
+	p, b, err := m.managementDeployment(ctx, id, op, in)
+	if errors.Is(err, errRemoving) && m.clearedNow(ctx) {
+		return m.managementDeployment(ctx, id, op, in)
+	}
+	return p, b, err
+}
+
+func (m SiteManager) managementDeployment(ctx context.Context, id, op string, in management.Selection) (p management.DeploymentPlan, b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		if management.ScheduleAction(op) {
 			var e error
@@ -81,6 +90,9 @@ func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in
 		}
 		if p, e = m.deploymentPlan(ctx, db, s, b, op, in); e == nil {
 			e = needsLogin(ctx, db, &p)
+		}
+		if e != nil && s.Candidate.Step == "removing" {
+			e = errors.Join(errRemoving, e)
 		}
 		return e
 	})
@@ -406,12 +418,6 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		_, p.Release, _ = strings.Cut(image, "@")
-		if in.Backup {
-			var e error
-			if p.WithoutFiles, e = db.HasKeptData(s.ID); e != nil {
-				return p, e
-			}
-		}
 		ready, e := db.SetupsReady()
 		if e != nil {
 			return p, e
@@ -419,7 +425,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if !ready && (in.Label != "" || in.Migrate) {
 			return p, agent.Refusal("setup_upgrade")
 		}
-		set, e := reviewCommands(db, s, &p, in.Omit)
+		set, e := reviewCommands(db, s, site.Candidate{Image: image, Tree: next.Tree}, "", &p, in.Omit)
 		if e != nil {
 			return p, e
 		}

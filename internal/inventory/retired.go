@@ -32,6 +32,10 @@ type RetirementPreview struct {
 	Payload, History     []string
 	Candidates, Releases []string
 	ReplacementRouted    bool
+	// Kept are the kept folders with data of a site from files. Owned says that
+	// somebody could write there, see OwnsFolders.
+	Kept             []SiteFolder `json:",omitempty"`
+	FromFiles, Owned bool         `json:",omitempty"`
 }
 
 // StaticIndexes holds the index digest of each used folder by bundle digest.
@@ -182,6 +186,16 @@ func PreviewRetired(ctx context.Context, path, id string) (p RetirementPreview, 
 // Query both ends of historical references. Filtering to active rows or to
 // the current route would miss retired children and previous promotions.
 func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) error {
+	shared := `SELECT other.site_id FROM candidates mine JOIN candidates other ON other.release_id=mine.release_id
+ WHERE mine.site_id=?1 AND other.site_id<>?1
+ UNION SELECT coalesce(e.id,b.production_id) FROM candidates mine JOIN clone_baselines b ON b.release_id=mine.release_id
+ LEFT JOIN environments e ON e.baseline_id=b.job_id
+ WHERE mine.site_id=?1 AND coalesce(e.id,b.production_id)<>?1`
+	if p.Schema >= FilesSchemaVersion {
+		// All sites from files have the same few PHP images. Such a release goes
+		// with the last site that has it, see retirePayload.
+		shared = strings.ReplaceAll(shared, "WHERE mine.site_id=?1", "WHERE mine.site_id=?1 AND mine."+finishedImage)
+	}
 	checks := []struct {
 		since         int
 		reason, query string
@@ -192,11 +206,7 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
  WHERE (e.id<>?1 AND (b.production_id=?1 OR c.site_id=?1))
  OR (c.site_id<>b.production_id AND ?1 IN (c.site_id,b.production_id,e.id))
  OR (e.id=?1 AND (e.application_id<>b.production_id OR b.retired<>1))`},
-		{18, "shared release", `SELECT other.site_id FROM candidates mine JOIN candidates other ON other.release_id=mine.release_id
- WHERE mine.site_id=?1 AND other.site_id<>?1
- UNION SELECT coalesce(e.id,b.production_id) FROM candidates mine JOIN clone_baselines b ON b.release_id=mine.release_id
- LEFT JOIN environments e ON e.baseline_id=b.job_id
- WHERE mine.site_id=?1 AND coalesce(e.id,b.production_id)<>?1`},
+		{18, "shared release", shared},
 		{18, "candidate job mismatch", `SELECT c.job_id FROM candidates c JOIN jobs j ON c.job_id=j.id WHERE c.site_id<>j.target AND ?1 IN (c.site_id,j.target)`},
 		{18, "pending candidate", `SELECT x.latest_job FROM site_policies x JOIN jobs j ON x.latest_job=j.id
  LEFT JOIN candidates c ON c.job_id=x.latest_job WHERE x.site_id=?1 AND (c.site_id IS NULL OR j.step NOT IN ('failed','discarded'))`},
@@ -215,7 +225,6 @@ func (p *RetirementPreview) dependencies(ctx context.Context, r inspect.Reader) 
  LEFT JOIN candidates c ON c.job_id=x.deployment_id
  WHERE (g.environment_id=?1 AND (x.container_id IS NOT NULL OR x.deployment_id IS NOT NULL)) OR (c.site_id=?1 AND g.environment_id<>?1)`},
 		{27, "pending purge record", outstandingPurge},
-		{FilesSchemaVersion, "files that no backup has yet", siteFiles},
 		{18, "unfinished inventory job", `SELECT id FROM jobs WHERE finished_at IS NULL`},
 		{23, "unfinished request", `SELECT id FROM request_journal WHERE state='started'`},
 		{18, "unexpected secret scope", `SELECT site FROM secrets WHERE site=?1 AND environment<>(SELECT name FROM environments WHERE id=?1)`},
@@ -287,6 +296,22 @@ func (p *RetirementPreview) databases(ctx context.Context, r inspect.Reader) err
 	return rows.Err()
 }
 
+func (p *RetirementPreview) kept(ctx context.Context, r inspect.Reader) (err error) {
+	if p.Schema < FilesSchemaVersion {
+		return nil
+	}
+	if err = errors.Join(r.QueryRowContext(ctx, ownsFolders, p.ID).Scan(&p.Owned), r.QueryRowContext(ctx, fromFiles, p.ID).Scan(&p.FromFiles)); err != nil {
+		return err
+	}
+	rows, err := r.QueryContext(ctx, keptWithData, p.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	p.Kept, err = scanFolders(rows)
+	return err
+}
+
 func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) error {
 	d := &p.Database
 	err := r.QueryRowContext(ctx, `SELECT d.id,d.name,j.step FROM databases d JOIN jobs j ON j.id=d.id WHERE d.site_id=? AND j.target=d.site_id AND j.operation='database.create' AND j.finished_at IS NOT NULL`, p.ID).Scan(&d.ID, &d.Name, &d.State)
@@ -298,7 +323,7 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	} else if err != nil || d.Validate() != nil || d.State != "complete" {
 		return errors.New("unsettled managed database")
 	}
-	if err = p.databases(ctx, r); err != nil {
+	if err = errors.Join(p.databases(ctx, r), p.kept(ctx, r)); err != nil {
 		return err
 	}
 	folder, join := "'',''", ""

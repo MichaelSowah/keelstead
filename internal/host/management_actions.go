@@ -100,6 +100,8 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	switch {
 	case s.Stopped:
 		p.Refusal = "stopped"
+	case s.Candidate.Step == "removing":
+		p.Refusal = string(errRemoving)
 	case s.Candidate.Open():
 		p.Refusal = "candidate_pending"
 	case s.Revision < 2:
@@ -179,7 +181,15 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	return p, nil
 }
 
-func (m SiteManager) ManagementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
+func (m SiteManager) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, agent.Binding, error) {
+	p, b, err := m.managementRollback(ctx, id)
+	if err == nil && p.Refusal == string(errRemoving) && m.clearedNow(ctx) {
+		return m.managementRollback(ctx, id)
+	}
+	return p, b, err
+}
+
+func (m SiteManager) managementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {

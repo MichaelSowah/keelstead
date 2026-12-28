@@ -128,6 +128,14 @@ func (m SiteManager) takeAway(ctx context.Context, db *inventory.Store) (gone []
 			return gone, err
 		}
 	}
+	// A backup of the whole server has the files of retired sites as well.
+	retired, err := db.Retired()
+	if err != nil {
+		return gone, err
+	}
+	for _, s := range retired {
+		n.files = append(n.files, s.Active.Tree.Files)
+	}
 	trees, err := m.oldTrees(ctx, db, checks, n)
 	return append(gone, trees...), err
 }
@@ -257,7 +265,7 @@ func (l layout) oldDownloads(ctx context.Context, s site.Site, versions []site.C
 
 // cleanSoon tells the agent that a deployment left something behind.
 func (m SiteManager) cleanSoon(op string) {
-	if management.StageVerb(op) != op || slices.Contains([]string{"update", "activate", "discard", "rollback", "runtime", "setup", "setup-continue"}, op) {
+	if management.StageVerb(op) != op || slices.Contains([]string{"update", "activate", "discard", "rollback", "runtime", "setup", "setup-continue", "retire"}, op) {
 		select {
 		case m.work().clean <- struct{}{}:
 		default:
