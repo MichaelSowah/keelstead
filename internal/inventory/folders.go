@@ -152,16 +152,12 @@ func (s *Store) loadFolder(item site.Site, c *site.Candidate) error {
 		return err
 	}
 	err = s.db.QueryRow("SELECT folder,files FROM release_folders WHERE job_id=?", c.ID).Scan(&c.Folder, &c.Files)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
 	}
 	if err == nil && folderChoice(item, *c) != nil {
 		return errors.New("invalid release folder record")
 	}
-	if err != nil {
-		return err
-	}
-	// A version from files always has a root folder, so it has a row here too.
 	return s.loadTree(item, c)
 }
 

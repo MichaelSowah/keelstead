@@ -56,9 +56,12 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision)
 }
 
+// loadTree looks for files of every version, whatever else is recorded about
+// it. A row that the site cannot have is an error: without it the version would
+// count as a finished image, and that has none of its code.
 func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	v, err := s.schemaVersion()
-	if err != nil || v < FilesSchemaVersion || item.Type != "php" {
+	if err != nil || v < FilesSchemaVersion {
 		return err
 	}
 	t := &c.Tree

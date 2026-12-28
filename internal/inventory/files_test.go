@@ -293,6 +293,43 @@ func TestStagingPinsTheCommit(t *testing.T) {
 	}
 }
 
+// The code of such a version is not in its image, so its record never counts as
+// one of a finished image.
+func TestFilesAreNeverAnImage(t *testing.T) {
+	for name, break_ := range map[string]func(rows, site.Site){
+		"no root folder": func(r rows, s site.Site) { r.must("DELETE FROM release_folders WHERE job_id=?", s.Candidate.ID) },
+		"another type":   func(r rows, s site.Site) { r.must("UPDATE sites SET type='docker' WHERE id=?", s.ID) },
+		"another folder": func(r rows, s site.Site) {
+			r.must("UPDATE release_files SET folders='[{\"Path\":\"public\",\"Kept\":true}]' WHERE job_id=?", s.Candidate.ID)
+		},
+	} {
+		for _, online := range []bool{false, true} {
+			s, _, old := setupFixture(t, 33)
+			approvedSite(t, s, old.ServerID, "shop.test")
+			item := begun(t, s, "shop.test", "a")
+			if online {
+				switchedTo(t, s, item)
+			}
+			break_(rows{t, s}, item)
+			if got, err := s.Site("shop.test"); err == nil {
+				t.Error("loaded with", name, online, got.Candidate, got.Active)
+			}
+		}
+	}
+	// A static site has no image at all.
+	s, _, old := setupFixture(t, 33)
+	static, err := s.Register(old.ServerID, site.Spec{Type: "static", Domain: "static.test", Health: "/"})
+	workerCheck(t, err)
+	c := site.Candidate{Digest: digestOf("d"), IndexHash: digestOf("e")}
+	c, err = s.StageArtifact(static, c)
+	workerCheck(t, err)
+	reload(t, s, "static.test")
+	rows{t, s}.must("INSERT INTO release_files(job_id,files,folders,commands,origin,revision) VALUES(?,?,'[]','','zip','')", c.ID, digestOf("a"))
+	if _, err = s.Site("static.test"); err == nil {
+		t.Error("loaded a static site with a version from files")
+	}
+}
+
 func TestKeptFolderRecord(t *testing.T) {
 	s, _, old := setupFixture(t, 33)
 	shop := approvedSite(t, s, old.ServerID, "shop.test")
