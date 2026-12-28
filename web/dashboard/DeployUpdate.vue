@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { versions } from './data.js'
+import ProjectFiles from './ProjectFiles.vue'
 import DeployCommands from './DeployCommands.vue'
 import OperatorFields from './OperatorFields.vue'
 import ImageAccess from './ImageAccess.vue'
@@ -29,6 +30,7 @@ const main = computed(() => a.db.find((d) => d.main))
 const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
+  if(plan.project&&!plan.project.result)return
   if(!plan.commands)return flow.deploy()
   const field=event.currentTarget.elements.password
   const password=field?.value
@@ -41,6 +43,11 @@ function include(i,checked){
   if(plan.migrate)plan.backup=true
 }
 function stage() {
+  if(plan.project){
+    const r=plan.project.result
+    if(r)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{commit:r.commit,file:r.file,version:plan.version})
+    return
+  }
   if(plan.kind==='image' && !s.access.allowed(plan.source))return
   clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'')
 }
@@ -62,7 +69,14 @@ function stage() {
       {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
     </p>
     <form class="card" @submit.prevent="deploy" @input="plan.error = ''">
-      <template v-if="plan.kind === 'git'">
+      <template v-if="plan.project">
+        <ProjectFiles update :form="plan.project.form" :model="plan.project" @check="plan.project.check" @stop="plan.project.stop" @refresh="plan.project.refresh" @upload="plan.project.send" @cancel-upload="plan.project.cancelUpload" @reset="plan.project.reset" @add-token="s.projects.open" @add-variables="go('Settings',a,'Environment')"/>
+        <div v-if="plan.project.result" class="taskReview">
+          <strong>PHP {{plan.version}} · {{a.settings['Root directory']}}</strong>
+          <p v-for="row in a.ops.folders.rows">{{row.path}} · {{row.kind==='kept'?'Kept':'New for each version'}}</p>
+        </div>
+      </template>
+      <template v-else-if="plan.kind === 'git'">
         <h2 class="row"><Icon name="git-branch" />{{ plan.source }} · {{ a.repo.Branch }}</h2>
         <ul class="flowCommits">
           <li v-for="(change, i) in plan.changes" :key="change">
@@ -101,6 +115,7 @@ function stage() {
           :items="a.type === 5 ? ['26', '24'] : versions[a.kind]"
         />
       </template>
+      <template v-if="!plan.project||plan.project.result">
       <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :note="plan.servingNote" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
       <template v-if="plan.commands">
        <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="database" :listed="!!main" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
@@ -148,13 +163,14 @@ function stage() {
       </template>
       <div class="row wrap flowButtons">
         <UButton type="submit" class="primary" variant="link" :disabled="flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
-          ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : 'Deploy update' }}</UButton
+          ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="s.live || !!databaseIssue || servingInvalid" :title="s.live ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="s.live || !!databaseIssue || servingInvalid" :title="s.live ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
           <span v-if="s.live">· Not connected yet</span>
         </UButton>
       </div>
+      </template>
     </form>
   </div>
 </template>

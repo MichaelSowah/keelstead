@@ -1,4 +1,5 @@
 // Simulated actions for the design review. The installed console never imports this file.
+import {projects} from './projects.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
@@ -19,6 +20,7 @@ export function reviewActions(ctx) {
   s.flow = flow
   s.access=sampleAccess(s)
   s.runtime=reviewRuntime(s,activate)
+  s.projects=projects(s,{go,clone,activate,confirm})
   for(const site of s.sites)setupOperations(site,s,exists)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
@@ -383,7 +385,7 @@ export function reviewActions(ctx) {
       [0.68, 0.82, 0.76, 0.73]
     ][i][s.range]
   }
-  function clone(a, candidate = null, update = '', migration = false,serving={},image='') {
+  function clone(a, candidate = null, update = '', migration = false,serving={},image='',prepared=null) {
     if (databaseBlock(a)) return note(databaseBlock(a))
     const existing = a.stage
     const fields = [
@@ -399,7 +401,7 @@ export function reviewActions(ctx) {
       fields,
       {
         'Staging domain': existing?.name || 'stage.' + a.name,
-        'Runtime version': existing?.version || a.version,
+        'Runtime version': prepared?.version||existing?.version || a.version,
         Database: a.db.length ? 'Masked copy' : 'None',
         Uploads: 'Private copy',
         Expiry: '7 days',
@@ -408,7 +410,7 @@ export function reviewActions(ctx) {
       (v) => {
         const stage = makeStage(a, v['Staging domain'], v['Runtime version'], v.Database)
         Object.assign(stage, {
-          serving:{...current(a),...v.serving},image,
+          serving:{...current(a),...v.serving},image,prepared,
           uploads: v.Uploads,
           expires: v.Expiry,
           checks: false,
@@ -530,7 +532,7 @@ export function reviewActions(ctx) {
     a.rev++
     a.version = version
     a.stopped = false
-    a.releases.unshift({ rev: a.rev, title, age: 0, version, by: source })
+    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true}:{}),rev: a.rev, title, age: 0, version, by: source })
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
     if (!task) job(title, a.name)
@@ -551,6 +553,7 @@ export function reviewActions(ctx) {
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
         activate(a, 'Promoted from staging', st.version)
+        if(st.prepared)Object.assign(a.releases[0],{commit:st.prepared.commit,file:st.prepared.file})
         if (st.reviewUpdate) a.updated = true
         a.stage = null
         flow.result(a, 'Promotion complete. Revision r' + a.rev + ' is serving traffic.')
@@ -572,17 +575,23 @@ export function reviewActions(ctx) {
   }
   function rollback(a, r = a.releases[1]) {
     if (!r || flow.pending(a)) return
+    if(r.kept===false)return note('Files no longer kept. Deploy this commit again.')
     const revision = a.rev
+    function restore(){
+      if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
+      if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      applyRuntime(a,r)
+      activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
+      if(a.project)Object.assign(a.releases[0],{commit:r.commit,file:r.file,folders:r.folders})
+      flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
+    }
     confirm(
       'Roll back ' + a.name + '?',
-      'Rollback runs no commands. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
+      (a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
       'Roll back',
       () => {
-        if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
-        if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
-        applyRuntime(a,r)
-        activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
-        flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
+        if(a.project&&s.projects.failRollback)return s.projects.recover(a,r,restore)
+        restore()
       },
       {
         facts: [

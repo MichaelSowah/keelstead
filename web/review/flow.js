@@ -1,5 +1,6 @@
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
+import {preparation,laravelFolders} from './projects.js'
 import {setupOperations,domains} from './operations.js'
 import {execution,inspect,commandSteps,runCommand} from './commands.js'
 import { dataMessages } from '../src/dataMessages.ts'
@@ -43,6 +44,12 @@ function buildSite(f) {
     a.domains = [{ Domain: a.name, Issuer: '—', Expires: '—', Status: 'Private preview' }]
   }
   a.sourceKind = f.source
+  if(f.type===0&&f.source!=='image'){
+    a.initialSource={source:f.source,repository:f.repository,branch:f.branch,projectFolder:f.projectFolder}
+    a.initialFolders=f.folders
+    a.initialCommit=f.checked?.commit
+    a.initialFile=f.checked?.file
+  }
   a.version = a.releases[0].version = f.version
   a.settings.Source = sourceName(f)
   a.repo.Repository = a.settings.Source
@@ -132,7 +139,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     route()
   }
   function create(options) {
-    flow.form = defaults()
+    flow.project?.cancelUpload();flow.project=null;flow.form = defaults()
     flow.expanded = {}
     flow.error = ''
     if (options?.runtime) choose(options.runtime, options.version)
@@ -140,6 +147,15 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
   function choose(name, version) {
     if (!selectType(flow.form, name, version)) return show('new')
+    if(flow.form.type!==0&&flow.project){
+      flow.project.cancelUpload()
+      flow.project=null
+      delete flow.form.repository
+    }
+    if(flow.form.type===0&&!flow.project){
+      Object.assign(flow.form,{version:'8.5',repository:'',branch:'',projectFolder:'',folders:[]})
+      flow.project=preparation(s,flow.form)
+    }
     flow.error = ''
     show('configure')
   }
@@ -153,6 +169,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function submit({password}={}) {
     if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
+    if(f.type===0&&f.source!=='image'){
+      if(!flow.project?.result)return flow.error='Check the files first.'
+      f.checked=flow.project.result
+    }
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
     if(f.source==='image' && !s.access.allowed(f.image))return
@@ -175,7 +195,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       }
     }
     const steps = []
-    if (f.source === 'git') steps.push(['Getting your code', f.repo + ' · ' + f.branch])
+    if (f.source === 'git') steps.push(['Getting your code', sourceName(f) + ' · ' + (f.branch||'Default branch')])
     if (f.source === 'files') steps.push(['Reading your files', f.file])
     if (f.source === 'image') steps.push(['Getting your image', f.image])
     if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
@@ -184,12 +204,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         'Creating your database',
         (a.db[0].engine === 'mysql-8.0' ? 'MySQL 8.0' : 'PostgreSQL 16') + ' · ' + db.name
       ])
-    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
     const commands=execution(a.container?f.commandSet:null)
     if(a.container){
       a.initialCommands=f.commandSet
       a.deployedSet=1
     }
+    commandSteps(steps,commands,true)
+    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
     commandSteps(steps,commands)
     steps.push([
       f.private ? 'Opening your private preview' : 'Putting the site online',
@@ -197,6 +218,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     ])
     const daily = f.daily
     function start() {
+      flow.project=null
       flow.form = defaults()
       flow.expanded = {}
       run({ a, steps, commands, daily, creating: true })
@@ -252,6 +274,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       scenario: 'success',
       error: ''
     }
+    if(a.project){
+      const f=reactive({...a.project,file:'',version:a.version})
+      flow.plan.project=preparation(s,f,a)
+    }
     show('update', a.id)
   }
 
@@ -260,6 +286,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if(p.migrate&&p.a.retryMigration&&!password)return p.error='Confirm your password before retrying the migration.'
     if(password==='wrong')return p.error='The password is not correct.'
     if(p.commands&&p.set!==p.a.ops.commands.set)return p.error='The commands changed. Open a fresh deployment review.'
+    if(p.project){
+      const r=p.project.result
+      if(!r)return p.error='Check the files first.'
+      if(s.projects.stale){s.projects.stale=false;p.project.result=null;p.project.error={code:'prepared_changed'};return}
+      p.title=r.file||r.commit.message
+      p.source=r.file||p.project.form.repository
+    }
     const { a, source, kind, migrate } = p
     if(kind==='image' && !s.access.allowed(source))return
     if(p.serving.healthPath==='/missing')return p.error=runtimeError({code:'checks_failed',...p.active,...p.serving})
@@ -276,6 +309,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     const steps = []
     if (backup) steps.push(['Backing up the site', 'Safety backup · r' + a.rev])
     steps.push(['Getting the new version', kind === 'git' ? source + ' · ' + a.repo.Branch : source])
+    commandSteps(steps,p.commands||[],true)
     steps.push(['Testing the update privately', 'GET ' + (p.serving.healthPath || a.settings['Health path'] || '/')])
     commandSteps(steps,p.commands||[])
     steps.push([
@@ -363,6 +397,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         applyRuntime(a,r.serving)
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
         if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
+        if(r.project){
+          const result=r.project.result
+          Object.assign(a.releases[0],{file:result.file,commit:result.commit})
+          const kept=new Set()
+          for(const v of a.releases){kept.add(v.file||v.commit?.id);if(kept.size>2)v.kept=false}
+        }
         a.updated = true
       }
       if(a.sourceKind==='image'||r.kind==='image')s.access.use(a.settings.Source,a)
@@ -517,7 +557,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       return { available: true }
     },
     page: '',
-    commands:{inspect},form: defaults(),
+    projects:{laravelFolders},commands:{inspect},form: defaults(),
     expanded: {},
     runs: [],
     run: null,

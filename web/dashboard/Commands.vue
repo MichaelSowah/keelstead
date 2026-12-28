@@ -22,7 +22,7 @@ function save(e) {
   if (setError(form.value.draft) || form.value.newer || props.model.busy) return
   const { set, migration, commands } = form.value.draft
   form.value.sent.push(form.value.draft)
-  emit('save', { set, migration: migration.text.trim() ? migration : null, commands, ...submitted(e) })
+  emit('save', { set, ...(form.value.draft.fileCommands?{fileCommands:form.value.draft.fileCommands}:{}),migration: migration.text.trim() ? migration : null, commands, ...submitted(e) })
 }
 </script>
 <template>

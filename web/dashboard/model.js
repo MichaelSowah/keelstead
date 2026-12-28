@@ -234,7 +234,7 @@ export function createModel(source) {
   }
   function reviewRollback(site, release) {
     const action = act('Roll back', () => rollback(site, release), '', 'rollback')
-    const reason = s.flow?.rollbackReason(site)
+    const reason = s.flow?.rollbackReason(site)||(release.kept===false?'Files no longer kept. Deploy this commit again.':'')
     if (reason) action.attrs = { disabled: true, title: reason, 'aria-description': reason }
     return action
   }
@@ -329,7 +329,7 @@ export function createModel(source) {
           .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version).trim()),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?' · Files no longer kept. Deploy this commit again.':'')).trim()),
                 site.name,
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
@@ -677,7 +677,7 @@ export function createModel(source) {
         )
       return table(
         'Service|Purpose|Connection',
-        s.partners.map((v) =>
+        s.partners.filter(v=>v.Name!=='GitHub').map((v) =>
           row(
             [v.Name, v.Use, pill(v.Status)],
             act(v.Status === 'Connected' ? 'Disconnect' : 'Connect', () =>

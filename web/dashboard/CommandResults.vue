@@ -10,7 +10,7 @@ defineEmits(['backup'])
     <template v-for="(r, i) in result.commands" :key="i">
       <div class="taskLine">
         <div class="taskRow">
-          <strong>{{ r.migration ? 'Migration' : 'Command ' + (r.position || i + 1) }}</strong
+          <strong>{{ r.fileCommand?'File command '+r.position:r.migration ? 'Migration' : 'Command ' + (r.position || i + 1) }}</strong
           >{{ states[r.state] }} · Exit {{ r.exitCode ?? '—' }} · {{ r.duration ?? '—' }}
         </div>
         <code>{{ r.text }}</code>
@@ -21,7 +21,7 @@ defineEmits(['backup'])
           The result is unknown because the server stopped. Check your database, then try again.
         </p>
         <p v-if="['command_failed', 'command_timeout'].includes(r.state)" class="red">
-          {{ r.migration ? 'Migration' : 'Command ' + r.position }}
+          {{ r.fileCommand?'File command '+r.position:r.migration ? 'Migration' : 'Command ' + r.position }}
           {{
             r.state === 'command_timeout' ? 'reached the time limit' : 'failed with exit code ' + r.exitCode
           }}. {{ result.creating ? 'The site did not go online.' : 'The old version is still online.' }}

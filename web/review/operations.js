@@ -1,4 +1,5 @@
 // These simulations only change the in-memory review. Drop secrets before any delay.
+import {initProject} from './projects.js'
 import { savedCommands } from './commands.js'
 import { cronJobs, workerGroups } from './processes.js'
 import { routes } from './routes.js'
@@ -139,4 +140,5 @@ export function setupOperations(a, s, exists) {
     ...(a.container ? { commands: savedCommands(a), cron: cronJobs(a), worker: workerGroups(a) } : {})
   }
   a.ops.domains ??= domains(a, s, exists)
+  initProject(a,s)
 }

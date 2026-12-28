@@ -5,6 +5,15 @@ const flow = s.flow
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
+    <details v-if="s.projects && (flow.project&&flow.page==='configure'||flow.plan?.project&&flow.page==='update'||s.projects.versionDialog||curr?.project&&s.page==='Deployments')" class="reviewScenarios fileScenarios">
+      <summary>File scenarios</summary>
+      <label>Next check<select class="taskInput" v-model="s.projects.failure"><option value="">Successful</option><option v-for="code in s.projects.failures">{{code}}</option></select></label>
+      <label><input type="checkbox" v-model="s.projects.warnings"/> Show file warnings</label>
+      <label><input type="checkbox" v-model="s.projects.lose"/> Lose connection during upload</label>
+      <label><input type="checkbox" v-model="s.projects.noChanges"/> No new commits on refresh</label>
+      <label><input type="checkbox" v-model="s.projects.stale"/> Change settings after check</label>
+      <label><input type="checkbox" v-model="s.projects.failRollback"/> Fail file command on rollback</label>
+    </details>
     <details v-if="s.page==='Routing'" class="reviewScenarios">
       <summary>Design review</summary>
       <fieldset><legend>Routing</legend>

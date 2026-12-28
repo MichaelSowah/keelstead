@@ -15,6 +15,7 @@ import ServerView from './ServerView.vue'
 import SettingsPanels from './SettingsPanels.vue'
 import DashboardDialogs from './DashboardDialogs.vue'
 import CommandResults from './CommandResults.vue'
+import ProjectDialogs from './ProjectDialogs.vue'
 import AccessDialog from './AccessDialog.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
@@ -37,7 +38,7 @@ export default {
     SettingsPanels,
     DashboardDialogs,
     KeelsteadLogo,
-    CommandResults, AccessDialog, AuthPage
+    ProjectDialogs, CommandResults, AccessDialog, AuthPage
   },
   setup: provideDashboard
 }
@@ -106,6 +107,7 @@ export default {
             </template>
             <template v-else-if="!unread">
             <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands)" class="card pad bottom" :result="curr.lastCommands" @backup="go('Backups',curr)"/>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer PHP image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" @click="s.projects.version(curr)">Update</UButton></div>
             <DomainSettings />
             <DeploymentPanel
               v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"
@@ -159,6 +161,7 @@ export default {
         </main>
       </div>
       <DashboardDialogs v-if="!s.live || !s.login" />
+      <ProjectDialogs v-if="!s.login && s.projects"/>
       <AccessDialog v-if="!s.login && s.access?.dialog" :key="s.access.dialog.kind" :model="s.access" :sample="!s.live"
         @action="s.access.open" @submit="s.access.submit" @close="s.access.close">
         <template v-if="$slots.qr" #qr="info"><slot name="qr" v-bind="info"/></template>

@@ -2,7 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { followRows, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
-  rows: Object,
+  rows: Object,project:Object,version:String,
   php: Boolean,
   workers: Array,
   scheduler: Boolean,
@@ -15,7 +15,7 @@ const props = defineProps({
   blocked: String,
   extra: Array
 })
-const emit = defineEmits(['save', 'edit'])
+const emit = defineEmits(['save', 'edit','version'])
 const draft = ref(null)
 watch(
   () => props.done,
@@ -115,7 +115,8 @@ function save(restart) {
             </template>
           </dd>
         </div>
-        <div v-for="[label, value] in extra" :key="label">
+        <div v-if="php"><dt>PHP version<small v-if="!project">Set by the image</small></dt><dd>{{ version||extra.find(([k])=>k==='PHP version')?.[1] }} <UButton class="link" variant="link" :disabled="!project||!!draft" @click="emit('version')">Change PHP version</UButton></dd></div>
+        <div v-for="[label, value] in extra.filter(([k])=>!php||k!=='PHP version')" :key="label">
           <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
           <dd>{{ value || '—' }}</dd>
         </div>

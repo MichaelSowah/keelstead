@@ -1,5 +1,8 @@
 <script setup>
-import { computed, watch } from 'vue'
+import ProjectFiles from './ProjectFiles.vue'
+import WritableFolders from './WritableFolders.vue'
+import {phpVersions,folderProblem} from './project.js'
+import { computed, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
@@ -14,6 +17,43 @@ import './styles/siteDraft.css'
 const { s, go } = useDashboard()
 const { flow } = defineProps({ flow: { type: Object, required: true } })
 const f = computed(() => flow.form)
+watch(()=>f.value.type,type=>{
+  if(s.live&&type===0&&!flow.project)f.value.source='image'
+},{immediate:true,flush:'post'})
+const project=computed(()=>f.value.type===0&&['git','files'].includes(f.value.source)?flow.project:null)
+const needCheck=computed(()=>project.value&&(!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root))))
+function addVariables(names){
+ for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
+ flow.expanded.variables=true
+ nextTick(()=>document.querySelector('.flowVar input[type=password]')?.focus())
+}
+function switchSource(value){
+ if(value!==f.value.source&&flow.project)flow.project.reset()
+ f.value.source=value
+}
+function preset(value){
+ const d=f.value
+ if(project.value){
+   if(!d.customRoot)d.root=value==='Laravel'?'public':'.'
+   if(!d.customFolders)d.folders=value==='Laravel'?flow.projects.laravelFolders():[]
+   if(!d.customCommands&&d.commandSet)d.commandSet.fileCommands=value==='Laravel'?[line('php artisan package:discover')]:[]
+ }
+ selectPreset(d,value)
+}
+watch(()=>project.value?.result,r=>{
+ if(!r)return
+ const d=f.value
+ if(!d.customPreset)preset(r.suggestions.preset)
+ if(!d.customVersion&&r.suggestions.version)d.version=r.suggestions.version
+ if(!d.customRoot&&!d.customPreset)d.root=r.suggestions.root
+ if(!d.customHealth&&!d.customPreset)d.health=r.suggestions.health
+})
+watch(project,(p,old)=>{
+ const d=f.value
+ if(!d.commandSet)return
+ if(p){d.commandSet.fileCommands??=d.savedFileCommands||[];if(isLaravel(d)&&!d.customCommands)preset('Laravel')}
+ else if(old&&d.commandSet.fileCommands){d.savedFileCommands=d.commandSet.fileCommands;delete d.commandSet.fileCommands}
+},{immediate:true,flush:'post'})
 const container = computed(() => ![2, 4].includes(f.value.type))
 const kind = computed(() => types[f.value.type]?.[0])
 const laravel = computed(() => isLaravel(f.value))
@@ -21,7 +61,7 @@ const wordpress = computed(() => isWordPress(f.value))
 const unavailable = computed(() => s.live && wordpress.value)
 // A finished image already decides these.
 const byImage = computed(() =>
-  flow.connected ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {}
+  flow.connected || (f.value.type===0&&f.value.source==='image') ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {}
 )
 const chooseDatabase = computed(()=>!!flow.mysql && f.value.type===0 && !wordpress.value)
 const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
@@ -55,16 +95,19 @@ watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type,f
   if(!flow.commands||draft.type==null)return
   if(!container.value){delete draft.commandSet;return}
   draft.commandSet??=blankSet()
+  if(project.value)draft.commandSet.fileCommands??=[]
   const migration=draft.commandSet.migration
   if(!db||(!isLaravel&&migration.text===laravelMigration))draft.commandSet.migration=line('',15)
   else if(isLaravel&&migrate&&!migration.text)draft.commandSet.migration=line(laravelMigration,15)
   else if(isLaravel&&!migrate&&migration.text)draft.commandSet.migration=line('',15)
 },{immediate:true})
 function changeCommands(value){
+  f.value.customCommands=true
   f.value.commandSet=value
   if(laravel.value)f.value.migrate=!!value.migration.text.trim()
 }
 async function submit(event) {
+  if(needCheck.value)return
   if(flow.commands){
     const field=event.currentTarget.elements.password
     const password=field?.value
@@ -127,13 +170,19 @@ async function submit(event) {
               :key="key"
               variant="link"
               :aria-pressed="f.source === key"
-              @click="f.source = key"
+              :disabled="(s.live && !flow.project && f.type===0 && key!=='image') || project?.busy"
+              @click="switchSource(key)"
             >
               <Icon :name="{ git: 'git-branch', files: 'upload', image: 'container' }[key]" :size="16" />
-              {{ sources[key] }}
+              {{ sources[key] }}{{s.live&&!flow.project&&f.type===0&&key!=='image'?' · Not connected yet':''}}
             </UButton>
           </div>
-          <template v-if="f.source === 'git'">
+          <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
+          <template v-if="project">
+            <ProjectFiles :form="f" :model="project" @check="project.check" @stop="project.stop" @reset="project.reset" @upload="project.send" @cancel-upload="project.cancelUpload" @add-token="s.projects.open" @add-variables="addVariables"/>
+            <slot v-if="f.source==='git'" name="repositories"/>
+          </template>
+          <template v-else-if="f.source === 'git'">
             <div class="flowRepo">
               <label
                 >Repository
@@ -222,8 +271,8 @@ async function submit(event) {
             <FlowSelect
               v-if="versions[kind]"
               :label="kind + ' version'"
-              v-model="f.version"
-              :items="f.type === 5 ? ['26', '24'] : versions[kind]"
+              v-model="f.version" @update:model-value="f.customVersion=true"
+              :items="project?phpVersions:f.type === 5 ? ['26', '24'] : versions[kind]"
               v-bind="byImage"
             />
             <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
@@ -232,7 +281,7 @@ async function submit(event) {
               label="Build preset"
               :model-value="f.preset"
               :items="presets"
-              @update:model-value="selectPreset(f, $event)"
+              @update:model-value="f.customPreset=true;preset($event)"
             />
             <template v-if="wordpress">
               <label
@@ -316,6 +365,7 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
+          <WritableFolders v-if="project" :model-value="f.folders" :root="f.root" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -356,7 +406,7 @@ async function submit(event) {
           <div v-if="f.type !== 4" class="formgrid">
             <label
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
-              <UInput class="controlField" variant="none" v-model="f.root" />
+              <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
             </label>
             <template v-if="container">
               <label
@@ -416,7 +466,7 @@ async function submit(event) {
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
-            <dd>{{ kind }} {{ flow.connected ? '· set by the image' : f.version }}</dd>
+            <dd>{{ kind }} {{ !project&&(flow.connected||f.type===0&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
           <div v-if="f.type === 0">
             <dt>Build preset</dt>
@@ -447,10 +497,11 @@ async function submit(event) {
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
+        <p v-if="needCheck" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>
-        <UButton type="submit" variant="link" class="primary" :disabled="!!commandError || unavailable || flow.busy || !!flow.locked">
+        <UButton type="submit" variant="link" class="primary" :disabled="!!needCheck || !!commandError || unavailable || flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
             unavailable
