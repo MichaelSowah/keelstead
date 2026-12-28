@@ -125,3 +125,20 @@ func UploadsIdle(ctx context.Context, production, stage, web, source, destinatio
 	}
 	return nil
 }
+
+// Mounted reports whether any container, also a stopped one, has a folder of the
+// server or a part of it. One that sees the whole disk does not need the folder.
+func (d *Docker) Mounted(ctx context.Context, folder string) (bool, error) {
+	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return false, err
+	}
+	for _, c := range list.Items {
+		for _, m := range c.Mounts {
+			if strings.HasPrefix(filepath.Clean(m.Source)+"/", folder+"/") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

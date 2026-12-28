@@ -106,6 +106,7 @@ var usage = `Keelstead — single-server host management
   keelstead site commands show DOMAIN
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
+  keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
   keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
   keelstead site files list DOMAIN
   keelstead site files show DOMAIN ID
@@ -129,7 +130,7 @@ var usage = `Keelstead — single-server host management
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
-  keelstead site rollback DOMAIN --expected-revision=N
+  keelstead site rollback DOMAIN --expected-revision=N [--empty-folders]
   keelstead site reconcile
 
 Download from a separate computer or use mounted recovery storage.

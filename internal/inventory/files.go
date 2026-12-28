@@ -44,7 +44,7 @@ func validTree(item site.Site, c site.Candidate) error {
 }
 
 // Save the files in the transaction that creates their candidate.
-func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
+func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, saved bool) error {
 	if err := treeChoice(item, c); err != nil || !c.FromFiles() {
 		return err
 	}
@@ -54,6 +54,14 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate) error {
 	}
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
+	}
+	if saved {
+		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
+			return err
+		}
+	}
+	if err := firstFolders(tx, item.ID, c); err != nil {
+		return err
 	}
 	return change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name)
@@ -155,13 +163,20 @@ func (s *Store) HasOpenWork(siteID string) (open bool, err error) {
 	return
 }
 
-// HasFiles reports a site that had a version from files, online or not. Its
-// kept folders can hold data.
+// siteFiles lists what makes a site one from files: a kept folder with data, and
+// the version that is online or on its way there. One that was only tried and is
+// gone leaves nothing that anybody wants.
+const siteFiles = `SELECT path FROM site_folders WHERE site_id=?1 AND made_at IS NOT NULL
+ UNION SELECT f.job_id FROM release_files f JOIN jobs j ON j.id=f.job_id JOIN site_policies p ON p.site_id=j.target
+ WHERE j.target=?1 AND (f.job_id=p.latest_job AND j.step NOT IN ('failed','discarded')
+ OR f.job_id=(SELECT r.candidate_id FROM route_changes r WHERE r.site_id=?1 AND r.revision=p.active_revision AND r.committed=1))`
+
+// HasFiles reports a site from files. See siteFiles.
 func (s *Store) HasFiles(siteID string) (has bool, err error) {
 	if ready, err := s.FilesReady(); err != nil || !ready {
 		return false, err
 	}
-	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM release_files f JOIN jobs j ON j.id=f.job_id WHERE j.target=?)", siteID).Scan(&has)
+	err = s.db.QueryRow("SELECT EXISTS("+siteFiles+")", siteID).Scan(&has)
 	return
 }
 
@@ -198,7 +213,8 @@ func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
 	return
 }
 
-const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,1,CURRENT_TIMESTAMP)
+// A folder without a row is not on the list for the next version, see firstFolders.
+const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,0,CURRENT_TIMESTAMP)
  ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`
 
 // RecordKeptFolder says that a kept folder has data of the site. Whoever copies
@@ -207,6 +223,23 @@ const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) V
 func (s *Store) RecordKeptFolder(siteID, path string) error {
 	_, err := s.db.Exec(keptFolder, siteID, path)
 	return err
+}
+
+// OwnFolders says so for every kept folder of the version in Candidate, before a
+// command of it starts.
+func (s *Store) OwnFolders(item site.Site) error {
+	if !item.Candidate.FromFiles() {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = ownFolders(tx, item.ID, item.Candidate); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ownFolders does so for a version that is about to go online.

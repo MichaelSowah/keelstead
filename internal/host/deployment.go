@@ -123,7 +123,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveCommands || management.CronAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -147,7 +147,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return p, nil
 	}
 	if op == copyAction {
-		roots, e := m.uploadReview(ctx, db, s, b, &p)
+		roots, e := m.uploadReview(ctx, db, s, b, &p, in.Path)
 		if e == nil {
 			roots.close()
 		}
@@ -173,6 +173,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.SaveCommands {
 		return m.commandsPlan(ctx, db, s, b, p, in)
+	}
+	if op == management.SaveFolders {
+		return m.foldersPlan(ctx, db, s, b, p, in)
+	}
+	if op == management.DeleteFolder {
+		return m.deleteFolderPlan(ctx, db, s, b, p, in)
 	}
 	if management.CronAction(op) {
 		return m.cronPlan(ctx, db, s, b, p, in)

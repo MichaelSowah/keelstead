@@ -73,13 +73,6 @@ type UploadInput struct {
 	SHA256 string `json:"sha256"`
 }
 
-// WritableFolder is one row of the screen Writable folders. Kind is "kept" or
-// "version".
-type WritableFolder struct {
-	Path string `json:"path"`
-	Kind string `json:"kind"`
-}
-
 // CheckInput asks for a check. A site that exists has its source saved, so only
 // the form for a new site names one here.
 type CheckInput struct {
@@ -174,13 +167,15 @@ type Packages struct {
 	Count int    `json:"count"`
 }
 
-// Detected are values that the project suggests for the form.
+// Detected are values that the project suggests for the form. Commands are those
+// that create files, and Migration is null if there is none.
 type Detected struct {
-	Preset   string           `json:"preset"`
-	Root     string           `json:"rootFolder"`
-	Writable []WritableFolder `json:"writableFolders"`
-	Commands []string         `json:"commands"`
-	Health   string           `json:"healthPath"`
+	Preset    string           `json:"preset"`
+	Root      string           `json:"rootFolder"`
+	Writable  []WritableFolder `json:"writableFolders"`
+	Commands  []CommandLine    `json:"fileCommands"`
+	Migration *CommandLine     `json:"migration"`
+	Health    string           `json:"healthPath"`
 }
 
 // FileCheck is a check that goes on, or its result. State is "running",
@@ -219,10 +214,8 @@ type ProjectReview struct {
 	Project *FileCheck `json:"project,omitempty"`
 	// CurrentPHP is the version that the site runs now.
 	CurrentPHP string `json:"currentPhpVersion,omitempty"`
-	// Folders are the writable folders of the new version, and FileCommands run
-	// before it starts.
-	Folders      []WritableFolder `json:"writableFolders,omitempty"`
-	FileCommands []string         `json:"fileCommands,omitempty"`
+	// Writable are the writable folders of the new version.
+	Writable []WritableFolder `json:"writableFolders,omitempty"`
 	// WithoutFiles says that the backup made first has neither the files of the
 	// site nor its kept folders.
 	WithoutFiles bool `json:"backupWithoutFiles,omitempty"`
@@ -338,7 +331,7 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "phpVersion", false
 	}
 	if writable {
-		if _, err := WritableFolders(in.Writable); err != nil {
+		if in.Writable, ok = parseFolders(raw, "writableFolders"); !ok {
 			return in, "writableFolders", false
 		}
 	}
@@ -352,32 +345,6 @@ func ParsePHPInstall(raw []byte) (version string, ok bool) {
 	}
 	f := exactObject(raw, &in)
 	return in.PHP, len(f) == 1 && phpVersion.MatchString(in.PHP)
-}
-
-// WritableFolders reads the rows of a form. The folder that visitors see is not
-// known yet, so the deployment checks the list once more.
-func WritableFolders(rows []WritableFolder) ([]site.Folder, error) {
-	var list []site.Folder
-	for _, w := range rows {
-		if w.Kind != "kept" && w.Kind != "version" {
-			return nil, site.FoldersInvalid
-		}
-		list = append(list, site.Folder{Path: w.Path, Kept: w.Kind == "kept"})
-	}
-	return list, site.ValidFolders(list, "")
-}
-
-// FolderRows is the way back.
-func FolderRows(list []site.Folder) []WritableFolder {
-	rows := []WritableFolder{}
-	for _, f := range list {
-		kind := "version"
-		if f.Kept {
-			kind = "kept"
-		}
-		rows = append(rows, WritableFolder{f.Path, kind})
-	}
-	return rows
 }
 
 func validProject(folder string) bool { return folder != "." && site.ValidFolder(folder) == nil }

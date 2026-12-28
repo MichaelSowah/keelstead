@@ -360,8 +360,10 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	case "activate", "rollback":
 		revision := flags.Int64("expected-revision", 0, "current active revision")
 		var id string
-		var local, public bool
-		if args[0] == "activate" {
+		var local, public, empty bool
+		if args[0] == "rollback" {
+			flags.BoolVar(&empty, "empty-folders", false, "skip the commands that create files if one failed in the last rollback")
+		} else {
 			flags.StringVar(&id, "candidate", "", "ready candidate ID")
 			flags.BoolVar(&local, "local", false, "loopback TLS for .test")
 			flags.BoolVar(&public, "public", false, "public HTTPS")
@@ -374,6 +376,9 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if args[0] == "rollback" {
 			if *revision < 2 {
 				return invalid()
+			}
+			if empty {
+				ctx = host.WithEmptyFolders(ctx)
 			}
 			ctx = host.WithCapacityWarning(ctx, func(w string) { fmt.Fprintln(errs, "Warning:", w) })
 			err = manager.Rollback(host.WithWaitReporter(ctx, rollbackReporter(errs)), domain, *revision)

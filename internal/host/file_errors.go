@@ -12,6 +12,7 @@ import (
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // errStopped is the cause when somebody pressed Stop.
@@ -28,6 +29,10 @@ func checkRefusal(err error) error {
 		return err
 	case archive.Reason(err) != nil:
 		r := archive.Reason(err)
+		if r.Reason == archive.FolderBlocked {
+			// The settings of a site call it the same.
+			return &management.CheckRefusal{Code: string(site.FoldersFile), Entry: r.Entry, Text: r.Error()}
+		}
 		return &management.CheckRefusal{Code: r.Code, Reason: r.Reason, Entry: r.Entry, Limit: r.Limit, Found: r.Found, Text: r.Error()}
 	case errors.Is(err, archive.ErrHelper):
 		return &management.CheckRefusal{Code: "helper_missing", Command: archive.HelperCommand, Text: err.Error()}

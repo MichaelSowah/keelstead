@@ -114,10 +114,7 @@ func (s Setup) validCode() SetupError {
 }
 
 func (s Setup) validFolders(root string) SetupError {
-	list, err := WritableFolders(s.Writable)
-	if err == nil {
-		err = site.ValidFolders(list, root)
-	}
+	_, err := WritableFolders(s.Writable, root)
 	var code site.FoldersError
 	if errors.As(err, &code) {
 		return SetupError{Code: string(code), Field: FieldWritable}
@@ -148,7 +145,7 @@ func (s Setup) Valid() SetupError {
 	if bad := s.validDatabase(); bad.Code != "" {
 		return bad
 	}
-	if s.Commands != nil && (s.Migrate || s.Commands.Empty() || s.Commands.Valid() != nil) {
+	if c := s.Commands; c != nil && (s.Migrate || c.Empty() && len(c.Files) == 0 || c.Files != nil && s.Prepared == "" || c.Valid() != nil) {
 		return SetupError{Code: "invalid", Field: FieldCommands}
 	}
 	migration := s.Commands != nil && s.Commands.Migration != nil
@@ -326,9 +323,14 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		s.Variables = append(s.Variables, v)
 	}
 	files := take("preparedId")
-	take("writableFolders")
 	if files && s.Prepared == "" {
 		return nil, badSetup
+	}
+	if take("writableFolders") {
+		var ok bool
+		if s.Writable, ok = parseFolders(raw, FieldWritable); !ok {
+			return nil, badSetup
+		}
 	}
 	if action == "setup-continue_preview" {
 		if len(f) != 0 {
@@ -353,7 +355,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if !ok {
 			return nil, SetupError{Code: "invalid", Field: FieldCommands}
 		}
-		if !set.Empty() {
+		if !set.Empty() || len(set.Files) > 0 || set.Files != nil && !files {
 			s.Commands = &set
 		}
 	}

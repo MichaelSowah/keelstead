@@ -150,7 +150,7 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if err = saveFolder(tx, item, id, c); err != nil {
 		return site.Candidate{}, err
 	}
-	if err = saveTree(tx, item, c); err != nil {
+	if err = saveTree(tx, item, c, r.Saved); err != nil {
 		return site.Candidate{}, err
 	}
 	if err = saveDetails(tx, id, r); err != nil {

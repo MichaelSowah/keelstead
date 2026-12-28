@@ -5,10 +5,10 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -42,7 +42,7 @@ func page(text string, more map[string]string) map[string]string {
 	return files
 }
 
-// newDeployLab may give the site commands that create files. Nothing runs them.
+// newDeployLab may give the site commands that create files.
 func newDeployLab(t *testing.T, commands ...site.Command) *deployLab {
 	t.Helper()
 	x := &deployLab{sourceLab: newSourceLab(t)}
@@ -56,7 +56,9 @@ func newDeployLab(t *testing.T, commands ...site.Command) *deployLab {
 	must(t, err)
 	r.Image, r.Tree.Files = image.Image, x.prepared(t)[0].Files
 	r.Tree.Name, r.Tree.Commands = c.File, site.EncodeCommands(commands)
-	x.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { return nil }
+	if len(commands) > 0 {
+		x.save(t, x.domain, site.CommandSet{Files: commands})
+	}
 	x.first = x.deploy(r)
 	return x
 }
@@ -102,7 +104,7 @@ func TestDeployFiles(t *testing.T) {
 	want := x.prepared(t)[0]
 	if p.Release != strings.Split(image.Image, "@")[1] || p.CurrentPHP != "8.5" || v.PHP != "8.5" || !p.WithoutFiles ||
 		p.CurrentCode.Files != x.first.Active.Tree.Files || *p.TargetCode != (management.Code{Files: want.Files, Origin: "zip", Name: "shop.zip", PHP: "8.5"}) ||
-		!slices.Equal(p.Folders, []management.WritableFolder{{Path: "bootstrap/cache", Kind: "version"}, {Path: "storage", Kind: "kept"}}) {
+		!reflect.DeepEqual(p.Writable, []management.WritableFolder{versionRow("bootstrap/cache"), keptRow("storage")}) {
 		t.Fatalf("%+v", p)
 	}
 	// A name that is saved meanwhile is no longer missing, and is another plan.
@@ -314,7 +316,7 @@ func newSiteForm(c management.FileCheck) *management.Setup {
 	f := laravelForm()
 	f.Image, f.Digest = "", ""
 	f.Prepared = c.ID
-	f.Writable = []management.WritableFolder{{Path: "storage", Kind: "kept"}, {Path: "bootstrap/cache", Kind: "version"}}
+	f.Writable = management.FolderRows(twoFolders)
 	return f
 }
 
@@ -348,7 +350,7 @@ func TestSetupFromFiles(t *testing.T) {
 	if v == nil || v.ID != c.ID || v.PHP != "8.5" || v.Commit.ID != commit || !slices.Equal(v.Migrations, []string{"database/migrations/1.php"}) || !slices.Equal(noticeOf(*v, "variables_missing"), []string{"MAIL_HOST"}) {
 		t.Fatalf("%+v", v)
 	}
-	if p.Repository != repository || p.Release != digest || p.WithoutFiles || !slices.Equal(p.Folders, form.Writable) ||
+	if p.Repository != repository || p.Release != digest || p.WithoutFiles || !reflect.DeepEqual(p.Writable, form.Writable) ||
 		p.TargetCode == nil || p.TargetCode.Revision != commit || p.TargetCode.Name != "acme/shop" || p.CurrentCode != nil {
 		t.Fatalf("%+v", p)
 	}

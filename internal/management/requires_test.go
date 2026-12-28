@@ -30,6 +30,8 @@ var approvedRequirements = map[string]string{
 	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
+	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
+	"folders-save": "", "folder-delete": "password",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	// v0.4.4: a new main name restarts the site, and an import brings a key.

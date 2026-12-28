@@ -127,6 +127,10 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 			return code, folderRefusal(err)
 		}
 	}
+	// What a command writes there is data, also if its version never starts.
+	if err = db.OwnFolders(s); err != nil {
+		return code, err
+	}
 	var id string
 	if o.Migration {
 		if err = m.pauseCron(ctx, db, s); err != nil {

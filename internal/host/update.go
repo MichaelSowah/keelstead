@@ -52,6 +52,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		return err
 	}
 	next := site.Release{Image: first.Repository + "@" + r.Selection.Digest, Folder: first.Active.Folder, Label: r.Selection.Label, Names: first.Active.Names, Serving: r.Selection.Answers()}
+	var chosen savedFiles
 	if r.Selection.Prepared != "" {
 		// The plan is the reviewed one, so these are the files it showed.
 		f, e := m.chosenFiles(ctx, db, first, r.Selection.Prepared)
@@ -61,7 +62,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		if e != nil {
 			return e
 		}
-		next.Image, next.Tree = f.image.Image, f.tree
+		next.Image, next.Tree, next.Saved, chosen = f.image.Image, f.tree, true, f.savedFiles
 	}
 	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.
@@ -138,6 +139,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 				f, e := m.chosenFiles(ctx, db, s, r.Selection.Prepared)
 				if e != nil {
 					return e
+				}
+				if f.Set != chosen.Set || f.of(site.Tree{}) != chosen.of(site.Tree{}) {
+					return agent.Refusal("stale_plan")
 				}
 				if f.tree != next.Tree || f.image.Image != next.Image {
 					return agent.Refusal("prepared_changed")

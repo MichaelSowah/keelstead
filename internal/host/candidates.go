@@ -185,6 +185,13 @@ func folderRefusal(err error) error {
 	return err
 }
 
+func savedRefusal(err error) error {
+	if errors.Is(err, inventory.ErrSavedFiles) {
+		return errors.Join(agent.Refusal("stale_plan"), err)
+	}
+	return err
+}
+
 func (m SiteManager) requireServices() error {
 	for _, check := range m.services() {
 		if check.Err != nil {
@@ -246,7 +253,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	}
 	s.Candidate, err = db.BeginRelease(s, r, expected)
 	if err != nil {
-		return site.Candidate{}, err
+		return site.Candidate{}, savedRefusal(err)
 	}
 	return m.launch(ctx, db, docker, s, tested)
 }
@@ -358,7 +365,7 @@ func (m SiteManager) removeCandidate(db *inventory.Store, docker candidateEngine
 			return err
 		}
 	}
-	if err := docker.Remove(ctx, s); err != nil {
+	if err := errors.Join(docker.Remove(ctx, s), endFileCommands(ctx, docker, s)); err != nil {
 		return fmt.Errorf("cleanup incomplete, retry site discard: %w", err)
 	}
 	m.host.dropTemporary(s, c.ID)

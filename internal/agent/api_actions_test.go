@@ -26,6 +26,7 @@ type actionFixture struct {
 	dns     string
 	open    map[string]bool
 	openErr error
+	empty   bool
 	image   func(context.Context, string) (management.ImageLookup, error)
 }
 
@@ -34,7 +35,7 @@ var testDigest = strings.Repeat("a", 64)
 func (f *actionFixture) ManagementRollback(ctx context.Context, id string) (management.RollbackPlan, Binding, error) {
 	b := f.binding
 	b.Environment = id
-	return management.RollbackPlan{Publish: f.publish, Domain: "one.test", Eligible: true, CurrentRevision: 3, Digest: testDigest}, b, f.failure
+	return management.RollbackPlan{Publish: f.publish, Domain: "one.test", Eligible: true, EmptyFolders: f.empty, CurrentRevision: 3, Digest: testDigest}, b, f.failure
 }
 func (f *actionFixture) ManagementRegistration(ctx context.Context, in management.Application) (management.RegistrationPlan, Binding, error) {
 	b := f.binding
@@ -74,7 +75,11 @@ func TestActionRollback(t *testing.T) {
 	l.queue.reason = "blocked"
 	l.check(r, "dispatch_blocked")
 	l.queue.reason = ""
+	// Empty folders are only for a plan that offers them.
+	r.Body = []byte(strings.Replace(string(r.Body), "{", `{"emptyFolders":true,`, 1))
+	l.check(r, "stale_plan")
 	assertCount(t, l.s.db, 0, "requests")
+	h.empty = true
 	id := l.check(r, "accepted").Submission.JobID
 	if l.check(r, "replayed").Submission.JobID != id {
 		t.Fatal("changed job")
@@ -86,7 +91,7 @@ func TestActionRollback(t *testing.T) {
 		t.Fatal("active limit")
 	}
 	h.execute = func(_ context.Context, j Job, r Request, start func() bool) Result {
-		if j.Priority != 1 || r.PlanDigest != testDigest || !start() {
+		if j.Priority != 1 || !r.EmptyFolders || r.PlanDigest != testDigest || !start() {
 			t.Fatal("rollback lost priority or plan")
 		}
 		return Result{Switched, "private"}

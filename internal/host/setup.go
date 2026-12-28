@@ -38,8 +38,6 @@ type siteTools struct {
 	points   func(ctx context.Context, name string) (string, error)
 	// additions gives a version from files more than its code and folders.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
-	// fileCommands runs the commands that create the files of a new version.
-	fileCommands func(context.Context, *inventory.Store, fileRun) error
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
@@ -189,7 +187,7 @@ func setupStages(f management.Setup) (stages []string) {
 		want bool
 	}{
 		{"register", true}, {"repository", true}, {"database", f.Database},
-		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil},
+		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
 		if v.want {
@@ -446,6 +444,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		if _, e = tree.Read(m.host.treeRoot(), f.Tree.Files); e != nil {
 			return p, errors.Join(agent.Refusal("prepared_changed"), e)
 		}
+		if c, f, files.savedFiles, _, e = m.savedAgain(db, s, c, f); e != nil {
+			return p, e
+		}
 	}
 	p = setupPlan("setup-continue", f.Setup, s.ID)
 	p.TargetCode = m.codeOf(f.candidate(c.Image))
@@ -476,6 +477,10 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 			e = m.reviewFiles(s, append(f.names(p), slices.Collect(maps.Keys(saved))...), files, &p)
 		}
 		if e != nil {
+			return p, e
+		}
+	} else if f.Tree != nil && s.Revision == 0 {
+		if e = files.review(&p); e != nil {
 			return p, e
 		}
 	}
@@ -594,7 +599,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 				return deploymentRefusal(e)
 			}
 			form = form.use(files)
-			c.Image, c.Source, c.Access = files.image.Image, from, files.prepared.Access
+			c.Image, c.Source, c.Access, c.Folders = files.image.Image, from, files.prepared.Access, siteFolders(files.Folders)
 		}
 		options, e := json.Marshal(form)
 		if e != nil {
@@ -635,6 +640,10 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 				e = files.verified(ctx, m)
 			}
 			replaced = true
+		} else if e == nil {
+			changed := false
+			next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			replaced = replaced || changed
 		}
 		if e == nil && replaced {
 			e = db.ReplaceImage(next)
@@ -908,7 +917,7 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 		return s.Active, nil
 	}
 	image, _ := site.ParseImage(x.form.Image)
-	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true, Tree: x.form.candidate(x.image).Tree}, 0, "")
+	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true, Tree: x.form.candidate(x.image).Tree, Saved: x.form.Tree != nil}, 0, "")
 }
 
 func (x setupRun) migrate(ctx context.Context, s site.Site) error {

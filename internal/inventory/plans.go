@@ -22,6 +22,8 @@ type PlannedChange struct {
 	// they needed.
 	Source site.Source
 	Access []string
+	// Folders become its writable folders, unless they are nil.
+	Folders []SiteFolder
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -126,6 +128,9 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 			return err
 		}
 	}
+	if err = listFolders(tx, c.SiteID, c.Folders); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -209,6 +214,9 @@ func (s *Store) ReplaceImage(c PlannedChange) error {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE planned_stages SET state='planned' WHERE change_id=? AND stage IN ('check','migrate','online')`, c.ID); err != nil {
+		return err
+	}
+	if err = listFolders(tx, c.SiteID, c.Folders); err != nil {
 		return err
 	}
 	return tx.Commit()

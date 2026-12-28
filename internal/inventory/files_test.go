@@ -145,13 +145,13 @@ func TestReservedOnFiles(t *testing.T) {
 	workerCheck(t, err) // Today's sites keep this freedom.
 	image = reload(t, s, "image.test")
 	c := site.Candidate{Image: commit("a").Image, Folder: "public", Tree: commit("a").Tree}
-	if err = s.CheckFolder(image, c); !errors.Is(err, site.FolderSetting) {
+	if err = s.CheckFolder(image, c); !errors.Is(err, site.FilesSetting) {
 		t.Fatal(err)
 	}
 	approvedSite(t, s, old.ServerID, "shop.test")
 	shop := switchedTo(t, s, begun(t, s, "shop.test", "a"))
-	for _, name := range []string{"PHP_INI_SCAN_DIR", "PHPRC", site.VisitorVariable, "SERVER_ROOT"} {
-		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, site.FolderSetting) {
+	for name, want := range map[string]error{"PHP_INI_SCAN_DIR": site.FilesSetting, "PHPRC": site.FilesSetting, site.VisitorVariable: site.FolderSetting, "SERVER_ROOT": site.FolderSetting} {
+		if _, err = s.ChangeSettings(shop, key, map[string]site.Setting{name: {Value: "x"}}); !errors.Is(err, want) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
 	}
@@ -385,6 +385,72 @@ func TestFoldersBelongToTheSite(t *testing.T) {
 	owns("third.test", false)
 	rows{t, s}.must("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run',?,'exit-0',CURRENT_TIMESTAMP)", third.ID)
 	owns("third.test", true)
+}
+
+// A site has files while one of them is online or on its way there, or while a
+// kept folder has data. One that was tried and taken away does not count.
+func TestHasFiles(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	has := func(domain string, want bool) {
+		t.Helper()
+		if got, err := s.HasFiles(reload(t, s, domain).ID); err != nil || got != want {
+			t.Fatal(domain, got, err)
+		}
+	}
+	online := func(item site.Site) {
+		t.Helper()
+		p, err := s.BeginRoute(item, "local", "site.activate")
+		workerCheck(t, err)
+		workerCheck(t, s.CommitRoute(p))
+		workerCheck(t, s.FinishRoute(p.ID, true))
+	}
+	image := func(domain string) site.Site {
+		t.Helper()
+		item := reload(t, s, domain)
+		var err error
+		item.Candidate, err = s.BeginCandidate(item, shopImage+digestOf("e"), "", item.Revision)
+		workerCheck(t, err)
+		return readied(t, s, item)
+	}
+	approvedSite(t, s, old.ServerID, "shop.test")
+	has("shop.test", false)
+	tried := begun(t, s, "shop.test", "a")
+	has("shop.test", true)
+	discarded(t, s, tried)
+	has("shop.test", false)
+	online(image("shop.test"))
+	has("shop.test", false)
+
+	approvedSite(t, s, old.ServerID, "second.test")
+	online(begun(t, s, "second.test", "a"))
+	has("second.test", true)
+	rows{t, s}.must("DELETE FROM site_folders")
+	has("second.test", true)
+
+	// Visitors may have come to a switch that failed, and a command may have
+	// written. Then the data counts, whatever the site runs later.
+	third := approvedSite(t, s, old.ServerID, "third.test")
+	tried = begun(t, s, "third.test", "a")
+	p, err := s.BeginRoute(tried, "local", "site.activate")
+	workerCheck(t, err)
+	workerCheck(t, s.FinishRoute(p.ID, false))
+	discarded(t, s, reload(t, s, "third.test"))
+	has("third.test", true)
+	online(image("third.test"))
+	has("third.test", true)
+	rows{t, s}.must("DELETE FROM site_folders WHERE site_id=?", third.ID)
+	has("third.test", false)
+
+	approvedSite(t, s, old.ServerID, "fourth.test")
+	tried = begun(t, s, "fourth.test", "a")
+	workerCheck(t, s.OwnFolders(tried))
+	if made, err := s.KeptFolder(tried.ID, "storage"); err != nil || !made {
+		t.Fatal(made, err)
+	}
+	discarded(t, s, tried)
+	has("fourth.test", true)
+	workerCheck(t, s.OwnFolders(reload(t, s, "shop.test")))
+	has("shop.test", false)
 }
 
 // The commands of a version that does not start yet have a job of their own. An

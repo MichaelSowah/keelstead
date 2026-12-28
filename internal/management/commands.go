@@ -21,7 +21,7 @@ const SaveCommands = "commands-save"
 // commandsAction reports a body that can hold commands.
 func commandsAction(action string) bool {
 	action = strings.TrimSuffix(action, "_preview")
-	return action == SaveCommands || action == SaveCron || action == SaveWorker
+	return action == SaveCommands || action == SaveCron || action == SaveWorker || action == SaveFolders
 }
 
 // CommandState is the newest set of a site. Approved is false after a restore,
@@ -33,6 +33,9 @@ type CommandState struct {
 	Saved     string        `json:"saved,omitempty"`
 	Migration *CommandLine  `json:"migration"`
 	Commands  []CommandLine `json:"commands"`
+	// Files are the commands that create files. A site that runs finished images
+	// has no such field, and an empty list means that there are none.
+	Files     []CommandLine `json:"fileCommands,omitzero"`
 	Database  string        `json:"database,omitempty"`
 	CISkipped bool          `json:"ci_skipped_commands,omitempty"`
 	Upgrade   string        `json:"upgrade,omitempty"`
@@ -50,9 +53,11 @@ type CommandLine struct {
 // CommandResult is one command of a deployment. State is waiting, running,
 // done, skipped, command_failed, command_timeout, command_unknown or
 // program_missing. Duration is in seconds. Output is only set in the read of
-// one job, and Cut says that its beginning is missing.
+// one job, and Cut says that its beginning is missing. File marks a command that
+// creates files. These come first and count from 1 on their own.
 type CommandResult struct {
 	Position  int      `json:"position"`
+	File      bool     `json:"fileCommand,omitempty"`
 	Migration bool     `json:"migration"`
 	Text      string   `json:"text"`
 	Words     []string `json:"words"`
@@ -85,9 +90,11 @@ type CommandReview struct {
 }
 
 // PlannedCommand is one saved command as a deployment would run it. Position
-// is 0 for the migration, and is what omit names.
+// is 0 for the migration, and is what omit names. File marks a command that
+// creates files, with positions of its own. Nobody can omit one.
 type PlannedCommand struct {
 	Position  int      `json:"position"`
+	File      bool     `json:"fileCommand,omitempty"`
 	Migration bool     `json:"migration"`
 	Text      string   `json:"text"`
 	Words     []string `json:"words"`
@@ -98,15 +105,18 @@ type PlannedCommand struct {
 }
 
 // parseCommandSet reads {migration, commands} as strictly as every other body.
-// The migration is null when there is none. What a line means is checked by
-// site.CommandSet.
+// The migration is null when there is none. Without fileCommands the saved ones
+// stay as they are. What a line means is checked by site.CommandSet.
 func parseCommandSet(raw []byte) (set site.CommandSet, ok bool) {
 	var wire struct {
 		Migration json.RawMessage   `json:"migration"`
 		Commands  []json.RawMessage `json:"commands"`
+		Files     []json.RawMessage `json:"fileCommands"`
 	}
 	f := exactFields(raw, MaxSetup, &wire, "migration")
-	if len(f) != 2 || !f["migration"] || !f["commands"] || wire.Commands == nil {
+	files := f["fileCommands"]
+	delete(f, "fileCommands")
+	if len(f) != 2 || !f["migration"] || !f["commands"] || wire.Commands == nil || files != (wire.Files != nil) {
 		return set, false
 	}
 	line := func(raw []byte) (c site.Command, ok bool) {
@@ -120,13 +130,24 @@ func parseCommandSet(raw []byte) (set site.CommandSet, ok bool) {
 		}
 		set.Migration = &c
 	}
-	set.Commands = make([]site.Command, 0, len(wire.Commands))
-	for _, raw := range wire.Commands {
-		c, ok := line(raw)
-		if !ok {
+	lines := func(raws []json.RawMessage) (list []site.Command, ok bool) {
+		list = make([]site.Command, 0, len(raws))
+		for _, raw := range raws {
+			c, ok := line(raw)
+			if !ok {
+				return nil, false
+			}
+			list = append(list, c)
+		}
+		return list, true
+	}
+	if set.Commands, ok = lines(wire.Commands); !ok {
+		return set, false
+	}
+	if files {
+		if set.Files, ok = lines(wire.Files); !ok {
 			return set, false
 		}
-		set.Commands = append(set.Commands, c)
 	}
 	return set, set.Valid() == nil
 }

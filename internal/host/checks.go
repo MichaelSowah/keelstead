@@ -209,6 +209,19 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	return o, err
 }
 
+// choose takes the folders of the form, with the rules and codes of the settings
+// of a site.
+func (o *checkOrder) choose(rows []management.WritableFolder) (err error) {
+	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder); err != nil {
+		return folderRefusal(err)
+	}
+	o.rec.View.Writable = []management.WritableFolder{}
+	for i, f := range o.writable {
+		o.rec.View.Writable = append(o.rec.View.Writable, management.NewFolder(f, rows[i].LeaveOut))
+	}
+	return nil
+}
+
 func withID(id string) func(*inventory.Store) (site.Site, error) {
 	return func(db *inventory.Store) (site.Site, error) { return db.ActiveEnvironment(context.Background(), id) }
 }
@@ -227,10 +240,9 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		o.rec.From = site.Source{Repository: in.Repository, Branch: in.Branch, Folder: in.Folder}
 	}
 	if in.Writable != nil {
-		if o.writable, err = management.WritableFolders(in.Writable); err != nil {
-			return o, folderRefusal(err)
+		if err = o.choose(in.Writable); err != nil {
+			return o, err
 		}
-		o.writable = append([]site.Folder{}, o.writable...)
 	}
 	o.rec.View.Source = in.Source
 	if in.Source == "online" {
@@ -389,7 +401,10 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	v.ID, v.State = uuid.NewString(), "running"
 	v.StartedAt, v.ExpiresAt = now.Format(time.RFC3339Nano), now.Add(waitingTime).Format(time.RFC3339)
 	v.Steps = []management.CheckStep{{ID: "get", State: "running"}, {ID: "unpack", State: "waiting"}, {ID: "packages", State: "waiting"}}
-	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, management.FolderRows(o.writable)
+	v.Migrations, v.Notices = []string{}, []management.CheckNotice{}
+	if v.Writable == nil {
+		v.Writable = management.FolderRows(o.writable)
+	}
 	v.Repository, v.Branch, v.Folder = o.rec.From.Repository, o.rec.From.Branch, o.rec.From.Folder
 	if v.Source != "git" {
 		v.Repository, v.Branch = "", ""

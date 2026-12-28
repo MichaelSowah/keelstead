@@ -20,23 +20,82 @@ import (
 
 // newFiles is the version that prepared files make.
 type newFiles struct {
+	savedFiles
 	prepared inventory.Prepared
 	image    engine.PHPImage
 	tree     site.Tree
-	folders  []site.Folder
+}
+
+// savedFiles are the writable folders of a next version and its commands that
+// create files. Set is the number of the saved commands, and 0 if there are none.
+type savedFiles struct {
+	Set      int64
+	Approved bool
+	Folders  []management.WritableFolder
+	commands string
+}
+
+// nextFiles reads both as they are saved now, see nextTree.
+func nextFiles(db *inventory.Store, s site.Site) (f savedFiles, err error) {
+	if _, f.commands, err = nextTree(db, s); err != nil {
+		return f, err
+	}
+	list, err := db.Folders(s.ID)
+	if err != nil {
+		return f, err
+	}
+	f.Folders = []management.WritableFolder{}
+	for _, v := range list {
+		if v.Listed {
+			f.Folders = append(f.Folders, folderSetting(v))
+		}
+	}
+	set, err := db.Commands(s.ID)
+	f.Set, f.Approved = set.Number, set.Approved
+	return f, err
+}
+
+func (f savedFiles) folders() (list []site.Folder) {
+	for _, w := range f.Folders {
+		list = append(list, site.Folder{Path: w.Path, Kept: w.Kind == management.KeptFolder})
+	}
+	return
+}
+
+// of gives a version these folders and commands.
+func (f savedFiles) of(t site.Tree) site.Tree {
+	t.Folders, t.Commands = site.EncodeFolders(f.folders()), f.commands
+	return t
+}
+
+// review shows them. They come before the other commands, because they run first.
+func (f savedFiles) review(p *management.DeploymentPlan) error {
+	list, err := site.Tree{Commands: f.commands}.FileCommands()
+	if err != nil {
+		return err
+	}
+	rest := p.Commands
+	p.Commands = nil
+	listFileCommands(p, list)
+	p.Commands = append(p.Commands, rest...)
+	p.Writable = f.Folders
+	if f.Set > 0 {
+		p.Set, p.Approved = f.Set, f.Approved
+	}
+	return nil
 }
 
 // chosenFiles finds the files of a review again. Call it under the lock of the
 // server, see preparedFor, and record the version before that lock ends.
 func (m SiteManager) chosenFiles(ctx context.Context, db *inventory.Store, s site.Site, id string) (f newFiles, err error) {
-	folders, commands, err := nextFolders(s)
+	saved, err := nextFiles(db, s)
 	if err != nil {
 		return f, err
 	}
-	return m.filesFor(ctx, db, s, id, folders, commands)
+	return m.filesFor(ctx, db, s, id, saved)
 }
 
-func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.Site, id string, folders []site.Folder, commands string) (f newFiles, err error) {
+func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.Site, id string, saved savedFiles) (f newFiles, err error) {
 	const changed = agent.Refusal("prepared_changed")
 	if err = takesFiles(db, s); err != nil {
 		return f, err
@@ -54,30 +113,26 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 	if which < 0 {
 		return f, changed
 	}
-	f.image, f.folders = images[which], folders
-	if f.prepared, err = m.preparedFor(ctx, db, s, id, f.image, f.folders); err != nil {
+	f.image, f.savedFiles = images[which], saved
+	if f.prepared, err = m.preparedFor(ctx, db, s, id, f.image, f.folders()); err != nil {
 		return f, err
 	}
 	p := f.prepared
-	f.tree = site.Tree{Files: p.Files, Folders: site.EncodeFolders(f.folders), Commands: commands, Origin: p.Origin, Revision: p.Revision, Name: p.Name}
+	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
 	return f, nil
 }
 
 // stageFiles are files that were checked for the site, for its staging copy. The
-// copy keeps its own folders, and begins with those of the site.
+// copy has its own folders and commands, which began with those of the site.
 func (m SiteManager) stageFiles(ctx context.Context, db *inventory.Store, prod, stage site.Site, id string) (f newFiles, err error) {
-	owner := stage
-	if !stage.Active.FromFiles() {
-		owner = prod
-	}
-	folders, commands, err := nextFolders(owner)
-	if err != nil {
-		return f, err
-	}
 	if err = takesFiles(db, stage); err != nil {
 		return f, err
 	}
-	return m.filesFor(ctx, db, prod, id, folders, commands)
+	saved, err := nextFiles(db, stage)
+	if err != nil {
+		return f, err
+	}
+	return m.filesFor(ctx, db, prod, id, saved)
 }
 
 // launchStaged starts them. The plan is the reviewed one, so these are the files
@@ -95,7 +150,7 @@ func (m SiteManager) launchStaged(ctx context.Context, domain string, in managem
 		if e != nil {
 			return e
 		}
-		r := site.Release{Image: f.image.Image, Folder: stage.Active.Folder, Names: stage.Active.Names, Serving: in.Answers(), Tree: f.tree}
+		r := site.Release{Image: f.image.Image, Folder: stage.Active.Folder, Names: stage.Active.Names, Serving: in.Answers(), Tree: f.tree, Saved: true}
 		if stage.Revision == 0 {
 			r.Folder, r.Names = prod.Active.Folder, prod.Active.Names
 		}
@@ -112,29 +167,33 @@ func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, fold
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		f, e := m.chosenFiles(ctx, db, s, id)
 		if e == nil && s.Active.ID == "" {
-			f, e = m.firstFiles(ctx, db, s, f)
+			f, e = m.firstFiles(ctx, db, s, f, chosenFolder(s, folder))
 		}
 		if e == nil {
 			e = f.verified(ctx, m)
 		}
 		if e == nil {
-			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree}, expected, "")
+			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree, Saved: true}, expected, "")
 		}
 		return e
 	})
 	return
 }
 
-func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site.Site, f newFiles) (newFiles, error) {
+// firstFiles does so if nobody saved a list yet.
+func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site.Site, f newFiles, root string) (newFiles, error) {
+	if list, err := db.Folders(s.ID); err != nil || len(list) > 0 {
+		return f, err
+	}
 	var r checkRecord
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return f, err
 	}
-	folders, err := management.WritableFolders(r.View.Writable)
-	if err != nil {
+	if _, err := management.WritableFolders(r.View.Writable, root); err != nil {
 		return f, folderRefusal(err)
 	}
-	return m.filesFor(ctx, db, s, f.prepared.ID, folders, "")
+	f.Folders = r.View.Writable
+	return m.filesFor(ctx, db, s, f.prepared.ID, f.savedFiles)
 }
 
 // freeZip removes the ZIP of a check whose files are online now. Call it without
@@ -150,16 +209,6 @@ func (m SiteManager) freeZip(ctx context.Context, in management.Selection) {
 	if c, err := readCheck(filepath.Join(m.host.incoming(), checkPrefix+check)); err == nil && c.rec.Upload != "" {
 		_ = m.UploadCancel(ctx, c.rec.Upload)
 	}
-}
-
-// nextFolders are the writable folders of the next version and its commands that
-// create files. Until Step D of v0.4.5 saves them for the site, they are those of
-// the version that is online.
-func nextFolders(s site.Site) (folders []site.Folder, commands string, err error) {
-	if s.Active.FromFiles() {
-		folders, err = s.Active.WritableFolders()
-	}
-	return folders, s.Active.Tree.Commands, err
 }
 
 // verified reads every file again, so that damaged ones are refused before
@@ -189,16 +238,9 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 	if v.Commit != nil {
 		v.Commit.Online = v.Commit.ID == s.Active.Tree.Revision
 	}
-	commands, err := f.tree.FileCommands()
-	if err != nil {
-		return err
-	}
-	for _, c := range commands {
-		p.FileCommands = append(p.FileCommands, c.Text)
-	}
-	p.Project, p.Folders = v, management.FolderRows(f.folders)
+	p.Project = v
 	if s.Active.ID != "" {
 		p.CurrentPHP = m.phpVersion(s)
 	}
-	return nil
+	return f.review(p)
 }

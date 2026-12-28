@@ -298,6 +298,7 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		defer free()
 	}
+	removed := "" // The data of a deleted folder, which nothing uses any more.
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
 		b, err := m.checkBinding(db, h, r, &j.Binding)
 		if err != nil {
@@ -430,6 +431,10 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 			result = m.seedRequest(ctx, db, r)
 			return nil
 		}
+		if r.Operation == management.DeleteFolder {
+			result, removed = m.deleteFolder(ctx, db, r)
+			return nil
+		}
 		if management.DatabaseAction(r.Operation) {
 			var outcome agent.Result
 			if management.DatabaseUserAction(r.Operation) {
@@ -474,6 +479,9 @@ func (m SiteManager) Execute(ctx context.Context, j agent.Job, r agent.Request, 
 		result = outcome
 		return nil
 	})
+	if removed != "" {
+		_ = os.RemoveAll(removed) // Without the lock. What stays, the next sweep removes.
+	}
 	// The writer can die after submission but before a rollback can yield
 	// a conflicting backup. Fail this request and keep dispatch running.
 	var unfinished *unfinishedOperation
@@ -540,6 +548,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		}
 	case management.SaveCommands:
 		err = m.saveCommands(ctx, r)
+	case management.SaveFolders:
+		err = m.saveFolders(ctx, r)
 	case management.SaveSource:
 		err = m.saveSource(ctx, r)
 	case management.SaveCron, management.RemoveCron, management.PauseCron, management.ResumeCron:
@@ -660,6 +670,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
 		}
 	case "rollback":
+		if r.EmptyFolders {
+			ctx = WithEmptyFolders(ctx)
+		}
 		err = m.Rollback(WithCapacityWarning(ctx, func(w string) { info += ". Warning: " + w }), r.Domain, r.ExpectedRevision)
 	case "migrate":
 		var code int
@@ -1026,7 +1039,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":

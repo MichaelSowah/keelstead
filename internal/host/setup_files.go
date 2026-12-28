@@ -43,7 +43,7 @@ func (f plannedForm) candidate(image string) site.Candidate {
 func (f plannedForm) use(n newFiles) plannedForm {
 	f.Image = n.image.Image
 	_, f.Digest, _ = strings.Cut(f.Image, "@")
-	f.Prepared, f.Writable, f.Tree = n.prepared.ID, management.FolderRows(n.folders), &n.tree
+	f.Prepared, f.Writable, f.Tree = n.prepared.ID, n.Folders, &n.tree
 	return f
 }
 
@@ -67,8 +67,8 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	} else if !ready {
 		return f, from, folderRefusal(site.FilesUpgrade)
 	}
-	if f.folders, err = management.WritableFolders(form.Writable); err != nil {
-		return f, from, folderRefusal(err)
+	if f.savedFiles, err = formFiles(form); err != nil {
+		return f, from, err
 	}
 	const changed = agent.Refusal("prepared_changed")
 	if !backup.ValidID(form.Prepared) {
@@ -93,17 +93,30 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	}
 	f.image, f.prepared = images[at], r.prepared(string(report))
 	p := f.prepared
-	f.tree = site.Tree{Files: p.Files, Folders: site.EncodeFolders(f.folders), Origin: p.Origin, Revision: p.Revision, Name: p.Name}
+	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
 	if from = r.From; r.Origin != "github" {
 		from = site.Source{Folder: from.Folder}
 	}
-	return f, from, m.fits(f, *form.Folder)
+	return f, from, m.fits(f.tree.Files, f.folders(), *form.Folder)
+}
+
+// formFiles are the first folders and commands of a site, before it has any.
+func formFiles(form management.Setup) (f savedFiles, err error) {
+	if _, err = management.WritableFolders(form.Writable, *form.Folder); err != nil {
+		return f, folderRefusal(err)
+	}
+	f.Folders = append([]management.WritableFolder{}, form.Writable...)
+	if form.Commands != nil {
+		// The password for the review of the form approves them.
+		f.Set, f.Approved, f.commands = 1, true, site.EncodeCommands(form.Commands.Files)
+	}
+	return f, nil
 }
 
 // fits compares files with the folders that a form names. The version is checked
 // again when it starts.
-func (m SiteManager) fits(f newFiles, root string) error {
-	list, err := tree.Read(m.host.treeRoot(), f.tree.Files)
+func (m SiteManager) fits(files string, folders []site.Folder, root string) error {
+	list, err := tree.Read(m.host.treeRoot(), files)
 	if err != nil {
 		return errors.Join(agent.Refusal("prepared_changed"), err)
 	}
@@ -111,7 +124,7 @@ func (m SiteManager) fits(f newFiles, root string) error {
 		return folderRefusal(site.FolderMissing)
 	}
 	var writable []string
-	for _, w := range f.folders {
+	for _, w := range folders {
 		if !list.HasFolder(w.Path) {
 			return folderRefusal(site.FoldersMissing)
 		}
@@ -154,26 +167,47 @@ func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site
 	if f.Tree == nil || s.Revision > 0 {
 		return c, f, n, agent.Refusal("invalid")
 	}
-	rows := given.Writable
-	if rows == nil {
-		rows = f.Writable
-	}
-	folders, err := management.WritableFolders(rows)
-	if err == nil {
-		err = site.ValidFolders(folders, *f.Folder)
-	}
+	saved, err := nextFiles(db, s)
 	if err != nil {
-		return c, f, n, folderRefusal(err)
-	}
-	if n, err = m.filesFor(ctx, db, s, given.Prepared, folders, f.Tree.Commands); err != nil {
 		return c, f, n, err
 	}
-	if err = m.fits(n, *f.Folder); err != nil {
+	if given.Writable != nil {
+		// They become the list of the site, as those of the first form did.
+		if _, err = management.WritableFolders(given.Writable, *f.Folder); err != nil {
+			return c, f, n, folderRefusal(err)
+		}
+		saved.Folders, c.Folders = given.Writable, siteFolders(given.Writable)
+	}
+	if n, err = m.filesFor(ctx, db, s, given.Prepared, saved); err != nil {
+		return c, f, n, err
+	}
+	if err = m.fits(n.tree.Files, n.folders(), *f.Folder); err != nil {
 		return c, f, n, err
 	}
 	f = f.use(n)
 	c, err = replan(c, f, n.image.Image)
 	return c, f, n, err
+}
+
+// savedAgain goes on with the files of a setup. Its folders and commands can have
+// been saved again since then. Changed says so.
+func (m SiteManager) savedAgain(db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm) (_ inventory.PlannedChange, _ plannedForm, saved savedFiles, changed bool, err error) {
+	if f.Tree == nil || s.Revision > 0 {
+		return c, f, saved, false, nil
+	}
+	if saved, err = nextFiles(db, s); err != nil {
+		return c, f, saved, false, err
+	}
+	next := saved.of(*f.Tree)
+	if changed = next != *f.Tree; !changed {
+		return c, f, saved, false, nil
+	}
+	if err = m.fits(next.Files, saved.folders(), *f.Folder); err != nil {
+		return c, f, saved, false, err
+	}
+	f.Tree, f.Writable = &next, saved.Folders
+	c, err = replan(c, f, c.Image)
+	return c, f, saved, true, err
 }
 
 // replan lets a setup go on with another version. That one needs its own check

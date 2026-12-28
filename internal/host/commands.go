@@ -144,7 +144,7 @@ func listCommands(p *management.DeploymentPlan, set inventory.SavedCommands, lis
 }
 
 func migrates(p management.DeploymentPlan) bool {
-	return len(p.Commands) > 0 && p.Commands[0].Migration && p.Commands[0].Include
+	return slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Migration && c.Include })
 }
 
 func isMigration(c site.NumberedCommand) bool { return c.Number == 0 }
@@ -257,6 +257,9 @@ func (x versionRun) step(ctx context.Context, d commandRunner, c site.NumberedCo
 	// Only a migration gets the owner of the tables, and it has no network.
 	env, err := x.m.commandEnvironment(x.db, x.site, x.site.Candidate, isMigration(c))
 	if err != nil {
+		return err
+	}
+	if err = x.db.OwnFolders(x.site); err != nil {
 		return err
 	}
 	job, err := x.db.BeginStep(x.version, c.Number)

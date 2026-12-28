@@ -75,6 +75,44 @@ func (d crashEngine) Remove(ctx context.Context, s site.Site) error {
 	return err
 }
 
+// crashRunner also runs the commands that create files.
+type crashRunner struct {
+	crashEngine
+	run *setupDocker
+}
+
+func (d crashRunner) CheckProgram(ctx context.Context, s site.Site, args []string) string {
+	return d.run.CheckProgram(ctx, s, args)
+}
+func (d crashRunner) StartCommand(ctx context.Context, s site.Site, e site.Environment, r engine.CommandRun) error {
+	d.at.hit()
+	return d.run.StartCommand(ctx, s, e, r)
+}
+func (d crashRunner) InspectCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	return d.run.InspectCommand(ctx, s, r)
+}
+func (d crashRunner) WaitCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	d.at.hit()
+	defer d.at.hit()
+	return d.run.WaitCommand(ctx, s, r)
+}
+func (d crashRunner) StopCommand(ctx context.Context, s site.Site, r engine.CommandRun) (engine.CommandResult, error) {
+	return d.run.StopCommand(ctx, s, r)
+}
+func (d crashRunner) CommandOutput(ctx context.Context, s site.Site, r engine.CommandRun, mask []string) (string, bool, error) {
+	return d.run.CommandOutput(ctx, s, r, mask)
+}
+func (d crashRunner) RemoveCommand(ctx context.Context, s site.Site, r engine.CommandRun) error {
+	d.at.hit()
+	return d.run.RemoveCommand(ctx, s, r)
+}
+func (d crashRunner) LeftCommands(ctx context.Context, id string) ([]engine.LeftCommand, error) {
+	return d.run.LeftCommands(ctx, id)
+}
+func (d crashRunner) EndCommand(ctx context.Context, c engine.LeftCommand) error {
+	return d.run.EndCommand(ctx, c)
+}
+
 // The saved file stands in for Caddy's live routes across the crash.
 type crashRoutes struct {
 	*testRoutes
@@ -121,7 +159,9 @@ func updateCrashChild(t *testing.T, root string) {
 			at.hit()
 			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
 		}
-		m.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { at.hit(); return nil }
+		m.connect = func() (candidateEngine, error) {
+			return crashRunner{crashEngine{&testDocker{port: uint16(port)}, at}, &setupDocker{}}, nil
+		}
 	}
 	ctx := agent.WithProgress(t.Context(), func(string) { at.hit() })
 	out := m.Execute(ctx, j, r, func() bool { at.hit(); return true })
@@ -214,7 +254,9 @@ func crashUpdate(t *testing.T, m SiteManager, d *testDocker, s site.Site, point 
 	}
 	must(t, json.Unmarshal(read(t, root+"/routes.json"), &routes.file))
 
-	repairEngine(&m, d)
+	if in.Prepared == "" {
+		repairEngine(&m, d)
+	}
 	got := m.Recover(j)
 	if again := m.Recover(j); again != got {
 		t.Fatal("changed its mind", got, again)
