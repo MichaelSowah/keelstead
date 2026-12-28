@@ -54,7 +54,7 @@ func TestCommitsAndArchive(t *testing.T) {
 	c := Client{Transport: g}
 	branch, err := c.DefaultBranch(t.Context(), shop, token)
 	must(t, err)
-	list, err := c.Newest(t.Context(), shop, branch, token)
+	list, err := c.Newest(t.Context(), shop, branch, token, nil)
 	must(t, err)
 	if branch != "main" || len(list) != Commits || list[0].Message != "Change 104" || list[0].Author != "Ada Example" || list[0].At.IsZero() || list[0].ID != repo.Commits[0].ID {
 		t.Fatal(branch, len(list), list[0])
@@ -124,7 +124,7 @@ func TestRefusals(t *testing.T) {
 				return testutil.Reply(q, x.status, []byte(x.body), x.headers...)
 			}
 			c := Client{Transport: g, Now: func() time.Time { return now }}
-			_, err := c.Newest(t.Context(), shop, "main", x.token)
+			_, err := c.Newest(t.Context(), shop, "main", x.token, nil)
 			var e *Error
 			if !errors.As(err, &e) || e.Code != x.want || !e.Until.Equal(x.until) {
 				t.Fatal(err)
@@ -228,8 +228,8 @@ func TestNames(t *testing.T) {
 	// Nothing invalid reaches GitHub.
 	g := testutil.NewGitHub()
 	c := Client{Transport: g}
-	_, one := c.Newest(t.Context(), "a/../../user", "main", token)
-	_, two := c.Newest(t.Context(), shop, "main&sha=x y", token)
+	_, one := c.Newest(t.Context(), "a/../../user", "main", token, nil)
+	_, two := c.Newest(t.Context(), shop, "main&sha=x y", token, nil)
 	_, three := c.Archive(t.Context(), shop, "main", token, 1, nil)
 	_, four := c.One(t.Context(), shop, "main", token)
 	if !slices.Equal([]string{code(one), code(two), code(three), code(four)}, []string{NotFound, NotFound, NotFound, NotFound}) || len(g.Asked()) != 0 {
@@ -291,7 +291,7 @@ func TestBranchNotTag(t *testing.T) {
 	tip := hub.Push("acme/shop", "two", nil)
 	r.Forks, r.Tag = []testutil.RepoCommit{{ID: strings.Repeat("f", 40)}}, strings.Repeat("f", 40)
 	c := Client{Transport: hub}
-	list, err := c.Newest(t.Context(), "acme/shop", r.Branch, "")
+	list, err := c.Newest(t.Context(), "acme/shop", r.Branch, "", nil)
 	if err != nil || len(list) != 2 || list[0].ID != tip {
 		t.Fatal(list, err)
 	}
@@ -316,7 +316,7 @@ func TestBranchNotTag(t *testing.T) {
 		}
 		return testutil.Reply(q, 200, []byte(`[{"sha":"`+r.Tag+`"}]`))
 	}
-	if _, err := c.Newest(t.Context(), "acme/shop", r.Branch, ""); code(err) != Unreachable {
+	if _, err := c.Newest(t.Context(), "acme/shop", r.Branch, "", nil); code(err) != Unreachable {
 		t.Fatal(err)
 	}
 }

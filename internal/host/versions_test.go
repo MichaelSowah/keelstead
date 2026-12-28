@@ -1063,7 +1063,7 @@ func TestPrepareFilesEntry(t *testing.T) {
 	good := FileSource{Origin: "ci", Revision: strings.Repeat("a", 40), Size: 3, SHA256: strings.Repeat("b", 64)}
 	body := strings.NewReader("abc")
 	for name, change := range map[string]func(*FileSource){
-		"origin": func(f *FileSource) { f.Origin = "ftp" }, "commit": func(f *FileSource) { f.Revision = "main" },
+		"origin": func(f *FileSource) { f.Origin = "ftp" }, "GitHub": func(f *FileSource) { f.Origin = "github" }, "commit": func(f *FileSource) { f.Revision = "main" },
 		"no commit": func(f *FileSource) { f.Revision = "" }, "size": func(f *FileSource) { f.Size = 0 },
 		"too large": func(f *FileSource) { f.Size = maxArchive + 1 }, "digest": func(f *FileSource) { f.SHA256 = strings.Repeat("B", 64) },
 	} {

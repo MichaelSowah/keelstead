@@ -57,27 +57,34 @@ func (l List) encode() []byte {
 // Digest names the tree. It covers all names, contents and permissions.
 func (l List) Digest() string { return fmt.Sprintf("%x", sha256.Sum256(l.encode())) }
 
-// misleading finds signs that change the direction of a text or that nobody can
-// see. The two joiners stay: some scripts and pictures need them.
-func misleading(r rune) bool {
-	const joiner, nonJoiner = '\u200d', '\u200c'
-	return unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) && r != joiner && r != nonJoiner
-}
-
-// ValidName accepts a path inside the project.
-func ValidName(name string) error {
+// SafePath accepts a path that stays inside the project, whatever it looks like.
+func SafePath(name string) error {
 	if name == "" || len(name) > 1024 || !utf8.ValidString(name) || path.IsAbs(name) || path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
 		return fmt.Errorf("unsafe path %q", name)
 	}
-	if strings.ContainsFunc(name, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || r == utf8.RuneError || misleading(r) }) {
+	if strings.ContainsFunc(name, func(r rune) bool { return r == '\\' || unicode.IsControl(r) || r == utf8.RuneError }) {
 		return fmt.Errorf("unsupported character in the path %q", name)
 	}
-	parts := strings.Split(name, "/")
-	if len(parts) > MaxDepth {
-		return fmt.Errorf("%q has more than %d levels", name, MaxDepth)
-	}
-	if slices.ContainsFunc(parts, func(p string) bool { return len(p) > 255 }) {
+	if slices.ContainsFunc(strings.Split(name, "/"), func(p string) bool { return len(p) > 255 }) {
 		return fmt.Errorf("a name in %q is too long", name)
+	}
+	return nil
+}
+
+// ValidName accepts a path that a version can have. Signs that change the
+// direction of a text make a program look like a picture, so the project itself
+// cannot have them. A package in vendor can: nobody there can rename a file, and
+// some packages test with such names. Signs that nobody sees are allowed
+// everywhere, and whoever shows a name replaces them, see archive.Shown.
+func ValidName(name string) error {
+	if err := SafePath(name); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(name, "vendor/") && strings.ContainsFunc(name, func(r rune) bool { return unicode.Is(unicode.Bidi_Control, r) }) {
+		return fmt.Errorf("unsupported character in the path %q", name)
+	}
+	if strings.Count(name, "/") >= MaxDepth {
+		return fmt.Errorf("%q has more than %d levels", name, MaxDepth)
 	}
 	return nil
 }

@@ -446,11 +446,10 @@ func (r *checkRun) run(ctx context.Context) error {
 	// A full disk can also refuse this record. The next read then finds what
 	// happened by itself.
 	saved := r.save()
-	if err == nil && r.upload != "" && r.site.ID != "" {
-		// The files are in the store now, so the ZIP makes room for another one.
-		// After a refusal it stays: it can be checked with other choices. The form
-		// of a new site has no other place for it, so that form cancels it.
-		gone = errors.Join(gone, r.m.UploadCancel(context.WithoutCancel(ctx), r.upload))
+	if r.upload != "" && v.State != "stopped" {
+		// The ZIP stays, because it can be checked again with other choices. A new
+		// one may take its place from now on.
+		gone = errors.Join(gone, r.m.uploadChecked(context.WithoutCancel(ctx), r.upload))
 	}
 	r.tell()
 	if err != nil {
