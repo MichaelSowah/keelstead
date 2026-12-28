@@ -18,7 +18,7 @@ import (
 // uploadRest is how long something in a folder for uploads must be unchanged
 // before it can go. The time of a start says nothing about a new upload if the
 // clock was set back meanwhile, and none takes this long.
-const uploadRest = time.Hour
+var uploadRest = time.Hour
 
 // keepUploadsShort removes at every tick what uploads left. PHP removes the
 // file of an upload at the end of its request, but not when its container is
@@ -149,8 +149,8 @@ func removeBefore(ctx context.Context, dir *os.File, before time.Time, depth int
 		if e := unix.Fstatat(at, name, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil {
 			continue // Gone meanwhile.
 		}
-		// A program can choose the time of a change, but not that of the entry.
-		old := time.Unix(st.Mtim.Unix()).Before(before) && time.Unix(st.Ctim.Unix()).Before(before)
+		// Every write sets this time. A program can choose the other one.
+		old := time.Unix(st.Ctim.Unix()).Before(before)
 		flag := 0
 		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 			flag = unix.AT_REMOVEDIR

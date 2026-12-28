@@ -117,6 +117,27 @@ func TestUploadsAfterTheClockWasSetBack(t *testing.T) {
 	u.has()
 }
 
+// The start of the agent and site reconcile do it too. A container that cannot
+// be read stops neither.
+func TestUploadsAreSweptAtTheStart(t *testing.T) {
+	u := newUploads(t)
+	defer func(was time.Duration) { uploadRest = was }(uploadRest)
+	uploadRest = 0
+	for _, sweep := range []func(){func() { u.sweepAtStart(t.Context()) }, func() { must(t, u.Reconcile(t.Context())) }} {
+		u.put("phpKilled")
+		time.Sleep(30 * time.Millisecond)
+		u.docker.started = time.Now()
+		u.put("phpNow")
+		sweep()
+		u.has("phpNow")
+		u.docker.inspectErr = errors.New("no answer")
+		sweep()
+		u.docker.inspectErr = nil
+		u.has("phpNow")
+		must(t, os.Remove(filepath.Join(u.dir, "phpNow")))
+	}
+}
+
 // A version that waits for its activation runs as well, and the agent looks
 // again at every tick.
 func TestUploadsAreSweptRegularly(t *testing.T) {
