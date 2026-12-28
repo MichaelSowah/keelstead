@@ -215,6 +215,13 @@ func TestAccessRefusals(t *testing.T) {
 	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || len(x.saved(t)) != 1 {
 		t.Fatal(out)
 	}
+	// A GitHub owner without a token means nothing, and it has no user name.
+	for _, bad := range []management.Selection{{}, {Username: "ada", WithToken: true}} {
+		bad.Credential = x.saved(t)[0].ID
+		if _, _, err := x.ManagementDeployment(t.Context(), "", "access-replace", bad); planCode(err) != "invalid" {
+			t.Fatal(bad, err)
+		}
+	}
 	noToken(t, labRoot(x.SiteManager), x.saved(t))
 }
 

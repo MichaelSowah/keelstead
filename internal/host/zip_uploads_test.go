@@ -114,6 +114,20 @@ func TestUploadContinuesAtEveryPiece(t *testing.T) {
 	}
 }
 
+// A late copy of an old piece must not throw away what came after it.
+func TestLatePiece(t *testing.T) {
+	x := newSourceLab(t)
+	data := someBytes(3 * management.PieceSize)
+	u := begin(t, x.SiteManager, data)
+	for n := range int64(2) {
+		_, err := x.UploadPiece(t.Context(), u.ID, n, pieceOf(data, n))
+		must(t, err)
+	}
+	if again, err := x.UploadPiece(t.Context(), u.ID, 0, pieceOf(data, 0)); err != nil || again.Next != 2 {
+		t.Fatalf("%+v %v", again, err)
+	}
+}
+
 func TestTwoUploadsAtOnce(t *testing.T) {
 	x := newSourceLab(t)
 	all := [][]byte{someBytes(5*management.PieceSize + 1), someBytes(4 * management.PieceSize)}
