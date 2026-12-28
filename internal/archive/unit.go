@@ -16,10 +16,12 @@ const (
 	socket = "/run/keelstead-archive.sock"
 	// Unit starts a helper for each connection.
 	Unit = "keelstead-archive.socket"
+	// HelperCommand makes them available.
+	HelperCommand = "systemctl enable --now " + Unit
 )
 
 // ErrHelper says what to do when no helper answers.
-var ErrHelper = errors.New("the archive helper is not running, run systemctl enable --now " + Unit)
+var ErrHelper = errors.New("the archive helper is not running, run " + HelperCommand)
 
 // Connect starts a helper. Only root can listen at this address.
 func Connect(ctx context.Context) (io.ReadWriteCloser, error) {

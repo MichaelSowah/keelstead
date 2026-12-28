@@ -29,6 +29,8 @@ func checkRefusal(err error) error {
 	case archive.Reason(err) != nil:
 		r := archive.Reason(err)
 		return &management.CheckRefusal{Code: r.Code, Reason: r.Reason, Entry: r.Entry, Limit: r.Limit, Found: r.Found, Text: r.Error()}
+	case errors.Is(err, archive.ErrHelper):
+		return &management.CheckRefusal{Code: "helper_missing", Command: archive.HelperCommand, Text: err.Error()}
 	case archive.Full(err):
 		return &management.CheckRefusal{Code: archive.DiskFull, Reason: "disk", Text: "the disk is full"}
 	case errors.Is(err, github.ErrTooLarge):

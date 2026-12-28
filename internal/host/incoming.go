@@ -21,6 +21,18 @@ import (
 //
 // Only root can enter it. Nothing in it belongs to a site or to a backup, and
 // everything in it ends after 24 hours.
+//
+// The locks around files have one order. Who holds one of them never waits for
+// one that comes before it:
+//
+//  1. incoming, for a change of what waits (openIncoming)
+//  2. one upload or one check (openUpload, openCheck)
+//  3. the store of files (lockTrees)
+//  4. the server, which is the writer lock of the inventory (inventoryContext)
+//
+// Every wait ends: with the request, or after recordTime for a check. A
+// deployment holds 4 for minutes. It therefore needs no other: its version names
+// the files in the inventory, and that protects them.
 func (l layout) incoming() string { return filepath.Join(filepath.Dir(l.sites), "incoming") }
 
 // waitingTime is how long files wait for somebody who uses them.

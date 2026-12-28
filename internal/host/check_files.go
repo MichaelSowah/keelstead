@@ -134,7 +134,16 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 	if err := r.step("packages"); err != nil {
 		return err
 	}
-	in := packageRequest{Site: r.site, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
+	var secrets [][]byte
+	defer func() {
+		for _, s := range secrets {
+			clear(s)
+		}
+	}()
+	// Composer needs to know which site this is. The rest of it, variables too,
+	// is nobody's business there.
+	s := site.Site{ID: r.site.ID, ApplicationID: r.site.ApplicationID, EnvironmentName: r.site.EnvironmentName, ServerID: r.site.ServerID}
+	in := packageRequest{Site: s, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
 		Hosts: func(ctx context.Context, host string) (packageAccess, bool, error) {
 			a, user, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
 			if err != nil || a.ID == "" {
@@ -147,6 +156,7 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 			if !slices.Contains(r.rec.Access, a.ID) {
 				r.rec.Access = append(r.rec.Access, a.ID)
 			}
+			secrets = append(secrets, token)
 			return packageAccess{User: user, Secret: token}, true, nil
 		}}
 	got, err := r.m.installPackages(ctx, draft, in, func(string) { r.tell() })

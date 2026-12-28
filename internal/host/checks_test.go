@@ -10,10 +10,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -326,7 +329,9 @@ func TestCheckOfAZip(t *testing.T) {
 	if err != nil || !list.HasFolder("var/cache") {
 		t.Fatal(err)
 	}
-	// The form of a new site has no site yet. The ZIP is still there for it.
+	// The form of a new site has no site yet. The ZIP stays there for it.
+	upload = x.upload(t, data)
+	in.Upload = upload
 	c = x.checked(t, "", in)
 	if c.State != "ready" || c.Site != "" || len(x.prepared(t)) != 1 || len(x.trees(t)) != 1 {
 		t.Fatalf("%+v", c)
@@ -372,6 +377,7 @@ func TestCleanKeepsFilesOfNewSites(t *testing.T) {
 	x := newSourceLab(t)
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))}
 	old := x.checked(t, x.now().ID, in)
+	in.Upload = x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))
 	form := x.checked(t, "", in)
 	x.age(t, checkPrefix+old.ID)
 	must(t, x.cleanFiles(t.Context()))
@@ -406,14 +412,19 @@ func TestDamagedFilesAreMadeAgain(t *testing.T) {
 	x.hub.Repo("acme/shop", false)
 	x.hub.Push("acme/shop", "one", map[string]string{"index.php": "one"})
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
-	upload := x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))
-	for _, in := range []management.CheckInput{{Source: "git"}, {Source: "files", Upload: upload}} {
-		x.checked(t, x.now().ID, in)
+	for _, source := range []string{"git", "files"} {
+		input := func() management.CheckInput {
+			if source == "git" {
+				return management.CheckInput{Source: source}
+			}
+			return management.CheckInput{Source: source, Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "one"}))}
+		}
+		x.checked(t, x.now().ID, input())
 		name := x.oneTree(t)
 		file := filepath.Join(x.host.treeRoot(), name, "app", "index.php")
 		must(t, os.Chmod(file, 0644))
 		must(t, os.WriteFile(file, []byte("two"), 0644))
-		if c := x.checked(t, x.now().ID, in); c.State != "ready" || string(read(t, file)) != "one" || x.oneTree(t) != name {
+		if c := x.checked(t, x.now().ID, input()); c.State != "ready" || string(read(t, file)) != "one" || x.oneTree(t) != name {
 			t.Fatalf("%+v %+v", c, c.Refusal)
 		}
 	}
@@ -517,9 +528,13 @@ func TestCheckRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The helper is not there.
-	in.PHP, x.tools.archives = "", func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("not running") }
+	in.PHP, x.tools.archives = "", func(context.Context) (io.ReadWriteCloser, error) { return nil, archive.ErrHelper }
 	in.Writable = nil
-	refused("helper", "unavailable", in)
+	if r := refused("helper", "helper_missing", in); r.Command != "systemctl enable --now keelstead-archive.socket" {
+		t.Fatalf("%+v", r)
+	}
+	x.tools.archives = func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("something else") }
+	refused("another error", "unavailable", in)
 	noToken(t, labRoot(x.SiteManager))
 }
 
@@ -717,6 +732,7 @@ func TestCheckAfterAPowerCut(t *testing.T) {
 		t.Fatal("files without an owner stay, or a draft at work is gone", trees, drafts, err)
 	}
 	must(t, d.Discard())
+	in.Upload = x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))
 	if again := x.checked(t, env, in); again.State != "ready" {
 		t.Fatalf("%+v", again.Refusal)
 	}
@@ -724,8 +740,143 @@ func TestCheckAfterAPowerCut(t *testing.T) {
 	must(t, os.Mkdir(filepath.Join(x.host.incoming(), checkPrefix+uuid.NewString()), 0700))
 	must(t, os.Mkdir(filepath.Join(x.host.incoming(), uploadPrefix+uuid.NewString()), 0700))
 	must(t, x.cleanFiles(t.Context()))
-	if entries, _ := os.ReadDir(x.host.incoming()); len(entries) != 3 { // Upload, failed check, ready check.
+	if entries, _ := os.ReadDir(x.host.incoming()); len(entries) != 2 { // The failed check and the ready one, no upload.
 		t.Fatal(entries)
+	}
+}
+
+// Two ZIP files can wait on the server. One that a check of a saved site has
+// used is not needed any more. The form of a new site can still change its mind.
+func TestUploadIsFreed(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	waits := func(id string) bool { _, err := x.Upload(t.Context(), id); return err == nil }
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x", "b": "x"}))}
+	if c := x.checked(t, "", in); c.State != "ready" || !waits(in.Upload) {
+		t.Fatalf("%+v", c)
+	}
+	// After a refusal the same file can be checked with other choices.
+	in.Writable = []management.WritableFolder{{Path: "b", Kind: "kept"}}
+	if c := x.checked(t, env, in); c.State != "failed" || !waits(in.Upload) {
+		t.Fatalf("%+v", c)
+	}
+	in.Writable = nil
+	if c := x.checked(t, env, in); c.State != "ready" || waits(in.Upload) {
+		t.Fatalf("%+v", c)
+	}
+	// Also when the files were there from an earlier check.
+	in.Upload = x.upload(t, zipFiles(t, map[string]string{"a.php": "x", "b": "x"}))
+	if c := x.checked(t, env, in); c.State != "ready" || waits(in.Upload) {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// A deployment holds the lock of the server and can take minutes. A check that
+// is ready meanwhile waits for it, but keeps nobody from the store of files, and
+// does not wait for ever.
+func TestCheckWaitsForTheServer(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
+	waiting := func() management.FileCheck {
+		t.Helper()
+		c, err := x.ManagementCheckBegin(t.Context(), env, in, true)
+		must(t, err)
+		for range 500 {
+			if f, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+c.ID)); err == nil && f.rec.Files != "" {
+				return c
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("not at the last step")
+		return c
+	}
+	var c management.FileCheck
+	must(t, x.inventoryContext(t.Context(), true, func(*inventory.Store, inventory.Server) error {
+		c = waiting()
+		short, stop := context.WithTimeout(t.Context(), 2*time.Second)
+		defer stop()
+		done, err := x.host.lockTrees(short)
+		if err != nil {
+			return errors.Join(errors.New("the check holds the store of files"), err)
+		}
+		done()
+		// Nothing removes files that nobody has recorded yet.
+		if err = x.cleanFiles(short); err != nil || len(x.trees(t)) != 1 {
+			return errors.Join(errors.New("cleaned too much"), err)
+		}
+		return nil
+	}))
+	if c = x.wait(t, c.ID); c.State != "ready" {
+		t.Fatalf("%+v", c.Refusal)
+	}
+	old := recordTime
+	recordTime = 200 * time.Millisecond
+	defer func() { recordTime = old }()
+	in.Upload = x.upload(t, zipFiles(t, map[string]string{"b.php": "x"}))
+	must(t, x.inventoryContext(t.Context(), true, func(*inventory.Store, inventory.Server) error {
+		c = waiting()
+		if c = x.wait(t, c.ID); c.State != "failed" || c.Refusal.Code != "time_limit" {
+			return fmt.Errorf("%+v", c.Refusal)
+		}
+		return nil
+	}))
+	if len(x.prepared(t)) != 1 {
+		t.Fatal("recorded too late")
+	}
+}
+
+// Step E: a deployment takes the lock of the server, asks preparedFor and
+// records its version in the same go. Newer checks then cannot take the files
+// away before the version names them.
+func TestDeploymentKeepsItsFiles(t *testing.T) {
+	x := newSourceLab(t)
+	env := x.now().ID
+	check := func(text string) management.CheckInput {
+		return management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"public/index.php": text, "app.php": "x"}))}
+	}
+	first := x.checked(t, env, check("one"))
+	x.checked(t, env, check("two"))
+	image, err := x.phpImage("8.5")
+	must(t, err)
+	var used inventory.Prepared
+	var third management.FileCheck
+	there := func() bool { return slices.Contains(x.trees(t), used.Files) }
+	must(t, x.updateSite(t.Context(), x.domain, false, func(db *inventory.Store, s site.Site) (err error) {
+		if used, err = x.preparedFor(t.Context(), db, s, first.ID, image, nil); err != nil {
+			return err
+		}
+		if third, err = x.ManagementCheckBegin(t.Context(), env, check("three"), true); err != nil {
+			return err
+		}
+		for range 100 {
+			if err = x.cleanFiles(t.Context()); err != nil || !there() {
+				return errors.Join(errors.New("the files are gone"), err)
+			}
+			if f, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+third.ID)); err == nil && f.rec.Files != "" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		release := site.Release{Image: sourceImage, Folder: "public", Names: true, Tree: site.Tree{Files: used.Files, Folders: site.EncodeFolders(nil), Origin: used.Origin, Name: used.Name}}
+		_, err = x.launchPrivate(t.Context(), db, s, release, s.Revision, "")
+		return err
+	}))
+	if third = x.wait(t, third.ID); third.State != "ready" {
+		t.Fatalf("%+v", third.Refusal)
+	}
+	x.checked(t, env, check("four"))
+	must(t, x.cleanFiles(t.Context()))
+	for _, p := range x.prepared(t) {
+		if p.ID == first.ID {
+			t.Fatal("still prepared")
+		}
+	}
+	if !there() || len(x.trees(t)) != 3 {
+		t.Fatal(x.trees(t))
+	}
+	if _, err = tree.Verify(t.Context(), x.host.treeRoot(), used.Files); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -736,6 +887,15 @@ func (x *sourceLab) oneTree(t *testing.T) string {
 		t.Fatal(trees, err)
 	}
 	return trees[0]
+}
+
+// A name is shown without signs that nobody can see.
+func TestShownMigration(t *testing.T) {
+	x := newSourceLab(t)
+	c := x.checked(t, "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"artisan": "x", "database/migrations/2026_a\u200db.php": "x"}))})
+	if c.State != "ready" || !slices.Equal(c.Migrations, []string{"database/migrations/2026_a?b.php"}) {
+		t.Fatalf("%+v %+v", c, c.Refusal)
+	}
 }
 
 func TestPreparedChanged(t *testing.T) {
@@ -979,13 +1139,17 @@ func TestPackagesOfAProject(t *testing.T) {
 	x.change(t, "access-add", composerSecret("repo.example.com", "ada", registryToken))
 	x.change(t, "access-add", composerSecret("cdn.example.com", "", ""))
 	env := x.now().ID
-	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"composer.json": "{}", "composer.lock": "{}", "bin/run": "x"}))}
+	project := zipFiles(t, map[string]string{"composer.json": "{}", "composer.lock": "{}", "bin/run": "x"})
+	in := management.CheckInput{Source: "files", Upload: x.upload(t, project)}
 	var asked packageRequest
+	var secret []byte
 	x.tools.packages = func(ctx context.Context, d *tree.Draft, p packageRequest, step func(string)) (packageReport, error) {
 		asked = p
 		step("download")
 		if a, ok, err := p.Hosts(ctx, "repo.example.com"); err != nil || !ok || a.User != "ada" || string(a.Secret) != registryToken {
 			t.Error("no secret", err)
+		} else {
+			secret = a.Secret
 		}
 		if a, ok, err := p.Hosts(ctx, "cdn.example.com"); err != nil || !ok || len(a.Secret) != 0 {
 			t.Error("the host is not allowed", err)
@@ -1002,8 +1166,12 @@ func TestPackagesOfAProject(t *testing.T) {
 	if c.State != "ready" || *c.Packages != (management.Packages{State: "installed", Count: 87}) || states(c) != "get:done unpack:done packages:done" || !slices.Equal(noticeOf(c, "plugins_skipped"), []string{"acme/plugin", "post-install-cmd"}) {
 		t.Fatalf("%+v %+v", c, c.Refusal)
 	}
-	if asked.Site.ID != env || asked.Image.PHP != "8.5" || asked.Job != c.ID {
+	s := x.now()
+	if want := (site.Site{ID: env, ApplicationID: s.ApplicationID, EnvironmentName: s.EnvironmentName, ServerID: s.ServerID}); !reflect.DeepEqual(asked.Site, want) || asked.Image.PHP != "8.5" || asked.Job != c.ID {
 		t.Fatalf("%+v", asked)
+	}
+	if len(secret) == 0 || strings.Trim(string(secret), "\x00") != "" {
+		t.Fatal("the secret stays in memory")
 	}
 	if list, err := tree.Read(x.host.treeRoot(), x.prepared(t)[0].Files); err != nil || !list.HasFolder("vendor") {
 		t.Fatal(err)
@@ -1017,11 +1185,11 @@ func TestPackagesOfAProject(t *testing.T) {
 		t.Fatal("the copy for Composer stays", err)
 	}
 	// Without two-factor login the secret stays locked.
+	in.PHP, in.Upload = "8.4", x.upload(t, project)
 	x.tools.packages = func(ctx context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
 		_, _, err := p.Hosts(ctx, "repo.example.com")
 		return packageReport{}, err
 	}
-	in.PHP = "8.4"
 	c, err := x.ManagementCheckBegin(t.Context(), env, in, false)
 	must(t, err)
 	if c = x.wait(t, c.ID); c.Refusal == nil || c.Refusal.Code != "two_factor_required" {
@@ -1041,7 +1209,7 @@ func TestPackagesOfAProject(t *testing.T) {
 	uses(1)
 	x.checked(t, env, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "x"}))})
 	uses(0)
-	in.PHP = ""
+	in.PHP, in.Upload = "", x.upload(t, project)
 	if again := x.checked(t, env, in); again.State != "ready" {
 		t.Fatalf("%+v", again.Refusal)
 	}

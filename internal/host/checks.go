@@ -47,6 +47,8 @@ const (
 var (
 	getTime    = 10 * time.Minute
 	unpackTime = 12 * time.Minute
+	// recordTime is for the inventory, which a deployment can hold for minutes.
+	recordTime = 10 * time.Minute
 )
 
 // checkRecord is the file of a check. View is what the dashboard gets.
@@ -87,8 +89,8 @@ type checkOrder struct {
 	secrets bool
 	// body brings the archive. Without it, GitHub does.
 	body io.Reader
-	// zip is an archive that is on the server already.
-	zip string
+	// zip is an archive that is on the server already, and upload its ID.
+	zip, upload string
 	// background says that nobody waits for the result.
 	background bool
 	// report hears about every step.
@@ -163,6 +165,7 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 			if ready, e := db.FilesReady(); e != nil || !ready {
 				return errors.Join(e, folderRefusal(site.FilesUpgrade))
 			}
+			o.site.ServerID = h.ID
 			return nil
 		}
 		if o.site, e = find(db); e != nil {
@@ -232,7 +235,7 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		return o, agent.Refusal("not_ready")
 	}
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
-	o.zip = filepath.Join(u.dir, sentFile)
+	o.zip, o.upload = filepath.Join(u.dir, sentFile), u.ID
 	return o, nil
 }
 
@@ -443,6 +446,12 @@ func (r *checkRun) run(ctx context.Context) error {
 	// A full disk can also refuse this record. The next read then finds what
 	// happened by itself.
 	saved := r.save()
+	if err == nil && r.upload != "" && r.site.ID != "" {
+		// The files are in the store now, so the ZIP makes room for another one.
+		// After a refusal it stays: it can be checked with other choices. The form
+		// of a new site has no other place for it, so that form cancels it.
+		gone = errors.Join(gone, r.m.UploadCancel(context.WithoutCancel(ctx), r.upload))
+	}
 	r.tell()
 	if err != nil {
 		return err
@@ -654,22 +663,34 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	})
 }
 
-// keep publishes the files and records them, so that no clean-up can come in
-// between. Until the record is there, nothing uses them.
+// keep publishes the files and records them. The record of the check names them
+// before the lock of the store ends, so no clean-up can come in between. Only
+// then it waits for the inventory. See the order of the locks in incoming.go.
 func (r *checkRun) keep(ctx context.Context, publish func(context.Context) (string, error)) error {
+	limit, cancel := context.WithTimeout(ctx, recordTime)
+	defer cancel()
+	if err := r.store(limit, publish); err != nil {
+		return timed(limit, ctx, err, recordTime)
+	}
+	if r.site.ID == "" {
+		return nil
+	}
+	return timed(limit, ctx, r.record(limit), recordTime)
+}
+
+func (r *checkRun) store(ctx context.Context, publish func(context.Context) (string, error)) error {
 	done, err := r.m.host.lockTrees(ctx)
 	if err != nil {
 		return err
 	}
 	defer done()
-	files, err := publish(ctx)
-	if err != nil {
+	if r.rec.Files, err = publish(ctx); err != nil {
 		return err
 	}
-	r.rec.Files = files
-	if r.site.ID == "" {
-		return r.save()
-	}
+	return r.save()
+}
+
+func (r *checkRun) record(ctx context.Context) error {
 	ready := r.rec
 	ready.View.State = "ready"
 	ready.View.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -687,7 +708,7 @@ func (r *checkRun) keep(ctx context.Context, publish func(context.Context) (stri
 			return err
 		}
 		return db.SavePrepared(s, inventory.Prepared{ID: ready.View.ID, Origin: ready.Origin, Revision: ready.Revision, Name: ready.name(), Folder: ready.From.Folder, Image: ready.Image,
-			Size: ready.Size, SHA256: ready.SHA256, Files: files, Report: string(report), Access: ready.Access})
+			Size: ready.Size, SHA256: ready.SHA256, Files: ready.Files, Report: string(report), Access: ready.Access})
 	})
 }
 

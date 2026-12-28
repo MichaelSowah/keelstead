@@ -129,6 +129,10 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 // preparedFor gives a deployment exactly the files that its review showed. A
 // changed source, another PHP image or folders that the files do not have need
 // a new check.
+//
+// Call it under the writer lock of the server and record the version before that
+// lock ends. The row of the check goes away after two newer ones, and until the
+// version names the files, only this lock keeps those out.
 func (m SiteManager) preparedFor(ctx context.Context, db *inventory.Store, s site.Site, id string, image engine.PHPImage, writable []site.Folder) (p inventory.Prepared, err error) {
 	ready, err := db.PreparedFiles(ctx, s.ID)
 	if err != nil {

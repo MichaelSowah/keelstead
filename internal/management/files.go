@@ -125,6 +125,8 @@ type CheckRefusal struct {
 	Limit  int64  `json:"limit,omitempty"`
 	Found  int64  `json:"found,omitempty"`
 	Until  string `json:"until,omitempty"`
+	// Command must be run once as root on the server.
+	Command string `json:"command,omitempty"`
 	// Text is for the terminal. The dashboard has its own.
 	Text string `json:"-"`
 }
@@ -140,7 +142,7 @@ func (r *CheckRefusal) describe(body map[string]any) {
 	if r == nil {
 		return
 	}
-	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until} {
+	for name, text := range map[string]string{"reason": r.Reason, "entry": r.Entry, "until": r.Until, "command": r.Command} {
 		if text != "" {
 			body[name] = text
 		}

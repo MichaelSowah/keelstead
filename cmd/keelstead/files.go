@@ -220,6 +220,9 @@ func showCheck(out io.Writer, c management.FileCheck) {
 		if r.Until != "" {
 			fmt.Fprintln(out, "Again at:", r.Until)
 		}
+		if r.Command != "" {
+			fmt.Fprintln(out, "Run once as root:", r.Command)
+		}
 	}
 	if c.State != "ready" {
 		return
