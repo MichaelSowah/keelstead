@@ -4,6 +4,7 @@
 package host
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -99,13 +100,15 @@ func TestTryFilesInStaging(t *testing.T) {
 // Without a check, staging starts like production, and a check that is gone or
 // belongs to another site is refused before anything starts.
 func TestStagingRepeatsFiles(t *testing.T) {
-	x := newDeployLab(t)
+	x := newDeployLab(t, oldCache)
 	prod := x.now()
 	x.staged(t)
+	// It repeats the version, whatever was saved since then.
+	x.save(t, filesStage, fileSet(newCache))
 	in := management.Selection{Digest: releaseDigest(prod.Active)}
 	p, _, err := x.ManagementDeployment(t.Context(), x.stage(t).ID, "stage-launch", in)
 	must(t, err)
-	if p.TargetCode == nil || p.TargetCode.Files != prod.Active.Tree.Files || p.Project != nil {
+	if p.TargetCode == nil || p.TargetCode.Files != prod.Active.Tree.Files || p.Project != nil || !slices.Equal(fileLines(p), []string{oldCache.Text}) || len(p.Writable) != 2 {
 		t.Fatalf("%+v", p)
 	}
 	if st := x.stageOnline(t, in); st.Active.Tree.Choice() != prod.Active.Tree.Choice() {

@@ -310,6 +310,15 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			owner, next.Folder, next.Files = source, source.Active.Folder, source.Active.Files
 			next.Tree = source.Active.Tree.Choice()
 			p.TargetCode = m.codeOf(source.Active)
+			if next.FromFiles() && in.Prepared == "" {
+				own, e := source.Active.WritableFolders()
+				if e == nil {
+					e = savedFiles{Folders: management.FolderRows(own), commands: next.Tree.Commands}.review(&p)
+				}
+				if e != nil {
+					return p, e
+				}
+			}
 		} else if !stage && s.Revision > 0 && next.Folder != s.Active.Folder {
 			return p, folderRefusal(site.FolderStaging)
 		}
