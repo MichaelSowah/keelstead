@@ -107,6 +107,17 @@ settings and rollback failure. Use a repository containing “private” for the
 token path, code 123456 and test credentials only. No archive is read, no
 command is run and no token is stored.
 
+The connected console fills these models in `web/src/live/`: setup.js and
+files.js (screens 1, 2, 4), siteFiles.js (3, 6), updates.js with updateFiles.js
+(5), projects.js (8), php.js (7, 9), recovery.js (rollback), staging.js and
+folderCopy.js (staging). Three things go beyond the table:
+
+- A command row can have `finished`. The form then names a data command that
+  already ended well with this version before it runs it again.
+- `a.ops.folders.root` is the root folder that the server names.
+- A backup row can have `kept`, lines of text with details, for files of
+  writable folders that were not saved or changed while they were saved.
+
 ## v0.4.6
 
 The review adapter lives in `review/ci.js` and `review/php.js`. Site 101
