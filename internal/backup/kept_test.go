@@ -270,6 +270,26 @@ func TestKeptFolderLimits(t *testing.T) {
 	}
 }
 
+// The system can list a name twice while the site renames files.
+func TestKeptFolderListsANameTwice(t *testing.T) {
+	name := project(t, map[string]string{"a": "one", "b/c": "two"})
+	l := newKeptLab(t)
+	check(t, l.save(name, nil))
+	dir, err := os.Open(name)
+	check(t, err)
+	defer dir.Close()
+	scratch, err := os.CreateTemp(t.TempDir(), "copy")
+	check(t, err)
+	defer scratch.Close()
+	var st unix.Stat_t
+	check(t, unix.Fstat(int(dir.Fd()), &st))
+	k := keptWalk{ctx: t.Context(), f: &l.f, size: &KeptSize{}, dev: uint64(st.Dev), out: &l.w, prefix: KeptMember(keptSite, l.f.Path), scratch: scratch}
+	check(t, k.child(dir, "a", "a", 1))
+	check(t, k.child(dir, "b", "b", 1))
+	equal(t, l.files(), map[string]string{"/": "", "a": "one", "b/": "", "b/c": "two"})
+	equal(t, l.f.Count, 0)
+}
+
 // The estimate is never smaller than what the manifest takes.
 func TestKeptFolderText(t *testing.T) {
 	for _, name := range []string{"", "plain", `"<&>\`, "\x01\x02", "ü語", "\u2028"} {
