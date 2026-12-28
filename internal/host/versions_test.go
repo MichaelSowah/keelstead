@@ -322,6 +322,65 @@ func TestFoldersOfVersions(t *testing.T) {
 	}
 }
 
+// A kept folder belongs to the site once a version went online. Before that a
+// version that failed must not leave its files to the next one.
+func TestFoldersBeforeTheFirstSwitch(t *testing.T) {
+	h := newFilesLab(t)
+	text := func(want string, file string) {
+		t.Helper()
+		if got, err := os.ReadFile(file); err != nil && want != "" || string(got) != want {
+			t.Fatal(file, string(got), err)
+		}
+	}
+	private := func(page string) (string, string) {
+		t.Helper()
+		c, err := h.launch(commitOf(t, h.SiteManager, page))
+		must(t, err)
+		return h.mount(c, "/app/storage"), c.ID
+	}
+	kept, id := private("one")
+	must(t, os.WriteFile(filepath.Join(kept, "app/left.txt"), []byte("one"), 0600))
+	must(t, h.Discard(h.domain, id))
+	kept, id = private("two")
+	text("sent with two", filepath.Join(kept, "app/seed.txt"))
+	text("", filepath.Join(kept, "app/left.txt"))
+	must(t, h.Discard(h.domain, id))
+	// Killed between the two moves.
+	must(t, os.Rename(kept, filepath.Join(filepath.Dir(kept), unmade+"x")))
+	kept, id = private("three")
+	text("sent with three", filepath.Join(kept, "app/seed.txt"))
+	if names, _ := os.ReadDir(filepath.Dir(kept)); len(names) != 1 {
+		t.Fatal("left something", names)
+	}
+	must(t, h.Activate(t.Context(), h.domain, id, "local", 0))
+	must(t, os.WriteFile(filepath.Join(kept, "app/upload.txt"), []byte("mine"), 0600))
+	_, id = private("four")
+	text("mine", filepath.Join(kept, "app/upload.txt"))
+	text("sent with three", filepath.Join(kept, "app/seed.txt"))
+	must(t, h.Discard(h.domain, id))
+
+	// Data that was copied in, or that a command wrote, is wanted as well.
+	for name, change := range map[string]func(*filesLab){
+		"copied": func(h *filesLab) {
+			must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.RecordKeptFolder(h.now().ID, "storage") }))
+		},
+		"command": func(h *filesLab) {
+			labSQL(t, h.SiteManager, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run','"+h.now().ID+"','exit-0',CURRENT_TIMESTAMP)")
+		},
+	} {
+		h := newFilesLab(t)
+		c, err := h.launch(commitOf(t, h.SiteManager, "one"))
+		must(t, err)
+		kept := h.mount(c, "/app/storage")
+		must(t, os.WriteFile(filepath.Join(kept, "app/key"), []byte(name), 0600))
+		must(t, h.Discard(h.domain, c.ID))
+		change(h)
+		_, err = h.launch(commitOf(t, h.SiteManager, "two"))
+		must(t, err)
+		text(name, filepath.Join(kept, "app/key"))
+	}
+}
+
 // The site can put a link anywhere in its folder, also where root adds one.
 func TestRootFollowsNoLink(t *testing.T) {
 	h := newFilesLab(t)
@@ -343,6 +402,42 @@ func TestRootFollowsNoLink(t *testing.T) {
 	must(t, os.Symlink(outside, kept))
 	if _, err := h.launch(commitOf(t, h.SiteManager, "three")); err == nil {
 		t.Fatal("used a link as a kept folder")
+	}
+}
+
+// A project can have a folder with any name, also one that we use beside it.
+func TestFolderNamesOfOurOwn(t *testing.T) {
+	h := newFilesLab(t)
+	d, err := tree.Begin(h.host.treeRoot())
+	must(t, err)
+	names := []site.Folder{{Path: "ready"}, {Path: "new-cache"}, {Path: "new-data", Kept: true}, {Path: "ready.d", Kept: true}}
+	for _, f := range names {
+		must(t, d.File(f.Path+"/a", false, 1, strings.NewReader("a")))
+	}
+	must(t, d.File("public/index.php", false, 0, strings.NewReader("")))
+	r := commitOf(t, h.SiteManager, "one", names...)
+	r.Tree.Files, err = d.Publish(t.Context())
+	must(t, err)
+	first := h.deploy(r)
+	for _, f := range names {
+		must(t, os.WriteFile(filepath.Join(h.mount(first.Active, f.Target()), "mine"), nil, 0600))
+	}
+	// Used again. No path starts with a dot or has a plus sign.
+	for _, own := range []string{madeReady, unmade + "x"} {
+		if site.ValidFolder(own) == nil {
+			t.Fatal("a site can have", own)
+		}
+	}
+	second := h.deploy(r)
+	for _, f := range names {
+		if _, err := os.Lstat(filepath.Join(h.mount(second.Active, f.Target()), "mine")); err != nil {
+			t.Error(f, err)
+		}
+	}
+	kept := filepath.Join(h.host.sites, second.ID, second.ID, keptFolders)
+	must(t, sweepDrafts(kept))
+	if left, _ := os.ReadDir(kept); len(left) != 2 {
+		t.Fatal(left)
 	}
 }
 

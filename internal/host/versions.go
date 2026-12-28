@@ -44,7 +44,9 @@ const (
 	addedFiles  = "added"
 	temporaries = "temporary"
 	// madeReady is written into made/<key> when everything in it is complete.
-	madeReady = "ready"
+	// Beside it are the folders of the version, whose names have no such sign
+	// at their start, and none starts with a dot.
+	madeReady = "+ready"
 	unmade    = ".new-"
 	// noVisitorFiles is the default of the server in our images.
 	noVisitorFiles = "/.keelstead-none"
@@ -437,8 +439,9 @@ func sweepDrafts(parent string) error {
 	return err
 }
 
-// keep returns a kept folder of the site. The first version fills it. After
-// that its data belongs to the site: only missing folders are added.
+// keep returns a kept folder of the site. Each version that starts fills it
+// anew until the site owns it, see inventory.OwnsFolders. After that only
+// missing folders are added, and nothing in it is ever removed.
 func (x folderMaker) keep(ctx context.Context, db *inventory.Store, f site.Folder) (string, error) {
 	parent, err := x.host.siteStore(x.site, keptFolders)
 	if err != nil {
@@ -453,28 +456,44 @@ func (x folderMaker) keep(ctx context.Context, db *inventory.Store, f site.Folde
 	if err != nil {
 		return "", err
 	}
+	owned := made
+	if !owned {
+		if owned, err = db.OwnsFolders(x.site.ID); err != nil {
+			return "", err
+		}
+	}
 	switch {
-	case there:
+	case there && owned:
 		err = x.addFolders(dir, f)
 	case made:
 		// Never start with an empty folder where the data of the site was.
 		return "", fmt.Errorf("the kept folder %s is missing at %s; restore it first", f.Path, dir)
 	default:
-		if err = sweepDrafts(parent); err != nil {
-			return "", err
-		}
-		draft := filepath.Join(parent, unmade+uuid.NewString())
-		if err = x.fill(ctx, draft, f); err == nil {
-			err = errors.Join(os.Rename(draft, dir), syncFile(parent))
-		}
-		if err != nil {
-			return "", errors.Join(err, os.RemoveAll(draft))
-		}
+		err = x.fillKept(ctx, parent, dir, f, there)
 	}
-	if err != nil {
-		return "", err
+	if err != nil || !owned {
+		return dir, err // The first switch records it.
 	}
 	return dir, db.RecordKeptFolder(x.site.ID, f.Path)
+}
+
+// fillKept puts the files that were sent in place of what an earlier version
+// brought. That version is gone, so nothing has the old folder open. Killed
+// between the two moves, the next start fills the folder again.
+func (x folderMaker) fillKept(ctx context.Context, parent, dir string, f site.Folder, there bool) error {
+	if err := sweepDrafts(parent); err != nil {
+		return err
+	}
+	draft, old := filepath.Join(parent, unmade+uuid.NewString()), filepath.Join(parent, unmade+uuid.NewString())
+	if err := x.fill(ctx, draft, f); err != nil {
+		return errors.Join(err, os.RemoveAll(draft))
+	}
+	if there {
+		if err := os.Rename(dir, old); err != nil {
+			return errors.Join(err, os.RemoveAll(draft))
+		}
+	}
+	return errors.Join(os.Rename(draft, dir), syncFile(parent), os.RemoveAll(old))
 }
 
 // below calls fn for each entry of the version inside a folder, parents first.

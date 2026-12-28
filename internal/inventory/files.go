@@ -99,8 +99,8 @@ func (s *Store) SaveContents(c *site.Candidate, key, contents string) error {
 	return err
 }
 
-// KeptFolder reports whether a kept folder of the site was made before. Then its
-// data must be there.
+// KeptFolder reports whether a kept folder has data of the site. Then it must
+// be there.
 func (s *Store) KeptFolder(siteID, path string) (made bool, err error) {
 	err = s.db.QueryRow("SELECT made_at IS NOT NULL FROM site_folders WHERE site_id=? AND path=? AND kept=1", siteID, path).Scan(&made)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -109,10 +109,40 @@ func (s *Store) KeptFolder(siteID, path string) (made bool, err error) {
 	return
 }
 
-// RecordKeptFolder says that the folder now exists on this server.
+// OwnsFolders reports whether the kept folders of a site can hold data that
+// somebody wants. Until then each version that starts fills them anew, so that
+// one that failed leaves nothing behind. The first switch ends that, also one
+// that fails, because visitors may have come. So does the first command: it can
+// write a file, such as a key, and is not repeated for the next version.
+func (s *Store) OwnsFolders(siteID string) (owned bool, err error) {
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_changes WHERE site_id=?1)
+ OR EXISTS(SELECT 1 FROM command_steps WHERE site_id=?1 AND started_at IS NOT NULL)
+ OR EXISTS(SELECT 1 FROM jobs WHERE target=?1 AND operation IN ('site.run','site.migrate'))`, siteID).Scan(&owned)
+	return
+}
+
+const keptFolder = `INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,1,CURRENT_TIMESTAMP)
+ ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`
+
+// RecordKeptFolder says that a kept folder has data of the site. Whoever copies
+// or restores one must call it before the first version of the site starts, or
+// that version replaces the data.
 func (s *Store) RecordKeptFolder(siteID, path string) error {
-	_, err := s.db.Exec(`INSERT INTO site_folders(site_id,path,kept,listed,made_at) VALUES(?,?,1,1,CURRENT_TIMESTAMP)
- ON CONFLICT(site_id,path,kept) DO UPDATE SET made_at=COALESCE(made_at,CURRENT_TIMESTAMP)`, siteID, path)
+	_, err := s.db.Exec(keptFolder, siteID, path)
+	return err
+}
+
+// ownFolders does so for a version that is about to go online.
+func ownFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
+	if !c.FromFiles() {
+		return nil
+	}
+	list, err := c.WritableFolders()
+	for _, f := range list {
+		if err == nil && f.Kept {
+			_, err = tx.Exec(keptFolder, siteID, f.Path)
+		}
+	}
 	return err
 }
 

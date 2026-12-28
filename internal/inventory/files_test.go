@@ -340,3 +340,48 @@ func TestKeptFolderRecord(t *testing.T) {
 		workerCheck(t, s.RecordKeptFolder(shop.ID, "storage"))
 	}
 }
+
+// Before anything of a site ran for real, its kept folders hold only what an
+// untested version brought.
+func TestFoldersBelongToTheSite(t *testing.T) {
+	s, _, old := setupFixture(t, 33)
+	owns := func(domain string, want bool) {
+		t.Helper()
+		if got, err := s.OwnsFolders(reload(t, s, domain).ID); err != nil || got != want {
+			t.Fatal(domain, got, err)
+		}
+	}
+	approvedSite(t, s, old.ServerID, "shop.test")
+	item := begun(t, s, "shop.test", "a")
+	owns("shop.test", false)
+	// The switch says so before a visitor can come, even if it fails later.
+	p, err := s.BeginRoute(item, "local", "site.activate")
+	workerCheck(t, err)
+	owns("shop.test", true)
+	for path, want := range map[string]bool{"storage": true, "bootstrap/cache": false} {
+		if made, err := s.KeptFolder(item.ID, path); err != nil || made != want {
+			t.Fatal(path, made, err)
+		}
+	}
+	workerCheck(t, s.FinishRoute(p.ID, false))
+	owns("shop.test", true)
+
+	// A command can write into a folder too, and is not repeated later.
+	approvedSite(t, s, old.ServerID, "second.test")
+	_, err = s.SaveCommands(reload(t, s, "second.test"), testSet(), 0)
+	workerCheck(t, err)
+	item = begun(t, s, "second.test", "a")
+	set, err := s.Commands(item.ID)
+	workerCheck(t, err)
+	version, err := s.NewVersion(item, item.Candidate.ID, set, nil)
+	workerCheck(t, err)
+	owns("second.test", false)
+	_, err = s.BeginStep(version, 0)
+	workerCheck(t, err)
+	owns("second.test", true)
+
+	third := approvedSite(t, s, old.ServerID, "third.test")
+	owns("third.test", false)
+	rows{t, s}.must("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('one','site.run',?,'exit-0',CURRENT_TIMESTAMP)", third.ID)
+	owns("third.test", true)
+}

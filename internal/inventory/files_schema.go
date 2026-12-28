@@ -25,8 +25,8 @@ const NewestVersion = FilesSchemaVersion
 // prepared_files wait for a deployment, or say why there will be none.
 //
 // site_folders is the list for the next version. A folder that is no longer
-// listed keeps its row and its data. made_at is set once a kept folder exists.
-// From then on a missing one is an error and is never made anew.
+// listed keeps its row and its data. made_at is set once a kept folder has data
+// of the site. From then on a missing one is an error and is never made anew.
 //
 // The token or password of access_secrets is a secret of the server, like the
 // one of a registry login.
