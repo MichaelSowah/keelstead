@@ -127,6 +127,9 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 					return err
 				}
 				r.name()
+				if r.Actor == CIActor {
+					r.Actor = "ci"
+				}
 				r.Time = time.Unix(stamp, 0).UTC().Format(time.RFC3339)
 				batch = append(batch, r)
 			}
@@ -161,7 +164,7 @@ var auditOutcome = regexp.MustCompile(`^[a-z_]{1,32}$`)
 
 // auditEvents reads the newest recorded events and refused requests for the
 // dashboard. Only codes, times, revisions and IDs leave: the operator's ID
-// becomes "operator", the local CLI "server". Unknown events are left out;
+// becomes "operator", CI "ci", the local CLI "server". Unknown events are left out;
 // an unexpected outcome becomes "other".
 func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditEvent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
@@ -192,6 +195,8 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 			e.Actor = "server"
 		case actor == "anonymous":
 			e.Actor = "anonymous"
+		case actor == CIActor:
+			e.Actor = "ci"
 		case backup.ValidID(actor):
 			e.Actor = "operator"
 		default:

@@ -50,6 +50,8 @@ type Request struct {
 	Commands         [][]string
 	CandidateID      string `json:",omitempty"`
 	EmptyFolders     bool   `json:",omitempty"`
+	// CI only comes from SubmitCI.
+	CI *CIDeployment `json:",omitempty"`
 }
 
 func Decode(data []byte, value any) error {
@@ -63,7 +65,7 @@ func Decode(data []byte, value any) error {
 
 func (r Request) Validate() error {
 	bad := errors.New("invalid queue operation or parameters")
-	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" {
+	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" || r.CI != nil {
 		return bad
 	}
 	if !backup.ValidID(r.ID) || r.ExpectedRevision < 0 {

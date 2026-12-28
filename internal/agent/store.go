@@ -326,8 +326,8 @@ func (s *store) load(j *Job) (Request, error) {
 	fp := j.Fingerprint[:]
 	if j.Actor != localActor && j.Operation != "backup" {
 		var valid bool
-		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.generation=a.generation AND o.enabled=1
- WHERE job=? AND actor=? AND fingerprint=? AND coalesce(environment,'')=? AND server=? AND inventory=? AND revision=? AND domain=? AND operation=? AND state='queued')`, j.ID, j.Actor, fp, j.Environment, j.Server, j.Inventory, j.ExpectedRevision, j.Domain, j.Operation).Scan(&valid)
+		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM api_actions a
+ WHERE job=? AND actor=? AND fingerprint=? AND coalesce(environment,'')=? AND server=? AND inventory=? AND revision=? AND domain=? AND operation=? AND state='queued' AND `+allowedActor+`)`, j.ID, j.Actor, fp, j.Environment, j.Server, j.Inventory, j.ExpectedRevision, j.Domain, j.Operation).Scan(&valid)
 		if err != nil || !valid || j.Action == "" {
 			return r, errAction
 		}
