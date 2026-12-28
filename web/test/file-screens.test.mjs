@@ -1,0 +1,38 @@
+// The form of a project and the PHP runtimes, as they are written on the page.
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { createSSRApp, h } from 'vue'
+import { renderToString } from '@vue/server-renderer'
+
+// Only the browser can show a window of the component library.
+const noModal = { name: 'no-modal', enforce: 'pre', resolveId: (id) => id.startsWith('@nuxt/ui/') ? '\0modal' : null, load: (id) => id === '\0modal' ? 'export default { render: () => null }' : null }
+const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom', plugins: [vue(), noModal],
+  server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+after(() => vite.close())
+const button = { props: ['disabled'], render() { return h('button', { disabled: this.disabled }, this.$slots.default()) } }
+async function page(path, props) {
+  const { default: screen } = await vite.ssrLoadModule(path)
+  const app = createSSRApp({ render: () => h(screen, props) })
+  app.component('UButton', button).component('Icon', { render: () => null })
+  return renderToString(app)
+}
+
+test('the name of a chosen ZIP cannot turn around or hide a part of itself', async () => {
+  const html = await page('/dashboard/ProjectFiles.vue', { form: { source: 'files', file: 'shop-\u202efdp.zip' }, model: { upload: { sent: 1, size: 2, state: 'sending' } } })
+  assert.match(html, /<strong[^>]*>shop-\ufffdfdp\.zip</)
+  assert(!html.includes('\u202e'))
+  assert((await page('/dashboard/ProjectFiles.vue', { form: { source: 'files', file: '' }, model: {} })).includes('Choose a ZIP archive'))
+})
+
+test('a PHP version can only be used once there is a site from files', async () => {
+  const runtimes = (sites) => page('/dashboard/PhpRuntimes.vue', { model: { rows: [{ version: '8.6', sites: [], state: 'available' }], sites } })
+  const none = await runtimes([])
+  assert.match(none, /<button disabled[^>]*>Use version</)
+  assert(none.includes('Create a PHP site from files first.'))
+  const some = await runtimes([{ id: '1', name: 'shop.test' }])
+  assert.match(some, /<button[^>]*>Use version</)
+  assert.doesNotMatch(some, /disabled[^>]*>Use version|Create a PHP site/)
+  assert.doesNotMatch(await page('/dashboard/PhpRuntimes.vue', { model: { loading: true, rows: [], sites: [] } }), /Create a PHP site/)
+})

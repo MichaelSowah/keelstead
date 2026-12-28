@@ -19,6 +19,7 @@ function close() {
   <div class="pad">
     <LockNotice :model="model" />
     <p>A site downloads its version by itself. This only makes the first deployment faster.</p>
+    <p v-if="model?.rows.length && !model.sites.length">Create a PHP site from files first.</p>
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading">Reading PHP runtimes…</p>
     <p v-else-if="model.error" role="alert" class="red">{{ model.error }}</p>
@@ -71,7 +72,7 @@ function close() {
                 <UButton
                   class="link"
                   variant="link"
-                  :disabled="!model || !!model.locked"
+                  :disabled="!model || !!model.locked || !model.sites.length"
                   @click="version = r.version"
                   >Use version</UButton
                 >
@@ -95,7 +96,6 @@ function close() {
           <option v-for="a in model.sites" :value="a.id">{{ a.name }}</option>
         </select></label
       >
-      <small v-if="!model.sites.length">Create a PHP site from files first.</small>
     </TaskDialog>
   </div>
 </template>
