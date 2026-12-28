@@ -522,6 +522,30 @@ func TestContinueWithTheSameFiles(t *testing.T) {
 	}
 }
 
+// A setup that stopped before it had a version names its files, also when their
+// check is gone.
+func TestCleanUpLeavesAnOpenSetup(t *testing.T) {
+	x := &deployLab{sourceLab: newSourceLab(t)}
+	form := x.filesForm(t, page("one", nil))
+	form.Domain = "shop.test"
+	x.pg.fail = func() error { return errors.New("no space") }
+	id := uuid.NewString()
+	if _, out := x.run(t, id, "setup", form); out.State != agent.Failed {
+		t.Fatal(out)
+	}
+	first := x.oneTree(t)
+	x.forget(t)
+	must(t, x.cleanVersions(t.Context()))
+	if got := x.oneTree(t); got != first {
+		t.Fatal(got)
+	}
+	x.pg.fail = nil
+	if _, out := x.run(t, id, "setup-continue", &management.Setup{Variables: form.Variables}); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	x.made(t, id)
+}
+
 // Other files need their own check and migration, even if those of the first ones
 // are done. The first ones can go on only while they are there.
 func TestContinueRepeatsForOtherFiles(t *testing.T) {

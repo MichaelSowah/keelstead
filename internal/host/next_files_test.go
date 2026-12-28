@@ -342,6 +342,10 @@ func TestContinueTakesSavedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.save(t, x.domain, site.CommandSet{Migration: &site.Command{Text: migrateLine, Limit: 5}, Files: []site.Command{newCache}})
+	x.list(t, x.domain, site.Folder{Path: "not/there"})
+	if _, _, err := x.ManagementDeployment(t.Context(), id, "setup-continue", management.Selection{Draft: uuid.NewString()}); planCode(err) != string(site.FoldersMissing) {
+		t.Fatal(err)
+	}
 	x.list(t, x.domain, site.Folder{Path: "bootstrap/cache"})
 	s := resume(nil, newCache.Text, versionRow("bootstrap/cache"))
 	if v := s.Active.Tree; s.Revision != 1 || v.Commands != site.EncodeCommands([]site.Command{newCache}) || v.Folders != site.EncodeFolders([]site.Folder{{Path: "bootstrap/cache"}}) {
