@@ -143,6 +143,43 @@ func TestTryFilesInStaging(t *testing.T) {
 	}
 }
 
+// Docker did not remove the version of a promotion or of the staging copy. The
+// next promotion and the next copy wait for that. Nobody can activate or discard
+// such a version, so nobody is told to.
+func TestPromotionWaitsForARemoval(t *testing.T) {
+	for _, where := range []string{"production", "staging"} {
+		x := newDeployLab(t)
+		x.SiteManager = x.forAgent()
+		prod := x.now()
+		x.staged(t)
+		x.stageOnline(t, management.Selection{Prepared: x.zipped(t, page("two", nil)).ID})
+		docker := &awayDocker{setupDocker: x.docker}
+		x.connect = func() (candidateEngine, error) { return docker, nil }
+		s, op, in := prod, "stage-promote", management.Selection{}
+		if where == "staging" {
+			s, op, in = x.stage(t), "stage-launch", management.Selection{Prepared: x.zipped(t, page("three", nil)).ID}
+		}
+		j, r := reviewDeployment(t, x.SiteManager, s, op, in)
+		docker.at = "web server"
+		if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Failed || planCode(agent.Refusal(out.Info)) != "removal_pending" {
+			t.Fatal(where, out)
+		}
+		for op, in := range map[string]management.Selection{"stage-promote": {}, "stage-prepare": {StageDomain: "other.test"}} {
+			if where == "staging" && op == "stage-prepare" {
+				continue // It does not look at the copy.
+			}
+			if _, _, err := x.ManagementDeployment(t.Context(), prod.ID, op, in); planCode(err) != "removal_pending" {
+				t.Errorf("%s, %s: %v", where, op, err)
+			}
+		}
+		// The next look after Docker came back removes it.
+		docker.at, docker.away = "", false
+		if _, _, err := x.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{}); err != nil {
+			t.Error(where, err)
+		}
+	}
+}
+
 // A promotion that cannot start its files or their commands ends with the
 // reason, and production goes on. Damaged files are found before the backup.
 func TestPromotionSaysWhatIsWrong(t *testing.T) {

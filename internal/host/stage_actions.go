@@ -52,6 +52,8 @@ func allocation(op string) bool { return op == "stage-create" || op == "stage-se
 // Report actionable blockers separately from a stale reviewed plan.
 func stagingBlocker(s site.Site) error {
 	switch {
+	case s.Candidate.Step == "removing":
+		return errRemoving
 	case s.Candidate.Open():
 		if s.EnvironmentName == "staging" {
 			return agent.Refusal("stage_candidate_pending")
