@@ -9,6 +9,7 @@ import {
   repositoryProblem,
   projectProblem
 } from './project.js'
+import { asText } from '../src/files.ts'
 import RepositoryFields from './RepositoryFields.vue'
 import FileCheck from './FileCheck.vue'
 const props = defineProps({ form: Object, model: Object, update: Boolean })
@@ -61,7 +62,7 @@ function choose(e) {
       : file.size > 100 * 1048576
         ? 'Choose a ZIP of at most 100 MiB.'
         : ''
-  invalid.value = wrong && file.name + ' · ' + wrong
+  invalid.value = wrong && asText(file.name, 255) + ' · ' + wrong
   if (!invalid.value) {
     if (u.value) emit('cancelUpload')
     emit('upload', file)
@@ -109,7 +110,7 @@ function choose(e) {
         </template>
         <template v-else>
           <label class="flowUpload"
-            ><Icon name="cloud-upload" :size="24" /><strong>{{ form.file || 'Choose a ZIP archive' }}</strong
+            ><Icon name="cloud-upload" :size="24" /><strong>{{ asText(form.file, 255) || 'Choose a ZIP archive' }}</strong
             ><input type="file" accept=".zip" aria-label="Choose ZIP archive" @change="choose"
           /></label>
           <small>Up to 100 MiB. Sent only to your server. Removed after 24 hours if you do not use it.</small>
@@ -177,7 +178,12 @@ function choose(e) {
   cursor: pointer;
 }
 .commitList input {
+  flex: none;
   accent-color: var(--action);
+}
+.commitList span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .filesForm fieldset {
   min-width: 0;
