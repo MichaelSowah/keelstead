@@ -6,6 +6,7 @@ package inventory
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -257,7 +258,14 @@ func TestMigrationBelongsToFiles(t *testing.T) {
 	// The same command, applied by another commit in production, conflicts.
 	other, err := begin(prod, "b")
 	workerCheck(t, err)
+	// Until a migration ends, the clean-up leaves its files.
+	if open, err := s.OpenTrees(t.Context()); err != nil || !slices.Equal(open, []string{digestOf("b")}) {
+		t.Fatal(open, err)
+	}
 	workerCheck(t, s.FinishCommand(other, 0))
+	if open, err := s.OpenTrees(t.Context()); err != nil || len(open) != 0 {
+		t.Fatal(open, err)
+	}
 	if _, err = s.ReconcileMigrations(prod, stage); err == nil || !strings.Contains(err.Error(), "conflicting") {
 		t.Fatal(err)
 	}
