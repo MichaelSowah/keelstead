@@ -50,6 +50,12 @@ func Root() (Service, error) {
 }
 
 func ask(ctx context.Context, args ...string) ([]byte, error) {
+	// Ubuntu starts the service at the first connection and makes this empty
+	// folder then. Without it, the service does not even show its settings.
+	const folder = "/run/sshd"
+	if os.Mkdir(folder, 0755) == nil {
+		_ = os.Chmod(folder, 0755)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	var out, errs bytes.Buffer

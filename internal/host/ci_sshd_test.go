@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -271,7 +272,9 @@ func TestRealSSHSettings(t *testing.T) {
 		t.Skip("needs scripts/acceptance/ci-keys.sh")
 	}
 	command(t, "", "ssh-keygen", "-A")
-	must(t, os.MkdirAll("/run/sshd", 0755))
+	// As after a start of the server, before the first connection.
+	must(t, os.Remove("/run/sshd"))
+	defer syscall.Umask(syscall.Umask(0077))
 	const conf = "/etc/ssh/sshd_config.d/00-case.conf"
 	defer os.Remove(conf)
 	service, err := sshkeys.Root()
@@ -299,5 +302,8 @@ func TestRealSSHSettings(t *testing.T) {
 		if got := sshProblem(service.Look(t.Context()).Problem); got != c.want {
 			t.Errorf("%q: %q, want %q", c.config, got, c.want)
 		}
+	}
+	if info, err := os.Lstat("/run/sshd"); err != nil || info.Mode() != os.ModeDir|0755 {
+		t.Error("not the folder that the service makes itself", info, err)
 	}
 }
