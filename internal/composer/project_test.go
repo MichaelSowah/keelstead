@@ -33,8 +33,8 @@ func TestReadProject(t *testing.T) {
 		{"name":"acme/one","version":"v1","dist":{"type":"zip","url":"https://api.github.com/repos/acme/one/zipball/1","shasum":""},"source":{"type":"git","url":"https://git.example.org/acme/one.git"}},
 		{"name":"acme/two","dist":{"type":"zip","url":"https://user:pw@files.example.com:443/two.zip","shasum":"da39a3ee5e6b4b0d3255bfef95601890afd80709","mirrors":[{"url":"https://mirror.example.com/%package%.zip","preferred":true}]}},
 		{"name":"acme/meta","type":"metapackage"},
-		{"name":"acme/plugin","type":"composer-plugin","dist":{"type":"path","url":"./packages/plugin/"}},
-		{"name":"acme/file","dist":{"type":"zip","url":"artifacts/file.zip"}}
+		{"name":"acme/plugin","type":"composer-plugin","dist":{"type":"path","url":"./packages/plugin/"},"transport-options":{"symlink":false,"relative":true}},
+		{"name":"acme/file","dist":{"type":"zip","url":"artifacts/file.zip"},"transport-options":[]}
 	],"packages-dev":[{"name":"dev/only","type":"composer-plugin","source":{"type":"git","url":"https://dev.example.com/x"}}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestReadProject(t *testing.T) {
 
 // PHP writes an empty list where an object is empty.
 func TestReadEmptyParts(t *testing.T) {
-	p, err := Read([]byte(`{"scripts":[],"config":[],"repositories":{"private":{"type":"composer","url":"https://repo.example.com"}}}`), []byte(`{"packages":[],"packages-dev":[],"platform":[]}`))
+	p, err := Read([]byte(`{"scripts":[],"config":{"disable-tls":false},"repositories":{"private":{"type":"composer","url":"https://repo.example.com"}}}`), []byte(`{"packages":[],"packages-dev":[],"platform":[]}`))
 	if err != nil || p.Packages != 0 || !slices.Equal(p.Named, []string{"repo.example.com"}) {
 		t.Fatal(p, err)
 	}
@@ -66,6 +66,11 @@ func TestReadRefuses(t *testing.T) {
 		lock []byte
 		want Refusal
 	}{
+		"no TLS":          {`{"config":{"disable-tls":true}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
+		"no TLS, as text": {`{"config":{"disable-tls":"true"}}`, lock(""), Refusal{Code: Failed, Reason: "disable-tls"}},
+		"options":         {`{}`, lock(`{"name":"acme/x","dist":{"type":"zip","url":"https://a.example.com/x"},"transport-options":{"ssl":{"verify_peer":false}}}`), Refusal{Code: Failed, Package: "acme/x", Reason: "transport-options"}},
+		"local options":   {`{}`, lock(`{"name":"acme/x","dist":{"type":"path","url":"x"},"transport-options":{"symlink":true,"http":{}}}`), Refusal{Code: Failed, Package: "acme/x", Reason: "transport-options"}},
+		"Symfony":         {`{}`, lock(`{"name":"Symfony/runtime","type":"composer-plugin","dist":{"type":"zip","url":"https://a.example.com/x"}}`), Refusal{Code: Failed, Package: "Symfony/runtime", Reason: "vendor folder"}},
 		"git only":        {`{}`, lock(`{"name":"acme/tool","source":{"type":"git","url":"https://github.com/acme/tool"}}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
 		"null dist":       {`{}`, lock(`{"name":"acme/tool","dist":null}`), Refusal{Code: NeedsGit, Package: "acme/tool"}},
 		"http":            {`{}`, lock(zip("http://files.example.com/x.zip")), Refusal{Code: HostBlocked, Host: "files.example.com", Package: "acme/x"}},
@@ -88,7 +93,7 @@ func TestReadRefuses(t *testing.T) {
 	} {
 		_, err := Read([]byte(c.json), c.lock)
 		var got *Refusal
-		if !errors.As(err, &got) || got.Code != c.want.Code || got.Host != c.want.Host || got.Package != c.want.Package || got.Error() == "" {
+		if !errors.As(err, &got) || got.Code != c.want.Code || got.Host != c.want.Host || got.Package != c.want.Package || !strings.Contains(got.Reason, c.want.Reason) || got.Error() == "" {
 			t.Errorf("%s: %+v", name, err)
 		}
 	}
@@ -177,10 +182,21 @@ func TestExplain(t *testing.T) {
 		"full":         {"file_put_contents(): Write of 8192 bytes failed with errno=28 No space left on device", TooLarge, ""},
 		"other":        {"Your lock file does not contain a compatible set of packages.", Failed, ""},
 		"ignored":      {"Filter list data could not be fetched from some sources (ignored per policy.ignore-unreachable); matches may be incomplete:\n  - curl error 6 while downloading https://repo.packagist.org/packages.json: Could not resolve host: repo.packagist.org\nThe 'https://repo.example.com/x.zip' URL required authentication (HTTP 401).", PackageAccess, "repo.example.com"},
+		"no host":      {"Failed to connect to <script>alert(1)</script> port 8443 after 1 ms: x", Failed, ""},
+		"no host, 443": {"Failed to connect to a_b/../c port 443 after 1 ms: x", Failed, ""},
+		"IPv6":         {"Failed to connect to 2606:4700::50 port 8443 after 1 ms: x", HostBlocked, "[2606:4700::50]:8443"},
 		"not a name":   {"Could not resolve host: <script>", Failed, ""},
 	} {
 		if r := Explain(c.out); r.Code != c.code || r.Host != c.host || r.Error() == "" {
 			t.Errorf("%s: %+v", name, r)
+		}
+	}
+}
+
+func TestCheckSecret(t *testing.T) {
+	for secret, ok := range map[string]bool{"": false, "1234567": false, "ééééééé": false, "12345678": true, "ghp_0123456789": true} {
+		if err := CheckSecret([]byte(secret)); (err == nil) != ok {
+			t.Errorf("%q: %v", secret, err)
 		}
 	}
 }

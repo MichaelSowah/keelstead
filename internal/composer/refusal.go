@@ -5,10 +5,13 @@ package composer
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The codes of a Refusal, as the dashboard knows them.
@@ -133,7 +136,7 @@ func Platform(out []byte, code int) error {
 
 var (
 	unresolved = regexp.MustCompile(`Could not resolve(?: host)?: ([A-Za-z0-9.-]+)`)
-	closed     = regexp.MustCompile(`Failed to connect to (\S+) port ([0-9]+)`)
+	closed     = regexp.MustCompile(`Failed to connect to (\S+) port ([0-9]{1,5})\b`)
 	noRight    = regexp.MustCompile(`(?:The '(https://[^']+)' URL (?:required authentication|could not be accessed)|Invalid credentials(?: \(HTTP [0-9]+\))? for '(https://[^']+)')`)
 	noLogin    = regexp.MustCompile(`Could not authenticate against ([A-Za-z0-9.-]+)`)
 	notFound   = regexp.MustCompile(`"https://api\.github\.com/repos/[^"]+" file could not be downloaded \(HTTP/[0-9.]+ 404`)
@@ -161,9 +164,17 @@ func Explain(out string) *Refusal {
 		}
 	}
 	for _, m := range closed.FindAllStringSubmatch(out, -1) {
-		if name := strings.ToLower(m[1]); m[2] != "443" {
+		name := strings.ToLower(m[1])
+		a, err := netip.ParseAddr(strings.Trim(name, "[]"))
+		switch number := err == nil && a.Zone() == ""; {
+		case !number && !ValidHost(name):
+			continue // A server can write anything.
+		case number && a.Is6():
+			name = "[" + a.String() + "]"
+		}
+		if m[2] != "443" {
 			return &Refusal{Code: HostBlocked, Host: name + ":" + m[2], Reason: "only port 443 is open"}
-		} else if !ValidHost(name) {
+		} else if err == nil {
 			return &Refusal{Code: HostBlocked, Host: name, Reason: "a host needs a full name"}
 		}
 	}
@@ -179,6 +190,18 @@ func Explain(out string) *Refusal {
 		return &Refusal{Code: PackageAccess, Host: "github.com"}
 	}
 	return &Refusal{Code: Failed}
+}
+
+// MinSecret is the shortest access secret in bytes. A shorter text would be
+// found in ordinary files and output.
+const MinSecret = 8
+
+// CheckSecret says whether an access secret of Composer can be saved and used.
+func CheckSecret(secret []byte) error {
+	if utf8.RuneCount(secret) < MinSecret {
+		return errors.New("an access secret for Composer needs at least 8 characters")
+	}
+	return nil
 }
 
 // SecretHost is the host whose access secret Composer uses for another one. It

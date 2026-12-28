@@ -35,10 +35,8 @@ import (
 const (
 	workBytes = 1 << 30
 	// workFiles is above the limit of a project, so that this one is met first.
-	workFiles = 2 * tree.MaxFiles
-	keptBytes = 500 << 20
-	// A shorter text would be found in ordinary files.
-	minSecret      = 8
+	workFiles      = 2 * tree.MaxFiles
+	keptBytes      = 500 << 20
 	keptDownloads  = "packages"
 	programMaximum = 16 << 20
 )
@@ -415,7 +413,7 @@ func (f *finder) Write(p []byte) (int, error) {
 	f.rest = append(f.rest, p...)
 	for _, s := range f.secrets {
 		longest = max(longest, len(s))
-		if len(s) >= minSecret && bytes.Contains(f.rest, []byte(s)) {
+		if len(s) >= composer.MinSecret && bytes.Contains(f.rest, []byte(s)) {
 			f.found = true
 		}
 	}

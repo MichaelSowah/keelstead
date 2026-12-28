@@ -334,6 +334,10 @@ func (j *packageJob) withOutput(f *composer.Refusal, r engine.PackageResult) *co
 // failed says why a run of Composer ended with an error.
 func (j *packageJob) failed(r engine.PackageResult) *composer.Refusal {
 	f := composer.Explain(r.Raw)
+	// A package host can write the secret it got where a name is expected.
+	if text := strings.ToLower(f.Host + "\n" + f.Reason); slices.ContainsFunc(j.secrets(), func(s string) bool { return strings.Contains(text, strings.ToLower(s)) }) {
+		f = &composer.Refusal{Code: composer.Failed}
+	}
 	if r.OutOfMemory {
 		f = &composer.Refusal{Code: composer.TooLarge, What: "memory"}
 	}
@@ -507,10 +511,16 @@ func (j *packageJob) saved(ctx context.Context, host string) (packageAccess, boo
 		return a, true, nil
 	}
 	a, ok, err := j.in.Hosts(ctx, host)
-	if err == nil && ok {
-		j.access[host] = a
+	if err != nil || !ok {
+		return a, false, err
 	}
-	return a, ok, err
+	j.access[host] = a // So that it is overwritten in every case.
+	if len(a.Secret) > 0 {
+		if err = composer.CheckSecret(a.Secret); err != nil {
+			return a, false, &composer.Refusal{Code: composer.Failed, Host: host, Reason: "the access secret for " + host + " cannot be used: " + err.Error()}
+		}
+	}
+	return a, true, nil
 }
 
 // secrets lists every form in which a secret can appear.
@@ -645,7 +655,7 @@ func refused(err error) error {
 }
 
 func holds(text string, secrets []string) bool {
-	return slices.ContainsFunc(secrets, func(s string) bool { return len(s) >= minSecret && strings.Contains(text, s) })
+	return slices.ContainsFunc(secrets, func(s string) bool { return len(s) >= composer.MinSecret && strings.Contains(text, s) })
 }
 
 // packageSpace checks the disk of the server before something large is written.

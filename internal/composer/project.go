@@ -30,6 +30,17 @@ var program []byte
 
 const maxHosts = 100
 
+// essential are plugins without which a site cannot start: they write files
+// that the framework loads at once, or put its core outside vendor. Every other
+// plugin is only skipped, and named.
+var essential = map[string]string{
+	"symfony/runtime":                     "it writes vendor/autoload_runtime.php, which Symfony starts with",
+	"typo3/cms-composer-installers":       "it writes the list of packages that TYPO3 starts with",
+	"drupal/core-composer-scaffold":       "it puts the files of Drupal into the web folder",
+	"johnpbloch/wordpress-core-installer": "it puts WordPress into a folder of its own",
+	"roots/wordpress-core-installer":      "it puts WordPress into a folder of its own",
+}
+
 // Project is what Keelstead has to know before Composer runs.
 type Project struct {
 	// Packages is how many are installed, without those for development.
@@ -120,6 +131,9 @@ func Read(project, lock []byte) (p Project, err error) {
 	if dir := fields(root["config"]).text("vendor-dir"); dir != "" && path.Clean(dir) != "vendor" {
 		return p, &Refusal{Code: Failed, Reason: "composer.json puts the packages into another folder than vendor; send them with the project"}
 	}
+	if v := string(fields(root["config"])["disable-tls"]); v != "" && v != "false" {
+		return p, &Refusal{Code: Failed, Reason: "composer.json switches off the protection of downloads with config.disable-tls; remove that setting"}
+	}
 	scripts := fields(root["scripts"])
 	for _, name := range events {
 		if v := string(scripts[name]); v != "" && v != "[]" && v != `""` && v != "null" {
@@ -156,6 +170,16 @@ func Read(project, lock []byte) (p Project, err error) {
 			return p, &Refusal{Code: Failed, Reason: "composer.lock has a package without a valid name"}
 		}
 		p.Packages++
+		if why := essential[strings.ToLower(pkg)]; why != "" {
+			return p, &Refusal{Code: Failed, Package: pkg, Reason: "the site cannot start without the plugin " + pkg + ", because " + why + ". Plugins do not run here. Run composer install --no-dev on your computer and send the project with its vendor folder"}
+		}
+		// A package from a folder has these two. All others change how a
+		// download is checked or what is sent with it.
+		for option := range fields(o["transport-options"]) {
+			if option != "symlink" && option != "relative" {
+				return p, &Refusal{Code: Failed, Package: pkg, Reason: "composer.lock has transport-options for the package " + pkg + ", which change how it is downloaded; remove the options of its repository in composer.json and run composer update"}
+			}
+		}
 		kind := o.text("type")
 		if kind == "composer-plugin" || kind == "composer-installer" {
 			plugins[pkg] = true

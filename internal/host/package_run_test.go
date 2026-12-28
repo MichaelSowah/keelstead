@@ -291,6 +291,21 @@ func TestPackagesRefused(t *testing.T) {
 				return engine.PackageResult{Code: 1, Raw: "The 'https://files.example.com/x.zip' URL required authentication (HTTP 401)."}
 			}
 		}, func(r *composer.Refusal) bool { return r.Host == "files.example.com" }},
+		"short secret": {composer.Failed, func(c *composerTest, f map[string]string) {
+			c.allowed["files.example.com"] = packageAccess{Secret: []byte("1234567")}
+			c.fake.run = func(engine.PackageRun, string) engine.PackageResult { t.Error("it ran"); return engine.PackageResult{} }
+		}, func(r *composer.Refusal) bool {
+			return strings.Contains(r.Reason, "files.example.com") && strings.Contains(r.Reason, "8 characters") && !strings.Contains(r.Reason, "1234567")
+		}},
+		// A package host can write a secret it got into its answer.
+		"secret as a host": {composer.Failed, func(c *composerTest, f map[string]string) {
+			c.allowed["files.example.com"] = packageAccess{Secret: []byte("A-long-secret")}
+			c.fake.run = func(engine.PackageRun, string) engine.PackageResult {
+				return engine.PackageResult{Code: 1, Raw: "Could not resolve host: A-long-secret.example.net", Output: "[redacted]"}
+			}
+		}, func(r *composer.Refusal) bool {
+			return r.Host == "" && !strings.Contains(fmt.Sprint(*r), "long-secret")
+		}},
 		"redirect": {composer.HostBlocked, func(c *composerTest, f map[string]string) {
 			c.names["cdn.example.net"] = "93.184.215.13"
 			c.fake.run = func(engine.PackageRun, string) engine.PackageResult {
