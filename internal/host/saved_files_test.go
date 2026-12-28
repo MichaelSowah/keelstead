@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 	h := newFilesLab(t)
 	h.with(t, "plain.test")
 	old, now := commitOf(t, h.SiteManager, "one", cacheOnly...), commitOf(t, h.SiteManager, "two", cacheOnly...)
+	old.Image = stageRepo + "@sha256:" + strings.Repeat("d", 64)
 	h.deploy(old)
 	s := h.deploy(now)
 	second := h.other(t, "second.test")
@@ -74,11 +76,14 @@ func TestRestoreFilesOnNewServer(t *testing.T) {
 	if _, err = os.Lstat(target.host.treeRoot()); !errors.Is(err, os.ErrNotExist) || len(plan.WithoutFiles) != 0 {
 		t.Fatal("the preview changed the server", err, plan.WithoutFiles)
 	}
-	h.docker.creates = 0
+	h.docker.creates, h.docker.pulls = 0, 0
 	plan, err = run(plan.Confirmation)
 	must(t, err)
 	if len(plan.NotStarted) != 0 || h.docker.creates != 3 {
 		t.Fatal(plan.NotStarted, h.docker.creates)
+	}
+	if h.docker.pulls != 2 { // The one of plain.test, and one for both others.
+		t.Fatal("needs an image of a version that is not in the backup", h.docker.pulls)
 	}
 	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), now.Tree.Files); err != nil {
 		t.Fatal(err)
@@ -141,6 +146,57 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	if _, err = tree.Verify(t.Context(), target.host.treeRoot(), r.Tree.Files); err != nil {
 		t.Fatal("its files are not there", err)
 	}
+}
+
+// Whoever stops a restore stops all of it.
+func TestRestoreStoppedInACommand(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.fileCommands = func(context.Context, *inventory.Store, fileRun) error { return nil }
+	r := commitOf(t, h.SiteManager, "one", cacheOnly...)
+	r.Tree.Commands = site.EncodeCommands([]site.Command{{Text: "php artisan optimize", Limit: 5}})
+	h.deploy(r)
+	b, _, data := openBackup(t, h.SiteManager, h.key, "")
+	target, _ := newServer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	target.tools.fileCommands = func(ctx context.Context, _ *inventory.Store, _ fileRun) error { cancel(); return ctx.Err() }
+	target, run := target.withRestore(t, h.SiteManager, b.ID, data)
+	plan, err := run("")
+	must(t, err)
+	path := filepath.Join(t.TempDir(), "restore.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	if plan, err = target.Restore(ctx, b.ID, path, plan.Confirmation, bytes.NewReader(read(t, h.host.key()))); !errors.Is(err, context.Canceled) || len(plan.NotStarted) != 0 {
+		t.Fatal(plan.NotStarted, err)
+	}
+	if _, err = target.recorded(h.domain); err == nil {
+		t.Fatal("restored in spite of that")
+	}
+}
+
+// Many small files need more than their content. Files that are there need nothing.
+func TestTreesFit(t *testing.T) {
+	h := newFilesLab(t)
+	r := commitOf(t, h.SiteManager, "one", cacheOnly...)
+	list, err := tree.Read(h.host.treeRoot(), r.Tree.Files)
+	must(t, err)
+	tmp := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(tmp, "files"), 0700))
+	f, err := os.Create(backup.FilesPath(tmp, r.Tree.Files))
+	must(t, err)
+	defer f.Close()
+	must(t, tree.Save(t.Context(), h.host.treeRoot(), r.Tree.Files, f))
+	fits := func(m SiteManager, room int64) error {
+		ctx := backup.WithCapacityProbe(t.Context(), func(string) (backup.Capacity, error) {
+			return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + room)}, nil
+		})
+		return m.host.treesFit(ctx, tmp, map[string]backup.Environment{"a": {Files: r.Tree.Files}, "b": {Files: r.Tree.Files}, "c": {}})
+	}
+	need := list.Bytes + int64(len(list.Entries))*fileCost
+	other := newFilesLab(t).SiteManager
+	must(t, fits(other, need))
+	if err = fits(other, need-1); err == nil {
+		t.Fatal("no room for the entries")
+	}
+	must(t, fits(h.SiteManager, -1<<20))
 }
 
 func TestBackupOfDamagedFiles(t *testing.T) {
@@ -285,6 +341,9 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	h := newFilesLab(t)
 	release := commitOf(t, h.SiteManager, "one", cacheOnly...)
 	h.deploy(release)
+	h.tools.partial = true
+	zip, _, unnamed := openBackup(t, h.SiteManager, h.key, h.domain)
+	h.tools.partial = false
 	source := site.Source{Repository: "acme/shop", Branch: "main", Folder: "app"}
 	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 		s, err := db.Site(h.domain)
@@ -307,6 +366,11 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	}
 	older := setupHostLab(t, 32)
 	if _, err := restore(older.SiteManager, t.Context(), r.ID, path, ""); !errors.Is(err, site.FilesUpgrade) {
+		t.Fatal("restored files into an older inventory", err)
+	}
+	sent := filepath.Join(t.TempDir(), "zip.tar") // A site without a repository.
+	must(t, os.WriteFile(sent, unnamed, 0600))
+	if _, err := restore(older.SiteManager, t.Context(), zip.ID, sent, ""); !errors.Is(err, agent.Refusal(site.FilesUpgrade)) {
 		t.Fatal("restored files into an older inventory", err)
 	}
 	target := newFilesLab(t)
@@ -349,5 +413,59 @@ func TestRestoreOneSiteFromFiles(t *testing.T) {
 	fresh := newFilesLab(t)
 	if _, err = restore(fresh.SiteManager, t.Context(), r.ID, path, ""); !errors.Is(err, agent.Refusal(site.FilesUnsaved)) {
 		t.Fatal(err)
+	}
+}
+
+// The inventory of a backup is input. A bad source goes no further.
+func TestRestoreOneSiteWithBadRecords(t *testing.T) {
+	for name, change := range map[string]string{
+		"repository": "UPDATE file_sources SET repository='../../etc'",
+		"branch":     "UPDATE file_sources SET branch='--upload-pack=x'",
+		"folder":     "UPDATE file_sources SET folder='../other'",
+	} {
+		h := newFilesLab(t)
+		h.tools.partial = true
+		h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
+		must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+			s, err := db.Site(h.domain)
+			must(t, err)
+			return db.SaveSource(s, site.Source{Repository: "acme/shop", Branch: "main", Folder: "app"}, site.Source{})
+		}))
+		raw, err := sql.Open("sqlite", h.host.database())
+		must(t, err)
+		_, err = raw.Exec(change)
+		must(t, errors.Join(err, raw.Close()))
+		r, _, data := openBackup(t, h.SiteManager, h.key, h.domain)
+		path := filepath.Join(t.TempDir(), "site.tar")
+		must(t, os.WriteFile(path, data, 0600))
+		target := newFilesLab(t)
+		if _, err = target.RestoreSite(t.Context(), r.ID, path, "copy.test", "", bytes.NewReader(read(t, h.host.key()))); err == nil {
+			t.Error("accepted another", name)
+		}
+	}
+}
+
+// A stopped site comes back stopped and without a version, so without files.
+func TestRestoreOneStoppedSite(t *testing.T) {
+	h := newFilesLab(t)
+	h.tools.partial = true
+	h.deploy(commitOf(t, h.SiteManager, "one", cacheOnly...))
+	must(t, h.Lifecycle(t.Context(), h.domain, "stop", h.now().Revision))
+	r, _, data := openBackup(t, h.SiteManager, h.key, h.domain)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	target := newFilesLab(t)
+	restore := func(confirm string) (ImportPlan, error) {
+		return target.RestoreSite(t.Context(), r.ID, path, "copy.test", confirm, bytes.NewReader(read(t, h.host.key())))
+	}
+	plan, err := restore("")
+	must(t, err)
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	if back, err := target.recorded("copy.test"); err != nil || back.Revision != 0 {
+		t.Fatal(back, err)
+	}
+	if trees, _, err := tree.Trees(target.host.treeRoot()); err != nil || len(trees) != 0 {
+		t.Fatal(trees, err)
 	}
 }
