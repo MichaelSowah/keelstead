@@ -1,6 +1,6 @@
 # Made by Keelstead for @DOMAIN@. Save it as @PATH@.
 # It contains no secret. The build files belong in the folder .keelstead/ci.
-name: Deploy to Keelstead
+name: Deploy to @DOMAIN@
 on:
   push:
   workflow_dispatch:
@@ -14,6 +14,8 @@ concurrency:
 env:
   # The branch that deploys.
   BRANCH_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+  # These jobs have no environment, so their variables belong to the repository.
+  # Several sites can come from one, and each name contains the site.
   TAG: ${{ vars.IMAGE_REPOSITORY@SITE@ }}:ci-${{ github.run_id }}-${{ github.run_attempt }}
   APP_DIR: ${{ vars.APP_DIR@SITE@ || '.' }}
   RUNTIME: ${{ vars.RUNTIME@SITE@ || '@RUNTIME@' }}
@@ -96,15 +98,15 @@ jobs:
       - name: Deploy the image and check the answer
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
-          HOST: ${{ vars.DEPLOY_HOST@SITE@ }}
-          PORT: ${{ vars.DEPLOY_PORT@SITE@ || '22' }}
-          KEY: ${{ secrets.DEPLOY_KEY@SITE@ }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@SITE@ }}
+          HOST: ${{ vars.DEPLOY_HOST@ENDING@ }}
+          PORT: ${{ vars.DEPLOY_PORT@ENDING@ || '22' }}
+          KEY: ${{ secrets.DEPLOY_KEY@ENDING@ }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@ENDING@ }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
-          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@SITE@ and DEPLOY_PORT@SITE@."
-          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@."
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@ENDING@ and DEPLOY_PORT@ENDING@."
+          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@ in @WHERE@."
           [[ $IMAGE =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]] || fail "The build gave no image."
           umask 077
           tmp=$(mktemp -d)
@@ -128,7 +130,7 @@ jobs:
             jq -e --arg image "$IMAGE" --argjson old "$revision" \
               '.image==$image and .revision==($old+1) and (.job|length>0)' "$tmp/answer" > /dev/null
           }
-          ask status || fail "Keelstead did not answer. Check DEPLOY_HOST@SITE@, DEPLOY_PORT@SITE@, DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@."
+          ask status || fail "Keelstead did not answer. Check DEPLOY_HOST@ENDING@, DEPLOY_PORT@ENDING@, DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@."
           revision=$(jq -er '.revision|numbers' "$tmp/answer")
           if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
           code=0

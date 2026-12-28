@@ -120,8 +120,9 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // Kind is image or files. Files are the build files that the workflow for
 // images needs. Values, Workflow and WorkflowPath are for the environment at
 // GitHub that Environment names. GitHub can hand out its secrets to one branch
-// only, but has it for private repositories only on some plans. Repository is
-// the same for a repository without environments. WorkflowReason says why there
+// only, but has it for private repositories only on some plans. A value whose
+// name contains the site belongs to the repository in both forms, because the
+// build reads it. Repository is the same for a repository without environments. WorkflowReason says why there
 // is no workflow: project_folder.
 //
 // Branch is the one that the workflow deploys. Empty is the default branch of

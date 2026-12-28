@@ -27,8 +27,8 @@ func TestFilesWorkflow(t *testing.T) {
 	if !ok || regexp.MustCompile(`@[A-Z]+@`).MatchString(text) || strings.Contains(text, "PRIVATE KEY") {
 		t.Fatal(ok, text)
 	}
-	if phpShop.Path() != ".github/workflows/keelstead-shop.example.yml" || !strings.Contains(text, phpShop.Path()[len(".github/workflows/"):]) {
-		t.Fatal(phpShop.Path())
+	if Path(phpShop.Domain) != ".github/workflows/keelstead-shop.example.yml" || !strings.Contains(text, Path(phpShop.Domain)[len(".github/workflows/"):]) {
+		t.Fatal(Path(phpShop.Domain))
 	}
 	top := phpShop
 	top.Folder = ""
@@ -137,21 +137,21 @@ func TestRepositoryWorkflow(t *testing.T) {
 		text, ok := one.Workflow()
 		one.InRepository = true
 		other, ok2 := one.Workflow()
-		if out["image"] = [2]string{text, other}; !ok || !ok2 || one.Path() != ".github/workflows/keelstead-"+domain+".yml" || !strings.Contains(other, one.Path()) {
-			t.Fatal(one.Path())
+		if out["image"] = [2]string{text, other}; !ok || !ok2 || Path(domain) != ".github/workflows/keelstead-"+domain+".yml" || !strings.Contains(text, Path(domain)) || !strings.Contains(other, Path(domain)) {
+			t.Fatal(Path(domain))
 		}
 		text, ok = two.Workflow()
 		two.InRepository = true
 		other, ok2 = two.Workflow()
-		if out["files"] = [2]string{text, other}; !ok || !ok2 || two.Path() != one.Path() {
-			t.Fatal(two.Path())
+		if out["files"] = [2]string{text, other}; !ok || !ok2 || !strings.Contains(text, Path(domain)) || !strings.Contains(other, Path(domain)) {
+			t.Fatal(Path(domain))
 		}
 		return out
 	}
 	forms := both("shop.example")
 	for kind, f := range forms {
 		var w workflow
-		if err := yaml.Unmarshal([]byte(f[0]), &w); err != nil || w.Jobs["deploy"].Environment != map[string]string{"image": "production", "files": "shop.example"}[kind] {
+		if err := yaml.Unmarshal([]byte(f[0]), &w); err != nil || w.Jobs["deploy"].Environment != "shop.example" {
 			t.Error(kind, err, w.Jobs["deploy"].Environment)
 		}
 		w = workflow{}
@@ -162,16 +162,20 @@ func TestRepositoryWorkflow(t *testing.T) {
 		if len(list) < 4 || len(list) != len(names(f[0])) {
 			t.Error(kind, list)
 		}
-		for i, name := range list {
-			if name != Name(names(f[0])[i], "shop.example", true) || !strings.HasSuffix(name, "_SHOP_EXAMPLE") {
-				t.Error(kind, name)
+		// Only the job that deploys reads the environment. What the others read
+		// belongs to the repository in both forms.
+		build, _, _ := strings.Cut(f[0], "\n  deploy:")
+		for i, name := range names(f[0]) {
+			own := i < len(names(build))
+			if list[i] != Name(strings.TrimSuffix(name, "_SHOP_EXAMPLE"), "shop.example", true) || strings.HasSuffix(name, "_SHOP_EXAMPLE") != own {
+				t.Error(kind, name, list[i])
 			}
 		}
 		// Without the names and the place, both are the same text.
 		same := func(text string) string {
 			text = strings.ReplaceAll(text, "_SHOP_EXAMPLE", "")
 			text = regexp.MustCompile(`(?m)^    (# Everybody .*|environment: .*)\n`).ReplaceAllString(text, "")
-			return strings.NewReplacer("keelstead-shop.example.yml", "keelstead.yml", " in the environment shop.example.", ".", " in the repository.", ".").Replace(text)
+			return strings.NewReplacer(" in the environment shop.example.", ".", " in the repository.", ".").Replace(text)
 		}
 		if same(f[0]) != same(f[1]) {
 			t.Errorf("%s: the two forms differ\n%s\n%s", kind, same(f[0]), same(f[1]))
@@ -190,6 +194,22 @@ func TestRepositoryWorkflow(t *testing.T) {
 				t.Error(kind, "shares", name)
 			}
 		}
+	}
+	// In environments they share none of what the build reads, and each has its
+	// own file and environment.
+	one, two := shop, shop
+	two.Domain = "other.example"
+	first, _ := one.Workflow()
+	second, _ := two.Workflow()
+	build, _, _ := strings.Cut(first, "\n  deploy:")
+	other, _, _ := strings.Cut(second, "\n  deploy:")
+	for _, name := range names(other) {
+		if slices.Contains(names(build), name) {
+			t.Error("two builds share", name)
+		}
+	}
+	if Path(one.Domain) == Path(two.Domain) || !strings.Contains(second, "environment: 'other.example'") || !strings.Contains(first, "name: Deploy to shop.example\n") {
+		t.Error("two sites with images share a file, an environment or a name")
 	}
 	valid, seen := regexp.MustCompile(`^DEPLOY_KEY_[A-Z0-9_]+$`), map[string]string{}
 	for _, domain := range []string{"a-b.example", "a.b.example", "a--b.example", "ab.example", "1.a.example", "xn--a-b.example", "xn-a--b.example"} {

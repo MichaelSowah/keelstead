@@ -41,23 +41,19 @@ func Name(name, domain string, inRepository bool) string {
 }
 
 // place fills in where GitHub keeps the values, the same way for each workflow.
-func place(text, path, domain, environment string, inRepository bool) string {
-	line, where := "environment: '"+environment+"'", "the environment "+environment
+// Only the job that deploys has an environment. What the others read always
+// belongs to the repository.
+func place(text, domain string, inRepository bool) string {
+	line, where := "environment: '"+domain+"'", "the environment "+domain
 	if inRepository {
 		line, where = "# Everybody who can push a branch can read these secrets.", "the repository"
 	}
-	return strings.NewReplacer("@PATH@", path, "@SITE@", Name("", domain, inRepository), "@PLACE@", line, "@WHERE@", where).Replace(text)
+	return strings.NewReplacer("@PATH@", Path(domain), "@SITE@", Name("", domain, true), "@ENDING@", Name("", domain, inRepository), "@PLACE@", line, "@WHERE@", where).Replace(text)
 }
 
-func pathOf(domain string) string { return ".github/workflows/keelstead-" + domain + ".yml" }
-
-// Path is where GitHub looks for the workflow.
-func (v Image) Path() string {
-	if v.InRepository {
-		return pathOf(v.Domain)
-	}
-	return ".github/workflows/keelstead.yml"
-}
+// Path is where GitHub looks for the workflow. Several sites can come from one
+// repository, so each has its own file.
+func Path(domain string) string { return ".github/workflows/keelstead-" + domain + ".yml" }
 
 var (
 	runtimes = regexp.MustCompile(`^(node24|node26|go|php84|php85)$`)
@@ -71,7 +67,7 @@ func (v Image) Workflow() (string, bool) {
 	if !domains.MatchString(v.Domain) || !runtimes.MatchString(v.Runtime) || !health.MatchString(v.Health) || v.Port < 1 || v.Port > 65535 {
 		return "", false
 	}
-	return strings.NewReplacer("@DOMAIN@", v.Domain, "@RUNTIME@", v.Runtime, "@HEALTH@", v.Health, "@PORT@", strconv.Itoa(v.Port)).Replace(place(image, v.Path(), v.Domain, "production", v.InRepository)), true
+	return strings.NewReplacer("@DOMAIN@", v.Domain, "@RUNTIME@", v.Runtime, "@HEALTH@", v.Health, "@PORT@", strconv.Itoa(v.Port)).Replace(place(image, v.Domain, v.InRepository)), true
 }
 
 // Files is what the workflow for PHP files says about its site. Folder is the
@@ -91,10 +87,6 @@ var (
 // SafeBranch reports a name that can stand in an expression of GitHub.
 func SafeBranch(name string) bool { return branches.MatchString(name) }
 
-// Path is where GitHub looks for the workflow. Several sites can come from one
-// repository, so each has its own file.
-func (v Files) Path() string { return pathOf(v.Domain) }
-
 // Workflow fills in the values, as for images.
 func (v Files) Workflow() (string, bool) {
 	if v.Folder == "" {
@@ -109,7 +101,7 @@ func (v Files) Workflow() (string, bool) {
 		branch = "'refs/heads/" + v.Branch + "'"
 		ref = branch
 	}
-	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@REF@", ref, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(place(files, v.Path(), v.Domain, v.Domain, v.InRepository)), true
+	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@REF@", ref, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(place(files, v.Domain, v.InRepository)), true
 }
 
 // File is one file of a project, by its path there.

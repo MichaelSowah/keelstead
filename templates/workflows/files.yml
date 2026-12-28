@@ -119,15 +119,15 @@ jobs:
           name: release-@DOMAIN@-${{ github.run_attempt }}
       - name: Send the files and check the answer
         env:
-          HOST: ${{ vars.DEPLOY_HOST@SITE@ }}
-          PORT: ${{ vars.DEPLOY_PORT@SITE@ || '22' }}
-          KEY: ${{ secrets.DEPLOY_KEY@SITE@ }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@SITE@ }}
+          HOST: ${{ vars.DEPLOY_HOST@ENDING@ }}
+          PORT: ${{ vars.DEPLOY_PORT@ENDING@ || '22' }}
+          KEY: ${{ secrets.DEPLOY_KEY@ENDING@ }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@ENDING@ }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
-          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@SITE@ and DEPLOY_PORT@SITE@."
-          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@ in @WHERE@."
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@ENDING@ and DEPLOY_PORT@ENDING@."
+          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@ in @WHERE@."
           size=$(($(wc -c < release.zip)))
           sum=$(openssl dgst -sha256 -r release.zip | cut -d ' ' -f 1)
           umask 077
@@ -154,7 +154,7 @@ jobs:
             echo "This version is online."
             cat "$tmp/answer"
           }
-          ask status || fail "${reason:-Keelstead did not answer. Check DEPLOY_HOST@SITE@, DEPLOY_PORT@SITE@, DEPLOY_KEY@SITE@ and DEPLOY_KNOWN_HOSTS@SITE@.}"
+          ask status || fail "${reason:-Keelstead did not answer. Check DEPLOY_HOST@ENDING@, DEPLOY_PORT@ENDING@, DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@.}"
           [[ $(answer .domain) == "@DOMAIN@" ]] || fail "This key does not belong to @DOMAIN@, or the site has another address now. Copy the workflow file and the values again from the page Set up CI."
           if online; then exit 0; fi
           revision=$(jq -er '.revision|numbers' "$tmp/answer")

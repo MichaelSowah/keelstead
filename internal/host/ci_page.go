@@ -156,7 +156,9 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	files := out.Kind == "files"
 	values := func(inRepository bool) (list []management.CIValue) {
 		add := func(name, kind, value string) {
-			list = append(list, management.CIValue{Name: templates.Name(name, s.Domain, inRepository), Kind: kind, Value: value})
+			// The build reads this one, and only the deployment has an environment.
+			build := name == "IMAGE_REPOSITORY"
+			list = append(list, management.CIValue{Name: templates.Name(name, s.Domain, inRepository || build), Kind: kind, Value: value})
 		}
 		add("DEPLOY_HOST", "variable", out.Host)
 		add("DEPLOY_PORT", "variable", strconv.Itoa(out.Port))
@@ -168,8 +170,8 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		return list
 	}
 	out.Values, out.Repository = values(false), &management.CIForm{Values: values(true)}
+	out.Environment = s.Domain
 	if files {
-		out.Environment = s.Domain
 		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image}
 		if templates.SafeBranch(source.Branch) {
 			v.Branch, out.Branch = source.Branch, source.Branch
@@ -177,22 +179,21 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 			out.BranchReason = management.CIBranchName
 		}
 		if text, ok := v.Workflow(); ok {
-			out.Workflow, out.WorkflowPath = text, v.Path()
+			out.Workflow, out.WorkflowPath = text, templates.Path(s.Domain)
 			v.InRepository = true
 			out.Repository.Workflow, _ = v.Workflow()
-			out.Repository.WorkflowPath = v.Path()
+			out.Repository.WorkflowPath = templates.Path(s.Domain)
 		} else if s.Active.ID != "" {
 			out.WorkflowReason = management.CIProjectFolder
 		}
 		return out, nil
 	}
-	out.Environment = "production"
 	v := templates.Image{Domain: s.Domain, Runtime: ciRuntime(s), Health: s.Health, Port: s.Port}
 	if text, ok := v.Workflow(); ok {
-		out.Workflow, out.WorkflowPath = text, v.Path()
+		out.Workflow, out.WorkflowPath = text, templates.Path(s.Domain)
 		v.InRepository = true
 		out.Repository.Workflow, _ = v.Workflow()
-		out.Repository.WorkflowPath = v.Path()
+		out.Repository.WorkflowPath = templates.Path(s.Domain)
 	}
 	build, err := templates.BuildFiles()
 	for _, f := range build {

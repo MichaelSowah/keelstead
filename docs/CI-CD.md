@@ -72,15 +72,17 @@ Two ways do the same. The page has the values and the workflow for both, made fr
 
 **With an environment:**
 
-1. At GitHub, open **Settings → Environments** of the repository and make the environment that the page names. For a site from images it is `production`, for a site from PHP files its address.
+1. At GitHub, open **Settings → Environments** of the repository and make the environment that the page names, which is the address of the site. So several sites fit in one repository.
 2. **Restrict it to the branch that deploys.** Under **Deployment branches**, choose **Selected branches and tags**, then **Add deployment branch or tag rule**. Choose the Ref type **Branch**, enter the branch that the page names, and choose **Add rule**. Without this rule, anybody who can push another branch could change the workflow there and read `DEPLOY_KEY`.
-3. Add the values of the page to this environment, the secrets as environment secrets. Only `IMAGE_REPOSITORY` must be a variable of the repository, because the build needs it too.
+3. Add the values of the page to this environment, the secrets as environment secrets. **A name that contains the site belongs to the repository instead,** under **Settings → Secrets and variables → Actions**, because the build has no environment. For a site from images this is the variable `IMAGE_REPOSITORY_SHOP_EXAMPLE_COM`.
 
 Make the environment before the first run. If a workflow names one that does not exist, GitHub makes it without the rule and without secrets.
 
-**With the secrets of the repository:** take the values and the workflow in `repository`, and add the values under **Settings → Secrets and variables → Actions**. Their names contain the site, such as `DEPLOY_KEY_SHOP_EXAMPLE_COM`, so several sites fit in one repository. A dot becomes `_` and a hyphen `__`. Optional variables like `APP_DIR` get the same ending. Do not use the workflow for the environment here: GitHub does not describe what such a run does in a private repository without environments.
+**With the secrets of the repository:** take the values and the workflow in `repository`, and add the values under **Settings → Secrets and variables → Actions**. Their names contain the site, such as `DEPLOY_KEY_SHOP_EXAMPLE_COM`, so several sites fit in one repository. A dot becomes `_` and a hyphen `__`. Do not use the workflow for the environment here: GitHub does not describe what such a run does in a private repository without environments.
 
-This protects less. Everybody who can push a branch to the repository can read the key. The key can only send new versions of this one site, and you can stop it in Keelstead at any time. But a version can read and change the data and the variables of its site.
+**Optional variables** of the workflow for images, such as `APP_DIR`, `RUNTIME`, `HEALTH`, `PORT`, `GO_MAIN` and `GO_FILES`, belong to the repository in both ways and have the same ending: `APP_DIR_SHOP_EXAMPLE_COM`.
+
+The secrets of the repository protect less. Everybody who can push a branch to the repository can read the key. The key can only send new versions of this one site, and you can stop it in Keelstead at any time. But a version can read and change the data and the variables of its site.
 
 In both ways, whoever can push to the branch that deploys can put a version online and read the key.
 

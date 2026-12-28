@@ -261,15 +261,15 @@ func TestCIPageValues(t *testing.T) {
 	if p.Kind != "image" || p.Host != "203.0.113.5" || p.Port != 2222 || p.Reason != "" || p.SSH != "" || p.RunCommands || len(p.Keys) != 0 || len(p.Files) != 5 {
 		t.Fatalf("%+v", p)
 	}
-	if value(p, "DEPLOY_HOST", "variable") != "203.0.113.5" || value(p, "DEPLOY_PORT", "variable") != "2222" || value(p, "IMAGE_REPOSITORY", "variable") != ciRepo ||
+	if value(p, "DEPLOY_HOST", "variable") != "203.0.113.5" || value(p, "DEPLOY_PORT", "variable") != "2222" || value(p, "IMAGE_REPOSITORY_SHOP_TEST", "variable") != ciRepo ||
 		value(p, "DEPLOY_KEY", "secret") != "" || value(p, "DEPLOY_KNOWN_HOSTS", "secret") != "[203.0.113.5]:2222 "+c.hostKey {
 		t.Fatalf("%+v", p.Values)
 	}
-	if p.WorkflowPath != ".github/workflows/keelstead.yml" || !strings.Contains(p.Workflow, "|| 'go' }}") || !strings.Contains(p.Workflow, "shop.test") {
+	if p.WorkflowPath != ".github/workflows/keelstead-shop.test.yml" || !strings.Contains(p.Workflow, "|| 'go' }}") || !strings.Contains(p.Workflow, "shop.test") {
 		t.Fatal(p.Workflow)
 	}
 	inRepository(t, p)
-	if p.Environment != "production" {
+	if p.Environment != "shop.test" {
 		t.Fatal(p.Environment)
 	}
 	p = c.change(t, s, management.CISetAddress, management.CIInput{Host: "Server.Example.", Port: 22})
@@ -314,13 +314,18 @@ func TestCIPageValues(t *testing.T) {
 func inRepository(t *testing.T, p management.CIAccess) {
 	t.Helper()
 	r := p.Repository
-	if r == nil || len(r.Values) != len(p.Values) || r.Workflow == "" || strings.Contains(r.Workflow, "\n    environment:") || !strings.Contains(p.Workflow, "\n    environment: ") || !strings.HasSuffix(r.WorkflowPath, ".test.yml") {
+	if r == nil || len(r.Values) != len(p.Values) || r.Workflow == "" || strings.Contains(r.Workflow, "\n    environment:") || !strings.Contains(p.Workflow, "\n    environment: ") || r.WorkflowPath != p.WorkflowPath {
 		t.Fatalf("%+v", r)
 	}
 	for i, v := range r.Values {
 		w := p.Values[i]
 		kind := map[string]string{"variable": "vars.", "secret": "secrets."}[v.Kind]
-		if !strings.HasPrefix(v.Name, w.Name+"_") || v.Kind != w.Kind || v.Value != w.Value || !strings.Contains(r.Workflow, kind+v.Name+" ") || !strings.Contains(p.Workflow, kind+w.Name+" ") {
+		// The build has no environment, so its value is one of the repository.
+		name := w.Name + "_" + strings.ToUpper(strings.ReplaceAll(p.Environment, ".", "_"))
+		if strings.HasPrefix(w.Name, "IMAGE_REPOSITORY_") {
+			name = w.Name
+		}
+		if v.Name != name || v.Kind != w.Kind || v.Value != w.Value || !strings.Contains(r.Workflow, kind+v.Name+" ") || !strings.Contains(p.Workflow, kind+w.Name+" ") {
 			t.Error(v, w)
 		}
 	}
