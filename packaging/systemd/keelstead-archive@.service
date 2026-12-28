@@ -10,8 +10,17 @@ StandardOutput=socket
 StandardError=null
 DynamicUser=yes
 User=ks-archive
-# The archive waits in a private temporary folder that ends with the service.
-PrivateTmp=yes
+# Its whole file system is an empty folder and this program. A read-only
+# TemporaryFileSystem=/ would do nothing here: systemd drops it, because
+# DynamicUser=yes already sets another rule for the same path.
+RootDirectory=/run/keelstead-archive
+BindReadOnlyPaths=/usr/local/bin/keelstead-agent
+# The archive waits in memory, in the one place that can be written.
+TemporaryFileSystem=/work:mode=1777,size=101M,nr_inodes=16,noexec,nosuid,nodev
+Environment=TMPDIR=/work
+# DynamicUser=yes brings its own /tmp and /var/tmp, and they have no limit.
+InaccessiblePaths=/tmp /var/tmp
+TemporaryFileSystem=/run:ro /dev/shm:ro /dev/mqueue:ro
 PrivateNetwork=yes
 PrivateDevices=yes
 PrivateIPC=yes
@@ -24,10 +33,10 @@ ProtectKernelLogs=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-InaccessiblePaths=-/etc/keelstead -/var/lib/keelstead -/var/log/keelstead -/srv/keelstead -/srv/keelstead-public -/run/keelstead
 NoNewPrivileges=yes
 CapabilityBoundingSet=
-RestrictAddressFamilies=AF_UNIX
+# The connection to the agent was opened by systemd. No new one of any kind.
+RestrictAddressFamilies=none
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

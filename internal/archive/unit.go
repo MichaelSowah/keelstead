@@ -39,5 +39,17 @@ func Serve(in io.Reader, out io.Writer) error {
 	if os.Geteuid() == 0 || os.Getenv("INVOCATION_ID") == "" {
 		return errors.New("only systemd starts the archive helper")
 	}
-	return Helper(in, out, os.TempDir())
+	return Helper(watch(in, func() { os.Exit(1) }), out, os.TempDir())
+}
+
+// watch passes on what the agent sends and notices when the agent goes away.
+// Without this a helper that is busy with a long archive would keep its place.
+func watch(in io.Reader, gone func()) io.Reader {
+	r, w := io.Pipe()
+	go func() {
+		_, err := io.Copy(w, in)
+		w.CloseWithError(errors.Join(io.ErrUnexpectedEOF, err))
+		gone()
+	}()
+	return r
 }

@@ -2,6 +2,8 @@
 [Unit]
 Description=Keelstead reading of uploaded archives
 [Socket]
+# The empty folder that a helper sees as its file system.
+ExecStartPre=/usr/bin/mkdir -p /run/keelstead-archive/tmp /run/keelstead-archive/var/tmp
 ListenStream=/run/keelstead-archive.sock
 SocketMode=0600
 Accept=yes

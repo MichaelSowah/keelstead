@@ -484,6 +484,14 @@ func TestArchiveBomb(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads 2 GiB")
 	}
+	_, _, err := newLab(t).unpack(t.Context(), longTar(t), Options{Format: TarGz})
+	if r := Reason(err); r == nil || r.Code != TooLarge || r.Reason != UnpackedBytes {
+		t.Fatal(err)
+	}
+}
+
+func longTar(t *testing.T) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	z, err := gzip.NewWriterLevel(&b, gzip.BestSpeed)
 	check(t, err)
@@ -498,10 +506,7 @@ func TestArchiveBomb(t *testing.T) {
 	}
 	check(t, w.Close())
 	check(t, z.Close())
-	_, _, err = newLab(t).unpack(t.Context(), b.Bytes(), Options{Format: TarGz})
-	if r := Reason(err); r == nil || r.Code != TooLarge || r.Reason != UnpackedBytes {
-		t.Fatal(err)
-	}
+	return b.Bytes()
 }
 
 // A ZIP keeps its list in one piece. A long one must not fill the memory of the
@@ -601,6 +606,32 @@ func TestHelperWithoutRoom(t *testing.T) {
 	}
 	if _, _, err := x.unpack(t.Context(), []byte("data"), Options{}); !Full(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	agent, helper := net.Pipe()
+	gone := make(chan bool)
+	r := watch(helper, func() { close(gone) })
+	sent := make(chan error, 1)
+	go func() { _, err := agent.Write([]byte("abc")); sent <- err }()
+	got := make([]byte, 3)
+	_, err := io.ReadFull(r, got)
+	check(t, errors.Join(err, <-sent))
+	select {
+	case <-gone:
+		t.Fatal("too soon")
+	case <-time.After(20 * time.Millisecond):
+	}
+	// Nobody reads now.
+	check(t, agent.Close())
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not noticed")
+	}
+	if n, err := r.Read(got); n != 0 || !errors.Is(err, io.ErrUnexpectedEOF) || string(got) != "abc" {
+		t.Fatal(n, err)
 	}
 }
 

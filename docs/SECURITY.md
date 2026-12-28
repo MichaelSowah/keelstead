@@ -148,7 +148,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.5.** Files arrive from somebody else, so nothing trusts them before they are checked.
 
-- **A helper reads the archive.** systemd starts [one for each archive](../packaging/systemd/keelstead-archive@.service), with a user of its own, no network, no access to the folders of Keelstead, 384 MiB of memory and 10 minutes. The agent sends it the bytes and gets plain entries back: name, kind, runnable or not, size and content.
+- **A helper reads the archive.** systemd starts [one for each archive](../packaging/systemd/keelstead-archive@.service), with a user of its own. Its file system is empty except for its own program, so it sees no file, socket or process of the server. It has no network and cannot open a new connection of any kind. The archive waits in a folder in memory with room for 101 MiB, the only place where it can write. All its memory together is at most 384 MiB, and it ends after 10 minutes, or at once when the agent hangs up. Two can run at the same time. The agent sends it the bytes and gets plain entries back: name, kind, runnable or not, size and content.
 - **The agent treats that helper as hostile.** It checks every name, size, link and limit again and writes the files itself, below a new folder that only root can open. It refuses paths that lead out, devices, two names that differ only in capital letters, encrypted archives, more data than declared and links that leave the project.
 - **Limits:** 100 MiB sent, 500 MiB unpacked, 50,000 files, folders 32 deep. The agent checks the free disk space first and keeps the same reserve as for backups.
 - **Left out and named:** `.git`, `node_modules`, `.env` files except `.env.example`, private keys, `auth.json` and `.npmrc`. This finds common mistakes, not every secret. Keep secrets out of the repository.
@@ -167,6 +167,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The user name is encrypted together with the token.** The inventory shows only the owner or host, the dates and the last answer about the token.
 - **The GitHub token goes only to `api.github.com`,** never to the address of the archive, a log, a job, an answer or a container. GitHub is asked before the token is saved, so a wrong one never replaces one that works. Create a fine-grained token with **Contents: read-only**.
 - **A Composer secret** goes only to the container that installs the packages of a site, and only if the project needs its host. Keelstead cannot test it before that, so its last check shows **none** at first. A host without a token is only allowed for downloads.
+- **Whoever is signed in can read what a saved token can read.** Listing commits and checking files need no password, also for a site that does not exist yet. So a signed-in session can look into every repository of the owner that the GitHub token opens, and load every package that the Composer secret opens. Give each token only the repositories and packages that this server needs.
 - **While two-factor login is off,** the dashboard refuses to look up or check files with a saved token.
 - **Backups:** a backup of the whole server contains them, encrypted. A backup of one site does not.
 
