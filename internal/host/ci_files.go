@@ -493,13 +493,11 @@ func (r *CIReceived) accept(ctx context.Context, files PreparedFiles) (out CIRes
 }
 
 // putCIFilesOnline is the last step: the prepared files become a version and go
-// online like those of the dashboard. It waits for Steps D and E of v0.4.5,
-// which make versions from prepared files in one place, and refuses until then.
+// online like those of the dashboard. It refuses until that is built.
 //
 // The version must get its row in ci_files in the same transaction, so that
 // status names its SHA-256 after a kill, and the key is asked once more before
-// the switch, as in DeployCI. A later version of the same files, after new
-// settings, a restart, new variables or a promotion, must keep that SHA-256.
+// the switch, as in DeployCI.
 func (m SiteManager) putCIFilesOnline(context.Context, *inventory.Store, site.Site, Grant, inventory.Prepared, []site.Folder) (CIResult, error) {
 	return CIResult{}, CINeedsOperator
 }
