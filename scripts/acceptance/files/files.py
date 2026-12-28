@@ -71,13 +71,48 @@ def offer(version):
 
         def text(name):
             return t.extractfile(blobs[name]).read()
+
+        def add(entry):
+            body = text('blobs/' + entry['digest'].replace(':', '/'))
+            parsed = json.loads(body)
+            for each in parsed.get('manifests', []): # A published image has one for each processor.
+                add(each)
+            for v in [parsed['config'], *parsed['layers']] if 'config' in parsed else []:
+                m = blobs['blobs/' + v['digest'].replace(':', '/')]
+                sites.files[v['digest']] = (v['mediaType'], (path, m.offset_data, m.size))
+            sites.files[entry['digest']] = (parsed.get('mediaType') or entry['mediaType'], body)
         [entry] = json.loads(text('index.json'))['manifests']
-        body = text('blobs/' + entry['digest'].replace(':', '/'))
-        parsed = json.loads(body)
-        for v in [parsed['config'], *parsed['layers']]:
-            m = blobs['blobs/' + v['digest'].replace(':', '/')]
-            sites.files[v['digest']] = (v['mediaType'], (path, m.offset_data, m.size))
-        sites.files[entry['digest']] = (parsed.get('mediaType') or entry['mediaType'], body)
+        add(entry)
+
+
+def published(name):
+    """The registry of the published images, under its real name. Caddy has the
+    port here, so it is in a network of its own behind a cable."""
+    run('ip', 'netns', 'add', 'images')
+    run('ip', 'link', 'add', 'images0', 'type', 'veth', 'peer', 'name', 'images1', 'netns', 'images')
+    run('ip', 'addr', 'add', '192.0.2.1/30', 'dev', 'images0')
+    run('ip', 'link', 'set', 'images0', 'up')
+    run('ip', '-n', 'images', 'addr', 'add', '192.0.2.2/30', 'dev', 'images1')
+    run('ip', '-n', 'images', 'link', 'set', 'images1', 'up')
+    with open('/etc/hosts', 'a') as f:
+        f.write('192.0.2.2 %s\n' % name)
+    trusted = pathlib.Path('/etc/docker/certs.d', name)
+    trusted.mkdir(parents=True)
+    run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=' + name, '-addext', 'subjectAltName=DNS:' + name,
+        '-keyout', str(LAB / 'images.key'), '-out', str(trusted / 'ca.crt'))
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(trusted / 'ca.crt', LAB / 'images.key')
+    ready = threading.Event()
+
+    def serve():
+        with open('/run/netns/images') as f:
+            os.setns(f.fileno(), os.CLONE_NEWNET) # Only this thread.
+        server = http.server.ThreadingHTTPServer(('192.0.2.2', 443), Large)
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        ready.set()
+        server.serve_forever()
+    threading.Thread(target=serve, daemon=True).start()
+    assert ready.wait(10), 'no registry for the published images'
 
 
 class Console(Browser):
@@ -910,6 +945,9 @@ def main():
     mode = sys.argv[1]
     # The other labs stop the first start at every moment.
     sites.interrupted = lambda _: None
+    registry = LAB / 'extra/registry.txt'
+    if registry.exists(): # Before Docker starts, which keeps /etc/hosts for seconds.
+        published(registry.read_text())
     install('overlay2', True)
     listen(5015, Large)
     for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
