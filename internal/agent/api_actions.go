@@ -75,6 +75,20 @@ func validSealed(r Request, actor string) bool {
 			token := "x"
 			sel.Draft, sel.Token = "", &token
 		}
+		if management.EntersToken(r.Operation) {
+			// The token is never in here.
+			if !backup.ValidID(sel.Draft) || sel.Token != nil {
+				return false
+			}
+			sel.Draft, sel.WithToken = "", false
+			if sel.Kind == "github" && !r.Selection.WithToken {
+				return false
+			}
+			if sel.Kind == "github" {
+				token := "x"
+				sel.Token = &token
+			}
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false

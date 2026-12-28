@@ -11,9 +11,9 @@ import (
 
 // Only these signed actions represent a whole server. In particular,
 // registration has no environment and is not a server action.
-const serverVerbs = wholeVerbs + ",'credential-add','credential-replace','credential-remove'"
+const serverVerbs = wholeVerbs + ",'credential-add','credential-replace','credential-remove','access-add','access-replace','access-remove'"
 
-// These also hold everything on the server. A saved login belongs to the
+// These also hold everything on the server. A saved login or token belongs to the
 // server, but its change waits for no site and no site waits for it.
 const wholeVerbs = "'host-backup','host-verify','host-push','host-schedule','host-unschedule'"
 
@@ -22,7 +22,7 @@ func serverAction(op string) bool {
 }
 
 func wholeAction(op string) bool {
-	return serverAction(op) && !management.CredentialAction(op)
+	return serverAction(op) && !management.SecretAction(op)
 }
 
 func serverBinding(server, inventory string) Binding {

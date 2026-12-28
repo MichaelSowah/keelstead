@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
-	"github.com/keelstead/keelstead/internal/certificate"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -31,6 +30,10 @@ func (r Refusal) Error() string { return string(r) }
 func planError(err error) string {
 	if wrong := management.ProblemOf(err); wrong != nil {
 		return wrong.Code
+	}
+	var refused *management.CheckRefusal
+	if errors.As(err, &refused) {
+		return refused.Code
 	}
 	var code Refusal
 	if errors.As(err, &code) {
@@ -61,9 +64,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	in, ok := management.ParseDeployment(r.Action, r.Body)
 	// This program only holds a key in a draft or for a job. Everything else
 	// ends with the request.
-	draft := reviewDraft{certificate: in.Certificate}
+	draft := reviewDraft{entered: entered{in.Certificate, in.Secret}}
 	defer func() { draft.clear() }()
-	if in.Certificate != nil {
+	if in.Certificate != nil || in.Secret != nil {
 		clear(r.Body)
 	}
 	setup := setupAction(op)
@@ -83,7 +86,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 	}
 	token := management.CarriesToken(op)
-	drafts := op == "env-set" || setup || token || op == management.InstallCertificate
+	held := op == management.InstallCertificate || management.EntersToken(op)
+	drafts := op == "env-set" || setup || token || held
 	if drafts {
 		if preview {
 			in.Draft = uuid.NewString()
@@ -100,10 +104,10 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			review := a.reviews[d]
 			// A copy, because the review can end at any moment.
 			if review.draft != nil {
-				draft.certificate = copyEntered(review.draft.certificate)
+				draft.entered = review.draft.entered.copy()
 			}
 			a.mu.Unlock()
-			if op == "setup" || token {
+			if op == "setup" || token || management.EntersToken(op) {
 				r.Target = review.Environment
 			}
 			if review.draft == nil || review.draft.id != in.Draft || review.draft.actor != actor || review.Operation != op || review.Environment != r.Target || review.Plan != in.Plan || !a.now().Before(review.until) {
@@ -114,7 +118,8 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				}
 				return a.deny(ctx, "draft_expired"), nil
 			}
-			in.Value, in.Setup, in.Token, in.Certificate = review.draft.value, review.draft.setup, review.draft.token, draft.certificate
+			in.Value, in.Setup, in.Token = review.draft.value, review.draft.setup, review.draft.token
+			in.Certificate, in.Secret = draft.certificate, draft.secret
 		}
 	}
 	q := a.queue
@@ -123,6 +128,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("deployment review unavailable")
 	}
 	in.Selection.ReviewedPlan = in.Plan
+	in.Selection.WithToken = len(in.Secret) > 0
 	p, b, err := host.ManagementDeployment(ctx, r.Target, op, in.Selection)
 	if serverAction(op) && err == nil {
 		if p.ServerID != b.Server || !b.validScope(op, serverLabel(b.Server), p.Revision) || p.Domain != "SERVER" {
@@ -135,12 +141,12 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		in.Expected = p.Revision
 		p.Draft = in.Draft
 	}
-	if token || op == management.InstallCertificate {
+	if token || held {
 		p.Draft = in.Draft
 	}
 	p.Requires = management.Requires(p)
 	// The host names a login that this work would use. Removing one uses none.
-	private := token || p.Credential != nil && !management.CredentialAction(op)
+	private := token || management.AccessAction(op) || p.Credential != nil && !management.CredentialAction(op)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -170,10 +176,10 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
 		if drafts {
-			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token, in.Certificate}) {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token, draft.entered}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
-			draft.certificate = nil // It belongs to the review now.
+			draft.entered = entered{} // It belongs to the review now.
 		} else if slices.Contains(p.Requires, "password") {
 			a.reviewed(d, r.Target, op, p.Plan)
 		}
@@ -217,7 +223,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password
 		// The dispatcher waits for q.mu, so it cannot start without the key.
-		q.keys.keep(input.ID, in.Certificate)
+		q.keys.keep(input.ID, draft.entered)
 	}
 	if err == nil && refusal != "" && res.Code == refusal {
 		res.Field = field
@@ -258,14 +264,7 @@ type reviewDraft struct {
 	value     *string
 	setup     *management.Setup
 	token     *string
-	// certificate comes with its private key.
-	certificate *certificate.Input
-}
-
-func (r reviewDraft) clear() {
-	if r.certificate != nil {
-		r.certificate.Clear()
-	}
+	entered
 }
 
 // dropReviewLocked ends a review and clears an entered key.
