@@ -5,7 +5,11 @@ package agent
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Queue 6 indexes only waiting and running. A background claim is
@@ -77,6 +81,13 @@ func changed(r sql.Result, err error) (bool, error) {
 	}
 	n, err := r.RowsAffected()
 	return n == 1, err
+}
+
+// locked says that another program used the queue for too long. SQLite has
+// then taken the change back, so it can be tried again.
+func locked(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // The caller holds the admission lock and has revalidated the signed
