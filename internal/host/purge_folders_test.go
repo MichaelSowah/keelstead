@@ -359,8 +359,9 @@ func TestPurgeForgetsOnlyTheSite(t *testing.T) {
 	purge := crashPurger(x.SiteManager)
 	s := x.first
 	x.change(t, "access-add", composerSecret("private.example.com", "me", registryToken))
-	x.sql(t, "INSERT INTO access_uses(access_id,site_id) SELECT id,? FROM access_secrets", s.ID)
 	x.zipped(t, page("two", nil))
+	// After the check, which writes down what it has used.
+	x.sql(t, "INSERT INTO access_uses(access_id,site_id) SELECT id,? FROM access_secrets", s.ID)
 	other := x.trees(t)
 	other = slices.DeleteFunc(other, func(name string) bool { return name == s.Active.Tree.Files })
 	must(t, x.Delete(t.Context(), x.domain, Confirmation(x.now())))
