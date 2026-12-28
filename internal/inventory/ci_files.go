@@ -29,6 +29,8 @@ type CIFiles struct {
 	Revision, SHA256, Image string
 	State, Reason, Job      string
 	Code, Command, Created  string
+	// Handed says that the agent may have a job for it.
+	Handed bool
 }
 
 // CIEnd is what became of it. Without a Reason, Job is the version online.
@@ -50,6 +52,14 @@ func (s *Store) BeginCIFiles(v CIFiles) error {
 		}
 		return change(tx, "INSERT INTO ci_files(id,site_id,fingerprint,expected_revision,revision,sha256,image,state) VALUES(?,?,?,?,?,?,?,'running')",
 			v.ID, v.SiteID, v.Fingerprint, v.Expected, v.Revision, v.SHA256, v.Image)
+	})
+}
+
+// HandCIFiles records that the agent is asked for its job now. The sender may
+// lose the answer, and then only the agent knows.
+func (s *Store) HandCIFiles(id string) error {
+	return s.changeCI(func(tx *sql.Tx) error {
+		return change(tx, "UPDATE ci_files SET handed=1 WHERE id=? AND state='running'", id)
 	})
 }
 
@@ -92,7 +102,7 @@ func (s *Store) BeginCIRelease(item site.Site, r site.Release, expected int64, a
 	return s.beginCandidate(item, r, expected, actor, mode, "", nil)
 }
 
-const ciFilesColumns = "SELECT id,site_id,fingerprint,expected_revision,revision,sha256,image,state,reason,COALESCE(job_id,''),code,command,created_at FROM ci_files"
+const ciFilesColumns = "SELECT id,site_id,fingerprint,expected_revision,revision,sha256,image,state,reason,COALESCE(job_id,''),code,command,created_at,handed FROM ci_files"
 
 func (s *Store) sentByCI(where string, args ...any) (list []CIFiles, err error) {
 	if ready, e := s.CIReady(); e != nil || !ready {
@@ -105,7 +115,7 @@ func (s *Store) sentByCI(where string, args ...any) (list []CIFiles, err error) 
 	defer rows.Close()
 	for rows.Next() {
 		var v CIFiles
-		if err = rows.Scan(&v.ID, &v.SiteID, &v.Fingerprint, &v.Expected, &v.Revision, &v.SHA256, &v.Image, &v.State, &v.Reason, &v.Job, &v.Code, &v.Command, &v.Created); err != nil {
+		if err = rows.Scan(&v.ID, &v.SiteID, &v.Fingerprint, &v.Expected, &v.Revision, &v.SHA256, &v.Image, &v.State, &v.Reason, &v.Job, &v.Code, &v.Command, &v.Created, &v.Handed); err != nil {
 			return nil, err
 		}
 		list = append(list, v)

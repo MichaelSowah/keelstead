@@ -21,7 +21,7 @@ type ciJobFixture struct {
 	err error
 }
 
-func (f *ciJobFixture) BindCI(_ context.Context, id string, in CIDeployment) (Request, Binding, error) {
+func (f *ciJobFixture) BindPush(_ context.Context, id string, in CIDeployment) (Request, Binding, error) {
 	b := f.binding
 	b.Environment = in.Site
 	return Request{ID: id, Operation: "update", Domain: "one.test", ExpectedRevision: 3, CI: &in}, b, f.err

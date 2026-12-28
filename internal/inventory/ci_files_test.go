@@ -262,11 +262,18 @@ func TestDropCIFiles(t *testing.T) {
 		return v
 	}
 	v := send()
+	workerCheck(t, s.HandCIFiles(v.ID))
+	if got, err := s.SentByCI(v.ID); err != nil || !got.Handed {
+		t.Fatal(got, err)
+	}
 	if done, err := s.DropCIFiles(v.ID, CIEnd{Reason: "busy", Code: "change_pending"}); err != nil || !done {
 		t.Fatal(done, err)
 	}
 	if got, err := s.SentByCI(v.ID); err != nil || got.Reason != "busy" || got.Code != "change_pending" {
 		t.Fatal(got, err)
+	}
+	if s.HandCIFiles(v.ID) == nil {
+		t.Fatal("asked for a job that is over")
 	}
 	v = send()
 	workerCheck(t, s.BeginRequest(v.ID, "update", shop.ID, [32]byte{1}))

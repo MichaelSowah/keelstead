@@ -45,9 +45,9 @@ func sealedCI(r Request) bool {
 }
 
 type ciJobHost interface {
-	// BindCI makes the request of the agent. It only looks the site up: the job
+	// BindPush makes the request of the agent. It only looks the site up: the job
 	// asks the key and everything else itself when it starts.
-	BindCI(ctx context.Context, id string, in CIDeployment) (Request, Binding, error)
+	BindPush(ctx context.Context, id string, in CIDeployment) (Request, Binding, error)
 }
 
 // SubmitCI queues one version. Asked again with the same ID, it returns the same
@@ -66,7 +66,7 @@ func (q *Queue) SubmitCI(id string, in CIDeployment) (Job, error) {
 	if j, found, err := s.pushed(id, in); found || err != nil {
 		return j, err
 	}
-	r, b, err := h.BindCI(ctx, id, in)
+	r, b, err := h.BindPush(ctx, id, in)
 	if err != nil {
 		return Job{}, err
 	}
