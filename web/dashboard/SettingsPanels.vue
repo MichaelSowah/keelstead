@@ -2,6 +2,7 @@
 import CloudflareReview from './CloudflareReview.vue'
 import TrafficRestrictions from './TrafficRestrictions.vue'
 import TrafficRules from './TrafficRules.vue'
+import SftpAccounts from './SftpAccounts.vue'
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
@@ -23,7 +24,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -53,7 +54,7 @@ export default {
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="title==='SSH & SFTP'?curr.ops?.sftp?.rows?.length:title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -63,7 +64,7 @@ export default {
       <UButton
         variant="link"
         color="neutral"
-        v-if="title!=='IP and bot rules' && p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
+        v-if="title!=='IP and bot rules' && title!=='SSH & SFTP' && p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
@@ -77,6 +78,7 @@ export default {
     </p>
     <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
     <TrafficRules v-else-if="curr && title==='IP and bot rules'" :model="curr.ops?.trafficRules" :sample="!s.live" @save="curr.ops.trafficRules.save($event)" @remove="curr.ops.trafficRules.remove($event)"/>
+    <SftpAccounts v-else-if="curr && title==='SSH & SFTP'" :model="curr.ops?.sftp" :sample="!s.live" :generate="curr.ops?.sftp?.generate" @save="curr.ops.sftp.save($event)" @reset="curr.ops.sftp.reset()"/>
     <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
