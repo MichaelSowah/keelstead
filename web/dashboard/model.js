@@ -427,7 +427,7 @@ export function createModel(source) {
         bs.map((b) =>
           row(
             [
-              { ...label(b.name, (b.remote ? 'Off-site' : 'Local') + ' · #' + (b.short ?? b.id)), kept: t === 'Restore' ? undefined : b.kept },
+              { ...label(b.name, (b.schedule ? b.schedule+' · ' : '') + (b.remote ? 'Off-site' : 'Local') + ' · #' + (b.short ?? b.id)), kept: t === 'Restore' ? undefined : b.kept },
               when(b.age),
               b.size,
               pill(b.status ?? (b.verified ? 'Verified' : 'Pending'))

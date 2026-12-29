@@ -208,7 +208,7 @@ const backups = sites
     rev: a.rev,
     remote: false
   }))
-backups.push({ id: newID(), name: 'Full server', age: 140, size: '6.2 GB', verified: true, remote: true })
+backups.push({ id: newID(), name: 'Full server', schedule: 'Daily · 02:00 UTC', age: 140, size: '6.2 GB', verified: true, remote: true })
 const old = site('archive.foundry.studio', 2, 3, 4100, 0, 'Retired preview')
 old.retired = true
 sites.push(old)
@@ -307,7 +307,7 @@ const state = reactive({
       Scope: 'Full server',
       Frequency: 'Daily',
       Time: '02:00',
-      Retention: '14 days',
+      Retention: 'Manual',
       Destination: 'Local + S3',
       Status: 'Enabled'
     }

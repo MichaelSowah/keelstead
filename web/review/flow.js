@@ -396,7 +396,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
             Scope: a.name,
             Frequency: 'Daily',
             Time: '02:00',
-            Retention: '14 days',
+            Retention: 'Manual',
             Destination: 'Local',
             Status: 'Enabled'
           })
