@@ -4,11 +4,7 @@ export function estimate({ frequency, retention }, { lastBytes, freeBytes, count
   const manual = !days
   const copies = manual
     ? scheduled + 1
-    : frequency === 'Hourly'
-      ? 24 + days - 1
-      : frequency === 'Weekly'
-        ? Math.max(2, Math.ceil(days / 7))
-        : days
+    : copiesOf({ frequency, retention: days })
   // Automated retention needs space for a complete new copy before pruning.
   // Manual already includes exactly the next run.
   const extra = manual ? 1 : Math.max(1, copies + 1 - scheduled)
@@ -21,9 +17,12 @@ export function estimate({ frequency, retention }, { lastBytes, freeBytes, count
     over: count + extra > capacity
   }
 }
+const copiesOf = ({ frequency, retention: days }) =>
+  frequency === 'Hourly' ? 24 + days - 1 : frequency === 'Weekly' ? Math.max(2, Math.ceil(days / 7)) : days
+// Another frequency can keep fewer copies in the same time.
 export function passwordNeeded(next, old) {
   return !!(
-    (next.retention && (!old?.retention || next.retention < old.retention)) ||
+    (next.retention && (!old?.retention || next.retention < old.retention || copiesOf(next) < copiesOf(old))) ||
     (old?.status === 'Enabled' && next.status === 'Disabled') ||
     (old?.destination?.startsWith('Local + ') && next.destination === 'Local')
   )

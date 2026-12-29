@@ -333,7 +333,7 @@ func TestScheduleKinds(t *testing.T) {
 	}
 
 	weekly := management.ScheduleSettings{Frequency: management.Weekly, Time: later.Format("15:04"), Weekday: later.Weekday().String(), Retention: 30, Enabled: true}
-	if p := save(&weekly); p.DeletesSooner || *p.Backups.Prior != hourly {
+	if p := save(&weekly); !p.DeletesSooner || *p.Backups.Prior != hourly {
 		t.Fatalf("%+v", p)
 	}
 	if r := row(); r.ID != first.ID || r.Kind != "weekly" || r.Keep != 30 || status().Settings != weekly {

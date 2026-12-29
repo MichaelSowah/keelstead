@@ -118,7 +118,10 @@ func (m SiteManager) installSchedule(db *inventory.Store, h inventory.Server, id
 		set.Retention = *t.keep
 	}
 	if !set.Valid() {
-		return errors.New("a weekly schedule keeps its backups for 14, 30 or 90 days, or use --keep=manual")
+		if set.Frequency == management.Weekly {
+			return errors.New("a weekly schedule keeps its backups for 14, 30 or 90 days, or use --keep=manual")
+		}
+		return errors.New("a schedule keeps its backups for 7, 14, 30 or 90 days, or use --keep=manual")
 	}
 	if _, err = checkSchedule(row, facts, *set); err != nil {
 		return err

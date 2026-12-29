@@ -62,6 +62,7 @@ func labScheduleRead(id string, php bool) (*management.BackupSchedule, managemen
 // labSchedulePlan reviews with the rules of the server itself.
 func labSchedulePlan(id, op string, in management.Selection, p *management.DeploymentPlan) error {
 	old, facts := labScheduleRead(id, id != "")
+	p.Timer = &management.TimerIntent{}
 	review := management.ScheduleReview{}
 	if old != nil {
 		review.Prior, p.PriorDaily, p.PriorOffsite = &old.Settings, old.Daily, old.Offsite

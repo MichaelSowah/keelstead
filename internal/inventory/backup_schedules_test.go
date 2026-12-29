@@ -95,11 +95,15 @@ func TestNeededArchives(t *testing.T) {
 	// A finished removal has no intent any more.
 	rows{t, s}.must("INSERT INTO purge_audit VALUES(100,'2026-12-03T00:00:00Z',0,?,'inventory','1','purged','completed',NULL,'old',0,'complete')", a.ServerID)
 	rows{t, s}.must("INSERT INTO purge_completions VALUES('1',?,'inventory','purged','2026-12-03T00:00:00Z',1)", a.ServerID)
+	// Only the newest upgrade says how to go back.
+	for n, archive := range []string{"before36", "before37"} {
+		rows{t, s}.must("INSERT INTO purge_audit VALUES(?,'2026-12-04T00:00:00Z',0,?,'inventory',?,NULL,'upgrade',NULL,?,0,'recorded')", 101+n, a.ServerID, fmt.Sprint("u", n), archive)
+	}
 	finish("2", "purging", "proof")
 	finish("3", "waived", "")
 	got, err := s.NeededArchives()
 	workerCheck(t, err)
-	want := NeededArchives{Named: map[string]bool{"old": true, "proof": true}, OneOf: [][]string{{"new", "old", "older"}, {"new"}, {"proof"}}}
+	want := NeededArchives{Named: map[string]bool{"old": true, "proof": true, "before37": true}, OneOf: [][]string{{"new", "old", "older"}, {"new"}, {"proof"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(fmt.Sprintf("%+v", got))
 	}

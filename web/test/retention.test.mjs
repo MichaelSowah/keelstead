@@ -23,6 +23,9 @@ test('schedule passwords cover enabling or shortening retention and reductions i
   assert.ok(passwordNeeded({ retention: 14 }, { retention: 30 }))
   assert.ok(!passwordNeeded({ retention: 30 }, { retention: 14 }))
   assert.ok(!passwordNeeded({ retention: 0 }, { retention: 14 }))
+  // Fewer copies in the same or a longer time.
+  assert.ok(passwordNeeded({ frequency: 'Weekly', retention: 14 }, { frequency: 'Daily', retention: 7 }))
+  assert.ok(!passwordNeeded({ frequency: 'Hourly', retention: 7 }, { frequency: 'Daily', retention: 7 }))
   assert.ok(passwordNeeded({ status: 'Disabled' }, { status: 'Enabled' }))
   assert.ok(passwordNeeded({ destination: 'Local' }, { destination: 'Local + S3' }))
 })

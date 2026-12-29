@@ -80,9 +80,10 @@ func (s *Store) RemoveBackupSchedule(site string) error {
 	return err
 }
 
-// NeededArchives are backups that a deleted site still needs. Named has the
+// NeededArchives are backups that something else still needs. Named has the
 // proof of each removal that began or finished, and a finished one leaves its
-// proof only in the audit. OneOf has, for each site that
+// proof only in the audit. It also has the backup from before the last upgrade
+// of the inventory, the only way back to the older version. OneOf has, for each site that
 // is deleted and still has its data here, the backups that prove it is saved,
 // the newest first. The first of them that still exists must stay.
 type NeededArchives struct {
@@ -99,6 +100,7 @@ func (s *Store) NeededArchives() (out NeededArchives, err error) {
 	rows, err := s.db.Query(`SELECT site,archive FROM (
   SELECT '' AS site,archive_id AS archive,'' AS completed FROM purge_intents WHERE archive_id IS NOT NULL
   UNION SELECT '',archive_id,'' FROM purge_audit WHERE phase='completed' AND archive_id IS NOT NULL
+  UNION SELECT '',archive_id,'' FROM purge_audit WHERE sequence=(SELECT max(sequence) FROM purge_audit WHERE phase='upgrade') AND archive_id IS NOT NULL
   UNION SELECT environment_id,archive_id,completed FROM purge_coverage c
    WHERE NOT EXISTS(SELECT 1 FROM purge_completions f WHERE f.environment_id=c.environment_id)
  ) ORDER BY site,julianday(completed) DESC,archive`)

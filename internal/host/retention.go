@@ -118,8 +118,8 @@ type retentionPlan struct {
 	settings management.ScheduleSettings
 	guards   []guarded
 	due      []Receipt
-	// left are backups whose deletion was cut off, and empty what is left of
-	// one after its last file.
+	// left are backups of any schedule whose deletion was cut off, and empty
+	// what is left of one after its last file.
 	left  []Receipt
 	empty []string
 	odd   []string
@@ -133,6 +133,25 @@ func (p retentionPlan) nothing() bool {
 // read, or that is from the time ahead of a wrong clock, is left out: it is
 // never deleted and never one of the two that must stay.
 func (m SiteManager) planRetention(ctx context.Context, db *inventory.Store, h inventory.Server, scope string, now time.Time) (p retentionPlan, err error) {
+	root := m.host.backups()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return p, err
+	}
+	// Whatever began a deletion that was cut off, it ends here. The schedule can
+	// be another one by now, or keep everything.
+	for _, e := range entries {
+		id, cut := strings.CutPrefix(e.Name(), pruning)
+		if !cut || !backup.ValidID(id) {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if r, bad := m.receiptAt(dir, id); bad == nil && r.ServerID == h.ID {
+			p.left = append(p.left, r)
+		} else if files, e := os.ReadDir(dir); bad != nil && e == nil && len(files) == 0 {
+			p.empty = append(p.empty, dir)
+		}
+	}
 	if p.row, err = db.BackupSchedule(rowSite(scope)); err != nil || p.row.ID == "" || p.row.Keep == 0 {
 		return p, err
 	}
@@ -161,11 +180,6 @@ func (m SiteManager) planRetention(ctx context.Context, db *inventory.Store, h i
 	for id, result := range checks {
 		failed[id] = result == "failed"
 	}
-	root := m.host.backups()
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return p, err
-	}
 	// A run of the whole server that fails saves the sites one by one. Those
 	// belong to the schedule too, and each site has its own newest two.
 	own := map[string][]Receipt{}
@@ -174,29 +188,16 @@ func (m SiteManager) planRetention(ctx context.Context, db *inventory.Store, h i
 		if err = ctx.Err(); err != nil {
 			return p, err
 		}
-		id, cut := strings.CutPrefix(e.Name(), pruning)
+		id := e.Name()
 		if !backup.ValidID(id) {
 			continue
 		}
-		dir := filepath.Join(root, e.Name())
-		r, bad := m.receiptAt(dir, id)
-		if bad != nil && cut {
-			if files, e := os.ReadDir(dir); e == nil && len(files) == 0 {
-				p.empty = append(p.empty, dir)
-			}
-		}
+		r, bad := m.receiptAt(filepath.Join(root, id), id)
 		if bad != nil || r.ServerID != h.ID {
 			continue
 		}
-		mine := r.Schedule == p.row.ID
-		if cut {
-			if mine {
-				p.left = append(p.left, r)
-			}
-			continue
-		}
 		here[id] = !failed[id]
-		if mine && !r.Completed.After(now) {
+		if r.Schedule == p.row.ID && !r.Completed.After(now) {
 			own[r.Scope] = append(own[r.Scope], r)
 		}
 	}
@@ -215,14 +216,15 @@ func (m SiteManager) planRetention(ctx context.Context, db *inventory.Store, h i
 		two, some := dueSets(own[name], set, failed, now)
 		if name == scope && len(two) < 2 {
 			// Without two good ones there is nothing to fall back on.
-			return retentionPlan{row: p.row, settings: set}, nil
+			p.guards = nil
+			return p, nil
 		}
 		if name == scope || len(some) > 0 {
 			guards, due = append(guards, two...), append(due, some...)
 		}
 	}
 	if own[scope] == nil {
-		return retentionPlan{row: p.row, settings: set}, nil
+		return p, nil
 	}
 	for _, r := range guards {
 		// A file that is gone has no identity, and its check fails.
@@ -275,9 +277,6 @@ func (m SiteManager) retain(ctx context.Context, server, scope string, now time.
 	if err = retentionStep(ctx, "checked"); err != nil {
 		return nil, err
 	}
-	// Deletions wait in line with the copies, but not for as long.
-	limited, cancel := context.WithTimeout(ctx, budgets(ctx).ci+budgets(ctx).margin)
-	defer cancel()
 	var domain string
 	if scope != "host" {
 		if err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) (e error) {
@@ -287,6 +286,28 @@ func (m SiteManager) retain(ctx context.Context, server, scope string, now time.
 			return nil, err
 		}
 	}
+	for more := true; more; {
+		var some []Receipt
+		some, more, err = m.retainPart(ctx, plan, server, scope, domain, now)
+		gone = append(gone, some...)
+		if err != nil {
+			return gone, err
+		}
+		if more {
+			if err = retentionStep(ctx, "part"); err != nil {
+				return gone, err
+			}
+		}
+	}
+	return gone, nil
+}
+
+// retainPart deletes up to removalPart backups under the writer. more says that
+// others are still due.
+func (m SiteManager) retainPart(ctx context.Context, plan retentionPlan, server, scope, domain string, now time.Time) (gone []Receipt, more bool, err error) {
+	// Deletions wait in line with the copies, but not for as long.
+	limited, cancel := context.WithTimeout(ctx, budgets(ctx).ci+budgets(ctx).margin)
+	defer cancel()
 	err = m.inventoryContext(targets(asCaller(limited, nightlyCopy), domain), true, func(db *inventory.Store, h inventory.Server) error {
 		again, e := m.planRetention(ctx, db, h, scope, now)
 		if e != nil {
@@ -295,9 +316,8 @@ func (m SiteManager) retain(ctx context.Context, server, scope string, now time.
 		if h.ID != server || again.row != plan.row || again.settings != plan.settings || !slices.EqualFunc(again.guards, plan.guards, guarded.same) {
 			return errRetainChanged
 		}
-		target := cmp.Or(rowSite(scope), h.ID)
 		for _, r := range again.left {
-			if e = m.finishRemoval(ctx, target, r); e != nil {
+			if e = m.finishRemoval(ctx, cmp.Or(rowSite(r.Scope), h.ID), r); e != nil {
 				return e
 			}
 		}
@@ -307,10 +327,15 @@ func (m SiteManager) retain(ctx context.Context, server, scope string, now time.
 			}
 		}
 		// The oldest goes first.
+		target := cmp.Or(rowSite(scope), h.ID)
 		sortReceipts(again.due)
 		for _, r := range slices.Backward(again.due) {
 			if e = ctx.Err(); e != nil {
 				return e
+			}
+			if len(gone) == removalPart {
+				more = true
+				return nil
 			}
 			done, e := m.removeScheduled(ctx, target, r)
 			if done {
@@ -325,7 +350,7 @@ func (m SiteManager) retain(ctx context.Context, server, scope string, now time.
 		}
 		return nil
 	})
-	return gone, err
+	return gone, more, err
 }
 
 func (g guarded) same(o guarded) bool {
@@ -337,6 +362,9 @@ func (g guarded) same(o guarded) bool {
 // A backup that is being deleted has this before its name, so nothing takes it
 // for a whole one.
 const pruning = ".pruning-"
+
+// removalPart is how many backups go before other changes get their turn.
+const removalPart = 25
 
 // removeScheduled leaves a backup alone that something reads now, such as a
 // copy to another place. The next run looks at it again.

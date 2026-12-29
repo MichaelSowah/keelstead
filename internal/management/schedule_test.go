@@ -98,3 +98,28 @@ func TestScheduleEstimate(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletesSooner(t *testing.T) {
+	set := func(frequency string, days int) ScheduleSettings {
+		return ScheduleSettings{Frequency: frequency, Retention: days}
+	}
+	for _, c := range []struct {
+		before, next ScheduleSettings
+		want         bool
+	}{
+		{set(Daily, 30), set(Daily, 30), false},
+		{set(Daily, 30), set(Daily, 90), false},
+		{set(Daily, 30), set(Daily, 14), true},
+		{set(Daily, 0), set(Daily, 90), true},
+		{set(Daily, 30), set(Daily, 0), false},
+		{set(Daily, 30), set(Hourly, 30), false},
+		// The same or a longer time, but with fewer copies.
+		{set(Daily, 30), set(Weekly, 30), true},
+		{set(Daily, 7), set(Weekly, 14), true},
+		{set(Hourly, 7), set(Daily, 14), true},
+	} {
+		if got := c.next.DeletesSooner(c.before); got != c.want {
+			t.Errorf("%+v to %+v: %t", c.before, c.next, got)
+		}
+	}
+}

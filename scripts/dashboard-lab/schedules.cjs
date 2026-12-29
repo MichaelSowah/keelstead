@@ -22,7 +22,8 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
 
   await p.goto(base+site+'#backups')
   await panel().locator('.panel-toggle').waitFor()
-  if (!await panel().locator('form, .between').count()) await panel().locator('.panel-toggle').click()
+  const openPanel = async () => { if (await panel().locator('.panel-toggle').getAttribute('aria-expanded') !== 'true') await panel().locator('.panel-toggle').click() }
+  await openPanel()
   await says('Daily · 03:30 UTC · Local + off-site · Manual · Enabled')
   await says(/Next run .* Last run 2026-12-19 02:15 UTC/)
   await check('schedule-saved')
@@ -45,7 +46,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await form().getByLabel('Minute',{exact:true}).fill('5')
   assert.equal(await password().count(),0)
   await save()
-  assert.equal(sent('site-schedule'),2)
+  assert.equal(sent('site-schedule'),1)
   await says('Hourly · minute 5 UTC · Local + off-site · Manual · Enabled')
 
   // Deleting backups and ending off-site copies need the password. A wrong one keeps the form.
@@ -61,6 +62,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await form().getByRole('alert').filter({hasText:/password/i}).waitFor({timeout:12000})
   assert.equal(await form().getByLabel('Time',{exact:true}).inputValue(),'04:10')
   await check('schedule-wrong-password')
+  await p.waitForTimeout(1500) // A wrong password makes the next one wait.
   await password().fill(words)
   await save()
   await says('Weekly · Sunday 04:10 UTC · Local · 30 days · Enabled')
@@ -107,6 +109,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   // Without the free space nothing can be saved.
   fs.writeFileSync('/tmp/no-space-facts','')
   await p.reload()
+  await openPanel()
   await says('Daily · 03:30 UTC')
   await button('Edit').click()
   await says('Could not read the free space. Refresh the page to try again.')
@@ -115,7 +118,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
 
   // The server has its own schedule, and its own password request.
   await p.goto(base+'/server')
-  await p.locator('aside').getByRole('button',{name:'Backups',exact:true}).click()
+  await p.locator('aside').getByRole('button',{name:'Storage & backups',exact:true}).click()
   await p.getByRole('tab',{name:'Schedules',exact:true}).click()
   const whole = p.locator('main')
   await says('Daily · 02:15 UTC · Local + off-site · Manual · Enabled',whole)
@@ -127,7 +130,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await button('Save changes',whole).click()
   await says('Schedule saved.',whole)
   await says('Daily · 02:15 UTC · Local + off-site · 14 days · Enabled',whole)
-  assert.equal(sent('host-schedule'),2)
+  assert.equal(sent('host-schedule'),1)
   await button('Edit',whole).click()
   await whole.getByLabel('Retention').selectOption('0')
   assert.equal(await whole.getByLabel('Operator password').count(),0)

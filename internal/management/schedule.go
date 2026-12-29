@@ -109,9 +109,10 @@ func (s ScheduleSettings) Copies() int {
 }
 
 // DeletesSooner reports that some backups go earlier than with the settings
-// before, or that they go at all.
+// before, or that they go at all. Another frequency can keep fewer copies in
+// the same time. Those go as well when backups were missing for a while.
 func (s ScheduleSettings) DeletesSooner(before ScheduleSettings) bool {
-	return s.Retention != 0 && (before.Retention == 0 || s.Retention < before.Retention)
+	return s.Retention != 0 && (before.Retention == 0 || s.Retention < before.Retention || s.Copies() < before.Copies())
 }
 
 // ScheduleStats are the facts for the estimate. LastBytes is null before the

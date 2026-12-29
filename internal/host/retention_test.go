@@ -538,6 +538,83 @@ func TestScheduleChangedMeanwhile(t *testing.T) {
 
 // The power goes off at any point. Nothing stays half deleted, and each
 // deletion has one entry in the activity list.
+// A deletion that was cut off ends at the next run, also when this schedule
+// keeps everything now or is another one.
+func TestScheduleEndsCutDeletion(t *testing.T) {
+	stop := func(at string) context.Context {
+		return context.WithValue(t.Context(), retentionProbe{}, func(now string) error {
+			if now == at {
+				return errPowerOff
+			}
+			return nil
+		})
+	}
+	for name, change := range map[string]func(*scheduleLab){
+		"manual": func(l *scheduleLab) { l.save("02:00", 0) },
+		"new row": func(l *scheduleLab) {
+			must(t, l.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.RemoveBackupSchedule(l.s.ID) }))
+			l.save("02:00", 0)
+		},
+		"no row": func(l *scheduleLab) {
+			must(t, l.withInventory(true, func(db *inventory.Store, _ inventory.Server) error { return db.RemoveBackupSchedule(l.s.ID) }))
+		},
+		"too few": func(l *scheduleLab) {
+			for id := range l.left() {
+				if !strings.HasPrefix(id, pruning) {
+					must(t, os.RemoveAll(filepath.Join(l.host.backups(), id)))
+				}
+			}
+		},
+	} {
+		for _, at := range []string{"moved", "no receipt"} {
+			t.Run(name+" "+at, func(t *testing.T) {
+				l := scheduled(t, "02:00", 7)
+				l.daily(0, 6)
+				old := l.daily(7, 7)
+				if _, err := l.retain(stop(at), l.s.ServerID, l.r.Scope, l.now); !errors.Is(err, errPowerOff) {
+					t.Fatal(err)
+				}
+				change(l)
+				gone, err := l.retain(t.Context(), l.s.ServerID, l.r.Scope, l.now)
+				if err != nil || len(gone) != 0 {
+					t.Fatal(gone, err)
+				}
+				for id := range l.left() {
+					if strings.HasPrefix(id, pruning) {
+						t.Error("still there:", id)
+					}
+				}
+				if got := l.deletions(); !slices.Equal(got, old) {
+					t.Errorf("entries %q, deleted %q", got, old)
+				}
+			})
+		}
+	}
+}
+
+// Other changes get their turn between two parts of a long deletion.
+func TestScheduleDeletesInParts(t *testing.T) {
+	l := scheduled(t, "02:00", 7)
+	l.daily(0, 6)
+	old := l.daily(7, 6+2*removalPart+3)
+	parts := 0
+	ctx := context.WithValue(t.Context(), retentionProbe{}, func(now string) error {
+		if now == "part" {
+			parts++
+			// It is free now.
+			return l.withInventory(true, func(*inventory.Store, inventory.Server) error { return nil })
+		}
+		return nil
+	})
+	gone, err := l.retain(ctx, l.s.ServerID, l.r.Scope, l.now)
+	if err != nil || len(gone) != len(old) || parts != 2 || len(l.left()) != 7 {
+		t.Fatal(len(gone), parts, len(l.left()), err)
+	}
+	if gone[0].ID != old[len(old)-1] {
+		t.Error("the oldest was not the first")
+	}
+}
+
 func TestScheduleCutWhileDeleting(t *testing.T) {
 	child := os.Getenv("KS_RETAIN_CHILD")
 	for _, at := range []string{"moved", "recorded", "no archive", "no receipt", "done"} {
