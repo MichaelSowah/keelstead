@@ -421,11 +421,7 @@ def killed_pushes(web, first, copy=False):
 
 
 def main():
-    sites.interrupted = lambda _: None
-    install('overlay2', True)
-    listen(5015, Large)
-    offer('8.5')
-    web = setup.operator = Console()
+    web = started(['8.5'])
     if sys.argv[1] in ('kill', 'copy'):
         killed_pushes(web, int(sys.argv[2]), sys.argv[1] == 'copy')
     elif sys.argv[1] == 'staging':
