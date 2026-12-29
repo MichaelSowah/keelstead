@@ -175,6 +175,55 @@ func TestPrivateSiteLifecycle(t *testing.T) {
 	}
 }
 
+// The error log of an online site stands in the options of the server, and so
+// do the limits of the private address. Turning the dashboard off and on again
+// must keep the one and leave no second block of options.
+func TestToggleKeepsErrorLogs(t *testing.T) {
+	c, base, _ := managementFixture(t)
+	ctx := t.Context()
+	online := route("shop.test", 30001)
+	online.ID, online.Route = strings.Replace(privateID, "18", "19", 1), &site.Route{Rules: site.NewRouting(true)}
+	next := base
+	for _, sites := range [][]site.Site{{online}, {online, privateRoute(privateName, 30002)}} {
+		from := next
+		var err error
+		if next, err = Render(sites); err != nil {
+			t.Fatal(err)
+		}
+		if err = c.Install(ctx, from, next, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() string {
+		raw, err := os.ReadFile(c.path)
+		if err != nil || !strings.Contains(string(raw), "http.log.error.") || strings.Count("\n"+string(raw), "\n{\n") != 1 {
+			t.Fatal(err, string(raw))
+		}
+		return string(raw)
+	}
+	plain := read()
+	if err := c.Toggle(ctx, next, apiID, true, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	guarded := read()
+	if !strings.Contains(guarded, privateName) {
+		t.Fatal(guarded)
+	}
+	// The file that a deployment writes is the same, so both ways work.
+	if err := c.Install(ctx, next, next, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Toggle(ctx, next, apiID, false, socketOK); err != nil {
+		t.Fatal(err)
+	}
+	if read() != plain {
+		t.Fatal(read())
+	}
+	if err := c.Toggle(ctx, next, apiID, true, socketOK); err != nil || read() != guarded {
+		t.Fatal(err, read())
+	}
+}
+
 // A site going online has its public name and its guarded address at the same
 // time. Either one can be taken away without touching the other, also after a
 // crash that left only part of a step on disk.

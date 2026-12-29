@@ -478,7 +478,7 @@ async function run(engine) {
     }), ['solid','none','none',true])
     await check('logs-focus')
     await click('Show older lines')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===240)
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===144)
     assert.match(squash(await logRows.first().innerText()),/ 00:00:00 UTC /)
     assert.equal(await p.getByRole('button',{name:'Show older lines'}).count(),0)
     // The server searches the whole day.

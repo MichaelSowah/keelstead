@@ -231,7 +231,7 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 				if len(data) == 0 {
 					continue
 				}
-				with := enabled.render(Config{File: data, private: choice.private})
+				with := enabled.render(Config{File: data, private: choice.private, errorLogs: cfg.errorLogs})
 				plain, managed := bytes.Equal(original, data), with.matches(original)
 				if !on && (plain || managed) {
 					to = data
