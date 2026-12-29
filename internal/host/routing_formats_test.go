@@ -85,6 +85,14 @@ func TestOldPageSavesNoDraft(t *testing.T) {
 			t.Error("a refused document was saved")
 		}
 		must(t, send(func(map[string]any) {}))
+		// A page sends back what it was given: a draft, or an earlier version.
+		version, err := m.ManagementRoutingVersion(t.Context(), s.ID, 1)
+		must(t, err)
+		for _, given := range []management.RoutingDocument{version.Document, *lab.state(t, m, s.ID).Draft.Document} {
+			body, err := json.Marshal(given)
+			must(t, err)
+			must(t, management.CheckPage(body))
+		}
 		// The saved draft may leave them out. It was complete when it came.
 		if d := lab.state(t, m, s.ID).Draft; d.Error != nil || d.Document == nil || strings.Contains(string(saved(t, m, s.ID)), "basicAuth") {
 			t.Errorf("%+v", d)
