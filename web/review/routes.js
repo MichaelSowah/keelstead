@@ -28,7 +28,7 @@ export function initialise(a) {
     access: true,
     format: 'JSON',
     keep: 14,
-    errors: false
+    errors: a.id!==102,errorDays:7
   }
   const previous = copy(config)
   previous.limit = 32
@@ -50,7 +50,7 @@ export function initialise(a) {
 import { reactive } from 'vue'
 export function routes(site) {
   const r = reactive({
-    ...initialise(site),
+    ...initialise(site),errorLogs:true,
     save(doc, number) {
       if (r.error?.code === 'draft_changed') return
       if (number !== r.number || r.conflict) {
@@ -115,6 +115,7 @@ export function routes(site) {
       )
       if (c.limit) out.push('  request_body { max_size ' + c.limit + 'MB }')
       if (c.compression !== 'Off') out.push('  encode ' + (c.compression === 'gzip' ? 'gzip' : 'zstd gzip'))
+      if(c.errors)out.push('  # Error logs · '+c.errorDays+' days')
       if (c.access)
         out.push(
           '  log {',
