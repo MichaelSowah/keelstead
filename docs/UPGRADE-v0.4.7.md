@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.6 to v0.4.7
 
-> v0.4.7 is not released yet. Keelstead has no stable public release yet.
+> [v0.4.7](milestones/v0.4.7.md#package-identity) was released on 30 December 2026. The installation and the upgrade passed on local test servers and in the [rehearsal on the test server](milestones/v0.4.7.md#vps-rehearsal-passed--29-december-2026). The way back to v0.4.6 passed only on local test servers. Keelstead has no stable public release yet.
 
 **Installing v0.4.7 and upgrading the inventory are separate decisions.** On inventory 34 you can run v0.4.7 as long as you like and still return to v0.4.6. Schema 35 is **one-way**. The queue stays at schema 7.
 
