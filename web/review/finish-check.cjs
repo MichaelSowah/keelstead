@@ -124,6 +124,26 @@ async function run(browser, width) {
     await p.getByRole('option', { name: 'Error logs' }).click()
     await see(/Error logs are off/)
     await narrow()
+    await nav('site/101/settings')
+    const cache = await panel('cache')
+    await click('Purge cache', cache)
+    await click('Add a clear command', dialog)
+    await dialog.locator('select').first().selectOption({ label: 'Application' })
+    assert.equal(
+      await dialog.getByLabel('Clear command', { exact: true }).inputValue(),
+      'php artisan cache:clear'
+    )
+    await dialog.locator('textarea').fill('wrong')
+    await see(/Start each path/)
+    await dialog.locator('textarea').fill('/admin')
+    await click('Save changes', dialog)
+    await see('Cache policy saved.')
+    await click('Done', dialog)
+    await click('Purge cache', cache)
+    await click('Purge cache', dialog)
+    await see(/Application cache cleared successfully/)
+    await click('Done', dialog)
+    await narrow()
     // next
     assert.deepEqual(errors, [])
     console.log(engine, width, 'v0.4.7 passed')

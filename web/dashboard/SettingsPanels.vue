@@ -3,6 +3,7 @@ import CloudflareReview from './CloudflareReview.vue'
 import TrafficRestrictions from './TrafficRestrictions.vue'
 import TrafficRules from './TrafficRules.vue'
 import SftpAccounts from './SftpAccounts.vue'
+import CachePolicy from './CachePolicy.vue'
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
@@ -24,7 +25,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -79,6 +80,7 @@ export default {
     <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
     <TrafficRules v-else-if="curr && title==='IP and bot rules'" :model="curr.ops?.trafficRules" :sample="!s.live" @save="curr.ops.trafficRules.save($event)" @remove="curr.ops.trafficRules.remove($event)"/>
     <SftpAccounts v-else-if="curr && title==='SSH & SFTP'" :model="curr.ops?.sftp" :sample="!s.live" :generate="curr.ops?.sftp?.generate" @save="curr.ops.sftp.save($event)" @reset="curr.ops.sftp.reset()"/>
+    <CachePolicy v-else-if="curr && title==='Cache'" :model="curr.ops?.cache" @save="curr.ops.cache.save($event)" @purge="curr.ops.cache.purge($event)" @reset="curr.ops.cache.reset()"/>
     <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
@@ -248,9 +250,6 @@ export default {
             <dd>{{ v }}</dd>
           </div>
         </dl>
-        <UButton variant="link" color="neutral" v-if="p === 'Cache'" class="btn" @click="purge(curr)">
-          Purge cache
-        </UButton>
         <div class="row wrap taskGap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
             :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>

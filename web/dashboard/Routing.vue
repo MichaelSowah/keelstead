@@ -130,7 +130,7 @@ const fields = computed(() => {
         'cache',
         'Cache policy',
         ['Application default', 'No storage', 'Revalidate', 'Private · 5 minutes'],
-        'Comes later'
+        state.cachePolicy?'For everything except images, styles, scripts and fonts.':'Not connected yet'
       ]
     ],
     [
@@ -235,7 +235,7 @@ function showAdvanced(tab = 'Caddyfile') {
     )
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-const locked = (i, key) => i === 2 || ['index', 'cache'].includes(key) || (key==='errors'&&!state.errorLogs) || state.busy
+const locked = (i, key) => i === 2 || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
 function older(h) {
   if (h.data) return replace(h.data)

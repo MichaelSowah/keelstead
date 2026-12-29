@@ -252,7 +252,7 @@ const state = reactive({
       ['System','2.1 GB','4.3%']
     ]
   },
-  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
+  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 && !['Redis','Varnish'].includes(name) })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
   engines: Object.entries(versions)
     .flatMap(([Name, v]) => v.map((Version, i) => ({ Name, Version, Available: i < 2 }))),
   firewall: [

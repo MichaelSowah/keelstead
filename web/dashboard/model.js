@@ -481,8 +481,8 @@ export function createModel(source) {
         s.services.filter(v=>!(v.name==='MySQL' && s.flow?.mysqlMissing)).map((v) =>
           row(
             [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
-            v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
-            act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
+            !['Redis','Varnish'].includes(v.name) && v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
+            ['Redis','Varnish'].includes(v.name)?act('Not connected yet',null,'','externalCache'):act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
           )
         ),
         act(
