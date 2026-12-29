@@ -1,6 +1,7 @@
 <script setup>
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
+import BrowseDirectory from './BrowseDirectory.vue'
 import {phpVersions,folderProblem,laravelFolders} from './project.js'
 import { computed, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
@@ -412,7 +413,8 @@ async function submit(event) {
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
               <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
             </label>
-            <template v-if="container">
+            <BrowseDirectory :folders="project?.result?.directories" :connected="!s.live||!!project?.result?.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
+<template v-if="container">
               <label
                 >Container port<UInput
                   class="controlField"

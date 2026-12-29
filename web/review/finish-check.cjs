@@ -62,7 +62,7 @@ async function run(browser, width) {
     await nav('site/101/settings')
     const rules = await panel('ip-and-bot-rules')
     await click('Add rule', rules)
-    await rules.getByRole('combobox',{name:'Type',exact:true}).selectOption('Network')
+    await rules.getByRole('combobox', { name: 'Type', exact: true }).selectOption('Network')
     await rules.getByLabel('Match', { exact: true }).fill('::/129')
     assert.ok(await button('Save rule', rules).isDisabled())
     await rules.getByLabel('Match', { exact: true }).fill('::/0')
@@ -73,6 +73,24 @@ async function run(browser, width) {
     await rules.locator('[name=password]').fill('demo')
     await click('Remove rule', rules)
     await see('Rule removed.')
+    await narrow()
+    await nav('site/101/files-ssh')
+    await click('reports')
+    await click('Show more')
+    await see('206 items')
+    await click('Uploads')
+    const upload = p.locator('.explorer input[type=file]')
+    await upload.setInputFiles({
+      name: 'inventory.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('replacement')
+    })
+    await click('Replace')
+    await see(/inventory.csv · Done/)
+    if (width === 390) await click('Folders')
+    await click('Trash')
+    await see(/Files stay here for 30 days/)
+    await see(/Deletes [0-9-]+ UTC/)
     await narrow()
     // next
     assert.deepEqual(errors, [])

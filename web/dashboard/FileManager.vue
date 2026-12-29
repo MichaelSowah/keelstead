@@ -1,257 +1,378 @@
 <script>
+const amount = (n) => Math.round(n / 10000) / 100
 import { useDashboard } from './context.js'
-export default { setup: useDashboard }
+export default {
+  setup: useDashboard,
+  methods: {
+    amount,
+    pick(e) {
+      this.fm.upload([...e.target.files])
+      e.target.value = ''
+    }
+  }
+}
 </script>
 <template>
-  <div class="card explorer bottom" v-if="s.page === 'Files & SSH'">
-    <div class="pickerBar between wrap" v-if="fsUI.picking">
-      <div>
-        <strong>Choose {{ directory.label.toLowerCase() }}</strong>
-        <span class="directoryPath">{{ directory.selected }}</span>
-      </div>
-      <div class="row wrap">
-        <UButton variant="link" color="neutral" class="btn" @click="directory.finish(false)">Cancel</UButton>
-        <UButton variant="link" color="neutral" class="primary" @click="directory.finish(true)">
-          Use this directory
-        </UButton>
-      </div>
+  <template v-if="s.page === 'Files & SSH'">
+    <div v-if="!fm" class="card pad bottom">
+      <UButton disabled class="btn" variant="link">Upload</UButton> Not connected yet
     </div>
-    <div class="between bar wrap">
-      <div class="row path">
-        <UButton
-          variant="link"
-          color="neutral"
-          class="ic treeToggle"
-          title="Folders"
-          aria-label="Folders"
-          @click="fsUI.tree = !fsUI.tree"
+    <div
+      v-else
+      class="card explorer bottom"
+      @dragover.prevent
+      @drop.prevent="fm.upload([...$event.dataTransfer.files])"
+    >
+      <div v-if="fm.loading" class="pad" role="status">Reading files…</div>
+      <div v-if="fm.error" class="pad red" role="alert">{{ fm.error }}</div>
+      <div class="pad" v-if="fm.image">
+        The code is in your image. Only Uploads can be opened here.
+        <UButton variant="link" class="link" v-if="fm.uploadsOff" @click="go('Settings', curr)"
+          >Turn on uploads in Settings</UButton
         >
-          <Icon name="panel-left" />
-        </UButton>
-        <Icon name="hard-drive" />
-        <strong>Files</strong>
-        <template v-for="x in fm.path(fsUI.dir)">
-          <Icon name="chevron-right" :size="14" />
-          <UButton variant="link" color="neutral" @click="fm.visit(x.id)">{{ x.name }}</UButton>
-        </template>
-        <span v-if="!fm.dir">/ {{ fsUI.dir === 'star' ? 'Starred' : 'Trash' }}</span>
       </div>
-      <div class="row wrap controls">
-        <label class="find">
-          <Icon name="search" :size="15" />
-          <UInput
-            variant="none"
-            class="controlField"
-            v-model="fsUI.query"
-            type="search"
-            @input="fsUI.checked = []"
-            :placeholder="fsUI.picking ? 'Search folders' : 'Search files'"
-            :aria-label="fsUI.picking ? 'Search folders' : 'Search files'"
-          />
-        </label>
-        <template v-if="fm.write">
-          <UButton variant="link" color="neutral" class="btn" @click="fm.create('folder')">
-            <Icon name="folder-plus" />
-            New folder
-          </UButton>
-          <UButton variant="link" color="neutral" class="btn" @click="fm.create('text')">
-            <Icon name="file-plus" />
-            New file
-          </UButton>
-          <UButton variant="link" color="neutral" class="primary" @click="fm.upload">
-            <Icon name="upload" />
-            Upload
-          </UButton>
-        </template>
-      </div>
-    </div>
-    <div class="browsing">
-      <div class="tree" :class="{ expanded: fsUI.tree }">
-        <template v-if="!fsUI.picking">
-          <h4>Locations</h4>
-          <UButton
-            variant="link"
-            color="neutral"
-            v-for="[id, name, icon] in [
-              ['star', 'Starred', 'star'],
-              ['trash', 'Trash', 'trash-2']
-            ]"
-            :class="{ treeActive: id === fsUI.dir }"
-            @click="fm.visit(id)"
+      <div class="banner" role="status" v-if="fm.busy">{{ fm.busy }}</div>
+      <div class="between wrap pad" v-for="job in fm.transfers" :key="job.id">
+        <div class="grow" style="overflow-wrap: anywhere; min-width: 0">
+          <strong>{{ job.name }}</strong> ·
+          {{
+            job.state === 'running'
+              ? job.bytes
+                ? amount((job.bytes * job.progress) / 100) + ' of ' + amount(job.bytes) + ' MB'
+                : job.progress + '%'
+              : job.state
+          }}
+          <div
+            v-if="job.state === 'running'"
+            role="progressbar"
+            :aria-label="job.name"
+            :aria-valuenow="job.progress"
+            style="height: 5px; background: var(--line)"
           >
-            <Icon :name="icon" :size="16" />
-            {{ name }}
-          </UButton>
-        </template>
-        <h4>Site folders</h4>
-        <div
-          class="node"
-          v-for="{ f, depth, branch } in fm.tree"
-          :class="[{ treeActive: fsUI.dir === f.id }, 'depth' + Math.min(depth, 3)]"
+            <div style="height: 100%; background: var(--blue)" :style="{ width: job.progress + '%' }"></div>
+          </div>
+        </div>
+        <UButton v-if="job.state === 'running'" class="btn" variant="link" @click="fm.cancel(job.id)"
+          >Cancel</UButton
         >
-          <UButton
-            variant="link"
-            color="neutral"
-            v-if="branch"
-            class="caret"
-            :aria-label="'Toggle ' + f.name"
-            @click="fm.toggle(f.id)"
+      </div>
+      <div class="pickerBar between wrap" v-if="fsUI.picking">
+        <div>
+          <strong>Choose {{ directory.label.toLowerCase() }}</strong>
+          <span class="directoryPath">{{ directory.selected }}</span>
+        </div>
+        <div class="row wrap">
+          <UButton variant="link" color="neutral" class="btn" @click="directory.finish(false)"
+            >Cancel</UButton
           >
-            <Icon :size="14" :name="fsUI.expanded.includes(f.id) ? 'chevron-down' : 'chevron-right'" />
-          </UButton>
-          <span class="caret" v-else></span>
-          <UButton variant="link" color="neutral" class="grow" @click="fm.visit(f.id)">
-            <Icon :size="16" :name="fsUI.dir === f.id ? 'folder-open' : 'folder'" />
-            <span>{{ f.name }}</span>
-            <Icon v-if="f.id === 2" name="lock" :size="12" />
+          <UButton variant="link" color="neutral" class="primary" @click="directory.finish(true)">
+            Use this directory
           </UButton>
         </div>
       </div>
-      <div class="pane">
-        <div v-if="fsUI.picking" class="pickerFolders">
-          <UButton variant="link" color="neutral" v-if="fm.dir.parent" @click="fm.visit(fm.dir.parent)">
-            <Icon name="corner-left-up" />
-            Parent folder
-          </UButton>
+      <div class="between bar wrap">
+        <div class="row path">
           <UButton
             variant="link"
             color="neutral"
-            v-for="f in fm.list.filter((x) => x.kind === 'folder')"
-            :key="f.id"
-            @click="fm.visit(f.id)"
+            class="ic treeToggle"
+            title="Folders"
+            aria-label="Folders"
+            @click="fsUI.tree = !fsUI.tree"
           >
-            <Icon name="folder" />
-            {{ f.name }}
-            <small v-if="fsUI.query">{{ fm.full(f) }}</small>
-            <Icon name="chevron-right" :size="15" />
+            <Icon name="panel-left" />
           </UButton>
-          <div class="empty" v-if="!fm.list.some((x) => x.kind === 'folder')">
-            {{ fsUI.query ? 'No matching folders.' : 'No subfolders in this directory.' }}
-          </div>
+          <Icon name="hard-drive" />
+          <strong>Files</strong>
+          <template v-for="x in fm.path(fsUI.dir)">
+            <Icon name="chevron-right" :size="14" />
+            <UButton variant="link" color="neutral" @click="fm.visit(x.id)">{{ x.name }}</UButton>
+          </template>
+          <span v-if="!fm.dir">/ {{ fsUI.dir === 'star' ? 'Starred' : 'Trash' }}</span>
         </div>
-        <template v-else>
-          <div v-if="fm.dir && !fm.write" class="readonly row">
-            <Icon name="lock" :size="15" />
-            Read-only release r{{ curr.rev }}. Deploy a new build to change these files.
-          </div>
-          <div v-if="fm.picked.length" class="batch row wrap">
-            <strong>{{ fm.picked.length }} selected</strong>
-            <UButton variant="link" color="neutral" @click="fsUI.checked = []">Clear</UButton>
-            <UButton variant="link" color="neutral" v-if="fsUI.dir === 'trash'" @click="fm.restore">
-              Restore
-            </UButton>
-            <template v-else>
-              <UButton variant="link" color="neutral" @click="fm.transfer(true)">Copy</UButton>
-              <UButton variant="link" color="neutral" @click="fm.compress">Compress</UButton>
-              <template v-if="fm.modifiable">
-                <UButton variant="link" color="neutral" @click="fm.transfer(false)">Move</UButton>
-                <UButton variant="link" color="neutral" @click="fm.changeMode">Permissions</UButton>
-                <UButton variant="link" color="neutral" class="red" @click="fm.trash">Move to trash</UButton>
-              </template>
-            </template>
-          </div>
-          <div class="fileRow fileHead">
-            <UCheckbox
-              aria-label="Select all"
-              :disabled="!fm.list.length"
-              :model-value="fm.picked.length > 0 && fm.picked.length === fm.list.length"
-              @update:model-value="fm.all"
+        <div class="row wrap controls">
+          <label class="find">
+            <Icon name="search" :size="15" />
+            <UInput
+              variant="none"
+              class="controlField"
+              v-model="fsUI.query"
+              type="search"
+              @input="
+                () => {
+                  fsUI.checked = []
+                  fsUI.limit = 200
+                }
+              "
+              :placeholder="fsUI.picking ? 'Search folders' : 'Search files'"
+              :aria-label="fsUI.picking ? 'Search folders' : 'Search files'"
             />
+          </label>
+          <template v-if="fm.write && !fsUI.picking">
+            <input ref="upload" type="file" hidden multiple @change="pick" />
+            <UButton variant="link" color="neutral" class="btn" @click="fm.create('folder')">
+              <Icon name="folder-plus" />
+              New folder
+            </UButton>
+            <UButton variant="link" color="neutral" class="btn" @click="fm.create('text')">
+              <Icon name="file-plus" />
+              New file
+            </UButton>
+            <UButton variant="link" color="neutral" class="primary" @click="$refs.upload.click()">
+              <Icon name="upload" />
+              Upload
+            </UButton>
+          </template>
+        </div>
+      </div>
+      <div class="readonly" v-if="fm.write && !fsUI.picking">Drop files here or choose Upload.</div>
+      <div v-if="fm.truncated" role="status" class="banner">Only the first 10,000 files were searched.</div>
+      <div class="browsing">
+        <div class="tree" :class="{ expanded: fsUI.tree }">
+          <template v-if="!fsUI.picking">
+            <h4>Locations</h4>
             <UButton
               variant="link"
               color="neutral"
-              v-for="[k, name] in [
-                ['name', 'Name'],
-                ['', 'Owner'],
-                ['', 'Permissions'],
-                ['size', 'Size'],
-                ['age', 'Modified']
+              v-for="[id, name, icon] in [
+                ['star', 'Starred', 'star'],
+                ['trash', 'Trash', 'trash-2']
               ]"
-              :disabled="!k"
-              @click="fm.sort(k)"
+              :class="{ treeActive: id === fsUI.dir }"
+              @click="fm.visit(id)"
             >
+              <Icon :name="icon" :size="16" />
               {{ name }}
-              <Icon v-if="k === fsUI.sort" :name="fsUI.desc ? 'arrow-down' : 'arrow-up'" :size="13" />
             </UButton>
-            <span></span>
-          </div>
+          </template>
+          <h4>Site folders</h4>
           <div
-            class="fileRow entry"
-            :data-renaming="editing?.key === 'rename' + f.id"
-            v-for="f in fm.list"
-            :key="f.id"
-            :class="{ picked: fsUI.checked.includes(f.id) }"
-            @contextmenu.prevent="fm.options(f)"
+            class="node"
+            v-for="{ f, depth, branch } in fm.tree"
+            :class="[{ treeActive: fsUI.dir === f.id }, 'depth' + Math.min(depth, 3)]"
           >
-            <UCheckbox
-              :aria-label="'Select ' + f.name"
-              :model-value="fsUI.checked.includes(f.id)"
-              @update:model-value="
-                fsUI.checked = $event ? [...fsUI.checked, f.id] : fsUI.checked.filter((x) => x !== f.id)
-              "
-            />
-            <form
-              v-if="editing?.key === 'rename' + f.id"
-              class="row renamer"
-              @submit.prevent="saveEdit"
-              @keydown.esc.stop="editing = null"
+            <UButton
+              variant="link"
+              color="neutral"
+              v-if="branch"
+              class="caret"
+              :aria-label="'Toggle ' + f.name"
+              @click="fm.toggle(f.id)"
             >
-              <div class="grow">
-                <UInput class="ksInput" aria-label="File name" v-model="editing.values.Name" autofocus required />
-                <small class="red" v-if="editing.error">{{ editing.error }}</small>
-              </div>
-              <UButton type="submit" aria-label="Save name" title="Save name"><Icon name="check" /></UButton>
-              <UButton type="button" aria-label="Cancel rename" title="Cancel rename" @click="editing = null">
-                <Icon name="x" />
-              </UButton>
-            </form>
-            <UButton variant="link" color="neutral" v-else class="filename" @click="fm.view(f)">
-              <Icon :name="fm.icon(f)" :class="'fi ' + f.kind" :size="19" />
-              <span>
-                {{ f.name }}
-                <small v-if="!fm.dir || fsUI.query">{{ fm.full(fm.by(f.parent)) }}</small>
-              </span>
-              <Icon v-if="f.star" class="fav" name="star" :size="14" />
+              <Icon :size="14" :name="fsUI.expanded.includes(f.id) ? 'chevron-down' : 'chevron-right'" />
             </UButton>
-            <span>{{ fm.locked(f) ? 'release' : curr.user }}</span>
-            <span class="mono">{{ fm.locked(f) ? (f.kind === 'folder' ? '0550' : '0440') : f.mode }}</span>
-            <span>{{ fm.size(f) }}</span>
-            <span>{{ fm.age(f) }}</span>
-            <UDropdownMenu
-              :items="fileActions(f)"
-              :content="{ align: 'end', sideOffset: 4 }"
-              :ui="{ content: 'ksMenu' }"
+            <span class="caret" v-else></span>
+            <UButton variant="link" color="neutral" class="grow" @click="fm.visit(f.id)">
+              <Icon :size="16" :name="fsUI.dir === f.id ? 'folder-open' : 'folder'" />
+              <span>{{ f.name }}</span>
+              <Icon v-if="fm.locked(f)" title="Belongs to this version." name="lock" :size="12" />
+            </UButton>
+          </div>
+        </div>
+        <div class="pane">
+          <div v-if="fsUI.picking" class="pickerFolders">
+            <UButton variant="link" color="neutral" v-if="fm.dir.parent" @click="fm.visit(fm.dir.parent)">
+              <Icon name="corner-left-up" />
+              Parent folder
+            </UButton>
+            <UButton
+              variant="link"
+              color="neutral"
+              v-for="f in fm.list.filter((x) => x.kind === 'folder')"
+              :key="f.id"
+              @click="fm.visit(f.id)"
             >
-              <UButton variant="link" color="neutral" class="ic" :aria-label="'Actions for ' + f.name">
-                <Icon name="ellipsis" />
+              <Icon name="folder" />
+              {{ f.name }}
+              <small v-if="fsUI.query">{{ fm.full(f) }}</small>
+              <Icon name="chevron-right" :size="15" />
+            </UButton>
+            <div class="empty" v-if="!fm.list.some((x) => x.kind === 'folder')">
+              {{ fsUI.query ? 'No matching folders.' : 'No subfolders in this directory.' }}
+            </div>
+          </div>
+          <template v-else>
+            <div v-if="fsUI.dir === 'trash'" class="between wrap readonly">
+              Files stay here for 30 days.<UButton
+                variant="link"
+                class="red"
+                :disabled="!fm.list.length || !!fm.busy"
+                @click="fm.erase()"
+                >Empty trash</UButton
+              >
+            </div>
+            <div v-if="fsUI.dir === 'star'" class="readonly">
+              Starred files are remembered by this browser only.
+            </div>
+            <div v-if="fm.dir && fm.locked(fm.dir)" class="readonly row">
+              <Icon name="lock" :size="15" />
+              Belongs to this version. Read-only release r{{ curr.rev }}. Deploy a new build to change these
+              files.
+            </div>
+            <div v-if="fm.picked.length" class="batch row wrap">
+              <strong>{{ fm.picked.length }} selected</strong>
+              <UButton variant="link" color="neutral" @click="fsUI.checked = []">Clear</UButton>
+              <UButton
+                variant="link"
+                color="neutral"
+                v-if="fsUI.dir === 'trash'"
+                @click="fm.restore()"
+                :disabled="!!fm.busy"
+              >
+                Restore
               </UButton>
-            </UDropdownMenu>
-          </div>
-          <div class="empty" v-if="!fm.list.length">
-            {{
-              fsUI.query
-                ? 'No matching files or folders.'
-                : fsUI.dir === 'star'
-                  ? 'Star a file from its actions menu.'
-                  : fsUI.dir === 'trash'
-                    ? 'Trash is empty.'
-                    : 'This folder is empty.'
-            }}
-          </div>
-          <div class="filefoot between">
-            <span>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
-            <span>
+              <template v-else>
+                <UButton
+                  variant="link"
+                  color="neutral"
+                  :disabled="!!fm.busy || !fm.places.length"
+                  @click="fm.transfer(true)"
+                  >Copy</UButton
+                >
+                <UButton
+                  variant="link"
+                  color="neutral"
+                  :disabled="!!fm.busy || !fm.places.length"
+                  @click="fm.compress"
+                  >Compress</UButton
+                >
+                <template v-if="fm.modifiable">
+                  <UButton variant="link" color="neutral" @click="fm.transfer(false)">Move</UButton>
+                  <UButton variant="link" color="neutral" @click="fm.changeMode">Permissions</UButton>
+                  <UButton variant="link" color="neutral" class="red" @click="fm.trash"
+                    >Move to trash</UButton
+                  >
+                </template>
+              </template>
+            </div>
+            <div class="fileRow fileHead">
+              <UCheckbox
+                aria-label="Select all"
+                :disabled="!fm.list.length"
+                :model-value="fm.picked.length > 0 && fm.picked.length === fm.list.length"
+                @update:model-value="fm.all"
+              />
+              <UButton
+                variant="link"
+                color="neutral"
+                v-for="[k, name] in [
+                  ['name', 'Name'],
+                  ['', 'Owner'],
+                  ['', 'Permissions'],
+                  ['size', 'Size'],
+                  ['age', 'Modified']
+                ]"
+                :disabled="!k"
+                @click="fm.sort(k)"
+              >
+                {{ name }}
+                <Icon v-if="k === fsUI.sort" :name="fsUI.desc ? 'arrow-down' : 'arrow-up'" :size="13" />
+              </UButton>
+              <span></span>
+            </div>
+            <div
+              class="fileRow entry"
+              :data-renaming="editing?.key === 'rename' + f.id"
+              v-for="f in fm.list"
+              :key="f.id"
+              :class="{ picked: fsUI.checked.includes(f.id) }"
+              @contextmenu.prevent="f.kind !== 'special' && fm.actions(f).length && fm.options(f)"
+            >
+              <UCheckbox
+                :disabled="f.kind === 'special'"
+                :aria-label="'Select ' + f.name"
+                :model-value="fsUI.checked.includes(f.id)"
+                @update:model-value="
+                  fsUI.checked = $event ? [...fsUI.checked, f.id] : fsUI.checked.filter((x) => x !== f.id)
+                "
+              />
+              <form
+                v-if="editing?.key === 'rename' + f.id"
+                class="row renamer"
+                @submit.prevent="saveEdit"
+                @keydown.esc.stop="editing = null"
+              >
+                <div class="grow">
+                  <UInput
+                    class="ksInput"
+                    aria-label="File name"
+                    v-model="editing.values.Name"
+                    autofocus
+                    required
+                  />
+                  <small class="red" v-if="editing.error">{{ editing.error }}</small>
+                </div>
+                <UButton type="submit" aria-label="Save name" title="Save name"
+                  ><Icon name="check"
+                /></UButton>
+                <UButton
+                  type="button"
+                  aria-label="Cancel rename"
+                  title="Cancel rename"
+                  @click="editing = null"
+                >
+                  <Icon name="x" />
+                </UButton>
+              </form>
+              <UButton
+                variant="link"
+                color="neutral"
+                v-else
+                class="filename"
+                :disabled="f.kind === 'special'"
+                @click="fm.view(f)"
+              >
+                <Icon :name="fm.icon(f)" :class="'fi ' + f.kind" :size="19" />
+                <span>
+                  {{ f.name }}
+                  <small v-if="f.trash">{{ f.oldPath }} · Deletes {{ f.expiresAt }} UTC</small
+                  ><small v-else-if="f.kind === 'special'">Special file · Cannot open</small
+                  ><small v-else-if="!fm.dir || fsUI.query">{{ fm.full(fm.by(f.parent)) }}</small>
+                </span>
+                <Icon v-if="f.star" class="fav" name="star" :size="14" />
+              </UButton>
+              <span>{{ fm.locked(f) ? 'release' : curr.user }}</span>
+              <span class="mono">{{ fm.locked(f) ? (f.kind === 'folder' ? '0550' : '0440') : f.mode }}</span>
+              <span>{{ fm.size(f) }}</span>
+              <span>{{ fm.age(f) }}</span>
+              <UDropdownMenu
+                v-if="f.kind !== 'special' && fm.actions(f).length"
+                :items="fileActions(f)"
+                :content="{ align: 'end', sideOffset: 4 }"
+                :ui="{ content: 'ksMenu' }"
+              >
+                <UButton variant="link" color="neutral" class="ic" :aria-label="'Actions for ' + f.name">
+                  <Icon name="ellipsis" />
+                </UButton>
+              </UDropdownMenu>
+            </div>
+            <div class="empty" v-if="!fm.list.length">
               {{
-                fm.write
-                  ? 'Persistent storage · Kept across deployments'
-                  : fm.dir
-                    ? 'Read only'
-                    : 'All site folders'
+                fsUI.query
+                  ? 'No matching files or folders.'
+                  : fsUI.dir === 'star'
+                    ? 'Star a file from its actions menu.'
+                    : fsUI.dir === 'trash'
+                      ? 'Trash is empty.'
+                      : 'This folder is empty.'
               }}
-            </span>
-          </div>
-        </template>
+            </div>
+            <div class="filefoot between">
+              <span>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
+              <span>
+                {{
+                  fm.write
+                    ? 'Persistent storage · Kept across deployments'
+                    : fm.dir
+                      ? 'Read only'
+                      : 'All site folders'
+                }}
+              </span>
+            </div>
+          </template>
+          <UButton v-if="fm.more" variant="link" class="link" @click="fsUI.limit += 200">Show more</UButton>
+        </div>
       </div>
     </div>
-  </div>
+  </template>
 </template>

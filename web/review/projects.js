@@ -1,3 +1,4 @@
+import {directories} from './directory.js'
 import { reactive } from 'vue'
 import { pending } from './pending.js'
 import { line } from '../dashboard/commands.js'
@@ -160,6 +161,7 @@ export function preparation(s, form, site, same = false) {
         const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
+          directories: directories(plain),
           id: crypto.randomUUID(),
           commit,
           file: same ? site.releases[0].file : form.source === 'files' ? form.file : '',
