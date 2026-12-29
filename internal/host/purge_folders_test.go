@@ -337,6 +337,7 @@ func TestPurgeLargeFolder(t *testing.T) {
 // the last step either.
 func TestPurgeUploadsWithLinks(t *testing.T) {
 	x := newGoneLab(t)
+	x.purge.readers.uploadUID = siteUser
 	must(t, x.writeSite(x.domain, func(db *inventory.Store, s site.Site) error { return x.ensureUploads(db, &s, siteUser) }))
 	uploads := filepath.Join(x.dir, "uploads")
 	other := filepath.Join(t.TempDir(), "other")
