@@ -202,7 +202,12 @@ func liveSite(t *testing.T, m SiteManager, domain string) site.Site {
 
 func newRouteLab(t *testing.T) (SiteManager, *routeLab, site.Site) {
 	t.Helper()
-	m, d := deploymentLabAt(t, 32)
+	return newRouteLabAt(t, 32)
+}
+
+func newRouteLabAt(t *testing.T, schema int) (SiteManager, *routeLab, site.Site) {
+	t.Helper()
+	m, d := deploymentLabAt(t, schema)
 	process := &processDocker{stageDocker: &stageDocker{testDocker: d}, owners: map[string]string{}}
 	m.connect = func() (candidateEngine, error) { return process, nil }
 	long := nameWait

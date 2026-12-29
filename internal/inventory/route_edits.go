@@ -154,6 +154,11 @@ func beginRouteEdit(tx *sql.Tx, job string, item site.Site, after RouteState) (e
 	if r := after.Route; r != nil && len(r.Names)+len(r.Certificates) > 0 && (item.Private || item.Recovery) {
 		return e, site.ErrPrivate
 	}
+	if after.Route != nil {
+		if err = keepsRules(tx, after.Route.Rules); err != nil {
+			return e, err
+		}
+	}
 	var open bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM route_edits WHERE finished=0 UNION ALL
  SELECT 1 FROM route_changes r JOIN jobs j ON j.id=r.job_id WHERE j.finished_at IS NULL AND r.job_id<>?)`, job).Scan(&open); err != nil {
@@ -286,11 +291,27 @@ func commitCertificates(tx *sql.Tx, id string, used []site.Certificate) error {
 	return nil
 }
 
+// keepsRules refuses settings that the inventory is too old for. v0.4.6 opens it
+// too, and could not read them.
+func keepsRules(tx *sql.Tx, rules *site.Routing) error {
+	if rules == nil || rules.Current().Format == 1 {
+		return nil
+	}
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v >= ProtectionSchemaVersion {
+		return err
+	}
+	return tooOld(v, ErrProtectionSchema)
+}
+
 // commitRules returns the number of the version in use, or nil without any.
 // The same settings keep their number.
 func commitRules(tx *sql.Tx, job, id string, rules *site.Routing) (any, error) {
 	if rules == nil {
 		return nil, nil
+	}
+	if err := keepsRules(tx, rules); err != nil {
+		return nil, err
 	}
 	document, err := rules.Document()
 	if err != nil {

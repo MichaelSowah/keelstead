@@ -193,7 +193,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case in.Publish != p.Publish || in.Expected != p.Revision && !management.VariableAction(op) || in.Plan != p.Plan:
 		refusal = "stale_plan"
 	}
-	if refusal == "upgrade_required" {
+	if refusal == "upgrade_required" && management.ProblemOf(err) == nil {
 		res := a.upgradeRequired(ctx)
 		res.Field = field
 		return res, nil

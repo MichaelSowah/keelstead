@@ -53,12 +53,21 @@ type siteRouting struct {
 	code   int
 	active management.RoutingDocument
 	ready  bool
+	// upgrade is the command to run before the settings of v0.4.7 can be saved.
+	upgrade string
 }
 
 func readRouting(db *inventory.Store, s site.Site) (r siteRouting, err error) {
 	r.site = s
 	if r.ready, err = db.RoutingReady(); err != nil {
 		return r, err
+	}
+	if newest, err := db.ProtectionReady(); err != nil {
+		return r, err
+	} else if !newest {
+		if r.upgrade, err = db.NextStep(); err != nil {
+			return r, err
+		}
 	}
 	if r.sites, err = db.Sites(); err != nil {
 		return r, err
@@ -103,6 +112,9 @@ func (r siteRouting) lines(route *site.Route) ([]string, error) {
 func (r siteRouting) checked(d management.RoutingDocument) (*site.Route, int, error) {
 	rules, code, err := d.Settings(r.site.Type, r.site.Health)
 	if err != nil {
+		return nil, 0, err
+	}
+	if err = management.Later(rules, r.upgrade); err != nil {
 		return nil, 0, err
 	}
 	return r.with(rules, code), code, nil
@@ -180,9 +192,10 @@ func (m SiteManager) ManagementRouting(ctx context.Context, id string) (out mana
 		}
 		if !r.ready {
 			out.Refusal = string(errNeeds32)
-			out.Upgrade, e = db.NextStep()
-			return e
+			out.Upgrade = r.upgrade
+			return nil
 		}
+		out.SettingsUpgrade = r.upgrade
 		versions, e := db.RoutingVersions(id)
 		if e != nil {
 			return e

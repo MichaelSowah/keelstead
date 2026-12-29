@@ -10,5 +10,5 @@ const DefaultLogDays = 14
 // site from before v0.4.4 keeps answering as it did until someone applies a
 // change.
 func NewRouting() *Routing {
-	return &Routing{Format: RoutingFormat, Compression: "zstd", Logs: &AccessLog{Format: "json", Days: DefaultLogDays}}
+	return &Routing{Format: 1, Compression: "zstd", Logs: &AccessLog{Format: "json", Days: DefaultLogDays}}
 }

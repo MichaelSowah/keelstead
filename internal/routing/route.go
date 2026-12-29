@@ -141,6 +141,9 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	rules := site.Routing{}
 	if s.Route.Rules != nil {
 		rules = *s.Route.Rules
+		if err := connected(rules); err != nil {
+			return "", nil, err
+		}
 		if rules.Covers(s.Health) {
 			return "", nil, errors.New("a redirect or rewrite covers the health path of the site")
 		}
@@ -196,6 +199,15 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 		})
 	}
 	return out.String(), plain, err
+}
+
+// connected refuses settings that chainBlock and the view do not write yet. A
+// site must not look protected without being it.
+func connected(r site.Routing) error {
+	if waiting := r.Unconnected(); len(waiting) > 0 {
+		return fmt.Errorf("not_connected: this version cannot put these settings into use: %s", strings.Join(waiting, ", "))
+	}
+	return nil
 }
 
 // chainBlock writes the order of a request itself, because Caddy's own order

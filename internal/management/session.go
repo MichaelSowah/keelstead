@@ -345,7 +345,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusBadRequest
 			case "draft_changed", "route_failed":
 				status = http.StatusConflict
-			case "rule_health", "rule_overlap", "rule_loop", "not_connected":
+			case "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required":
 				status = http.StatusBadRequest
 			case "setup_too_large", "routing_too_large":
 				status = http.StatusRequestEntityTooLarge

@@ -67,6 +67,11 @@ func TestUpgradeCommand(t *testing.T) {
 	if out := l.check(r, "upgrade_required"); out.Command != "keelstead inventory upgrade --to=31" {
 		t.Fatal(out)
 	}
+	// A setting that needs a later step brings its own command and its place.
+	h.failure = &management.RoutingError{Code: "upgrade_required", Field: "basicAuth", Command: "run this"}
+	if out := l.check(r, "upgrade_required"); out.Command != "" || out.Problem == nil || *out.Problem != (management.RoutingProblem{Code: "upgrade_required", Field: "basicAuth", Command: "run this"}) {
+		t.Fatalf("%+v", out)
+	}
 	h.failure = nil
 	if out := l.check(r, "deployment_preview"); out.Command != "" {
 		t.Fatal(out)

@@ -54,6 +54,8 @@ type RoutingDocument struct {
 	Format string `json:"format"`
 	Keep   int    `json:"keep"`
 	Errors bool   `json:"errors"`
+	// Last, see Text.
+	RoutingAccess
 }
 
 type RoutingRule struct {
@@ -78,15 +80,16 @@ const (
 // v0.4.4.
 func RoutingOf(r *site.Routing, code int, kind string) RoutingDocument {
 	if r == nil {
-		r = &site.Routing{Format: site.RoutingFormat}
+		r = &site.Routing{Format: 1}
 	}
 	if code == 0 {
 		code = site.DefaultRedirect
 	}
 	d := RoutingDocument{
 		HTTPS: !r.HTTP, Redirect: strconv.Itoa(code), Index: "index.html", Rules: []RoutingRule{}, Headers: []RoutingHeader{},
-		Version: "Automatic", Connect: 3, Stream: "Automatic", Buffer: "Automatic", Preserve: kind != "proxy", Cache: "Application default",
+		Version: "Automatic", Connect: 3, Stream: "Automatic", Buffer: "Automatic", Preserve: kind != "proxy", Cache: shownAs(cachePolicies, r.CachePolicy),
 		RealIP: r.RealIP, Forward: r.ForwardedServer, Compression: noCompression, Format: "JSON", Keep: site.DefaultLogDays,
+		Errors: r.Errors != nil, RoutingAccess: accessOf(r),
 	}
 	for _, x := range r.Redirects {
 		d.Rules = append(d.Rules, RoutingRule{"Redirect", x.From, x.To, strconv.Itoa(x.Code)})
@@ -124,6 +127,8 @@ func RoutingOf(r *site.Routing, code int, kind string) RoutingDocument {
 type RoutingError struct {
 	Code, Area, Field string
 	Row               *int
+	// Command comes with upgrade_required.
+	Command string
 }
 
 func (e *RoutingError) Error() string {
@@ -133,6 +138,8 @@ func (e *RoutingError) Error() string {
 		"rule_loop":         "the rules lead in a circle",
 		"not_connected":     "this setting comes later and keeps its default",
 		"routing_too_large": "the routing settings are too large",
+		"https_required":    "this needs HTTPS for every visitor",
+		"upgrade_required":  "this setting needs a newer inventory; run " + e.Command + " first",
 	}[e.Code]
 	if text == "" {
 		text = "this value is not allowed"
@@ -147,7 +154,7 @@ func (e *RoutingError) Error() string {
 
 func wrongField(code, field string) *RoutingError { return &RoutingError{Code: code, Field: field} }
 func wrongRow(code, area string, row int, field string) *RoutingError {
-	return &RoutingError{code, area, field, &row}
+	return &RoutingError{Code: code, Area: area, Field: field, Row: &row}
 }
 
 // ParseRoutingDocument reads a document of the dashboard. It checks its form
@@ -172,6 +179,7 @@ func ParseRoutingDocument(raw []byte, kind string) (RoutingDocument, error) {
 	if d.Headers == nil {
 		d.Headers = []RoutingHeader{}
 	}
+	d.fill()
 	return d, nil
 }
 
@@ -186,7 +194,7 @@ func (d RoutingDocument) Settings(kind, health string) (*site.Routing, int, erro
 	}{
 		{"index", d.Index == usual.Index}, {"version", d.Version == usual.Version}, {"connect", d.Connect == usual.Connect},
 		{"read", d.Read == 0}, {"write", d.Write == 0}, {"wait", d.Wait == 0}, {"stream", d.Stream == usual.Stream},
-		{"buffer", d.Buffer == usual.Buffer}, {"preserve", d.Preserve == usual.Preserve}, {"cache", d.Cache == usual.Cache}, {"errors", !d.Errors},
+		{"buffer", d.Buffer == usual.Buffer}, {"preserve", d.Preserve == usual.Preserve},
 	} {
 		if !f.same {
 			return nil, 0, wrongField("not_connected", f.name)
@@ -229,9 +237,13 @@ func (d RoutingDocument) Settings(kind, health string) (*site.Routing, int, erro
 	if err := d.addHeaders(&r); err != nil {
 		return nil, 0, err
 	}
+	if err := d.addAccess(&r); err != nil {
+		return nil, 0, err
+	}
 	if _, err := r.Document(); err != nil {
 		return nil, 0, &RoutingError{Code: "invalid"}
 	}
+	r = r.Current()
 	return &r, code, nil
 }
 
@@ -358,9 +370,6 @@ func (d RoutingDocument) addHeaders(r *site.Routing) error {
 	return nil
 }
 
-// Text is the form in which a draft is saved.
-func (d RoutingDocument) Text() ([]byte, error) { return json.Marshal(d) }
-
 // Same reports whether two documents lead to the same configuration. The order
 // of a redirect and a rewrite has no meaning, because no two rules overlap.
 func (d RoutingDocument) Same(other RoutingDocument) bool { return len(RoutingChanges(d, other)) == 0 }
@@ -411,7 +420,8 @@ func RoutingChanges(before, after RoutingDocument) []string {
 	field("Compression", before.Compression, after.Compression)
 	field("Largest request", limit(before.Limit), limit(after.Limit))
 	field("Access logs", logs(before), logs(after))
-	return out
+	more := accessChanges(before, after, field)
+	return append(out, more...)
 }
 
 func listChanges[T any](before, after []T, words func(T) (name, value string)) []string {
@@ -470,6 +480,9 @@ type RoutingState struct {
 	// Upgrade is the command to run before anything can be saved here.
 	Refusal string `json:"refusal,omitempty"`
 	Upgrade string `json:"upgrade,omitempty"`
+	// SettingsUpgrade is the command to run before the settings of v0.4.7 can be
+	// saved, when everything else already can.
+	SettingsUpgrade string `json:"settingsUpgrade,omitempty"`
 }
 
 // RoutingDraft has a document only when there is something to continue. The
@@ -489,10 +502,12 @@ type RoutingProblem struct {
 	Area  string `json:"area,omitempty"`
 	Row   *int   `json:"row,omitempty"`
 	Field string `json:"field,omitempty"`
+	// Command comes with upgrade_required.
+	Command string `json:"command,omitempty"`
 }
 
 func (e *RoutingError) Problem() *RoutingProblem {
-	return &RoutingProblem{e.Code, e.Area, e.Row, e.Field}
+	return &RoutingProblem{e.Code, e.Area, e.Row, e.Field, e.Command}
 }
 
 // describe adds the place to the answer that refuses a draft.
@@ -508,6 +523,9 @@ func (p *RoutingProblem) describe(body map[string]any) {
 	}
 	if p.Field != "" {
 		body["field"] = p.Field
+	}
+	if p.Command != "" {
+		body["command"] = p.Command
 	}
 }
 

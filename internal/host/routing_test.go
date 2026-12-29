@@ -34,7 +34,12 @@ func (d *draftLab) Try(context.Context, routing.Config) error { d.tried++; retur
 
 func newDraftLab(t *testing.T) (SiteManager, *draftLab, site.Site) {
 	t.Helper()
-	m, lab, s := newRouteLab(t)
+	return newDraftLabAt(t, 32)
+}
+
+func newDraftLabAt(t *testing.T, schema int) (SiteManager, *draftLab, site.Site) {
+	t.Helper()
+	m, lab, s := newRouteLabAt(t, schema)
 	d := &draftLab{routeLab: lab}
 	m.router = d
 	return m, d, s

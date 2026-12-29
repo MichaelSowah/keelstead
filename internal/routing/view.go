@@ -56,6 +56,9 @@ func (v *view) write() ([]string, error) {
 	var r site.Routing
 	if s.Route != nil && s.Route.Rules != nil {
 		r = *s.Route.Rules
+		if err := connected(r); err != nil {
+			return nil, err
+		}
 	}
 	serving, redirecting := s.Route.Serving(s.Domain), s.Route.Redirecting()
 	https := func(name string) string { return "https://" + v.address(name) }
