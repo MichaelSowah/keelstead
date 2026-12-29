@@ -550,8 +550,13 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
               values: { all: false },
               choose(action, all) {
                 if (all) choice = action
-                dismiss()
                 resolve(action)
+                dismiss()
+              },
+              left() {
+                // The page is gone, so no further question can be answered.
+                choice = 'Skip'
+                resolve('Skip')
               }
             })
           )

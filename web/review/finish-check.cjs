@@ -100,6 +100,13 @@ async function run(browser, width) {
       else await p.keyboard.press('Escape')
       await see(new RegExp(way + '.txt · Done'))
     }
+    // Leaving the page skips the file and sends the others.
+    await upload.setInputFiles([textFile('inventory.csv'), textFile('back.txt')])
+    await see('inventory.csv already exists')
+    await p.goBack()
+    await p.getByRole('dialog').waitFor({ state: 'hidden' })
+    await p.goForward()
+    await see(/back.txt · Done/)
     await click('Clear finished')
     assert.equal(await p.getByText(/escape.txt · Done/).count(), 0)
     await p.getByRole('checkbox', { name: 'Select close.txt', exact: true }).press('Space')

@@ -175,7 +175,7 @@ function send(e) {
               {{ formatSize(stats.freeBytes) }}.
             </p>
             <p v-if="cost.space && d.status === 'Enabled'" class="red" role="alert">
-              Too little space. Choose a shorter retention period or free space on the server.
+              Too little space. One more copy is needed while a backup runs. Choose a shorter retention period or free space on the server.
             </p>
             <p v-if="cost.over && d.status === 'Enabled'" class="red" role="alert">
               Too many backups on the server. This needs {{ cost.total }} slots. The limit is

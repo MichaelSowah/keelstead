@@ -5,7 +5,7 @@ import OperatorFields from './OperatorFields.vue'
 import CopyCommand from './CopyCommand.vue'
 import LockNotice from './LockNotice.vue'
 import { submitted } from './access.js'
-import { lines, ipBits, network, pathProblem, protectionChanges } from './protection.js'
+import { lines, ipBits, network, pathProblem, protectionChanges, replacedNames } from './protection.js'
 const showError = ref(false)
 const props = defineProps({ model: Object, sample: Boolean })
 const emit = defineEmits(['save', 'routing'])
@@ -58,7 +58,7 @@ const settings = computed(() => ({
   paths: draft.value.basic ? lines(draft.value.paths) : saved.value.paths,
   exceptions: lines(draft.value.exceptions),
   names: people.value.map((p) => p.name),
-  replace: people.value.filter((p) => p.replace).map((p) => p.name)
+  replace: replacedNames(people.value, saved.value.names)
 }))
 const changes = computed(() => protectionChanges(saved.value, settings.value))
 const badIP = computed(() => settings.value.exceptions.find((x) => !ipBits(x) && !network(x)))

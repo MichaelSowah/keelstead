@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { submitted } from './access.js'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -13,6 +13,7 @@ const action = ref(''),
   key = ref(''),
   secret = ref(''),
   saved = ref(false),
+  downloaded = ref(''),
   problem = ref(''),
   selection = ref('')
 const editing = computed(() => ['Add account', 'Edit'].includes(action.value))
@@ -30,6 +31,7 @@ const badKey = computed(
 )
 function clear() {
   secret.value = ''
+  downloaded.value = ''
   key.value = ''
   saved.value = false
   problem.value = ''
@@ -59,17 +61,13 @@ async function make() {
     problem.value = 'Could not make a key here. Paste a public key instead.'
   }
 }
-const filename = computed(() => user.value + '.key')
-watch(
-  () => props.model?.done,
-  (done) => {
-    if (done) clear()
-  }
-)
+// The commands name the file that was saved, also after another username.
+const filename = computed(() => downloaded.value || user.value + '.key')
 function download() {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([secret.value]))
-  a.download = filename.value
+  downloaded.value = user.value + '.key'
+  a.download = downloaded.value
   a.click()
   URL.revokeObjectURL(a.href)
 }
@@ -226,22 +224,24 @@ function submit(e) {
             >Make a key in this browser</UButton
           >
           <p v-if="problem" class="red">{{ problem }}</p>
-          <div class="taskReview" v-if="secret">
-            <strong>Private key · Shown once</strong
-            ><small v-if="sample">Design review only. This key does not work.</small>
-            <CopyCommand :command="secret" />
-            <div class="row wrap">
-              <UButton variant="link" class="link" @click="download" :disabled="!user || !!invalid"
-                >Download</UButton
-              ><UButton variant="link" class="link" @click="clear">Discard key</UButton>
-            </div>
+          <div class="taskReview" v-if="secret || downloaded">
+            <template v-if="secret">
+              <strong>Private key · Shown once</strong
+              ><small v-if="sample">Design review only. This key does not work.</small>
+              <CopyCommand :command="secret" />
+              <div class="row wrap">
+                <UButton variant="link" class="link" @click="download" :disabled="!user || !!invalid"
+                  >Download</UButton
+                ><UButton variant="link" class="link" @click="clear">Discard key</UButton>
+              </div>
+            </template>
             <template v-if="user && !invalid">
               <CopyCommand :command="'chmod 600 ' + filename" />
               <CopyCommand
                 :command="'sftp -i ' + filename + ' -P ' + model.port + ' ' + user + '@' + model.host"
               />
             </template>
-            <UCheckbox label="I saved the private key" v-model="saved" />
+            <UCheckbox v-if="secret" label="I saved the private key" v-model="saved" />
           </div>
           <label class="taskField"
             >Public key label<input class="taskInput" v-model.trim="label" required

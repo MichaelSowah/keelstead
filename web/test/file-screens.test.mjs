@@ -46,3 +46,9 @@ test('loading and failed reads show no stale traffic or SFTP controls or empty p
     }
   }
 })
+
+test('a failed read of the Cloudflare networks says why and offers nothing', async () => {
+  const html = await page('/dashboard/CloudflareReview.vue', { model: { readError: 'Cannot read the list.', added: [], removed: [] } })
+  assert.match(html, /Cannot read the list\./)
+  assert.doesNotMatch(html, /<button(?! disabled)[^>]*>Review and use/)
+})

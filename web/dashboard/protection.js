@@ -24,10 +24,13 @@ export const pathProblem = (paths) =>
   paths.find(
     (p) =>
       p === '/' ||
-      /[*{}"'\x60]/.test(p) ||
+      /[*{}"'\x60\p{C}]/u.test(p) ||
       !p.startsWith('/') ||
       /[\s%\\?#]|\/\/|(?:^|\/)\.{1,2}(?:\/|$)/.test(p)
   )
+// A saved name that was removed and added again gets a new password too.
+export const replacedNames = (people, saved) =>
+  people.filter((p) => p.replace || (!p.saved && saved.includes(p.name))).map((p) => p.name)
 export function protectionChanges(before, after) {
   const tighter = [],
     looser = []
@@ -51,11 +54,24 @@ export function protectionChanges(before, after) {
   for (const name of after.replace) looser.push('Replace password for ' + name)
   return { tighter, looser }
 }
+// The number behind an address, so that two spellings of one network match.
+function number(address) {
+  const v6 = ipBits(address) === 128
+  let parts = address.split('.')
+  if (v6) {
+    const [head, tail] = new URL('http://[' + address + ']/').hostname.slice(1, -1).split('::')
+    const left = head ? head.split(':') : [],
+      right = tail ? tail.split(':') : []
+    parts = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right].map((x) => '0x' + x)
+  }
+  return parts.reduce((n, x) => (n << (v6 ? 16n : 8n)) + BigInt(x), 0n)
+}
 function canonical(rule) {
   const [address, prefix] = rule.match.split('/')
-  if (rule.type !== 'Bot' && ipBits(address) === 128)
-    return new URL('http://[' + address + ']/').hostname + (prefix === undefined ? '' : '/' + prefix)
-  return rule.match.toLowerCase()
+  const bits = rule.type === 'Bot' ? 0 : ipBits(address)
+  if (!bits || (prefix !== undefined && !network(rule.match))) return rule.match.toLowerCase()
+  const host = BigInt(bits - (prefix ?? bits))
+  return bits + ':' + (number(address) >> host) + '/' + (prefix ?? bits)
 }
 export function ruleIssue(r, rows) {
   if (!r.match) return 'Enter a match.'

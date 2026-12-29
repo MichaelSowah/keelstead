@@ -134,8 +134,12 @@ export function createModel(source) {
     }
     dismiss()
   }
+  // Leaving the page answers the question about a file that exists as well, or
+  // the files after it would never be sent.
   function dismiss() {
+    const m = modal.value
     modal.value = null
+    if (m?.kind === 'conflict') m.left?.()
   }
   function open(m) {
     modal.value = { values: {}, ...m }

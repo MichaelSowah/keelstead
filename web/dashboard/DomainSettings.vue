@@ -58,7 +58,7 @@ export default { setup: useDashboard }
           </UButton>
         </div>
         <div v-if="!directory.proxy && (directory.browseReason || directory.browseAttrs?.disabled)" class="rootHint" id="browseHint">
-          {{ directory.browseReason || 'Not connected yet' }}
+          {{ directory.browseReason || 'Browse directory: Not connected yet' }}
         </div>
         <div id="rootHint" class="rootHint" aria-live="polite">
           <span v-if="directory.error" class="red">{{ directory.error }}</span>

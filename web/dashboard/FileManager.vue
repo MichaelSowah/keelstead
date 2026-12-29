@@ -252,7 +252,7 @@ export default {
               <UCheckbox
                 aria-label="Select all"
                 :disabled="!fm.list.length"
-                :model-value="fm.picked.length > 0 && fm.picked.length === fm.list.length"
+                :model-value="fm.picked.length > 0 && fm.picked.length === fm.list.filter(x=>x.kind!=='special').length"
                 @update:model-value="fm.all"
               />
               <UButton

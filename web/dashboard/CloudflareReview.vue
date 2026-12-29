@@ -21,7 +21,7 @@ function review() {
 </script>
 <template>
   <section
-    v-if="!model || model.changed || model.loading || model.done || model.error"
+    v-if="!model || model.changed || model.loading || model.done || model.error || model.readError"
     class="card pad bottom"
   >
     <div class="taskRow">
@@ -30,13 +30,14 @@ function review() {
         v-if="!open && (model?.changed || !model?.done)"
         class="btn"
         variant="link"
-        :disabled="!model?.changed || model.loading"
+        :disabled="!model?.changed || model.loading || !!model.readError"
         @click="review"
         >Review and use</UButton
       >
     </div>
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading">Checking Cloudflare networks…</p>
+    <p v-else-if="model.readError" class="red" role="alert">{{ model.readError }}</p>
     <form
       v-else-if="open && model.changed"
       v-focus-first
