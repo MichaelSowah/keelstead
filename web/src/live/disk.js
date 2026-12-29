@@ -559,12 +559,12 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
       if (!here(site) || modal.value) return
       const file = reactive({ ...item, kind: text === null ? 'image' : 'text', body: text === null ? '' : lines(text), versions: [], blob })
       const locked = !!fm.busy || fm.locked(f)
-      const wide = text !== null && windows(text)
-      let newer
+      let wide = text !== null && windows(text), newer
       open({
         kind: 'inspect', title: f.name, file, locked, original: file.body, editing: edit && !locked, values: { content: file.body },
         reload(form) {
-          Object.assign(file, newer)
+          Object.assign(file, newer.item)
+          wide = newer.wide
           Object.assign(form, { draft: form.values.content, original: file.body, conflict: false, error: '' })
           form.values.content = file.body
         },
@@ -585,7 +585,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
             if (!validItem(now.item) || typeof now.text !== 'string') return { error: 'This file was replaced by one that cannot be edited here. Your edits are still here.' }
             // The answer to an earlier save can be lost.
             if (lines(now.text) === content) { void done('Saved ' + file.name); return { saved: true } }
-            newer = { ...now.item, body: lines(now.text) }
+            newer = { item: { ...now.item, body: lines(now.text) }, wide: windows(now.text) }
             return { conflict: true, error: 'This file changed since you opened it.' }
           }
         }

@@ -186,6 +186,16 @@ test('a lost answer to a save does not end as a conflict', async (t) => {
   p.files.write('uploads/a.txt', 'same\r\n')
   assert.deepEqual(await m.save({ content: 'same\n' }), { saved: true })
 })
+test('a file that is loaded again is saved with its own line endings', async (t) => {
+  const p = await page(t)
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  const m = p.modal.value
+  p.files.write('uploads/a.txt', 'new\nlines\n')
+  assert((await m.save({ content: 'mine\n' })).conflict)
+  m.reload(m)
+  assert.deepEqual(await m.save({ content: 'mine\n' }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'mine\n')
+})
 test('an upload survives a lost piece, and a name that is taken is asked once for all', async (t) => {
   const p = await page(t)
   let lost = 1

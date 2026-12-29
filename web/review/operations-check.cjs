@@ -128,7 +128,8 @@ async function run(browser, width) {
     await see('Send mail')
     await narrow()
     const row = p.locator('tr').filter({ hasText: 'Send mail' })
-    await click('Run now Send mail', row)
+    // The deployment from above can still run. Until it ends, jobs are paused.
+    await button('Run now Send mail', row).click({ timeout: 15000 })
     await click('Stop Send mail', row)
     await click('Output Send mail', row)
     await see(/Stopped · Exit/)
