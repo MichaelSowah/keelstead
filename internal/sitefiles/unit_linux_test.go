@@ -30,7 +30,7 @@ func installed(t *testing.T) (base string) {
 	check(t, os.Chmod(base, 0700))
 	for _, dir := range []string{"uploads", "made", "other"} {
 		check(t, os.Mkdir(base+"/"+dir, 0700))
-		check(t, os.Chown(base+"/"+dir, site, site))
+		check(t, os.Chown(base+"/"+dir, site, 0)) // As Keelstead makes them.
 	}
 	for name, text := range map[string]string{"uploads/own": "own", "other/secret": "secret", "root": "root"} {
 		check(t, os.WriteFile(base+"/"+name, []byte(text), 0600))

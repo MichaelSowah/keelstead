@@ -27,3 +27,8 @@ func renameNew(from, to string) error {
 func renameAtNew(a int, from string, b int, to string) error {
 	return unix.Renameat2(a, from, b, to, unix.RENAME_NOREPLACE)
 }
+
+// swapAt exchanges two entries in one step.
+func swapAt(a int, one string, b int, other string) error {
+	return unix.Renameat2(a, one, b, other, unix.RENAME_EXCHANGE)
+}

@@ -51,6 +51,11 @@ func Connect(ctx context.Context, places ...Place) (*Session, error) {
 	return &Session{conn: c}, nil
 }
 
+// rootGroup stands for the group of root, which the folder of the uploads has.
+// The kernel lets nobody write into a folder whose group has no number. No
+// program has this one, so nobody gets a right.
+const rootGroup = 65533
+
 func detach(p Place) (int, error) {
 	tree, err := unix.OpenTree(int(p.Dir.Fd()), "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
 	if err != nil {
@@ -112,10 +117,9 @@ func translation(owner int) (int, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	c := exec.Command("/proc/self/exe", "version")
-	one := func(to int) []syscall.SysProcIDMap {
-		return []syscall.SysProcIDMap{{ContainerID: owner, HostID: to, Size: 1}}
-	}
-	c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER, UidMappings: one(uid), GidMappings: one(gid), Ptrace: true}
+	users := []syscall.SysProcIDMap{{ContainerID: owner, HostID: uid, Size: 1}}
+	groups := []syscall.SysProcIDMap{{ContainerID: owner, HostID: gid, Size: 1}, {ContainerID: 0, HostID: rootGroup, Size: 1}}
+	c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER, UidMappings: users, GidMappings: groups, Ptrace: true}
 	if err = c.Start(); err != nil {
 		return -1, fmt.Errorf("the translation of the user number: %w", err)
 	}

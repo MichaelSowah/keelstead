@@ -158,7 +158,7 @@ func TestNothingLeadsOut(t *testing.T) {
 			t.Fatalf("read %q: %q", path, data)
 		}
 		for name, err := range map[string]error{
-			"folder": x.NewFolder(ctx, path), "folders": x.Folders(ctx, path+"/new"), "mode": x.SetMode(ctx, path, 0777), "write": x.Write(ctx, path+"/x", 0, nil),
+			"folder": x.NewFolder(ctx, path), "file": x.NewFile(ctx, path), "folders": x.Folders(ctx, path+"/new"), "mode": x.SetMode(ctx, path, 0777), "write": x.Write(ctx, path+"/x", 0, nil),
 		} {
 			if err == nil {
 				t.Fatal(name, path)

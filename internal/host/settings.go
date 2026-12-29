@@ -68,7 +68,7 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 		return env, err
 	}
 	if s.Uploads {
-		env.UploadDir, err = m.host.uploadDir(s, false, 65532)
+		env.UploadDir, err = m.host.uploadDir(s, false, siteUser)
 		if err != nil {
 			return env, err
 		}

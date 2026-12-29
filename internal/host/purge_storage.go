@@ -360,15 +360,17 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 		return err
 	}
 	id := stamp.ID
-	if !utf8.ValidString(rel) {
-		return errors.New("invalid UTF-8 in removal path")
-	}
 	if t.app != "" && z.site.Schema >= inventory.FilesSchemaVersion && folderStores[rel] != "" {
 		return z.store(ctx, t, f, rel, ancestors)
 	}
 	var content string
 	var holes *backup.Entry
-	identity := func() []any { return []any{t.root, t.id, rel, ancestors, id, content} }
+	// JSON has no other bytes than UTF-8, and two names must not look the same.
+	var known any = rel
+	if !utf8.ValidString(rel) {
+		known = []byte(rel)
+	}
+	identity := func() []any { return []any{t.root, t.id, known, ancestors, id, content} }
 	if !z.collect {
 		if content, err = z.digests.lookup(f, stamp); err != nil {
 			return err

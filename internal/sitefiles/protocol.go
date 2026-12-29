@@ -47,6 +47,7 @@ const (
 	opText    = "text"
 	opFolder  = "folder"
 	opFolders = "folders"
+	opFile    = "file"
 	opMode    = "mode"
 	opWrite   = "write"
 	opEnd     = "end"

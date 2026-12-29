@@ -185,6 +185,20 @@ So give each token read access to only what this server needs, choose a long pas
 - **What CI may do with data is decided on the server.** A deployment of CI is a job of the agent. The request that it gets over the local socket names only the site, the key and the checked files or the image, never a command, an option or a choice. The job makes the review itself, reads the [switch for commands](CI-CD.md#commands-that-change-data) when it starts, and asks the key and that switch again in the same transaction that starts each command that can change data, and the key once more before the switch of the visitors. The same transaction asks for the finished backup of this deployment. Only a staging copy goes without one, once its owner turned its own switch on with the password. What the site is comes from its record at that moment, never from the request, and a copy that is being promoted or deleted, or that belongs to a restored site, does not count. Whatever needs a second look of a person is refused before the backup. CI never hears the text or the output of a command, only a code, a number and a fixed sentence.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
 
+### Files of a site
+
+**New in v0.4.7.** The page **Files** shows and changes what a site has written. The site can put anything there, also on purpose, so nothing trusts it.
+
+- **A helper does everything that reads or writes a file.** systemd starts [one for each work](../packaging/systemd/keelstead-files@.service). It has no rights, no network and an empty file system, and gets one or two open folders of one site. The kernel translates the user number of the site for these folders only. So it can do there what the site can do, and nothing anywhere else. It sees no other site, no variables, no process and no other helper. At most 16 run at once, each with 256 MiB of memory at most, and one ends when the agent hangs up.
+- **The agent is root and never opens such a file.** It opens folders step by step without following a link, renames entries between two of them, and gives a file a second name in the trash before it is replaced.
+- **No link is followed or created.** A link, a pipe or a device is only shown and can be renamed, moved and deleted. A copy or a ZIP leaves them out and says how many.
+- **A new file grows out of sight** and appears complete. An upload that is cut off, a full disk or a stop at any point leaves the old file as it was. After a stop every file is in its folder or in the trash, never in neither.
+- **Limits:** 100 MB for each upload and download, 1 MB for an edit, 1 GB, 10,000 files and 32 levels for a copy or a ZIP. The reserve for backups stays free. A ZIP with a path that leads out, a link, or more data than declared is refused as a whole.
+- **Nothing runs in the dashboard.** The content of a file always arrives as plain data for a download. Only a real PNG, JPEG, GIF or WebP is shown as a picture, whatever its name says. SVG and HTML are downloads.
+- **Two people at once:** saving names the version that was opened. If the file changed since then, nothing is written.
+- **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change and every download, without names of files.
+- **The release is read-only.** It can contain secrets that somebody sent with it. The page shows it only to the operator.
+
 ### Access secrets
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:

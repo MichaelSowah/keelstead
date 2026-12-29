@@ -252,6 +252,13 @@ func (m SiteManager) deleteFolder(ctx context.Context, db *inventory.Store, r ag
 		if err != nil {
 			return folderRefusal(err)
 		}
+		free, err := m.holdFiles(ctx, holdFolder, s)
+		if errors.Is(err, errFilesBusy) {
+			return agent.Refusal("files_busy")
+		} else if err != nil {
+			return err
+		}
+		defer free()
 		dir := m.keptPath(s, f.Folder)
 		if err = putAway(dir); err != nil {
 			return err

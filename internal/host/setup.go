@@ -27,6 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sitefiles"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 	"github.com/keelstead/keelstead/internal/tree"
 )
@@ -45,6 +46,8 @@ type siteTools struct {
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
 	archives func(context.Context) (io.ReadWriteCloser, error)
+	// files works in place of the helper for the files of a site.
+	files func(...sitefiles.Place) (*sitefiles.Session, error)
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools

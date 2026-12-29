@@ -155,7 +155,7 @@ func (m SiteManager) uploadMounts(ctx context.Context, s site.Site, ps []site.Pr
 	default:
 		return "unknown", "unknown"
 	}
-	dir, e := m.host.uploadDir(s, false, 65532)
+	dir, e := m.host.uploadDir(s, false, siteUser)
 	if e != nil {
 		return "unknown", "unknown"
 	}

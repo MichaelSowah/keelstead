@@ -154,6 +154,12 @@ func (s *Session) NewFolder(ctx context.Context, path string) error {
 	return err
 }
 
+// NewFile makes one empty file.
+func (s *Session) NewFile(ctx context.Context, path string) error {
+	_, _, err := s.call(ctx, request{Op: opFile, Path: []byte(path)}, nil, nil)
+	return err
+}
+
 // Folders makes what is missing of a path.
 func (s *Session) Folders(ctx context.Context, path string) error {
 	_, _, err := s.call(ctx, request{Op: opFolders, Path: []byte(path)}, nil, nil)

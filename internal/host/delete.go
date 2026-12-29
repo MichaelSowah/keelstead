@@ -41,6 +41,17 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 			return err
 		}
 		recovering := p.ID != ""
+		free, err := m.holdFiles(ctx, holdRetire, s)
+		if err != nil {
+			return err
+		}
+		defer free()
+		if s.Uploads {
+			// What checks a retired site expects this mode.
+			if _, err = m.host.uploadDir(s, false, siteUser); err != nil && !recovering {
+				return err
+			}
+		}
 		// A long-running job must not leave a host-wide retirement pending.
 		if !recovering {
 			if err = db.CheckRetirement(s); err != nil {

@@ -488,7 +488,7 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 	if !s.Uploads {
 		return nil
 	}
-	path, err := l.uploadDir(s, false, 65532)
+	path, err := l.uploadDir(s, false, siteUser)
 	if err != nil {
 		return err
 	}

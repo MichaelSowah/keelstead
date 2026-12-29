@@ -93,6 +93,8 @@ func (h *helper) do(r request, data []byte) (a answer, out []byte, err error) {
 		a.Entry = &e
 	case opFolder:
 		err = makeFolder(root, name)
+	case opFile:
+		err = makeFile(root, name)
 	case opFolders:
 		err = makeFolders(root, name)
 	case opMode:
@@ -333,6 +335,19 @@ func makeFolder(root *os.File, name string) error {
 	}
 	defer dir.Close()
 	return Wrong(unix.Mkdirat(int(dir.Fd()), base, newFolder), base)
+}
+
+func makeFile(root *os.File, name string) error {
+	dir, base, err := Parent(root, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	f, err := openAt(dir, base, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, newFile)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // makeFolders makes what is missing of a path.

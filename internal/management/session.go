@@ -243,6 +243,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Registries)
 		case UploadBegin, UploadPiece, UploadFinish, "upload":
 			_ = enc.Encode(res.Upload)
+		case Disk:
+			writeDisk(w, res)
 		case CheckBegin, CheckStop, "check":
 			_ = enc.Encode(res.Check)
 		case CommitsLookup:
@@ -322,7 +324,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) {
+			if site.FolderCode(code) || DiskRefusal(code) {
 				code = "conflict"
 			}
 			switch code {

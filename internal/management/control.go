@@ -218,7 +218,10 @@ type Response struct {
 	Check      *FileCheck      `json:",omitempty"`
 	Files      *SiteFiles      `json:",omitempty"`
 	Commits    *CommitList     `json:",omitempty"`
-	PHP        *PHPImage       `json:",omitempty"`
+	// Disk is an answer about the files of a site, and DiskData a piece of one.
+	Disk     json.RawMessage `json:",omitempty"`
+	DiskData *[]byte         `json:",omitempty"`
+	PHP      *PHPImage       `json:",omitempty"`
 	// Refusal has the limits, names and times of a refusal about files.
 	Refusal *CheckRefusal `json:",omitempty"`
 	// Command is what root has to run on the server first.
@@ -248,7 +251,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	limit := MaxFrame
 	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
-	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece) {
+	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece || h.Action == Disk) {
 		limit = MaxSettingFrame
 	} else if h.Request != nil && tokenAction(h.Action) {
 		limit = maxTokenFrame

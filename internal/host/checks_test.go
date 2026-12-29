@@ -150,6 +150,9 @@ func TestCheckNamesStartFolders(t *testing.T) {
 		if c.State != "ready" || c.Start == nil {
 			t.Fatalf("%+v %+v", c, c.Refusal)
 		}
+		if !slices.Contains(c.Directories, ".") {
+			t.Fatal("nothing to browse", c.Directories)
+		}
 		return strings.Join(c.Start.Folders, " ") + fmt.Sprint(" to ", c.Start.Levels)
 	}
 	zipped := func(files map[string]string) string {

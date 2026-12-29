@@ -68,6 +68,8 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
 | Archive helper socket | `/run/keelstead-archive.sock` | Root only, activates `keelstead-archive@.service`. From v0.4.5 |
+| File helper socket | `/run/keelstead-files.sock` | Root only, activates `keelstead-files@.service`. From v0.4.7 |
+| Trash of a site | `/srv/keelstead/sites/APPLICATION_ID/ID/trash/` | Beside its uploads, only for root. In no backup. From v0.4.7 |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
