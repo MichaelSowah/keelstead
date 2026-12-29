@@ -10,9 +10,11 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -537,18 +539,50 @@ func TestScheduleChangedMeanwhile(t *testing.T) {
 // The power goes off at any point. Nothing stays half deleted, and each
 // deletion has one entry in the activity list.
 func TestScheduleCutWhileDeleting(t *testing.T) {
+	child := os.Getenv("KS_RETAIN_CHILD")
 	for _, at := range []string{"moved", "recorded", "no archive", "no receipt", "done"} {
+		stop := context.WithValue(t.Context(), retentionProbe{}, func(now string) error {
+			if now == at && child != "" {
+				killCrashChild()
+			} else if now == at {
+				return errPowerOff
+			}
+			return nil
+		})
+		if child != "" {
+			if at == os.Getenv("KS_POINT") {
+				scheduleDir = os.Getenv("KS_UNITS")
+				m := SiteManager{host: layout{child + "/etc", child + "/state", child + "/log", child + "/run", child + "/srv/sites"}, supported: func() error { return nil }}
+				_, err := m.retain(stop, os.Getenv("KS_SERVER"), os.Getenv("KS_SCOPE"), time.Now())
+				t.Fatal("not killed", err)
+			}
+			continue
+		}
+		t.Run(at+" killed", func(t *testing.T) {
+			l := scheduled(t, "02:00", 7)
+			l.daily(0, 6)
+			old := l.daily(7, 9)
+			c := exec.Command(os.Args[0], "-test.run=^TestScheduleCutWhileDeleting$")
+			c.Env = append(os.Environ(), "KS_RETAIN_CHILD="+filepath.Dir(l.host.data), "KS_POINT="+at, "KS_UNITS="+scheduleDir, "KS_SERVER="+l.s.ServerID, "KS_SCOPE="+l.r.Scope)
+			out, err := c.CombinedOutput()
+			if err == nil || c.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("%v %s", err, out)
+			}
+			if _, err := l.retain(t.Context(), l.s.ServerID, l.r.Scope, l.now); err != nil {
+				t.Fatal(err)
+			}
+			got := l.deletions()
+			slices.Sort(got)
+			slices.Sort(old)
+			if n := len(l.left()); n != 7 || !slices.Equal(got, old) {
+				t.Errorf("%d stay, entries %q, deleted %q", n, got, old)
+			}
+		})
 		t.Run(at, func(t *testing.T) {
 			l := scheduled(t, "02:00", 7)
 			l.daily(0, 6)
 			old := l.daily(7, 9)
-			ctx := context.WithValue(t.Context(), retentionProbe{}, func(now string) error {
-				if now == at {
-					return errPowerOff
-				}
-				return nil
-			})
-			if _, err := l.retain(ctx, l.s.ServerID, l.r.Scope, l.now); !errors.Is(err, errPowerOff) {
+			if _, err := l.retain(stop, l.s.ServerID, l.r.Scope, l.now); !errors.Is(err, errPowerOff) {
 				t.Fatal(err)
 			}
 			if _, err := l.retain(t.Context(), l.s.ServerID, l.r.Scope, l.now); err != nil {

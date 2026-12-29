@@ -417,3 +417,19 @@ func TestScheduleWithoutRow(t *testing.T) {
 		t.Error(list.Schedule, err)
 	}
 }
+
+// The form for a new site makes the same schedule as the page of backups.
+func TestSetupSchedule(t *testing.T) {
+	h := setupHostLab(t, 35)
+	id := uuid.NewString()
+	if _, out := h.run(t, id, "setup", laravelForm()); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	must(t, h.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		row, err := db.BackupSchedule(id)
+		if row.ID == "" || row.Kind != "daily" || row.Keep != 0 {
+			t.Error(row)
+		}
+		return err
+	}))
+}

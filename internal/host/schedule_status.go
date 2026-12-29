@@ -51,6 +51,9 @@ func (m SiteManager) describe(s *management.BackupSchedule, row scheduleRow, t t
 	}
 	history, err := m.BackupHistory()
 	if err != nil {
+		if s.Health == "" {
+			s.Health, s.HealthText = management.ScheduleAttention, "The list of runs cannot be read."
+		}
 		return
 	}
 	r := recordOf(history, t.scope)
