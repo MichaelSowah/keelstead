@@ -1,6 +1,6 @@
 # v0.4.7 VPS rehearsal
 
-**This guide is for v0.4.7-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). They are still missing, because the candidate is not built yet. Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
+**This guide is for v0.4.7-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, clicks at the provider, at Cloudflare and in the dashboard, types every password, code and confirmation, and opens both recovery sets with the recovery key. Nobody
 else uses the server during the run.
@@ -249,9 +249,9 @@ umask 077
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
 trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 rc=v0.4.7-rc.1
-source=COMMIT-OF-THE-CANDIDATE
-package=SHA256-OF-THE-AMD64-PACKAGE
-dash=SHA256-OF-ITS-DASHBOARD.JSON
+source=cb82df434204bfd1783ad954bd70003933e34a75
+package=10f0a580ba738d8b51cefdcdd439a1db7efdfb8ff5c52882ca58cf72d0c47bf9
+dash=273639d07ce15fd214bd8c19202c74264707d52250aa299bc9cd32aee2cf6410
 M=$HOME/ks047-live
 cd "$(cat "$M/repo")"
 H=root@$(cat "$M/host")
