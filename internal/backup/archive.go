@@ -62,6 +62,9 @@ type Environment struct {
 	// Kept are the kept folders with data of this site. They are in this
 	// archive too, see Writer.Kept.
 	Kept []KeptFolder `json:",omitempty"`
+	// Named is there if the archive lacks some of the uploads, or has them only
+	// as they were while they changed. It has no path.
+	Named *KeptFolder `json:",omitempty"`
 }
 
 // DatabaseCopy describes one database in an archive. Each is consistent by

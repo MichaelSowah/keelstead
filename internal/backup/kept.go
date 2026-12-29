@@ -4,6 +4,7 @@
 package backup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -28,7 +29,7 @@ const (
 	// that of the space they take in its manifest.
 	keptEntries = 200_000
 	keptText    = 72 << 20
-	// keptDepth is how many folders are open at the same time.
+	// keptDepth is how many folders are open at the same time. See uploadLevels.
 	keptDepth = 48
 	// keptPath leaves room for the place of a restored folder. A longer path
 	// than 4096 cannot be opened.
@@ -168,6 +169,10 @@ type keptWalk struct {
 	// Without an archive and hash it only measures.
 	out     *Writer
 	scratch io.ReadWriteSeeker
+	// holes is how much of a file may be holes until it is saved in parts, and
+	// levels how deep the walk goes. Zero is what a kept folder has.
+	holes  int64
+	levels int
 	// With hash it lists the entries, see KeptEntries.
 	hash func(*os.File) (Entry, error)
 	list []Entry
@@ -246,7 +251,7 @@ func (k *keptWalk) child(dir *os.File, name, at string, depth int) error {
 		reason = NamedHardLink
 	case !validName(at):
 		reason = NamedName
-	case len(at) > keptPath || kind == unix.S_IFDIR && depth == keptDepth:
+	case len(at) > keptPath || kind == unix.S_IFDIR && depth == cmp.Or(k.levels, keptDepth):
 		reason = NamedDeep
 	}
 	if reason != "" {
@@ -290,7 +295,7 @@ func (k *keptWalk) count(at string) error {
 		// Only what the site has itself can stop here, see Sizes.Check.
 		all = &own.size
 	}
-	if all.many() {
+	if k.f.Path != "" && all.many() {
 		return ErrKeptMany
 	}
 	return nil
@@ -386,7 +391,7 @@ func (k *keptWalk) stage(dir *os.File, name, at string) (e *Entry, same bool, er
 		k.f.name(at, NamedReplaced)
 		return nil, false, nil
 	}
-	n, holes, short, err := stageFile(k.ctx, k.scratch, f, &before, 0)
+	n, holes, short, err := stageFile(k.ctx, k.scratch, f, &before, k.holes)
 	if err != nil {
 		return nil, false, err
 	}
@@ -399,15 +404,23 @@ func (k *keptWalk) stage(dir *os.File, name, at string) (e *Entry, same bool, er
 	return &Entry{UID: int(before.Uid), GID: int(before.Gid), Mode: int(before.Mode & 0777), Size: n, Holes: holes}, same, nil
 }
 
+// wrong reports numbers that no walk gives.
+func (f KeptFolder) wrong() bool {
+	return len(f.Named) > min(f.Count, 2*keptNamed) || f.Changed < 0 || f.Changed > f.Count
+}
+
 // checkKept compares the kept folders with the list of each site. A path can
 // only be one that a restore can write, below folders that are there too.
 func (m *Manifest) checkKept(entries []Entry) error {
 	bad := errors.New("the kept folders do not belong to this backup")
 	roots := map[string]bool{}
 	for _, e := range m.Environments {
+		if f := e.Named; f != nil && (!e.Site.Uploads || f.Path != "" || f.LeaveOut != nil || f.Count == 0 || f.wrong()) {
+			return bad
+		}
 		for _, f := range e.Kept {
 			root := KeptMember(e.Site.ID, f.Path)
-			if f.Path == "." || site.ValidFolder(f.Path) != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || len(f.Named) > min(f.Count, 2*keptNamed) || f.Changed < 0 || f.Changed > f.Count {
+			if f.Path == "." || site.ValidFolder(f.Path) != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || f.wrong() {
 				return bad
 			}
 			roots[root] = true

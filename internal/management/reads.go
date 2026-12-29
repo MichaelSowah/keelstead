@@ -226,9 +226,11 @@ type KeptWarnings struct {
 // KeptWarning is a kept folder in a backup that lacks some of its files, or has
 // them only as they were while they changed. NotSaved and Changed are the
 // numbers of all, and Count is their sum. Files has the first of both kinds.
+// With Uploads it is about the uploads of the site.
 type KeptWarning struct {
 	Site     string     `json:"site"`
 	Folder   string     `json:"folder"`
+	Uploads  bool       `json:"uploads,omitempty"`
 	Count    int        `json:"count"`
 	NotSaved int        `json:"notSaved"`
 	Changed  int        `json:"changed"`

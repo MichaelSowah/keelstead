@@ -157,6 +157,9 @@ func readSchedule(dir, server, id, scope string) *management.BackupSchedule {
 func keptFolderWarnings(list []KeptWarning, more int) (out management.KeptWarnings) {
 	for _, w := range list {
 		k := management.KeptWarning{Site: w.Site, Folder: w.Path, Count: w.Count, NotSaved: w.Count - w.Changed, Changed: w.Changed, Files: []management.KeptFile{}}
+		if w.Path == "" {
+			k.Folder, k.Uploads = "uploads", true
+		}
 		for _, n := range w.Named {
 			k.Files = append(k.Files, management.KeptFile{Path: n.Path, Reason: n.Reason, Text: n.Text(), Saved: n.Saved()})
 		}

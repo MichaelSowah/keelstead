@@ -89,7 +89,7 @@ func TestFileWithHoles(t *testing.T) {
 	m := Manifest{ID: "33333333-3333-4333-8333-333333333333", Scope: "host"}
 	folder := KeptFolder{Path: "storage"}
 	check(t, Encrypt(t.Context(), &archive, key.Recipient(), &m, func(w *Writer) error {
-		return errors.Join(w.Kept(keptSite, &folder, kept, t.TempDir()), w.Uploads("sites/"+keptSite+"/uploads", uploads, t.TempDir()))
+		return errors.Join(w.Kept(keptSite, &folder, kept, t.TempDir()), w.Uploads("sites/"+keptSite+"/uploads", new(KeptFolder), uploads, t.TempDir()))
 	}))
 	if archive.Len() > 200<<20 {
 		t.Fatal("the archive has the zeros", archive.Len())

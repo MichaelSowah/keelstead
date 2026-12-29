@@ -44,14 +44,17 @@ func TestReceiptStaysSmall(t *testing.T) {
 func TestPrintKept(t *testing.T) {
 	var out strings.Builder
 	f := backup.KeptFolder{Path: "storage", Count: 5, Changed: 3, Named: []backup.Named{{Path: "app/link", Reason: backup.NamedLink}, {Path: "a\n.log", Reason: backup.NamedChanged}, {Path: "was", Reason: backup.NamedReplaced}}}
-	PrintKept(&out, []KeptWarning{{"example.test", f}}, 2)
+	uploads := backup.KeptFolder{Count: 1, Named: []backup.Named{{Path: "pipe", Reason: backup.NamedSpecial}}}
+	PrintKept(&out, []KeptWarning{{"example.test", f}, {"example.test", uploads}}, 2)
 	want := `Warning: 2 entries in the kept folder storage of example.test are not saved:
   "app/link" not saved: a link
   "was" not saved: it became something else while the backup read it
 Warning: 3 files in the kept folder storage of example.test changed while they were saved:
   "a\n.log" saved while it changed, so it may be damaged; leave it out if it can be made again
   and 2 more
-Warning: the same in 2 more kept folders
+Warning: 1 entries in the uploads of example.test are not saved:
+  "pipe" not saved: no file and no folder
+Warning: the same in 2 more folders
 `
 	if out.String() != want {
 		t.Fatal(out.String())

@@ -11,7 +11,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // Change the source deterministically while writing the scratch copy.
@@ -40,9 +43,6 @@ func TestUploadDuringCopy(t *testing.T) {
 			must(os.Mkdir(sub, 0700))
 			file := filepath.Join(sub, "first")
 			must(os.WriteFile(file, []byte("original"), 0640))
-			dir, err := os.Open(root)
-			must(err)
-			defer dir.Close()
 			scratch, err := os.CreateTemp(t.TempDir(), "copy")
 			must(err)
 			defer scratch.Close()
@@ -73,24 +73,29 @@ func TestUploadDuringCopy(t *testing.T) {
 					must(os.Remove(file))
 				}
 			}
-			err = w.uploadDir("uploads", dir, busyScratch{scratch, change})
-			if tc == "continuous" || tc == "deleted" || tc == "cancel" {
-				want := errUploadChanged
-				if tc == "deleted" {
-					want = os.ErrNotExist
-				}
-				if tc == "cancel" {
-					want = context.Canceled
-				}
-				if !errors.Is(err, want) || len(w.entries) != 2 || (tc == "continuous" && attempts != 3) {
-					t.Fatalf("error %v, entries %d, copies %d", err, len(w.entries), attempts)
+			var named KeptFolder
+			err = w.uploads("uploads", &named, root, busyScratch{scratch, change})
+			if tc == "cancel" {
+				if !errors.Is(err, context.Canceled) || len(w.entries) != 2 {
+					t.Fatalf("error %v, entries %d", err, len(w.entries))
 				}
 				return
 			}
 			must(err)
+			// The backup goes on without a file that is gone, and names one that
+			// never stops changing.
+			if want := map[string]int{"continuous": 1}[tc]; named.Count != want || named.Changed != want {
+				t.Fatalf("named %+v", named)
+			}
+			if tc == "deleted" {
+				if len(w.entries) != 2 {
+					t.Fatal(w.entries)
+				}
+				return
+			}
 			must(w.tar.Close())
-			expected := map[string]string{"arrival": "original", "shorter": "ok", "replace": "replaced"}[tc]
-			if attempts != map[string]int{"arrival": 1, "shorter": 2, "replace": 2}[tc] || len(w.entries) != 3 {
+			expected := map[string]string{"arrival": "original", "shorter": "ok", "replace": "replaced", "continuous": "original\x00\x00"}[tc]
+			if attempts != map[string]int{"arrival": 1, "shorter": 2, "replace": 2, "continuous": 3}[tc] || len(w.entries) != 3 {
 				t.Fatalf("copies %d, entries %v", attempts, w.entries)
 			}
 			tr := tar.NewReader(&out)
@@ -109,5 +114,31 @@ func TestUploadDuringCopy(t *testing.T) {
 				t.Fatal("unexpected extra entry", err)
 			}
 		})
+	}
+}
+
+// One odd entry never stops a backup. It is named, and everything else is there.
+func TestUploadsNameWhatIsNotSaved(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, strings.Repeat("d/", 60))
+	check(t, os.MkdirAll(deep, 0700))
+	for name, text := range map[string]string{"good": "one", "a\nb": "two", "twice": "three"} {
+		check(t, os.WriteFile(filepath.Join(root, name), []byte(text), 0600))
+	}
+	check(t, os.WriteFile(filepath.Join(deep, "last"), []byte("four"), 0600))
+	check(t, os.Link(filepath.Join(root, "twice"), filepath.Join(root, "again")))
+	check(t, os.Symlink("/etc/passwd", filepath.Join(root, "link")))
+	check(t, unix.Mkfifo(filepath.Join(root, "pipe"), 0600))
+	var out bytes.Buffer
+	w := Writer{ctx: t.Context(), tar: tar.NewWriter(&out), names: map[string]bool{}}
+	var named KeptFolder
+	check(t, w.Uploads("sites/"+keptSite+"/uploads", &named, root, t.TempDir()))
+	reasons := map[string]string{}
+	for _, n := range named.Named {
+		reasons[n.Path] = n.Reason
+	}
+	equal(t, reasons, map[string]string{"twice": NamedHardLink, "again": NamedHardLink, "link": NamedLink, "pipe": NamedSpecial})
+	if named.Count != 4 || !w.names["sites/"+keptSite+"/uploads/"+strings.Repeat("d/", 60)+"last"] || !w.names["sites/"+keptSite+"/uploads/a\nb"] {
+		t.Fatal(named, w.names)
 	}
 }
