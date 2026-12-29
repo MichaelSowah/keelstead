@@ -72,6 +72,8 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, home)
 	}
+	// Without the logs of the test before.
+	require(t, os.RemoveAll("/var/log/caddy"))
 	require(t, os.MkdirAll("/var/log/caddy", 0755))
 	require(t, os.MkdirAll("/etc/caddy", 0755))
 	l := &caddyLab{T: t}
