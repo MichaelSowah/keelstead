@@ -246,12 +246,18 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 	return actions, z.entries, nil
 }
 
+// purgeKinds are the resources that a plan searches for on the server.
+var purgeKinds = []string{"uploads", "static", "database", "role", "hba", "schedule"}
+
 // An interrupted effect may have finished before the verified checkpoint.
 // Only the single started resource may be absent. Every later fingerprint
 // must match in order. No names or commands are recovered from a token.
 func alignActions(state inventory.PurgeState, actions []purgeAction) ([]purgeAction, error) {
 	expected := state.Steps[state.Next:]
 	if state.Started && len(actions)+1 == len(expected) {
+		if kind := expected[0].Kind; !slices.Contains(purgeKinds, kind) {
+			return nil, fmt.Errorf("this version of Keelstead does not search for the kind %q, so it cannot tell whether that step is done", kind)
+		}
 		actions = append([]purgeAction{{step: expected[0], label: "verify interrupted " + state.Shown(expected[0].Kind) + " effect"}}, actions...)
 	}
 	if len(actions) != len(expected) {
