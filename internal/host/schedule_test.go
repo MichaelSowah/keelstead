@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,5 +76,37 @@ func TestBackupSchedule(t *testing.T) {
 	must(t, err)
 	if r.Scope != "host" {
 		t.Fatal("wrong scope")
+	}
+}
+
+// The daily text is on servers that exist already, so no byte of it may change.
+func TestTimerFiles(t *testing.T) {
+	const file = "[Unit]\nDescription=Keelstead %s backup\n\n[Timer]\nOnCalendar=%s\nPersistent=true\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n"
+	for calendar, want := range map[string][2]string{
+		"03:04":     {"daily", "*-*-* 03:04:00 UTC"},
+		"*:05":      {"hourly", "*-*-* *:05:00 UTC"},
+		"Sun 23:00": {"weekly", "Sun *-*-* 23:00:00 UTC"},
+	} {
+		got := timerFile(calendar)
+		if string(got) != fmt.Sprintf(file, want[0], want[1]) {
+			t.Errorf("%s: %s", calendar, got)
+		}
+		if back := timerCalendar(got); back != calendar {
+			t.Errorf("%s came back as %q", calendar, back)
+		}
+		for name, edited := range map[string]string{
+			"another line": string(got) + "\n",
+			"local time":   strings.Replace(string(got), " UTC", "", 1),
+			"other kind":   strings.Replace(string(got), want[0], "monthly", 1),
+			"two times":    strings.Replace(string(got), "Persistent", "OnCalendar=*-*-* 01:00:00 UTC\nPersistent", 1),
+			"seconds":      strings.Replace(string(got), ":00 UTC", ":30 UTC", 1),
+		} {
+			if back := timerCalendar([]byte(edited)); back != "" {
+				t.Errorf("%s: recognized %s as %q", calendar, name, back)
+			}
+		}
+	}
+	if timerCalendar(fmt.Appendf(nil, file, "hourly", "*-*-* 03:04:00 UTC")) != "" {
+		t.Error("a daily time under the wrong name")
 	}
 }

@@ -131,7 +131,7 @@ func (m SiteManager) Prune(keep int, confirm string) (p Retention, err error) {
 		for _, r := range p.Remove {
 			dir := filepath.Join(m.host.backups(), r.ID)
 			// Move a whole set out of the receipt namespace before removing its two files.
-			trash := filepath.Join(m.host.backups(), ".pruning-"+r.ID)
+			trash := filepath.Join(m.host.backups(), pruning+r.ID)
 			if e = renameNew(dir, trash); e != nil {
 				return e
 			}

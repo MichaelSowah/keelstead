@@ -37,6 +37,9 @@ type Receipt struct {
 	Kept []KeptWarning `json:",omitempty"`
 	// KeptMore is the number of such folders that are not in Kept.
 	KeptMore int `json:",omitempty"`
+	// Schedule is the ID of the schedule that made it. Without one, nothing
+	// deletes it by itself.
+	Schedule string `json:",omitempty"`
 }
 
 // KeptWarning is a kept folder with entries that need a look.
@@ -193,6 +196,9 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 				if e != nil {
 					return e
 				}
+			}
+			if e := m.markScheduled(ctx, db, h, scope); e != nil {
+				return e
 			}
 		}
 		if domain != "" {
@@ -544,6 +550,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 		r.InventorySHA256 = p.inventorySHA256
 	}
 	r.Kept, r.KeptMore = firstKept(keptWarnings(m.Environments))
+	r.Schedule = scheduleOf(ctx)
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}
@@ -660,9 +667,13 @@ func (m SiteManager) readReceipt(id string) (Receipt, error) {
 	if err := m.supported(); err != nil {
 		return r, err
 	}
-	root := m.host.backups()
-	dir := filepath.Join(root, id)
-	for _, d := range []string{m.host.data, root, dir} {
+	return m.receiptAt(filepath.Join(m.host.backups(), id), id)
+}
+
+// receiptAt reads the receipt of a backup in a folder with another name.
+func (m SiteManager) receiptAt(dir, id string) (Receipt, error) {
+	var r Receipt
+	for _, d := range []string{m.host.data, m.host.backups(), dir} {
 		if err := private(d, true); err != nil {
 			return r, err
 		}

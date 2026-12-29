@@ -416,7 +416,12 @@ type AuditEvent struct {
 	Count    int    `json:"count"`
 	// Fingerprint names the key of CI that the event is about.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Backup is the backup that a schedule deleted.
+	Backup string `json:"backup,omitempty"`
 }
+
+// BackupDeleted is the event of a backup that its schedule deleted.
+const BackupDeleted = "backup.deleted"
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
@@ -430,6 +435,7 @@ var AuditEvents = map[string]bool{
 	"host-schedule.accepted": true, "host-schedule.transition": true,
 	"site-unschedule.accepted": true, "site-unschedule.transition": true,
 	"host-unschedule.accepted": true, "host-unschedule.transition": true,
+	BackupDeleted: true,
 
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,

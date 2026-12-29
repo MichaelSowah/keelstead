@@ -42,6 +42,7 @@ type Attempt struct {
 	Blame                           string `json:",omitempty"`
 	RequestID                       string `json:",omitempty"`
 	RetryOf                         string `json:",omitempty"`
+	Schedule                        string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
 	Started, Finished               time.Time
 	Skipped                         []string

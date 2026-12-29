@@ -59,11 +59,9 @@ func (t timerTarget) disk() (s timerState, err error) {
 			return s, e
 		}
 		if ext == ".timer" {
-			daily := clockTimeInUnit.FindString(u.Body)
-			if !clockTime.MatchString(daily) || u.Body != string(timerFile(daily)) {
+			if s.Daily = timerCalendar([]byte(u.Body)); s.Daily == "" {
 				return s, errTimer
 			}
-			s.Daily = daily
 			s.timer = true
 		} else {
 			s.Offsite = u.Body == string(serviceFile(t.server, t.scope, true))
@@ -146,7 +144,7 @@ func (t timerTarget) read(ctx context.Context) (s timerState, err error) {
 			if v["UnitFileState"] != "disabled" && v["UnitFileState"] != "enabled" || (v["UnitFileState"] == "enabled") != s.Enabled {
 				return s, errTimer
 			}
-			if !strings.HasPrefix(v["TimersCalendar"], "{ OnCalendar=*-*-* "+s.Daily+":00 UTC ;") {
+			if !strings.HasPrefix(v["TimersCalendar"], "{ OnCalendar="+systemTime(s.Daily)+" ;") {
 				s.stale = true
 			}
 			s.Active = v["ActiveState"] == "active"
@@ -299,7 +297,7 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 			return interrupted
 		}
 	} else {
-		if !clockTime.MatchString(in.Daily) {
+		if _, ok := management.ReadCalendar(in.Daily); !ok {
 			return interrupted
 		}
 		// Only service-first partial states are reachable. Never replay a

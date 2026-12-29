@@ -12,10 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -53,10 +55,8 @@ func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 	})
 }
 
-var clockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-
 func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error) {
-	if !clockTime.MatchString(daily) {
+	if _, ok := management.ReadCalendar(daily); !ok {
 		return "", errors.New("use --daily=HH:MM in UTC")
 	}
 	var id string
@@ -91,19 +91,52 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 	return id, err
 }
 
-func timerFile(daily string) []byte {
+// systemTime is the calendar as systemd writes it. The text of a daily one is
+// the same as in every version before.
+func systemTime(calendar string) string {
+	if day, clock, weekly := strings.Cut(calendar, " "); weekly {
+		return day + " *-*-* " + clock + ":00 UTC"
+	}
+	return "*-*-* " + calendar + ":00 UTC"
+}
+
+// timerFile takes a calendar. See ScheduleSettings.Calendar.
+func timerFile(calendar string) []byte {
+	kind := management.Daily
+	if s, ok := management.ReadCalendar(calendar); ok {
+		kind = s.Frequency
+	}
 	return fmt.Appendf(nil, `[Unit]
-Description=Keelstead daily backup
+Description=Keelstead %s backup
 
 [Timer]
-OnCalendar=*-*-* %s:00 UTC
+OnCalendar=%s
 Persistent=true
 AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
-`, daily)
+`, strings.ToLower(kind), systemTime(calendar))
 }
+
+// timerCalendar reads a timer that Keelstead wrote. It is empty for any other
+// file, also for one with a single different byte.
+func timerCalendar(file []byte) string {
+	found := calendarInUnit.FindSubmatch(file)
+	if found == nil {
+		return ""
+	}
+	calendar := string(found[2])
+	if len(found[1]) > 0 {
+		calendar = string(found[1]) + " " + calendar
+	}
+	if _, ok := management.ReadCalendar(calendar); !ok || !bytes.Equal(timerFile(calendar), file) {
+		return ""
+	}
+	return calendar
+}
+
+var calendarInUnit = regexp.MustCompile(`(?m)^OnCalendar=(?:([A-Z][a-z]{2}) )?\*-\*-\* ([0-9*]+:[0-9]{2}):00 UTC$`)
 
 func serviceFile(server, scope string, offsite bool) []byte {
 	if offsite {
@@ -140,14 +173,11 @@ func (t scheduler) existing(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	daily := clockTimeInUnit.Find(b)
-	if !clockTime.Match(daily) || !bytes.Equal(timerFile(string(daily)), b) {
+	if timerCalendar(b) == "" {
 		return nil, errors.New("unrecognized backup timer")
 	}
 	return b, managedFile(path, b)
 }
-
-var clockTimeInUnit = regexp.MustCompile(`[0-9]{2}:[0-9]{2}`)
 
 func (t scheduler) install(id, server, scope, daily string) error {
 	path := t.timer(id)
@@ -198,6 +228,7 @@ func (m SiteManager) ScheduledBackup(ctx context.Context, server, scope, version
 	}
 	ctx, cancel := context.WithTimeout(ctx, budgets(ctx).timerTotal)
 	defer cancel()
+	ctx = context.WithValue(ctx, scheduleKey{}, new(string))
 	run := func() (Receipt, error) {
 		return m.backup(standalone(ctx, nightlyCopy), "", version, server, scope)
 	}

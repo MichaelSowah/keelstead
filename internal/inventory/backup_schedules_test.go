@@ -92,7 +92,8 @@ func TestNeededArchives(t *testing.T) {
 	cover("old", "purged", "2026-12-01T00:00:00Z")
 	cover("new", "purged", "2026-12-02T00:00:00Z")
 	cover("proof", "purging", "2026-12-03T00:00:00Z")
-	finish("1", "purged", "old")
+	// A finished removal has no intent any more.
+	rows{t, s}.must("INSERT INTO purge_audit VALUES(100,'2026-12-03T00:00:00Z',0,?,'inventory','1','purged','completed',NULL,'old',0,'complete')", a.ServerID)
 	rows{t, s}.must("INSERT INTO purge_completions VALUES('1',?,'inventory','purged','2026-12-03T00:00:00Z',1)", a.ServerID)
 	finish("2", "purging", "proof")
 	finish("3", "waived", "")

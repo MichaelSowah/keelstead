@@ -136,12 +136,11 @@ func readSchedule(dir, server, id, scope string) *management.BackupSchedule {
 		return b
 	}
 	name := "keelstead-backup-" + id
-	timer := unit(name + ".timer")
-	daily := clockTimeInUnit.Find(timer)
-	if !clockTime.Match(daily) || !bytes.Equal(timer, timerFile(string(daily))) {
+	calendar := timerCalendar(unit(name + ".timer"))
+	if calendar == "" {
 		return nil
 	}
-	s := &management.BackupSchedule{Daily: string(daily)}
+	s := &management.BackupSchedule{Daily: calendar}
 	switch service := unit(name + ".service"); {
 	case bytes.Equal(service, serviceFile(server, scope, true)):
 		s.Offsite = true
