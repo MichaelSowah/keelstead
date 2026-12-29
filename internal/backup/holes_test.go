@@ -238,15 +238,16 @@ func TestRestoreWatchesTheRoom(t *testing.T) {
 			dst, err := os.Create(filepath.Join(dir, "dst"))
 			check(t, err)
 			defer dst.Close()
-			on := func() int64 {
-				var st unix.Stat_t
+			// A busy disk can set more blocks aside than a file has. So the
+			// probe counts blocks, and the result what was written.
+			on := func() (st unix.Stat_t) {
 				check(t, unix.Fstat(int(dst.Fd()), &st))
-				return st.Blocks * 512
+				return st
 			}
 			err = tc.entry.Restore(WithCapacityProbe(ctx, func(string) (Capacity, error) {
-				return Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-on()))}, nil
+				return Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-on().Blocks*512))}, nil
 			}), dst, src)
-			return on(), err
+			return on().Size, err
 		}
 		if n, err := restore(t.Context()); !errors.Is(err, ErrSpace) || n > room {
 			t.Error(name, n, err)
