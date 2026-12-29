@@ -1,4 +1,5 @@
 // These simulations only change the in-memory review. Drop secrets before any delay.
+import {trafficRules} from './trafficRules.js'
 import {traffic,networks} from './traffic.js'
 import {initProject} from './projects.js'
 import { savedCommands } from './commands.js'
@@ -144,5 +145,6 @@ export function setupOperations(a, s, exists) {
   a.ops.domains ??= domains(a, s, exists)
   s.cloudflare ??= networks()
   a.ops.traffic ??= traffic(a)
+  a.ops.trafficRules ??= trafficRules(a)
   initProject(a,s)
 }

@@ -45,3 +45,18 @@ export function protectionChanges(before, after) {
   for (const name of after.replace) looser.push('Replace password for ' + name)
   return { tighter, looser }
 }
+export function ruleIssue(r, rows) {
+  if (!r.match) return 'Enter a match.'
+  if (r.type === 'IP address' && !ipBits(r.match)) return 'Enter a valid IPv4 or IPv6 address.'
+  if (r.type === 'Network' && !network(r.match)) return 'Enter an address and a valid prefix length.'
+  if (rows.some((x) => x.id !== r.id && x.type === r.type && x.match.toLowerCase() === r.match.toLowerCase()))
+    return 'Edit the existing rule instead.'
+  return ''
+}
+export function denyEveryone(rows) {
+  return (
+    rows.some(
+      (r) => r.type === 'Network' && r.action === 'Deny' && network(r.match) && r.match.endsWith('/0')
+    ) && !rows.some((r) => r.type !== 'Bot' && r.action === 'Allow')
+  )
+}
