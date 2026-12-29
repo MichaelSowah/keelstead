@@ -228,8 +228,10 @@ systemd-tmpfiles --create /etc/tmpfiles.d/keelstead-api.conf
 install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
 install -m 0644 keelstead-password.socket keelstead-password@.service /etc/systemd/system/
 install -m 0644 keelstead-archive.socket keelstead-archive@.service /etc/systemd/system/
+install -m 0644 keelstead-files.socket keelstead-files@.service /etc/systemd/system/
+install -m 0644 keelstead-sftp.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now keelstead-password.socket keelstead-archive.socket
+systemctl enable --now keelstead-password.socket keelstead-archive.socket keelstead-files.socket
 keelstead agent status
 keelstead doctor
 # First setup only, from an interactive root terminal
@@ -237,7 +239,7 @@ keelstead operator create
 keelstead api enable
 ```
 
-Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. The file socket, from v0.4.7, starts a helper for each work with the files of a site. Its user `keelstead-files` comes from the same sysusers file as the user of the API service, so install that file again when you upgrade. Without the helper only the page **Files** does not open. Do not enable `keelstead-sftp.service`: the agent starts it with the first [SFTP account](SECURITY.md#sftp-accounts) and after each restart of the server, once the folders are in place. It uses the OpenSSH server that Ubuntu already has, at port 2222. If your provider has a firewall, or you use UFW, open that port yourself. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
 
 ### Reach the probe from a workstation
 

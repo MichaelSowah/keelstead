@@ -276,6 +276,15 @@ func (t privateTree) clean(parent *os.File, name string) error {
 	return parent.Sync()
 }
 
+// holdPair keeps the files of a staging copy and of its production as they are.
+func (m SiteManager) holdPair(ctx context.Context, db *inventory.Store, stage site.Site) (func(), error) {
+	prod, _, err := stagePair(ctx, db, stage, "stage-retire")
+	if err != nil {
+		return nil, err
+	}
+	return m.holdFiles(ctx, holdStaging, prod, stage)
+}
+
 func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, j agent.Job, r agent.Request) agent.Result {
 	path, limits := "", uploadLimits
 	if r.Selection != nil && r.Selection.Path != "" {
@@ -301,6 +310,13 @@ func (m SiteManager) uploadRequest(parent context.Context, db *inventory.Store, 
 	if e != nil {
 		return finish(failed)
 	}
+	free, e := m.holdPair(ctx, db, stage)
+	if errors.Is(e, errFilesBusy) {
+		return finish(agent.Result{State: agent.Failed, Info: "files_busy"})
+	} else if e != nil {
+		return finish(failed)
+	}
+	defer free()
 	var p management.DeploymentPlan
 	roots, e := m.uploadReview(ctx, db, stage, j.Binding, &p, path, false)
 	if e != nil {

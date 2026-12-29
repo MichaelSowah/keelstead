@@ -780,6 +780,15 @@ func (r *checkRun) store(ctx context.Context, publish func(context.Context) (str
 	if r.rec.Files, err = publish(ctx); err != nil {
 		return err
 	}
+	if r.site.ID == "" {
+		app, err := tree.Dir(r.m.host.treeRoot(), r.rec.Files)
+		if err != nil {
+			return err
+		}
+		if r.rec.View.Directories, _, err = releaseFolders(ctx, app); err != nil {
+			return err
+		}
+	}
 	return r.save()
 }
 

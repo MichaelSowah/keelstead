@@ -7,6 +7,7 @@ package sshkeys
 
 import (
 	"bytes"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -62,14 +63,42 @@ type Key struct{ Line, Fingerprint string }
 // Parse accepts one plain Ed25519 public key, with or without a comment.
 func Parse(data []byte) (Key, error) {
 	invalid := errors.New("supply one plain Ed25519 public key")
-	if len(data) > 4096 || bytes.ContainsAny(bytes.TrimSpace(data), "\r\n") {
+	key, err := plainKey(data)
+	if err != nil || key.Type() != ssh.KeyAlgoED25519 {
 		return Key{}, invalid
+	}
+	return keyOf(key), nil
+}
+
+// ParsePerson accepts the public key of a person, which may also be an RSA key
+// that OpenSSH still takes.
+func ParsePerson(data []byte) (Key, error) {
+	key, err := plainKey(data)
+	if err == nil && key.Type() == ssh.KeyAlgoRSA {
+		if k, ok := key.(ssh.CryptoPublicKey).CryptoPublicKey().(*rsa.PublicKey); ok && k.N.BitLen() >= 2048 && k.N.BitLen() <= 16384 {
+			return keyOf(key), nil
+		}
+	}
+	if err != nil || key.Type() != ssh.KeyAlgoED25519 {
+		return Key{}, errors.New("supply one plain Ed25519 public key, or an RSA one of at least 2048 bits")
+	}
+	return keyOf(key), nil
+}
+
+func plainKey(data []byte) (ssh.PublicKey, error) {
+	invalid := errors.New("not one plain public key")
+	if len(data) > 4096 || bytes.ContainsAny(bytes.TrimSpace(data), "\r\n") {
+		return nil, invalid
 	}
 	key, _, options, rest, err := ssh.ParseAuthorizedKey(data)
-	if err != nil || len(rest) != 0 || len(options) > 0 || key.Type() != ssh.KeyAlgoED25519 {
-		return Key{}, invalid
+	if err != nil || len(rest) != 0 || len(options) > 0 {
+		return nil, invalid
 	}
-	return Key{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), fingerprint(key.Marshal())}, nil
+	return key, nil
+}
+
+func keyOf(key ssh.PublicKey) Key {
+	return Key{strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), fingerprint(key.Marshal())}
 }
 
 func fingerprint(blob []byte) string { return fmt.Sprintf("%x", sha256.Sum256(blob)) }

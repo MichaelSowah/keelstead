@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -26,7 +27,7 @@ type denialBuffer struct {
 }
 
 func denialReason(reason string) string {
-	if site.FolderCode(reason) {
+	if site.FolderCode(reason) || management.DiskRefusal(reason) {
 		return reason
 	}
 	switch reason {

@@ -5,12 +5,16 @@ package host
 
 import (
 	"errors"
-	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/inventory"
-	"github.com/keelstead/keelstead/internal/site"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
+
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 func (m SiteManager) EnableUploads(domain string) error {
@@ -85,12 +89,33 @@ func (l layout) uploadDir(s site.Site, create bool, uid int) (string, error) {
 			return "", err
 		}
 	}
+	return dir, closeUploads(dir, uid)
+}
+
+// closeUploads sets the mode of the uploads back to 0700. The site owns them, so
+// it can change it, and so can its SFTP account.
+func closeUploads(dir string, uid int) error {
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if info.Mode() != os.ModeDir|0700 || int(info.Sys().(*syscall.Stat_t).Uid) != uid {
-		return "", errors.New("unsafe uploads directory")
+	if !info.IsDir() || int(info.Sys().(*syscall.Stat_t).Uid) != uid {
+		return errors.New("unsafe uploads directory")
 	}
-	return dir, nil
+	if info.Mode() == os.ModeDir|0700 {
+		return nil
+	}
+	f, err := inspect.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	now, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, now) {
+		return errors.New("unsafe uploads directory")
+	}
+	return unix.Fchmod(descriptor(f), 0700)
 }

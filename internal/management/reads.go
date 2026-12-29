@@ -226,9 +226,11 @@ type KeptWarnings struct {
 // KeptWarning is a kept folder in a backup that lacks some of its files, or has
 // them only as they were while they changed. NotSaved and Changed are the
 // numbers of all, and Count is their sum. Files has the first of both kinds.
+// With Uploads it is about the uploads of the site.
 type KeptWarning struct {
 	Site     string     `json:"site"`
 	Folder   string     `json:"folder"`
+	Uploads  bool       `json:"uploads,omitempty"`
 	Count    int        `json:"count"`
 	NotSaved int        `json:"notSaved"`
 	Changed  int        `json:"changed"`
@@ -438,6 +440,8 @@ type AuditEvent struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 	// Backup is the backup that a schedule deleted.
 	Backup string `json:"backup,omitempty"`
+	// Account names the SFTP account that the event is about.
+	Account string `json:"account,omitempty"`
 }
 
 // BackupDeleted is the event of a backup that its schedule deleted.
@@ -496,6 +500,10 @@ var AuditEvents = map[string]bool{
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
 	"ci.install": true, "ci.remove": true, "ci.key": true,
+	"sftp-add.accepted": true, "sftp-add.transition": true,
+	"sftp-key.accepted": true, "sftp-key.transition": true,
+	"sftp-on.accepted": true, "sftp-on.transition": true,
+	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"protection-save.accepted": true, "protection-save.transition": true,
@@ -903,7 +911,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

@@ -919,6 +919,8 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Local or public route, containers and bridges | Remove or stop after confirmation |
 | Managed database, uploads, kept folders and the files of the online version | Retain under the original site ID with application access disabled |
 | Files of earlier versions, and files that were checked but never deployed | Remove with the next clean-up, unless something else still uses them |
+| SFTP accounts, from v0.4.7 | Turn off at once and end their connections. Their system users go when the site is deleted for good |
+| Trash of the page **Files**, from v0.4.7 | Retain until the site is deleted for good. No backup has it |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |

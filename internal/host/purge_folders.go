@@ -31,6 +31,7 @@ var folderStores = map[string]string{
 	addedFiles:    "the files that Keelstead added to its versions",
 	temporaries:   "the temporary files of its versions",
 	keptDownloads: "what Composer downloaded for it",
+	trashFolder:   "its trash, which no backup has",
 }
 
 // purgeSlice is how long one step removes until others can use the server. Only
@@ -73,6 +74,9 @@ func (z *purgeFiles) store(ctx context.Context, t purgeTree, f *os.File, name st
 				return err
 			}
 		}
+	}
+	if name == trashFolder {
+		t.kind = "trash"
 	}
 	z.folder(t, name, ancestors, id, folderStores[name])
 	return nil

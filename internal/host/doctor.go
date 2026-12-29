@@ -16,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/sitefiles"
 )
 
 const platform = "ubuntu-24.04"
@@ -64,6 +65,8 @@ func Doctor() []Check {
 	if len(checks) == 3 && checks[2].Err == nil {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
 		checks = append(checks, Sites().archiveHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", archive.Unit))...)
+		checks = append(checks, Sites().filesHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", sitefiles.Unit))...)
+		checks = append(checks, Sites().sftpHealth()...)
 	}
 	checks = append(checks, Services()...)
 	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(),
@@ -90,6 +93,29 @@ func (m SiteManager) archiveHealth(active error) []Check {
 	}
 	if err != nil {
 		c.Err = fmt.Errorf("%w: %w", ErrArchiveWarning, err)
+	}
+	return []Check{c}
+}
+
+// ErrFilesWarning stops no site. Only the page Files does not open.
+var ErrFilesWarning = errors.New("the page Files cannot open")
+
+// filesHealth does so for the helper of the page Files.
+func (m SiteManager) filesHealth(active error) []Check {
+	ready := false
+	err := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		ready, e = db.ProtectionReady()
+		return e
+	})
+	if err == nil && !ready {
+		return nil
+	}
+	c := Check{Name: "File helper"}
+	if err == nil && active != nil {
+		err = sitefiles.ErrHelper
+	}
+	if err != nil {
+		c.Err = fmt.Errorf("%w: %w", ErrFilesWarning, err)
 	}
 	return []Check{c}
 }

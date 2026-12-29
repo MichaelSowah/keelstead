@@ -219,7 +219,11 @@ For each enabled environment, `site status` lists the application and environmen
 
 Starting with `v0.2.2-dev`, manual, scheduled and pre-promotion backups tolerate new uploads. For append-only storage, publish a complete file under a unique permanent name before committing its database reference. Keep those files in place through capture. Keelstead dumps PostgreSQL first and lists each upload directory once. A later upload may be included without its newer database row, or may first appear in the next backup.
 
-Keelstead copies each file into an unlinked temporary file in the private backup directory. It rechecks the name, file identity, size, ownership, permissions and timestamps before writing that version to the encrypted archive. It reopens a changed file up to twice more. A listed file that stays missing or unstable fails that site's capture. [Host fallback](#attempts-and-local-retention) can still save other sites. A failed pre-promotion capture stops promotion before migrations.
+Keelstead copies each file into an unlinked temporary file in the private backup directory. It rechecks the name, file identity, size, ownership, permissions and timestamps before writing that version to the encrypted archive. It reopens a changed file up to twice more.
+
+**Changed in v0.4.7:** a file that moves away, keeps changing or is a link no longer stops the backup. The archive has everything else, and the receipt, the terminal and the dashboard name what is missing, as for kept folders. Such a backup does not count as proof when you delete the site for good. Before v0.4.7 one such file failed the capture of the whole site.
+
+The trash of a site is in no backup and no staging copy. After a restore it is empty.
 
 If the application overwrites or deletes referenced files, or requires an exact match between records and files, pause all writers including one-offs. The CLI cannot take an atomic snapshot across PostgreSQL and the filesystem.
 
@@ -335,6 +339,8 @@ keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
 Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
 
 ### Names and certificates after a restore
+
+**New in v0.4.7.** Backups hold the SFTP accounts of a site with their public keys. After a restore all of them are **off**. Turn on the ones that you still want, which needs the password. Each gets a new user number then. A name that already exists on the new server is left out, and both the terminal and the panel **SSH & SFTP** name it. The SFTP service of a new server has a new identity, so programs like FileZilla ask once about the new fingerprint.
 
 **New in v0.4.4.** Backups hold the further names of a site and its imported certificates, with their keys encrypted. A restored site answers only under its private name. After the cutover Keelstead turns the others on again with a second reload.
 

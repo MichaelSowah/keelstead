@@ -140,8 +140,12 @@ func (s *Store) journalCI(tx *sql.Tx, siteID string) error {
 	if s.request == "" {
 		return nil
 	}
+	return s.journalSite(tx, siteID, CIOperation)
+}
+
+func (s *Store) journalSite(tx *sql.Tx, siteID, operation string) error {
 	job := uuid.NewString()
-	if err := change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", job, CIOperation, siteID); err != nil {
+	if err := change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", job, operation, siteID); err != nil {
 		return err
 	}
 	if err := s.linkJob(tx, job); err != nil {

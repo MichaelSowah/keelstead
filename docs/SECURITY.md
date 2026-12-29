@@ -185,6 +185,36 @@ So give each token read access to only what this server needs, choose a long pas
 - **What CI may do with data is decided on the server.** A deployment of CI is a job of the agent. The request that it gets over the local socket names only the site, the key and the checked files or the image, never a command, an option or a choice. The job makes the review itself, reads the [switch for commands](CI-CD.md#commands-that-change-data) when it starts, and asks the key and that switch again in the same transaction that starts each command that can change data, and the key once more before the switch of the visitors. The same transaction asks for the finished backup of this deployment. Only a staging copy goes without one, once its owner turned its own switch on with the password. What the site is comes from its record at that moment, never from the request, and a copy that is being promoted or deleted, or that belongs to a restored site, does not count. Whatever needs a second look of a person is refused before the backup. CI never hears the text or the output of a command, only a code, a number and a fixed sentence.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
 
+### Files of a site
+
+**New in v0.4.7.** The page **Files** shows and changes what a site has written. The site can put anything there, also on purpose, so nothing trusts it.
+
+- **A helper does everything that reads or writes a file.** systemd starts [one for each work](../packaging/systemd/keelstead-files@.service). It has no rights, no network and an empty file system, and gets one or two open folders of one site. The kernel translates the user number of the site for these folders only. So it can do there what the site can do, and nothing anywhere else. It sees no other site, no variables, no process and no other helper. At most 16 run at once, each with 256 MiB of memory at most, and one ends when the agent hangs up.
+- **The agent is root and never opens such a file.** It opens folders step by step without following a link, renames entries between two of them, and gives a file a second name in the trash before it is replaced.
+- **No link is followed or created.** A link, a pipe or a device is only shown and can be renamed, moved and deleted. A copy or a ZIP leaves them out and says how many.
+- **A new file grows out of sight** and appears complete. An upload that is cut off, a full disk or a stop at any point leaves the old file as it was. After a stop every file is in its folder or in the trash, never in neither.
+- **Limits:** 100 MB for each upload and download, 1 MB for an edit, 1 GB, 10,000 files and 32 levels for a copy or a ZIP. The reserve for backups stays free. A ZIP with a path that leads out, a link, or more data than declared is refused as a whole.
+- **Nothing runs in the dashboard.** The content of a file always arrives as plain data for a download. Only a real PNG, JPEG, GIF or WebP is shown as a picture, whatever its name says. SVG and HTML are downloads.
+- **Two people at once:** saving names the version that was opened. If the file changed since then, nothing is written.
+- **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change and every download, without names of files.
+- **The release is read-only.** It can contain secrets that somebody sent with it. The page shows it only to the operator.
+
+### SFTP accounts
+
+**New in v0.4.7.** An account lets a person move files into and out of one site. It is off until you add the first one.
+
+- **What an account can do:** read and write the uploads and the kept folders of its site, and nothing else. **Whoever has an account can put files where your site may run them,** so give it only to people who may change that site.
+- **A service of its own at port 2222.** It has its own settings, its own identity and only file transfer: no shell, no command, no tunnel, no new links. Keelstead never changes a setting of the normal SSH service, so a mistake here cannot lock you out. The service starts with the first account and stops with the last.
+- **Each account is a user of its own** with a number from 70000 to 79999, a locked password, no shell and an empty home that belongs to root. The kernel translates the number for the shown folders only. Outside of them nothing belongs to it. The normal SSH service refuses it, also only for a tunnel, and also if somebody uploads an `.ssh` folder. If you add these users to `AllowUsers` or a key file yourself, that protection is gone.
+- **Links** in the folders stay visible and can be deleted. They never lead out, because the account sees only its own folders.
+- **Only with a key,** Ed25519 or RSA from 2048 bits. Options in front of a key are refused. The private key never reaches the server.
+- **Letting somebody in needs the password:** adding an account, another key, and turning an account on again. **Off** and **Remove** need one confirmation and end open connections before they answer.
+- **When Keelstead replaces a folder,** it ends the connections to it first. A retired site, a staging copy and a restored site have no active account.
+- **Limits:** 20 seconds and 6 attempts to sign in, 60 connections that have not signed in yet and 10 of them from one address, 4 sessions for each connection, and 30 minutes without activity. The service has at most 256 processes, which all accounts share. So somebody with an account can keep others away from SFTP. The sites do not notice.
+- **There is no quota.** An account can fill the disk, as the site itself can.
+- **The system log** has the IP address and the name of every attempt to sign in, as for the normal SSH service. Keelstead reads from it only when an account came last. It never logs the names of files.
+- **The numbers stay the same,** but a restored site gets new ones on the new server.
+
 ### Access secrets
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:

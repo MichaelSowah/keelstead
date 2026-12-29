@@ -244,6 +244,9 @@ func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path st
 	if strings.Join(plan.Accounts, " ") != taken || len(rows["sftp_accounts"]) != accounts || openVisitor(t, m, s) != visitorHash || len(rows["backup_schedules"])+len(rows["trash"]) != 0 {
 		t.Fatal(plan.Accounts, rows)
 	}
+	if page, err := m.ManagementSFTP(t.Context(), s.ID); err != nil || strings.Join(page.LeftOut, " ") != taken {
+		t.Fatal(page, err)
+	}
 	commands, err := m.ManagementCommands(t.Context(), s.ID)
 	must(t, err)
 	if commands.Approved || len(commands.Commands) != 1 {
