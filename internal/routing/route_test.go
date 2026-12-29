@@ -184,16 +184,9 @@ func TestRouteFormats(t *testing.T) {
 		t.Errorf("changed:\n%s", got.File)
 	}
 	for name, change := range map[string]func(*site.Routing){
-		"accessRules": func(r *site.Routing) {
-			r.Access = []site.AccessRule{{Type: "address", Match: "203.0.113.7", Action: "deny"}}
-		},
-		"ipExceptions":   func(r *site.Routing) { r.Exceptions = []string{"203.0.113.7"} },
-		"cloudflareOnly": func(r *site.Routing) { r.CloudflareOnly = true },
-		"botFilter":      func(r *site.Routing) { r.BotFilter = true },
-		"basicAuth":      func(r *site.Routing) { r.Login = &site.Login{} },
-		"errors":         func(r *site.Routing) { r.Errors = &site.ErrorLog{Days: 7} },
-		"assetCache":     func(r *site.Routing) { r.Assets = &site.AssetCache{Lifetime: "day"} },
-		"cache":          func(r *site.Routing) { r.CachePolicy = "no-store" },
+		"errors":     func(r *site.Routing) { r.Errors = &site.ErrorLog{Days: 7} },
+		"assetCache": func(r *site.Routing) { r.Assets = &site.AssetCache{Lifetime: "day"} },
+		"cache":      func(r *site.Routing) { r.CachePolicy = "no-store" },
 	} {
 		s := settings(everySite()[0])
 		s.Route.Rules.Format = 2
@@ -206,6 +199,22 @@ func TestRouteFormats(t *testing.T) {
 		if _, err = View([]site.Site{s}, s.ID); err == nil || err.Error() != wanted {
 			t.Error("the view:", name, err)
 		}
+	}
+}
+
+// The complete rules on visitors, for a container, a static site and a proxy.
+func TestProtectedFile(t *testing.T) {
+	all := everySite()
+	sites := []site.Site{protected(settings(all[0])), protected(settings(all[4])), protected(settings(all[7])), all[2]}
+	for i := range sites[:3] {
+		sites[i].Route.Certificates = nil
+	}
+	sites[1].Route.Rules.HTTP, sites[1].Route.Rules.Login = true, nil
+	cfg, err := Render(sites)
+	require(t, err)
+	want, err := os.ReadFile("testdata/protected.caddy")
+	if err != nil || !bytes.Equal(cfg.File, want) {
+		t.Fatalf("changed:\n%s", cfg.File)
 	}
 }
 

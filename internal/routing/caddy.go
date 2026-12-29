@@ -148,7 +148,7 @@ func render(sites []site.Site, root string, returning ...string) (Config, error)
 func renderVersion(sites []site.Site, root string, literal bool, returning ...string) (Config, error) {
 	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 	blocks := make([]string, 0, len(sites))
-	var redirects []string
+	var redirects, asking []string
 	loaded, err := loadedCertificates(sites, returning)
 	if err != nil {
 		return Config{}, err
@@ -185,6 +185,9 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 				return Config{}, err
 			}
 			blocks, redirects = append(blocks, own), append(redirects, plain...)
+			if s.Route.Asks() {
+				asking = append(asking, s.ID)
+			}
 			continue
 		}
 		if s.Mode == "public" {
@@ -212,6 +215,9 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 	if len(blocks) > 0 {
 		sort.Strings(blocks)
 		cfg.File = []byte(globalOptions + Bootstrap + strings.Join(blocks, ""))
+	}
+	if len(asking) > 0 {
+		redirects = append(redirects, loginBlock(asking))
 	}
 	if len(redirects) != 0 {
 		sort.Strings(redirects)
@@ -262,7 +268,7 @@ func proxyLine(depth int, line string) string {
 	if line == "" {
 		return ""
 	}
-	return strings.Repeat("    ", depth) + line + "\n"
+	return atDepth(depth, strings.Split(line, "\n"))
 }
 
 func liveTarget(s site.Site) string { return fmt.Sprintf("%d-%d.live", s.Active.Port, s.Revision) }
@@ -464,8 +470,21 @@ func (c Caddy) Verify(ctx context.Context, s site.Site) error {
 	return c.verifySite(ctx, s, s.Domain)
 }
 
-// get asks local Caddy for one path under one name of a site.
+// get asks local Caddy for one path under one name of a site. It passes the
+// rules on visitors, because it checks the site behind them.
 func (c Caddy) get(ctx context.Context, s site.Site, name, path string) (*http.Response, error) {
+	header := http.Header{}
+	if s.Route.Guarded() {
+		secret, err := c.checkSecret(s.ID)
+		if err != nil {
+			return nil, err
+		}
+		header.Set(checkHeader, secret)
+	}
+	return c.request(ctx, s, name, path, header)
+}
+
+func (c Caddy) request(ctx context.Context, s site.Site, name, path string, header http.Header) (*http.Response, error) {
 	port := "443"
 	cfg := &tls.Config{ServerName: name, MinVersion: tls.VersionTLS12}
 	if s.Mode == "local" {
@@ -500,6 +519,7 @@ func (c Caddy) get(ctx context.Context, s site.Site, name, path string) (*http.R
 	if err != nil {
 		return nil, err
 	}
+	req.Header = header
 	return client.Do(req)
 }
 

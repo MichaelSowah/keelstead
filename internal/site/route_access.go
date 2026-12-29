@@ -61,7 +61,7 @@ func (r Routing) Current() Routing {
 
 // connected are the settings of format 2 that reach the Caddyfile. The part that
 // writes a setting there adds its name.
-var connected = map[string]bool{}
+var connected = map[string]bool{"accessRules": true, "ipExceptions": true, "cloudflareOnly": true, "botFilter": true, "basicAuth": true}
 
 // Unconnected names the settings in use that nothing puts into the Caddyfile
 // yet. Whoever applies or writes settings must refuse them, or somebody would

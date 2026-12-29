@@ -148,7 +148,11 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 			return "", nil, errors.New("a redirect or rewrite covers the health path of the site")
 		}
 	}
-	application, err := cfg.application(s, root, streamDelay)
+	more := streamDelay
+	if rules.CloudflareOnly {
+		more += "\nheader_up X-Forwarded-For {client_ip}"
+	}
+	application, err := cfg.application(s, root, more)
 	if err != nil {
 		return "", nil, err
 	}
@@ -186,7 +190,7 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 			return nil
 		}
 		for _, name := range names {
-			plain = append(plain, redirectTo(name, cmp.Or(target, name)))
+			plain = append(plain, guardedRedirect(s, name, cmp.Or(target, name)))
 		}
 		return nil
 	}
@@ -195,7 +199,8 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	}
 	if names := s.Route.Redirecting(); len(names) > 0 {
 		err = write(names, s.Domain, func(scheme string) string {
-			return log + "    route {\n" + accessBlock(s) + fmt.Sprintf("        redir %s://%s{uri} %d\n    }\n", scheme, siteAddress(s, s.Domain), s.Route.Code)
+			who, access := accessBlocks(s, false)
+			return log + "    route {\n" + who + access + fmt.Sprintf("        redir %s://%s{uri} %d\n    }\n", scheme, siteAddress(s, s.Domain), s.Route.Code)
 		})
 	}
 	return out.String(), plain, err
@@ -221,14 +226,26 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 		b.WriteString(previewOptions)
 	}
 	b.WriteString("    route {\n")
+	who, access := accessBlocks(s, true)
+	b.WriteString(who)
 	if r.MaxBody > 0 {
 		line("request_body {\n            max_size %dMB\n        }", r.MaxBody)
 	}
+	// The rules look at what a visitor sent, and not at a header that these
+	// settings put in its place.
+	toApplication := func() {
+		for _, h := range r.Headers {
+			if h.On == "request" {
+				line("request_header %s \"%s\"", h.Name, h.Value)
+			}
+		}
+	}
+	if access == "" {
+		toApplication()
+	}
 	var response []string
 	for _, h := range r.Headers {
-		if h.On == "request" {
-			line("request_header %s \"%s\"", h.Name, h.Value)
-		} else {
+		if h.On != "request" {
 			response = append(response, fmt.Sprintf("            %s \"%s\"\n", h.Name, h.Value))
 		}
 	}
@@ -248,7 +265,10 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 	case "zstd":
 		line("encode zstd gzip")
 	}
-	b.WriteString(accessBlock(s))
+	if access != "" {
+		b.WriteString(access)
+		toApplication()
+	}
 	for _, x := range r.Redirects {
 		line("redir %s %s %d", x.From, x.To, x.Code)
 	}
@@ -261,10 +281,28 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 	return b.String()
 }
 
-// accessBlock is the place for a login, and for rules on addresses and bots. It
-// comes first for every name of the site, also before a redirect. The checks of
-// Keelstead itself and of a certificate must pass it. Empty until v0.4.7.
-func accessBlock(site.Site) string { return "" }
+// accessBlocks are the rules on addresses and bots, and a login. The first part
+// says who asks and stands before everything else. The second one decides. It
+// comes before every redirect, for each name of the site. The checks of
+// Keelstead itself and of a certificate pass it. Both are empty for a site
+// without such rules, so its file stays as it was.
+func accessBlocks(s site.Site, login bool) (who, access string) {
+	if !s.Route.Guarded() {
+		return "", ""
+	}
+	first, second := guardLines(newGuard(s), login)
+	return atDepth(2, first), atDepth(2, second)
+}
+
+// guardedRedirect leads one name from plain HTTP to HTTPS. Whoever a rule keeps
+// out does not even get that. A password is never asked for over plain HTTP.
+func guardedRedirect(s site.Site, name, target string) string {
+	if s.Route.Rules == nil || !refusesAnyone(*s.Route.Rules) {
+		return redirectTo(name, target)
+	}
+	who, access := accessBlocks(s, false)
+	return fmt.Sprintf("\nhttp://%s {\n    route {\n%s%s        redir https://%s{uri} 308\n    }\n}\n", name, who, access, target)
+}
 
 // logBlock keeps at most 100 MiB for a site. Everything a visitor sent besides
 // the path stays out: query strings and headers can carry passwords and keys.

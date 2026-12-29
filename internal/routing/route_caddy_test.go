@@ -56,7 +56,8 @@ func importCertificate(t *testing.T, id string, covers ...string) site.Certifica
 type caddyLab struct {
 	*testing.T
 	Caddy
-	loads int
+	loads  int
+	server *exec.Cmd
 }
 
 func newCaddyLab(t *testing.T) *caddyLab {
@@ -94,6 +95,7 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	var log bytes.Buffer
 	cmd.Stderr = &log
 	require(t, cmd.Start())
+	l.server = cmd
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
