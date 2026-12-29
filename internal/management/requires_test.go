@@ -38,7 +38,9 @@ var approvedRequirements = map[string]string{
 	"ci-allow": "password", "ci-commands-on": "password",
 	// v0.4.4: a new main name restarts the site, and an import brings a key.
 	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
-	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
+	"certificate-install": "password", "certificate-automatic": "",
+	// v0.4.7, row 80: only settings that let somebody in need the password.
+	"routing-apply": "",
 	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
 	// secret. Removing one also asks for a code while two-factor login is on.
 	"access-add": "password", "access-replace": "password", "access-remove": "password",
@@ -117,7 +119,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save", "routing-apply"}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -132,6 +134,9 @@ func TestApprovedRequirements(t *testing.T) {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {
 			t.Errorf("%s to local only asks for %q", op, got)
 		}
+	}
+	if got := strings.Join(Requires(DeploymentPlan{Action: RoutingApply, Loosens: []string{"Bot filtering off"}}), " "); got != "password" {
+		t.Errorf("loosening protection asks for %q", got)
 	}
 	// A migration on a database that already holds something.
 	for _, op := range []string{"update", "setup-continue", "stage-activate"} {

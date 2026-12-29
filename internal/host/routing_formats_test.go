@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/activity"
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 )
 
@@ -88,6 +90,39 @@ func TestOldPageSavesNoDraft(t *testing.T) {
 			t.Errorf("%+v", d)
 		}
 	}
+}
+
+// Going back to settings of v0.4.6 switches every protection off. The dashboard
+// and the terminal both say so.
+func TestRevertToOldFormatLoosens(t *testing.T) {
+	m, lab, s := newDraftLabAt(t, 35)
+	state := lab.state(t, m, s.ID)
+	labSQL(t, m, `INSERT INTO jobs(id,operation,target,step,finished_at) VALUES('later','site.routing','`+s.ID+`','complete',CURRENT_TIMESTAMP)`)
+	labSQL(t, m, `INSERT INTO routing_versions(site_id,number,job_id,document) VALUES('`+s.ID+`',2,'later','{"format":2,"cloudflare_only":true,"login":{},"access":[{"type":"network","match":"192.0.2.0/24","action":"deny"}]}')`)
+	labSQL(t, m, `UPDATE site_routing SET active=2 WHERE site_id='`+s.ID+`'`)
+	s, err := m.recorded(s.Domain)
+	must(t, err)
+	raw, err := json.Marshal(state.Document)
+	must(t, err)
+	must(t, m.host.withActivity(func(a *activity.Store) error {
+		_, err := a.SaveDraft(s.ID, state.Draft.Number, raw, time.Now())
+		return err
+	}))
+	draft, err := m.savedDraft(s.ID)
+	must(t, err)
+	want := []string{"Basic authentication off", "Cloudflare only off", "Deny removed or narrowed: 192.0.2.0/24"}
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		// Nothing can write the settings in use yet, so neither gets further.
+		p, err := m.routingPlan(t.Context(), db, s, agent.Binding{}, management.DeploymentPlan{Action: management.RoutingApply}, management.Selection{RoutingDraft: draft.Number})
+		if err == nil || !slices.Equal(p.Loosens, want) || !slices.Equal(management.Requires(p), []string{"password"}) {
+			t.Error("draft:", p.Loosens, err)
+		}
+		c, err := revertTo(db, s, 1)
+		if err == nil || !slices.Equal(c.Loosens, want) {
+			t.Error("terminal:", c.Loosens, err)
+		}
+		return nil
+	}))
 }
 
 // Until something puts the new settings into use, no way in accepts them: not

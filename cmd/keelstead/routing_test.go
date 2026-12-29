@@ -16,6 +16,7 @@ import (
 
 type fakeRouting struct {
 	state    management.RoutingState
+	loosens  []string
 	reverted string
 	fail     error
 }
@@ -25,7 +26,7 @@ func (f *fakeRouting) Routing(context.Context, string) (management.RoutingState,
 }
 
 func (f *fakeRouting) PreviewRoutingRevert(domain string, number int64) (host.RoutingRevert, error) {
-	return host.RoutingRevert{Domain: domain, Active: 3, Number: number, Changes: []string{"Changed Compression: gzip → Off"}, Lines: []string{"shop.example.com {", "}"}, Reload: true, Token: "abc"}, f.fail
+	return host.RoutingRevert{Domain: domain, Active: 3, Number: number, Changes: []string{"Changed Compression: gzip → Off"}, Lines: []string{"shop.example.com {", "}"}, Reload: true, Token: "abc", Loosens: f.loosens}, f.fail
 }
 
 func (f *fakeRouting) RevertRouting(_ context.Context, domain string, number int64, token string) error {
@@ -56,6 +57,11 @@ func TestRoutingCommand(t *testing.T) {
 	run("show shop.example.com", 0, "# Version 3 of", "# A draft from 2026-12-27T10:00:00Z", "Changes: 2", "\nshop.example.com {\n}\n")
 	run("history shop.example.com", 0, "VERSION", "3        2026-12-27T09:00:00Z  yes     Compression: gzip", "First settings")
 	run("revert shop.example.com --version=2", 0, "Preview only", "Changed Compression", "Caddy reloads once", "keelstead site routing revert shop.example.com --version=2 --confirm=abc")
+	if text := run("revert shop.example.com --version=2", 0); strings.Contains(text, "WARN") {
+		t.Error("warns of nothing", text)
+	}
+	f.loosens = []string{"Basic authentication off"}
+	run("revert shop.example.com --version=2", 0, "WARN  This lets in visitors who are kept out now:\n- Basic authentication off\n", "--confirm=abc")
 	if f.reverted != "" {
 		t.Fatal("a preview reverted")
 	}

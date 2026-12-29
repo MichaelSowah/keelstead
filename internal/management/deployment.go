@@ -297,6 +297,9 @@ type DeploymentPlan struct {
 	// for reading before and after.
 	RoutingDraft int64    `json:"draft,omitempty"`
 	Changes      []string `json:"changes,omitempty"`
+	// Loosens says how the draft lets in visitors who are kept out now. It
+	// needs the password then.
+	Loosens      []string `json:"loosens,omitempty"`
 	CurrentLines []string `json:"currentLines,omitempty"`
 	Lines        []string `json:"lines,omitempty"`
 	// The names of a change on the screen Domains, and an entered certificate.
@@ -405,6 +408,8 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, p.Migrate
 	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
 		domain = false
+	case RoutingApply:
+		domain, password = false, len(p.Loosens) > 0
 	case SaveFolders:
 		domain, password = false, false
 	case SaveWorker:
@@ -416,7 +421,7 @@ func Requires(p DeploymentPlan) []string {
 		// Saving commands always needs it.
 		domain, password = false, len(p.Commands) > 0
 	case "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
-		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
@@ -778,7 +783,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

@@ -32,7 +32,10 @@ type RoutingRevert struct {
 	Domain         string
 	Active, Number int64
 	Changes, Lines []string
-	Reload         bool
+	// Loosens says how that version lets in visitors who are kept out now. The
+	// dashboard asks for the password then. Root in a terminal needs none.
+	Loosens []string
+	Reload  bool
 	// Token confirms exactly this change.
 	Token string
 }
@@ -72,7 +75,7 @@ func revertTo(db *inventory.Store, s site.Site, number int64) (c revertChange, e
 	if c.route, c.code, err = r.checked(d); err != nil {
 		return c, err
 	}
-	c.Domain, c.Number = s.Domain, number
+	c.Domain, c.Number, c.Loosens = s.Domain, number, r.loosened(c.route)
 	for _, v := range versions {
 		if v.Active {
 			c.Active = v.Number

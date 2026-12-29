@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -125,4 +126,21 @@ func TestRoutingApply(t *testing.T) {
 			t.Fatalf("%+v", status)
 		}
 	}
+}
+
+// A draft that lets somebody in needs the password, also when it is an earlier
+// version, and never a code. The review and the submission agree on that.
+func TestLooserRoutingNeedsPassword(t *testing.T) {
+	l, h, r := actionLab(t)
+	h.loosens = []string{"Basic authentication off"}
+	r.Action, r.Key, r.Body = "routing-apply_preview", "", []byte(`{"draft":7}`)
+	if p := l.check(r, "deployment_preview").Deployment; !slices.Equal(p.Requires, []string{"password"}) || !slices.Equal(p.Loosens, h.loosens) {
+		t.Fatalf("%+v", p)
+	}
+	r.Action, r.Key = "routing-apply", uuid.NewString()
+	r.Body = []byte(`{"draft":7,"expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+	l.check(r, "reauth_required")
+	assertCount(t, l.s.db, 0, "requests")
+	l.confirm(r, r.Target, "routing-apply", testDigest)
+	l.check(r, "accepted")
 }

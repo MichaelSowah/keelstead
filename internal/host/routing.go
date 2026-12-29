@@ -97,6 +97,18 @@ func (r siteRouting) with(rules *site.Routing, code int) *site.Route {
 	return next.Clean()
 }
 
+// loosened says how other settings let in visitors who are kept out now.
+func (r siteRouting) loosened(route *site.Route) []string {
+	var before, after site.Routing
+	if rules := rulesOf(r.site.Route); rules != nil {
+		before = *rules
+	}
+	if rules := rulesOf(route); rules != nil {
+		after = *rules
+	}
+	return site.Loosens(before, after)
+}
+
 // lines are the Caddyfile for reading, with other settings.
 func (r siteRouting) lines(route *site.Route) ([]string, error) {
 	sites := slices.Clone(r.sites)
@@ -323,13 +335,14 @@ func (m SiteManager) routingPlan(ctx context.Context, db *inventory.Store, s sit
 	if err != nil {
 		return p, err
 	}
+	p.RoutingDraft, p.Changes, p.Loosens = in.RoutingDraft, change.changes, change.loosens
 	next := s
 	next.Route = change.route
 	before, after, err := renderChange(db, next)
 	if err != nil {
 		return p, err
 	}
-	p.RoutingDraft, p.Changes, p.Reload = in.RoutingDraft, change.changes, !bytes.Equal(before.File, after.File)
+	p.Reload = !bytes.Equal(before.File, after.File)
 	if p.CurrentLines, err = change.lines(s.Route); err != nil {
 		return p, err
 	}
@@ -367,6 +380,7 @@ type draftedChange struct {
 	route   *site.Route
 	code    int
 	changes []string
+	loosens []string
 }
 
 func (m SiteManager) draftChange(db *inventory.Store, s site.Site, number int64) (c draftedChange, err error) {
@@ -390,7 +404,9 @@ func (m SiteManager) draftChange(db *inventory.Store, s site.Site, number int64)
 	if c.changes = management.RoutingChanges(c.active, d); len(c.changes) == 0 {
 		return c, draftChanged
 	}
-	c.route, c.code, err = c.checked(d)
+	if c.route, c.code, err = c.checked(d); err == nil {
+		c.loosens = c.loosened(c.route)
+	}
 	return c, err
 }
 

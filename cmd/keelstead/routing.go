@@ -105,6 +105,12 @@ func revertRouting(domain string, number int64, confirm string, out, errs io.Wri
 	for _, change := range r.Changes {
 		fmt.Fprintln(out, "-", change)
 	}
+	if len(r.Loosens) > 0 {
+		fmt.Fprintln(out, "WARN  This lets in visitors who are kept out now:")
+		for _, reason := range r.Loosens {
+			fmt.Fprintln(out, "-", reason)
+		}
+	}
 	fmt.Fprintln(out, "Domains and certificates stay as they are.")
 	if r.Reload {
 		fmt.Fprintln(out, "Caddy reloads once. The site stays online.")
