@@ -307,6 +307,12 @@ func (m SiteManager) ManagementDisk(ctx context.Context, id, verb string, in man
 		out.Value, err = d.trashPage(in)
 	case management.DiskTasks:
 		out.Value = d.disks().list(id)
+	case management.DiskTargets:
+		out.Value, err = d.targets(ctx)
+	case management.DiskLook:
+		out.Value, err = d.look(ctx, in.IDs)
+	case management.DiskOld:
+		out.Value, err = d.oldText(in.ID)
 	case management.DiskCancel:
 		out.Value, err = d.disks().stop(id, in.Task)
 	case management.DiskClear:
@@ -412,6 +418,79 @@ func (d siteDisk) list(ctx context.Context, in management.DiskInput) (out manage
 	parts, _ := sitefiles.Split(rel)
 	for n, part := range parts {
 		out.Path = append(out.Path, management.DiskCrumb{ID: p.id(strings.Join(parts[:n+1], "/")), Name: shownName(part)})
+	}
+	return out, nil
+}
+
+const maxTargets = 2000
+
+// targets are the folders where files can go, for a form that asks for one.
+func (d siteDisk) targets(ctx context.Context) (out management.DiskTargetList, err error) {
+	out.Folders = []management.DiskTarget{}
+	for _, p := range d.places {
+		if !p.writable() {
+			continue
+		}
+		add := func(rel string) {
+			out.Folders = append(out.Folders, management.DiskTarget{ID: p.id(rel), Path: shownPath(p, rel)})
+		}
+		s, done, err := d.helper(ctx, p, nil)
+		if err != nil {
+			return out, err
+		}
+		add("")
+		for q := (sitefiles.Query{Folders: true, Deep: true}); ; {
+			l, err := s.List(ctx, q)
+			if err != nil {
+				done()
+				return out, err
+			}
+			for _, e := range l.Entries {
+				add(string(e.Path))
+			}
+			q.From += int64(len(l.Entries))
+			out.Truncated = out.Truncated || l.Cut || len(out.Folders) > maxTargets
+			if len(l.Entries) == 0 || q.From >= int64(l.Total) || len(out.Folders) > maxTargets {
+				break
+			}
+		}
+		done()
+	}
+	out.Folders = out.Folders[:min(len(out.Folders), maxTargets)]
+	slices.SortStableFunc(out.Folders, func(a, b management.DiskTarget) int { return strings.Compare(a.Path, b.Path) })
+	return out, nil
+}
+
+// look finds entries that the page remembers. Those that are gone are left out.
+func (d siteDisk) look(ctx context.Context, ids []string) (management.DiskFound, error) {
+	out := management.DiskFound{Items: []management.DiskItem{}}
+	for _, p := range d.places {
+		var here []string
+		for _, id := range ids {
+			if q, rel, err := d.find(id); err == nil && rel != "" && q.id("") == p.id("") {
+				here = append(here, rel)
+			}
+		}
+		if len(here) == 0 {
+			continue
+		}
+		s, done, err := d.helper(ctx, p, nil)
+		if err != nil {
+			return out, err
+		}
+		for _, rel := range here {
+			e, err := s.Look(ctx, rel)
+			if code := sitefiles.CodeOf(err); code == "" && err != nil || code == sitefiles.Stopped {
+				done()
+				return out, err
+			} else if err != nil {
+				continue
+			}
+			item := p.item(rel, e)
+			item.Path = shownPath(p, path.Dir(rel))
+			out.Items = append(out.Items, item)
+		}
+		done()
 	}
 	return out, nil
 }

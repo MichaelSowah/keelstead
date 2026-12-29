@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -222,6 +223,57 @@ func TestDiskPlaces(t *testing.T) {
 	p := diskPlace{kind: placeUploads}
 	for id, code := range map[string]string{"": "invalid", "!": "invalid", p.id("../x"): "invalid", p.id("/etc"): "invalid", diskPlace{kind: placeKept, path: "none"}.id(""): "folder_gone", p.id("none"): "not_found"} {
 		refusedDisk(t, x.ask(management.DiskList, management.DiskInput{ID: id}, nil), code)
+	}
+}
+
+// What a page needs besides one folder: where files can go, what it remembered,
+// and the text of an earlier version.
+func TestDiskLookups(t *testing.T) {
+	x := newDiskLab(t)
+	uploads := x.place("uploads")
+	for i := range 230 {
+		x.write(fmt.Sprintf("%s/many/%03d/a.txt", x.uploads, i), "a")
+	}
+	x.write(x.uploads+"/note.txt", "one")
+	var to management.DiskTargetList
+	must(t, x.ask(management.DiskTargets, management.DiskInput{}, &to))
+	var paths []string
+	for _, f := range to.Folders {
+		paths = append(paths, f.Path)
+	}
+	if to.Truncated || !slices.IsSorted(paths) || fmt.Sprint(paths[:7]) != "[/storage /storage/app /storage/framework /storage/framework/views /storage/framework/views/one /uploads /uploads/many]" || len(paths) != 237 || paths[236] != "/uploads/many/229" {
+		t.Fatal(len(paths), paths[:7], to.Truncated)
+	}
+	if to.Folders[5].ID != uploads || len(x.list(to.Folders[236].ID)) != 1 {
+		t.Fatal(to.Folders[5])
+	}
+
+	note, public := x.list(uploads)["note.txt"], x.list(x.place("release"))["public"]
+	p := diskPlace{kind: placeUploads}
+	var found management.DiskFound
+	must(t, x.ask(management.DiskLook, management.DiskInput{IDs: []string{public.ID, p.id("gone.txt"), "!", p.id("many/007/a.txt"), note.ID, uploads}}, &found))
+	if len(found.Items) != 3 || found.Items[0].Name != "a.txt" || found.Items[0].Path != "/uploads/many/007" || found.Items[1].Version != note.Version || found.Items[2].Path != "/release" {
+		t.Fatal(found)
+	}
+
+	_, err := x.upload(management.DiskInput{To: uploads, ID: note.ID, Version: note.Version, How: "edit"}, []byte("two"))
+	must(t, err)
+	x.write(x.uploads+"/zero.txt", "a\x00b")
+	must(t, x.ask(management.DiskTrash, management.DiskInput{IDs: []string{p.id("zero.txt"), p.id("many")}}, nil))
+	texts := map[string]string{}
+	for _, item := range x.trash() {
+		var old management.DiskOldText
+		must(t, x.ask(management.DiskOld, management.DiskInput{ID: item.ID}, &old))
+		texts[item.Name] = "none"
+		if old.Text != nil {
+			texts[item.Name] = *old.Text
+		}
+	}
+	if fmt.Sprint(texts) != "map[many:none note.txt:one zero.txt:none]" {
+		t.Fatal(texts)
+	}
+	for _, id := range []string{uuid.NewString(), "../kept", note.ID} {
+		refusedDisk(t, x.ask(management.DiskOld, management.DiskInput{ID: id}, nil), "not_found")
 	}
 }
 

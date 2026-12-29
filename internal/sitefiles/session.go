@@ -97,17 +97,18 @@ func (s *Session) call(ctx context.Context, r request, data []byte, report func(
 	return a, out, nil
 }
 
-// Query asks for a page of a folder. With Text it searches below it.
+// Query asks for a page of a folder. With Text it searches below it. With Deep
+// it lists everything below it.
 type Query struct {
-	Path, Text, Sort string
-	Down, Folders    bool
-	From             int64
+	Path, Text, Sort    string
+	Down, Folders, Deep bool
+	From                int64
 }
 
 // List reads a folder or searches in it.
 func (s *Session) List(ctx context.Context, q Query) (List, error) {
 	r := request{Op: opList, Path: []byte(q.Path), Query: q.Text, Sort: q.Sort, Down: q.Down, Folders: q.Folders, Offset: q.From}
-	if q.Text != "" {
+	if q.Text != "" || q.Deep {
 		r.Op = opSearch
 	}
 	a, _, err := s.call(ctx, r, nil, nil)

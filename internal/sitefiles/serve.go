@@ -89,7 +89,7 @@ func (h *helper) do(r request, data []byte) (a answer, out []byte, err error) {
 		a.Entry = &e
 	case opText:
 		var e Entry
-		e, out, err = text(root, name)
+		e, out, err = ReadText(root, name)
 		a.Entry = &e
 	case opFolder:
 		err = makeFolder(root, name)
@@ -295,7 +295,8 @@ func read(root *os.File, name string, r request) (e Entry, data []byte, err erro
 	return e, data[:n], err
 }
 
-func text(root *os.File, name string) (e Entry, data []byte, err error) {
+// ReadText reads a whole text of at most MaxText bytes.
+func ReadText(root *os.File, name string) (e Entry, data []byte, err error) {
 	f, st, err := openFile(root, name)
 	if err != nil {
 		return e, nil, err

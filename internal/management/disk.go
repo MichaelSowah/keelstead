@@ -30,6 +30,9 @@ const (
 	DiskRead     = "read"
 	DiskTasks    = "tasks"
 	DiskTrashed  = "trash-list"
+	DiskTargets  = "targets"
+	DiskLook     = "look"
+	DiskOld      = "trash-open"
 	DiskCreate   = "create"
 	DiskRename   = "rename"
 	DiskMode     = "mode"
@@ -64,11 +67,13 @@ const (
 // diskFields are the fields of each request. A name with a question mark can be
 // missing.
 var diskFields = map[string][]string{
-	DiskPlaces: {}, DiskFolders: {}, DiskTasks: {}, DiskEmpty: {}, DiskClear: {},
+	DiskPlaces: {}, DiskFolders: {}, DiskTasks: {}, DiskTargets: {}, DiskEmpty: {}, DiskClear: {},
 	DiskList:     {"id", "query?", "sort?", "descending?", "from?", "folders?"},
 	DiskOpen:     {"id"},
 	DiskRead:     {"id", "version", "at"},
 	DiskTrashed:  {"query?", "from?"},
+	DiskLook:     {"ids"},
+	DiskOld:      {"id"},
 	DiskCreate:   {"to", "name", "kind"},
 	DiskRename:   {"id", "name"},
 	DiskMode:     {"ids", "mode"},
@@ -86,7 +91,7 @@ var diskFields = map[string][]string{
 
 // DiskReads reports a request that changes nothing.
 func DiskReads(verb string) bool {
-	return slices.Contains([]string{DiskPlaces, DiskList, DiskFolders, DiskOpen, DiskRead, DiskTasks, DiskTrashed}, verb)
+	return slices.Contains([]string{DiskPlaces, DiskList, DiskFolders, DiskOpen, DiskRead, DiskTasks, DiskTrashed, DiskTargets, DiskLook, DiskOld}, verb)
 }
 
 // How an upload treats a name that exists.
@@ -135,7 +140,7 @@ func ParseDisk(verb string, raw []byte) (in DiskInput, ok bool) {
 		return in, false
 	}
 	switch verb {
-	case DiskMode, DiskMove, DiskCopy, DiskCompress, DiskTrash, DiskRestore, DiskDelete:
+	case DiskLook, DiskMode, DiskMove, DiskCopy, DiskCompress, DiskTrash, DiskRestore, DiskDelete:
 		ok = len(in.IDs) > 0
 	case DiskCreate:
 		ok = in.Kind == "folder" || in.Kind == "file"
@@ -230,6 +235,27 @@ type DiskFile struct {
 	Item    DiskItem `json:"item"`
 	Text    *string  `json:"text"`
 	Picture string   `json:"picture,omitempty"`
+}
+
+// DiskTarget is a folder where files can go. Path is how the page shows it.
+type DiskTarget struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+type DiskTargetList struct {
+	Folders   []DiskTarget `json:"folders"`
+	Truncated bool         `json:"truncated"`
+}
+
+// DiskFound are the entries that were asked for and still exist.
+type DiskFound struct {
+	Items []DiskItem `json:"items"`
+}
+
+// DiskOldText is a text in the trash, or null if it is none.
+type DiskOldText struct {
+	Text *string `json:"text"`
 }
 
 // DiskDirectories are the folders of the release for a form that asks for one.

@@ -222,6 +222,33 @@ func (d siteDisk) inTrash(ids []string, out *changed) (list []inventory.Trashed)
 	return
 }
 
+// oldText shows an earlier version of a file. Only root can open the trash, so
+// the file must still be one of the site.
+func (d siteDisk) oldText(id string) (out management.DiskOldText, err error) {
+	gone := newChanged()
+	list := d.inTrash([]string{id}, gone)
+	if len(list) == 0 {
+		return out, gone.first
+	}
+	trash, err := d.trashDir()
+	if err != nil {
+		return out, err
+	}
+	defer trash.Close()
+	e, data, err := sitefiles.ReadText(trash, id)
+	switch code := sitefiles.CodeOf(err); {
+	case code == sitefiles.NotText || code == sitefiles.TooLarge || code == sitefiles.IsSpecial:
+		return out, nil
+	case err != nil:
+		return out, err
+	case int(e.UID) != siteUser:
+		return out, agent.Refusal("no_permission")
+	}
+	text := string(data)
+	out.Text = &text
+	return out, nil
+}
+
 func trashIDs(list []inventory.Trashed) (out []string) {
 	for _, t := range list {
 		out = append(out, t.ID)
