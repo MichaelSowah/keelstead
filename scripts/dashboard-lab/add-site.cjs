@@ -35,12 +35,14 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        // Commands are not connected yet. PHP files need their check first.
-        // Nothing else may be off.
-        assert.deepEqual((await draft.locator(':disabled').allInnerTexts()).map((x) => x.trim()), [
-          ...(name === 'PHP' ? ['Check files', 'Create site and put it online']
-            : ['Static', 'Reverse proxy'].includes(name) ? [] : ['Commands · Not connected yet']),
-        ], name)
+        // Commands are not connected yet. PHP files need their check first, and
+        // Browse directory needs files. Nothing else may be off, also in a part
+        // that is folded.
+        assert.deepEqual((await draft.locator(':disabled').allTextContents()).map((x) => x.trim()), {
+          PHP: ['Check files', 'Browse directory', 'Create site and put it online'],
+          Static: ['Browse directory'],
+          'Reverse proxy': [],
+        }[name] ?? ['Commands · Not connected yet', 'Browse directory'], name)
         if (name !== 'PHP') await click('Change type')
       }
       assert.equal(await health.inputValue(), '/health')
