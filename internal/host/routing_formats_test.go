@@ -34,6 +34,62 @@ func routingRows(t *testing.T, m SiteManager, id string) (out []string) {
 	return out
 }
 
+func saved(t *testing.T, m SiteManager, id string) []byte {
+	t.Helper()
+	d, err := m.savedDraft(id)
+	must(t, err)
+	return d.Document
+}
+
+// A page that was open before the update knows nothing of the new settings. If
+// its document were taken as it is, saving it would turn the protection off.
+func TestOldPageSavesNoDraft(t *testing.T) {
+	fields := []string{"basicAuth", "openPaths", "cloudflareOnly", "botFilter", "ipExceptions", "accessRules", "errorKeep", "assetCache", "assetExcept"}
+	for _, schema := range []int{34, 35} {
+		m, lab, s := newDraftLabAt(t, schema)
+		state := lab.state(t, m, s.ID)
+		raw, err := json.Marshal(fullDocument(state.Document))
+		must(t, err)
+		send := func(change func(map[string]any)) error {
+			t.Helper()
+			var d map[string]any
+			must(t, json.Unmarshal(raw, &d))
+			change(d)
+			body, err := json.Marshal(d)
+			must(t, err)
+			_, err = m.ManagementRoutingDraft(t.Context(), s.ID, management.RoutingSave{Number: lab.state(t, m, s.ID).Draft.Number, Document: body})
+			return err
+		}
+		old := func(d map[string]any) {
+			for _, f := range fields {
+				delete(d, f)
+			}
+		}
+		if schema == 34 {
+			must(t, send(old))
+			continue
+		}
+		refused := map[string]func(map[string]any){"all": old}
+		for _, f := range fields {
+			refused[f] = func(d map[string]any) { delete(d, f) }
+			refused[f+" null"] = func(d map[string]any) { d[f] = nil }
+		}
+		for name, change := range refused {
+			if p := management.ProblemOf(send(change)); p == nil || p.Code != "page_outdated" {
+				t.Error(name, p)
+			}
+		}
+		if len(saved(t, m, s.ID)) != 0 {
+			t.Error("a refused document was saved")
+		}
+		must(t, send(func(map[string]any) {}))
+		// The saved draft may leave them out. It was complete when it came.
+		if d := lab.state(t, m, s.ID).Draft; d.Error != nil || d.Document == nil || strings.Contains(string(saved(t, m, s.ID)), "basicAuth") {
+			t.Errorf("%+v", d)
+		}
+	}
+}
+
 // Until something puts the new settings into use, no way in accepts them: not
 // the draft, not the review of one that is there already, and not
 // the terminal. Below schema 35 the answer is the command for the upgrade.
@@ -61,16 +117,26 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 			t.Fatalf("a refusal saved something: %+v", again)
 		}
 
+		// What stays behind a switch that is off is new as well.
+		kept := state.Document
+		kept.ErrorKeep = 30
+		_, err = save(t, m, s.ID, 0, kept)
+		if p := management.ProblemOf(err); schema == 34 && (p == nil || *p != management.RoutingProblem{Code: "upgrade_required", Field: "errorKeep", Command: want.Command}) || schema == 35 && err != nil {
+			t.Errorf("%d: %+v %v", schema, p, err)
+		}
+		if schema == 34 && len(saved(t, m, s.ID)) != 0 {
+			t.Error("v0.4.6 cannot read this draft")
+		}
+
 		// Everything else works as before, and v0.4.6 can read what is saved.
 		plain := fullDocument(state.Document)
-		draft, err := save(t, m, s.ID, 0, plain)
+		draft, err := save(t, m, s.ID, lab.state(t, m, s.ID).Draft.Number, plain)
 		must(t, err)
-		saved, err := m.savedDraft(s.ID)
-		must(t, err)
+		document := saved(t, m, s.ID)
 		var fields map[string]json.RawMessage
-		must(t, json.Unmarshal(saved.Document, &fields))
+		must(t, json.Unmarshal(document, &fields))
 		if _, there := fields["basicAuth"]; there || len(fields) != 22 {
-			t.Error("fields of the draft:", len(fields), string(saved.Document))
+			t.Error("fields of the draft:", len(fields), string(document))
 		}
 		s = applyDeployment(t, m, s, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
 		rows := routingRows(t, m, s.ID)

@@ -236,6 +236,42 @@ func Later(r *site.Routing, upgrade string) error {
 	return nil
 }
 
+// CheckPage refuses a document from a page that is older than the server. A page
+// sends every field. One that is missing would mean off, and the page of v0.4.6
+// would turn the protection of a site off without a word.
+func CheckPage(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return &RoutingError{Code: "invalid"}
+	}
+	for _, name := range accessFields() {
+		if v, there := fields[name]; !there || string(v) == "null" {
+			return &RoutingError{Code: "page_outdated"}
+		}
+	}
+	return nil
+}
+
+func accessFields() (names []string) {
+	kind := reflect.TypeFor[RoutingAccess]()
+	for i := range kind.NumField() {
+		names = append(names, kind.Field(i).Tag.Get("json"))
+	}
+	return names
+}
+
+// NeedsUpgrade refuses a document that differs from one of v0.4.6 in any new
+// field, also in one whose switch is off. v0.4.6 could not read the draft.
+func (d RoutingDocument) NeedsUpgrade(upgrade string) error {
+	usual := reflect.ValueOf(accessOf(&site.Routing{}))
+	for i, name := range accessFields() {
+		if !reflect.DeepEqual(reflect.ValueOf(d.RoutingAccess).Field(i).Interface(), usual.Field(i).Interface()) {
+			return &RoutingError{Code: "upgrade_required", Field: name, Command: upgrade}
+		}
+	}
+	return nil
+}
+
 // Text is the form in which a draft is saved. Without a setting of v0.4.7 it is
 // the one of v0.4.6, which refuses a field that it does not know.
 func (d RoutingDocument) Text() ([]byte, error) {

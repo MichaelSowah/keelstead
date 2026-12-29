@@ -66,7 +66,7 @@ func TestRoutingAccess(t *testing.T) {
 	if p := l.check(r, "upgrade_required").Problem; p == nil || p.Field != "basicAuth" || p.Command != "run this" {
 		t.Fatalf("%+v", p)
 	}
-	for _, code := range []string{"draft_changed", "needs_32", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "upgrade_required", "routing_too_large"} {
+	for _, code := range []string{"draft_changed", "needs_32", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "upgrade_required", "page_outdated", "routing_too_large"} {
 		f.fail = Refusal(code)
 		l.check(r, code)
 		if denialReason(code) != code {

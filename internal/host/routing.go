@@ -114,7 +114,10 @@ func (r siteRouting) checked(d management.RoutingDocument) (*site.Route, int, er
 	if err != nil {
 		return nil, 0, err
 	}
-	if err = management.Later(rules, r.upgrade); err != nil {
+	if err = management.Later(rules, r.upgrade); err == nil && r.upgrade != "" {
+		err = d.NeedsUpgrade(r.upgrade)
+	}
+	if err != nil {
 		return nil, 0, err
 	}
 	return r.with(rules, code), code, nil
@@ -270,6 +273,11 @@ func (m SiteManager) ManagementRoutingDraft(ctx context.Context, id string, in m
 		d, e := management.ParseRoutingDocument(in.Document, r.site.Type)
 		if e != nil {
 			return e
+		}
+		if r.upgrade == "" {
+			if e = management.CheckPage(in.Document); e != nil {
+				return e
+			}
 		}
 		if _, _, e = r.checked(d); e != nil {
 			return e

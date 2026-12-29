@@ -343,7 +343,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "draft_changed", "route_failed":
+			case "draft_changed", "route_failed", "page_outdated":
 				status = http.StatusConflict
 			case "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required":
 				status = http.StatusBadRequest

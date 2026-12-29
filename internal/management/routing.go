@@ -138,6 +138,7 @@ func (e *RoutingError) Error() string {
 		"rule_loop":         "the rules lead in a circle",
 		"not_connected":     "this setting comes later and keeps its default",
 		"routing_too_large": "the routing settings are too large",
+		"page_outdated":     "this page is older than the server; reload it",
 		"https_required":    "this needs HTTPS for every visitor",
 		"upgrade_required":  "this setting needs a newer inventory; run " + e.Command + " first",
 	}[e.Code]
