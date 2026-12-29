@@ -183,6 +183,9 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 			t.Error("fields of the draft:", len(fields), string(document))
 		}
 		s = applyDeployment(t, m, s, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
+		// A new site on schema 35 has an error log, which needs format 2. v0.4.6
+		// cannot open that schema.
+		format := map[int]string{34: `{"format":1,`, 35: `{"format":2,`}[schema]
 		rows := routingRows(t, m, s.ID)
 		if len(rows) != 2 || strings.Contains(rows[0], `"errors"`) != (schema == 35) {
 			t.Error(rows)
