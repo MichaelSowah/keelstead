@@ -44,7 +44,7 @@ func TestFilesWorkflow(t *testing.T) {
 		bad := phpShop
 		change(&bad)
 		if text, ok := bad.Workflow(); ok || text != "" {
-			t.Errorf("accepted %q", bad)
+			t.Errorf("accepted %+v", bad)
 		}
 	}
 }
