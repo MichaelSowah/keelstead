@@ -132,7 +132,7 @@ const fields = computed(() => {
         'cache',
         'Cache policy',
         ['Application default', 'No storage', 'Revalidate', 'Private · 5 minutes'],
-        state.cachePolicy?'For everything except images, styles, scripts and fonts.':'Not connected yet'
+        state.cachePolicy?'For everything except images, styles, scripts and fonts.':state.settingsNote||'Not connected yet'
       ]
     ],
     [
@@ -148,7 +148,7 @@ const fields = computed(() => {
             ['keep', 'Access log retention', 'days', 'At most 100 MB for each site.']
           ]
         : []),
-      ['errors', 'Error logs', 'toggle',state.errorLogs?'Requests that Caddy could not answer.':'Not connected yet'],
+      ['errors', 'Error logs', 'toggle',state.errorLogs?'Requests that Caddy could not answer.':state.settingsNote||'Not connected yet'],
       ...(state.errorLogs && x.errors?[['errorKeep','Error log retention','days','Keep error logs for 1 to 365 days.']]:[])
     ],
     []

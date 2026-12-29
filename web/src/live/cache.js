@@ -82,6 +82,6 @@ export function siteCache({ s, c, change, use, read }) {
   return {
     create, load,
     follow(site, m) { m.site = { name: site.name, rev: site.rev } },
-    on: (area, page) => area === 'site' && page === 'Cache'
+    on: (area, page) => area === 'site' && page === 'Settings'
   }
 }

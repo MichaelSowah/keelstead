@@ -322,6 +322,9 @@ func (h demoHost) opsPlan(p *management.DeploymentPlan, id, op string, in manage
 		if r.draft == nil || in.RoutingDraft != r.number {
 			return Refusal("draft_changed")
 		}
+		before, _, _ := r.document.Settings(e.Type, "/health")
+		after, _, _ := r.draft.Settings(e.Type, "/health")
+		p.Loosens = site.Loosens(*before, *after)
 		p.RoutingDraft, p.Changes, p.CurrentLines, p.Lines = r.number, management.RoutingChanges(r.document, *r.draft), labLines(e.Domain, r.document), labLines(e.Domain, *r.draft)
 	case management.AddNames, management.EditNames, management.RemoveNames, management.ChangeMainName, management.InstallCertificate, management.AutomaticCertificate:
 		if labOlder(id) {
@@ -577,6 +580,9 @@ func (h demoHost) ManagementCronRuns(_ context.Context, id, job string) (managem
 func (h demoHost) ManagementCronRun(_ context.Context, id, job, run string) (management.CronRun, error) {
 	ops.Lock()
 	defer ops.Unlock()
+	if job == management.PurgeJob(id) {
+		return labPurge(id, run)
+	}
 	j := cronOf(id, job)
 	if j == nil {
 		return management.CronRun{}, Refusal("not_found")

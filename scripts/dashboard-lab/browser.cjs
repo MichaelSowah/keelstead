@@ -258,6 +258,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'schedules passed')
     }
+    if (process.env.KS_ONLY === 'protection') {
+      await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'protection passed')
+    }
     if (process.env.KS_ONLY === 'ci') {
       await require('./ci.cjs')({p,base,site,report,check,sizes})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])

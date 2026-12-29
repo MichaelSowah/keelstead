@@ -21,7 +21,7 @@ export function siteRouting({ s, c, change, read }) {
     const flight = new AbortController()
     const r = reactive({
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
-      savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '', errorLogs: true, cachePolicy: true, loosens: [],
+      savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '', errorLogs: true, cachePolicy: true, settingsNote: '', loosens: [],
       lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
       save, load, reload: () => reload(), apply, version
     })
@@ -42,6 +42,7 @@ export function siteRouting({ s, c, change, read }) {
         savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
         locked: upgradeNote(x.upgrade) || (site.privateRecovery ? 'Not available for this copy.' : ''),
         history: versions.map((v, i) => ({ id: v.number, when: when(v.appliedAt), label: v.label, ...(!i && { data: x.document }) })),
+        errorLogs: !x.settingsUpgrade, cachePolicy: !x.settingsUpgrade, settingsNote: upgradeNote(x.settingsUpgrade, 35),
         refresh: r.refresh + (same ? 0 : 1)
       })
     }

@@ -35,7 +35,7 @@ export function siteProtection({ c, change, read }) {
     }),
     follow(site, m) { m.site = { name: site.name, rev: site.rev } },
     load: (site, m) => load(site, m),
-    on: (area, page) => area === 'site' && page === 'Security'
+    on: (area, page) => area === 'site' && page === 'Settings'
   }
   const rules = {
     create(site) {
@@ -52,6 +52,7 @@ export function siteProtection({ c, change, read }) {
   }
   async function load(site, m) {
     const both = [m, site.ops?.trafficRules].filter(Boolean)
+    for (const model of both) model.asks = []
     const all = (x) => { for (const model of both) Object.assign(model, x) }
     if (site.privateRecovery) return all({ loading: false, readError: 'Not available for this copy.' })
     try {

@@ -871,7 +871,7 @@ const guard = (more = {}, saved = {}) => ({ state, saved: { basic: true, names: 
 const visitor = (more = {}) => ({ basic: true, names: ['ann', 'bob'], paths: [], cloudflare: false, filter: true, exceptions: [], replace: [], passwords: [{ name: 'bob', password: 'visitor test words' }], password: 'test', ...more })
 
 test('both protection screens come from one read, and a visitor password is sent once', async (t) => {
-  const { api, ops } = await openConsole(t, 'Security', { protection: guard() })
+  const { api, ops } = await openConsole(t, 'Settings', { protection: guard() })
   await settled(() => !ops.traffic.loading)
   assert.deepEqual(api.reads.filter((x) => x === 'protection').length, 1)
   assert.deepEqual([ops.traffic.saved.names, ops.traffic.https, ops.traffic.domains[0].unknown, ops.trafficRules.rows.length, ops.trafficRules.loading], [['ann'], true, true, 2, false])
@@ -893,7 +893,7 @@ test('both protection screens come from one read, and a visitor password is sent
   assert.deepEqual(api.sent.map((x) => x[0]), ['protection-save', 'reauth!', 'protection-save!', 'protection-save', 'reauth!', 'protection-save!'])
 })
 test('one changed rule sends the whole list and nothing of the other screen', async (t) => {
-  const { api, ops } = await openConsole(t, 'Security', { protection: guard() })
+  const { api, ops } = await openConsole(t, 'Settings', { protection: guard() })
   await settled(() => !ops.trafficRules.loading)
   const m = ops.trafficRules
   api.plans['protection-save'] = () => ({ draftId: draft })
@@ -937,7 +937,7 @@ test('changed Cloudflare networks are used only as they were shown', async (t) =
 
 const cached = (more = {}, saved = {}) => ({ state, saved: { engine: 'Application', lifetime: '1 week', excluded: [], command: { text: 'php artisan cache:clear', limit: 5 }, ...saved }, container: true, staging: false, approved: true, jobId: cronId, run: null, ...more })
 test('the cache policy is saved whole, and a purge is followed until it ends', async (t) => {
-  const { api, ops } = await openConsole(t, 'Cache', { cache: cached() })
+  const { api, ops } = await openConsole(t, 'Settings', { cache: cached() })
   const m = ops.cache
   await settled(() => !m.loading)
   await m.save({ engine: 'Disabled', lifetime: '1 day', excluded: ['/a/'], command: m.saved.command })
