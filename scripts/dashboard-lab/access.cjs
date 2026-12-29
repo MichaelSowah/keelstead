@@ -371,12 +371,18 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await operator()
   await button('Turn off',dialog()).click()
   await done('Two-factor login is off.')
-  // An operator reset leaves the secrets behind. They can only be removed,
-  // with the password alone.
+  // The saved secrets keep working, and the password alone changes them.
   await settings()
   for (const owner of ['other','team']) {
     const line = panel('GitHub').locator('tbody tr').filter({hasText:owner})
-    assert(await button('Replace',line).isDisabled())
+    if (owner === 'team') {
+      await button('Replace',line).click()
+      await dialog().getByText('Two-factor login is off.',{exact:false}).waitFor()
+      assert.equal(await dialog().getByLabel('Authentication code').count(),0)
+      await fill({'Token':token(),'Operator password':words})
+      await button('Check and save',dialog()).click()
+      await done('Access saved.')
+    }
     await button('Remove',line).click()
     assert.equal(await dialog().getByLabel('Authentication code').count(),0)
     if (owner === 'other') await sizes('access-remove-password',async () => {})
@@ -385,6 +391,6 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
     await done('Access removed.')
     await line.waitFor({state:'detached'})
   }
-  assert(await button('Add GitHub token').isDisabled())
+  assert(await button('Add GitHub token').isEnabled())
   p.off('request',note)
 }
