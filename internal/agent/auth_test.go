@@ -106,6 +106,10 @@ func TestLoginCSRFAndExpiry(t *testing.T) {
 		t.Fatal("token storage")
 	}
 	var before, after int
+	// The refusals from above are written once a second. Without this, a slow
+	// machine counts them too.
+	must(t, l.s.denied.stop())
+	l.s.denied.start(l.s.db)
 	must(t, l.s.db.QueryRow("SELECT total_changes()").Scan(&before))
 	for range 100 {
 		l.check(session, "authenticated")
