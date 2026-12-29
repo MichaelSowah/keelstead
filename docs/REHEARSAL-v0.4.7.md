@@ -1235,6 +1235,7 @@ Each monitor is stopped by its process number. The block first runs a small one 
 
 ```bash
 # mac 22
+test -s "$M/final/manifest" # from `go verify final` of step 21
 bash "$M/go" host 22
 cd "$M"
 p=$(cat public.log.pid)
@@ -1291,6 +1292,7 @@ reloads
 ```
 
 A failure in `public.log` alone points at the network between the Mac and the server. Record every failure, also an accepted one.
+**If the block stops at once at `final/manifest`,** the owner has not finished step 21. Nothing has changed, and the monitors go on.
 **If the block stops at `test "$report" = 0`,** the owner decides about the monitor that it names. After a yes: `touch ~/ks047-live/accepted`, and then `go mac 22` again. It can run again at any point, also when the monitors are gone already.
 **If it stops inside `host 22`,** the failed check is in `local.log`. After the owner's yes the operator adds the accepted number as the [stop rules](#stop-rules) say, gives `go host 22 again` and then `go mac 22` again.
 
@@ -1405,4 +1407,37 @@ The run is over then. The operator stops the monitors with `go host 22` and by h
 
 ## Lab check of this guide
 
-To come.
+On 29 December 2026 all 22 steps ran in order from this text, with **a throwaway ARM64 package** named v0.4.7-rc.0, built from commit `f2397825`. Only the version name was changed in it. The later commits up to `3e0ecd31` change the dashboard's *Try in staging*, tests and documents, and no server code. The server was a virtual machine with Ubuntu 24.04, its own kernel 6.8 and its own disk. Before that it went through the complete [v0.4.6 guide](REHEARSAL-v0.4.6.md) with the released ARM64 package of
+**v0.4.6**. So this guide started from what the other one really leaves: inventory 34, queue 7, `/root/ks046`, 60 covered retired sites, management off. Every row began on a fresh copy of that machine, except the fourth, which went on after the third.
+
+| Run | New jobs | Caddy reloads | Failed monitor checks | Time in the lab |
+| --- | ---: | ---: | ---: | --- |
+| **All 22 steps, without a stop.** Port 2222 closed at first, as behind a provider's firewall. The schedule at the minute that step 10 printed | 6 | 6 | 0 of 361 | 16 minutes |
+| Closed early right after step 9, without a site. Step 22 first given too soon, before the owner had finished step 21: it stopped and changed nothing | 0 | 2 | 0 of 20 | 1 minute |
+| Step 4 stops after the pause, the command of the stop rule starts dispatch again, and the block is repeated. Step 5 finds the port closed. *Not yet* before step 7. Step 7 stops at a wrong address of the new name and is repeated. A *no* in step 8. Step 9 says *Still 34*. Way back to v0.4.6 | 0 | 0 | – | 3 minutes |
+| On the same machine after that way back: step 3 refuses the old folder, and the first setup of the site fails | – | – | – | stopped, see below |
+| The first setup fails, and the site is created again. Closed early with the SFTP account, the password and the session still there. One failed check, written by the lab, accepted | 5 | 7 | 1, played | 5 minutes |
+| All steps with stops: a wrong file as the key, `go sftp on` twice, `go sftp off` while the account still exists, step 16 before the orange cloud, step 22 while the name is still in DNS | 6 | 6 | 0 of 165 | 10 minutes |
+
+The first two rows ran last. The first one has the blocks as they are now, except the first line of the block in step 22, which the second row tried. The other rows ran before a few small corrections, which are listed below. All used the same package.
+
+In the fourth row step 12 stopped because the failed setup had reloaded Caddy too. The guide was corrected, and the fifth row shows it. In the last row step 22 ended with a false report about the monitors, because the lab gave it before the owner had finished step 21. The second row shows the correction.
+
+**The owner's clicks were made by a real browser,** Chromium, which found the buttons and fields of Keelstead by the words of this guide, made the key, and saved the key and the log as files. **The SFTP client was that of the Mac,** with the program `go sftp`. The SFTP service, its user, its folder mount and the normal SSH service were the real ones of Ubuntu.
+
+**A fault of the product was found this way and is fixed** in `79e1f26e`: an account could log in but not enter its own folder. The check of `/data` in `go sftp on` would show it again.
+
+**Played by the lab:** the operator's SSH, which used an entrance of its own. DNS, the certificate authority and the registry, inside the machine, so the check of the issuer also accepted the lab's own. The provider's firewall, a rule that dropped port 2222. **Cloudflare,** a small proxy with one of its addresses. It checked the certificate of the server as *Full (strict)* does and named the visitor as Cloudflare does.
+The connection of the SFTP client went through the lab's entrance and not through a network.
+**Changed for the lab:** the ARM64 packages and their checksums, the port of the tunnel on the Mac, the name of the monitor file, and in all rows but the first a schedule two minutes ahead. AppArmor was off in the machine.
+
+**What step 16 can show:** its 160 actions passed in every run, and the longest wait was 228 ms. v0.4.6 passed the same test on the same machine, with 2,400 actions and a longest wait of 658 ms. So the lab did not see the old fault, and this step alone would not find it. The correction itself is covered by the test `TestAdmissionPausesDiffer`.
+
+**Only the real run can prove:** the AMD64 package and SFTP on Ubuntu's AMD64 kernel with AppArmor on, the provider's firewall and the way through it, all pages, labels and settings of Cloudflare, how fast its addresses arrive, whether it holds back `curl`, public DNS, a certificate of Let's Encrypt, the monitor over the internet, Firefox, how it asks for the password and keeps it, the phone, and the times in the table of steps.
+
+**The upgrade guide was tried on its own,** with the blocks of [UPGRADE-v0.4.7.md](UPGRADE-v0.4.7.md): install on inventory 34, work there, return to v0.4.6, install again and upgrade to 35. The install, the return and the upgrade restarted no container, no database, no Docker, no Caddy and no SSH service. Every table kept its checksum, except the one new line of the upgrade in `purge_audit`. `keelstead doctor` said the same before and after, and *File helper* came with 35.
+A site made from a ZIP on 34 kept working after the return. v0.4.6 refused inventory 35 and a backup of it with the words of the guide. The pages on 34 were looked at with an earlier package, built from `efe5123e`: the search and export of logs worked, and SFTP, basic authentication, IP and bot rules, Cloudflare only and the cache policy showed the command to run.
+**Two lines of its table are not exact.** The page **Files** already shows the files of a site on 34, and only changing them needs 35. A daily backup schedule that keeps everything can still be saved on 34, although the page shows the command. The forms for GitHub tokens and private images opened with their warning without two-factor login. No token was saved, because that asks GitHub.
+**Not tried:** the sentences about restores on 35, and those about what a schedule and the trash delete later.
+
+**Corrected on the way:** the folder `data` has to be in the ZIP, because Keelstead refuses a writable folder that the files do not have. A failed setup reloads Caddy as well, and the later steps now count that. `go log` only reads the status of a line, because anybody on the internet can send odd requests. After an early close without the dashboard the operator has to end the session of the owner.
