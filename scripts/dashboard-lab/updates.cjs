@@ -83,15 +83,27 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   // Try in staging opens the review of the copy with this image. A new release
   // is sent only from there.
   const deployed = report.writes.filter(path => !path.endsWith('/lookup')).length
-  await image.fill(repo+':2.0')
-  await click('Try in staging')
-  await dialog().getByText('stage.northline.test').first().waitFor()
+  const tryIt = async () => {
+    await image.fill(repo+':2.0')
+    await click('Try in staging')
+    await dialog().getByText('stage.northline.test').first().waitFor()
+  }
+  await tryIt()
+  // A copy approves its own repository, once.
+  await dialog().getByText('Approve a repository first.').waitFor()
+  assert(await dialog().getByRole('button',{name:'Review',exact:true}).isDisabled())
+  await dialog().getByRole('button',{name:'Cancel',exact:true}).click()
+  const sources = '**/api/v1/environments/*/sources'
+  const approved = r => r.fulfill({json:{environmentId:r.request().url().split('/').at(-2),repository:repo,origins:[],truncated:false}})
+  await p.route(sources,approved)
+  await tryIt()
   await p.waitForFunction(() => /^sha256:[a-f0-9]{64}$/.test(document.querySelector('.dialog input[placeholder^="sha256"]')?.value))
   await sizes('update-try-in-staging',async()=>{})
   assert.equal(report.writes.filter(path => !path.endsWith('/lookup')).length,deployed)
   await dialog().getByRole('button',{name:'Review',exact:true}).click()
   await dialog().getByText('Digest',{exact:true}).waitFor()
   await dialog().getByRole('button',{name:'Cancel',exact:true}).click()
+  await p.unroute(sources,approved)
   await form(0)
   // One click: a review and one submission. Progress stays on this page.
   let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
