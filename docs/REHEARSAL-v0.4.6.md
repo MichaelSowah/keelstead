@@ -1,6 +1,6 @@
 # v0.4.6 VPS rehearsal
 
-**This guide is for v0.4.6-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). It has not run on the test server yet. Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
+**This guide is for v0.4.6-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). [Passed on 29 December 2026](milestones/v0.4.6.md#vps-rehearsal-passed--29-december-2026). Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives two approvals, makes and deletes one DNS record, types
 every password, code and confirmation, clicks in the dashboard and at GitHub, and opens both recovery sets with the recovery key. Nobody
