@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Keelstead work with the files of a site
+[Socket]
+# The empty folder that a helper sees as its file system.
+ExecStartPre=/usr/bin/mkdir -p /run/keelstead-files/tmp /run/keelstead-files/var/tmp
+ListenStream=/run/keelstead-files.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=16
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

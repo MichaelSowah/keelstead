@@ -188,6 +188,7 @@ func TestBackupContainerHistory(t *testing.T) {
 		})
 	}
 }
+
 // A link never leads a backup out of the uploads, and neither it nor a second
 // name of a file stops the backup.
 func TestBackupNamesLinkedUploads(t *testing.T) {
