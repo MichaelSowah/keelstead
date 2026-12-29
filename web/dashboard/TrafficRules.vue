@@ -135,7 +135,8 @@ watch(
             {{ remove ? 'Remove rule' : old ? 'Change rule' : 'Add rule' }} · {{ form.action }}
             {{ form.match }}
             <p v-if="warn" class="banner">{{ warn }}</p>
-            <OperatorFields v-if="needs" :sample="sample" />
+            <p v-for="text in model?.asks" :key="text">{{ text }}</p>
+            <OperatorFields v-if="needs || model?.asks?.length" :sample="sample" />
           </div>
           <div class="taskRow taskGap">
             <UButton

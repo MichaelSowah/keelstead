@@ -14,7 +14,9 @@ import {
 import ReloadNotice from './ReloadNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import CopyCommand from './CopyCommand.vue'
-const props = defineProps({ site: Object, model: Object })
+import OperatorFields from './OperatorFields.vue'
+import { submitted } from './access.js'
+const props = defineProps({ site: Object, model: Object, sample: Boolean })
 const emit = defineEmits(['save', 'apply', 'load', 'version', 'domains', 'logs'])
 const a = props.site,
   state = props.model
@@ -73,7 +75,7 @@ const summary = computed(() => {
     x.headers.length + ' custom · ' + (x.ip ? 'Real IP on' : 'Real IP off'),
     x.compression + ' · ' + (x.limit === null ? 'No limit' : x.limit + ' MB'),
     (x.access ? x.format + ' · ' + x.keep + ' days' : 'Access logs off') +
-      (x.errors ? ' · Errors on'+(state.errorLogs?' · '+x.errorDays+' days':'') : ' · Errors off'),
+      (x.errors ? ' · Errors on'+(state.errorLogs?' · '+x.errorKeep+' days':'') : ' · Errors off'),
     'Caddyfile and configuration history'
   ]
 })
@@ -147,7 +149,7 @@ const fields = computed(() => {
           ]
         : []),
       ['errors', 'Error logs', 'toggle',state.errorLogs?'Requests that Caddy could not answer.':'Not connected yet'],
-      ...(state.errorLogs && x.errors?[['errorDays','Error log retention','days','Keep error logs for 1 to 365 days.']]:[])
+      ...(state.errorLogs && x.errors?[['errorKeep','Error log retention','days','Keep error logs for 1 to 365 days.']]:[])
     ],
     []
   ]
@@ -237,6 +239,10 @@ function showAdvanced(tab = 'Caddyfile') {
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
 const locked = (i, key) => i === 2 || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
+function send(e) {
+  if (modal.value === 'Discard draft?') replace(active.value.data)
+  else emit('apply', state.number, submitted(e).password)
+}
 function older(h) {
   if (h.data) return replace(h.data)
   panel.value = 1
@@ -585,7 +591,7 @@ function replace(doc) {
       :error="routeMessage(state.error, health)"
       :submit="modal === 'Discard draft?' ? 'Discard draft' : 'Apply'"
       @close="modal = ''"
-      @submit="modal === 'Discard draft?' ? replace(active.data) : emit('apply', state.number)"
+      @submit="send"
     >
       <p v-if="modal === 'Discard draft?'">Return to active version #{{ active.id }}?</p>
       <template v-else>
@@ -595,6 +601,10 @@ function replace(doc) {
         ><span v-for="line in diff" :class="line.startsWith('-')?'red':''">{{line+'\n'}}</span></pre>
         <p v-if="state.managed && !state.managed.online">These settings start when the site goes online.</p>
         <ReloadNotice v-else />
+        <div v-if="state.loosens?.length" class="taskReview">
+          <p>Looser · {{ state.loosens.join(', ') }}</p>
+          <OperatorFields :sample="sample" />
+        </div>
       </template>
     </TaskDialog>
   </div>

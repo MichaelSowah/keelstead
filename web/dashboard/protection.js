@@ -20,6 +20,8 @@ export function network(value) {
   const [ip, prefix, ...extra] = value.split('/')
   return !extra.length && ipBits(ip) > 0 && /^(0|[1-9]\d{0,2})$/.test(prefix) && +prefix <= ipBits(ip)
 }
+// An exception for every address switches the restrictions off for it.
+export const everyone = (list) => list.some((x) => network(x) && x.endsWith('/0'))
 export const pathProblem = (paths) =>
   paths.find(
     (p) =>

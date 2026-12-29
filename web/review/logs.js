@@ -8,7 +8,7 @@ export function siteLogs(a) {
         Caddy: 7,
         Worker: 7,
         'Cron jobs': 7,
-        'Error logs': c.errors ? c.errorDays : 0
+        'Error logs': c.errors ? c.errorKeep : 0
       }
     },
     get rows() {
@@ -19,7 +19,7 @@ export function siteLogs(a) {
         ['Error logs', '502', 'GET /store · Upstream unavailable']
       ]
     },
-    read({ source, day, search }) {
+    read({ source, day, search, limit }) {
       const date = new Date(Date.now() - 86400000 * day).toISOString().slice(0, 10)
       return this.rows
         .filter(([src]) => (source === 'All' || source === src) && this.sources[src] > day)
@@ -30,6 +30,7 @@ export function siteLogs(a) {
           src === 'Access' ? '192.0.2.4 ' + message + ' · 360 B · 8 ms' : message
         ])
         .filter((x) => x.join(' ').toLowerCase().includes(search.toLowerCase()))
+        .slice(0, limit)
     },
     reset() {
       this.done = ''

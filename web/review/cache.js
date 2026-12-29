@@ -3,6 +3,7 @@ import { pending } from './pending.js'
 export function cache(site) {
   const laravel = site.settings['Build preset'] === 'Laravel'
   return {
+    known: null,
     container: !!site.container,
     staging: !!site.staging,
     saved: {
@@ -14,9 +15,14 @@ export function cache(site) {
     reset() {
       this.done = this.error = this.output = ''
     },
-    save(policy) {
+    save({ password, ...policy }) {
       pending(this, () => {
+        if (password === 'wrong') {
+          this.error = 'Check the operator password.'
+          return
+        }
         this.saved = policy
+        this.known = { ...policy.command }
         this.done = 'Cache policy saved.'
       })
     },

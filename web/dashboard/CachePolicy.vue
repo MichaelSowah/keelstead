@@ -3,7 +3,10 @@ import { computed, ref } from 'vue'
 import CommandInput from './CommandInput.vue'
 import TaskDialog from './TaskDialog.vue'
 import { lineError } from './commands.js'
-const props = defineProps({ model: Object })
+import { submitted } from './access.js'
+import LockNotice from './LockNotice.vue'
+import OperatorFields from './OperatorFields.vue'
+const props = defineProps({ model: Object, sample: Boolean })
 const emit = defineEmits(['save', 'purge', 'reset'])
 const mode = ref(''),
   draft = ref(null),
@@ -25,6 +28,15 @@ const invalid = computed(() =>
     : ''
 )
 const badCommand = computed(() => draft.value?.engine === 'Application' && lineError(draft.value.command, 30))
+// The server asks for the password before it runs a new or changed command.
+const password = computed(() => {
+  const old = props.model?.known,
+    now = draft.value?.command
+  return (
+    draft.value?.engine === 'Application' &&
+    (props.model.asks || props.model.approved === false || old?.text !== now.text || old?.limit !== now.limit)
+  )
+})
 function open(name, add = false) {
   emit('reset')
   mode.value = name
@@ -32,9 +44,9 @@ function open(name, add = false) {
   if (add) draft.value.engine = 'Application'
   paths.value = draft.value.excluded.join('\n')
 }
-function send() {
+function send(e) {
   if (mode.value === 'Purge cache') emit('purge', { scope: 'all' })
-  else emit('save', { ...draft.value, excluded: excluded.value })
+  else emit('save', { ...draft.value, excluded: excluded.value, ...submitted(e) })
 }
 </script>
 <template>
@@ -45,19 +57,20 @@ function send() {
         <UButton
           variant="link"
           class="btn"
-          :disabled="!model?.saved || model.loading"
+          :disabled="!model?.saved || model.loading || !!model.locked"
           @click="open('Edit cache policy')"
           >Edit</UButton
         >
         <UButton
           variant="link"
           class="btn"
-          :disabled="!model?.saved || model.loading"
+          :disabled="!model?.saved || model.loading || !!model.locked"
           @click="open('Purge cache')"
           >Purge cache</UButton
         >
       </div>
     </div>
+    <LockNotice :model="model" />
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading" role="status">Reading cache policy…</p>
     <p v-else-if="model.readError" class="red">{{ model.readError }}</p>
@@ -79,6 +92,9 @@ function send() {
         <dd>{{ hasCommand ? model.saved.command.text : 'None' }}</dd>
       </div>
     </dl>
+    <p v-if="hasCommand && model.approved === false" class="banner">
+      Save this command again with your password before it runs.
+    </p>
     <p v-if="model?.staging">A staging copy always tells browsers not to store responses.</p>
     <p class="taskHint">Varnish and Redis · Later than v0.4.</p>
     <TaskDialog
@@ -151,6 +167,7 @@ function send() {
           v-model="draft.command"
         />
         <p>Saving changes the policy. The command runs only when you purge the cache.</p>
+        <OperatorFields v-if="password" :sample="sample" />
       </template>
     </TaskDialog>
   </div>

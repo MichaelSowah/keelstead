@@ -141,12 +141,6 @@ function settingsInto(site, x) {
     ]
   site.vars = variablesFrom(x)
 }
-const logNotes = {
-  container_only: 'Logs are available for container sites only.',
-  not_deployed: 'This site has not been deployed yet.',
-  missing: 'The site container is missing. Run keelstead site status on the server.'
-}
-
 // Audit trail: fixed codes become words; the operator's ID never arrives.
 const auditActors = { ci: 'CI', operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
 const auditTime = (t) => {
@@ -431,9 +425,7 @@ const s = reactive({
   search: '',
   tab: '',
   filter: 'All',
-  // Only the application's own output is connected; see the logs contract.
   log: 'Application',
-  logSources: ['All', 'Application'],
   logNote: '',
   logOlder: false,
   limit: '100',
@@ -864,26 +856,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     Object.assign(s, serverFrom(facts || null))
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
   })
-  // Logs: read when the tab opens and whenever the site, day or line count changes.
-  const logSource = () => (s.log === 'Cron jobs' && curr.value?.ops?.cron ? 'cron' : '')
-  watch(() => s.sid, () => { if (s.log === 'Cron jobs') s.log = 'Application' })
-  const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
-  watch(
-    () => [s.login, s.area, s.page, s.sid, s.day, s.limit, logSource()],
-    () => {
-      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit, false, logSource())
-    },
-    { immediate: true }
-  )
-  watch(c.logs, (v) => {
-    s.logOlder = !!(v?.cursor && !v.loading && !v.error)
-    s.logNote = !v
-      ? ''
-      : v.error ||
-        (v.loading && !v.lines.length
-          ? 'Reading logs…'
-          : logNotes[v.status] || (v.truncated ? 'This page reached the 1 MiB limit. Show older lines to continue.' : ''))
-  })
+  // Each site has its own sources, so a source of one is not kept for another.
+  watch(() => s.sid, () => { s.log = 'Application'; s.day = 'Today' })
   watch(c.serverSettings, (x) => {
     if (!x) return
     s.recovery = {
@@ -1331,16 +1305,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     exportAudit() {
       open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
     },
-    // Rows for the approved log view, filtered by the search box.
-    logs() {
-      const term = s.search.toLowerCase()
-      return (c.logs.value?.lines || [])
-        .map((l) => [l.time.slice(11, 19), l.stream === 'cron' ? 'Cron jobs' : 'Application', l.stream === 'cron' ? '' : l.stream, l.text])
-        .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
-    },
-    olderLogs() {
-      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true, logSource())
-    },
+    logs: () => [],
+    olderLogs: () => ops.olderLogs(),
     manageOperator,
     ...data,
     setupDestination() {

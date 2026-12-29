@@ -26,6 +26,7 @@ const doc = (more = {}) => ({ https: true, redirect: '301', index: 'index.html',
 const routing = (more = {}) => ({ active: 2, document: doc(), lines: ['shop.test {', '}'], draft: { number: 4, changes: [] }, names: [], managed: { domain: 'shop.test', type: 'php', port: 8080, healthPath: '/up', online: true },
   history: [{ number: 3, appliedAt: '2026-12-02T10:00:00Z', label: 'Changed limit', active: false }, { number: 2, appliedAt: '2026-12-01T10:00:00Z', label: 'First settings', active: true }], ...more })
 
+let consoleOps
 async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
   const api = { sent: [], keys: [], reads: [], lose: 0, job: { state: 'succeeded', resultCode: 'complete' }, refuse: {}, plans: {}, schema, answers: { routing: routing(), ...answers } }
   globalThis.fetch = async (url) => {
@@ -54,7 +55,8 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
       return { jobId: job }
     }
   }
-  rollbackRecovery({ s, c, ...siteOps({ s, c, curr }) })
+  consoleOps = siteOps({ s, c, curr })
+  rollbackRecovery({ s, c, ...consoleOps })
   t.after(async () => { s.login = true; await nextTick() })
   await wait(5)
   return { s, c, curr, api, ops: curr.value.ops }
@@ -861,4 +863,171 @@ test('the schedule of the server asks for the password of the server, not of a s
 test('a timer that cannot be read still says so and can be saved again', () => {
   const x = scheduleView(kept({ schedule: { settings: settings({ frequency: '', time: '' }), inconsistent: true, health: 'attention', healthText: 'They differ.', offsite: false } }))
   assert.deepEqual([x.saved, x.state, x.note], [null, 'Needs attention', 'They differ.'])
+})
+
+const state = 'e'.repeat(64)
+const guard = (more = {}, saved = {}) => ({ state, saved: { basic: true, names: ['ann'], paths: ['/webhooks/'], cloudflare: false, filter: true, exceptions: [], ...saved }, passwordsSavedAt: {}, https: true, private: false, staging: false,
+  rules: [{ type: 'IP address', match: '203.0.113.7', action: 'Deny' }, { type: 'Bot', match: 'GPTBot', action: 'Allow' }], domains: [{ name: 'shop.test', proxied: false, unknown: true }], bots: ['GPTBot'], ...more })
+const visitor = (more = {}) => ({ basic: true, names: ['ann', 'bob'], paths: [], cloudflare: false, filter: true, exceptions: [], replace: [], passwords: [{ name: 'bob', password: 'visitor test words' }], password: 'test', ...more })
+
+test('both protection screens come from one read, and a visitor password is sent once', async (t) => {
+  const { api, ops } = await openConsole(t, 'Security', { protection: guard() })
+  await settled(() => !ops.traffic.loading)
+  assert.deepEqual(api.reads.filter((x) => x === 'protection').length, 1)
+  assert.deepEqual([ops.traffic.saved.names, ops.traffic.https, ops.traffic.domains[0].unknown, ops.trafficRules.rows.length, ops.trafficRules.loading], [['ann'], true, true, 2, false])
+  api.plans['protection-save'] = () => ({ draftId: draft, requires: ['password'], loosens: ['x'] })
+  await ops.traffic.save(visitor())
+  assert.deepEqual(api.sent.map((x) => x[0]), ['protection-save', 'reauth!', 'protection-save!'])
+  const [review, , send] = api.sent.map((x) => x[1])
+  assert.deepEqual(review, { protection: { state, traffic: { basic: true, names: ['ann', 'bob'], paths: [], cloudflare: false, filter: true, exceptions: [] } }, passwords: [{ name: 'bob', password: 'visitor test words' }] })
+  assert.equal(send.passwords, undefined)
+  assert.equal(send.draftId, draft)
+  assert.equal(ops.traffic.done, 'Traffic restrictions saved.')
+  assert.equal(api.reads.filter((x) => x === 'protection').length, 2)
+  // No answer: the same words are never sent again under the old request.
+  api.sent.length = 0
+  api.lose = 1
+  await ops.traffic.save(visitor())
+  assert.match(ops.traffic.error, /may have accepted/)
+  await ops.traffic.save(visitor())
+  assert.deepEqual(api.sent.map((x) => x[0]), ['protection-save', 'reauth!', 'protection-save!', 'protection-save', 'reauth!', 'protection-save!'])
+})
+test('one changed rule sends the whole list and nothing of the other screen', async (t) => {
+  const { api, ops } = await openConsole(t, 'Security', { protection: guard() })
+  await settled(() => !ops.trafficRules.loading)
+  const m = ops.trafficRules
+  api.plans['protection-save'] = () => ({ draftId: draft })
+  await m.save({ type: 'Network', match: '10.0.0.0/8', action: 'Deny' })
+  await m.save({ ...m.rows[0], match: '203.0.113.8', password: 'test' })
+  await m.remove({ ...m.rows[1], password: 'test' })
+  assert.deepEqual(api.sent.filter((x) => x[0] === 'protection-save').map((x) => x[1].protection.rules.map((r) => r.match)),
+    [['203.0.113.7', 'GPTBot', '10.0.0.0/8'], ['203.0.113.8', 'GPTBot'], ['203.0.113.7']])
+  assert(api.sent.every((x) => !x[1].protection?.traffic && !x[1].passwords))
+  assert.equal(m.done, 'Rule removed.')
+  // The server knows more reasons than the form.
+  api.plans['protection-save'] = () => ({ draftId: draft, requires: ['password'], loosens: ['Allow added: 10.0.0.1'] })
+  await m.save({ type: 'IP address', match: '10.0.0.1', action: 'Deny' })
+  assert.deepEqual([[...m.asks], m.error], [['Allow added: 10.0.0.1'], 'This change needs the operator password. Try again.'])
+  for (const [code, text] of [['password_missing', /needs a password/], ['https_required', /Force HTTPS/], ['draft_expired', /expired/]]) {
+    api.refuse['protection-save'] = new Failure(409, code)
+    await m.save({ type: 'Bot', match: 'x', action: 'Deny' })
+    assert.match(m.error, text)
+  }
+})
+test('changed Cloudflare networks are used only as they were shown', async (t) => {
+  const { s, c, api } = await openConsole(t, 'Overview')
+  let changed = true, added = ['192.0.2.0/24']
+  const site = globalThis.fetch
+  globalThis.fetch = async (url) => String(url) === '/api/v1/server/cloudflare' ? Response.json({ changed, added, removed: [], networks: [], sites: [] }) : site(url)
+  Object.assign(s, { area: 'server', page: 'Security' })
+  await settled(() => s.cloudflare.changed)
+  Object.assign(api.job, { environmentId: '', siteActive: false, domain: '' })
+  api.plans['cloudflare-accept'] = () => ({ domain: 'SERVER', serverId: draft, requires: ['password'], addedNetworks: ['198.51.100.0/24'] })
+  await s.cloudflare.apply({ password: 'test' })
+  assert.match(s.cloudflare.error, /changed this in the meantime/)
+  assert.equal(api.sent.length, 1)
+  api.plans['cloudflare-accept'] = () => ({ domain: 'SERVER', serverId: draft, requires: ['password'], addedNetworks: added })
+  changed = false
+  s.cloudflare.changed = true
+  s.cloudflare.added = added
+  await s.cloudflare.apply({ password: 'test' })
+  assert.deepEqual([s.cloudflare.changed, s.cloudflare.done], [false, 'Cloudflare networks updated.'])
+  assert.equal(api.sent.at(-2)[2], draft)
+})
+
+const cached = (more = {}, saved = {}) => ({ state, saved: { engine: 'Application', lifetime: '1 week', excluded: [], command: { text: 'php artisan cache:clear', limit: 5 }, ...saved }, container: true, staging: false, approved: true, jobId: cronId, run: null, ...more })
+test('the cache policy is saved whole, and a purge is followed until it ends', async (t) => {
+  const { api, ops } = await openConsole(t, 'Cache', { cache: cached() })
+  const m = ops.cache
+  await settled(() => !m.loading)
+  await m.save({ engine: 'Disabled', lifetime: '1 day', excluded: ['/a/'], command: m.saved.command })
+  assert.deepEqual(api.sent[0][1], { cache: { state, engine: 'Disabled', lifetime: '1 day', excluded: ['/a/'] } })
+  assert.equal(m.done, 'Cache policy saved.')
+  api.plans['cache/purge'] = () => ({ id: draft, state: 'running' })
+  api.answers.cache = cached({ run: { id: draft, state: 'failed', exitCode: 2, output: 'no', reason: '' } })
+  await m.purge()
+  assert.deepEqual([m.output, m.error, m.done, m.busy], ['no', 'Failed. Exit status 2.', '', false])
+  api.plans['cache/purge'] = () => ({ id: draft, state: 'ok', output: 'cleared' })
+  await m.purge()
+  assert.deepEqual([m.output, m.error, m.done], ['cleared', '', 'Cache purged.'])
+  api.plans['cache/purge'] = () => ({ id: draft, state: 'skipped', reason: 'overlap' })
+  await m.purge()
+  assert.equal(m.error, 'Skipped. The previous run was still going.')
+  // After a lost answer the same key goes again, so the command runs once.
+  const keys = []
+  api.plans['cache/purge'] = (_, key) => { keys.push(key); if (keys.length === 1) throw new Failure(); return { id: draft, state: 'ok' } }
+  await m.purge()
+  assert.match(m.error, /may have accepted/)
+  await m.purge()
+  assert.equal(keys[0], keys[1])
+})
+
+const logRow = (n, more = {}) => ({ time: '2026-12-29T10:00:0' + n + '.5Z', source: 'access', status: '200', text: 'row ' + n, ...more })
+const found = (rows, more = {}) => ({ status: 'ok', rows, nextCursor: '', sources: { application: 3, access: 14, errors: 0, caddy: 30, worker: 0, cron: 7 }, ...more })
+test('logs go on until there are enough lines, and older ones come first', async (t) => {
+  const seen = []
+  const { s, c, api, ops } = await openConsole(t, 'Overview')
+  Object.assign(s, { log: 'All', day: 'Yesterday', search: '', limit: '5' })
+  // The search waits for the end of the typing.
+  await wait(450)
+  const pages = [found([logRow(4), logRow(5)], { nextCursor: 'a' }), found([], { nextCursor: 'b', sources: undefined }), found([logRow(1), logRow(2), logRow(3)], { nextCursor: 'c', sources: undefined }), found([logRow(0)], { sources: undefined })]
+  api.plans['logs/search'] = (body) => { seen.push(body); return pages.shift() }
+  s.page = 'Logs'
+  await settled(() => s.logOlder)
+  const m = ops.logs
+  assert.deepEqual(seen.map((x) => x.cursor), ['', 'a', 'b'])
+  assert.deepEqual([seen[0].source, seen[0].day, seen[0].lines], ['all', new Date(Date.now() - 86400000).toISOString().slice(0, 10), 5])
+  assert.deepEqual(m.read().map((r) => r[3]), ['row 1', 'row 2', 'row 3', 'row 4', 'row 5'])
+  assert.deepEqual(m.read()[0].slice(0, 3), ['2026-12-29 10:00:01', 'Access', '200'])
+  assert.deepEqual([m.sources.Access, m.sources['Error logs'], m.sources.Worker, m.sources.All], [14, 0, 1, 30])
+  api.plans['logs/search'] = (body) => { seen.push(body); return found([logRow(0)], { sources: undefined }) }
+  consoleOps.olderLogs()
+  await settled(() => m.read().length === 6)
+  assert.equal(seen.at(-1).cursor, 'c')
+  assert.equal(m.read()[0][3], 'row 0')
+  assert.equal(s.logOlder, false)
+})
+test('a log source that is off or not there says why, and a refusal is a sentence', async (t) => {
+  const { s, api, ops } = await openConsole(t, 'Overview')
+  Object.assign(s, { log: 'Access', day: 'Today', search: '', limit: '100' })
+  // The search waits for the end of the typing.
+  await wait(450)
+  api.plans['logs/search'] = () => found([], { status: 'off' })
+  s.page = 'Logs'
+  await settled(() => ops.logs.off === 'Access')
+  api.plans['logs/search'] = () => found([], { status: 'no_workers' })
+  s.log = 'Worker'
+  await settled(() => s.logNote === 'This site has no workers.')
+  api.plans['logs/search'] = () => { throw new Failure(409, 'logs_slow') }
+  s.log = 'All'
+  await settled(() => ops.logs.readError)
+  assert.equal(ops.logs.readError, 'This took too long. Choose one source.')
+})
+test('an export is saved only when every byte arrived', async (t) => {
+  const { s, api, ops } = await openConsole(t, 'Overview')
+  Object.assign(s, { log: 'Access', day: 'Today', search: '', limit: '100' })
+  // The search waits for the end of the typing.
+  await wait(450)
+  const saved = []
+  globalThis.document.createElement = () => ({ click() { saved.push(this.download) } })
+  const bytes = (text) => Buffer.from(text).toString('base64')
+  const piece = (offset, text, end, total = 6) => ({ exportId: draft, state: 'ready', offset, total, data: bytes(text), end })
+  let pages
+  api.plans['logs/export'] = () => ({ exportId: draft, state: 'preparing' })
+  api.plans['logs/export/page'] = ({ offset }) => { const x = pages.shift(); if (x instanceof Failure) throw x; assert.equal(x.offset, offset); return x }
+  const m = ops.logs, ask = { source: 'Error logs', day: 0, search: 'a', format: 'JSON' }
+  pages = [piece(0, 'abc', false), piece(3, 'def', true)]
+  await m.start(ask)
+  assert.deepEqual([m.done, m.error, m.busy, saved.length], ['Logs exported.', '', false, 1])
+  assert.match(saved[0], /^shop\.test-errors-\d{4}-\d\d-\d\d\.json$/)
+  assert.deepEqual(api.sent[0][1], { source: 'errors', day: new Date().toISOString().slice(0, 10), search: 'a', format: 'json' })
+  // The end came too early.
+  pages = [piece(0, 'abc', true)]
+  await m.start(ask)
+  assert.deepEqual([m.done, m.error, saved.length], ['', 'Not complete. No file was saved.', 1])
+  pages = [new Failure(413, 'export_too_large')]
+  await m.start(ask)
+  assert.equal(m.error, 'Choose one day or a search.')
+  assert(api.sent.some((x) => x[0] === 'logs/export/stop'))
+  assert.equal(saved.length, 1)
 })

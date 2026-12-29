@@ -15,8 +15,11 @@ import { sitePhpSettings } from './phpSettings.js'
 import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
+import { cloudflareNetworks, siteProtection } from './protection.js'
 import { siteRouting } from './routing.js'
 import { serverSchedule, siteSchedule } from './schedules.js'
+import { siteCache } from './cache.js'
+import { siteLogs } from './logs.js'
 import { followJob, lost } from './updates.js'
 import { siteWorker } from './worker.js'
 
@@ -55,7 +58,9 @@ export function siteOps({ s, c, curr }) {
   async function change(site, state, { action, selection = {}, password = '', accept = () => true, body = () => ({}), done, failed, waits = done, send = c.applicationRequest }) {
     if (state.busy) return
     const name = site.id + '/' + action
-    const input = JSON.stringify(selection)
+    // Passwords of visitors are sent once and kept nowhere, so a change with
+    // some of them is never the same as the one before.
+    const input = selection.passwords ? crypto.randomUUID() : JSON.stringify(selection)
     if (!open[name]?.ask.uncertain || open[name].input !== input) {
       const asked = { id: site.id, action, selection, password, ...(site.confirmAt && { target: site.confirmAt }),
         accept: (plan) => plan.action === action && plan.domain === site.name && (site.rev === undefined || plan.revision === site.rev) && accept(plan),
@@ -68,7 +73,7 @@ export function siteOps({ s, c, curr }) {
     Object.assign(state, { busy: true, error: '', done: '' })
     let accepted = false
     const mine = use(state)
-    const fail = (code, text) => { if (mine()) state.error = failed ? failed(code, text) : text }
+    const fail = (code, text, e) => { if (mine()) state.error = failed ? failed(code, text, e) : text }
     try {
       const { jobId } = await programs.of(site.id).hold(() => ask.run(flight.signal))
       accepted = true
@@ -98,6 +103,7 @@ export function siteOps({ s, c, curr }) {
     } finally {
       // Only the password check needed it, and that has happened or never will.
       asked.password = ''
+      if (selection.passwords) asked.selection = {}
       gone.delete(flight)
       if (!flight.signal.aborted && mine()) state.busy = false
     }
@@ -119,8 +125,10 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, use, read, programs }
-  const parts = { ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), schedule: siteSchedule(tools) }
+  const logs = siteLogs(tools)
+  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), schedule: siteSchedule(tools), ...siteProtection(tools) }
   serverSchedule(tools)
+  cloudflareNetworks(tools)
 
   watch(() => s.login, (login) => {
     if (!login) return
@@ -168,5 +176,5 @@ export function siteOps({ s, c, curr }) {
       if (x && last.job === job.id) last.result = x.id === job.id ? commandResult(x) : null
     } catch { last.job = '' }
   }, { immediate: true })
-  return { change }
+  return { change, olderLogs: () => logs.older() }
 }

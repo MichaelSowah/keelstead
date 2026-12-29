@@ -28,7 +28,7 @@ export function initialise(a) {
     access: true,
     format: 'JSON',
     keep: 14,
-    errors: a.id!==102,errorDays:7
+    errors: a.id!==102,errorKeep:7
   }
   const previous = copy(config)
   previous.limit = 32
@@ -116,7 +116,7 @@ export function routes(site) {
       if (c.limit) out.push('  request_body { max_size ' + c.limit + 'MB }')
       if (c.compression !== 'Off') out.push('  encode ' + (c.compression === 'gzip' ? 'gzip' : 'zstd gzip'))
       if(c.cache!=='Application default')out.push('  # Cache policy · '+c.cache)
-      if(c.errors)out.push('  # Error logs · '+c.errorDays+' days')
+      if(c.errors)out.push('  # Error logs · '+c.errorKeep+' days')
       if (c.access)
         out.push(
           '  log {',

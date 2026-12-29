@@ -11,17 +11,10 @@ export default {
       return this.curr.ops?.logs
     },
     available() {
-      return sources.map((label) => ({
-        label,
-        value: label,
-        disabled:
-          !this.reader &&
-          !this.s.logSources?.includes(label) &&
-          !(label === 'Cron jobs' && this.curr.ops?.cron && !this.curr.ops.cron.locked)
-      }))
+      return sources.map((label) => ({ label, value: label, disabled: !this.reader }))
     },
     offSource() {
-      return this.reader?.sources[this.s.log] === 0
+      return this.reader?.off === this.s.log || this.reader?.sources[this.s.log] === 0
     },
     days() {
       if (!this.reader) return ['Today', 'Yesterday']
@@ -38,7 +31,7 @@ export default {
       return { source: this.s.log, day: Math.max(0, this.days.indexOf(this.s.day)), search: this.s.search }
     },
     visible() {
-      return this.reader ? this.reader.read(this.query).slice(0, +this.s.limit) : this.logs(this.curr)
+      return this.reader ? this.reader.read({ ...this.query, limit: +this.s.limit }) : this.logs(this.curr)
     }
   },
   watch: {
@@ -122,9 +115,6 @@ export default {
         <b>{{ status }}</b>
         <span class="logMessage">{{ msg }}</span>
       </div>
-      <p v-if="s.live && s.log === 'All' && curr.ops?.cron && !curr.ops.cron.locked">
-        Cron jobs have their own source.
-      </p>
       <p v-if="s.logNote">{{ s.logNote }}</p>
       <p v-else-if="!visible.length">No matching logs.</p>
     </div>
@@ -149,7 +139,7 @@ export default {
         </select></label
       >
       <div v-if="reader.busy" class="taskRow" role="status">
-        <span>{{ reader.progress }} of {{ reader.total }} MB</span>
+        <span>{{ reader.total ? reader.progress + ' of ' + reader.total + ' MB' : 'Preparing the file…' }}</span>
         <UButton variant="link" class="link" @click="reader.cancel()">Cancel export</UButton>
       </div>
     </TaskDialog>

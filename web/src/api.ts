@@ -222,15 +222,6 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   typeof l.schedule.active === 'boolean' && typeof l.schedule.installed === 'boolean' &&
   typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
   (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
-// One page of a site's redacted application output, oldest line first.
-export interface LogLine { time: string; stream: 'out' | 'err' | 'cron'; text: string }
-export interface LogPage { status: 'ok' | 'container_only' | 'not_deployed' | 'missing'; lines: LogLine[]; nextCursor: string; truncated: boolean }
-export const logLimits = [5, 10, 100, 500, 1000, 10000]
-export const validLogPage = (x: LogPage, limit: number) => !!x && ['ok', 'container_only', 'not_deployed', 'missing'].includes(x.status) &&
-  Array.isArray(x.lines) && x.lines.length <= limit && (x.status === 'ok' || x.lines.length === 0) &&
-  typeof x.truncated === 'boolean' && typeof x.nextCursor === 'string' && (x.nextCursor === '' || /^\d{19}\.[\w-]{43}$/.test(x.nextCursor)) &&
-  x.lines.reduce((n, l) => n + (typeof l?.text === 'string' ? l.text.length : Infinity), 0) <= 1 << 20 &&
-  x.lines.every((l) => typeof l.time === 'string' && !Number.isNaN(Date.parse(l.time)) && ['out', 'err', 'cron'].includes(l.stream))
 // The running release and the recovery state.
 export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
 export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
@@ -246,17 +237,18 @@ export interface AuditEvent {
   backup?: string
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
+export const deploymentActions = ['protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
+const logActions = ['logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', ...deploymentActions].includes(action)
-  const server = /^(host|credential|access)-/.test(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
+  const server = /^(host|credential|access|cloudflare)-/.test(action)
   const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
-  if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || action === 'cron/run' && !key) return ''
+  if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || ['cron/run', 'cache/purge'].includes(action) && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop'].includes(action) ? '' : '/preview')
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
 }
 // The direct requests about files. They are not in the queue and have no key.
 const fileRequests: Record<string, (id: string, piece: number) => string> = {
@@ -275,7 +267,8 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -577,13 +570,13 @@ export function refusalDetails(data: any): Details {
   if (rootCommand(data?.command)) out.command = data.command
   const refusal = validRefusal(data)
   if (refusal) out.refusal = refusal
-  if (['rules', 'headers'].includes(data?.area)) out.area = data.area
+  if (['rules', 'headers', 'accessRules', 'ipExceptions', 'openPaths', 'assetExcept'].includes(data?.area)) out.area = data.area
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
 const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
-  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors']
+  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source']
 
 export class Failure {
   constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}

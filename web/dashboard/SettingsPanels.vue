@@ -82,7 +82,7 @@ export default {
     <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
     <TrafficRules v-else-if="curr && title==='IP and bot rules'" :model="curr.ops?.trafficRules" :sample="!s.live" @save="curr.ops.trafficRules.save($event)" @remove="curr.ops.trafficRules.remove($event)"/>
     <SftpAccounts v-else-if="curr && title==='SSH & SFTP'" :model="curr.ops?.sftp" :sample="!s.live" :generate="curr.ops?.sftp?.generate" @save="curr.ops.sftp.save($event)" @reset="curr.ops.sftp.reset()"/>
-    <CachePolicy v-else-if="curr && title==='Cache'" :model="curr.ops?.cache" @save="curr.ops.cache.save($event)" @purge="curr.ops.cache.purge($event)" @reset="curr.ops.cache.reset()"/>
+    <CachePolicy v-else-if="curr && title==='Cache'" :model="curr.ops?.cache" :sample="!s.live" @save="curr.ops.cache.save($event)" @purge="curr.ops.cache.purge($event)" @reset="curr.ops.cache.reset()"/>
     <BackupSchedules v-else-if="title==='Schedules' && scheduleModel" :model="scheduleModel" :sample="!s.live" @save="scheduleModel.save($event)" @reset="scheduleModel.reset()"/>
     <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>

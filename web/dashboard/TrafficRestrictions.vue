@@ -5,7 +5,7 @@ import OperatorFields from './OperatorFields.vue'
 import CopyCommand from './CopyCommand.vue'
 import LockNotice from './LockNotice.vue'
 import { submitted } from './access.js'
-import { lines, ipBits, network, pathProblem, protectionChanges, replacedNames } from './protection.js'
+import { everyone, lines, ipBits, network, pathProblem, protectionChanges, replacedNames } from './protection.js'
 const showError = ref(false)
 const props = defineProps({ model: Object, sample: Boolean })
 const emit = defineEmits(['save', 'routing'])
@@ -220,7 +220,13 @@ function save(e) {
             :class="!d.proxied && draft.cloudflare ? 'banner' : 'taskHint'"
           >
             {{ d.name }} ·
-            {{ d.proxied ? 'Goes through Cloudflare' : 'Does not. Visitors to this name would be refused.' }}
+            {{
+              d.unknown
+                ? 'Could not look up this name. Refresh to try again.'
+                : d.proxied
+                  ? 'Goes through Cloudflare'
+                  : 'Does not. Visitors to this name would be refused.'
+            }}
           </p>
         </div>
         <div class="taskLine">
@@ -245,11 +251,13 @@ function save(e) {
           Works only without Cloudflare in between. Through Cloudflare, everyone needs the password.
         </p>
         <p v-if="badIP" class="red" role="alert">{{ badIP }} · Enter an IPv4 or IPv6 address or network.</p>
+        <p v-if="everyone(settings.exceptions)" class="banner">This exception lets everyone in.</p>
         <template v-if="editing">
           <div v-if="changes.tighter.length || changes.looser.length" class="taskReview">
             <p v-if="changes.tighter.length">Stricter · {{ changes.tighter.join(', ') }}</p>
             <p v-if="changes.looser.length">Looser · {{ changes.looser.join(', ') }}</p>
-            <OperatorFields v-if="changes.looser.length" :sample="sample" />
+            <p v-for="text in model?.asks" :key="text">{{ text }}</p>
+            <OperatorFields v-if="changes.looser.length || model?.asks?.length" :sample="sample" />
           </div>
           <div class="taskRow taskGap">
             <UButton type="submit" variant="link" class="primary" :disabled="!!invalid" :loading="model.busy"

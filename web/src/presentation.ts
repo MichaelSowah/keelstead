@@ -152,6 +152,9 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'protection-save': 'Change site protection',
+  'cloudflare-accept': 'Use new Cloudflare networks',
+  'cache-save': 'Save cache policy',
   'ci-allow': 'Allow CI key',
   'ci-commands-on': 'Let CI run data commands',
   'credential-add': 'Add registry credential',
@@ -267,6 +270,8 @@ const auditActions: Record<string, string> = {
   'ci.remove': 'CI key removed from the server',
   'ci.key': 'CI key made on the server',
   'backup.deleted': 'Old backup deleted by its schedule',
+  'cache.purge': 'Cache purged',
+  ...Object.fromEntries(Object.entries({ all: 'All logs', application: 'Application logs', access: 'Access logs', errors: 'Error logs', caddy: 'Caddy logs', worker: 'Worker logs', cron: 'Logs of cron jobs' }).map(([source, name]) => ['logs-export.' + source, name + ' exported'])),
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']
