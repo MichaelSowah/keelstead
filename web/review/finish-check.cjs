@@ -215,6 +215,7 @@ async function run(browser, width) {
     await dialog.locator('textarea').fill('wrong')
     await see(/Start each path/)
     await dialog.locator('textarea').fill('/admin')
+    await dialog.locator('[name=password]').fill('test')
     await click('Save changes', dialog)
     await see('Cache policy saved.')
     await click('Done', dialog)

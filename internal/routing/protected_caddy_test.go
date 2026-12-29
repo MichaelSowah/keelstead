@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -308,11 +309,11 @@ func TestCaddyProtectionTricks(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"/", "/ping"} { // Behind the rules and on an open path.
-		if _, body = l.from("127.0.0.1", base, path, checkHeader, secret); strings.Contains(body, secret) || strings.Contains(strings.ToLower(body), "keelstead-check") {
+		if _, body = l.from("127.0.0.1", base, path, checkHeader, secret); strings.Contains(body, secret) || strings.Contains(strings.ToLower(body), "proxy-authorization") {
 			t.Error("the application sees the secret of the checks")
 		}
 	}
-	if _, body = l.from("127.0.3.1", base, "/ping", checkHeader, "wrong"); strings.Contains(strings.ToLower(body), "keelstead-check") {
+	if _, body = l.from("127.0.3.1", base, "/ping", checkHeader, "wrong"); strings.Contains(strings.ToLower(body), "proxy-authorization") {
 		t.Error("the application sees the header of the checks")
 	}
 	// Neither the secret nor a hash can be read from Caddy itself.
@@ -478,6 +479,35 @@ func TestCaddyCloudflareNeighbor(t *testing.T) {
 }
 
 // Many wrong passwords for a known name must not slow another site.
+// Caddy writes the headers of a request that failed into the journal, where more
+// people can read than root.
+func TestCaddyFailedCheckKeepsSecret(t *testing.T) {
+	l := newCaddyLab(t)
+	app := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	shop := route("shop.test", uint16(app.Listener.Addr().(*net.TCPAddr).Port))
+	shop.ID = importedID
+	l.protect(shop.ID, hashed(t, "ann", labPassword))
+	shop.Route = &site.Route{Rules: &site.Routing{Format: 2, Login: &site.Login{}}}
+	l.begin(shop)
+	secret, err := l.checkSecret(shop.ID)
+	require(t, err)
+	app.Close()
+	if l.Verify(t.Context(), shop) == nil {
+		t.Fatal("a check without an application passed")
+	}
+	l.until(func() error {
+		data, err := os.ReadFile(l.output)
+		if err == nil && !bytes.Contains(data, []byte("connection refused")) {
+			err = errors.New("not in the journal yet")
+		}
+		if bytes.Contains(data, []byte(secret)) {
+			t.Error("the journal has the secret of the checks")
+			return nil
+		}
+		return err
+	})
+}
+
 func TestCaddyManyWrongPasswords(t *testing.T) {
 	l := newCaddyLab(t)
 	ctx := t.Context()

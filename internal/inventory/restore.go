@@ -190,7 +190,8 @@ func suspendRouting(tx *sql.Tx, version int) error {
 	}
 	_, err = tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
  UPDATE command_sets SET approved=0;
- UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
+ UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;
+ UPDATE routing_versions SET document=json_remove(document,'$.clear.approved') WHERE json_extract(document,'$.clear.approved') IS NOT NULL;`)
 	return err
 }
 

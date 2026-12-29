@@ -18,6 +18,9 @@ func TestLoosens(t *testing.T) {
 	bot := func(match, action string) AccessRule { return AccessRule{"bot", match, action} }
 	except := func(rows ...string) Routing { return Routing{Format: 2, Exceptions: rows} }
 	open := func(paths ...string) Routing { return Routing{Format: 2, Login: &Login{paths}} }
+	rewriting := func(path string, rows ...Rewrite) Routing {
+		return Routing{Format: 2, Login: &Login{[]string{path}}, Rewrites: rows}
+	}
 	full := protectedRouting()
 	for name, c := range map[string]struct {
 		before, after Routing
@@ -38,6 +41,14 @@ func TestLoosens(t *testing.T) {
 		"a narrower path":         {open("/hooks/"), open("/hooks/shop/", "/HOOKS/a"), nil},
 		"a similar path":          {open("/hooks/"), open("/hooks2"), []string{"Path without a password added: /hooks2"}},
 		"no open path":            {open("/hooks/"), open(), nil},
+
+		"a rewrite out of an open path": {open("/hooks/"), rewriting("/hooks/", Rewrite{"/HOOKS/x", "/admin"}), []string{"Path without a password now leads to /admin"}},
+		"a rewrite of all below it":     {open("/hooks/"), rewriting("/hooks/", Rewrite{"/hooks/shop/*", "/admin"}), []string{"Path without a password now leads to /admin"}},
+		"a rewrite around it":           {open("/hooks/shop"), rewriting("/hooks/shop", Rewrite{"/hooks/*", "/admin"}), []string{"Path without a password now leads to /admin"}},
+		"another destination":           {rewriting("/hooks/", Rewrite{"/hooks/x", "/admin"}), rewriting("/hooks/", Rewrite{"/hooks/x", "/admin/secret"}), []string{"Path without a password now leads to /admin/secret"}},
+		"the same rewrite":              {rewriting("/hooks/", Rewrite{"/hooks/x", "/admin"}), rewriting("/hooks/", Rewrite{"/hooks/x", "/admin"}, Rewrite{"/old", "/new"}), nil},
+		"a rewrite inside":              {open("/hooks/"), rewriting("/hooks/", Rewrite{"/hooks/x", "/hooks/y"}), nil},
+		"a rewrite beside it":           {open("/hooks/"), rewriting("/hooks/", Rewrite{"/hooks", "/admin"}, Rewrite{"/hooks2/*", "/admin"}), nil},
 
 		"a removed deny":             {rules(deny("192.0.2.0/24")), rules(), []string{"Deny removed or narrowed: 192.0.2.0/24"}},
 		"a narrower deny":            {rules(deny("192.0.2.0/24")), rules(deny("192.0.2.0/25")), []string{"Deny removed or narrowed: 192.0.2.0/24"}},

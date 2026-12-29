@@ -32,8 +32,14 @@ func Loosens(before, after Routing) (out []string) {
 		}
 	}
 	for _, path := range after.openPaths() {
-		if !slices.ContainsFunc(before.openPaths(), func(old string) bool { return coversPath(old, path) }) {
+		if !before.open(path) {
 			out = append(out, "Path without a password added: "+path)
+		}
+	}
+	for _, x := range after.Rewrites {
+		known := slices.Contains(before.Rewrites, x) && before.startsOpen(x)
+		if !known && after.startsOpen(x) && !after.open(x.To) {
+			out = append(out, "Path without a password now leads to "+x.To)
 		}
 	}
 	for _, x := range before.Access {
@@ -54,6 +60,17 @@ func (r Routing) openPaths() []string {
 		return nil
 	}
 	return r.Login.OpenPaths
+}
+
+func (r Routing) open(path string) bool {
+	return slices.ContainsFunc(r.openPaths(), func(o string) bool { return coversPath(o, path) })
+}
+
+// startsOpen reports whether anybody without a password reaches a rewrite. The
+// rules look at the path that a visitor asks for, not at where it leads.
+func (r Routing) startsOpen(x Rewrite) bool {
+	from, below := strings.CutSuffix(x.From, "*")
+	return r.open(from) || below && slices.ContainsFunc(r.openPaths(), func(o string) bool { return coversPath(from, o) })
 }
 
 // denies reports whether everybody whom x refuses is still refused.

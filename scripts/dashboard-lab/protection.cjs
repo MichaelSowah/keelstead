@@ -34,7 +34,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   await traffic.getByLabel('Paths without a password').fill('/webhooks/*')
   await says(/Enter a specific path such as/,traffic)
   await traffic.getByLabel('Paths without a password').fill('/webhooks/')
-  assert.equal(await operator(traffic).count(),0)
+  await operator(traffic).fill(words) // Every new name needs it.
   await sizes('protection-form',async()=>{})
   await button('Confirm changes',traffic).click()
   await says('Traffic restrictions saved.',traffic)

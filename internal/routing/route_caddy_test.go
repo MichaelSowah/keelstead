@@ -58,6 +58,7 @@ type caddyLab struct {
 	Caddy
 	loads  int
 	server *exec.Cmd
+	output string // The file with what Caddy writes to the journal.
 }
 
 func newCaddyLab(t *testing.T) *caddyLab {
@@ -94,15 +95,19 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	require(t, os.WriteFile(path, []byte(Bootstrap), 0644))
 	require(t, os.Chmod(path, 0644))
 	cmd := exec.Command("caddy", "run", "--config", path)
-	var log bytes.Buffer
-	cmd.Stderr = &log
+	l.output = filepath.Join(home, "output")
+	log, err := os.Create(l.output)
+	require(t, err)
+	defer log.Close()
+	cmd.Stderr = log
 	require(t, cmd.Start())
 	l.server = cmd
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
 		if t.Failed() {
-			t.Log(log.String())
+			data, _ := os.ReadFile(l.output)
+			t.Log(string(data))
 		}
 	})
 	l.until(func() error {

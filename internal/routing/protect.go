@@ -32,8 +32,9 @@ const protectionDir = "/etc/caddy/keelstead/.protection"
 const loginSocket = "/var/lib/caddy/keelstead-login.sock"
 
 // checkHeader carries that secret. Caddy removes it from every request to a
-// protected site, whoever sent it.
-const checkHeader = "X-Keelstead-Check"
+// protected site, whoever sent it, and never writes the value of this one into a
+// log. No site needs it: it is for a proxy that a browser was told to use.
+const checkHeader = "Proxy-Authorization"
 
 // A path is open only if it says the same to Caddy and to an application. This
 // finds the ways to write one that some programs read as another path.
