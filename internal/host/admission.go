@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +60,13 @@ type waitLimits struct {
 	interactive, ci, timerWriter, timerTotal, margin, poll time.Duration
 }
 type limitsKey struct{}
+
+// pause is half to one and a half times the poll. If all waited equally long,
+// two that look at the same moment would do so each time, and the one behind
+// could keep the gate from the first.
+func (w waitLimits) pause() time.Duration {
+	return w.poll/2 + rand.N(w.poll)
+}
 
 func budgets(ctx context.Context) waitLimits {
 	if w, ok := ctx.Value(limitsKey{}).(waitLimits); ok {
@@ -442,7 +450,7 @@ func waitLock(ctx context.Context, data string) (*admission, error) {
 			a.signalled = a.blockedCopy
 		}
 
-		next := limits.poll
+		next := limits.pause()
 		if !deadline.IsZero() {
 			next = min(next, time.Until(deadline))
 		}
