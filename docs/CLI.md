@@ -561,6 +561,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 | `keelstead site routing history DOMAIN` | List the last 50 applied versions with what changed. |
 | `keelstead site routing revert DOMAIN --version=N` | Show what going back to that version changes, and print the command with `--confirm=TOKEN`. Nothing changes yet. |
 
+- **The preview warns** when that version lets in visitors who are kept out now, and says how. The dashboard asks for the password then. Root in a terminal needs none.
 - **A revert becomes the newest version.** Domains, certificates and the redirect code of further domains stay as they are. A draft in the dashboard stays too.
 - **Caddy reloads once.** Keelstead then checks the site, its further domains and one redirect. If a check fails, the previous settings return.
 - **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.
@@ -1086,7 +1087,7 @@ After a restore from a backup, every key is removed for good, and the address an
 
 ## Inventory schema 35
 
-**New in v0.4.7.** Installing v0.4.7 changes no data. A server on schema 34 keeps every feature of v0.4.6, and its routing settings stay readable for v0.4.6. Schema 35 adds the names of visitors for basic authentication, SFTP accounts, how often each backup schedule runs and how long it keeps its backups, and the trash of each site. The new routing settings need it too. The queue stays at schema 7. Until then the dashboard shows this command instead.
+**New in v0.4.7.** Installing v0.4.7 changes no data. A server on schema 34 keeps every feature of v0.4.6, and its routing settings stay readable for v0.4.6. Schema 35 adds the names of visitors for basic authentication, SFTP accounts, how often each backup schedule runs and how long it keeps its backups, the trash of each site, and the list of Cloudflare's networks that you accepted last. The new routing settings need it too. The queue stays at schema 7. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.4.6 cannot open schema 35.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 
@@ -1101,7 +1102,7 @@ keelstead doctor
 
 The upgrade restarts no site, reloads nothing and changes no routing settings. Each backup schedule stays daily and deletes nothing. An interrupted upgrade leaves 34 or 35 complete. Repeat the command to see which.
 
-After a restore from a backup, visitors keep their names and passwords. SFTP accounts are off and have no user on the new server. A site that is restored alone does not get an account whose name is taken there, and the command names it. Every schedule deletes nothing again, and the trash is empty.
+After a restore from a backup, visitors keep their names and passwords. SFTP accounts are off and have no user on the new server. A site that is restored alone does not get an account whose name is taken there, and the command names it. Every schedule deletes nothing again, and the trash is empty. The accepted list of Cloudflare's networks comes back with a server, not with a single site.
 
 ### Recover an interrupted SQLite write
 

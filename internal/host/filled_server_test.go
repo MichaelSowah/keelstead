@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -173,13 +174,20 @@ func protect(t *testing.T, m SiteManager, s site.Site) {
 		{"INSERT INTO secrets VALUES(?,?,?,?,?,?)", []any{scope.Site, scope.Environment, scope.Name, hash.Version, hash.Nonce, hash.Ciphertext}},
 		{"INSERT INTO visitor_names(site_id,name) VALUES(?,'client')", []any{s.ID}},
 		{"INSERT INTO sftp_accounts(name,site_id,uid,public_key,enabled) SELECT ?,?,2000+count(*),'ssh-ed25519 AAAA',1 FROM sftp_accounts", []any{account, s.ID}},
-		{"INSERT INTO backup_schedules(site_id,kind,keep_days) VALUES(?,'hourly',7)", []any{s.ID}},
+		{"INSERT INTO backup_schedules(id,site_id,kind,keep_days) VALUES(?,?,'hourly',7)", []any{uuid.NewString(), s.ID}},
 		{"INSERT INTO trash(id,site_id,place,path,directory,size,reason,state) VALUES(?,?,'',x'610aff',0,3,'deleted','kept')", []any{uuid.NewString(), s.ID}},
 	} {
 		if _, err = db.Exec(q.sql, q.args...); err != nil {
 			t.Fatal(err, q.sql)
 		}
 	}
+}
+
+func acceptNetworks(t *testing.T, m SiteManager, list []netip.Prefix) {
+	t.Helper()
+	must(t, m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		return db.AcceptCloudflareNetworks(list)
+	}))
 }
 
 func openVisitor(t *testing.T, m SiteManager, s site.Site) string {
@@ -296,6 +304,8 @@ func TestFilledServer(t *testing.T) {
 
 	shop, near = fill(t, m, lab, shop), fill(t, m, lab, near)
 	inv, _ := m.filled(t, shop.ID)
+	accepted := []netip.Prefix{netip.MustParsePrefix("103.21.244.0/22"), netip.MustParsePrefix("2400:cb00::/32")}
+	acceptNetworks(t, m, accepted)
 	r, _, data := openBackup(t, m, key, "")
 	target, run := restoreFixture(t, m, r.ID, data)
 	plan, err := run("")
@@ -313,6 +323,11 @@ func TestFilledServer(t *testing.T) {
 		t.Error("restored protection:", restored)
 	}
 	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		// The restored server renders the same Caddyfile.
+		list, err := db.CloudflareNetworks()
+		if err != nil || !slices.Equal(list.Networks, accepted) {
+			t.Error("networks of Cloudflare:", list, err)
+		}
 		s, err := db.ActiveEnvironment(t.Context(), shop.ID)
 		if err != nil {
 			return err

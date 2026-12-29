@@ -4,10 +4,12 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -79,6 +81,13 @@ func (s *Store) CheckSnapshot() error {
 	var n int
 	if err := s.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
 		return errors.New("invalid inventory references")
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	if err = CheckVisitors(context.Background(), inspect.Queries(s.db), v); err != nil {
+		return err
 	}
 	if err := s.db.QueryRow("SELECT count(*) FROM jobs WHERE finished_at IS NULL").Scan(&n); err != nil || n != 0 {
 		return errors.New("incomplete jobs in snapshot")

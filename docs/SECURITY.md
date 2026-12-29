@@ -226,6 +226,7 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 
 - **Every field has a short list of allowed characters.** Quotes, braces, line breaks and placeholders are refused. Headers for logins, cookies and the visitor's address cannot be set. The checks run when a draft is saved, again at the review and again right before the change.
 - **Caddy checks the complete file** before it is used. If the reload or a check after it fails, the old file returns.
+- **Settings that let somebody in need the password,** from v0.4.7 and also when they are an earlier version: a protection that is switched off, a new or wider exception, path without a password or **Allow**, and a **Deny** that is removed or narrower. Root in a terminal gets a warning instead.
 - **No rule can cover the health path of the site,** because Keelstead asks for it after every switch.
 - **An access log holds personal data:** the address of each visitor, the path, the time and the browser. Query strings, cookies and all other headers are left out. Files are at most 100 MiB for each site, readable by root and Caddy.
 - **Old lines go every hour.** In the file in use Keelstead overwrites them with spaces, because Caddy keeps the file open. A full file goes when its newest line is too old. On a site that fills files slowly, a line can therefore stay up to twice the chosen days.

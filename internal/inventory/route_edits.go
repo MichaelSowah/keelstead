@@ -297,11 +297,7 @@ func keepsRules(tx *sql.Tx, rules *site.Routing) error {
 	if rules == nil || rules.Current().Format == 1 {
 		return nil
 	}
-	var v int
-	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v >= ProtectionSchemaVersion {
-		return err
-	}
-	return tooOld(v, ErrProtectionSchema)
+	return protectionReady(tx)
 }
 
 // commitRules returns the number of the version in use, or nil without any.

@@ -22,7 +22,9 @@ import (
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
+// protectionTables belong to a site. The other new tables do not.
 var protectionTables = []string{"visitor_names", "sftp_accounts", "backup_schedules", "trash"}
+var newTables = append([]string{"cloudflare_networks", "purge_extras"}, protectionTables...)
 
 // before35 is the last inventory that exists before this upgrade.
 func before35(t *testing.T) (*Store, string, site.Site) {
@@ -60,10 +62,10 @@ func TestProtectionUpgrade(t *testing.T) {
 			t.Fatal(key)
 		}
 	}
-	if len(after.tables) != len(before.tables)+len(protectionTables) {
+	if len(after.tables) != len(before.tables)+len(newTables) {
 		t.Fatal("unexpected tables", len(after.tables)-len(before.tables))
 	}
-	for _, name := range protectionTables {
+	for _, name := range newTables {
 		if rows, ok := after.tables[name]; !ok || len(rows) != 0 {
 			t.Fatal("missing or backfilled", name)
 		}
@@ -159,7 +161,7 @@ func TestProtectionUpgradeCrash(t *testing.T) {
 
 const (
 	addAccount  = "INSERT INTO sftp_accounts(name,site_id,uid,label,public_key,home,enabled,last_used) VALUES(?,?,?,'laptop','ssh-ed25519 AAAA','storage/app',?,'2026-01-01T00:00:00Z')"
-	addSchedule = "INSERT INTO backup_schedules(site_id,kind,keep_days) VALUES(?,?,?)"
+	addSchedule = "INSERT INTO backup_schedules(id,site_id,kind,keep_days) VALUES(?,?,?,?)"
 	addTrash    = "INSERT INTO trash(id,site_id,place,path,directory,size,reason,state) VALUES(?,?,'',?,0,12,'deleted','kept')"
 )
 
@@ -169,11 +171,11 @@ func fillProtection(t *testing.T, s *Store, item site.Site, key []byte, account 
 	tx, err := s.db.Begin()
 	workerCheck(t, err)
 	defer tx.Rollback()
-	workerCheck(t, saveVisitor(tx, item, key, "Client", []byte("$2a$hash of "+account)))
+	workerCheck(t, SaveVisitor(tx, item, key, "Client", []byte("$2a$hash of "+account)))
 	workerCheck(t, tx.Commit())
 	r := rows{t, s}
 	r.must(addAccount, account, item.ID, uid, 1)
-	r.must(addSchedule, item.ID, "hourly", 7)
+	r.must(addSchedule, uuid.NewString(), item.ID, "hourly", 7)
 	r.must(addTrash, uuid.NewString(), item.ID, []byte("a\nb\xff.txt"))
 }
 
@@ -185,7 +187,7 @@ func countProtection(t *testing.T, db rowReader, table, id string) (n int) {
 
 func (s *Store) visitorHash(t *testing.T, item site.Site, key []byte) string {
 	t.Helper()
-	hash, err := s.Secret(key, visitorScope(item, "Client"))
+	hash, err := s.Secret(key, VisitorScope(item, "Client"))
 	workerCheck(t, err)
 	return string(hash)
 }
@@ -196,7 +198,7 @@ func TestProtectionTablesRefuse(t *testing.T) {
 	r := rows{t, s}
 	key := hostKey(t, s)
 	fillProtection(t, s, a, key, "shop", 2001)
-	r.must(addSchedule, nil, "weekly", 14)
+	r.must(addSchedule, uuid.NewString(), nil, "weekly", 14)
 	r.must(addAccount, "off", b.ID, nil, 0)
 	r.must(addAccount, "off-too", b.ID, nil, 0)
 	account := func(change string) error { return r.add("UPDATE sftp_accounts SET " + change + " WHERE name='shop'") }
@@ -223,10 +225,11 @@ func TestProtectionTablesRefuse(t *testing.T) {
 		"an account without a key":       account("public_key=''"),
 		"another kind of schedule":       schedule("kind='monthly'"),
 		"another period":                 schedule("keep_days=1"),
-		"one week of weekly backups":     schedule("kind='weekly'"),
-		"two schedules of a site":        r.add(addSchedule, a.ID, "daily", nil),
-		"two schedules of the server":    r.add(addSchedule, nil, "daily", nil),
-		"a schedule of a missing site":   r.add(addSchedule, "x", "daily", nil),
+		"a schedule without an identity": schedule("id=''"),
+		"one identity twice":             schedule("id=(SELECT id FROM backup_schedules WHERE site_id IS NULL)"),
+		"two schedules of a site":        r.add(addSchedule, uuid.NewString(), a.ID, "daily", nil),
+		"two schedules of the server":    r.add(addSchedule, uuid.NewString(), nil, "daily", nil),
+		"a schedule of a missing site":   r.add(addSchedule, uuid.NewString(), "x", "daily", nil),
 		"trash of a missing site":        trash("site_id='x'"),
 		"trash without a path":           trash("path=x''"),
 		"trash with another reason":      trash("reason='lost'"),
@@ -239,11 +242,17 @@ func TestProtectionTablesRefuse(t *testing.T) {
 			t.Error("accepted: " + name)
 		}
 	}
+	// The newest two checked backups stay anyway, so one week is allowed.
+	for _, kind := range []string{"hourly", "daily", "weekly"} {
+		for _, days := range []any{7, 14, 30, 90, nil} {
+			workerCheck(t, r.add("UPDATE backup_schedules SET kind=?,keep_days=? WHERE site_id=?", kind, days, a.ID))
+		}
+	}
 	tx, err := s.db.Begin()
 	workerCheck(t, err)
 	defer tx.Rollback()
 	for name, hash := range map[string]string{"a:b": "x", "": "x", "a": "", strings.Repeat("a", 65): "x"} {
-		if saveVisitor(tx, a, key, name, []byte(hash)) == nil {
+		if SaveVisitor(tx, a, key, name, []byte(hash)) == nil {
 			t.Errorf("saved %q with %q", name, hash)
 		}
 	}
@@ -255,7 +264,7 @@ func TestProtectionTablesPurge(t *testing.T) {
 	other := earlierSite(t, s, old.ServerID, "other.test")
 	fillProtection(t, s, old, key, "old", 2001)
 	fillProtection(t, s, other, key, "other", 2002)
-	rows{t, s}.must(addSchedule, nil, "daily", 30)
+	rows{t, s}.must(addSchedule, uuid.NewString(), nil, "daily", 30)
 	tx, err := s.db.Begin()
 	workerCheck(t, err)
 	defer tx.Rollback()
@@ -303,7 +312,7 @@ func TestRestoreProtection(t *testing.T) {
 	key, next := hostKey(t, s), vault.Generate()
 	shop := earlierSite(t, s, old.ServerID, "shop.example.com")
 	fillProtection(t, s, shop, key, "shop", 2001)
-	rows{t, s}.must(addSchedule, nil, "daily", 30)
+	rows{t, s}.must(addSchedule, uuid.NewString(), nil, "daily", 30)
 	target, err := s.Server()
 	workerCheck(t, err)
 	target.ID, target.Job = uuid.NewString(), uuid.NewString()

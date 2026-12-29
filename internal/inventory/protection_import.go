@@ -74,7 +74,7 @@ func (s *Store) ImportProtection(item, source site.Site, raw, oldKey, newKey []b
 		if err != nil {
 			return nil, err
 		}
-		err = saveVisitor(tx, item, newKey, r.Name, hash)
+		err = SaveVisitor(tx, item, newKey, r.Name, hash)
 		clear(hash)
 		if err != nil {
 			return nil, err
@@ -100,7 +100,7 @@ func (s *Store) ImportProtection(item, source site.Site, raw, oldKey, newKey []b
 }
 
 func (r protectionRecords) hash(source site.Site, name string, key []byte) ([]byte, error) {
-	scope := visitorScope(source, name)
+	scope := VisitorScope(source, name)
 	for _, v := range r.Secrets {
 		if v.scope() != scope {
 			continue

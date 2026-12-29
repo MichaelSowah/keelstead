@@ -5,10 +5,16 @@ package host
 
 import (
 	"bytes"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 func TestProtectionInventoryUpgrade(t *testing.T) {
@@ -74,4 +80,48 @@ func TestProtectionInventoryUpgrade(t *testing.T) {
 	_, err = restore(plan.Confirmation)
 	must(t, err)
 	checkInventoryVersion(t, target, 34)
+}
+
+// A repair compares the rows before and after. It has to notice every change in
+// the new tables, also in a deletion that was cut off.
+func TestProtectionRecoveryEvidence(t *testing.T) {
+	m, _, _ := deploymentLabKey(t, 35)
+	s := liveSite(t, m, "shop.test")
+	protect(t, m, s)
+	acceptNetworks(t, m, []netip.Prefix{netip.MustParsePrefix("103.21.244.0/22")})
+	digest := strings.Repeat("1", 64)
+	labSQL(t, m, "INSERT INTO purge_intents VALUES('p',(SELECT id FROM server),(SELECT id FROM jobs LIMIT 1),'"+uuid.NewString()+"','"+uuid.NewString()+"','"+digest+"',NULL,1)")
+	labSQL(t, m, "INSERT INTO purge_extras VALUES('p',0,'trash','"+digest+"','planned')")
+	f := recoveryFile{path: m.host.database(), check: inventory.CheckRecoveryLayout}
+	state := func(stmt string) (before, after recoveryProof, err error) {
+		t.Helper()
+		release, e := f.reserve(t.Context())
+		must(t, e)
+		defer release()
+		q := inspect.Queries(f.tx)
+		before, e = f.recoveryState(t.Context(), q, 35)
+		must(t, e)
+		done, e := f.tx.ExecContext(t.Context(), stmt)
+		must(t, e)
+		if n, _ := done.RowsAffected(); n != 1 {
+			t.Fatal(stmt, n)
+		}
+		after, err = f.recoveryState(t.Context(), q, 35)
+		return
+	}
+	for _, stmt := range []string{
+		"UPDATE visitor_names SET changed_at='then'",
+		"UPDATE sftp_accounts SET enabled=0",
+		"UPDATE backup_schedules SET keep_days=NULL",
+		"UPDATE trash SET size=4",
+		"UPDATE cloudflare_networks SET networks='103.21.245.0/24'",
+		"UPDATE purge_extras SET state='started'",
+	} {
+		if before, after, err := state(stmt); err != nil || before.records == after.records {
+			t.Error("missed", stmt, err)
+		}
+	}
+	if _, _, err := state("DELETE FROM visitor_names"); err == nil {
+		t.Error("a password without its name")
+	}
 }

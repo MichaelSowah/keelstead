@@ -6,11 +6,7 @@ package inventory
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"regexp"
-
-	"github.com/keelstead/keelstead/internal/site"
-	"github.com/keelstead/keelstead/internal/vault"
 )
 
 const ProtectionSchemaVersion = 35
@@ -28,7 +24,8 @@ const NewestVersion = ProtectionSchemaVersion
 // which it starts, or empty for the uploads. The public key is no secret.
 //
 // backup_schedules says how often a schedule runs and for how many days its
-// backups stay. A row without a site is for the whole server. The timer of the
+// backups stay. Each backup carries the id, so a schedule that is removed and
+// made again deletes nothing of the one before. A row without a site is for the whole server. The timer of the
 // system still knows the time. Without a row it is daily, as before this schema,
 // and without days nothing is deleted.
 //
@@ -36,6 +33,15 @@ const NewestVersion = ProtectionSchemaVersion
 // folder like home, and path the rest. A file name can be any bytes, so it is no
 // text. The row comes before the file moves and goes after it left, and state
 // says which of the two may not have happened yet.
+//
+// cloudflare_networks is the list of networks that the operator accepted last.
+// The Caddyfile is made from it, so it belongs to the server like the sites, and
+// a repair or a restore gives the same file. Without a row the list that came
+// with this version counts.
+//
+// purge_extras is purge_resources for what came later. That table fixes its
+// list of kinds. The steps of one removal are numbered across both. See
+// purgeSteps.
 const protectionSchema = `
 CREATE TABLE visitor_names(
  site_id TEXT NOT NULL REFERENCES sites(id),
@@ -57,11 +63,11 @@ CREATE TABLE sftp_accounts(
 ) STRICT;
 CREATE INDEX sftp_accounts_site ON sftp_accounts(site_id);
 CREATE TABLE backup_schedules(
+ id TEXT PRIMARY KEY CHECK(length(id)=36),
  site_id TEXT REFERENCES sites(id),
  kind TEXT NOT NULL CHECK(kind IN ('hourly','daily','weekly')),
  keep_days INTEGER CHECK(keep_days IN (7,14,30,90)),
- changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- CHECK(kind<>'weekly' OR keep_days IS NULL OR keep_days>7)
+ changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) STRICT;
 CREATE UNIQUE INDEX one_backup_schedule ON backup_schedules(coalesce(site_id,''));
 CREATE TABLE trash(
@@ -76,15 +82,20 @@ CREATE TABLE trash(
  deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) STRICT;
 CREATE INDEX trash_site ON trash(site_id,deleted_at);
+CREATE TABLE cloudflare_networks(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ networks TEXT NOT NULL CHECK(length(networks) BETWEEN 1 AND 16384),
+ accepted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
+CREATE TABLE purge_extras(
+ operation_id TEXT NOT NULL REFERENCES purge_intents(id),
+ ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ kind TEXT NOT NULL CHECK(kind IN ('trash','sftp_user')),
+ identity_sha256 TEXT NOT NULL CHECK(length(identity_sha256)=64),
+ state TEXT NOT NULL CHECK(state IN ('planned','started','verified')),
+ PRIMARY KEY(operation_id,ordinal), UNIQUE(operation_id,kind,identity_sha256)
+) STRICT;
 PRAGMA user_version=35;`
-
-// visitorSecret is the scope of a password hash of a visitor. The names of
-// variables start with env/, so this can never become one.
-const visitorSecret = "visitor/"
-
-func visitorScope(item site.Site, name string) vault.Scope {
-	return vault.Scope{Site: item.ID, Environment: item.EnvironmentName, Name: visitorSecret + name}
-}
 
 // These limits are for one site.
 const (
@@ -92,26 +103,7 @@ const (
 	MaxSFTPAccounts = 10
 )
 
-var (
-	visitorName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
-	accountName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-)
-
-// saveVisitor saves a name with the hash of its password, or a new hash.
-func saveVisitor(tx *sql.Tx, item site.Site, key []byte, name string, hash []byte) error {
-	if !visitorName.MatchString(name) || len(hash) == 0 || len(hash) > 512 {
-		return errors.New("invalid name or password hash for a visitor")
-	}
-	scope := visitorScope(item, name)
-	record, err := seal(tx, key, scope, hash)
-	if err != nil {
-		return err
-	}
-	if err = put(tx, scope, record); err != nil {
-		return err
-	}
-	return change(tx, "INSERT INTO visitor_names(site_id,name) VALUES(?,?) ON CONFLICT(site_id,name) DO UPDATE SET changed_at=CURRENT_TIMESTAMP", item.ID, name)
-}
+var accountName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // retireProtection closes what lets anyone in or starts by itself. Names, their
 // hashes and the trash stay until the site is deleted for good.

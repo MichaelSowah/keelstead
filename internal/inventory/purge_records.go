@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,35 @@ type purgeRecord struct {
 	waived                                    bool
 }
 type resourceRecord struct{ kind, digest string }
+
+// purgeTable is where the steps of a kind are recorded.
+func purgeTable(kind string) string {
+	if kind == "trash" || kind == "sftp_user" {
+		return "purge_extras"
+	}
+	return "purge_resources"
+}
+
+// purgeTables have the steps of a removal. purgeSteps reads them as one.
+func purgeTables(version int) []string {
+	if version < ProtectionSchemaVersion {
+		return []string{"purge_resources"}
+	}
+	return []string{"purge_resources", "purge_extras"}
+}
+
+func purgeSteps(version int) string {
+	return "(SELECT * FROM " + strings.Join(purgeTables(version), " UNION ALL SELECT * FROM ") + ")"
+}
+
+func dropPurgeSteps(tx *sql.Tx, version int, id string) error {
+	for _, table := range purgeTables(version) {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE operation_id=?", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func recordHost(tx *sql.Tx) (r purgeRecord, err error) {
 	err = tx.QueryRow(`SELECT id,(SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1)
@@ -77,7 +107,7 @@ func recordIntent(tx *sql.Tx, id, environment, retirement, plan, archive string,
 		if !sha.MatchString(item.digest) {
 			return r, errors.New("invalid resource fingerprint")
 		}
-		if err = change(tx, "INSERT INTO purge_resources VALUES(?,?,?,?,'planned')", id, i, item.kind, item.digest); err != nil {
+		if err = change(tx, "INSERT INTO "+purgeTable(item.kind)+" VALUES(?,?,?,?,'planned')", id, i, item.kind, item.digest); err != nil {
 			return r, err
 		}
 	}
@@ -91,11 +121,27 @@ func (r purgeRecord) progress(tx *sql.Tx, ordinal int, phase string) error {
 	} else if phase != "started" {
 		return errors.New("unknown progress phase")
 	}
-	if err := change(tx, `UPDATE purge_resources SET state=? WHERE operation_id=? AND ordinal=? AND state=?
- AND (?=0 OR EXISTS(SELECT 1 FROM purge_resources WHERE operation_id=? AND ordinal=?-1 AND state='verified'))
- AND EXISTS(SELECT 1 FROM purge_intents WHERE id=? AND inventory_id=(SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1)
- AND server_id=(SELECT id FROM server) AND environment_id=?)`, phase, r.id, ordinal, prior, ordinal, r.id, ordinal, r.id, r.environment); err != nil {
+	version, err := purgeVersion(context.Background(), inspect.Queries(tx))
+	if err != nil {
 		return err
+	}
+	var moved int64
+	for _, table := range purgeTables(version) {
+		result, err := tx.Exec(`UPDATE `+table+` SET state=? WHERE operation_id=? AND ordinal=? AND state=?
+ AND (?=0 OR EXISTS(SELECT 1 FROM `+purgeSteps(version)+` WHERE operation_id=? AND ordinal=?-1 AND state='verified'))
+ AND EXISTS(SELECT 1 FROM purge_intents WHERE id=? AND inventory_id=(SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1)
+ AND server_id=(SELECT id FROM server) AND environment_id=?)`, phase, r.id, ordinal, prior, ordinal, r.id, ordinal, r.id, r.environment)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		moved += n
+	}
+	if moved != 1 {
+		return errors.New("removal step out of order")
 	}
 	return r.event(tx, phase, "recorded", &ordinal)
 }
@@ -103,9 +149,13 @@ func (r purgeRecord) progress(tx *sql.Tx, ordinal int, phase string) error {
 // Completion may only be recorded in a transaction where the target is
 // already absent. This helper cannot change a site or a resource.
 func (r purgeRecord) completion(tx *sql.Tx) error {
+	version, err := purgeVersion(context.Background(), inspect.Queries(tx))
+	if err != nil {
+		return err
+	}
 	if err := change(tx, `INSERT INTO purge_completions
  SELECT i.id,i.server_id,i.inventory_id,i.environment_id,?,count(*) FROM purge_intents i
- JOIN purge_resources x ON x.operation_id=i.id
+ JOIN `+purgeSteps(version)+` x ON x.operation_id=i.id
  WHERE i.id=? AND i.server_id=(SELECT id FROM server) AND i.environment_id=?
  AND i.inventory_id=(SELECT id FROM jobs WHERE operation IN ('init','host.restore') ORDER BY rowid DESC LIMIT 1)
  AND NOT EXISTS(SELECT 1 FROM sites WHERE id=i.environment_id)
