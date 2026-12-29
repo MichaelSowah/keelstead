@@ -23,24 +23,28 @@ import (
 
 type scheduler struct {
 	offsite bool
-	dir     string
-	ctl     func(...string) error
+	// keep is how many days its backups stay. Without it the present choice does.
+	keep *int
+	dir  string
+	ctl  func(...string) error
 }
 
 func systemTimers(out io.Writer) scheduler {
 	return scheduler{dir: "/etc/systemd/system", ctl: func(args ...string) error { return system(out, "/usr/bin/systemctl", args...) }}
 }
 
-func (m SiteManager) ScheduleBackup(domain, daily string, offsite bool, out io.Writer) (string, error) {
+// ScheduleBackup takes a calendar, see ScheduleSettings.Calendar. Without keep
+// the backups stay as long as before.
+func (m SiteManager) ScheduleBackup(domain, calendar string, keep *int, offsite bool, out io.Writer) (string, management.ScheduleSettings, error) {
 	t := systemTimers(out)
-	t.offsite = offsite
-	return m.schedule(domain, daily, t)
+	t.offsite, t.keep = offsite, keep
+	return m.schedule(domain, calendar, t)
 }
 func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 	if !backup.ValidID(id) {
 		return errors.New("invalid schedule ID")
 	}
-	return m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 		if e := m.checkTimerReservation(id); e != nil {
 			return e
 		}
@@ -51,16 +55,28 @@ func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 		if id == target {
 			return errors.New("schedule reserved by interrupted purge")
 		}
-		return systemTimers(out).disable(id)
+		return m.unschedule(db, h, id, systemTimers(out))
 	})
 }
 
-func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error) {
-	if _, ok := management.ReadCalendar(daily); !ok {
-		return "", errors.New("use --daily=HH:MM in UTC")
+// unschedule turns the timer off before it forgets the schedule.
+func (m SiteManager) unschedule(db *inventory.Store, h inventory.Server, id string, t scheduler) error {
+	if e := t.disable(id); e != nil {
+		return e
 	}
-	var id string
-	err := m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+	if id == h.ID {
+		id = ""
+	}
+	return db.RemoveBackupSchedule(id)
+}
+
+func (m SiteManager) schedule(domain, calendar string, t scheduler) (id string, set management.ScheduleSettings, err error) {
+	set, ok := management.ReadCalendar(calendar)
+	if !ok {
+		return "", set, errors.New("use --hourly=MM, --daily=HH:MM or --weekly=DAY@HH:MM in UTC")
+	}
+	set.Enabled = true
+	err = m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 		if t.offsite {
 			if _, err := m.host.remote(); err != nil {
 				return err
@@ -86,9 +102,36 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 		if e := m.checkTimerReservation(id); e != nil {
 			return e
 		}
-		return t.install(id, h.ID, scope, daily)
+		return m.installSchedule(db, h, id, scope, &set, t)
 	})
-	return id, err
+	return id, set, err
+}
+
+func (m SiteManager) installSchedule(db *inventory.Store, h inventory.Server, id, scope string, set *management.ScheduleSettings, t scheduler) error {
+	key := rowSite(scope)
+	row, facts, err := m.scheduleFacts(context.Background(), db, h, key)
+	if err != nil {
+		return err
+	}
+	set.Retention = row.Keep
+	if t.keep != nil {
+		set.Retention = *t.keep
+	}
+	if !set.Valid() {
+		return errors.New("a weekly schedule keeps its backups for 14, 30 or 90 days, or use --keep=manual")
+	}
+	if _, err = checkSchedule(row, facts, *set); err != nil {
+		return err
+	}
+	disk, err := timerTarget{h.ID, id, scope, t.dir}.disk()
+	same := err == nil && disk.Enabled && disk.Daily == set.Calendar() && disk.Offsite == t.offsite
+	// Only another retention does not touch the timer, so no missed run starts.
+	if !same || set.Retention == row.Keep {
+		if err = t.install(id, h.ID, scope, set.Calendar()); err != nil {
+			return err
+		}
+	}
+	return saveScheduleRow(db, key, set.Calendar(), *set)
 }
 
 // systemTime is the calendar as systemd writes it. The text of a daily one is

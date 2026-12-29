@@ -67,6 +67,8 @@ func TestActionRequirements(t *testing.T) {
 		{op: "scheduler-disable"},
 		{op: "site-schedule", body: M{"daily": "02:00", "mode": "offsite"}},
 		{op: "site-schedule", body: M{"daily": "02:00", "mode": "local"}, want: []string{"password"}},
+		{op: "site-schedule", body: M{"schedule": M{"frequency": "Weekly", "time": "02:00", "weekday": "Sunday", "retention": 14, "enabled": true}, "mode": "offsite"}},
+		{op: "site-schedule", body: M{"schedule": M{"frequency": "Hourly", "minute": 5, "retention": 7, "enabled": true}, "mode": "offsite"}, want: []string{"password"}},
 		{op: "site-unschedule", want: []string{"password"}},
 		{op: "site-backup-offsite"},
 		{op: "site-push", body: M{"archiveId": id}}, {op: "site-verify", body: M{"archiveId": id}},

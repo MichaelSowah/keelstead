@@ -134,6 +134,13 @@ func TestApprovedRequirements(t *testing.T) {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {
 			t.Errorf("%s to local only asks for %q", op, got)
 		}
+		// Rows 83 and 84: how often is one confirmation, deleting is a password.
+		for name, p := range map[string]DeploymentPlan{"deleting": {DeletesSooner: true}, "turning off": {StopsBackups: true}} {
+			p.Action = op
+			if got := strings.Join(Requires(p), " "); got != "password" {
+				t.Errorf("%s with %s asks for %q", name, op, got)
+			}
+		}
 	}
 	if got := strings.Join(Requires(DeploymentPlan{Action: RoutingApply, Loosens: []string{"Bot filtering off"}}), " "); got != "password" {
 		t.Errorf("loosening protection asks for %q", got)

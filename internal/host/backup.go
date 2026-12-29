@@ -649,7 +649,8 @@ func (m SiteManager) CheckBackup(id string) (Receipt, error) {
 	if !backup.ValidID(id) {
 		return Receipt{}, errors.New("invalid backup ID")
 	}
-	return m.track("verify", id, func() (Receipt, error) { return m.VerifyBackup(id) })
+	made, _ := m.readReceipt(id)
+	return m.trackAttempt(Attempt{ID: uuid.NewString(), Kind: "verify", Scope: id, Schedule: made.Schedule}, func() (Receipt, error) { return m.VerifyBackup(id) })
 }
 
 func (m SiteManager) VerifyBackup(id string) (Receipt, error) {

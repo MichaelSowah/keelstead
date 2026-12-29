@@ -20,6 +20,9 @@ const (
 
 var weekdays = []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 
+// Weekdays are the names that a weekly schedule knows.
+func Weekdays() []string { return slices.Clone(weekdays) }
+
 // HourlyKept backups always stay with an hourly schedule. After them, one
 // stays for each day.
 const HourlyKept = 24

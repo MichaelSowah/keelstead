@@ -27,6 +27,7 @@ const recoveryPoints = 50
 // and its daily schedule. Damaged receipts are left out: doctor reports them.
 func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out management.BackupList, err error) {
 	var server string
+	var row scheduleRow
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
@@ -36,7 +37,8 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 			return site.ErrMissing
 		}
 		server = h.ID
-		return nil
+		row, out.ScheduleFacts, e = m.scheduleFacts(ctx, db, h, id)
+		return e
 	})
 	if err != nil {
 		return
@@ -44,7 +46,7 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 	if out.Items, err = m.listRecoveryPoints(ctx, server, id); err != nil {
 		return
 	}
-	out.Schedule = m.scheduleStatus(ctx, server, id)
+	out.Schedule = m.scheduleStatus(ctx, server, id, row)
 	return out, nil
 }
 

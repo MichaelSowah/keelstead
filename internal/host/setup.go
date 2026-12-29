@@ -1016,7 +1016,13 @@ func (x setupRun) schedule(s site.Site) error {
 		// The operator already chose another schedule for this site.
 		return nil
 	}
-	return t.install(s.ID, x.server, s.ID, x.form.Daily)
+	if e = t.install(s.ID, x.server, s.ID, x.form.Daily); e != nil {
+		return e
+	}
+	if row, e := x.db.BackupSchedule(s.ID); e != nil || row.ID != "" {
+		return e
+	}
+	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily})
 }
 
 // resumeStageCommand settles the command of a killed agent. One that is

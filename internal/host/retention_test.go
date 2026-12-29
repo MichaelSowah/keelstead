@@ -63,6 +63,7 @@ func scheduledOn(t *testing.T, m SiteManager, s site.Site, scope, calendar strin
 	must(t, err)
 	l.raw = read(t, filepath.Join(m.host.backups(), l.r.ID, backup.Archive))
 	must(t, os.RemoveAll(filepath.Join(m.host.backups(), l.r.ID)))
+	must(t, os.RemoveAll(m.host.attempts()))
 	l.units(calendar)
 	l.save(calendar, keep)
 	return l

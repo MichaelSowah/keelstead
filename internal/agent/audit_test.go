@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/vault"
 )
 
@@ -117,5 +120,24 @@ func TestAuditFloodAndFailure(t *testing.T) {
 	must(t, db.QueryRow("SELECT count(*) FROM audit").Scan(&n))
 	if n != 2 {
 		t.Fatal(n)
+	}
+}
+
+// The activity list names each backup that a schedule deleted.
+func TestAuditDeletedBackup(t *testing.T) {
+	ctx := t.Context()
+	q := testQueue(t, &fake{})
+	admin := &Admin{q.store.db}
+	target, gone := uuid.NewString(), uuid.NewString()
+	must(t, admin.Event(ctx, management.BackupDeleted, target, gone))
+	list, err := q.store.auditEvents(ctx, auditPage)
+	must(t, err)
+	if len(list) != 1 || list[0].Backup != gone || list[0].Target != target || list[0].Job != "" || list[0].Outcome != "success" {
+		t.Errorf("%+v", list)
+	}
+	for about, want := range map[string]bool{gone: true, uuid.NewString(): false} {
+		if found, err := admin.HasEvent(ctx, management.BackupDeleted, about); err != nil || found != want {
+			t.Error(about, found, err)
+		}
 	}
 }

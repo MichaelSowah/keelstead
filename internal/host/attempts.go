@@ -20,6 +20,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -95,6 +96,10 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 		default:
 			a.Reason = "other"
 		}
+		var kept retainError
+		if errors.As(err, &kept) {
+			a.Reason = kept.reason()
+		}
 		if !errors.Is(err, database.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
 			a.State, a.Reason = "cancelled", "cancelled"
 		}
@@ -140,10 +145,15 @@ func (m SiteManager) BackupHistory() ([]Attempt, error) {
 			continue
 		}
 		path := filepath.Join(root, e.Name())
-		if err = private(path, false); err != nil {
+		if err = private(path, false); os.IsNotExist(err) {
+			continue // A schedule forgets its oldest runs.
+		} else if err != nil {
 			return nil, err
 		}
 		b, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +162,7 @@ func (m SiteManager) BackupHistory() ([]Attempt, error) {
 			return nil, errors.New("invalid backup history entry")
 		}
 		switch a.Reason {
-		case "", "storage", "stale_target", "cancelled", "other":
+		case "", "storage", "stale_target", "cancelled", "other", stillRunning, keptDamaged, notRetained:
 		default:
 			a.Reason = "other"
 		}
@@ -235,7 +245,7 @@ func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Che
 	for _, a := range history {
 		// The verify command reports its own result; a pruned archive's old
 		// check must not warn forever.
-		if a.Kind == "fallback" || a.Kind == "verify" {
+		if a.Kind == "fallback" || a.Kind == "verify" || a.Kind == retentionKind || a.State == skippedState {
 			continue
 		}
 		k := a.Kind + "/" + a.Scope
@@ -248,7 +258,22 @@ func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Che
 		}
 	}
 	var last time.Time
+	limit := backupAge(management.ScheduleSettings{})
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
+		schedules, e := db.BackupSchedules()
+		if e != nil {
+			return e
+		}
+		for site := range schedules {
+			scope := cmp.Or(site, "host")
+			if r := recordOf(history, scope); r.retention != nil {
+				issues = append(issues, "old backups of schedule "+cmp.Or(site, h.ID)+" stay: "+r.retention.Reason)
+			}
+		}
+		if disk, e := timerFor(h.ID, "").disk(); e == nil && disk.Enabled {
+			set, _ := management.ReadCalendar(disk.Daily)
+			limit = backupAge(set)
+		}
 		id, _, e := db.PendingPurge()
 		if e != nil {
 			return e
@@ -274,12 +299,15 @@ func (m SiteManager) backupHealthContext(ctx context.Context, now time.Time) Che
 	if !last.IsZero() {
 		age := now.Sub(last)
 		label = "Last complete local host backup: " + age.Round(time.Second).String() + " ago"
-		if age > 36*time.Hour || age < 0 {
+		if age > limit || age < 0 {
 			issues = append(issues, "check host backup age")
 		}
 	}
 	if e := m.host.captureSpace(ctx); e != nil {
 		issues = append(issues, e.Error())
+	}
+	if e := m.listWarning(); e != "" {
+		issues = append(issues, e)
 	}
 
 	if len(issues) > 0 {

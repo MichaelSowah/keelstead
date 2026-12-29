@@ -205,8 +205,37 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 	if e != nil || old.service != old.timer || old.stale || old.Active != old.Enabled {
 		return p, b, agent.Refusal("unavailable")
 	}
-	if in.Daily == "" && !old.timer {
+	row, facts, e := m.scheduleFacts(ctx, db, h, id)
+	if e != nil {
+		return p, b, e
+	}
+	old.Schedule, old.Kind, old.Keep = row.ID, row.Kind, row.Keep
+	saved := old.timer && !row.removed(old.Enabled)
+	if in.Calendar() == "" && !saved {
 		return p, b, agent.Refusal("not_found")
+	}
+	review := management.ScheduleReview{}
+	if saved {
+		prior, _ := row.settings(old.Daily, old.Enabled)
+		review.Prior = &prior
+	}
+	if in.Calendar() != "" {
+		next := in.Settings()
+		if in.Schedule == nil && saved && row.ready && !review.Prior.Plain() {
+			// This page does not know what else it would change.
+			return p, b, &management.RoutingError{Code: "page_outdated"}
+		}
+		estimate, e := checkSchedule(row, facts, next)
+		if e != nil {
+			return p, b, e
+		}
+		review.Next, review.Stats, review.Estimate = &next, facts.Stats, estimate
+		if saved {
+			p.DeletesSooner = next.DeletesSooner(*review.Prior)
+			p.StopsBackups = old.Enabled && !next.Enabled
+		} else {
+			p.DeletesSooner = next.Retention != 0
+		}
 	}
 	if in.Mode == "offsite" {
 		_, old.Destination, e = m.host.reviewedRemote()
@@ -215,9 +244,16 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 		}
 	}
 	p.Timer = &old.TimerIntent
-	p.PriorDaily, p.PriorOffsite = old.Daily, old.Offsite
-	p.EndsOffsite = old.endsOffsite(in.Mode)
-	p.Plan = planHash("timer/v1", b, p, old.TimerIntent, in.Daily, in.Mode)
+	if saved {
+		p.PriorOffsite = old.Offsite
+		if review.Prior.Frequency == management.Daily {
+			p.PriorDaily = old.Daily
+		}
+		p.EndsOffsite = old.endsOffsite(in.Mode)
+	}
+	p.Plan = planHash("timer/v2", b, p, old.TimerIntent, in.Calendar(), in.Settings(), in.Mode)
+	// The free space differs with every look, so it is no part of the plan.
+	p.Backups = &review
 	return p, b, nil
 }
 
@@ -240,6 +276,7 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 	done := agent.Result{State: agent.Success, Info: "complete"}
 	unchanged := prior.TimerIntent
 	unchanged.Destination = old.Destination
+	unchanged.Schedule, unchanged.Kind, unchanged.Keep = old.Schedule, old.Kind, old.Keep
 	same := unchanged == *old && !prior.stale && prior.timer == prior.service
 	// Before touching a unit, a different run invalidates the preview but
 	// creates no ambiguous edit. During recovery first recognize a verified
@@ -349,6 +386,33 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 	return interrupted
 }
 
+// pause writes a schedule that is turned off. It stops the timer before it
+// touches a file, so no missed run can start.
+func (t timerTarget) pause(ctx context.Context, in management.Selection, prior timerState, recovering bool) agent.Result {
+	if prior.Enabled || prior.Active {
+		off := in
+		off.Daily, off.Mode = "", ""
+		if got := t.apply(ctx, off, prior, recovering); got.State != agent.Success {
+			return got
+		}
+	} else if old := in.Timer; !recovering && (old.Enabled || prior.stale || prior.Daily != old.Daily || prior.Offsite != old.Offsite) {
+		return agent.Result{State: agent.Failed, Info: "stale_plan"}
+	}
+	offsite := in.Mode == "offsite"
+	if replaceUnit(t.path(".service"), serviceFile(t.server, t.scope, offsite)) != nil || replaceUnit(t.path(".timer"), timerFile(in.Daily)) != nil ||
+		t.control(ctx, "daemon-reload") != nil {
+		return interrupted
+	}
+	if paused, e := t.read(ctx); e != nil || !t.paused(in, paused) {
+		return interrupted
+	}
+	return agent.Result{State: agent.Success, Info: "complete"}
+}
+
+func (t timerTarget) paused(in management.Selection, s timerState) bool {
+	return s.service && s.timer && !s.stale && !s.Enabled && !s.Active && s.Daily == in.Daily && s.Offsite == (in.Mode == "offsite")
+}
+
 // read has verified file contents, link target, loader and unit identity.
 // The invocation proves a switch. Never restart a second time to prove
 // that the service ran, or stop an independent backup during removal.
@@ -364,6 +428,35 @@ func timerComplete(old *management.TimerIntent, in management.Selection, end tim
 		end.Invocation != "" && end.Invocation != old.Invocation
 }
 
+// change leaves the timer alone if only the retention is new. Nothing starts a
+// missed run then.
+func (t timerTarget) change(ctx context.Context, in management.Selection, settings management.ScheduleSettings, observed timerState, recovering bool) agent.Result {
+	old := in.Timer
+	if in.Daily != "" && settings.Retention != old.Keep && in.Daily == old.Daily && (in.Mode == "offsite") == old.Offsite && settings.Enabled == old.Enabled {
+		facts := observed.TimerIntent
+		if observed.stale || !observed.service || !observed.timer || facts.Daily != old.Daily || facts.Offsite != old.Offsite || facts.Enabled != old.Enabled || facts.Active != old.Active {
+			return agent.Result{State: agent.Failed, Info: "stale_plan"}
+		}
+		return agent.Result{State: agent.Success, Info: "complete"}
+	}
+	if in.Daily != "" && !settings.Enabled {
+		return t.pause(ctx, in, observed, recovering)
+	}
+	return t.apply(ctx, in, observed, recovering)
+}
+
+// saveScheduleRow does nothing before schema 35, where the timer is all there is.
+func saveScheduleRow(db *inventory.Store, id, calendar string, s management.ScheduleSettings) error {
+	if ready, e := db.ProtectionReady(); e != nil || !ready {
+		return e
+	}
+	if calendar == "" {
+		return db.RemoveBackupSchedule(id)
+	}
+	_, e := db.SaveBackupSchedule(id, strings.ToLower(s.Frequency), s.Retention)
+	return e
+}
+
 // Retain the target ticket during all manager calls. The writer only
 // protects the short inventory check and the ticket transition.
 func (m SiteManager) TimerAction(wait context.Context, j agent.Job, r agent.Request, start func() bool, recovering bool) agent.Result {
@@ -371,10 +464,12 @@ func (m SiteManager) TimerAction(wait context.Context, j agent.Job, r agent.Requ
 	if recovering {
 		result = interrupted
 	}
-	in := r.Selection
-	if in == nil || in.Timer == nil {
+	if r.Selection == nil || r.Selection.Timer == nil {
 		return interrupted
 	}
+	in := *r.Selection
+	in.Daily = in.Calendar()
+	settings := in.Settings()
 	owner := &captureOwner{request: j.ID}
 	wait = context.WithValue(targets(asCaller(wait, agentWriter), r.Domain), captureKey{}, owner)
 	err := m.inventoryContext(wait, true, func(db *inventory.Store, h inventory.Server) error {
@@ -419,7 +514,27 @@ func (m SiteManager) TimerAction(wait context.Context, j agent.Job, r agent.Requ
 				return nil
 			}
 		}
-		result = t.apply(ctx, *in, observed, recovering)
+		row, e := db.BackupSchedule(id)
+		if e != nil {
+			return e
+		}
+		reviewed := inventory.BackupSchedule{ID: in.Timer.Schedule, Kind: in.Timer.Kind, Keep: in.Timer.Keep}
+		wanted := row.Kind == strings.ToLower(settings.Frequency) && row.Keep == settings.Retention
+		if in.Daily == "" {
+			wanted = row.ID == ""
+		}
+		if row != reviewed && !(recovering && wanted) {
+			if !recovering {
+				result = agent.Result{State: agent.Failed, Info: "stale_plan"}
+			}
+			return nil
+		}
+		// The row comes last. A run that starts meanwhile, because it was
+		// missed, has the ID already, and nothing is deleted while the two differ.
+		result = t.change(ctx, in, settings, observed, recovering)
+		if result.State == agent.Success && saveScheduleRow(db, id, in.Daily, settings) != nil {
+			result = interrupted
+		}
 		return nil
 	})
 	if err != nil && !recovering && errors.Is(err, errTimer) && result.State == "waiting" {
@@ -441,16 +556,22 @@ func (m SiteManager) checkTimerReservation(id string) error {
 	return nil
 }
 
-func (m SiteManager) scheduleStatus(ctx context.Context, server, id string) *management.BackupSchedule {
+// scheduleStatus is what the page shows. row comes from the inventory.
+func (m SiteManager) scheduleStatus(ctx context.Context, server, id string, row scheduleRow) *management.BackupSchedule {
 	t := timerFor(server, id)
 	if m.host != production {
-		return readSchedule(t.dir, t.server, t.id, t.scope)
+		s := readSchedule(t.dir, t.server, t.id, t.scope)
+		if s == nil || row.removed(s.Active) {
+			return nil
+		}
+		m.describe(s, row, t, s.Active)
+		return s
 	}
 	// No installed pair is the normal state. A review also checks for a
 	// conflicting vendor unit even where both local files are absent.
 	disk, e := t.disk()
 	if e != nil {
-		return &management.BackupSchedule{Inconsistent: true}
+		return &management.BackupSchedule{Inconsistent: true, Health: management.ScheduleAttention, HealthText: differs}
 	}
 	if !disk.timer && !disk.service {
 		return nil
@@ -463,13 +584,9 @@ func (m SiteManager) scheduleStatus(ctx context.Context, server, id string) *man
 		s.LastFailed = live.failed
 		s.Next = live.next
 	}
-	if rows, e := m.BackupHistory(); e == nil {
-		for _, row := range rows {
-			if row.Kind == "scheduled" && row.Scope == t.scope {
-				s.Last = catalogueTime(row.Started)
-				break
-			}
-		}
+	if !s.Inconsistent && row.removed(s.Enabled) {
+		return nil
 	}
+	m.describe(s, row, t, s.Enabled)
 	return s
 }

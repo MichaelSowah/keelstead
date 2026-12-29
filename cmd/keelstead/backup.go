@@ -17,6 +17,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
@@ -104,18 +105,15 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 		fmt.Fprintln(out, "Disabled schedule:", args[1])
 		return 0
 	}
-	if (len(args) == 2 || len(args) == 3 && args[1] != "") && args[0] == "schedule" && strings.HasPrefix(args[len(args)-1], "--daily=") {
-		domain := ""
-		if len(args) == 3 {
-			domain = args[1]
+	if len(args) > 1 && args[0] == "schedule" {
+		if domain, calendar, keep, ok := scheduleArgs(args[1:]); ok {
+			id, set, err := m.ScheduleBackup(domain, calendar, keep, offsite, errs)
+			if err != nil {
+				return operationError(errs, err)
+			}
+			showSchedule(out, id, set, offsite)
+			return 0
 		}
-		daily := strings.TrimPrefix(args[len(args)-1], "--daily=")
-		id, err := m.ScheduleBackup(domain, daily, offsite, errs)
-		if err != nil {
-			return operationError(errs, err)
-		}
-		fmt.Fprintf(out, "Schedule: %s\nDaily: %s UTC\n", id, daily)
-		return 0
 	}
 	if len(args) >= 2 && args[0] == "verify" && backup.ValidID(args[1]) {
 		if len(args) == 3 && args[2] == "--stdin" {
@@ -156,7 +154,14 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 	defer cancel()
 	var r host.Receipt
 	var err error
+	var run host.ScheduledRun
 	if server != "" {
+		run = m.StartScheduled(ctx, server, scope)
+		defer func() {
+			if e := run.End(); e != nil {
+				fmt.Fprintln(errs, "The list of runs is not complete:", e)
+			}
+		}()
 		r, err = m.ScheduledBackup(ctx, server, scope, version)
 	} else {
 		r, err = m.Backup(ctx, domain, version)
@@ -176,10 +181,79 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 	}
 	fmt.Fprintf(out, "Backup: %s\nScope: %s\nCompleted: %s\nBytes: %d\nSHA256: %s\n", r.ID, r.Scope, r.Completed.Format(time.RFC3339), r.Size, r.SHA256)
 	host.PrintKept(out, r.Kept, r.KeptMore)
+	keepScheduled(ctx, run, out, errs)
 	if offsite {
 		return pushBackup(ctx, m, r.ID, out, errs)
 	}
 	return 0
+}
+
+// keepScheduled never fails the run, because its backup is complete.
+func keepScheduled(ctx context.Context, run host.ScheduledRun, out, errs io.Writer) {
+	gone, err := run.Keep(ctx)
+	for _, r := range gone {
+		fmt.Fprintln(out, "Deleted old backup:", r.ID, r.Scope, r.Completed.Format(time.RFC3339))
+	}
+	if err != nil {
+		fmt.Fprintln(errs, "Old backups of this schedule stay:", err)
+	}
+}
+
+// scheduleArgs reads [DOMAIN] FREQUENCY [--keep=DAYS]. keep is nil without one.
+func scheduleArgs(args []string) (domain, calendar string, keep *int, ok bool) {
+	if args[0] != "" && !strings.HasPrefix(args[0], "--") {
+		domain, args = args[0], args[1:]
+	}
+	if len(args) < 1 || len(args) > 2 {
+		return "", "", nil, false
+	}
+	name, value, _ := strings.Cut(args[0], "=")
+	switch name {
+	case "--hourly":
+		calendar = "*:" + value
+	case "--daily":
+		calendar = value
+	case "--weekly":
+		day, clock, _ := strings.Cut(value, "@")
+		calendar = day + " " + clock
+		for _, full := range management.Weekdays() {
+			if strings.EqualFold(day, full) || strings.EqualFold(day, full[:3]) {
+				calendar = full[:3] + " " + clock
+			}
+		}
+	default:
+		return "", "", nil, false
+	}
+	if set, valid := management.ReadCalendar(calendar); !valid || "--"+strings.ToLower(set.Frequency) != name {
+		return "", "", nil, false
+	}
+	if len(args) == 2 {
+		days, found := strings.CutPrefix(args[1], "--keep=")
+		n, e := strconv.Atoi(days)
+		if days == "manual" {
+			n, e = 0, nil
+		} else if n < 1 {
+			found = false
+		}
+		if !found || e != nil {
+			return "", "", nil, false
+		}
+		keep = &n
+	}
+	return domain, calendar, keep, true
+}
+
+func showSchedule(out io.Writer, id string, set management.ScheduleSettings, offsite bool) {
+	fmt.Fprintf(out, "Schedule: %s\n%s: %s UTC\n", id, set.Frequency, set.Calendar())
+	if set.Retention == 0 {
+		fmt.Fprintln(out, "Keep: manual, this schedule deletes nothing")
+	} else {
+		fmt.Fprintf(out, "Keep: %d days, at least the newest two. Only backups made by this schedule are deleted.\n", set.Retention)
+		if offsite {
+			fmt.Fprintln(out, "Off-site copies are not deleted. Set an expiry rule at your provider.")
+		}
+	}
+	fmt.Fprintln(out, "If a run was missed, it can start now.")
 }
 
 func pushBackup(ctx context.Context, m host.SiteManager, id string, out, errs io.Writer) int {

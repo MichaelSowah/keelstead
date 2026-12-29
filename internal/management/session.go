@@ -363,7 +363,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusInsufficientStorage
 			case "rate_limited", "upload_limit", "check_limit", "check_running":
 				status = http.StatusTooManyRequests
-			case "credential_refused", "credential_exists":
+			case "credential_refused", "credential_exists", "backup_list_full":
 				status = http.StatusConflict
 			case CIUpgradeNeeded, CIAddressChanged, "stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys":
 				status = http.StatusConflict
