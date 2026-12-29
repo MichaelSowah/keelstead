@@ -429,9 +429,14 @@ async function otherSites(lab) {
   await open(at(0), '#deployments/ci')
   await p.getByText('Dockerfile', { exact: true }).waitFor()
   // Older data of the server: one command, and nothing that can be used.
+  // One step at a time: from 33 the command goes to 34, not to the newest.
+  const settings = '**/api/v1/server/settings'
+  const older = (r) => r.fulfill({ json: { version: 'v0.4.7', recovery: 'confirmed', inventorySchema: 33, queueSchema: 7 } })
+  await p.route(settings, older)
   await open(at(3), '#deployments/ci')
   await p.getByText('keelstead inventory upgrade --to=34').first().waitFor()
   await sizes('ci-upgrade', async () => {})
+  await p.unroute(settings, older)
   // Static files have no image.
   await open(at(2), '#deployments')
   await p.getByText('CI deploys an image, and this site has none.').waitFor()
