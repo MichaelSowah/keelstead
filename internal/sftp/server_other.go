@@ -29,6 +29,7 @@ func (server) Apply(_ context.Context, list []Account) (map[string]error, error)
 	return nil, nil
 }
 func (server) EndSite(context.Context, string) error                           { return nil }
+func (server) End(context.Context, string) error                               { return nil }
 func (server) Forget(context.Context, string, string) error                    { return nil }
 func (server) Users(string) (map[string]int, error)                            { return nil, nil }
 func (server) Logins(context.Context, time.Time) (map[string]time.Time, error) { return nil, nil }

@@ -196,7 +196,7 @@ So give each token read access to only what this server needs, choose a long pas
 - **Limits:** 100 MB for each upload and download, 1 MB for an edit, 1 GB, 10,000 files and 32 levels for a copy or a ZIP. The reserve for backups stays free. A ZIP with a path that leads out, a link, or more data than declared is refused as a whole.
 - **Nothing runs in the dashboard.** The content of a file always arrives as plain data for a download. Only a real PNG, JPEG, GIF or WebP is shown as a picture, whatever its name says. SVG and HTML are downloads.
 - **Two people at once:** saving names the version that was opened. If the file changed since then, nothing is written.
-- **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change and every download, without names of files.
+- **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change, every text that was opened and every download when its first part is read, without names of files.
 - **The release is read-only.** It can contain secrets that somebody sent with it. The page shows it only to the operator.
 
 ### SFTP accounts

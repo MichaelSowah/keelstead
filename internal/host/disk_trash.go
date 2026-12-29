@@ -347,7 +347,7 @@ func (d siteDisk) deleteTrash(ctx context.Context, ids []string) (none managemen
 	ctx = context.WithoutCancel(ctx)
 	var gone []string
 	for _, t := range list {
-		err := dropTrash(trash, t.ID, t.Directory)
+		err := dropTrash(trash, t.ID)
 		if err == nil {
 			gone = append(gone, t.ID)
 		}
@@ -362,12 +362,17 @@ func (d siteDisk) deleteTrash(ctx context.Context, ids []string) (none managemen
 	return out.result()
 }
 
-func dropTrash(trash *os.File, id string, folder bool) error {
-	if !folder {
-		return unlinkAt(trash, id, 0)
-	}
+// dropTrash looks at what is there. The site can have swapped it for something
+// else after its row was written.
+func dropTrash(trash *os.File, id string) error {
 	fd := descriptor(trash)
-	err := unix.Renameat(fd, id, fd, away+uuid.NewString())
+	var st unix.Stat_t
+	err := unix.Fstatat(fd, id, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if err == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return unlinkAt(trash, id, 0)
+	} else if err == nil {
+		err = unix.Renameat(fd, id, fd, away+uuid.NewString())
+	}
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
@@ -422,6 +427,7 @@ func (m SiteManager) settleTrash(ctx context.Context, s site.Site, now time.Time
 	}
 	defer dir.Close()
 	var keep, forget []string
+	var wrong []error // One bad entry does not keep the others.
 	rows := map[string]bool{}
 	for _, t := range d.trash {
 		rows[t.ID] = true
@@ -431,18 +437,18 @@ func (m SiteManager) settleTrash(ctx context.Context, s site.Site, now time.Time
 		case sitefiles.CodeOf(err) == sitefiles.NotFound:
 			forget = append(forget, t.ID)
 		case err != nil:
-			return err
+			wrong = append(wrong, err)
 		case t.State == inventory.TrashArriving && t.Reason != "deleted" && d.stillThere(t, there):
 			// It has two names because the new file never came.
-			if err = unlinkAt(dir, t.ID, 0); err != nil {
-				return err
+			if err = unlinkAt(dir, t.ID, 0); err == nil {
+				forget = append(forget, t.ID)
 			}
-			forget = append(forget, t.ID)
+			wrong = append(wrong, err)
 		case old:
-			if err = dropTrash(dir, t.ID, t.Directory); err != nil {
-				return err
+			if err = dropTrash(dir, t.ID); err == nil {
+				forget = append(forget, t.ID)
 			}
-			forget = append(forget, t.ID)
+			wrong = append(wrong, err)
 		case t.State != inventory.TrashKept:
 			keep = append(keep, t.ID)
 		}
@@ -458,8 +464,9 @@ func (m SiteManager) settleTrash(ctx context.Context, s site.Site, now time.Time
 		if isWork || rows[name] || uuid.Validate(name) != nil || unix.Fstatat(descriptor(dir), name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || now.Sub(time.Unix(st.Ctim.Unix())) < trashTime {
 			return nil
 		}
-		return dropTrash(dir, name, st.Mode&unix.S_IFMT == unix.S_IFDIR)
+		return dropTrash(dir, name)
 	})
+	err = errors.Join(append(wrong, err)...)
 	if len(keep)+len(forget) == 0 {
 		return err
 	}

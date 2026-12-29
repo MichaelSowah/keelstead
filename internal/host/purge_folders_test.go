@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"golang.org/x/sys/unix"
+
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -331,6 +333,31 @@ func TestPurgeLargeFolder(t *testing.T) {
 }
 
 // The step removes the folder that was reviewed, and no other one.
+// A link in the uploads does not stop a backup any more, so it must not stop
+// the last step either.
+func TestPurgeUploadsWithLinks(t *testing.T) {
+	x := newGoneLab(t)
+	must(t, x.writeSite(x.domain, func(db *inventory.Store, s site.Site) error { return x.ensureUploads(db, &s, siteUser) }))
+	uploads := filepath.Join(x.dir, "uploads")
+	other := filepath.Join(t.TempDir(), "other")
+	must(t, os.WriteFile(other, []byte("stays"), 0600))
+	put(t, uploads, map[string]string{"a/one.txt": "1"})
+	must(t, os.Symlink(other, filepath.Join(uploads, "a/link")))
+	must(t, os.Link(filepath.Join(uploads, "a/one.txt"), filepath.Join(uploads, "a/two.txt")))
+	must(t, unix.Mkfifo(filepath.Join(uploads, "pipe"), 0600))
+	x.retired(t)
+	id := x.saves(t)
+	if _, err := x.purge.check(t.Context(), x.s.ID, id); err == nil || !strings.Contains(err.Error(), "uploads/a/link") || !strings.Contains(err.Error(), "--waive-backup") {
+		t.Fatal(err)
+	}
+	p, err := x.purge.check(t.Context(), x.s.ID, "waive")
+	must(t, err)
+	_, err = x.purge.confirm(t.Context(), x.s.ID, p.Token, approvePurge)
+	must(t, err)
+	x.has(t, x.dir, false)
+	x.has(t, other, true)
+}
+
 func TestPurgeSwappedFolder(t *testing.T) {
 	x := newGoneLab(t)
 	x.retired(t)

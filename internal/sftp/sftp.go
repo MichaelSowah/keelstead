@@ -187,7 +187,11 @@ func inRanges(text string, n int) bool {
 // account. Before the login the title already has the name.
 func titled(cmdline []byte, name string) bool {
 	title := strings.TrimRight(string(cmdline), "\x00 ")
+	// OpenSSH 9.8 and later have the second name.
 	rest, ok := strings.CutPrefix(title, "sshd: "+name)
+	if !ok {
+		rest, ok = strings.CutPrefix(title, "sshd-session: "+name)
+	}
 	return ok && (rest == "" || rest[0] == ' ' || rest[0] == '@')
 }
 
@@ -220,6 +224,8 @@ type Service interface {
 	Apply(context.Context, []Account) (map[string]error, error)
 	// EndSite ends the connections of a site and takes its folders away.
 	EndSite(ctx context.Context, site string) error
+	// End ends the connections of an account and takes its folders away.
+	End(ctx context.Context, name string) error
 	// Forget ends an account and deletes its user.
 	Forget(ctx context.Context, name, site string) error
 	// Users are the users of a site by name.

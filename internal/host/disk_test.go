@@ -458,6 +458,32 @@ func TestDiskUpload(t *testing.T) {
 	}
 }
 
+// The top folder is not the only one, and a name can start with a dot.
+func TestDiskBelowTheTop(t *testing.T) {
+	x := newDiskLab(t)
+	p := diskPlace{kind: placeUploads}
+	for _, dir := range []string{"photos", "photos/2026", ".well-known", ".well-known/deep"} {
+		x.write(x.uploads+"/"+dir+"/note.txt", "one")
+		_, err := x.upload(management.DiskInput{To: p.id(dir), Name: "new.txt", How: "new"}, []byte("new"))
+		must(t, err)
+		x.reads(x.uploads+"/"+dir+"/new.txt", "new")
+		note := x.list(p.id(dir))["note.txt"]
+		_, err = x.upload(management.DiskInput{To: note.Parent, ID: note.ID, Version: note.Version, How: "edit"}, []byte("two"))
+		must(t, err)
+		x.reads(x.uploads+"/"+dir+"/note.txt", "two")
+	}
+	x.write(x.uploads+"/.cache/a.txt", "a")
+	x.write(x.uploads+"/cache/b.txt", "b")
+	var task management.DiskTask
+	must(t, x.ask(management.DiskCompress, management.DiskInput{IDs: []string{p.id(".cache/a.txt")}, To: p.id(".cache"), Name: "z.zip"}, &task))
+	x.wait(task.ID)
+	must(t, x.ask(management.DiskExtract, management.DiskInput{ID: p.id(".cache/z.zip")}, &task))
+	if task = x.wait(task.ID); task.State != "done" || task.Folder != p.id(".cache") {
+		t.Fatalf("%+v", task)
+	}
+	x.reads(x.uploads+"/.cache/z/a.txt", "a")
+}
+
 func TestDiskEdit(t *testing.T) {
 	x := newDiskLab(t)
 	uploads := x.place("uploads")
@@ -684,6 +710,34 @@ func TestDiskTrashEnds(t *testing.T) {
 	x.settleDisks(t.Context(), time.Now().Add(31*24*time.Hour))
 	if names, _ := os.ReadDir(dir); len(x.trash()) != 0 || len(names) != 0 {
 		t.Fatal(x.trash(), names)
+	}
+}
+
+// The site can swap a file for a folder just before it goes to the trash.
+func TestDiskTrashSwapped(t *testing.T) {
+	x := newDiskLab(t)
+	p := diskPlace{kind: placeUploads}
+	swapped := func(name string) {
+		t.Helper()
+		x.write(x.uploads+"/"+name, "file")
+		diskCheckpoint = func(at string) error {
+			if at == "recorded" {
+				must(t, os.Remove(x.uploads+"/"+name))
+				x.write(x.uploads+"/"+name+"/inside.txt", "folder")
+			}
+			return nil
+		}
+		defer func() { diskCheckpoint = func(string) error { return nil } }()
+		must(t, x.ask(management.DiskTrash, management.DiskInput{IDs: []string{p.id(name)}}, nil))
+	}
+	swapped("a")
+	must(t, x.ask(management.DiskEmpty, management.DiskInput{}, nil))
+	swapped("b")
+	x.write(x.uploads+"/c", "file")
+	must(t, x.ask(management.DiskTrash, management.DiskInput{IDs: []string{p.id("c")}}, nil))
+	x.settleDisks(t.Context(), time.Now().Add(31*24*time.Hour))
+	if l := x.trash(); len(l) != 0 {
+		t.Fatal(l)
 	}
 }
 

@@ -187,6 +187,8 @@ func (s server) EndSite(ctx context.Context, site string) error {
 	return err
 }
 
+func (server) End(ctx context.Context, name string) error { return end(ctx, name) }
+
 func (server) Forget(ctx context.Context, name, site string) error {
 	p, there, err := user(ctx, name)
 	if err != nil {

@@ -40,6 +40,7 @@ func TestPeople(t *testing.T) {
 func TestTitled(t *testing.T) {
 	for title, want := range map[string]bool{
 		"sshd: media [priv]": true, "sshd: media@internal-sftp\x00\x00": true, "sshd: media@notty": true, "sshd: media": true, "sshd: media [net]": true,
+		"sshd-session: media [priv]": true, "sshd-session: media@internal-sftp": true, "sshd-session: media-2": false,
 		"sshd: media-2 [priv]": false, "sshd: unknown [priv]": false, "sshd: /usr/sbin/sshd -D -e -f x [listener] 0 of 20-60 startups": false,
 		"sshd: [accepted]": false, "": false, "vim sshd: media": false,
 	} {

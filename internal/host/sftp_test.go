@@ -28,16 +28,17 @@ import (
 // fakeSFTP is a server that does what it is told. The real one is tested in
 // package sftp, and with these accounts in TestSFTPServer.
 type fakeSFTP struct {
-	lock   sync.Mutex
-	mu     sync.Mutex
-	users  map[string]string // The site and the number of each.
-	on     map[string]string // What each account sees.
-	taken  []string
-	ended  []string
-	broken map[string]error
-	fail   error
-	logins map[string]time.Time
-	lists  int
+	lock      sync.Mutex
+	mu        sync.Mutex
+	users     map[string]string // The site and the number of each.
+	on        map[string]string // What each account sees.
+	taken     []string
+	ended     []string
+	broken    map[string]error
+	fail      error
+	cannotEnd error
+	logins    map[string]time.Time
+	lists     int
 }
 
 func (f *fakeSFTP) Lock(context.Context) (func(), error) { f.lock.Lock(); return f.lock.Unlock, nil }
@@ -94,6 +95,14 @@ func (f *fakeSFTP) EndSite(_ context.Context, id string) error {
 		}
 	}
 	return nil
+}
+func (f *fakeSFTP) End(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cannotEnd == nil {
+		delete(f.on, name)
+	}
+	return f.cannotEnd
 }
 func (f *fakeSFTP) Forget(_ context.Context, name, id string) error {
 	f.mu.Lock()
@@ -345,6 +354,27 @@ func TestSFTPUndone(t *testing.T) {
 	x.f.fail = errors.New("no systemd")
 	fails(management.StartSFTP, management.SFTPInput{Username: "media"}, "sftp_failed")
 	if x.row("media").On {
+		t.Fatal("on")
+	}
+}
+
+// An account can be taken away also while the service has a problem.
+func TestSFTPEndsWithoutTheService(t *testing.T) {
+	x := newSFTPLab(t)
+	for _, name := range []string{"media", "photos", "third"} {
+		x.do(management.AddSFTP, account(name, "Laptop", "/uploads", 0))
+	}
+	x.f.fail = sftp.PortTaken
+	must(t, x.now1(management.StopSFTP, management.SFTPInput{Username: "media"}))
+	must(t, x.now1(management.RemoveSFTP, management.SFTPInput{Username: "media"}))
+	must(t, x.now1(management.RemoveSFTP, management.SFTPInput{Username: "photos"}))
+	if p := x.page(); len(p.Rows) != 1 || p.Problem != "sftp_port_taken" || x.f.users["media"]+x.f.users["photos"] != "" {
+		t.Fatalf("%+v", p)
+	}
+	x.f.cannotEnd = errors.New("still connected")
+	sftpRefused(t, x.now1(management.StopSFTP, management.SFTPInput{Username: "third"}), "sftp_failed", "")
+	sftpRefused(t, x.now1(management.RemoveSFTP, management.SFTPInput{Username: "third"}), "sftp_failed", "")
+	if x.row("third").On {
 		t.Fatal("on")
 	}
 }

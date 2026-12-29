@@ -567,12 +567,24 @@ func (m SiteManager) stopSFTP(ctx context.Context, id, name string) error {
 	if err := m.atOnce(ctx, func(db *inventory.Store) error { return db.StopSFTP(id, name) }); err != nil {
 		return err
 	}
-	wrong, err := m.syncSFTP(ctx)
-	if e := wrong[name]; e != nil {
-		return errors.Join(sftp.Failed, e)
+	if err := m.endAccount(ctx, name); err != nil {
+		return err
 	}
-	// Others can have a problem of their own. This account is over.
-	if users, e := m.sftp().Users(id); err != nil && (e != nil || users[name] != 0) {
+	// The service or another account can have a problem of its own, which the
+	// page names. This account is over.
+	_, _ = m.syncSFTP(ctx)
+	return nil
+}
+
+func (m SiteManager) endAccount(ctx context.Context, name string) error {
+	wait, cancel := context.WithTimeout(ctx, sftpWait)
+	defer cancel()
+	done, err := m.sftp().Lock(wait)
+	if err != nil {
+		return errors.Join(sftp.Failed, err)
+	}
+	defer done()
+	if err = m.sftp().End(wait, name); err != nil {
 		return errors.Join(sftp.Failed, err)
 	}
 	return nil

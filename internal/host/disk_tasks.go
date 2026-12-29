@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -310,7 +311,7 @@ func (d siteDisk) beginUpload(ctx context.Context, in management.DiskInput) (non
 		if at, rel, err = d.writableAt(in.ID); err != nil {
 			return none, err
 		}
-		if name = path.Base(rel); rel == "" || at.id(strings.TrimPrefix(path.Dir(rel), ".")) != in.To {
+		if name = path.Base(rel); rel == "" || at.id(aboveOf(rel)) != in.To {
 			return none, agent.Refusal("invalid")
 		}
 		limit = management.MaxDiskText
@@ -335,7 +336,7 @@ func (d siteDisk) beginUpload(ctx context.Context, in management.DiskInput) (non
 	case in.How == management.HowEdit && old.Version != in.Version:
 		return none, &sitefiles.Refusal{Code: sitefiles.Changed, Name: []byte(name)}
 	}
-	if room, err := freeRoom(ctx, dir.Name()); err != nil {
+	if room, err := freeRoom(ctx, filepath.Join(d.host.sites, d.site.ApplicationID, d.site.ID)); err != nil {
 		return none, err
 	} else if room < in.Size {
 		return none, &sitefiles.Refusal{Code: sitefiles.DiskFull, Limit: room, Found: in.Size}
@@ -366,6 +367,14 @@ func (d siteDisk) beginUpload(ctx context.Context, in management.DiskInput) (non
 }
 
 // freeRoom is what files can take until only the reserve for backups is left.
+// aboveOf is the folder of an entry inside its place, or empty for the top.
+func aboveOf(rel string) string {
+	if dir := path.Dir(rel); dir != "." {
+		return dir
+	}
+	return ""
+}
+
 func freeRoom(ctx context.Context, dir string) (int64, error) {
 	free, err := backup.Room(ctx, dir)
 	return int64(min(free, 1<<62)), err
@@ -532,7 +541,7 @@ func (d siteDisk) beginWork(ctx context.Context, verb string, in management.Disk
 		if len(base) < 5 || !strings.EqualFold(path.Ext(base), ".zip") {
 			return none, &sitefiles.Refusal{Code: sitefiles.BadArchive, Reason: sitefiles.BadFormat, Name: []byte(base)}
 		}
-		j.name, j.folder = base[:len(base)-4], strings.TrimPrefix(path.Dir(rel), ".")
+		j.name, j.folder = base[:len(base)-4], aboveOf(rel)
 		j.sources = []workSource{{j.to, sitefiles.Batch{Paths: []string{rel}}}}
 	} else {
 		if j.to, j.folder, err = d.writableAt(in.To); err != nil {

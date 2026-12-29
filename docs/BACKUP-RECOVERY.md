@@ -221,7 +221,7 @@ Starting with `v0.2.2-dev`, manual, scheduled and pre-promotion backups tolerate
 
 Keelstead copies each file into an unlinked temporary file in the private backup directory. It rechecks the name, file identity, size, ownership, permissions and timestamps before writing that version to the encrypted archive. It reopens a changed file up to twice more.
 
-**Changed in v0.4.7:** a file that moves away, keeps changing or is a link no longer stops the backup. The archive has everything else, and the receipt, the terminal and the dashboard name what is missing, as for kept folders. Such a backup does not count as proof when you delete the site for good. Before v0.4.7 one such file failed the capture of the whole site.
+**Changed in v0.4.7:** a file that moves away, keeps changing or is a link no longer stops the backup. The archive has everything else, and the receipt, the terminal and the dashboard name what is missing, as for kept folders. One case has no name: a file that moves into a folder that was already read is not in that backup. Such a backup does not count as proof when you delete the site for good. Before v0.4.7 one such file failed the capture of the whole site.
 
 The trash of a site is in no backup and no staging copy. After a restore it is empty.
 

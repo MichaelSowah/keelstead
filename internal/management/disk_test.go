@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,6 +118,22 @@ func TestDiskMode(t *testing.T) {
 	for text, want := range map[string]int{"0750": 0750, "0000": 0, "0777": 0777, "750": -1, "1777": -1, "0888": -1, "+750": -1, "": -1} {
 		if got, ok := ParseDiskMode(text); ok != (want >= 0) || ok && int(got) != want {
 			t.Error(text, got, ok)
+		}
+	}
+}
+
+// The audit page leaves out what it does not know.
+func TestDiskEvents(t *testing.T) {
+	events := []string{"disk.open", "disk.download"}
+	for verb := range diskFields {
+		// An upload has one event, when it begins.
+		if !DiskReads(verb) && !slices.Contains([]string{DiskFinish, DiskCancel, DiskClear}, verb) {
+			events = append(events, "disk."+verb)
+		}
+	}
+	for _, event := range events {
+		if !AuditEvents[event] {
+			t.Error(event)
 		}
 	}
 }

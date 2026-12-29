@@ -363,6 +363,20 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 	if t.app != "" && z.site.Schema >= inventory.FilesSchemaVersion && folderStores[rel] != "" {
 		return z.store(ctx, t, f, rel, ancestors)
 	}
+	if t.app != "" && rel == "uploads" && !z.proof {
+		// Nothing is compared, so a link in it does not matter. A removal that
+		// an earlier version began goes on with each file.
+		a, err := t.folderAction(f, rel, ancestors, "the uploads")
+		if err != nil {
+			return err
+		}
+		if z.left == nil || slices.Contains(z.left, a.step) {
+			if !z.collect {
+				z.files = append(z.files, a)
+			}
+			return nil
+		}
+	}
 	var content string
 	var holes *backup.Entry
 	// JSON has no other bytes than UTF-8, and two names must not look the same.
@@ -401,6 +415,9 @@ func (z *purgeFiles) walk(ctx context.Context, t purgeTree, f *os.File, rel stri
 		parents := append(slices.Clip(ancestors), id)
 		for _, name := range names {
 			child, e := inspect.Child(f, name)
+			if e != nil && t.kind == "uploads" && rel != "" && z.proof {
+				return fmt.Errorf("no backup has all of the uploads: %q: %w. Save what you need yourself and use --waive-backup", filepath.Join(rel, name), e)
+			}
 			if e != nil {
 				return e
 			}

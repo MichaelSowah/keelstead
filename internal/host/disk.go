@@ -298,7 +298,11 @@ func (m SiteManager) ManagementDisk(ctx context.Context, id, verb string, in man
 	case management.DiskFolders:
 		out.Value, err = d.directories(ctx)
 	case management.DiskOpen:
-		out.Value, err = d.open(ctx, in.ID)
+		var f management.DiskFile
+		if f, err = d.open(ctx, in.ID); f.Text != nil {
+			out.Event = "disk.open"
+		}
+		out.Value = f
 	case management.DiskRead:
 		if out.Data, err = d.read(ctx, in); err == nil && in.At == 0 {
 			out.Event = "disk.download"
@@ -312,7 +316,11 @@ func (m SiteManager) ManagementDisk(ctx context.Context, id, verb string, in man
 	case management.DiskLook:
 		out.Value, err = d.look(ctx, in.IDs)
 	case management.DiskOld:
-		out.Value, err = d.oldText(in.ID)
+		var old management.DiskOldText
+		if old, err = d.oldText(in.ID); old.Text != nil {
+			out.Event = "disk.open"
+		}
+		out.Value = old
 	case management.DiskCancel:
 		out.Value, err = d.disks().stop(id, in.Task)
 	case management.DiskClear:
