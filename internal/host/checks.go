@@ -37,7 +37,9 @@ import (
 
 const (
 	checkPrefix = "check-"
-	// maxChecks is how many can go on at once on the server.
+	// maxChecks is how many can go on at once on the server, without the one of
+	// CI. That one starts only while the dashboard does not use both, and the
+	// dashboard never waits for it. So for a short time there can be three.
 	maxChecks  = 2
 	defaultPHP = "8.5"
 )
@@ -83,6 +85,8 @@ func (r checkRecord) name() string {
 	}
 	return r.View.File
 }
+
+func (r checkRecord) ci() bool { return r.Origin == "ci" }
 
 // checkOrder is what somebody asked for, with the facts of the site.
 type checkOrder struct {
@@ -410,16 +414,19 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	if err != nil {
 		return nil, err
 	}
-	going := 0
+	going, same := 0, 0 // All, and those that also come from CI or also do not.
 	for _, c := range all {
 		if !c.live || c.rec.View.State != "running" {
 			continue // A finished one can be held for a new site.
 		}
-		if going++; o.site.ID != "" && c.rec.View.Site == o.site.ID {
+		if going++; c.rec.ci() != o.rec.ci() {
+			continue
+		}
+		if same++; o.site.ID != "" && c.rec.View.Site == o.site.ID {
 			return nil, agent.Refusal("check_running")
 		}
 	}
-	if going >= maxChecks {
+	if same >= maxChecks || o.rec.ci() && (same > 0 || going >= maxChecks) {
 		return nil, agent.Refusal("check_limit")
 	}
 	now := time.Now().UTC()

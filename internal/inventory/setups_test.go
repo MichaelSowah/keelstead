@@ -39,6 +39,9 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= FilesSchemaVersion {
 		workerCheck(t, s.UpgradeFilesSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= CISchemaVersion {
+		workerCheck(t, s.UpgradeCISchema(t.Context(), uuid.NewString()))
+	}
 	return s, path, old
 }
 

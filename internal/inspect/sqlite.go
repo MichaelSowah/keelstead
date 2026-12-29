@@ -79,6 +79,15 @@ var errSidecar = errors.New("database sidecar present; retry after work settles"
 // Longer than the agent waits for a lock on its queue.
 const settleTime = 5 * time.Second
 
+type atOnceKey struct{}
+
+// AtOnce is for those who look for a journal on purpose: the status, the check and
+// the confirmation of a permanent removal, and the recovery of the inventory. For
+// them Snapshot refuses one at its beginning without a wait. Everybody else waits
+// up to settleTime, also the first look at a retired site, the list of these sites
+// and the export of the audit log. They change nothing.
+func AtOnce(ctx context.Context) context.Context { return context.WithValue(ctx, atOnceKey{}, true) }
+
 // Both production files use rollback journals. A read-only SQLite handle
 // alone can still create WAL sidecars. Reject WAL headers and recovery files
 // before SQLite opens the database in its private, root-owned directory.
@@ -114,9 +123,31 @@ func checkFile(path string, identity *unix.Stat_t) error {
 	return nil
 }
 
+// settledFile gives a journal a short time to go away. Every other refusal comes
+// at once.
+func settledFile(ctx context.Context, path string, identity *unix.Stat_t) error {
+	settled, stop := context.WithTimeout(ctx, settleTime)
+	defer stop()
+	for {
+		err := checkFile(path, identity)
+		if !errors.Is(err, errSidecar) || settled.Err() != nil {
+			return err
+		}
+		select {
+		case <-settled.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 func Snapshot(ctx context.Context, path string, read func(Reader, int) error) error {
 	var before, after unix.Stat_t
-	if err := checkFile(path, &before); err != nil {
+	first := settledFile
+	if ctx.Value(atOnceKey{}) != nil {
+		first = func(_ context.Context, path string, identity *unix.Stat_t) error { return checkFile(path, identity) }
+	}
+	// A program may be ending a write right now.
+	if err := first(ctx, path, &before); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=temp_store(MEMORY)&_pragma=trusted_schema(OFF)&_pragma=busy_timeout(1500)"}
@@ -147,18 +178,10 @@ func Snapshot(ctx context.Context, path string, read func(Reader, int) error) er
 	// Another program may have begun to write while read held this
 	// transaction. It could not finish before now, and read may have made a
 	// one-way change in another file. Only a journal that stays is a problem.
-	settled, stop := context.WithTimeout(ctx, settleTime)
-	defer stop()
-	for err = checkFile(path, &after); errors.Is(err, errSidecar) && settled.Err() == nil; err = checkFile(path, &after) {
-		select {
-		case <-settled.Done():
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
-	// A replacement with the same schema is still a different inventory.
-	if err != nil {
+	if err = settledFile(ctx, path, &after); err != nil {
 		return err
 	}
+	// A replacement with the same schema is still a different inventory.
 	if before.Dev != after.Dev || before.Ino != after.Ino {
 		return errors.New("database replaced during inspection")
 	}

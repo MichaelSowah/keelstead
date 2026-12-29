@@ -99,7 +99,8 @@ func TestCIScopeAndLostReply(t *testing.T) {
 	}
 	after, err := m.CIStatus(g)
 	must(t, err)
-	if result != after {
+	// The address tells the workflow that it has the key of this site.
+	if result != after || after.Domain != domain {
 		t.Fatal("readback after lost acknowledgement", after)
 	}
 	reject(g, image, 0)

@@ -125,6 +125,7 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		return c, err
 	}
 	r.Names = r.Names || names
+	r = item.Inherit(r)
 	if r.Serving, err = s.serve(item, r.Serving); err != nil {
 		return c, err
 	}
@@ -162,6 +163,15 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	if actor != "" {
 		if _, err = tx.Exec("INSERT INTO ci_requests(job_id,actor,mode) VALUES(?,?,?)", id, actor, mode); err != nil {
 			return c, err
+		}
+		if err = useCIKey(tx, item.ID, actor); err != nil {
+			return c, err
+		}
+		if s.request != "" {
+			// Only a job of the agent has a request. It is what CI sent.
+			if err = change(tx, "UPDATE ci_files SET job_id=? WHERE id=? AND site_id=? AND fingerprint=? AND state='running'", id, s.request, item.ID, actor); err != nil {
+				return c, err
+			}
 		}
 	}
 	if item.Config > 0 {

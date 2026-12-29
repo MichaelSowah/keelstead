@@ -13,6 +13,8 @@ import (
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
 // The two backup triggers participate in the request's own SQLite statement.
@@ -63,6 +65,13 @@ func record(ctx context.Context, db executor, actor, event, id string) error {
 	return err
 }
 
+// Event records a change that root made in the terminal. fingerprint names the
+// key of CI that it is about. See auditRow.name.
+func (a *Admin) Event(ctx context.Context, event, target, fingerprint string) error {
+	_, err := a.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,?,?,?,'success')", localActor, event, target, fingerprint)
+	return err
+}
+
 func denialAt(ctx context.Context, db executor, reason string, now time.Time) error {
 	reason = denialReason(reason)
 	_, err := db.ExecContext(ctx, `INSERT INTO denials(minute,reason,total) VALUES(?,?,1)
@@ -80,6 +89,16 @@ type auditRow struct {
 	Job      string `json:"jobId,omitempty"`
 	Outcome  string `json:"outcome"`
 	Count    int    `json:"count,omitempty"`
+	// Fingerprint names a key of CI, as the page shows it.
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// name takes the key out of the column for the request. Entries about a key of
+// CI keep its fingerprint there, which no ID of a request looks like.
+func (r *auditRow) name() {
+	if site.Fingerprint(r.Request) {
+		r.Fingerprint, r.Request = sshkeys.Display(r.Request), r.Job
+	}
 }
 
 // Page through a fixed upper bound. Never keep a read transaction open
@@ -106,6 +125,10 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 				if err = rows.Scan(&last, &stamp, &r.Actor, &r.Event, &r.Target, &r.Revision, &r.Request, &r.Job, &r.Outcome, &r.Count); err != nil {
 					rows.Close()
 					return err
+				}
+				r.name()
+				if r.Actor == CIActor {
+					r.Actor = "ci"
 				}
 				r.Time = time.Unix(stamp, 0).UTC().Format(time.RFC3339)
 				batch = append(batch, r)
@@ -141,13 +164,13 @@ var auditOutcome = regexp.MustCompile(`^[a-z_]{1,32}$`)
 
 // auditEvents reads the newest recorded events and refused requests for the
 // dashboard. Only codes, times, revisions and IDs leave: the operator's ID
-// becomes "operator", the local CLI "server". Unknown events are left out;
+// becomes "operator", CI "ci", the local CLI "server". Unknown events are left out;
 // an unexpected outcome becomes "other".
 func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditEvent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
-  SELECT at,seq,actor,event,target,revision,request,outcome,0 FROM audit WHERE at>unixepoch()-7776000
+  SELECT at,seq,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE at>unixepoch()-7776000
   UNION ALL
-  SELECT minute*60,rowid,'anonymous','denial','',0,'',reason,total FROM denials WHERE minute>unixepoch()/60-1440
+  SELECT minute*60,rowid,'anonymous','denial','',0,'','',reason,total FROM denials WHERE minute>unixepoch()/60-1440
  ) ORDER BY 1 DESC,2 DESC LIMIT ?`, limit*2)
 	if err != nil {
 		return nil, err
@@ -158,9 +181,12 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 		var e management.AuditEvent
 		var at, seq int64
 		var actor string
-		if err = rows.Scan(&at, &seq, &actor, &e.Event, &e.Target, &e.Revision, &e.Job, &e.Outcome, &e.Count); err != nil {
+		var r auditRow
+		if err = rows.Scan(&at, &seq, &actor, &e.Event, &e.Target, &e.Revision, &r.Request, &r.Job, &e.Outcome, &e.Count); err != nil {
 			return nil, err
 		}
+		r.name()
+		e.Job, e.Fingerprint = r.Request, r.Fingerprint
 		if !management.AuditEvents[e.Event] || len(out) == limit {
 			continue
 		}
@@ -169,6 +195,8 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 			e.Actor = "server"
 		case actor == "anonymous":
 			e.Actor = "anonymous"
+		case actor == CIActor:
+			e.Actor = "ci"
 		case backup.ValidID(actor):
 			e.Actor = "operator"
 		default:

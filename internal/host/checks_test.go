@@ -141,6 +141,70 @@ var project = map[string]string{
 	"package.json": `{"scripts":{"build":"vite build"}}`, ".gitmodules": "x", "big.bin": "version https://git-lfs.github.com/spec/v1\n",
 }
 
+// The form can still name every folder after the check, so the answer has all
+// that the image could start from.
+func TestCheckNamesStartFolders(t *testing.T) {
+	x := newSourceLab(t)
+	starts := func(c management.FileCheck) string {
+		t.Helper()
+		if c.State != "ready" || c.Start == nil {
+			t.Fatalf("%+v %+v", c, c.Refusal)
+		}
+		return strings.Join(c.Start.Folders, " ") + fmt.Sprint(" to ", c.Start.Levels)
+	}
+	zipped := func(files map[string]string) string {
+		t.Helper()
+		return starts(x.checked(t, "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files))}))
+	}
+	many := map[string]string{"index.php": "x", "web/index.php": "x"}
+	for i := range maxStarts {
+		many[fmt.Sprintf("plugins/p%d/index.php", i)] = "x"
+	}
+	for _, c := range []struct {
+		name, want string
+		files      map[string]string
+	}{
+		{"there", "public to 8", map[string]string{"public/index.php": "x", "readme.md": "x"}},
+		{"nowhere", " to 8", map[string]string{"public/start.php": "x", "readme.md": "x"}},
+		{"another spelling", " to 8", map[string]string{"public/Index.php": "x", "readme.md": "x"}},
+		{"one folder around the project", ". public to 8", map[string]string{"shop/index.php": "x", "shop/public/index.php": "x"}},
+		{"two folders", "shop/public to 8", map[string]string{"shop/public/index.php": "x", "notes/readme.md": "x"}},
+		// Nobody can enter these.
+		{"names that a site cannot serve", " to 8", map[string]string{"my shop/index.php": "x", ".hidden/index.php": "x", "a/b/c/d/e/f/g/h/i/index.php": "x"}},
+		{"too many", ". web to 1", many},
+	} {
+		if got := zipped(c.files); got != c.want {
+			t.Error(c.name, got)
+		}
+	}
+
+	x.hub.Repo("acme/shop", false)
+	x.hub.Push("acme/shop", "one", map[string]string{"api/public/index.php": "x", "readme.md": "x"})
+	for folder, want := range map[string]string{"": "api/public to 8", "api": "public to 8"} {
+		if got := starts(x.checked(t, "", management.CheckInput{Source: "git", Repository: "acme/shop", Folder: folder})); got != want {
+			t.Error(folder, got)
+		}
+	}
+	// Composer is done by then. Nothing else adds a program before the start.
+	x.tools.packages.install = func(_ context.Context, d *tree.Draft, _ packageRequest, _ func(string)) (packageReport, error) {
+		return packageReport{Count: 1}, d.File("vendor/acme/app/web/index.php", false, 1, strings.NewReader("x"))
+	}
+	if got := zipped(map[string]string{"composer.json": "{}", "composer.lock": "{}"}); got != "vendor/acme/app/web to 8" {
+		t.Error("with packages", got)
+	}
+	// The page of a site that exists has no field for its folders.
+	if c := x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, project))}); c.State != "ready" || c.Start != nil {
+		t.Fatalf("%+v", c)
+	}
+	raw, err := json.Marshal(management.FileCheck{Start: &management.StartFolders{Folders: []string{}, Levels: 8}})
+	if err != nil || !bytes.Contains(raw, []byte(`"startFolders":{"folders":[],"levels":8}`)) {
+		t.Fatal(string(raw), err)
+	}
+	if raw, _ = json.Marshal(management.FileCheck{}); bytes.Contains(raw, []byte("startFolders")) {
+		t.Fatal(string(raw))
+	}
+}
+
 func TestCheckOfACommit(t *testing.T) {
 	x := newSourceLab(t)
 	x.hub.Repo("acme/shop", true)

@@ -77,7 +77,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
+	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -198,6 +198,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return res, nil
 		}
 		res.Code = r.Action
+	case management.CIAccessRead, management.CIKeysRead:
+		res, err = a.ciRead(ctx, r)
 	case "commands":
 		res.Commands, err = commandState(ctx, reader, r.Target)
 	case "folders":
@@ -371,7 +373,7 @@ type UpdateReader interface {
 	ManagementUpdate(ctx context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error)
 }
 type SetupReader interface {
-	ManagementSetup(ctx context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, error)
+	ManagementSetup(ctx context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, string, error)
 }
 
 // SaveReader reads the stages of a request that saves a variable and restarts.
@@ -383,6 +385,11 @@ type SaveReader interface {
 // online, and where or why a new version of any request failed.
 type RuntimeReader interface {
 	ManagementRuntime(ctx context.Context, id string) (revision int64, tried management.Failure, err error)
+}
+
+// PushReader tells what CI sent for a job and why it did not go online.
+type PushReader interface {
+	ManagementPush(ctx context.Context, id string) (*management.CIPush, error)
 }
 
 // migratedNotSwitched is what the host reports for a promotion that ended
@@ -452,6 +459,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			return nil, e
 		}
 	}
+	if lookup, ok := reader.(PushReader); ok && active && h.actor == CIActor {
+		if out.Push, err = lookup.ManagementPush(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	if h.actor != localActor && runnableAction(h.operation) {
 		var result string
 		if err = q.store.db.QueryRowContext(ctx, "SELECT outcome FROM api_actions WHERE job=?", id).Scan(&result); err != nil {
@@ -490,7 +502,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
-				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
+				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "commands_finished", "stopped_key", "commands_off", "backup_missing", "copy_not_ready", "migration_doubt", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
 				"domain_failed", "needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed", "draft_changed", "route_failed", "rule_health":
 				out.ResultCode = reason
 			}
@@ -594,7 +606,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if code == "failed" {
 			code = ""
 		}
-		if out.Stages, out.Next, err = lookup.ManagementSetup(ctx, id, h.environment, form, h.state, code); err != nil {
+		if out.Stages, out.Next, out.FilesFrom, err = lookup.ManagementSetup(ctx, id, h.environment, form, h.state, code); err != nil {
 			return nil, err
 		}
 		if h.operation == "setup-continue" {

@@ -313,6 +313,21 @@ func (l layout) dropTemporary(s site.Site, version string) {
 	}
 }
 
+// emptyTemporary removes what uploads left in the folder of a version whose
+// container is about to start again. The folder stays, because the container
+// has it. What it does not remove in time, keepUploadsShort does.
+func (l layout) emptyTemporary(ctx context.Context, s site.Site) error {
+	dir, err := inspect.Open(filepath.Join(l.sites, s.ApplicationID, s.ID, temporaries, s.Candidate.ID))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	short, cancel := context.WithTimeout(ctx, removeBudget)
+	defer cancel()
+	return later(ctx, emptyTree(short, dir))
+}
+
 // sweepVersions puts away what a program left that stopped while it got a version
 // ready: temporary folders that no container has, and drafts. The caller has the
 // writer lock, and has ended the commands that nobody waits for. What a site
@@ -387,7 +402,18 @@ func (m SiteManager) sweepLeft(ctx context.Context, db *inventory.Store, h inven
 	if err := m.sweepFolderChecks(ctx, db, h, busy); err != nil {
 		return err
 	}
-	return m.sweepVersions(ctx, db, h, busy)
+	if err := m.sweepVersions(ctx, db, h, busy); err != nil {
+		return err
+	}
+	list, err := withUploads(db, h)
+	if err != nil {
+		return err
+	}
+	// A leftover, or a container that somebody changed, must not stop a repair.
+	walks := sweepWalks{}
+	defer walks.keep(nil)
+	_ = m.sweepUsed(ctx, list, time.Now(), walks)
+	return nil
 }
 
 func visitorFiles(addresses []string) string {
@@ -404,14 +430,19 @@ func visitorFiles(addresses []string) string {
 
 // madeKey names the folders per version. They belong to the files, the image
 // and the variables that the container really gets, because a cache can hold
-// any of them. The key of the server hides the values.
+// any of them, and to its PHP settings, which can change what a command writes.
+// The key of the server hides the values.
 func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
 		return "", err
 	}
 	slices.Sort(env)
-	data, err := json.Marshal([]any{c.Tree.Files, c.Image, c.Folder, c.Tree.Folders, c.Tree.Commands, env})
+	parts := []any{c.Tree.Files, c.Image, c.Folder, c.Tree.Folders, c.Tree.Commands, env}
+	if c.Tree.PHP != "" { // Other versions keep the key they had.
+		parts = append(parts, c.Tree.PHP)
+	}
+	data, err := json.Marshal(parts)
 	if err != nil {
 		return "", err
 	}
@@ -422,13 +453,14 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 }
 
 // addition is the one place where a version gets more than its code and its
-// writable folders: a read-only file, variables and a temporary folder. Nothing
-// adds anything in v0.4.5. The PHP settings of v0.4.6 return a site.Addition.
+// writable folders: a read-only file, variables and a temporary folder. These
+// are its PHP settings.
 func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, err error) {
-	if m.tools.additions == nil {
-		return
+	add := phpAddition
+	if m.tools.additions != nil {
+		add = m.tools.additions
 	}
-	if a, err = m.tools.additions(s, c); err == nil {
+	if a, err = add(s, c); err == nil {
 		err = a.Validate()
 	}
 	return

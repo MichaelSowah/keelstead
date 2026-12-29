@@ -92,7 +92,7 @@ func TestSnapshotReadOnly(t *testing.T) {
 		if e = os.WriteFile(p+ext, []byte("preserve"), 0600); e != nil {
 			t.Fatal(e)
 		}
-		if Snapshot(t.Context(), p, noop) == nil {
+		if Snapshot(AtOnce(t.Context()), p, noop) == nil {
 			t.Fatal(ext)
 		}
 		if x, _ := os.ReadFile(p + ext); string(x) != "preserve" {
@@ -175,5 +175,80 @@ func TestSnapshotWriterBehind(t *testing.T) {
 	}
 	if err = os.Remove(p + "-journal"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A write that is just ending when a reader comes is no reason to refuse. A
+// journal that stays is, after a while.
+func TestSnapshotWriterAhead(t *testing.T) {
+	testutil.RequireInspector(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("CREATE TABLE t(v)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(p, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("INSERT INTO t VALUES(1)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(p + "-journal"); err != nil {
+		t.Fatal(err)
+	}
+	noop := func(Reader, int) error { return nil }
+	begun := time.Now()
+	if err = Snapshot(AtOnce(t.Context()), p, noop); !errors.Is(err, errSidecar) || time.Since(begun) > time.Second {
+		t.Fatal(err, time.Since(begun))
+	}
+	wrote := make(chan error, 1)
+	go func() { time.Sleep(200 * time.Millisecond); wrote <- tx.Commit() }()
+	rows := 0
+	err = Snapshot(t.Context(), p, func(r Reader, _ int) error {
+		return r.QueryRowContext(t.Context(), "SELECT count(*) FROM t").Scan(&rows)
+	})
+	if e := <-wrote; err != nil || e != nil || rows != 1 {
+		t.Fatal(err, e, rows)
+	}
+
+	const want = "db: database sidecar present; retry after work settles"
+	if err = os.WriteFile(p+"-journal", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	begun = time.Now()
+	if err = Snapshot(ctx, p, noop); err == nil || err.Error() != want || time.Since(begun) > 2*time.Second {
+		t.Fatal(err, time.Since(begun))
+	}
+	begun = time.Now()
+	if err = Snapshot(t.Context(), p, noop); err == nil || err.Error() != want || time.Since(begun) < settleTime || time.Since(begun) > 2*settleTime {
+		t.Fatal(err, time.Since(begun))
+	}
+	// Nothing else gets better with time.
+	if err = os.Remove(p + "-journal"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(p, 0644); err != nil {
+		t.Fatal(err)
+	}
+	begun = time.Now()
+	if err = Snapshot(t.Context(), p, noop); err == nil || errors.Is(err, errSidecar) || time.Since(begun) > time.Second {
+		t.Fatal(err, time.Since(begun))
 	}
 }

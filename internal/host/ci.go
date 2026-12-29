@@ -17,7 +17,12 @@ import (
 
 // Grant is fixed by the server's authorized_keys entry. CI supplies only
 // the expected revision and the image, never a site, visibility or command.
-type Grant struct{ Domain, SiteID, Mode, Actor string }
+// The line of an old key says it all. The line of a Listed one names only the
+// site and the key, and the rest is looked up.
+type Grant struct {
+	Domain, SiteID, Mode, Actor string
+	Listed                      bool
+}
 
 type CIResult struct {
 	Revision  int64  `json:"revision"`
@@ -25,13 +30,36 @@ type CIResult struct {
 	Job       string `json:"job"`
 	State     string `json:"state"`
 	Candidate string `json:"candidate,omitempty"`
-	// Commands is ci_skipped_commands if the site has saved ones. CI never runs
-	// them, since its key must not reach more than a new version.
+	// Commands is ci_skipped_commands if the site has saved ones that CI left out,
+	// because nobody turned on its switch.
 	Commands string `json:"commands,omitempty"`
+	// The address tells a workflow that it has the key of another site.
+	Domain string `json:"domain,omitempty"`
+	// A site from files also has the commit of its version and the SHA-256 if CI
+	// sent it. Last is what became of what this key sent last, for an image only
+	// if a job of the agent put it online.
+	Commit string       `json:"commit,omitempty"`
+	SHA256 string       `json:"sha256,omitempty"`
+	Last   *CILastFiles `json:"last,omitempty"`
+}
+
+// CILastFiles are files that arrived complete, or the image of a job. Revision is
+// the one of the site that their sender expected. State is running, done or
+// failed, and only then it has a Reason, with its sentence as the Message.
+type CILastFiles struct {
+	ID       string   `json:"id"`
+	Revision int64    `json:"revision"`
+	Commit   string   `json:"commit,omitempty"`
+	SHA256   string   `json:"sha256,omitempty"`
+	Image    string   `json:"image,omitempty"`
+	State    string   `json:"state"`
+	Reason   CIReason `json:"reason,omitempty"`
+	Message  string   `json:"message,omitempty"`
+	Job      string   `json:"job,omitempty"`
 }
 
 func (g Grant) check(s site.Site) error {
-	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
+	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" && !s.Active.FromFiles() || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
 		return errors.New("grant does not match a registered container site and its visibility")
 	}
 	return nil
@@ -42,8 +70,33 @@ func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
 	if err != nil {
 		return Grant{}, err
 	}
-	g := Grant{domain, s.ID, mode, actor}
-	return g, g.check(s)
+	g := Grant{Domain: domain, SiteID: s.ID, Mode: mode, Actor: actor}
+	if err = g.check(s); err != nil {
+		return g, err
+	}
+	ended := false
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
+		listed, e := db.ListedCIKey(actor)
+		if e == nil && listed {
+			e = inventory.CIKeyKnown
+		}
+		if e != nil {
+			return e
+		}
+		// A key without an entry on a restored site: its earlier line is over,
+		// and this one is new.
+		if _, e = db.CIKey(s.ID, actor); e == nil {
+			return g.allowed(db)
+		}
+		ended, e = db.CILineEnded(s.ID, actor)
+		return e
+	}); err != nil || !ended {
+		return g, err
+	}
+	ctx := context.Background()
+	return g, m.atOnce(ctx, func(db *inventory.Store) error {
+		return db.WriteCILine(s.ID, actor, func() error { return m.auditTerminal(ctx, "ci.key", s.ID, actor) })
+	})
 }
 
 // Read back only the committed identity and candidate job after a dropped
@@ -56,7 +109,12 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 	if err = g.check(s); err != nil {
 		return CIResult{}, err
 	}
-	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State()}
+	if err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); err != nil {
+		return CIResult{}, err
+	}
+	// Without the agent, a job counts as running.
+	_, _ = m.pushRuns(context.Background(), s.ID)
+	result := CIResult{Revision: s.Revision, Image: s.Active.Image, Job: s.Active.ID, State: s.State(), Domain: s.Domain}
 	if s.Candidate.Open() {
 		result.Candidate = s.Candidate.ID
 	}
@@ -65,8 +123,34 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 		if skipped {
 			result.Commands = management.CISkipped
 		}
-		return e
+		if e != nil {
+			return e
+		}
+		return m.ciFilesStatus(db, s, g, &result)
 	})
+}
+
+func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r *CIResult) (err error) {
+	if s.Active.FromFiles() {
+		r.Commit = s.Active.Tree.Revision
+		if r.SHA256, err = db.CIFilesOf(s.Active.ID); err != nil {
+			return err
+		}
+	}
+	v, err := db.LastCIFiles(s.ID, g.Actor)
+	if err != nil || v.ID == "" {
+		return err
+	}
+	r.Last = &CILastFiles{ID: v.ID, Revision: v.Expected, Commit: v.Revision, SHA256: v.SHA256, Image: v.Image, State: v.State, Reason: CIReason(v.Reason), Message: ciMessage(v.Reason, v.Code), Job: v.Job}
+	if v.State == inventory.CIFilesRunning && !v.Handed && !m.host.works(v.ID) {
+		// It can have ended between the two looks.
+		if v, err = db.LastCIFiles(s.ID, g.Actor); err == nil && v.ID == r.Last.ID && v.State == inventory.CIFilesRunning {
+			r.Last.State, r.Last.Reason, r.Last.Message = inventory.CIFilesFailed, CIInterrupted, ciSentences[CIInterrupted]
+		} else if err == nil {
+			return m.ciFilesStatus(db, s, g, r)
+		}
+	}
+	return err
 }
 
 func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err error) {
@@ -86,9 +170,25 @@ func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err 
 }
 
 func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expected int64) (result CIResult, err error) {
+	// A stopped key does not even wait for its turn. It is checked again then.
+	if e := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); errors.Is(e, inventory.CIStoppedKey) {
+		return result, e
+	}
+	if job, e := m.pushesImage(ctx, g, image, expected); e != nil || job {
+		if e != nil {
+			return result, e
+		}
+		return m.pushImage(ctx, g, image, expected)
+	}
 	err = m.updateSite(asCaller(ctx, ciWriter), g.Domain, false, func(db *inventory.Store, s site.Site) error {
 		if e := g.check(s); e != nil {
 			return e
+		}
+		if e := g.allowed(db); e != nil {
+			return e
+		}
+		if s.Active.FromFiles() {
+			return CIWrongKind
 		}
 		if e := s.Allows(image); e != nil {
 			return e
@@ -131,10 +231,22 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		if e != nil {
 			return e
 		}
-		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); e != nil {
+		// Someone may have stopped the key while the version started.
+		if e = g.allowed(db); e != nil {
+			s.Candidate.Failure = e.Error()
+			return errors.Join(e, m.removeCandidate(db, docker, s, "failed"))
+		}
+		if e = m.publish(ctx, db, s, g.Mode, "site.activate", docker); errors.Is(e, inventory.CIStoppedKey) {
+			// Stopped during the switch. Without the way back, the repair needs
+			// this version.
+			if p, open := db.PendingRoute(); open != nil || p.ID != "" {
+				return errors.Join(e, open)
+			}
+			return errors.Join(e, m.removeCandidate(db, docker, s, "failed"))
+		} else if e != nil {
 			return e
 		}
-		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active"}
+		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active", Domain: s.Domain}
 		// The version is online. A failed look at the commands changes nothing.
 		if skipped, e := db.CISkipped(s.Candidate.ID); e == nil && skipped {
 			result.Commands = management.CISkipped

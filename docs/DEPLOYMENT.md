@@ -82,6 +82,15 @@ keelstead site activate orders.example.com --candidate="$CANDIDATE" --public --e
 
 Build the selected PHP version into the image. Configure the app to read [PostgreSQL settings](CLI.md#database-commands). If readiness needs tables, run an approved [migration](CLI.md#one-off-application-commands) before private deployment. The example assumes a FrankenPHP image configured for HTTP on port 8080 with an application readiness handler at `/health`. These are example settings. Use the values the image actually serves.
 
+#### PHP settings
+
+**New in v0.4.6.** For a site from PHP files, open **Settings → Runtime** and choose **Edit PHP settings**. You can set the threads, the memory for each script, the time and upload limits, page optimization and [some directives](CLI.md#php-settings).
+
+- **Save and restart** starts a new version of the same files at once. It is never kept for the next deployment. The page shows before what changes, and how much memory all threads can use together. More than the memory limit of the site is a warning, not an error.
+- **If the new version does not start,** the site stays as it is and your entries stay in the form.
+- **Rollback and promotion** can bring other settings, because they belong to the version. The review lists each one that changes.
+- **A finished image** sets PHP itself, so the page only says **Set by the image**. A new site can change them after its first deployment. On a restored copy they cannot be changed.
+
 #### Laravel behind Keelstead
 
 **New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them.
@@ -134,7 +143,7 @@ A deployment with commands does this:
 
 **Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image. If the new version does not get online after its migration, the old version keeps serving with the changed database. The job says so and names the backup, and no other command of that version runs.
 
-**CI runs no commands.** It deploys the image, and the site and its CI history show that the commands did not run.
+**CI runs the commands that can change data only if you allow it** for the site, from v0.4.6 and [with a password](CI-CD.md#commands-that-change-data). Otherwise it leaves them out, and the site and its CI history show that they did not run. A staging copy has its own switch. **Keelstead makes no backup of a staging copy,** neither for CI nor for the dashboard.
 
 For Laravel the migration is `php artisan migrate --force`, and the checks above stay as they are. A Laravel site from before v0.4.4 keeps the choice **Run database migrations** until you save commands.
 
@@ -287,7 +296,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 - **Afterwards.** The temporary address stops working, and so does all access to it. Older jobs and audit entries keep the old name.
 - **Rolling back.** You cannot roll back to a release from before the site went online if `APP_URL` changed, because its settings are different. Deploy its digest again instead.
 - **Restored private sites** go online the same way. Their saved workers and scheduler stay off until you [resume them](BACKUP-RECOVERY.md#resume-suspended-workers), which needs a real domain. Under a local `.test` name they stay off.
-- **CI deployment keys** belong to the old name. Create a new key for the domain.
+- **CI deployment keys** belong to the old name. Create a new key for the domain. From v0.4.6, keys from the page [Set up CI](CI-CD.md#set-up-ci-in-the-dashboard) are stopped with the reason `went_online`, and you can allow them again.
 
 ## Names and certificates
 
@@ -295,7 +304,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 
 - **Add a name.** It redirects to the main name or shows the site. Create its DNS record first. A name without one is refused. If DNS points somewhere else you get a warning, because a proxy such as Cloudflare looks the same. A name that has no certificate after 90 seconds stays and shows `waiting`. If the main name stops answering, the change is undone.
 - **Remove a name.** Its visitors lose the site at once, and another site can take it.
-- **Change the main name.** The new one must already be a name of the site with a working certificate. Containers start again beside the old one, as in **Put online**, then one reload switches. The old name stays and redirects. `APP_URL` follows if it held the old address. If a step fails before the switch is saved, the old name continues. Staging copies become out of date. **CI deployment keys** belong to the old name, so create new ones.
+- **Change the main name.** The new one must already be a name of the site with a working certificate. Containers start again beside the old one, as in **Put online**, then one reload switches. The old name stays and redirects. `APP_URL` follows if it held the old address. If a step fails before the switch is saved, the old name continues. Staging copies become out of date. **CI deployment keys** made with `ci key` belong to the old name, so create new ones. Keys from the page [Set up CI](CI-CD.md#set-up-ci-in-the-dashboard) continue.
 - **Import a certificate.** Give the private key, the certificate and, if you have it, the chain, as PEM and at most 64 KiB together. RSA with 2048 to 4096 bits and ECDSA P-256 or P-384 work, without a password on the key. The certificate must be valid now, for every name you choose. One with e-mail addresses or URIs is refused. You are warned if browsers do not trust it by themselves, which is normal for a Cloudflare origin certificate. The old certificate stays until the new one answers.
 - **It takes every name that it lists.** If it lists `www.example.com` and that is a name of the site, it gets the certificate too, also if you chose only `example.com`. The review shows these names. The same happens when you add such a name later. A name that only its wildcard fits keeps its automatic certificate until you choose it.
 - **Certificates that reach other sites.** Keelstead refuses one that lists the exact name of another site or of the dashboard. A wildcard is fine: every other site it fits keeps its own certificate. A name that stands in an imported certificate cannot be given to another site.

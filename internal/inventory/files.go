@@ -39,6 +39,9 @@ func validTree(item site.Site, c site.Candidate) error {
 	if _, err := c.Tree.FileCommands(); err != nil {
 		return err
 	}
+	if _, err := c.PHP(); err != nil {
+		return err
+	}
 	_, err := c.WritableFolders()
 	return err
 }
@@ -63,8 +66,14 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
 		return err
 	}
-	return change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
-		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name)
+	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
+		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil || c.Tree.PHP == "" {
+		return err
+	}
+	if v < CISchemaVersion {
+		return site.PHPUpgrade
+	}
+	return change(tx, "INSERT INTO release_php(job_id,settings) VALUES(?,?)", c.ID, c.Tree.PHP)
 }
 
 // loadTree looks for files of every version, whatever else is recorded about
@@ -80,6 +89,9 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 		Scan(&t.Files, &t.Folders, &t.Commands, &t.Origin, &t.Revision, &t.Name, &t.Key, &t.Contents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
+	}
+	if err == nil && v >= CISchemaVersion {
+		err = s.db.QueryRow("SELECT COALESCE((SELECT settings FROM release_php WHERE job_id=?),'')", c.ID).Scan(&t.PHP)
 	}
 	if err == nil && validTree(item, *c) != nil {
 		return errors.New("invalid record of a version from files")

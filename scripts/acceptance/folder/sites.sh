@@ -44,8 +44,9 @@ go build -o "$g/lab/web" "$g/web.go"
 cp "$src/../update/visit.txt" "$g/visit.go"
 go build -o "$g/lab/visit" "$g/visit.go"
 cp -R packaging internal/engine/frankenphp.txt internal/host/testdata/inventory-v1.sql "$src/sites.py" "$src/kill.py" "$src/laravel.py" "$src/../update/continuity.py" "$src/../update/reboot.py" "$src/../setup/setup.py" "$src/../setup/changes.py" "$g/lab/"
-# LAB_SCHEMA=29, 30, 31, 32 or 33 repeats the same checks after the next upgrades.
-for v in 29 30 31 32 33; do
+# LAB_NAME begins the names of the guests.
+# LAB_SCHEMA=29, 30, 31, 32, 33 or 34 repeats the same checks after the next upgrades.
+for v in 29 30 31 32 33 34; do
   if [[ ${LAB_SCHEMA:-28} -ge $v ]]; then touch "$g/lab/schema-$v"; fi
 done
 # Private sites need the Caddy of a real installation, newer than the image's.
@@ -116,7 +117,7 @@ reboots(){ # name, script, first write to stop at
 guest(){ # name, script and arguments
   local name=$1 id
   # Real images are too large for the copying storage driver.
-  podman run -d -v /var/lib/docker --hostname lab --network=none --systemd=always --privileged --pull=never "$image" >"$g/$name.id"
+  podman run -d ${LAB_NAME:+--name "$LAB_NAME-$name"} -v /var/lib/docker --hostname lab --network=none --systemd=always --privileged --pull=never "$image" >"$g/$name.id"
   id=$(cat "$g/$name.id")
   booted "$id"
   podman cp "$g/lab" "$id:/root/lab"

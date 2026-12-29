@@ -451,6 +451,21 @@ func TestSetupFilesChanged(t *testing.T) {
 	})
 }
 
+// The page of the job names the folders of a repository, which a ZIP does not have.
+func TestSetupFromRepository(t *testing.T) {
+	x := newSourceLab(t)
+	x.hub.Repo("acme/shop", false)
+	x.hub.Push("acme/shop", "one", page("one", nil))
+	form := newSiteForm(x.checked(t, "", management.CheckInput{Source: "git", Repository: "acme/shop"}))
+	form.Domain = "shop.test"
+	x.docker.starting = func() error { return errors.New("the page fails") }
+	id := uuid.NewString()
+	j, out := x.run(t, id, "setup", form)
+	if _, _, files, err := x.ManagementSetup(t.Context(), j.ID, id, nil, out.State, out.Info); err != nil || out.Info != "start_failed" || files != "github" {
+		t.Fatal(out, files, err)
+	}
+}
+
 // A setup that failed keeps its files for as long as it can be continued, also
 // when the check is long gone. Another check can take their place.
 func TestContinueSetupFromFiles(t *testing.T) {
@@ -462,6 +477,9 @@ func TestContinueSetupFromFiles(t *testing.T) {
 	j, out := x.run(t, id, "setup", form)
 	if out.State != agent.Failed || out.Info != "start_failed" || x.Recover(j) != out {
 		t.Fatal(out)
+	}
+	if list, next, files, err := x.ManagementSetup(t.Context(), j.ID, id, nil, out.State, out.Info); err != nil || files != "zip" || next != "continue" || len(list) == 0 {
+		t.Fatal(list, next, files, err)
 	}
 	first := x.oneTree(t)
 	x.docker.starting = nil

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -329,6 +330,14 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	at := st.Active
 	at.Serving.Port, at.Serving.Health = st.Port, st.Health
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, prod, at); e != nil {
+		return p, e
+	}
+	if p.PHP, e = phpReview(prod, plan.Target, prod.MemoryLimit()); e != nil {
+		return p, e
+	}
+	if e = m.checkUploadRoom(ctx, prod, plan.Target); errors.Is(e, backup.ErrSpace) {
+		return p, agent.Refusal("insufficient_storage")
+	} else if e != nil {
 		return p, e
 	}
 	if e = compareNames(db, prod, st, &p); e != nil {

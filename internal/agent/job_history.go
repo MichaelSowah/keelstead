@@ -73,8 +73,11 @@ func (h historyRow) summary(active bool) management.JobSummary {
 	if h.domain == "" || serverAction(h.operation) {
 		s.Scope = "server"
 	}
-	if h.actor == localActor {
+	switch h.actor {
+	case localActor:
 		s.Source = "terminal"
+	case CIActor:
+		s.Source = "ci"
 	}
 	s.State, s.ResultCode = resultCodes(h.state)
 	if h.state == Failed && h.storage {

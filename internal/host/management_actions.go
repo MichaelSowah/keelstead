@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
@@ -164,6 +165,9 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, s, previous); e != nil {
 		return p, e
 	}
+	if p.PHP, e = phpReview(s, previous, s.MemoryLimit()); e != nil {
+		return p, e
+	}
 	if p.EmptyFolders, e = m.canStartEmpty(db, s, previous); e != nil {
 		// The rollback itself says what is wrong.
 		p.EmptyFolders = false
@@ -203,7 +207,17 @@ func (m SiteManager) managementRollback(ctx context.Context, id string) (p manag
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: identity, Environment: id, Config: s.Config}
-		p, e = m.rollbackPlan(db, s, b)
+		if p, e = m.rollbackPlan(db, s, b); e != nil || !p.Eligible {
+			return e
+		}
+		previous, _, e := previousRevision(db, s)
+		if e == nil {
+			e = m.checkUploadRoom(ctx, s, previous)
+		}
+		if errors.Is(e, backup.ErrSpace) {
+			p.Eligible, p.Refusal, p.Digest = false, "insufficient_storage", ""
+			return nil
+		}
 		return e
 	})
 	if err == nil && p.Eligible {

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of sites.sh only.
+import contextlib
 import gzip
 import hashlib
 import http.client
@@ -662,13 +663,19 @@ def upgrade():
         saved_data(33)
         expect('before.test', (200, 'before web'))
         ok('schema 33 keeps the sites')
+    if (LAB / 'schema-34').exists():
+        saved_data(34)
+        expect('before.test', (200, 'before web'))
+        ok('schema 34 keeps the sites')
     return site
 
 
-def saved_data(to=29):
+def saved_data(to=29, beside=contextlib.nullcontext()):
+    """beside is what goes on during the command itself."""
     bid = field(ks('backup', 'create'), 'Backup')
     ks('backup', 'verify', bid)
-    out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
+    with beside:
+        out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
     assert 'schema %d' % to in out, out
     if to >= 33:
         archives()
@@ -683,7 +690,7 @@ def archives():
 
 
 # A new installation starts with it.
-NEWEST = 33
+NEWEST = 34
 
 
 def first_inventory(recipient):

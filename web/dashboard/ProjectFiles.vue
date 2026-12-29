@@ -7,7 +7,8 @@ import {
   fileSize,
   ownerOf,
   repositoryProblem,
-  projectProblem
+  projectProblem,
+  startWarning
 } from './project.js'
 import { asText } from '../src/files.ts'
 import RepositoryFields from './RepositoryFields.vue'
@@ -152,6 +153,7 @@ function choose(e) {
       </fieldset>
       <FileCheck
         :model="model"
+        :warning="update ? '' : startWarning(model.result, form)"
         @stop="$emit('stop')"
         @add-token="(...args) => $emit('addToken', ...args)"
         @add-variables="$emit('addVariables', $event)"

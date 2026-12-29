@@ -140,6 +140,9 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendFiles(tx, v); err != nil {
 		return err
 	}
+	if err = suspendCI(tx, v); err != nil {
+		return err
+	}
 	// A private site keeps its address. Nobody else can reach it there, and
 	// only the tunnel decides which server a browser asks.
 	private := "0"

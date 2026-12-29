@@ -35,6 +35,9 @@ type Tree struct {
 	// both as they were saved with the version.
 	Folders  string `json:",omitzero"`
 	Commands string `json:",omitzero"`
+	// PHP are the settings of PHP, as PHPSettings.Encode writes them. Empty
+	// means that the image decides.
+	PHP string `json:",omitzero"`
 	// Origin and Revision say where the files came from, such as a commit. Name
 	// is the ZIP, or the repository of the commit. They do not make another
 	// version.
@@ -54,7 +57,7 @@ func (t Tree) Choice() Tree {
 }
 
 func (t Tree) same(o Tree) bool {
-	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP
 }
 
 // EncodeCommands returns the one text for the commands that create files.
@@ -386,6 +389,8 @@ const (
 	FilesBuild   FilesError = "files_unavailable"
 	FilesCommand FilesError = "file_command_failed"
 	FilesSetting FilesError = "files_setting"
+	PHPUpgrade   FilesError = "php_upgrade"
+	PHPImage     FilesError = "php_image"
 )
 
 func (e FilesError) Error() string {
@@ -400,6 +405,10 @@ func (e FilesError) Error() string {
 		return "only a PHP site can run files, and it needs a root folder such as public"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
+	case PHPUpgrade:
+		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
+	case PHPImage:
+		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
 	case FilesSetting:
 		return "Keelstead sets this variable for a version from files; remove it from the environment of the site first"
 	case FilesBuild:

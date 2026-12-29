@@ -11,7 +11,7 @@ after(() => vite.close())
 const { preparation } = await vite.ssrLoadModule('/src/live/files.js')
 const { checkError, checkResult, rootCommand, validCheck, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
 const { Failure, filePath, refusalDetails } = await vite.ssrLoadModule('/src/api.ts')
-const { fileRefusal } = await vite.ssrLoadModule('/dashboard/project.js')
+const { fileRefusal, startWarning } = await vite.ssrLoadModule('/dashboard/project.js')
 const { fileMessages } = await vite.ssrLoadModule('/src/fileMessages.ts')
 globalThis.document = { hidden: false }
 const store = new Map()
@@ -179,6 +179,33 @@ test('a check runs on the server and fills the form', async () => {
   x.m.reset()
   assert.equal(x.m.result, null)
 })
+test('a served folder without index.php is named, and only when the server knows it', () => {
+  const zipped = 'No index.php in the served folder. The site may not start. Check Public folder and your ZIP.'
+  const cloned = 'No index.php in the served folder. The site may not start. Check Project folder and Public folder.'
+  const says = (startFolders, root, source = 'files') => startWarning(checkResult(ready({ startFolders })), { source, root })
+  const some = { folders: ['public', 'shop/public'], levels: 8 }
+  assert.equal(says(some, '.'), zipped)
+  assert.equal(says(some, '.', 'git'), cloned)
+  // The form can change after the check. The answer has every folder.
+  for (const root of ['public', 'shop/public']) assert.equal(says(some, root), '', root)
+  for (const root of ['Public', 'shop', 'web/public']) assert.equal(says(some, root), zipped, root)
+  assert.equal(says({ folders: [], levels: 8 }, 'public', 'git'), cloned)
+  assert.equal(says({ folders: ['.'], levels: 8 }, '.'), '')
+  // The list ends above this folder.
+  assert.equal(says({ folders: ['.', 'web'], levels: 1 }, 'plugins/one'), '')
+  assert.equal(says({ folders: ['.', 'web'], levels: 1 }, 'plugins'), zipped)
+  assert.equal(says({ folders: ['web'], levels: 0 }, '.'), zipped)
+  // The server refuses these names, with its own words.
+  for (const root of ['', '/public', 'public/', '../x', 'my shop', undefined]) assert.equal(says({ folders: [], levels: 8 }, root), '', root)
+  // An older server says nothing, and nothing else may break the check.
+  for (const x of [undefined, null, {}, [], 'public', { folders: 'public', levels: 8 }, { folders: [1], levels: 8 }, { folders: [] }, { folders: [], levels: -1 }]) {
+    assert(validCheck(ready({ startFolders: x })))
+    assert.equal(says(x, '.'), '', JSON.stringify(x))
+  }
+  assert.equal(startWarning(null, { source: 'files', root: '.' }), '')
+  // An existing site has no such fields on its page.
+  assert.equal(startWarning(checkResult(ready({ startFolders: some })), { source: 'files' }), '')
+})
 // The form of Add site, which this tab remembers.
 const newSite = (form) => files({ ...siteDraft(''), source: 'files', type: 0, choice: 'PHP', version: '8.5', folders: [], ...form }, (f) => ({ slot: 'new', kept: () => harmless(f) }))
 const back = (x) => {
@@ -305,6 +332,14 @@ test('GitHub gets the clean name, folder and the folders that were changed by ha
     writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }, { path: 'cache', kind: 'version' }] })
   assert.equal(x.m.result.commit.message, 'Fix the cart')
 })
+test('a ZIP is checked without the folder that was typed for a repository', async () => {
+  const x = files({ source: 'git', repository: 'team/shop', projectFolder: '/api/' })
+  x.f.source = 'files'
+  await x.m.send(zip())
+  x.server.checks = [ready()]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.find((q) => q.action === 'check').body, { source: 'files', uploadId: uuid(4), phpVersion: '8.5' })
+})
 test('a repository that GitHub does not show asks for a token only if there is none', async () => {
   for (const [repository, missing] of [['team/shop', true], ['known/shop', false]]) {
     const x = files({ source: 'git', repository })
@@ -416,4 +451,33 @@ test('requests about files go only to paths the server has', () => {
   assert.equal(filePath('check', id), 'environments/' + id + '/files/check')
   assert.equal(filePath('commits', id), 'environments/' + id + '/files/commits')
   for (const [action, target, piece] of [['piece', '', 0], ['piece', id, -1], ['stop', 'x'], ['commits', ''], ['upload', id], ['toString', id]]) assert.equal(filePath(action, target, piece), '', action)
+})
+test('Check for changes keeps the commit that somebody chose', async (t) => {
+  const { updateFiles } = await vite.ssrLoadModule('/src/live/updateFiles.js')
+  const row = (c) => ({ id: c.repeat(40), shortId: c.repeat(7), online: false, message: 'm', author: 'a', at: '2026-12-28T10:00:00Z', url: '' })
+  let items = [row('b'), row('a')]
+  const c = { filesRequest: async () => ({ repository: 'team/shop', items, checkedAt: '2026-12-28T10:00:00Z' }), lookupFailure() {} }
+  const site = { id: '1'.repeat(8) + '-1111-4111-8111-' + '1'.repeat(12), project: { source: 'git', repository: 'team/shop', branch: '', projectFolder: '', version: '8.5' } }
+  const open = async (release) => { const { m, form } = parts(updateFiles(c, site, { release, kept: () => ({}), secret: () => false })); await new Promise((done) => setTimeout(done, 5)); return { m, form } }
+  const parts = (x) => ({ m: x, form: x.form })
+  const { m, form } = await open()
+  assert.equal(form.commit, items[0].id)
+  // The newest one is only suggested, so a newer one takes its place.
+  items = [row('c'), ...items]
+  await m.refresh()
+  assert.equal(form.commit, items[0].id)
+  form.commit = row('a').id
+  items = [row('d'), ...items]
+  await m.refresh()
+  assert.equal(form.commit, row('a').id)
+  // One that is gone cannot stay chosen.
+  items = items.slice(0, 2)
+  await m.refresh()
+  assert.equal(form.commit, row('d').id)
+  // A version that is deployed again stands first, also after a look for changes.
+  const again = await open({ commit: { id: 'e'.repeat(40), shortId: 'eeeeeee' }, title: 'Old', rev: 3 })
+  assert.equal(again.form.commit, 'e'.repeat(40))
+  again.form.commit = row('c').id
+  await again.m.refresh()
+  assert.equal(again.form.commit, row('c').id)
 })

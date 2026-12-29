@@ -4,6 +4,8 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
+**[v0.4.6 released and tagged](docs/milestones/v0.4.6.md#package-identity) · 29 December 2026.** Let GitHub Actions deploy a site: make a key in the dashboard, copy the workflow and push. A key reaches only its own site, and you can stop it at any time. Set the threads, limits and directives of PHP with a review, and go back with a rollback. Read the [upgrade guide](docs/UPGRADE-v0.4.6.md) first: the new inventory version is one-way.
+
 **[v0.4.5 released and tagged](docs/milestones/v0.4.5.md#package-identity) · 29 December 2026.** Send the PHP files you wrote, from GitHub or as a ZIP. Keelstead installs the Composer packages and puts each version online with a ready-made PHP image. Change the PHP version, keep uploads between versions and roll back. Read the [upgrade guide](docs/UPGRADE-v0.4.5.md) first: the new inventory version is one-way.
 
 **[v0.4.4 released and tagged](docs/milestones/v0.4.4.md#package-identity) · 27 December 2026.** Give a site more than one domain, change the main one and use your own certificate. Set redirects, rewrites, headers and access logs, with a review before each change. Run your own commands with a deployment, as cron jobs or as workers. Read the [upgrade guide](docs/UPGRADE-v0.4.4.md) first: the new inventory version is one-way.

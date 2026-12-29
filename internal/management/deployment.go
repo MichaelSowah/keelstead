@@ -45,7 +45,9 @@ type Selection struct {
 
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
-	Digest       string `json:"digest,omitempty"`
+	// Pushed is an update of CI. Only such a one can be of a staging copy.
+	Pushed bool   `json:"-"`
+	Digest string `json:"digest,omitempty"`
 	// Prepared is the finished check whose files go online. It takes the place of
 	// Digest: the check knows its PHP image.
 	Prepared   string `json:"preparedId,omitempty"`
@@ -75,6 +77,8 @@ type Selection struct {
 	// The scheduled job to save, or the ID of the one to change.
 	Cron    *CronInput `json:"cron,omitempty"`
 	CronJob string     `json:"jobId,omitempty"`
+	// The CI key that gets its right back, by its fingerprint.
+	CIKey string `json:"keyId,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -110,6 +114,8 @@ type Selection struct {
 	Port   int    `json:"port,omitempty"`
 	Health string `json:"healthPath,omitempty"`
 	Grace  int    `json:"graceSeconds,omitempty"`
+	// All settings of PHP. They restart the site and come alone.
+	PHP *site.PHPSettings `json:"php,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -222,6 +228,9 @@ type DeploymentPlan struct {
 	// MySQL cannot undo a table change that fails halfway. Say it before the
 	// operator confirms, beside the backup that is made first.
 	NoUndo bool `json:"migrationCannotUndo,omitempty"`
+	// NoBackup is the sentence to show before CI may run the commands of a
+	// staging copy.
+	NoBackup string `json:"noBackup,omitempty"`
 	// The public name a private site gets, and where it points today: "here",
 	// "elsewhere" or "missing". A proxy also counts as elsewhere.
 	NewDomain string `json:"newDomain,omitempty"`
@@ -263,6 +272,8 @@ type DeploymentPlan struct {
 	Next    *Serving `json:"next,omitempty"`
 	// RanWith are the limits the version ran with that a promotion takes over.
 	RanWith *Limits `json:"ranWith,omitempty"`
+	// PHP is present if this version comes from files.
+	PHP *PHPReview `json:"php,omitempty"`
 	// Earlier names values this restart applies as well, because somebody
 	// saved them before: "memory", "grace" or "variables".
 	Earlier []string `json:"savedEarlier,omitempty"`
@@ -298,6 +309,8 @@ type DeploymentPlan struct {
 	// a staging copy becomes out of date.
 	MovesAddress bool `json:"movesAddress,omitempty"`
 	Staging      bool `json:"stagingOutdated,omitempty"`
+	// The key of a site's CI that gets its right back.
+	CIKey *CIReview `json:"ciKey,omitempty"`
 	// Older backups still hold the imported key that this change deletes.
 	KeyInBackups bool `json:"keyInBackups,omitempty"`
 }
@@ -392,7 +405,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron, SaveSource, DeleteFolder:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
 		domain = false
 	case SaveFolders:
 		domain, password = false, false
@@ -439,7 +452,7 @@ func NeedsCode(op string) bool {
 func CodeWhileOn(op string) bool { return op == RemoveAccess }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -643,6 +656,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	case RemoveCron, PauseCron, ResumeCron:
 		ok = take("jobId") && backup.ValidID(in.CronJob)
+	case AllowCI:
+		ok = take("keyId") && site.Fingerprint(in.CIKey)
+	case CICommandsOn:
+		ok = true
 	case "uploads-enable":
 		ok = true
 	case RoutingApply:
@@ -699,6 +716,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "memory":
 		ok = take("memoryMiB") && in.Memory >= 128 && in.Memory <= 65536
 	case "runtime":
+		if take("php") {
+			ok = selectedPHP(raw, &in.Selection) && take("restart") && in.Restart
+			break
+		}
 		ok = answers()
 		if take("memoryMiB") {
 			ok = ok && in.Memory >= 128 && in.Memory <= 65536

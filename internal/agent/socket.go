@@ -21,6 +21,8 @@ type Message struct {
 	Action   string
 	ID       string
 	Input    *Request
+	// CI goes with the action "ci" and the ID of the new job.
+	CI *CIDeployment `json:",omitempty"`
 }
 type Reply struct {
 	Protocol int
@@ -49,7 +51,7 @@ func (q *Queue) handle(m Message) Reply {
 		reply.Error = "CLI and agent versions differ"
 		return reply
 	}
-	if (m.Action == "submit") != (m.Input != nil) || (m.Action == "get" || m.Action == "cancel" || m.Action == "ack" || m.Action == "ack-restored") != (m.ID != "") {
+	if (m.Action == "submit") != (m.Input != nil) || (m.Action == "ci") != (m.CI != nil) || (m.Action == "ci" || m.Action == "get" || m.Action == "cancel" || m.Action == "ack" || m.Action == "ack-restored") != (m.ID != "") {
 		reply.Error = "invalid operation parameters"
 		return reply
 	}
@@ -67,6 +69,8 @@ func (q *Queue) handle(m Message) Reply {
 		}
 	case "submit":
 		job, err = q.Submit(*m.Input)
+	case "ci":
+		job, err = q.SubmitCI(m.ID, *m.CI)
 	case "get":
 		job, err = q.lookup(m.ID)
 	case "ack", "ack-restored":
@@ -196,7 +200,16 @@ func Call(path string, m Message) (Reply, error) {
 		return reply, errors.New("CLI and agent versions differ")
 	}
 	if reply.Error != "" {
-		return reply, errors.New(reply.Error)
+		return reply, Answer(reply.Error)
 	}
 	return reply, nil
 }
+
+// Answer is an error that the agent itself sent. After every other error of Call
+// nobody knows if it did what it was asked.
+type Answer string
+
+func (a Answer) Error() string { return string(a) }
+
+// UnknownJob is its Answer for an ID that it never had.
+const UnknownJob = Answer("sql: no rows in result set")

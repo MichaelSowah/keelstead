@@ -1,6 +1,7 @@
 import { forgetSetting } from './live/runtime'
 import { forgetChecks } from './live/leftChecks'
 import { actionPath, filePath } from './api'
+import { ciPath } from './ci'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, validCredential, validWarning, registryUse, type CodeWarning, type Credential, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
@@ -694,6 +695,19 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
+  // The keys for CI. Only the end of the session closes the page here, too.
+  async function ciRequest(action: string, id: string, signal: AbortSignal, body: object) {
+    const path = ciPath(action, id)
+    if (!session.value || !proof || !path) throw new Failure(401)
+    try {
+      const result = await request<any>(path, signal, { proof, action: { body } })
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!signal.aborted && error instanceof Failure && [401, 403].includes(error.status)) lookupFailure(error)
+      throw error
+    }
+  }
   async function twoFactorRequest(step: 'enroll'|'confirm'|'off', signal: AbortSignal, body: object) {
     if (!session.value || !proof) throw new Failure(401)
     const path = 'two-factor/' + step
@@ -720,6 +734,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

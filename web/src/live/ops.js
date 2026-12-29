@@ -7,9 +7,11 @@ import { commandResult, runsCommands } from '../commandResults'
 import { finished } from '../backups'
 import { reviewed } from '../update'
 import { refusal } from './refusals.js'
+import { siteCi } from './ci.js'
 import { siteCommands } from './commands.js'
 import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
+import { sitePhpSettings } from './phpSettings.js'
 import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
@@ -25,8 +27,12 @@ export const keepOps = (site, { version = '' } = site) => Object.definePropertie
   project: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.project } },
   version: { configurable: true, get() { return states[site.id]?.source?.project?.version || version } },
   newerImage: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.newerImage } },
-  // CI runs no commands, and says so where their result would be.
-  lastCommands: { configurable: true, enumerable: false, get() { return site.ciSkipped ? { ci_skipped_commands: true, commands: [] } : states[site.id]?.last.result } }
+  ci: { configurable: true, enumerable: false, get() { return states[site.id]?.ci } },
+  // A deployment of CI that left commands out says so where their result would be.
+  lastCommands: { configurable: true, enumerable: false, get() {
+    const last = states[site.id]?.last.result
+    return site.ciSkipped ? { commands: [], ...last, ci_skipped_commands: true } : last
+  } }
 })
 
 export function siteOps({ s, c, curr }) {
@@ -49,7 +55,7 @@ export function siteOps({ s, c, curr }) {
     const input = JSON.stringify(selection)
     if (!open[name]?.ask.uncertain || open[name].input !== input) {
       const asked = { id: site.id, action, selection, password,
-        accept: (plan) => plan.action === action && plan.domain === site.name && plan.revision === site.rev && accept(plan),
+        accept: (plan) => plan.action === action && plan.domain === site.name && (site.rev === undefined || plan.revision === site.rev) && accept(plan),
         body: (plan) => ({ ...selection, ...body(plan), expectedRevision: plan.revision, planDigest: plan.planDigest }) }
       open[name] = { input, asked, ask: reviewed(send, asked) }
     }
@@ -110,7 +116,7 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, use, read, programs }
-  const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools) }
+  const parts = { ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools) }
 
   watch(() => s.login, (login) => {
     if (!login) return

@@ -191,6 +191,14 @@ type Detected struct {
 	Health    string           `json:"healthPath"`
 }
 
+// StartFolders are the folders with an index.php, those with the fewest levels
+// first. An empty list says that there is none. Levels is how deep the list
+// goes: nothing is known about a folder with more.
+type StartFolders struct {
+	Folders []string `json:"folders"`
+	Levels  int      `json:"levels"`
+}
+
 // FileCheck is a check that goes on, or its result. State is "running",
 // "ready", "failed" or "stopped". Changed says that the branch or the settings
 // changed since: then it has to be made again before a deployment.
@@ -209,6 +217,7 @@ type FileCheck struct {
 	Folder     string           `json:"projectFolder,omitempty"`
 	Commit     *Commit          `json:"commit,omitempty"`
 	File       string           `json:"fileName,omitempty"`
+	Reported   string           `json:"reportedCommit,omitempty"` // What CI says. Nobody can prove it.
 	Files      int              `json:"files"`
 	Bytes      int64            `json:"bytes"`
 	Packages   *Packages        `json:"packages,omitempty"`
@@ -216,8 +225,10 @@ type FileCheck struct {
 	Notices    []CheckNotice    `json:"notices"`
 	Writable   []WritableFolder `json:"writableFolders"`
 	Detected   *Detected        `json:"detected,omitempty"`
-	Refusal    *CheckRefusal    `json:"refusal,omitempty"`
-	Changed    string           `json:"changed,omitempty"`
+	// Start is only there for a new site, whose form has the folder to serve.
+	Start   *StartFolders `json:"startFolders,omitempty"`
+	Refusal *CheckRefusal `json:"refusal,omitempty"`
+	Changed string        `json:"changed,omitempty"`
 }
 
 // ProjectReview is what the review of a deployment says about files. All of it

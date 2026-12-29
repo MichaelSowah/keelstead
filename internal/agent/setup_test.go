@@ -275,11 +275,12 @@ type setupHost struct {
 	asked  []any
 	form   *management.Setup
 	stages []management.Stage
+	files  string
 }
 
-func (h *setupHost) ManagementSetup(_ context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, error) {
+func (h *setupHost) ManagementSetup(_ context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, string, error) {
 	h.asked, h.form = []any{id, environment, state, code}, form
-	return h.stages, "continue", nil
+	return h.stages, "continue", h.files, nil
 }
 
 const setupSafety = "6b0f3c0e-51f5-4f0e-9a44-0d3f0f4c7a21"
@@ -315,6 +316,14 @@ func TestSetupJobRead(t *testing.T) {
 		j := read()
 		if j.Operation != op || j.State != "queued" || !j.CanCancel || !j.BlocksLaterChanges || len(j.Stages) != 1 || h.asked[1] != queued.Binding.Environment {
 			t.Fatal(op, j, h.asked)
+		}
+		for _, files := range []string{"github", "zip", ""} {
+			h.files = files
+			raw, err := json.Marshal(read())
+			must(t, err)
+			if bytes.Contains(raw, []byte(`"filesFrom":"`+files+`"`)) != (files != "") || bytes.Contains(raw, []byte("filesFrom")) != (files != "") {
+				t.Fatal("does not say where the site comes from", string(raw))
+			}
 		}
 		if (h.form != nil) != (op == "setup") || h.form != nil && (h.form.Variables[0].Value != "" || h.form.Key.Value != "") {
 			t.Fatal(op, h.form)

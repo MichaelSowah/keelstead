@@ -259,6 +259,10 @@ func (m SiteManager) publishAs(ctx context.Context, db *inventory.Store, s site.
 	} else {
 		err = db.CommitRoute(p)
 	}
+	if errors.Is(err, inventory.CIStoppedKey) {
+		// This refusal wrote nothing, so the earlier version still counts.
+		return errors.Join(err, m.restore(db, p, s, before, after))
+	}
 	if err != nil {
 		return fmt.Errorf("commit outcome uncertain; run keelstead site reconcile: %w", err)
 	}
@@ -398,7 +402,15 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	if cleanup := release(); cleanup != nil {
 		return errors.Join(err, cleanup)
 	}
-	return errors.Join(err, db.FinishRoute(p.ID, true))
+	if err = errors.Join(err, db.FinishRoute(p.ID, true)); err == nil && previous.FromFiles() {
+		// The folder for uploads of the version that is gone. One that a command
+		// or a worker still has, and one that cannot be removed, waits for the
+		// next sweep.
+		if now, e := db.Site(s.Domain); e == nil {
+			_ = m.sweepTemporary(ctx, db, now)
+		}
+	}
+	return err
 }
 
 // graceTime is how long an operation may take that waits for a container to end.

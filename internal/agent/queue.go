@@ -94,6 +94,9 @@ func (q *Queue) recover() error {
 	if _, err := s.db.Exec("UPDATE requests SET state='queued',step='dispatch' WHERE state='waiting'"); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(endPushes, now(), Version); err != nil {
+		return err
+	}
 	// Unstarted work from other builds stays visible and cancellable.
 	if _, err := s.db.Exec("UPDATE requests SET state='incompatible',step='cancel and resubmit after review' WHERE state='queued' AND version<>?", Version); err != nil {
 		return err

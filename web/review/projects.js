@@ -168,6 +168,7 @@ export function preparation(s, form, site, same = false) {
           packages: 87,
           vendor,
           migrations: ['2026_12_27_create_gift_cards.php'],
+          starts: { folders: s.projects.warnings ? [] : [plain ? '.' : 'public'], levels: 8 },
           notices: {
             left_out: ['.git', 'node_modules', '.env'],
             plugins_skipped: vendor ? [] : ['post-autoload-dump'],

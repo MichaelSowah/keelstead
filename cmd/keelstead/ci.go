@@ -4,9 +4,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,10 +16,10 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
-	"golang.org/x/crypto/ssh"
-
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 )
 
 func ciKey(in io.Reader) (string, string, error) {
@@ -29,15 +27,15 @@ func ciKey(in io.Reader) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	key, _, options, rest, e := ssh.ParseAuthorizedKey(data)
-	if e != nil || len(data) > 4096 || bytes.ContainsAny(bytes.TrimSpace(data), "\r\n") || len(rest) != 0 || len(options) > 0 || key.Type() != ssh.KeyAlgoED25519 {
-		return "", "", errors.New("supply one plain Ed25519 public key")
-	}
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), fmt.Sprintf("%x", sha256.Sum256(key.Marshal())), nil
+	key, err := sshkeys.Parse(data)
+	return key.Line, key.Fingerprint, err
 }
 
 func ciRequest(raw string) (int64, string, error) {
 	invalid := errors.New("expected deploy REVISION REPOSITORY@sha256:DIGEST")
+	if len(raw) > 512 {
+		return 0, "", invalid
+	}
 	parts := strings.Split(raw, " ")
 	if len(parts) != 3 || parts[0] != "deploy" || site.Image(parts[2]) != nil {
 		return 0, "", invalid
@@ -47,6 +45,57 @@ func ciRequest(raw string) (int64, string, error) {
 		return 0, "", invalid
 	}
 	return n, parts[2], nil
+}
+
+// ciFilesRequest reads deploy-files REVISION COMMIT SIZE SHA256.
+func ciFilesRequest(raw string) (r host.CIRequest, ok bool) {
+	if len(raw) > 512 {
+		return r, false
+	}
+	parts := strings.Split(raw, " ")
+	if len(parts) != 5 || parts[0] != "deploy-files" || !host.ValidCommit(parts[2]) || !site.Fingerprint(parts[4]) {
+		return r, false
+	}
+	number := func(text string) int64 {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || strconv.FormatInt(n, 10) != text {
+			return -1
+		}
+		return n
+	}
+	r = host.CIRequest{Revision: number(parts[1]), Commit: parts[2], Size: number(parts[3]), SHA256: parts[4]}
+	return r, r.Revision >= 0 && r.Size > 0
+}
+
+// withoutConnection lets the program write its answer after the other side is
+// gone. Go ends a program at the first such write otherwise.
+func withoutConnection() func() {
+	lost := make(chan os.Signal, 1)
+	signal.Notify(lost, syscall.SIGPIPE)
+	return func() { signal.Stop(lost) }
+}
+
+// ciFiles takes the files and deploys them. Until they are complete, a lost
+// connection ends everything. After that the work goes on without it, and
+// status has the result.
+func ciFiles(g host.Grant, r host.CIRequest, in io.Reader, errs io.Writer, m host.SiteManager) (host.CIResult, error) {
+	defer withoutConnection()()
+	receiving, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	defer stop()
+	files, err := m.ReceiveCI(receiving, g, r, in)
+	if err != nil {
+		return host.CIResult{}, err
+	}
+	// Only the first context hears about a lost connection.
+	ctx, end := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer end()
+	return files.Deploy(ciSteps(ctx, errs))
+}
+
+// ciSteps prints each step. A workflow takes only a line like "busy: ..." for a
+// reason, so none of these can be one.
+func ciSteps(ctx context.Context, errs io.Writer) context.Context {
+	return host.WithPushReport(ctx, func(line string) { fmt.Fprintln(errs, "Keelstead: "+line) })
 }
 
 func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteManager) int {
@@ -80,28 +129,63 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 		}
 		return 0
 	}
-	if len(args) != 5 || args[0] != "receive" || uuid.Validate(args[2]) != nil || len(args[4]) != 64 {
+	if len(args) == 3 && (args[0] == "install" || args[0] == "remove") {
+		if value, ok := strings.CutPrefix(args[2], "--key="); ok {
+			return ciInstallation(args[0], args[1], value, out, errs, m)
+		}
+	}
+	if len(args) == 0 || args[0] != "receive" {
 		return invalid()
 	}
-	g := host.Grant{Domain: args[1], SiteID: args[2], Mode: args[3], Actor: args[4]}
+	var g host.Grant
+	listed := false
+	switch {
+	case len(args) == 3 && uuid.Validate(args[1]) == nil && site.Fingerprint(args[2]):
+		listed = true
+	case len(args) == 5 && uuid.Validate(args[2]) == nil && len(args[4]) == 64:
+		g = host.Grant{Domain: args[1], SiteID: args[2], Mode: args[3], Actor: args[4]}
+	default:
+		return invalid()
+	}
 	raw := os.Getenv("SSH_ORIGINAL_COMMAND")
-	var r host.CIResult
-	var err error
-	if raw == "status" {
-		r, err = m.CIStatus(g)
-	} else {
-		expected, image, e := ciRequest(raw)
-		if e != nil {
+	var expected int64
+	var image string
+	files, sends := ciFilesRequest(raw)
+	if raw != "status" && !sends {
+		var e error
+		if expected, image, e = ciRequest(raw); e != nil {
 			return invalid()
 		}
+	}
+	var r host.CIResult
+	var err error
+	if listed {
+		g, err = m.ListedCI(args[1], args[2])
+	}
+	if err != nil {
+		// Refused below, like every other request of this key.
+	} else if raw == "status" {
+		r, err = m.CIStatus(g)
+	} else if sends {
+		r, err = ciFiles(g, files, in, errs, m)
+	} else {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
 		defer stop()
+		defer withoutConnection()()
 		ctx = host.WithWaitReporter(ctx, func(string) error { return checkOutput(out) })
-		r, err = m.DeployCI(ctx, g, image, expected)
+		r, err = m.DeployCI(ciSteps(ctx, errs), g, image, expected)
 		if errors.Is(err, host.ErrAdmissionTimeout) {
 			fmt.Fprintln(errs, "CI timed out waiting for the host writer. Deployment did not start.")
 			return 1
 		}
+	}
+	if errors.Is(err, inventory.CIStoppedKey) {
+		fmt.Fprintln(errs, "stopped_key: This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key.")
+		return 1
+	}
+	if line := host.CILine(err); line != "" {
+		fmt.Fprintln(errs, line)
+		return 1
 	}
 	if err != nil {
 		fmt.Fprintln(errs, "CI request failed. Check status and ask the operator to inspect the site before retrying.")
@@ -109,6 +193,43 @@ func ciCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMana
 	}
 	if json.NewEncoder(out).Encode(r) != nil {
 		return 1
+	}
+	return 0
+}
+
+// ciInstallation changes one line of root's SSH file. The rest of the file and
+// every setting of the SSH service stay as they are.
+func ciInstallation(action, domain, value string, out, errs io.Writer, m host.SiteManager) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	defer stop()
+	key, err := sshkeys.Parse([]byte(value))
+	if action == "install" {
+		if err != nil {
+			return operationError(errs, err)
+		}
+		s, err := m.InstallCI(ctx, domain, key)
+		if err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintf(out, "Installed. This key can deploy %s and nothing else.\n", s.Domain)
+		return 0
+	}
+	// The page shows only the fingerprint, also of a key from before.
+	if err != nil {
+		fingerprint, ok := sshkeys.Undisplay(value)
+		if !ok {
+			fmt.Fprintln(errs, "supply the public key or its fingerprint, SHA256:...")
+			return 1
+		}
+		key.Fingerprint = fingerprint
+	}
+	s, left, err := m.RemoveCI(ctx, domain, key.Fingerprint)
+	if err != nil {
+		return operationError(errs, err)
+	}
+	fmt.Fprintf(out, "Removed. This key can never deploy %s again.\n", s.Domain)
+	if left {
+		fmt.Fprintln(errs, "Another line in root's SSH file still has this key. Keelstead did not write it for this site and left it there.")
 	}
 	return 0
 }

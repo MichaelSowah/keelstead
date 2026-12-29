@@ -28,6 +28,9 @@ var ErrActionSchema = errors.New("registration requires inventory 27")
 // Local queue submission never accepts either the registration operation
 // or browser-only fields. Only the admission transaction creates these.
 func validSealed(r Request, actor string) bool {
+	if actor == CIActor {
+		return sealedCI(r)
+	}
 	if actor == localActor || r.Operation == "backup" {
 		return r.Validate() == nil
 	}
@@ -310,21 +313,22 @@ func actionDelay(ctx context.Context, tx *sql.Tx, v actionRow, b Binding, open m
 	}
 	if management.DeploymentAction(v.Operation) || dataPhase(v.Operation) != "" {
 		var full bool
-		// Two independent budgets. A server action uses one host slot, with
-		// no customer environment. Only actual mutations conflict across
-		// budgets. Captures protect sites through their live reservations.
+		// Two independent budgets, and CI has none: a site takes one of its
+		// pushes. A server action uses one host slot, with no customer
+		// environment. Only actual mutations conflict across budgets. Captures
+		// protect sites through their live reservations.
 		admission := `WITH active AS (
  SELECT operation, operation IN (` + longOps + `) AS data, ` + serverSQL + ` AS whole,
- json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps
+ json_extract(binding,'$.Environment') IN (?1,?2) OR ` + peerSQL + ` IN (?1,?2) AS overlaps, actor='` + CIActor + `' AS ci
  FROM requests WHERE actor<>'local-root' AND operation NOT IN ('register','rollback','backup') AND ` + busy + ` AND NOT ` + heldSQL("?6,'$.open'") + `
 )
-SELECT count(*) FILTER(WHERE data=?3)>=2 OR count(*) FILTER(WHERE
+SELECT count(*) FILTER(WHERE data=?3 AND NOT ci)>=2 AND ?7 OR count(*) FILTER(WHERE
  (data=?3 AND NOT whole AND overlaps AND NOT (?4 IN (` + variableOps + `) AND operation IN (` + deploymentOps + `)))
  OR (data<>?3 AND (
    ((operation IN (` + retireOps + `) OR ?4 IN (` + retireOps + `)) AND (whole OR ?5 OR overlaps))
    OR ((operation IN (` + mutationOps + `) OR ?4 IN (` + mutationOps + `)) AND overlaps)
  )))>0 FROM active`
-		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, wholeAction(v.Operation), blockers{Open: open}.json()).Scan(&full)
+		err := tx.QueryRowContext(ctx, admission, v.Environment, b.peer(), dataPhase(v.Operation) != "", v.Operation, wholeAction(v.Operation), blockers{Open: open}.json(), v.Actor != CIActor).Scan(&full)
 		if full {
 			return 5, nil
 		}
@@ -407,26 +411,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 		v.Environment = &r.Target
 	}
 	if management.DeploymentAction(input.Operation) {
-		var held bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE ?4 OR whole OR (operation<>'register' AND (environment IN ('',?1,?2) OR stage IN (?1,?2))) OR domain=?3 OR claim=?3)`, r.Target, b.peer(), input.Domain, wholeAction(input.Operation)).Scan(&held); err != nil {
+		var code Refusal
+		if err = siteFree(ctx, tx, input.Operation, r.Target, input.Domain, b, open); errors.As(err, &code) {
+			return a.deny(ctx, string(code)), nil
+		} else if err != nil {
 			return empty, err
-		}
-		if held {
-			return a.deny(ctx, "review_hold"), nil
-		}
-		// Both changes were reviewed against the same state, so the second
-		// could only fail later. Work that changes no release may still wait. A
-		// changed variable waits for a deployment, and nothing waits for it then.
-		variable := management.VariableAction(input.Operation)
-		if claimPhase(input.Operation) == "update" || dataPhase(input.Operation) == "" && !management.ExpiryAction(input.Operation) {
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE state IN `+unfinishedStates+`
- AND operation NOT IN ('rollback','backup',`+longOps+`) AND actor<>'local-root' AND json_extract(binding,'$.Environment')=?1
- AND operation NOT LIKE 'stage-expire-%' AND NOT (?2 AND operation IN (`+deploymentOps+`)) AND (?2 OR NOT `+heldSQL("?3,'$.open'")+`))`, r.Target, variable, blockers{Open: open}.json()).Scan(&held); err != nil {
-				return empty, err
-			}
-			if held {
-				return a.deny(ctx, "change_pending"), nil
-			}
 		}
 	}
 	v.Server, v.Inventory, v.Job, v.State, v.Domain, v.Revision = b.Server, b.Inventory, input.ID, "queued", input.Domain, input.ExpectedRevision
@@ -533,6 +522,11 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
+	}
+	if input.Operation == management.AllowCI {
+		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event='ci-allow.accepted'", input.Selection.CIKey, v.Job); err != nil {
+			return empty, err
+		}
 	}
 	if input.Publish {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO audit(actor,event,target,revision,request,job,outcome) VALUES(?,'loopback.publish',?,?,?,?, 'accepted')`, v.Actor, r.Target, v.Revision, v.Job, v.Job); err != nil {

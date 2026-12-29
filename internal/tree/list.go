@@ -7,6 +7,7 @@
 package tree
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -234,6 +235,35 @@ func (l List) HasFolder(name string) bool {
 	}
 	i, found := slices.BinarySearchFunc(l.Entries, name, func(e Entry, n string) int { return strings.Compare(e.Path, n) })
 	return found && l.Entries[i].Kind == Folder
+}
+
+// StartFolders returns the folders whose index.php the server in Keelstead's
+// PHP images runs for an address without a file, those with the fewest levels
+// first. It follows links to a file, and the spelling has to be exact.
+func (l List) StartFolders() []string {
+	all, out := l.index(), []string{}
+	for _, e := range l.Entries {
+		if path.Base(e.Path) != "index.php" || e.Kind == Folder {
+			continue
+		}
+		if real, err := all.resolve(e.Path, nil); err != nil {
+			continue
+		} else if at, ok := all[real]; ok && at.Kind == "" {
+			out = append(out, path.Dir(e.Path))
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		return cmp.Or(cmp.Compare(FolderLevels(a), FolderLevels(b)), strings.Compare(a, b))
+	})
+	return out
+}
+
+// FolderLevels is 0 for the project itself.
+func FolderLevels(name string) int {
+	if name == "." {
+		return 0
+	}
+	return strings.Count(name, "/") + 1
 }
 
 func inside(name, folder string) bool {

@@ -226,7 +226,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33} {
+	for _, schema := range []int{31, 32, 33, 34} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {

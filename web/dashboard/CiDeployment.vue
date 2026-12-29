@@ -1,16 +1,16 @@
 <script setup>
 import { useDashboard } from './context.js'
-import { ciReasons } from './ci.js'
+import { ciReasons, ciClosed } from './ci.js'
 import LockNotice from './LockNotice.vue'
 import CiSetup from './CiSetup.vue'
-import CopyCommand from './CopyCommand.vue'
+import CiPush from './CiPush.vue'
 const { s, curr, go } = useDashboard()
 async function submit(payload, failed, manual = false) {
   try {
     const result = await s.ci.create(curr.value, payload, manual)
-    if (result === false) failed()
+    if (result !== true) failed(result)
   } catch {
-    failed()
+    failed('unknown')
   }
 }
 </script>
@@ -41,14 +41,17 @@ async function submit(payload, failed, manual = false) {
       <UButton
         class="btn"
         variant="link"
-        :disabled="!s.ci || !curr.ci || !!curr.ci.locked || !!curr.ci.reason"
+        :disabled="!s.ci || !curr.ci || curr.ci.loading || !!curr.ci.locked || ciClosed(curr.ci)"
         @click="s.ci.open(curr)"
         >Set up CI</UButton
       >
     </div>
-    <CopyCommand
-      v-if="curr.ci?.reason === 'upgrade_needed' && !curr.ci.locked"
-      :command="curr.ci.upgradeCommand"
+    <!-- A job shows itself below. Without one, only this says why nothing came. -->
+    <CiPush
+      v-if="curr.ci?.last?.state === 'failed' && !curr.ci.last.jobId"
+      class="taskGap"
+      :push="curr.ci.last"
+      :check="curr.ci.check"
     />
   </div>
 </template>

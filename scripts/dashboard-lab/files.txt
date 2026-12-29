@@ -181,6 +181,11 @@ func (c *labCheck) now() management.FileCheck {
 		for _, f := range preset.Folders {
 			v.Detected.Writable = append(v.Detected.Writable, management.NewFolder(f.Folder, f.LeaveOut))
 		}
+		// A site that exists says it too, and its page must not show it.
+		v.Start = &management.StartFolders{Folders: []string{preset.Root}, Levels: site.FolderDepth}
+		if strings.Contains(name, "nostart") || v.Site != "" {
+			v.Start.Folders = []string{"web"}
+		}
 		if len(c.in.Writable) == 0 {
 			v.Writable = v.Detected.Writable
 		}
@@ -206,6 +211,18 @@ func (h demoHost) ManagementCheckStop(_ context.Context, id string) (management.
 		c.State = "stopped"
 	}
 	return c.FileCheck, nil
+}
+
+// labOrigin says where the files of a new site come from.
+func labOrigin(prepared string) string {
+	sent.Lock()
+	defer sent.Unlock()
+	if c := sent.checks[prepared]; c == nil {
+		return ""
+	} else if c.Source == "git" {
+		return "github"
+	}
+	return "zip"
 }
 
 // labSetup is the files part of the review of a new site.
@@ -293,6 +310,14 @@ func (s *labSite) add(c *labCheck, label string) {
 		s.releases[i].Live, s.releases[i].Kept = false, new(i == len(s.releases)-1)
 	}
 	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: "deploy", Visibility: "public", Source: "operator", Live: true, Label: label, Code: code, Kept: new(true)})
+}
+
+// restarted puts the same files online again, with other settings.
+func (s *labSite) restarted() {
+	last := s.releases[len(s.releases)-1]
+	s.releases[len(s.releases)-1].Live = false
+	last.Revision, last.PublishedAt, last.Action = last.Revision+1, labTime(0), "restart"
+	s.releases = append(s.releases, last)
 }
 
 // labRollback is a rollback to the version before. The first one always stops
@@ -393,6 +418,10 @@ func labFilesDone(job, id, op string, in management.Selection) {
 	switch op {
 	case "stop", "start":
 		s.stopped = op == "stop"
+	case "runtime", "stage-runtime":
+		if in.PHP != nil {
+			s.restarted()
+		}
 	case "update":
 		if c != nil {
 			s.add(c, in.Label)

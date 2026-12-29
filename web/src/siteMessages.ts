@@ -1,6 +1,8 @@
 // One sentence for each refusal of the site screens: domains, routing,
 // commands, cron jobs and workers. Reviews and job results share them.
-const lastStep = 33
+import { ciAnswers, ciJobMessages } from './ciMessages.ts'
+
+const lastStep = 34
 export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
 // Files need this inventory. The other site screens need the one before it.
 export const filesStep = 33
@@ -97,6 +99,7 @@ const promotionMessages: Record<string, string> = {
 }
 export function siteMessages(operation: string): Record<string, string> {
   return operation === 'stage-promote' ? promotionMessages
+    : operation.startsWith('ci-') ? ciAnswers
     : /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages
       : operation === 'commands-save' ? commandMessages
@@ -109,6 +112,7 @@ export function siteMessages(operation: string): Record<string, string> {
 const { value_too_large: _a, invalid: _b, stale_plan: _c, ...commands } = commandMessages
 export const sharedMessages: Record<string, string> = {
   ...commands,
+  ...ciJobMessages,
   definition_missing: workerMessages.definition_missing,
   ...Object.fromEntries(['draft_changed', 'rule_health', 'rule_overlap', 'rule_loop', 'route_failed', 'not_connected', 'routing_too_large'].map(code => [code, routeMessages[code]])),
   ...Object.fromEntries(['certificate_waiting', 'key_mismatch', 'expired', 'chain_broken', 'key_protected', 'covers_other_site', 'not_covered', 'still_listed', 'domain_limit', 'domain_failed'].map(code => [code, domainMessages[code]])),

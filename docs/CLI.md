@@ -471,7 +471,17 @@ The operator registers a PHP, Go, Node.js or Docker Image site and authorizes it
 
 The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
 
-Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history.
+**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a key that you first add on the page [Set up CI](CI-CD.md#set-up-ci-in-the-dashboard):
+
+```bash
+keelstead ci install DOMAIN --key='ssh-ed25519 AAAA...'
+keelstead ci remove DOMAIN --key='SHA256:...'
+```
+
+- `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
+- `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. A line for this site goes in any case, also if the key ended before its installation was finished or if the list cannot be written. The command then says what is missing. It also says so if another line with the same key stays, for example one of your own.
+
+Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP files, see [Files over SSH](CI-CD.md#files-over-ssh).
 
 ## Static and proxy candidates
 
@@ -596,6 +606,29 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.
 - **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
 - **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
+
+### PHP settings
+
+**New in v0.4.6.** These need [schema 34](#inventory-schema-34) and a site from files on one of Keelstead's PHP images. A site from its own image sets them in that image. They are changed in the dashboard, under [**Settings → Runtime**](DEPLOYMENT.md#php-settings), and there is no command for them.
+
+| Setting | Allowed | Without saved settings |
+|---|---|---|
+| PHP threads | 1 to 32 | 2 |
+| Memory for each script | 32 to 2048 MiB | 64 MiB |
+| Max execution time, max input time | 1 to 900 s | 30 s, 60 s |
+| Max input vars | 100 to 100,000 | 1,000 |
+| Upload limit | 1 to 1024 MiB | 2 MiB |
+| POST limit | 2 to 2048 MiB, more than the upload limit | 8 MiB |
+| Page optimization (OPcache) | On, off | On |
+
+[A fixed list of directives](milestones/v0.4.6-plan.md#directives) can be added. Every other name or value is refused.
+
+- **Saving restarts the site at once.** The new version has the same files. Its folders per version are made again by the commands that create files. The migration and the deploy commands do not run. If the new version does not answer its check, the old one stays online with its settings.
+- **The settings belong to the version.** New files and another PHP version take them over. A rollback brings the old ones back, and a promotion brings those of staging. Both reviews show them.
+- **Commands, workers and cron jobs get the same settings.** On the command line PHP itself has no time limits and no output buffer.
+- **They win over the project.** A `php.ini`, `.user.ini` or `.htaccess` in the project cannot change a setting from the table or a directive you added. The code can, with `ini_set`, so the memory limit of the site stays the real guard.
+- **Uploads wait on the disk,** in a folder of that version that is empty when it starts. After a crash or a reboot Docker starts the container by itself. What the uploads left then goes within about two hours. Keelstead refuses a higher limit if the disk has no room for one largest request in each thread. The reviews of a rollback and a promotion check that too, if the other version needs more room than the one online.
+- **The memory estimate is a warning:** 48 MiB for the server, the memory of OPcache, the threads times the memory for each script, and 32 MiB for `/tmp`.
 
 ### Interrupted upload allocation
 
@@ -788,6 +821,8 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 - `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
+- **In Add site, Check files warns** if the folder to serve has no `index.php`, spelled exactly so. It only warns. The terminal does not say it, because `site files prepare` does not know the folder.
+- **If the first deployment of a site from files stops,** the page lists what to check. You can change variables, saved commands and writable folders on the site and choose **Continue**. Before a version is online the dashboard takes no other files and no other folders for the project. For those, retire the site and create it again. The terminal needs no new site: check the corrected files with `site files prepare`, start them with `site deploy DOMAIN --prepared=ID --root=PUBLIC_FOLDER --private --expected-revision=0`, and choose **Continue** on the site.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
 - The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. The dashboard cannot.
@@ -1030,9 +1065,28 @@ keelstead doctor
 
 Check your sites and take a new full backup. The upgrade restarts no site, reloads nothing and does not turn a site from a finished image into one from files. The queue stays at schema 7. An interrupted upgrade leaves 32 or 33 complete. Repeat the command to see which.
 
+## Inventory schema 34
+
+**New in v0.4.6.** Installing v0.4.6 changes no data. A server on an older schema keeps every feature it had, and CI keys made with `ci key` work as before. Schema 34 adds [the list of CI keys](CI-CD.md#set-up-ci-in-the-dashboard), the address for CI, the place where PHP settings are stored, the switch for the commands of CI, and what became of what CI sent. The queue stays at schema 7. If you return to v0.4.5 with the set from before the upgrade while a deployment of CI waits in the queue, the earlier agent does not run it and you can cancel it. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.5 cannot open schema 34.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 33 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.6 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=34 --backup="$ID"
+keelstead doctor
+```
+
+Every key that has deployed before gets into the list as `old`. The upgrade restarts no site and does not touch the SSH file. An interrupted upgrade leaves 33 or 34 complete. Repeat the command to see which.
+
+After a restore from a backup, every key is removed for good, and the address and the switch for commands are gone. They belonged to the old server. That also ends keys the backup does not know, and it stays so if the backup is on schema 32 or 33 and you upgrade later. Add new keys, or below schema 34 run `ci key` again.
+
 ### Recover an interrupted SQLite write
 
-Read-only inspection refuses rollback journals, WAL and shared-memory files. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
+Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 34 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
 
 A running agent rolls back an unfinished inventory write itself before its next read. To preserve such a journal as evidence, stop the agent first.
 
@@ -1040,7 +1094,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.4 accepts the inventory layouts 26 to 32 and queue layouts 6 and 7. v0.4.3 stops at inventory 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.6 accepts the inventory layouts 26 to 34 and queue layouts 6 and 7. v0.4.5 stops at inventory 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

@@ -14,6 +14,11 @@ const flow = computed(() => s.update)
 const v = computed(() => flow.value.view)
 // Show what a typed tag means. Only this site's own repository is looked up.
 watch(() => flow.value.plan && releaseDigest(flow.value.plan.source, flow.value.plan.repository).image, (image) => flow.value.image.type(image), { immediate: true })
+// The text above already has the sentence of the server about a push.
+const commands = computed(() => {
+  const x = v.value?.commands
+  return x?.push?.message && v.value.text.startsWith(x.push.message) ? { ...x, push: { ...x.push, message: '' } } : x
+})
 const labels = { continue: 'Continue', keep: 'Keep current version', again: 'Try again', job: 'View job' }
 const label = (action) => labels[action] || (v.value.actions.includes('again') ? 'Keep current version' : 'Return to ' + flow.value.origin)
 const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert', unknown: 'circle-question-mark' }
@@ -47,7 +52,7 @@ const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert',
             <code v-if="v.code">Result {{ v.code }}</code>
           </details>
         </section>
-        <CommandResults v-if="v.commands" class="card pad" :result="v.commands" @backup="go('Backups', curr)" />
+        <CommandResults v-if="commands" class="card pad" :result="commands" :ci="!!s.ci" @switch="s.ci.open(curr, true)" @migration="go('Deployments', curr, 'Migrations')" @backup="go('Backups', curr)" />
         <div v-if="v.actions.length" class="row wrap flowButtons">
           <UButton v-for="(action, i) in v.actions" :key="action" :class="i ? 'btn' : 'primary'" variant="link" :disabled="flow.busy" @click="flow.choose(action)">
             {{ label(action) }}

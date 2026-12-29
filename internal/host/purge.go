@@ -14,6 +14,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
 
@@ -33,6 +34,7 @@ func (x purgeRunner) point(label string) error {
 // Like an upgrade, never hold admission across the terminal exchange.
 // The persisted intent and its audit sequence fence concurrent executors.
 func (x purgeRunner) confirm(ctx context.Context, id, token string, approve PurgeApproval) (inventory.PurgeState, error) {
+	ctx = inspect.AtOnce(ctx) // A removal never goes on beside another write.
 	var zero inventory.PurgeState
 	c, err := parsePurgeToken(token)
 	if err != nil || approve == nil {

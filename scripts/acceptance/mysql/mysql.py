@@ -259,7 +259,11 @@ def cut(word, wait=0):
                 continue
     os.close(fd)
     os.waitpid(child, 0)
-    assert not mysqlds(word), mysqlds(word)
+    # A killed server stays in the list for a few milliseconds.
+    end = time.time() + 10
+    while mysqlds(word):
+        assert time.time() < end, mysqlds(word)
+        time.sleep(.01)
 
 
 def stopped(text):
@@ -284,6 +288,7 @@ def cuts():
     # Ubuntu creates the files only in an empty folder. So each further round
     # also proves that the repeated command moved away what the last one left.
     for n, wait in enumerate([0, .4, .8]):
+        time.sleep(1)  # A folder is named after the second in which it is moved.
         cut('--initialize-insecure', wait)
         assert len(kept()) == n, kept()
         assert (data / 'ibdata1').exists() and not (data / 'ib_buffer_pool').exists(), os.listdir(data)

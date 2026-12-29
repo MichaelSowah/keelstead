@@ -76,7 +76,24 @@ func Open(path string, readOnly bool) (*Store, error) {
 	if readOnly {
 		mode = "ro&_pragma=query_only(1)"
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(3000)"}
+	return open(path, mode+"&_pragma=busy_timeout(3000)")
+}
+
+// OpenAtOnce is for a short change beside the program that holds the host. Such
+// a program may not lose its own next change to it. So this one takes the whole
+// file or nothing, and never waits while others read. Try again while Busy.
+func OpenAtOnce(path string) (*Store, error) {
+	return open(path, "rw&_txlock=exclusive&_pragma=busy_timeout(0)")
+}
+
+// Busy reports that another program is using the file at this moment.
+func Busy(err error) bool {
+	var dbErr *sqlite.Error
+	return errors.As(err, &dbErr) && dbErr.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+func open(path, options string) (*Store, error) {
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + options + "&_pragma=foreign_keys(1)"}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err

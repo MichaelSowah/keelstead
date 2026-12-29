@@ -43,6 +43,7 @@ export function memoryLine(model, v, limit = model.siteMemory) {
     : 0
   const total = model.serverMemory + cache + v.threads * v.scriptMemory + model.tmpMemory
   return {
+    total,
     over: total > limit,
     text:
       'About ' +
@@ -87,6 +88,20 @@ export function phpFacts(site, target) {
   return {
     changes: phpChanges(model.rows, phpValues(model.rows), target),
     memory: memoryLine(model, target)
+  }
+}
+
+const units = { scriptMemory: 'MiB', executionTime: 's', inputTime: 's', uploadLimit: 'MiB', postLimit: 'MiB' }
+// What the review of a deployment, a promotion or a rollback says about PHP.
+// The server compares both versions and counts the memory.
+export function phpPlan(plan, model) {
+  if (!plan) return null
+  const { current, next, memoryMiB: total, limitMiB: limit } = plan
+  const line = model?.serverMemory ? memoryLine(model, next, limit) : null
+  return {
+    changes: phpChanges(Object.fromEntries(Object.keys(phpLabels).map((k) => [k, { unit: units[k] }])), current, next),
+    memory: line?.total === total ? line
+      : { over: total > limit, text: 'About ' + total + ' of ' + limit + ' MiB if all threads use their limit.' }
   }
 }
 

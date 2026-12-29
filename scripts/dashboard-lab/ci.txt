@@ -1,0 +1,347 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// CI and the settings of PHP of the lab sites. Reviews, passwords, the queue and
+// the jobs of CI are real. The keys, the terminal of root and what a push did are
+// simulated: the browser script installs the waiting keys with /tmp/ci-installed
+// and sends a push with /tmp/push. The server of site 3 has older saved data.
+const labCIUpgrade = "keelstead inventory upgrade --to=34"
+
+type labCI struct {
+	host string
+	port int
+	run  bool
+	keys []management.CIKey
+}
+
+// labPush is one push. With Job it becomes a job of the queue.
+type labPush struct {
+	management.CIPush
+	Job       bool   `json:"job"`
+	Candidate string `json:"-"`
+	at        time.Time
+	last      bool
+}
+
+var ci = struct {
+	sync.Mutex
+	sites  map[string]*labCI
+	pushes map[string]*labPush // By site, the last one.
+	php    map[string]site.PHPSettings
+}{sites: map[string]*labCI{}, pushes: map[string]*labPush{}, php: map[string]site.PHPSettings{}}
+
+var _ interface {
+	ciHost
+	ciJobHost
+	PushReader
+} = demoHost{}
+
+func labKey(public, name, domain string) management.CIKey {
+	k, _ := sshkeys.Parse([]byte(public))
+	return management.CIKey{ID: k.Fingerprint, Name: name, Fingerprint: sshkeys.Display(k.Fingerprint), State: "waiting", EndsAt: labTime(-24 * time.Hour),
+		Install: "keelstead ci install " + domain + " --key='" + k.Line + "'"}
+}
+func (h demoHost) labCI(id string) *labCI {
+	c := ci.sites[id]
+	if c == nil {
+		c = &labCI{host: "192.0.2.10", port: 22, keys: []management.CIKey{}}
+		ci.sites[id] = c
+	}
+	if once("/tmp/ci-installed") != "" {
+		for _, v := range ci.sites {
+			for i := range v.keys {
+				if k := &v.keys[i]; k.State == "waiting" {
+					k.State, k.Install, k.EndsAt, k.Remove = "active", "", "", "keelstead ci remove "+h.domain(id)+" --key='"+k.Fingerprint+"'"
+				}
+			}
+		}
+	}
+	return c
+}
+func (h demoHost) domain(id string) string {
+	e, _ := h.ManagementEnvironment(context.Background(), id)
+	return e.Domain
+}
+func (h demoHost) ManagementCIAccess(_ context.Context, id string) (management.CIAccess, error) {
+	// A change is saved before its page is read, so it can fail after it.
+	if _, err := os.Stat("/tmp/ci-unread"); err == nil {
+		return management.CIAccess{}, errors.New("the page cannot be read")
+	}
+	copied := h.labStaging(id)
+	kind := map[bool]string{true: "files", false: "image"}[labFiles(id) != nil]
+	domain := h.domain(id)
+	ci.Lock()
+	defer ci.Unlock()
+	c := h.labCI(id)
+	out := management.CIAccess{Kind: kind, Host: c.host, Port: c.port, Keys: slices.Clone(c.keys), RunCommands: c.run, Environment: domain, WorkflowPath: ".github/workflows/keelstead-" + domain + ".yml"}
+	if labOlder(id) {
+		out.Values, out.Repository = []management.CIValue{}, nil
+		out.WorkflowPath, out.Environment, out.Reason, out.UpgradeCommand = "", "", management.CIUpgradeNeeded, labCIUpgrade
+		return out, nil
+	}
+	if copied != nil && copied.Environment == "staging" {
+		out.NoBackup = management.CINoBackup
+	}
+	values := func(suffix string) []management.CIValue {
+		return []management.CIValue{{Name: "DEPLOY_HOST" + suffix, Kind: "variable", Value: c.host}, {Name: "DEPLOY_PORT" + suffix, Kind: "variable", Value: "22"},
+			{Name: "DEPLOY_KEY" + suffix, Kind: "secret"}}
+	}
+	out.Values, out.Workflow = values(""), "name: Deploy "+domain+"\non:\n  push:\n    branches: [main]\njobs:\n  deploy:\n    environment: "+domain+"\n"
+	name := "_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(domain))
+	out.Repository = &management.CIForm{Values: values(name), Workflow: strings.ReplaceAll(out.Workflow, "    environment: "+domain+"\n", ""), WorkflowPath: out.WorkflowPath}
+	if kind == "image" {
+		out.Files = []management.CIFile{{Path: "Dockerfile", Text: "FROM scratch\n"}}
+	}
+	if p := ci.pushes[id]; p != nil {
+		last := p.CIPush
+		out.Last, out.LastUse = &last, p.SentAt
+	}
+	return out, nil
+}
+func (h demoHost) ManagementCIKeys(context.Context) (management.CIKeyList, error) {
+	ci.Lock()
+	defer ci.Unlock()
+	out := management.CIKeyList{Items: []management.SiteCIKey{}}
+	for _, id := range slices.Sorted(maps.Keys(ci.sites)) {
+		for _, k := range ci.sites[id].keys {
+			out.Items = append(out.Items, management.SiteCIKey{EnvironmentID: id, Domain: h.domain(id), CIKey: k})
+		}
+	}
+	return out, nil
+}
+func (c *labCI) key(id string) *management.CIKey {
+	for i := range c.keys {
+		if c.keys[i].ID == id {
+			return &c.keys[i]
+		}
+	}
+	return nil
+}
+func (h demoHost) ManagementCIChange(_ context.Context, id, action string, in management.CIInput) error {
+	if code := once("/tmp/refuse-" + action); code != "" {
+		return Refusal(code)
+	}
+	ci.Lock()
+	defer ci.Unlock()
+	c := h.labCI(id)
+	switch action {
+	case management.CIAddKey:
+		k := labKey(in.PublicKey, in.Name, h.domain(id))
+		if c.key(k.ID) == nil { // The answer of the first request may have been lost.
+			c.keys = append(c.keys, k)
+		}
+	case management.CIDiscardKey:
+		c.keys = slices.DeleteFunc(c.keys, func(k management.CIKey) bool { return k.ID == in.ID })
+	case management.CIStopKey:
+		c.key(in.ID).State = "stopped"
+	case management.CISetAddress:
+		if in.Host == "198.51.100.1" {
+			return site.InField(management.FieldCIServer, Refusal("invalid"))
+		}
+		c.host, c.port = in.Host, in.Port
+	case management.CICommandsOff:
+		c.run = false
+	}
+	return nil
+}
+
+// labCIPlan is the part of CI and PHP in a review.
+func (h demoHost) labCIPlan(id, op string, in management.Selection, p *management.DeploymentPlan) error {
+	copied := h.labStaging(id)
+	ci.Lock()
+	defer ci.Unlock()
+	switch op {
+	case management.AllowCI:
+		k := h.labCI(id).key(in.CIKey)
+		if k == nil {
+			return Refusal("key_missing")
+		}
+		p.CIKey = &management.CIReview{ID: k.ID, Name: k.Name, Fingerprint: k.Fingerprint, Reason: k.Reason}
+	case management.CICommandsOn:
+		if copied != nil && copied.Environment == "staging" {
+			p.NoBackup = management.CINoBackup
+		}
+	case "runtime", "stage-runtime":
+		if in.PHP != nil {
+			p.PHP = labPHPReview(id, *in.PHP)
+		}
+	case "stage-promote":
+		if copied != nil && copied.Copy != nil && labFiles(id) != nil {
+			next := labPHPOf(copied.Copy.ID)
+			next.Threads = 8
+			p.PHP = labPHPReview(id, next)
+		}
+	}
+	return nil
+}
+
+// labCIDone does the same for a finished job.
+func (h demoHost) labCIDone(id, op string, in management.Selection) {
+	ci.Lock()
+	defer ci.Unlock()
+	switch op {
+	case management.AllowCI:
+		if k := h.labCI(id).key(in.CIKey); k != nil {
+			k.State, k.Reason = "active", ""
+		}
+	case management.CICommandsOn:
+		h.labCI(id).run = true
+	case "runtime", "stage-runtime":
+		if in.PHP != nil {
+			ci.php[id] = *in.PHP
+		}
+	}
+}
+
+// The lock of CI guards the settings of PHP too.
+func labPHPOf(id string) site.PHPSettings {
+	if v, ok := ci.php[id]; ok {
+		return v
+	}
+	return site.DefaultPHP()
+}
+func labPHPReview(id string, next site.PHPSettings) *management.PHPReview {
+	return &management.PHPReview{Current: labPHPOf(id), Next: next, Memory: next.MemoryMiB(), Limit: 512}
+}
+func labPHP(id string, revision int64) *management.PHPModel {
+	s := site.Site{Revision: revision, MemoryMiB: 512}
+	ci.Lock()
+	defer ci.Unlock()
+	if labFiles(id) != nil {
+		s.Active.Tree.Files, s.Active.Tree.PHP = strings.Repeat("7", 64), labPHPOf(id).Encode()
+	}
+	m, err := management.PHPFor(s, true)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// BindPush makes the request of a job, as the real host does.
+func (h demoHost) BindPush(_ context.Context, id string, in CIDeployment) (Request, Binding, error) {
+	e, err := h.ManagementEnvironment(context.Background(), in.Site)
+	b := h.binding
+	b.Environment = in.Site
+	return Request{ID: id, Operation: "update", Domain: e.Domain, ExpectedRevision: e.Revision, CI: &in}, b, err
+}
+func (h demoHost) ManagementPush(_ context.Context, id string) (*management.CIPush, error) {
+	ci.Lock()
+	defer ci.Unlock()
+	for _, p := range ci.pushes {
+		if p.JobID == id {
+			v := p.CIPush
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+// labSend sends the push that the browser script left. A push for a job that
+// waits there already says how it ended.
+func (h demoHost) labSend(q *Queue) error {
+	raw := once("/tmp/push")
+	if raw == "" {
+		return nil
+	}
+	p := &labPush{at: time.Now()}
+	if err := json.Unmarshal([]byte(raw), p); err != nil {
+		return err
+	}
+	id := p.EnvironmentID
+	p.Domain, p.SentAt = h.domain(id), labTime(0)
+	ci.Lock()
+	if keys := h.labCI(id).keys; len(keys) > 0 {
+		p.KeyName = keys[0].Name
+	}
+	if old := ci.pushes[id]; old != nil && old.State == "running" {
+		p.JobID, p.SentAt, p.Job = old.JobID, old.SentAt, false
+	} else if p.Job {
+		p.JobID = uuid.NewString()
+	}
+	if p.Reason == "not_switched" {
+		p.Candidate = uuid.NewString()
+	}
+	ci.pushes[id] = p
+	ci.Unlock()
+	if !p.Job {
+		return nil
+	}
+	_, err := q.SubmitCI(p.JobID, CIDeployment{Site: id, Key: strings.Repeat("a", 64), Files: uuid.NewString()})
+	return err
+}
+
+// labPushed is how a job of CI ends. A running one goes on.
+func labPushed(job string) (p labPush, ours bool) {
+	ci.Lock()
+	defer ci.Unlock()
+	for _, v := range ci.pushes {
+		if job != "" && v.JobID == job {
+			return *v, true
+		}
+	}
+	return p, false
+}
+func (p labPush) result() Result {
+	if p.State == "done" {
+		return Result{State: Success}
+	}
+	return Result{State: Failed, Info: p.Code}
+}
+
+// The new version of a push has the files that are online.
+func labPushOnline(p labPush) {
+	sent.Lock()
+	defer sent.Unlock()
+	s := fileSites.m[p.EnvironmentID]
+	if s == nil || s.last == p.JobID || p.State != "done" {
+		return
+	}
+	s.last = p.JobID
+	for i := range s.releases {
+		s.releases[i].Live = false
+	}
+	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: "deploy", Visibility: "public", Source: "ci", Live: true, Kept: new(true),
+		Code: &management.Code{Files: strings.Repeat("6", 64), Origin: "ci", Revision: p.Commit, PHP: s.php}})
+}
+func labPushStages(job string) (out []management.Stage, next, candidate string, ours bool) {
+	p, ours := labPushed(job)
+	if !ours {
+		return nil, "", "", false
+	}
+	for _, id := range []string{"backup", "download", "test", "migrate", "switch"} {
+		state := map[string]string{"done": "done", "running": "pending", "failed": "done"}[p.State]
+		if p.State == "failed" && (id == "switch" || id == "migrate" && p.Reason == "command_failed") {
+			state = map[bool]string{true: "skipped", false: "failed"}[id == "switch" && p.Reason == "command_failed"]
+		}
+		if p.Reason == "needs_operator" { // The job stopped before its first stage.
+			state = "skipped"
+		}
+		out = append(out, management.Stage{ID: id, State: state})
+	}
+	if p.Candidate != "" {
+		return out, "continue", p.Candidate, true
+	}
+	return out, "", "", true
+}
+
+func jobID(r management.Response) string {
+	if r.Job == nil {
+		return ""
+	}
+	return r.Job.ID
+}

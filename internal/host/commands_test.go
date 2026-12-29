@@ -898,9 +898,18 @@ func TestOldLaravelBehavesAsBefore(t *testing.T) {
 }
 
 // stagedLab has a staging copy of an online site with saved commands.
-func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) {
+func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) { return stagedLabAt(t, 32) }
+
+func stagedLabAt(t *testing.T, schema int) (*setupHost, site.Site, site.Site) {
 	t.Helper()
-	h, prod := commandsLab(t)
+	h, prod := commandsLabAt(t, schema)
+	prod, st := h.stage(t, prod)
+	return h, prod, st
+}
+
+// stage makes a copy of a site and puts its first version online.
+func (h *setupHost) stage(t *testing.T, prod site.Site) (site.Site, site.Site) {
+	t.Helper()
 	in := management.Selection{StageDomain: stageTarget}
 	prod = applyDeployment(t, h.SiteManager, prod, "stage-prepare", in)
 	facts, e := h.ManagementStaging(t.Context(), prod.ID)
@@ -917,7 +926,7 @@ func stagedLab(t *testing.T) (*setupHost, site.Site, site.Site) {
 		t.Fatal(h.docker.deploy.started)
 	}
 	h.docker.deploy.started = nil
-	return h, prod, st
+	return prod, st
 }
 
 func (h *setupHost) stageLaunch(t *testing.T, st site.Site, digest string) site.Site {

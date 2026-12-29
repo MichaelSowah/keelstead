@@ -27,6 +27,8 @@ import (
 // packageRequest asks for the Composer packages of one project.
 type packageRequest struct {
 	Site site.Site
+	// Origin is as in FileSource.
+	Origin string
 	// Project is the unpacked project, in a private folder of root. Composer
 	// gets a copy, never the folder itself.
 	Project string
@@ -57,6 +59,9 @@ type packageReport struct {
 	Notices []string
 }
 
+// errCIPackages means that a check let files of CI through that need Composer.
+var errCIPackages = errors.New("Composer never runs for files that CI sent")
+
 // installPackages runs Composer for a project and adds the folder vendor to the
 // draft, and nothing else. It waits until no other Composer runs on this server
 // and tells step where it is: wait, check, download, finish. Its refusals are a
@@ -64,6 +69,9 @@ type packageReport struct {
 // happens, no container, network, open address or secret of it stays behind. A
 // draft that got only a part of the packages is of no use any more.
 func (m SiteManager) installPackages(ctx context.Context, d *tree.Draft, in packageRequest, step func(string)) (packageReport, error) {
+	if in.Origin == "ci" {
+		return packageReport{}, errCIPackages
+	}
 	if install := m.tools.packages.install; install != nil {
 		return install(ctx, d, in, step)
 	}

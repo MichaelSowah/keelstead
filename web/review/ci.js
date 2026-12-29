@@ -1,11 +1,14 @@
-import { ciDialog } from '../dashboard/ci.js'
+import { ciDialog, githubPages } from '../dashboard/ci.js'
 import { reactive, toRaw } from 'vue'
 import { repositoryName } from '../dashboard/project.js'
 import { pending } from './pending.js'
 
 const utc = (offset = 0) => new Date(Date.now() + offset).toISOString()
 const publicSample = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReviewOnly'
-function workflow(files) {
+// The words of the server beside the switch of a staging copy.
+const noBackup =
+  'Keelstead makes no backup of a staging copy. If a migration fails halfway, its database stays as it is then.'
+function workflow(files, end = '') {
   return (
     [
       '# Design review only. No connection is made.',
@@ -26,10 +29,10 @@ function workflow(files) {
         : ['      - run: docker build -t app .', '      # Test and publish the image, then use its digest.']),
       '      - name: Review deployment',
       '        env:',
-      '          HOST: \x24{{ vars.DEPLOY_HOST }}',
-      '          PORT: \x24{{ vars.DEPLOY_PORT }}',
-      '          KNOWN_HOSTS: \x24{{ vars.DEPLOY_KNOWN_HOSTS }}',
-      '          KEY: \x24{{ secrets.DEPLOY_KEY }}',
+      '          HOST: \x24{{ vars.DEPLOY_HOST' + end + ' }}',
+      '          PORT: \x24{{ vars.DEPLOY_PORT' + end + ' }}',
+      '          KNOWN_HOSTS: \x24{{ secrets.DEPLOY_KNOWN_HOSTS' + end + ' }}',
+      '          KEY: \x24{{ secrets.DEPLOY_KEY' + end + ' }}',
       '        run: echo "Preview only · ' +
         (files ? 'deploy-files REVISION COMMIT SIZE SHA256' : 'deploy REVISION IMAGE') +
         '"'
@@ -70,6 +73,17 @@ export function reviewCi(s, route) {
           : []
     ci.keys.push(...keys)
     const repository = () => repositoryName(a.project?.repository || a.repo?.Repository)
+    const end = '_' + a.name.replaceAll('-', '__').replaceAll('.', '_').toUpperCase()
+    const values = (m, end = '') => {
+      const destination = m.port === 22 ? m.host : '[' + m.host + ']:' + m.port
+      return [
+        { name: 'DEPLOY_HOST' + end, kind: 'variable', value: m.host },
+        { name: 'DEPLOY_PORT' + end, kind: 'variable', value: String(m.port) },
+        { name: 'DEPLOY_KNOWN_HOSTS' + end, kind: 'secret', value: destination + ' ' + publicSample },
+        { name: 'DEPLOY_KEY' + end, kind: 'secret', value: '' }
+      ]
+    }
+    const path = '.github/workflows/keelstead-' + a.name + '.yml'
     a.ci = {
       upgradeCommand: 'keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"',
       kind: files ? 'files' : 'image',
@@ -98,22 +112,21 @@ export function reviewCi(s, route) {
         return ci.manual
       },
       get values() {
-        const destination = this.port === 22 ? this.host : '[' + this.host + ']:' + this.port
-        return [
-          { name: 'DEPLOY_HOST', kind: 'Variable', value: this.host },
-          { name: 'DEPLOY_PORT', kind: 'Variable', value: String(this.port) },
-          { name: 'DEPLOY_KNOWN_HOSTS', kind: 'Variable', value: destination + ' ' + publicSample },
-          { name: 'DEPLOY_KEY', kind: 'Secret' }
-        ]
+        return values(this)
       },
-      get settingsURL() {
-        const repo = repository()
-        return /^[\w.-]+\/[\w.-]+$/.test(repo)
-          ? 'https://github.com/' + repo + '/settings/secrets/actions'
-          : ''
+      environment: a.name,
+      get repository() {
+        return { values: values(this, end), workflow: workflow(files, end), workflowPath: path }
+      },
+      get branch() {
+        return a.project?.branch || ''
+      },
+      get settings() {
+        return githubPages(repository())
       },
       workflow: workflow(files),
-      workflowPath: '.github/workflows/deploy.yml',
+      workflowPath: path,
+      noBackup: a.staging ? noBackup : '',
       runCommands: false,
       lastUse: a.id === 101 ? keys[0].lastUse : ''
     }
@@ -172,12 +185,14 @@ export function reviewCi(s, route) {
     setAddress(a, v) {
       Object.assign(a.ci, v)
     },
-    create(a, v, manual = false) {
+    // As the live page: true once the key is there.
+    create: (a, v, manual = false) => new Promise((answer) => {
       const m = a.ci
+      if (m.busy) return answer(false)
       pending(m, () => {
         if (m.keys.some((k) => k.name === v.name)) {
           m.error = 'That name is in use. Choose another key name.'
-          return
+          return answer(false)
         }
         const k = key(a, v.name, 'waiting')
         k.manual = manual
@@ -186,7 +201,8 @@ export function reviewCi(s, route) {
           get: () => 'keelstead ci install ' + a.name + " --key='" + v.publicKey + "'"
         })
         ci.keys.unshift(k)
-        refresh(a, { created: k.id })
+        refresh(a, {})
+        answer(true)
         if (!ci.delay)
           setTimeout(() => {
             const m = a.ci
@@ -201,13 +217,13 @@ export function reviewCi(s, route) {
             }
           }, 5500)
       })
-    },
+    }),
     discard(a, k) {
       ci.keys = ci.keys.filter((x) => x.siteId !== a.id || x.id !== k.id || x.state !== 'waiting')
       refresh(a, { done: 'Waiting key discarded.' })
     },
     confirm(a, action, k) {
-      const spec = ciDialog(action, k)
+      const spec = ciDialog(action, k, a.ci?.noBackup)
       ci.dialog = {
         ...spec,
         site: a.name,

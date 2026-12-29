@@ -46,7 +46,22 @@ func updateReview(s site.Site, image string) error {
 // Each stage records its intent through the journal it always used, and the
 // first failure ends the request. Nothing here decides what was achieved.
 func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r agent.Request) error {
-	guard := ctx.Value(captureKey{}).(*captureOwner).guard
+	err := m.runStages(ctx, db, r)
+	if err == nil || pushOf(ctx) == nil {
+		return err
+	}
+	if ctx.Value(captureKey{}).(*captureOwner).guard.writer == nil {
+		return err // The recovery does the rest.
+	}
+	h, e := db.Server()
+	if e == nil {
+		e = m.dropPush(db, h.ID, r.ID)
+	}
+	return errors.Join(keyError(err), e)
+}
+
+func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent.Request) error {
+	guard, pushed := ctx.Value(captureKey{}).(*captureOwner).guard, pushOf(ctx)
 	first, err := db.Site(r.Domain)
 	if err != nil {
 		return err
@@ -71,6 +86,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	if err != nil {
 		return err
 	}
+	if pushed != nil && !pushed.commands {
+		saved = inventory.SavedCommands{} // Left out, and the page says so.
+	}
 	changes := r.Selection.Migrate || !saved.Empty()
 	if changes {
 		options := "{}"
@@ -79,6 +97,9 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		}
 		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: next.Image, Options: options, Digest: r.PlanDigest,
 			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
+		if pushed != nil && !r.Selection.Backup {
+			c.Stages = c.Stages[1:] // A staging copy has none.
+		}
 		if err = db.PlanChange(c); err != nil {
 			return err
 		}
@@ -111,7 +132,10 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 		if s.ID != first.ID || s.Revision != r.ExpectedRevision || s.Config != first.Config || s.Mode != first.Mode || s.Stopped || open != candidate {
 			return agent.Refusal("stale_plan")
 		}
-		return nil
+		return pushed.mayGoOn(db)
+	}
+	if err = pushed.mayGoOn(db); err != nil {
+		return err // Stopped since the review.
 	}
 	if r.Selection.Backup {
 		err = stage("backup", func() error {
@@ -420,6 +444,9 @@ func (m SiteManager) recoverUpdate(j agent.Job, wait time.Duration) agent.Result
 		if repair == nil {
 			repair = m.dropUnmigrated(db, h.ID, j.ID, j.Domain)
 		}
+		if repair == nil {
+			repair = m.dropPush(db, h.ID, j.ID)
+		}
 		if errors.Is(repair, site.ErrMissing) && j.Operation == "setup" {
 			repair = nil // Stopped before its site was registered.
 		}
@@ -490,9 +517,21 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error) {
 	var u inventory.UpdateSteps
 	var plan inventory.PlannedChange
-	waiting, backup := false, planned.Backup
+	waiting, copied := false, false
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
-		var e error
+		if state == "queued" || state == "waiting" || state == "background" {
+			// Nobody chose anything for a push. It will do what is saved.
+			runs, backup, e := pushChanges(ctx, db, id)
+			if e != nil {
+				return e
+			}
+			planned.Backup, planned.Migrate = planned.Backup || backup, planned.Migrate || runs
+		}
+		sent, e := db.SentByCI(id)
+		if e != nil {
+			return e
+		}
+		copied = sent.Copy
 		if plan, e = db.RequestChange(id); e != nil {
 			return e
 		}
@@ -512,7 +551,7 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	if err != nil {
 		return nil, "", "", err
 	}
-	tried, saved := false, false
+	backup, tried, saved := planned.Backup, false, false
 	for _, a := range attempts {
 		if a.RequestID == id {
 			backup, tried, saved = true, true, a.State == "complete"
@@ -535,6 +574,9 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 		}
 	}
 	stageStates(stages, reached, state, code)
+	if copied {
+		stages = stages[1:] // Nobody makes a backup of a staging copy.
+	}
 	if state == agent.Failed || state == agent.Cancelled {
 		if waiting {
 			return stages, "continue", u.Candidate, nil

@@ -1,6 +1,7 @@
 // Site-scoped deployment reads. Only the artifact digest and version cross
 // this boundary, even when Details is opened from server-wide Activity.
 import { Failure, request, validID, validRelease, validServing, type Release, type Serving } from './api.ts'
+import { validPhpSettings, type PhpSettings } from './phpSettings.ts'
 import { validFolder, validServed, type ServedFiles } from './folders.ts'
 
 interface Artifact {
@@ -13,6 +14,7 @@ interface Artifact {
   port?: number
   healthPath?: string
   ranWith?: Pick<Serving, 'memory' | 'grace'>
+  phpSettings?: PhpSettings
 }
 interface ReleaseDetail extends Release, Artifact { environmentId: string }
 const steps = ['pulling', 'creating', 'starting', 'probing', 'ready', 'removing'] as const
@@ -28,7 +30,7 @@ interface CIRequest {
   candidateStep: typeof steps[number] | 'failed' | 'discarded' | 'other'
   routeStep: 'none' | 'switching' | 'draining' | 'complete' | 'failed' | 'other'
   digest: string
-  // CI never runs the saved commands of a site.
+  // CI left out the saved commands that can change data.
   code?: 'ci_skipped_commands'
 }
 interface CIHistory { environmentId: string; items: CIRequest[] }
@@ -42,9 +44,10 @@ const timestamp = (x: string) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d
   Number.isFinite(Date.parse(x)) && new Date(x).toISOString() === x.replace('Z', '.000Z')
 const version = /^(PHP 8\.[45]\.\d+|Go \d+\.\d+(\.\d+)?(rc\d+)?|Node\.js v(24|26)\.\d+\.\d+)$/
 const artifactFields = ['kind', 'digest', 'runtime', 'folder', 'files']
-const servingFields = ['port', 'healthPath', 'ranWith']
+const servingFields = ['port', 'healthPath', 'ranWith', 'phpSettings']
 const artifact = (x: Artifact) => validServing({ port: x.port ?? 0, healthPath: x.healthPath ?? '' }) &&
   (x.ranWith === undefined || fields(x.ranWith, [], ['memory', 'grace']) && validServing(x.ranWith)) &&
+  (x.phpSettings === undefined || validPhpSettings(x.phpSettings)) &&
   ['image', 'static', 'proxy'].includes(x.kind) && digest(x.digest) && validFolder(x.folder) && validServed(x.files) &&
   (x.runtime === '' || (x.kind === 'image' && typeof x.runtime === 'string' && x.runtime.length <= 64 && version.test(x.runtime)))
 

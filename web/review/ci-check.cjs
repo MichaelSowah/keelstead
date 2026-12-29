@@ -85,7 +85,7 @@ async function run(browser, width) {
     await narrow()
     const download = p.waitForEvent('download')
     await press('Download')
-    assert.equal((await download).suggestedFilename(), 'deploy.yml')
+    assert.equal((await download).suggestedFilename(), 'keelstead-northline.app.yml')
     await p.getByText('Installed · release', { exact: true }).waitFor({ timeout: 8500 })
     // Creation and installation both replace the entire CI model in review/ci.js.
     assert.equal(await secret.innerText(), original)
@@ -93,6 +93,8 @@ async function run(browser, width) {
     await press('Hide permanently')
     await press('Hide permanently')
     assert.equal(await secret.count(), 0)
+    await p.getByRole('radio', { name: /Repository secrets/ }).check()
+    await see('DEPLOY_KEY_NORTHLINE_APP')
     await press('Back to deployments')
     await press('Set up CI')
     assert.equal(await p.getByText(/BEGIN OPENSSH/).count(), 0)

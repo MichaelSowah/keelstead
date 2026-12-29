@@ -43,9 +43,10 @@ const (
 	updateBusy     = `EXISTS(SELECT 1 FROM requests WHERE state='background' AND step='update')`
 	ioBusy         = `EXISTS(SELECT 1 FROM requests WHERE state='background' AND step IN ('io','transfer'))`
 	authorizedData = `actor<>'local-root' AND finished='' AND payload IS NOT NULL AND EXISTS(
- SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
- WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation
- AND a.fingerprint=requests.fingerprint AND a.state=requests.state)`
+ SELECT 1 FROM api_actions a WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation
+ AND a.fingerprint=requests.fingerprint AND a.state=requests.state AND ` + allowedActor + `)`
+	// CI has no operator. Its key is asked by the host, again and again.
+	allowedActor = `(a.actor='` + CIActor + `' OR EXISTS(SELECT 1 FROM operator o WHERE o.id=a.actor AND o.enabled=1 AND o.generation=a.generation))`
 	claimAllowed = `(SELECT paused=0 FROM control WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM dispatch_block)`
 )
 

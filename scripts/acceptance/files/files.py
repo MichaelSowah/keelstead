@@ -941,8 +941,8 @@ def away(web, live):
     outage('gone with the agent, and both start together', 'restart', {}, ('create', web_container), crash, 'failed', 'together')
 
 
-def main():
-    mode = sys.argv[1]
+def started(versions):
+    """The server with these PHP images on offer, and its operator."""
     # The other labs stop the first start at every moment.
     sites.interrupted = lambda _: None
     registry = LAB / 'extra/registry.txt'
@@ -950,9 +950,15 @@ def main():
         published(registry.read_text())
     install('overlay2', True)
     listen(5015, Large)
-    for version in {'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']):
+    for version in versions:
         offer(version)
-    web = setup.operator = Console()
+    setup.operator = Console()
+    return setup.operator
+
+
+def main():
+    mode = sys.argv[1]
+    web = started({'whole': ['8.4', '8.5', '8.6'], 'composer': ['8.5', '8.6']}.get(mode, ['8.5']))
     if mode == 'away':
         away(web, sys.argv[2] == 'live')
     else:

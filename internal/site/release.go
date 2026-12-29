@@ -29,12 +29,14 @@ type Release struct {
 	// path. Only the first version of a site brings it, see inventory.SaveFolders
 	// for the later ones.
 	LeaveOut map[string][]string
+	// repeated says that this is an earlier version again. See Site.Inherit.
+	repeated bool
 }
 
 // Release repeats a version. Its port and health path belong to its image. The
 // limits belong to the site, so they are those of today.
 func (c Candidate) Release() Release {
-	return Release{Image: c.Image, Folder: c.Folder, Label: c.Label, Names: c.Names, Serving: Serving{Port: c.Serving.Port, Health: c.Serving.Health}, Tree: c.Tree.Choice()}
+	return Release{Image: c.Image, Folder: c.Folder, Label: c.Label, Names: c.Names, Serving: Serving{Port: c.Serving.Port, Health: c.Serving.Health}, Tree: c.Tree.Choice(), repeated: true}
 }
 
 var (

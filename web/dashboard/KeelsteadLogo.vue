@@ -1,7 +1,40 @@
+<script setup>
+import { useDashboard } from './context.js'
+import light from './brand/Keelstead-horizontal-light.svg'
+import dark from './brand/Keelstead-horizontal-dark.svg'
+import blue from './brand/Keelstead-symbol-blue.svg'
+import white from './brand/Keelstead-symbol-white.svg'
+
+defineProps({ header: Boolean })
+const { s } = useDashboard()
+</script>
+
 <template>
-  <svg aria-hidden="true" width="28" height="28" viewBox="0 0 36 36">
-    <rect width="36" height="36" rx="10" fill="#285be9" />
-    <path d="M9 8H14V28H9ZM16 18L23.3 8H29L21.6 18L29 28H23.3Z" fill="#fff" />
-  </svg>
-  <span>Keelstead</span>
+  <picture>
+    <source v-if="header" media="(max-width: 740px)" :srcset="s.mode ? white : blue" />
+    <img :src="s.mode ? dark : light" alt="Keelstead" />
+  </picture>
 </template>
+
+<style scoped>
+picture {
+  display: block;
+  width: 190px;
+  max-width: 100%;
+  aspect-ratio: 610 / 136;
+}
+img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.topbar picture {
+  width: 144px;
+}
+@media (max-width: 740px) {
+  .topbar picture {
+    width: 28px;
+    aspect-ratio: 1;
+  }
+}
+</style>

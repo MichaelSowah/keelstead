@@ -22,7 +22,7 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.4.5"
+const Version = "v0.4.6"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -50,6 +50,8 @@ type Request struct {
 	Commands         [][]string
 	CandidateID      string `json:",omitempty"`
 	EmptyFolders     bool   `json:",omitempty"`
+	// CI only comes from SubmitCI.
+	CI *CIDeployment `json:",omitempty"`
 }
 
 func Decode(data []byte, value any) error {
@@ -63,7 +65,7 @@ func Decode(data []byte, value any) error {
 
 func (r Request) Validate() error {
 	bad := errors.New("invalid queue operation or parameters")
-	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" {
+	if r.Publish || r.Selection != nil || r.Application != nil || r.PlanDigest != "" || r.CI != nil {
 		return bad
 	}
 	if !backup.ValidID(r.ID) || r.ExpectedRevision < 0 {

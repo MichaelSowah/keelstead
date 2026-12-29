@@ -12,8 +12,10 @@ const unread = 'Could not read this check. It continues on the server. Check the
 
 // What the check of a new site is asked. A site that exists has its source saved.
 export function checkInput(f, upload) {
-  const folder = insideProject(f.projectFolder)
-  const from = f.source === 'files' ? { source: 'files', uploadId: upload.id }
+  const zip = f.source === 'files'
+  // The form for a ZIP has no such field, but keeps what was typed for a repository.
+  const folder = zip ? '' : insideProject(f.projectFolder)
+  const from = zip ? { source: 'files', uploadId: upload.id }
     : { source: 'git', repository: repositoryName(f.repository), ...(f.branch && { branch: f.branch }) }
   // Without a list the server takes the one that it suggests.
   return { ...from, ...(folder && { projectFolder: folder }), phpVersion: f.version,

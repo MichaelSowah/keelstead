@@ -414,6 +414,8 @@ type AuditEvent struct {
 	Job      string `json:"job"`
 	Outcome  string `json:"outcome"`
 	Count    int    `json:"count"`
+	// Fingerprint names the key of CI that the event is about.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // AuditEvents are the event codes the audit read returns.
@@ -462,6 +464,10 @@ var AuditEvents = map[string]bool{
 	"cron-pause.accepted": true, "cron-pause.transition": true,
 	"cron-resume.accepted": true, "cron-resume.transition": true,
 	"cron.run": true, "cron.stop": true,
+	"ci-allow.accepted": true, "ci-allow.transition": true,
+	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
+	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
+	"ci.install": true, "ci.remove": true, "ci.key": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
@@ -685,6 +691,8 @@ type JobStatus struct {
 	// These are about the backup that this job made, also one before an update
 	// or a promotion.
 	KeptWarnings
+	// Push is set for a deployment of CI.
+	Push              *CIPush  `json:"push,omitempty"`
 	CommittedRevision int64    `json:"committedRevision,omitempty"`
 	PendingFollowUps  []string `json:"pendingFollowUps,omitempty"`
 	JobSummary
@@ -700,6 +708,9 @@ type JobStatus struct {
 	// after it ended without switching: "continue" or "deploy".
 	Stages []Stage `json:"stages,omitempty"`
 	Next   string  `json:"next,omitempty"`
+	// FilesFrom is set for a setup whose site runs files and no image of its
+	// own: "zip", "github" or "ci".
+	FilesFrom string `json:"filesFrom,omitempty"`
 	// Failure is set if a new version did not answer or did not fit.
 	Failure *Failure `json:"failure,omitempty"`
 	// Cause is why a promotion stopped after its migration, if it is known.
@@ -827,6 +838,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "server_settings"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/ci" {
+		req.Action = CIKeysRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/audit" {
 		req.Action = "audit"
 		return
@@ -852,7 +867,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

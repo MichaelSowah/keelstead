@@ -84,6 +84,7 @@ function save() {
     <template v-else-if="!project || !rows">
       <p v-if="!project" class="taskHint">Set by the image</p>
       <p v-else-if="!model" class="taskHint">Not connected yet</p>
+      <p v-else-if="model.note" class="taskHint">{{ model.note }}</p>
       <dl>
         <div v-for="(label, key) in phpLabels" :key="key">
           <dt>{{ label }}</dt>

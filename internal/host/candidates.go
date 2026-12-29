@@ -211,6 +211,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
+	r = s.Inherit(r)
 	next := site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err
@@ -251,7 +252,12 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err = checkNewRelease(ctx, db, docker, s); err != nil {
 		return site.Candidate{}, err
 	}
-	s.Candidate, err = db.BeginRelease(s, r, expected)
+	if p := pushOf(ctx); p != nil {
+		s.Candidate, err = db.BeginCIRelease(s, r, expected, p.grant.Actor, p.grant.Mode)
+		err = keyError(err)
+	} else {
+		s.Candidate, err = db.BeginRelease(s, r, expected)
+	}
 	if err != nil {
 		return site.Candidate{}, savedRefusal(err)
 	}

@@ -18,6 +18,8 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// scaledWait is for calls that are expected to run out of time. A call that must
+// succeed takes the ordinary limits, or a busy computer lets it fail.
 func scaledWait(ctx context.Context) context.Context {
 	return context.WithValue(ctx, limitsKey{}, waitLimits{interactive: 80 * time.Millisecond, ci: 160 * time.Millisecond, timerWriter: 240 * time.Millisecond, timerTotal: 4 * time.Second, margin: 20 * time.Millisecond, poll: 3 * time.Millisecond})
 }
@@ -70,7 +72,9 @@ func TestThreeTimersSeparateBudgets(t *testing.T) {
 	m, _ := backupFixture(t)
 	s, err := m.Create(site.Spec{Domain: "timer.test", Type: "static", Health: "/"})
 	must(t, err)
-	ctx := scaledWait(t.Context())
+	limits := budgets(scaledWait(t.Context()))
+	limits.timerTotal = time.Minute // Only the limit for the writer is short here.
+	ctx := context.WithValue(t.Context(), limitsKey{}, limits)
 	// Hold the first timer inside its copy beyond the scaled writer limit.
 	// Later timers must not start their writer clocks while waiting for its slot.
 	first := make(chan struct{})
@@ -236,7 +240,7 @@ func TestAdmissionProcesses(t *testing.T) {
 		ctx, cancel := context.WithTimeout(scaledWait(t.Context()), 20*time.Second)
 		defer cancel()
 		w := budgets(ctx)
-		w.poll, w.interactive = 250*time.Microsecond, 10*time.Second
+		w.poll, w.interactive, w.timerWriter = 250*time.Microsecond, 10*time.Second, 10*time.Second
 		ctx = context.WithValue(ctx, limitsKey{}, w)
 		kinds := []caller{agentWriter, exclusive, manualCopy, nightlyCopy}
 		rounds := 120

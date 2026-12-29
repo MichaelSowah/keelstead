@@ -1017,10 +1017,6 @@ body {
   font-weight: 660;
   letter-spacing: -0.052em;
 }
-.authPanel .brand svg {
-  width: 33px;
-  height: 33px;
-}
 .authPanel .card {
   width: 100%;
   max-width: none;
@@ -1265,7 +1261,6 @@ body {
     padding: 0 13px;
     gap: 8px;
   }
-  .root .top .brand span,
   .commandButton span,
   .commandButton kbd,
   .siteList .columnNames {

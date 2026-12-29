@@ -1,0 +1,173 @@
+# Made by Keelstead for @DOMAIN@. Save it as @PATH@.
+# It contains no secret. The build files belong in the folder .keelstead/ci.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The branch that deploys.
+  BRANCH_REF: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+  # These jobs have no environment, so their variables belong to the repository.
+  # Several sites can come from one, and each name contains the site.
+  TAG: ${{ vars.IMAGE_REPOSITORY@SITE@ }}:ci-${{ github.run_id }}-${{ github.run_attempt }}
+  APP_DIR: ${{ vars.APP_DIR@SITE@ || '.' }}
+  RUNTIME: ${{ vars.RUNTIME@SITE@ || '@RUNTIME@' }}
+
+jobs:
+  build:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: env.RUNTIME == 'go'
+        with:
+          go-version-file: ${{ env.APP_DIR }}/go.mod
+          cache: false
+      - name: Test and smoke-check the packaged service
+        env:
+          GO_MAIN: ${{ vars.GO_MAIN@SITE@ || './cmd/api' }}
+          GO_FILES: ${{ vars.GO_FILES@SITE@ }}
+          HEALTH: ${{ vars.HEALTH@SITE@ || '@HEALTH@' }}
+          PORT: ${{ vars.PORT@SITE@ || '@PORT@' }}
+        run: |
+          bash .keelstead/ci/build.sh
+          docker save -o service.tar "$TAG"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tested-${{ github.run_attempt }}
+          path: |
+            service.tar
+            build.json
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: tested-${{ github.run_attempt }}
+      - id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" == ghcr.io/* ]]
+          docker load -i service.tar
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash .keelstead/ci/publish.sh
+          echo "image=$(jq -er .image build.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-${{ github.run_attempt }}
+          path: build.json
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-24.04
+    @PLACE@
+    permissions: {}
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - name: Deploy the image and check the answer
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          HOST: ${{ vars.DEPLOY_HOST@ENDING@ }}
+          PORT: ${{ vars.DEPLOY_PORT@ENDING@ || '22' }}
+          KEY: ${{ secrets.DEPLOY_KEY@ENDING@ }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS@ENDING@ }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $PORT =~ ^[1-9][0-9]{0,4}$ ]] || fail "Check the variables DEPLOY_HOST@ENDING@ and DEPLOY_PORT@ENDING@."
+          [[ -n $KEY && -n $KNOWN_HOSTS ]] || fail "Set the secrets DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@ in @WHERE@."
+          [[ $IMAGE =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]] || fail "The build gave no image."
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s\n' "$KEY" > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
+          unset KEY KNOWN_HOSTS
+          ask() {
+            local code=0
+            reason=
+            ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=20 -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" \
+              "root@$HOST" "$1" 2>&1 > "$tmp/answer" | tee "$tmp/errors" >&2 || code=${PIPESTATUS[0]}
+            if ((code == 0)); then return 0; fi
+            if grep -q '^stopped_key:' "$tmp/errors"; then
+              fail "This key was stopped in Keelstead. Allow it again in the dashboard, on the page Set up CI. After a restore of the server, make a new key."
+            fi
+            if ((code != 255)); then reason=$(grep -E -m 1 '^[a-z_]+: ' "$tmp/errors" || true); fi
+            return "$code"
+          }
+          last() { jq -r ".last.$1 // \"\"" "$tmp/answer"; }
+          online() {
+            jq -e --arg image "$IMAGE" --argjson old "$revision" \
+              '.image==$image and .revision==($old+1) and (.job|length>0)' "$tmp/answer" > /dev/null
+          }
+          ask status || fail "Keelstead did not answer. Check DEPLOY_HOST@ENDING@, DEPLOY_PORT@ENDING@, DEPLOY_KEY@ENDING@ and DEPLOY_KNOWN_HOSTS@ENDING@."
+          [[ $(jq -r '.domain // ""' "$tmp/answer") == "@DOMAIN@" ]] || fail "This key does not belong to @DOMAIN@, or the site has another address now. Copy the workflow file and the values again from the page Set up CI."
+          revision=$(jq -er '.revision|numbers' "$tmp/answer")
+          if [[ $(jq -r .image "$tmp/answer") == "$IMAGE" ]]; then echo "This version is already online."; exit 0; fi
+          before=$(last id)
+          for try in {1..20}; do
+            if ((try > 1)); then sleep 30; fi
+            code=0
+            ask "deploy $revision $IMAGE" || code=$?
+            if [[ $reason != busy:* ]]; then break; fi # Busy means that nothing began.
+          done
+          if [[ $reason ]]; then fail "$reason"; fi
+          if ((code != 0)); then
+            # Any code but 255 is the answer of the server, and it is done. After
+            # a lost connection it may go on for an hour, with a backup and the
+            # commands of the site. Never send twice.
+            known= started=
+            for wait in {1..280}; do
+              if ((wait > 1)); then sleep 15; fi
+              known=
+              ask status || continue
+              known=yes
+              if online || [[ $(jq -r .revision "$tmp/answer") != "$revision" || $code != 255 ]]; then break; fi
+              if [[ $(last id) != "$before" ]]; then
+                if [[ $(last state) == failed ]]; then fail "$(last reason): $(last message)"; fi
+                known= started=yes
+                continue
+              fi
+              if [[ $(jq -r '.candidate // ""' "$tmp/answer") != "" ]]; then
+                known= started=yes
+              elif [[ $started ]]; then
+                break
+              fi
+            done
+            [[ $known ]] || fail "Not known yet: the server does not answer, or the version is still starting. Look at the site in Keelstead before you run this again."
+            [[ $(jq -r .revision "$tmp/answer") == "$revision" ]] || online || fail "The version did not go online. Another change came first. Look at it in Keelstead."
+          fi
+          online || fail "The version did not go online. The site still runs the earlier one. Look at it in Keelstead."
+          cat "$tmp/answer"

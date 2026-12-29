@@ -5,17 +5,9 @@ package host
 
 import (
 	"bytes"
-	"context"
 	"strings"
 	"testing"
 )
-
-// upgradeInventory takes one step, as an operator does.
-func upgradeInventory(t *testing.T, ctx context.Context, m SiteManager, to int, backup string) error {
-	t.Helper()
-	_, err := m.UpgradeInventoryTo(ctx, to, backup, nil, acceptUpgrade)
-	return err
-}
 
 func TestRoutingInventoryUpgrade(t *testing.T) {
 	ctx := t.Context()

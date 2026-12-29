@@ -95,11 +95,13 @@ jobs:
           IMAGE: ${{ needs.publish.outputs.image }}
           REVISION: ${{ inputs.revision }}
           HOST: ${{ vars.DEPLOY_HOST }}
+          PORT: ${{ vars.DEPLOY_PORT || '22' }}
           KEY: ${{ secrets.DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           [[ $HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $REVISION =~ ^(0|[1-9][0-9]{0,14})$ ]]
+          [[ $PORT =~ ^[1-9][0-9]{0,4}$ ]] || exit 1
           [[ $IMAGE =~ ^ghcr\.io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$ ]]
           umask 077
           tmp=$(mktemp -d)
@@ -107,8 +109,8 @@ jobs:
           printf '%s\n' "$KEY" > "$tmp/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
           unset KEY KNOWN_HOSTS
-          ssh -nT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" "root@$HOST" "deploy $REVISION $IMAGE" \
+          ssh -nT -p "$PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 -o UserKnownHostsFile="$tmp/hosts" -i "$tmp/key" "root@$HOST" "deploy $REVISION $IMAGE" \
             | tee "$tmp/receipt"
           jq -e --arg img "$IMAGE" --argjson old "$REVISION" \
             '.image==$img and .revision==($old+1) and (.job|length>0)' "$tmp/receipt"

@@ -604,7 +604,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 33, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 34, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -755,6 +755,9 @@ func (h demoHost) runtimeSettings(id, kind string, revision int64) *management.R
 		return v
 	}
 	out := &management.RuntimeSettings{Free: new(int64(900))}
+	if kind == "php" {
+		out.PHP = labPHP(id, revision)
+	}
 	if kind == "static" {
 		out.Health = &management.Limit{Active: "", Saved: "", Reason: "fixed"}
 		return out
@@ -774,7 +777,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 33, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 34, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -884,6 +887,12 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 					out.SavedConfig++
 				}
 			}
+			if labFiles(own) != nil {
+				v.Type = "php"
+				if e, err := h.ManagementEnvironment(context.Background(), own); err == nil {
+					v.Revision = e.Revision
+				}
+			}
 			out.Runtime = h.runtimeSettings(own, v.Type, v.Revision)
 			return out, nil
 		}
@@ -903,6 +912,11 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	}
 	p := management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}
 	labRollback(id, &p)
+	if labFiles(id) != nil {
+		ci.Lock()
+		defer ci.Unlock()
+		p.PHP = labPHPReview(id, site.DefaultPHP())
+	}
 	return p, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
@@ -977,6 +991,9 @@ func TestLocalDashboard(t *testing.T) {
 	sock, err := net.Listen("unix", "/run/keelstead-http/api.sock")
 	must(t, err)
 	must(t, http.Serve(sock, management.LabHandler(func(r *management.Request) management.Response {
+		if err := host.labSend(l.queue); err != nil {
+			t.Error(err)
+		}
 		result := l.handle(context.Background(), *r)
 		// Real acceptance, replay and authorized job reads. Simulate the executor
 		// finishing after the first status read, without running an archive.
@@ -997,6 +1014,13 @@ func TestLocalDashboard(t *testing.T) {
 					}
 				}()
 			})
+		} else if p, ours := labPushed(jobID(result)); ours && result.Job.State == "queued" {
+			if p.State != "running" {
+				labPushOnline(p)
+				if err := l.s.finish(p.JobID, p.result()); err != nil {
+					t.Error(err)
+				}
+			}
 		} else if result.Job != nil && result.Job.State == "queued" && held != nil {
 			out := Result{State: Success}
 			if result.Job.Operation == "register" {
@@ -1036,6 +1060,7 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+				host.labCIDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				labFilesDone(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
@@ -1236,11 +1261,17 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	if err == nil {
 		err = h.opsPlan(&p, id, op, in)
 	}
+	if err == nil {
+		err = h.labCIPlan(id, op, in, &p)
+	}
 	return p, b, err
 }
 
 // A finished update passed every stage. The browser script holds the others.
-func (h demoHost) ManagementUpdate(_ context.Context, _ string, planned management.Selection, state, _ string) ([]management.Stage, string, string, error) {
+func (h demoHost) ManagementUpdate(_ context.Context, job string, planned management.Selection, state, _ string) ([]management.Stage, string, string, error) {
+	if out, next, candidate, ours := labPushStages(job); ours {
+		return out, next, candidate, nil
+	}
 	out := []management.Stage{{ID: "backup"}, {ID: "download"}, {ID: "test"}, {ID: "switch"}}
 	for i := range out {
 		out[i].State = map[bool]string{true: "done", false: "pending"}[state == Success]
@@ -1317,7 +1348,8 @@ func (h demoHost) ManagementImage(_ context.Context, image string) (management.I
 	}
 	return management.ImageLookup{Repository: repository, Digest: "sha256:" + strings.Repeat("e", 64), Platform: "linux/amd64", CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
-func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management.Setup, state, _ string) (out []management.Stage, next string, err error) {
+func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management.Setup, state, _ string) (out []management.Stage, next string, files string, err error) {
+	files = labOrigin(created[id].Prepared)
 	for _, name := range stagesOf(created[id]) {
 		v := management.Stage{ID: name, State: "pending"}
 		switch {

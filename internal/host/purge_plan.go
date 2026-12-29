@@ -68,6 +68,7 @@ type purgeChoice struct {
 }
 
 func (m SiteManager) PurgeStatus(ctx context.Context, id string) (state inventory.PurgeState, err error) {
+	ctx = inspect.AtOnce(ctx) // Whoever asks must hear of an interrupted write.
 	if !backup.ValidID(id) {
 		return state, errors.New("expected retired UUID")
 	}
@@ -90,6 +91,7 @@ func (m SiteManager) CheckPurge(ctx context.Context, id, archive string) (PurgeC
 	return m.purger().check(ctx, id, archive)
 }
 func (x purgeRunner) check(ctx context.Context, id, archive string) (PurgeCheck, error) {
+	ctx = inspect.AtOnce(ctx)
 	state, err := x.manager.PurgeStatus(ctx, id)
 	if err != nil {
 		return PurgeCheck{}, err

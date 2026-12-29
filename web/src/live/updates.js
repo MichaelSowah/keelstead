@@ -432,6 +432,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (action === 'job') return router.push('/jobs/' + flow.job)
     if (action === 'overview') return go(flow.origin, site)
     const op = action === 'continue' ? 'activate' : 'discard'
+    // CI also deploys to a staging copy. Its dialog reviews both actions.
+    if (site.staging) return openDialog(site, op, { id: flow.view.candidate })
     const retry = flow.retry === op
     Object.assign(flow, { busy: true, problem: '', retry: '' })
     const flight = new AbortController()

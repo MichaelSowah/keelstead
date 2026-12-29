@@ -73,7 +73,7 @@ async function run(browser, width) {
     await p
       .locator('input[type=file]')
       .setInputFiles({ name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from('bad') })
-    await see('Choose a non-empty ZIP archive.')
+    await see(/^bad\.txt · Choose a non-empty ZIP archive\.$/)
     await see('Files checked')
     await click('Repository')
     await p.getByLabel('Repository', { exact: true }).fill('private/repo')

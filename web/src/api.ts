@@ -1,4 +1,6 @@
 import { rootCommand, validCode, validRefusal, type Code, type FileRefusal } from './files.ts'
+import { validPush, type CiPush } from './ci.ts'
+import { validPhp, type PhpModel } from './phpSettings.ts'
 import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
   authenticated: boolean
@@ -219,11 +221,13 @@ export const validServerSettings = (x: ServerSettings) => !!x && typeof x.versio
   Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery)
 // The newest audit events: fixed codes, times and IDs only.
 export interface AuditEvent {
-  time: string; event: string; actor: 'operator' | 'server' | 'anonymous'; target: string
+  time: string; event: string; actor: 'operator' | 'server' | 'anonymous' | 'ci'; target: string
   revision: number; job: string; outcome: string; count: number
+  // The key of CI that this is about.
+  fingerprint?: string
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory']
+export const deploymentActions = ['access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 export function actionPath(action: string, id: string, key?: string) {
@@ -252,11 +256,12 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
-    auditEvents.includes(e.event) && ['operator', 'server', 'anonymous'].includes(e.actor) &&
+    auditEvents.includes(e.event) && ['operator', 'server', 'anonymous', 'ci'].includes(e.actor) &&
+    (e.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(e.fingerprint)) &&
     (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
     Number.isSafeInteger(e.count) && e.count >= 0)
@@ -320,6 +325,8 @@ export interface RuntimeSettings {
   workers: number
   scheduler: boolean
   free: number | null
+  // Only a PHP site has it.
+  php?: PhpModel
 }
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
 const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
@@ -328,7 +335,7 @@ const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) =
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
 const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
   validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
-  (r.free === null || count(r.free))
+  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php))
 // Where a version answers and its limits. A missing value is unknown, or the
 // type of site has none.
 export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }
@@ -504,6 +511,8 @@ export interface Job extends JobSummary {
   committedRevision?: number
   // The file that a copy to staging stopped at. The site chose its name.
   resultPath?: string
+  // What CI sent, for a deployment of CI.
+  push?: CiPush
 }
 
 export const validID = (id: string) => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
@@ -554,7 +563,7 @@ export function refusalDetails(data: any): Details {
   return out
 }
 const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
-  'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names',
+  'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors']
 
 export class Failure {

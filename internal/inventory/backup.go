@@ -150,6 +150,7 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{workerGroupVersion, "suspended_processes", "SELECT " + definitionColumns + " FROM suspended_processes WHERE environment_id=? ORDER BY role,group_name,generation"},
 		{ServingSchemaVersion, "release_serving", "SELECT r.* FROM release_serving r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{ServingSchemaVersion, "site_limits", "SELECT * FROM site_limits WHERE site_id=?"},
+		{CISchemaVersion, "release_php", "SELECT r.* FROM release_php r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{19, "promotions", "SELECT p.* FROM promotions p JOIN candidates c ON c.job_id=p.candidate_id WHERE c.site_id=? ORDER BY p.rowid"},
 		{18, "baseline", "SELECT b.* FROM clone_baselines b JOIN environments e ON e.baseline_id=b.job_id WHERE e.id=?"},
 	} {

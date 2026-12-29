@@ -12,7 +12,7 @@ export function siteSource({ change, use, read }) {
   function create(site) {
     if (site.type !== 0) return
     const m = reactive({
-      loading: true, unread: false, project: undefined, newerImage: null, versions: [], locked: '', busy: false, error: '', done: '',
+      loading: true, unread: false, project: undefined, newerImage: null, versions: [], pushed: [], locked: '', busy: false, error: '', done: '',
       edit() { if (!m.busy) use(m); m.error = m.done = '' },
       async save({ source, repository, branch, projectFolder, password }) {
         // Without a repository the site takes files.
@@ -30,8 +30,8 @@ export function siteSource({ change, use, read }) {
     try {
       const x = await read(site, 'source', 'files')
       if (!x) return
-      const { reason, version, versions, newerImage, source } = siteFiles(x)
-      Object.assign(m, { loading: false, unread: false, versions, newerImage, project: reason ? undefined : { ...source, version } })
+      const { reason, version, versions, newerImage, source, pushed } = siteFiles(x)
+      Object.assign(m, { loading: false, unread: false, versions, newerImage, pushed, project: reason ? undefined : { ...source, version } })
     } catch {
       // What is known about the site stays.
       Object.assign(m, { loading: false, unread: !m.project })

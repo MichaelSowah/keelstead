@@ -7,9 +7,6 @@ import "context"
 
 const FilesSchemaVersion = 33
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = FilesSchemaVersion
-
 // A site or a version from a finished image has no row in these tables.
 //
 // file_sources says where the files of a site come from. Without a row, or with

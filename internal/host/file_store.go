@@ -197,8 +197,8 @@ func (m SiteManager) preparedFor(ctx context.Context, db *inventory.Store, s sit
 }
 
 // cleanFiles removes what nobody used: uploads and checks after 24 hours, more
-// than two finished checks of a site, and everything that a stopped process
-// left. What another process works on stays.
+// than two finished checks of a site and two of its CI, and everything that a
+// stopped process left. What another process works on stays.
 func (m SiteManager) cleanFiles(ctx context.Context) error {
 	l := m.host
 	done, err := l.openIncoming(ctx)
@@ -206,9 +206,10 @@ func (m SiteManager) cleanFiles(ctx context.Context) error {
 		return busyRefusal(err)
 	}
 	defer done()
-	uploads, err := l.uploads()
-	if err != nil {
-		return err
+	_, err = l.sending() // This removes those of CI.
+	uploads, e := l.uploads()
+	if e != nil {
+		return errors.Join(err, e)
 	}
 	for _, u := range uploads {
 		if u.Begun.IsZero() {
@@ -242,7 +243,7 @@ func (m SiteManager) cleanFiles(ctx context.Context) error {
 				publishWith(filepath.Join(c.dir, recordFile), func(tmp string) error { return os.WriteFile(tmp, raw, 0600) }, os.Rename))
 		}
 		v := c.rec.View
-		kind := v.Site + map[bool]string{true: "/ready", false: "/other"}[v.State == "ready"]
+		kind := v.Site + map[bool]string{true: "/ready", false: "/other"}[v.State == "ready"] + map[bool]string{true: "/ci"}[c.rec.ci()]
 		if !c.old() {
 			kept[kind]++
 		}
@@ -421,7 +422,12 @@ func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from Fil
 	}
 	o.rec.View.Source, o.rec.View.File = "files", name
 	o.rec.Origin, o.rec.Revision, o.rec.Size, o.rec.SHA256 = from.Origin, from.Revision, from.Size, from.SHA256
-	o.body, o.secrets, o.report = body, true, report
+	o.body, o.report = body, report
+	if from.Origin == "ci" {
+		o.rec.View.Reported = from.Revision
+	} else {
+		o.secrets = true // Files from CI never need one.
+	}
 	r, err := m.openCheck(ctx, o)
 	if err != nil {
 		return out, checkRefusal(err)

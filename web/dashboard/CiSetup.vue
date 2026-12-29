@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { ciReasons, addressErrors } from './ci.js'
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, ofRepository, addedKey, addressErrors } from './ci.js'
 import { utcTime } from './project.js'
 import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
 import CopyCommand from './CopyCommand.vue'
+import CiPush from './CiPush.vue'
 const props = defineProps({ model: Object, generate: Function, switchFirst: Boolean, sample: Boolean })
 const emit = defineEmits([
   'guard',
@@ -29,10 +30,15 @@ const keyBlock = ref(),
   confirmBlock = ref()
 const failedName = ref(''),
   submitting = ref(false)
-let left = false,
-  submission
+let left = false
+const submission = shallowRef(null)
 const heading = ref(),
-  toggle = ref()
+  toggle = ref(),
+  keyHeading = ref()
+// Where the key will be kept at GitHub. Each place has its own values and file.
+const place = ref('environment')
+const form = computed(() => ciForm(props.model, place.value))
+const waits = computed(() => ciWaits(props.model))
 const latest = computed(() => props.model.keys?.find((k) => k.id === current.value))
 const asking = ref('')
 let proceed
@@ -41,8 +47,11 @@ function ask(action, next) {
   proceed = next
   nextTick(() => confirmBlock.value?.focus())
 }
+// The private key exists only here. While its request is on the way, or nobody
+// knows whether the server has the other half, it cannot be seen yet.
+const unsaved = () => !!submission.value?.secret || (!!privateKey.value && latest.value?.state === 'waiting')
 function beforeLeave(next) {
-  if (!privateKey.value || latest.value?.state !== 'waiting') return false
+  if (!unsaved()) return false
   ask('Leave page', next)
   return true
 }
@@ -51,19 +60,19 @@ function close() {
   if (!beforeLeave(next)) next()
 }
 function unloading(event) {
-  if (!privateKey.value || latest.value?.state !== 'waiting') return
+  if (!unsaved()) return
   event.preventDefault()
   event.returnValue = ''
 }
 function hide() {
   const next = proceed
   forget()
-  next?.()
+  if (next) next()
+  else nextTick(() => (keyBlock.value || keyHeading.value)?.focus())
 }
 function stay() {
-  asking.value = ''
-  proceed = null
-  nextTick(() => keyBlock.value?.focus())
+  stopAsking()
+  nextTick(() => (keyBlock.value || nameInput.value)?.focus())
 }
 onMounted(() => {
   emit('guard', beforeLeave)
@@ -94,7 +103,11 @@ const limit = computed(() =>
 )
 const fallback = computed(() => manual.value || !props.generate || props.model.manual)
 const nameProblem = computed(() =>
-  name.value && !/^[a-z0-9-]+$/.test(name.value) ? 'Use lowercase letters, numbers and hyphens.' : ''
+  name.value && !/^[a-z0-9-]+$/.test(name.value)
+    ? 'Use lowercase letters, numbers and hyphens.'
+    : name.value.length > 32
+      ? 'Use at most 32 characters.'
+      : ''
 )
 const keyProblem = computed(() =>
   fallback.value &&
@@ -112,12 +125,15 @@ async function create() {
     keyProblem.value ||
     props.model.busy ||
     props.model.locked ||
+    waits.value ||
     limit.value
   )
     return
   failedName.value = ''
-  let pair
-  if (!fallback.value) {
+  // The server takes the same key twice, so a repeat can never make two.
+  const kept = submission.value
+  let pair = kept && { publicKey: kept.publicKey, privateKey: kept.secret }
+  if (!pair && !fallback.value) {
     generating.value = true
     try {
       pair = await props.generate()
@@ -129,63 +145,59 @@ async function create() {
     }
   }
   if (left) return
-  if (!fallback.value && (!pair?.publicKey || !pair.privateKey)) {
+  if (!kept && !fallback.value && (!pair?.publicKey || !pair.privateKey)) {
     manual.value = true
     return
   }
   if (!pair && !publicKey.value) return
   // Only the public half enters the event. Wait for the matching accepted row.
   const attempt = Symbol()
-  submission = { attempt, previous: props.model.created, name: name.value, secret: pair?.privateKey || '' }
+  const payload = {
+    name: kept?.name || name.value,
+    publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
+  }
+  submission.value = { ...payload, attempt, secret: pair?.privateKey || '', unsure: !!kept }
   submitting.value = true
-  emit(
-    pair ? 'makeKey' : 'addKey',
-    {
-      name: name.value,
-      publicKey: pair?.publicKey || publicKey.value.split(' ').slice(0, 2).join(' ')
-    },
-    () => {
-      if (submission?.attempt === attempt) refuse()
-    }
-  )
+  emit(pair ? 'makeKey' : 'addKey', payload, (answer) => {
+    if (submission.value?.attempt === attempt) refuse(answer)
+  })
 }
-function refuse() {
+// The answer is unknown if the server can have the key, and known if it had this
+// key before and it no longer waits. After an unknown one, no other refusal says
+// that the server does not have it.
+function refuse(answer) {
   if (left) return
-  submission = null
+  const sent = submission.value
+  const keep = sent.secret && answer !== 'known' && (sent.unsure || answer === 'unknown')
+  submission.value = keep ? { ...sent, unsure: true } : null
+  if (!keep) stopAsking()
   submitting.value = false
   failedName.value = props.model.error || 'Could not add the key. Check the name and try again.'
-  nextTick(() => nameInput.value?.focus())
+  if (!asking.value) nextTick(() => nameInput.value?.focus())
 }
 watch(
-  () => [
-    props.model.busy,
-    props.model.error,
-    props.model.created,
-    props.model.loading,
-    latest.value,
-    props.model.keys?.length
-  ],
+  () => [props.model.busy, props.model.loading, props.model.keys, props.model.keys?.length],
   () => {
-    const page = props.model
-    if (!submission || page.busy || page.loading) return
-    if (page.error || page.locked || page.reason) return refuse()
-    if (!page.created || page.created === submission.previous) return refuse()
-    const k = page.keys?.find((k) => k.id === page.created && k.name === submission.name)
-    if (!k) return refuse()
+    if (!submission.value) return
+    const k = addedKey(props.model, submission.value)
+    if (!k) return
     current.value = k.id
-    privateKey.value = submission.secret
-    submission = null
+    privateKey.value = submission.value.secret
+    submission.value = null
     submitting.value = false
-    name.value = publicKey.value = ''
-    nextTick(() => keyBlock.value?.focus())
+    name.value = publicKey.value = failedName.value = ''
+    if (!asking.value) nextTick(() => keyBlock.value?.focus())
   },
   { flush: 'post' }
 )
 function forget() {
   privateKey.value = ''
+  submission.value = null
+  stopAsking()
+}
+function stopAsking() {
   asking.value = ''
   proceed = null
-  submission = null
 }
 const host = ref(''),
   port = ref(''),
@@ -196,7 +208,7 @@ const invalid = computed(() => problems.value.host || problems.value.port)
 const changing = computed(() => host.value !== props.model.host || +port.value !== +props.model.port)
 let sent = ''
 watch(
-  () => [props.model.loading, props.model.host, props.model.port, props.model.error],
+  () => [props.model.loading, props.model.host, props.model.port, props.model.addressError],
   ([loading, h, p, error], previous) => {
     if (loading) return
     if (!hostEdited.value || host.value === h) {
@@ -219,10 +231,10 @@ function address() {
   emit('setAddress', { host: host.value, port: +port.value })
 }
 function download() {
-  const url = URL.createObjectURL(new Blob([props.model.workflow], { type: 'text/yaml' }))
+  const url = URL.createObjectURL(new Blob([form.value.workflow], { type: 'text/yaml' }))
   const a = document.createElement('a')
   a.href = url
-  a.download = props.model.workflowPath.split('/').pop()
+  a.download = form.value.workflowPath.split('/').pop()
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
@@ -238,15 +250,17 @@ function download() {
       Design review only. Keys, commands and workflow are examples. Do not use them on a server.
     </p>
     <LockNotice :model="m" />
+    <p v-if="m.stale" class="banner" role="status">{{ m.stale }}</p>
     <p v-if="m.loading" role="status">Reading CI settings…</p>
-    <div v-else-if="m.reason && !m.locked" class="banner">
+    <div v-else-if="ciClosed(m) && !m.locked" class="banner">
       {{ ciReasons[m.reason] }}
-      <CopyCommand v-if="m.reason === 'upgrade_needed'" :command="m.upgradeCommand" />
     </div>
-    <fieldset v-else :disabled="!!m.locked" class="ci">
+    <fieldset v-else-if="!m.locked || !m.unread" :disabled="!!m.locked" class="ci">
       <section class="card pad">
-        <h2>1. Key</h2>
+        <h2 ref="keyHeading" tabindex="-1">1. Key</h2>
         <p class="taskHint">Last deployment by CI · {{ utcTime(m.lastUse) || 'Never' }}</p>
+        <CiPush v-if="m.last" :push="m.last" :check="m.check" />
+        <p v-if="waits && !m.locked" class="banner taskGap">{{ waits }}</p>
         <CiKeys
           :keys="m.keys || []"
           :shown="current"
@@ -255,6 +269,9 @@ function download() {
           @allow="emit('allow', $event)"
           @discard="emit('discard', $event)"
         />
+        <p v-if="m.kind === 'files' && m.keys?.length" class="taskHint">
+          To end a check of files from CI, stop its key.
+        </p>
         <div
           v-if="latest && (privateKey || latest.state === 'waiting')"
           class="taskReview"
@@ -282,6 +299,16 @@ function download() {
           </template>
         </div>
         <div role="status">{{ latest?.state === 'active' ? 'Installed · ' + latest.name : m.done }}</div>
+        <div v-if="asking && !privateKey" class="banner taskGap" role="group" ref="confirmBlock" tabindex="-1">
+          <p>
+            The key is not ready yet. If you leave, its private key is lost. If {{ submission?.name }} waits in
+            the list then, discard it, because nothing can use it.
+          </p>
+          <div class="taskRow">
+            <UButton variant="link" class="btn" @click="stay">Stay here</UButton>
+            <UButton variant="link" class="primary" @click="hide">{{ asking }}</UButton>
+          </div>
+        </div>
         <form v-if="!privateKey" @submit.prevent="create">
           <label class="taskField" for="ciName">Key name</label>
           <input
@@ -293,12 +320,13 @@ function download() {
             placeholder="github-actions"
             required
             :disabled="m.busy || submitting || generating"
+            :readonly="!!submission?.unsure"
             @input="failedName = ''"
             aria-describedby="ciNameHelp"
             :aria-invalid="!!(nameProblem || failedName)"
           />
           <small id="ciNameHelp" :class="{ red: nameProblem || failedName }" aria-live="polite">
-            {{ failedName || nameProblem || 'Letters a to z, numbers and hyphens.' }}
+            {{ failedName || nameProblem || 'Letters a to z, numbers and hyphens, at most 32.' }}
           </small>
           <template v-if="fallback">
             <p>This browser cannot make a key. Run this on your computer and keep the private key there.</p>
@@ -325,6 +353,7 @@ function download() {
               submitting ||
               generating ||
               m.busy ||
+              !!waits ||
               !!limit ||
               !name ||
               !!nameProblem ||
@@ -351,7 +380,17 @@ function download() {
       </section>
       <section class="card pad">
         <h2>2. Values for GitHub</h2>
-        <p>The address that GitHub uses to reach your server.</p>
+        <fieldset class="places">
+          <legend>Where will you keep the key at GitHub?</legend>
+          <label v-for="(option, id) in ciPlaces" :key="id">
+            <input v-model="place" type="radio" name="ciPlace" :value="id" :disabled="id === 'repository' && !m.repository" />
+            <span>
+              {{ option.label }}
+              <small class="taskHint">{{ option.text }}</small>
+            </span>
+          </label>
+        </fieldset>
+        <p class="taskGap">The address that GitHub uses to reach your server.</p>
         <div class="taskGrid">
           <div>
             <label for="ciHost">Server address</label>
@@ -383,6 +422,7 @@ function download() {
             <small v-if="portEdited && problems.port" id="ciPortError" class="red">{{ problems.port }}</small>
           </div>
         </div>
+        <p v-if="m.addressError" role="alert" class="red">{{ m.addressError }}</p>
         <div class="taskTable taskGap">
           <table>
             <thead>
@@ -393,8 +433,13 @@ function download() {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in m.values" :key="row.name">
-                <td data-label="Name">{{ row.name }}</td>
+              <tr v-for="row in form.values" :key="row.name">
+                <td data-label="Name">
+                  {{ row.name }}
+                  <small v-if="place === 'environment' && ofRepository(row.name)" class="taskHint">
+                    A name that contains the site belongs to the variables of the repository, not to the environment.
+                  </small>
+                </td>
                 <td data-label="Kind">{{ row.kind }}</td>
                 <td data-label="Value">
                   <CopyCommand
@@ -411,23 +456,53 @@ function download() {
         </div>
         <a
           class="link"
-          v-if="m.settingsURL"
+          v-if="m.settings?.[place]"
           :aria-disabled="!!m.locked"
-          :href="m.locked ? undefined : m.settingsURL"
+          :href="m.locked ? undefined : m.settings[place]"
           target="_blank"
           rel="noopener noreferrer"
-          >GitHub secrets and variables ↗</a
+          >{{ place === 'environment' ? 'GitHub environments' : 'GitHub secrets and variables' }} ↗</a
         >
-        <p v-else>In your GitHub repository, open Settings → Secrets and variables → Actions.</p>
+        <template v-if="place === 'environment'">
+          <p>
+            In your GitHub repository, open Settings → Environments. Make the environment
+            <strong>{{ m.environment }}</strong> and allow only {{ ciBranch(m) }} to deploy. Add the values there.
+          </p>
+        </template>
+        <template v-else>
+          <p>In your GitHub repository, open Settings → Secrets and variables → Actions.</p>
+          <p class="taskHint">If GitHub refuses a name because the address is very long, use the environment.</p>
+        </template>
+        <p class="taskHint">
+          Whoever can push to {{ ciBranch(m) }} can put a version online. A version can read and change the data
+          and the variables of this site.
+        </p>
       </section>
       <section class="card pad">
         <h2>3. Workflow file</h2>
-        <p>{{ m.workflowPath }}</p>
+        <p v-if="form.workflowPath">{{ form.workflowPath }}</p>
         <p v-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
-        <CopyCommand :command="m.workflow" />
-        <UButton class="btn taskGap" variant="link" @click="download">Download</UButton>
+        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
+        <template v-else-if="form.workflow">
+          <p>
+            Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch.
+            <template v-if="m.branch"
+              >Add it to the default branch as well if you want the button Run workflow, which GitHub shows only
+              then.</template
+            >
+          </p>
+          <CopyCommand :command="form.workflow" />
+          <UButton class="btn taskGap" variant="link" @click="download">Download</UButton>
+        </template>
+        <template v-if="m.files?.length">
+          <p class="taskGap">Copy these files to the paths they name. The workflow needs them.</p>
+          <details v-for="file in m.files" :key="file.path">
+            <summary>{{ file.path }}</summary>
+            <CopyCommand :command="file.text" />
+          </details>
+        </template>
         <details>
           <summary>Other CI services</summary>
           <ol>
@@ -462,8 +537,15 @@ function download() {
           >
         </div>
         <p class="taskHint">
-          Applies to current and future commands. Commands that create files always run. A push that runs data
-          commands makes a backup first.
+          Applies to current and future commands. Commands that create files always run.
+          <template v-if="!m.noBackup">A push that runs data commands makes a backup first.</template>
+        </p>
+        <p class="taskHint">
+          <template v-if="m.noBackup">{{ m.noBackup }}</template>
+          <template v-else
+            >A migration of a MySQL database cannot be undone. If one fails halfway, the database stays as it is
+            then, and only the backup has the state from before.</template
+          >
         </p>
       </section>
     </fieldset>
@@ -500,6 +582,34 @@ function download() {
 .ci p + p,
 .ci h2 + p {
   margin-top: 6px;
+}
+.places {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.places legend {
+  font-weight: 550;
+}
+.places label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.places input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--blue);
+}
+.places small {
+  display: block;
+}
+.ci td small {
+  display: block;
 }
 .ci ol {
   list-style: decimal;

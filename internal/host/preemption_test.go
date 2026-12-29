@@ -19,7 +19,7 @@ import (
 func TestRollbackAheadOfExclusive(t *testing.T) {
 	for _, queued := range []bool{false, true} {
 		m, _, o := promotionFixture(t, "docker", "")
-		ctx, cancel := context.WithTimeout(scaledWait(t.Context()), 5*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		_, err := m.Promote(ctx, previewPromotion(t, m, o), io.Discard)
 		must(t, err)
@@ -28,7 +28,9 @@ func TestRollbackAheadOfExclusive(t *testing.T) {
 		must(t, e)
 		defer g.Close()
 		long := budgets(ctx)
-		long.interactive = 4 * time.Second
+		long.interactive = time.Minute
+		// No limit of others ends the wait of a rollback.
+		short := scaledWait(ctx)
 		other := make(chan int64, 1)
 		go func() {
 			guard, err := waitLock(asCaller(context.WithValue(ctx, limitsKey{}, long), exclusive), m.host.data)
@@ -52,10 +54,10 @@ func TestRollbackAheadOfExclusive(t *testing.T) {
 			a, _ = labAgent(t, m)
 			a.call("submit", "", &agent.Request{ID: id, Operation: "rollback", Domain: stageSource, ExpectedRevision: 2})
 		} else {
-			go func() { done <- m.Rollback(ctx, stageSource, 2) }()
+			go func() { done <- m.Rollback(short, stageSource, 2) }()
 		}
 		ticketsAt(t, m.host.data, 3)
-		time.Sleep(2 * budgets(ctx).interactive)
+		time.Sleep(2 * budgets(short).interactive)
 		must(t, g.Close())
 		if queued {
 			a.wait(id, agent.Success)
@@ -133,7 +135,7 @@ func TestRollbackDisconnectAtHandoff(t *testing.T) {
 
 func TestRollbackPreemptsOnlyEligibleCapture(t *testing.T) {
 	m, _, o := promotionFixture(t, "docker", "")
-	ctx, cancel := context.WithTimeout(scaledWait(t.Context()), 4*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	_, e := m.Promote(ctx, previewPromotion(t, m, o), io.Discard)
 	must(t, e)

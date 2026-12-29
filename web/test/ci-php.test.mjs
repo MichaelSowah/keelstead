@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ciDialog, addressErrors, ciReasons, ciState, ciLabel } from '../dashboard/ci.js'
+import { ciDialog, addressErrors, addedKey, ciClosed, ciWaits, githubPages, ciReasons, ciState, ciLabel } from '../dashboard/ci.js'
 import { setupPhp, applyPhp } from '../review/php.js'
 import {
   phpFacts,
@@ -95,11 +95,40 @@ test('CI confirmations match the password table for stopping, allowing and chang
     if (action === 'allow') assert.match(spec.text, /every visitor/)
   }
 })
-test('CI accepts IPv6 literals without accepting an address with a URL or a path', () => {
-  for (const host of ['::1', '2001:db8::2', '::ffff:192.0.2.1'])
-    assert.equal(addressErrors(host, 22).host, '')
-  for (const host of ['::zzz', '::1/app', 'https://[::1]', 'abcd:::1'])
-    assert.ok(addressErrors(host, 22).host)
+test('CI refuses IPv6, which GitHub has not, and an address with a URL or a path', () => {
+  for (const host of ['host.example', '192.0.2.1', 'server']) assert.equal(addressErrors(host, 22).host, '')
+  for (const host of ['::1', '2001:db8::2', '::ffff:192.0.2.1']) assert.match(addressErrors(host, 22).host, /no IPv6/)
+  for (const host of ['', undefined, '::1/app', 'https://[::1]', 'https://host.example', 'host.example/app', 'a b']) {
+    assert.match(addressErrors(host, 22).host, /without a URL/)
+  }
+})
+test('CI on a staging copy says that there is no backup, before the password', () => {
+  const words = 'Keelstead makes no backup of a staging copy.'
+  const copy = ciDialog('enable', undefined, words)
+  assert.equal(copy.noBackup, words)
+  assert.doesNotMatch(copy.text, /backup/)
+  assert.match(ciDialog('enable').text, /backup/)
+  assert.equal(ciDialog('disable', undefined, words).noBackup, '')
+  // It stops what runs now, too.
+  assert.match(ciDialog('disable').text, /runs now/)
+})
+test('CI finds the row of its key by both its name and its public half', () => {
+  const sent = { name: 'github', publicKey: 'ssh-ed25519 AAAA' }
+  const row = { id: 'b', name: 'github', state: 'waiting', install: "keelstead ci install shop.test --key='ssh-ed25519 AAAA'" }
+  // Whatever else another read said about the page.
+  for (const page of [{}, { error: 'x' }, { reason: 'site_stopped' }]) assert.equal(addedKey({ keys: [row], ...page }, sent), row)
+  for (const page of [{ busy: true, keys: [row] }, { loading: true, keys: [row] }, {}, { keys: [] }, { keys: [{ ...row, name: 'other' }] }, { keys: [{ ...row, install: undefined }] }, { keys: [{ ...row, install: row.install.replace('AAAA', 'AAAB') }] }, { keys: [{ ...row, state: 'active' }] }])
+    assert.equal(addedKey(page, sent), undefined)
+})
+test('CI closes the page only without an inventory or a container', () => {
+  for (const reason of ['upgrade_needed', 'static', 'proxy']) assert(ciClosed({ reason }))
+  for (const reason of ['', undefined, 'not_online', 'site_stopped']) assert(!ciClosed({ reason }))
+  assert.equal(ciWaits({ reason: 'site_stopped' }), 'Start the site first.')
+  assert.match(ciWaits({ ssh: 'accept_env' }), /SSH service/)
+  assert.equal(ciWaits({}), '')
+  assert.equal(ciLabel({ commit: 'a1b2c3d' }), 'Deployed by CI · a1b2c3d, reported by CI')
+  assert.deepEqual(githubPages('team/shop'), { environment: 'https://github.com/team/shop/settings/environments', repository: 'https://github.com/team/shop/settings/secrets/actions' })
+  assert.deepEqual(githubPages('https://evil.example/x'), {})
 })
 test('PHP reviews compare the current site memory and routing bytes, including decimal MB', () => {
   const a = sample()

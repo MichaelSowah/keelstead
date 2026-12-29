@@ -34,6 +34,8 @@ var approvedRequirements = map[string]string{
 	"folders-save": "", "folder-delete": "password",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
+	// v0.4.6: both give a machine a right that it does not have now.
+	"ci-allow": "password", "ci-commands-on": "password",
 	// v0.4.4: a new main name restarts the site, and an import brings a key.
 	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
 	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",

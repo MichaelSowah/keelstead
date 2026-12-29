@@ -27,6 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sshkeys"
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
@@ -36,7 +37,9 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
-	// additions gives a version from files more than its code and folders.
+	ssh      func() sshkeys.Service
+	address  func() string
+	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
@@ -45,6 +48,8 @@ type siteTools struct {
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools
+	// agent answers in place of the running one. Only tests set it.
+	agent func(agent.Message) (agent.Reply, error)
 }
 
 func (t siteTools) scheduler() scheduler {
@@ -1051,8 +1056,9 @@ func passedBefore(stage, code string) bool {
 }
 
 // ManagementSetup reads the stages one request saw. Form is the sealed form
-// of a setup that has not registered its site yet.
-func (m SiteManager) ManagementSetup(ctx context.Context, request, id string, form *management.Setup, state, code string) (stages []management.Stage, next string, err error) {
+// of a setup that has not registered its site yet. Files says where the files
+// of the version to continue with come from, if it is not a finished image.
+func (m SiteManager) ManagementSetup(ctx context.Context, request, id string, form *management.Setup, state, code string) (stages []management.Stage, next string, files string, err error) {
 	var c inventory.PlannedChange
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		var e error
@@ -1060,7 +1066,7 @@ func (m SiteManager) ManagementSetup(ctx context.Context, request, id string, fo
 		return e
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	ended := state != "queued" && state != "waiting" && state != "running" && state != "background"
 	if c.ID == "" {
@@ -1069,14 +1075,17 @@ func (m SiteManager) ManagementSetup(ctx context.Context, request, id string, fo
 				stages = append(stages, management.Stage{ID: name, State: "pending"})
 			}
 		}
-		return stages, "", nil
+		return stages, "", "", nil
+	}
+	if f, e := plannedSetup(c); e == nil && f.Tree != nil {
+		files = f.Tree.Origin
 	}
 	if ended && !slices.ContainsFunc(c.Stages, func(v inventory.PlannedStage) bool { return v.Order >= 0 }) {
 		// This request was refused before it took over any stage.
 		if c.Open {
 			next = "continue"
 		}
-		return nil, next, nil
+		return nil, next, files, nil
 	}
 	stopped, later := false, false
 	for _, v := range c.Stages {
@@ -1101,5 +1110,5 @@ func (m SiteManager) ManagementSetup(ctx context.Context, request, id string, fo
 	if ended && stopped && c.Open && !later {
 		next = "continue"
 	}
-	return stages, next, nil
+	return stages, next, files, nil
 }

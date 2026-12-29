@@ -87,13 +87,23 @@ const imageHints = [
   'To use another image, deploy it on Deployments, then continue here.'
 ]
 
-export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string }
+// For a site from files. The image is Keelstead's own, so none of the others
+// can be the cause. Only the form for a repository has a Project folder.
+const fileHints = (from: string) => [
+  'The served folder must hold the start page, usually index.php.',
+  ...(from === 'github' ? ['Project folder must name the folder that holds your project, if it is not at the top.'] : []),
+  'The health path must answer without a sign-in or a redirect.',
+  'To change the folders, retire this site and create it again.'
+]
+
+export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string; filesFrom?: string }
 export function setupView(job: SetupJob, name: string) {
   const own = privateName(name)
   const all = validSetupStages(job.stages) ? job.stages : []
   const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))
+  const files = ['github', 'zip', 'ci'].includes(job.filesFrom!) ? job.filesFrom! : ''
   const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = []) =>
-    ({ kind, title, text, actions, hints, steps, done: steps.filter(s => s.state === 'done').length })
+    ({ kind, title, text, actions, hints, check: files ? 'Check the files' : 'Check the image', steps, done: steps.filter(s => s.state === 'done').length })
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     return view('working', 'Creating ' + name, wait || 'You can return to Sites while we finish setting things up.')
@@ -109,5 +119,5 @@ export function setupView(job: SetupJob, name: string) {
     return view('stopped', (own ? 'Your private preview is ready' : 'Your site is online') + ', but setup isn’t finished', cause, actions)
   const at = all.find(s => s.state === 'failed')?.id
   return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions,
-    at && ['check', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode) ? imageHints : [])
+    at && ['check', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode) ? (files ? fileHints(files) : imageHints) : [])
 }

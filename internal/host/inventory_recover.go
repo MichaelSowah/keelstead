@@ -179,6 +179,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 				// Like every output of a command, theirs is no evidence.
 				"(SELECT id,job_id,site_id,folders,number,command,state,exit_code,started_at,finished_at FROM file_command_runs) ORDER BY id")
 		}
+		if version >= inventory.CISchemaVersion {
+			orders = append(orders, "ci_keys ORDER BY site_id,fingerprint", "ci_commands ORDER BY site_id", "ci_address ORDER BY singleton", "release_php ORDER BY job_id", "ci_files ORDER BY id")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err
@@ -264,7 +267,8 @@ func (r *recoveryFile) finish(ctx context.Context) error {
 	if err := r.tx.Commit(); err != nil {
 		return err
 	}
-	return inspect.Snapshot(ctx, r.path, func(q inspect.Reader, v int) error {
+	// SQLite has just cleared the journal. One that is there now is a finding.
+	return inspect.Snapshot(inspect.AtOnce(ctx), r.path, func(q inspect.Reader, v int) error {
 		info, err := os.Lstat(r.path)
 		if err != nil || !os.SameFile(info, r.file) {
 			return errors.New("database replaced during recovery")

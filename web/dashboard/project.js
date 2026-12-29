@@ -47,6 +47,17 @@ export const fileIdentity = (f) =>
     f.source === 'git' ? [f.repository, f.branch, f.projectFolder, f.commit] : f.file,
     f.version
   ])
+// For a new site: the folder in the form can change after the check, so the
+// server names all that have an index.php. Empty if it does not know.
+export function startWarning(result, { source, root }) {
+  const starts = result?.starts
+  // Other names are refused when the site is created.
+  if (!starts || !/^(\.|\w[\w.-]*(\/\w[\w.-]*)*)$/.test(root ?? '')) return ''
+  const levels = root === '.' ? 0 : root.split('/').length
+  return levels > starts.levels || starts.folders.includes(root) ? ''
+    : 'No index.php in the served folder. The site may not start. ' +
+        (source === 'git' ? 'Check Project folder and Public folder.' : 'Check Public folder and your ZIP.')
+}
 export const folderErrors = {
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
@@ -157,7 +168,7 @@ export function fileRefusal(e = {}) {
       : 'GitHub has paused requests. Try again later.',
     github_unreachable: 'GitHub did not answer. Try again.',
     two_factor_required: 'Saved access secrets are used only while two-factor login is on.',
-    network_policy: e.command ? once : 'Check the server network policy.',
+    network_policy: e.command ? once : e.reason ? e.reason[0].toUpperCase() + e.reason.slice(1) + '.' : 'Check the server network policy.',
     helper_missing: e.command ? once : 'A part of Keelstead that reads archives is not running on the server.',
     no_php_image: 'This release of Keelstead has no image for this PHP version.',
     no_repository: 'This site has no repository. Change its release source first.',

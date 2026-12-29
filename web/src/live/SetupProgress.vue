@@ -33,7 +33,7 @@ async function proceed() {
       <h1>{{ v.title }}</h1>
       <p role="status">{{ v.text }}</p>
       <section v-if="v.hints.length" class="card">
-        <h2>Check the image</h2>
+        <h2>{{ v.check }}</h2>
         <ul class="setupHints"><li v-for="hint in v.hints" :key="hint">{{ hint }}</li></ul>
       </section>
       <form v-if="flow.needs" class="card" autocomplete="off" @submit.prevent="proceed" @input="flow.problem = ''">

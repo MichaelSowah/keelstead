@@ -336,7 +336,9 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		}
 	} else {
 		if live.State == "stopped" {
-			err = d.Start(ctx, s)
+			if err = m.host.emptyTemporary(ctx, s); err == nil {
+				err = d.Start(ctx, s)
+			}
 		}
 		if err == nil {
 			err = checkReady(ctx, d, s)

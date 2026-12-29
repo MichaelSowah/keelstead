@@ -75,7 +75,7 @@ server lists. Pass busy, loading, done and error with each applicable model.
 | Screen | Component and data | Events or callbacks |
 | --- | --- | --- |
 | 1 | CreateSite, RepositoryFields and ProjectFiles take form.source, repository, branch, projectFolder, file, version and model.upload with sent, size and state, plus privateMissing. | upload(File) starts and upload() resumes. cancelUpload, check, reset, addToken. The review uses only the file name and size. |
-| 2 | FileCheck takes model.step, busy, stopped, error (code and context) and result with commit or file, bytes, count, vendor, packages, migrations, notices and suggestions. | stop, addVariables(names), addToken(kind, name, only). Check again uses the same check callback. |
+| 2 | FileCheck takes model.step, busy, stopped, error (code and context) and result with commit or file, bytes, count, vendor, packages, migrations, notices, starts and suggestions. | stop, addVariables(names), addToken(kind, name, only). Check again uses the same check callback. |
 | 3 | WritableFolders takes root, modelValue rows (path, kind, leaveOut, bytes, used, public) and model.unused in Settings. | update:modelValue in Add site. save(rows), deleteData({path, password}) and close in Settings. |
 | 4 | CommandFields, CommandList, Commands and CommandResults add fileCommands to the saved set. Execution rows are marked fileCommand and appear before migration and data commands. | update:modelValue and save on the existing form, with one password. File commands are required on deployment. |
 | 5 | DeployUpdate uses plan.project, form.commit, commits, checked, refresh state, result and the existing command and backup plan. The history uses release.commit, file and kept. | refresh plus screen 1 and 2 events, flow.deploy and clone with prepared files. ProjectDialogs uses recovery.output and empty() for file_command_failed. |
@@ -107,6 +107,11 @@ settings and rollback failure. Use a repository containing “private” for the
 token path, code 123456 and test credentials only. No archive is read, no
 command is run and no token is stored.
 
+Since v0.4.6 `result.starts` has the folders with an index.php (`folders`,
+`levels`) for a new site, or nothing if the server does not know. ProjectFiles
+compares it with form.root and gives FileCheck the sentence in `warning`. The
+page of a stopped setup reads `filesFrom` of the job for its list.
+
 The connected console fills these models in `web/src/live/`: setup.js and
 files.js (screens 1, 2, 4), siteFiles.js (3, 6), updates.js with updateFiles.js
 (5), projects.js (8), php.js (7, 9), recovery.js (rollback), staging.js and
@@ -129,7 +134,7 @@ half is gone and a failed migration. Site 104 shows completed commands. Site
 
 | Screen | Component and data | Events or callbacks |
 | --- | --- | --- |
-| 10 | CiDeployment opens CiSetup with `curr.ci` keyed by `curr.id`. The page supplies kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, settingsURL, localCommand, upgradeCommand, runCommands, lastUse, reason, manual, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, manual, endsAt, lastUse, install and remove. | makeKey and addKey emit {name, publicKey} and a failure callback. discard, stop and allow carry a key. setAddress sends {host, port} on blur or Enter. setRunCommands sends a boolean. close returns to Deployments. guard supplies the navigation check. |
+| 10 | CiDeployment opens CiSetup with `curr.ci` keyed by `curr.id`. The page supplies kind (files or image), host, port, keys, values (name, kind, value), workflow, workflowPath, localCommand, upgradeCommand, runCommands, lastUse, reason, manual, loading, busy, error, done and created (the accepted key ID). Keys have id, name, fingerprint, state, reason, manual, endsAt, lastUse, install and remove. | makeKey and addKey emit {name, publicKey} and a failure callback. discard, stop and allow carry a key. setAddress sends {host, port} on blur or Enter. setRunCommands sends a boolean. close returns to Deployments. guard supplies the navigation check. |
 | 11 | CiAccess takes sites for the site picker and a separate `keys` list from `s.ci.keys`. Each key includes siteId and siteName. The server model supplies loading, busy and error. The Integrations link opens Server → Settings → CI access. | open(site), stop(site, key), allow(site, key) and discard(site, key). Add opens the same setup for the selected site. |
 | 12 | RuntimeSettings passes `curr.ops.php` as phpModel to PhpSettings. rows has threads, scriptMemory, executionTime, inputTime, inputVars, uploadLimit, postLimit, opcache and directives. Each row supplies active, editable, reason, kind and applicable unit, min and max. The model provides allowed (name, kind, min, max, unit and options), serverMemory, opcacheMemory, tmpMemory, siteMemory, routePath, routeLimitBytes (null for no limit), loading, busy, error and done. | edit, editing(boolean), save(values) and routing. RuntimeSettings forwards editPhp and savePhp to `curr.ops.php.edit()` and `save(values)`. routing opens the site's Routing page. Pass `phpReview: phpFacts(site, target.phpSettings)` to the confirmation for rollback and promotion. PhpReview renders changes and memory (text and over) using today's site limit. |
 | 13 | Release history uses release.ci. CommandResults reads keyName, optional commit, ci_skipped_commands, commands, reason and backupID on the site, job or release. | switch opens CI at the command permission. migration opens Migrations. backup opens the site's backups. |
@@ -179,3 +184,37 @@ PHP size limits use MiB. The review uses the browser time zone list plus UTC.
 The connected server should supply PHP's exact list. PHP settings have their
 own save and restart form in Runtime so the general Save for later action
 cannot defer them.
+
+The connected console fills these models in `web/src/live/`: ci.js (screens 10
+and 11, the route and the question before leaving), sshKey.ts (the browser
+generator), phpSettings.js (12) and siteFiles.js (the reason of a failed file
+check). source.js and commandResults.ts give jobs and releases of CI (13). The
+sentences for every reason are in `web/src/ciMessages.ts`, in step with the
+table in [CI-CD.md](../../docs/CI-CD.md#what-the-page-says). These go beyond
+the table:
+
+- `curr.ci.repository` has a second values, workflow and workflowPath, for
+  **Repository secrets**. The first form is for **GitHub environment
+  (recommended)**, with its name in `environment`. `branch` is the branch that
+  deploys, or empty for the default branch. `settings` has the two pages at
+  GitHub, if the repository of the site is known.
+- `workflowReason` replaces a workflow that cannot be written. `files` are the
+  files that an image needs beside the workflow. `ssh` is why the server takes
+  no new key now. The keys that work stay.
+- `last` is what CI sent last: state (running, done or failed), keyName (empty
+  if the key has no name), commit, sentAt, message, code, why, command, noBackup and jobId. `check` is the refusal of the
+  file check, for fileRefusal. CiPush shows them on the page of CI, in
+  CommandResults, and in Deployments if the push never became a job.
+- `noBackup` is the sentence of a staging copy, which gets no backup. It
+  replaces the one about backups at the switch and in its confirmation.
+- `addressError` is the refusal of a new address. What was typed stays.
+- `makeKey` and `addKey` come with a callback for a key that was not added. It
+  gets `'unknown'` if the server can have the key, `'known'` if it had it before
+  and it waits no longer, or `false`. After `'unknown'` the component keeps the
+  private key and sends the same key again.
+- `stale` says that the page can be old, because several reads failed.
+- A model of PHP settings can have `note`, why there are no values to edit: a
+  finished image, no version online yet, or a failed read.
+- DeploymentDialog and ApplicationDialog show PhpReview for every rollback and
+  promotion. For other reviews they show it only if the settings change or the
+  threads can use more than the limit.
