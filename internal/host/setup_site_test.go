@@ -421,7 +421,7 @@ func (h *setupHost) run(t *testing.T, id, op string, form *management.Setup) (ag
 
 func (h *setupHost) stages(t *testing.T, j agent.Job, out agent.Result) (string, string) {
 	t.Helper()
-	list, next, e := h.ManagementSetup(t.Context(), j.ID, j.Environment, nil, out.State, out.Info)
+	list, next, _, e := h.ManagementSetup(t.Context(), j.ID, j.Environment, nil, out.State, out.Info)
 	must(t, e)
 	var text []string
 	for _, v := range list {
@@ -723,6 +723,9 @@ func TestSetupContinue(t *testing.T) {
 			j, out := h.run(t, id, "setup", laravelForm())
 			if out != (agent.Result{State: agent.Failed, Info: f.code}) || h.Recover(j) != out {
 				t.Fatal(out, h.Recover(j))
+			}
+			if _, _, files, err := h.ManagementSetup(t.Context(), j.ID, id, nil, out.State, out.Info); err != nil || files != "" {
+				t.Fatal("a site from an image is said to have files", err)
 			}
 			if got, next := h.stages(t, j, out); got != stagesAfter(f.stage, f.code) || next != "continue" {
 				t.Fatal(got, next)
@@ -1214,7 +1217,7 @@ func TestSetupCrash(t *testing.T) {
 func TestSetupStagesWaiting(t *testing.T) {
 	h := setupHostLab(t, 29)
 	_, j, r := h.review(t, uuid.NewString(), "setup", laravelForm())
-	list, next, e := h.ManagementSetup(t.Context(), j.ID, j.Environment, r.Selection.Setup, "queued", "")
+	list, next, _, e := h.ManagementSetup(t.Context(), j.ID, j.Environment, r.Selection.Setup, "queued", "")
 	must(t, e)
 	if len(list) != 9 || next != "" || list[0] != (management.Stage{ID: "register", State: "pending"}) {
 		t.Fatal(list, next)

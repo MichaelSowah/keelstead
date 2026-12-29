@@ -708,6 +708,9 @@ type JobStatus struct {
 	// after it ended without switching: "continue" or "deploy".
 	Stages []Stage `json:"stages,omitempty"`
 	Next   string  `json:"next,omitempty"`
+	// FilesFrom is set for a setup whose site runs files and no image of its
+	// own: "zip", "github" or "ci".
+	FilesFrom string `json:"filesFrom,omitempty"`
 	// Failure is set if a new version did not answer or did not fit.
 	Failure *Failure `json:"failure,omitempty"`
 	// Cause is why a promotion stopped after its migration, if it is known.

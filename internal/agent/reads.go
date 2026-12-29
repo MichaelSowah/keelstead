@@ -373,7 +373,7 @@ type UpdateReader interface {
 	ManagementUpdate(ctx context.Context, id string, planned management.Selection, state, code string) ([]management.Stage, string, string, error)
 }
 type SetupReader interface {
-	ManagementSetup(ctx context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, error)
+	ManagementSetup(ctx context.Context, id, environment string, form *management.Setup, state, code string) ([]management.Stage, string, string, error)
 }
 
 // SaveReader reads the stages of a request that saves a variable and restarts.
@@ -606,7 +606,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		if code == "failed" {
 			code = ""
 		}
-		if out.Stages, out.Next, err = lookup.ManagementSetup(ctx, id, h.environment, form, h.state, code); err != nil {
+		if out.Stages, out.Next, out.FilesFrom, err = lookup.ManagementSetup(ctx, id, h.environment, form, h.state, code); err != nil {
 			return nil, err
 		}
 		if h.operation == "setup-continue" {

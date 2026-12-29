@@ -121,6 +121,7 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
     ['paused',{state:'queued',waitCode:'paused'},[],/queue is paused/],
     ['running',{state:'running'},['done','running'],/Working…/],
     ['health',{state:'failed',resultCode:'readiness_failed',next:'deploy'},['done','done','failed','skipped','skipped'],/health check/],
+    ['files',{state:'failed',resultCode:'readiness_failed',next:'continue',filesFrom:'github'},[],/health check[\s\S]*Check the files[\s\S]*usually index\.php\.[\s\S]*retire this site and create it again\./],
     ['migration',{state:'failed',resultCode:'migration_failed',next:'deploy',safetyBackup:safety},['done','done','done','failed','skipped'],/some tables may have changed[\s\S]*55555555/],
     ['worker',{state:'failed',resultCode:'worker_drain_pending',next:'deploy'},['done','done','done','done','failed'],/worker/i],
     ['registry',{state:'failed',resultCode:'registry_unreachable',next:'deploy'},['done','failed','skipped','skipped','skipped'],/registry/i],
@@ -128,13 +129,14 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
     ['review',{state:'review',resultCode:'unknown'},['done','done','done','unknown','unknown'],/could not confirm the result[\s\S]*Do not try again/]
   ]
   for (const operation of ['update','setup']) for (const [name,change,list,words] of cases) {
-    if (operation==='setup' && ['worker','registry'].includes(name)) continue
-    answer = at(operation,operation==='setup' && ['health','migration'].includes(name) ? ['done','done','done','done',...(name==='health' ? ['failed','skipped'] : ['done','failed'])] : list,
+    if (operation==='setup' ? ['worker','registry'].includes(name) : name==='files') continue
+    answer = at(operation,operation==='setup' && ['health','files','migration'].includes(name) ? ['done','done','done','done',...(name!=='migration' ? ['failed','skipped'] : ['done','failed'])] : list,
       operation==='setup' && change.next ? {...change,next:'continue'} : change)
     await fresh(page[operation])
     const root = p.locator('.guide,.addSiteDraft').first()
     await root.filter({hasText:words}).waitFor()
     assert.match(squash(await root.innerText()),words)
+    if (operation==='setup' && ['health','files'].includes(name)) assert.equal(await root.locator('.setupHints').locator('..').getByRole('heading').innerText(),name==='files' ? 'Check the files' : 'Check the image')
     if (name==='review') assert.equal(await root.getByRole('button',{name:/Try again|Continue/}).count(),0)
     await looks(operation+'-'+name)
   }

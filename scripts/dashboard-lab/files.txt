@@ -208,6 +208,18 @@ func (h demoHost) ManagementCheckStop(_ context.Context, id string) (management.
 	return c.FileCheck, nil
 }
 
+// labOrigin says where the files of a new site come from.
+func labOrigin(prepared string) string {
+	sent.Lock()
+	defer sent.Unlock()
+	if c := sent.checks[prepared]; c == nil {
+		return ""
+	} else if c.Source == "git" {
+		return "github"
+	}
+	return "zip"
+}
+
 // labSetup is the files part of the review of a new site.
 func labSetup(f management.Setup, p *management.DeploymentPlan) error {
 	if f.Prepared == "" {

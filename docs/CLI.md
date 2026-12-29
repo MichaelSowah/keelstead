@@ -821,6 +821,7 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 - `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
+- **If the first deployment of a site from files stops,** the page lists what to check. You can change variables, saved commands and writable folders on the site and choose **Continue**. Before a version is online the dashboard takes no other files and no other folders for the project. For those, retire the site and create it again. The terminal needs no new site: check the corrected files with `site files prepare`, start them with `site deploy DOMAIN --prepared=ID --root=PUBLIC_FOLDER --private --expected-revision=0`, and choose **Continue** on the site.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
 - The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. The dashboard cannot.

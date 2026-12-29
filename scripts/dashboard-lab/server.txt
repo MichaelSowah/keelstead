@@ -1348,7 +1348,8 @@ func (h demoHost) ManagementImage(_ context.Context, image string) (management.I
 	}
 	return management.ImageLookup{Repository: repository, Digest: "sha256:" + strings.Repeat("e", 64), Platform: "linux/amd64", CheckedAt: time.Now().UTC().Format(time.RFC3339)}, nil
 }
-func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management.Setup, state, _ string) (out []management.Stage, next string, err error) {
+func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management.Setup, state, _ string) (out []management.Stage, next string, files string, err error) {
+	files = labOrigin(created[id].Prepared)
 	for _, name := range stagesOf(created[id]) {
 		v := management.Stage{ID: name, State: "pending"}
 		switch {

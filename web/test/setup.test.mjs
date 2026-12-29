@@ -137,6 +137,26 @@ test('a stopped setup says what is kept and how to go on', () => {
   for (const cause of [/port/, /0\.0\.0\.0/, /without root/, /\/tmp/]) assert(health.hints.some((x) => cause.test(x)), cause)
   assert.match(health.hints.join(' '), /Deployments/)
   assert.deepEqual(health.actions, ['continue', 'overview'])
+  assert.equal(health.check, 'Check the image')
+  assert.equal(health.hints.length, 4)
+  // A site from files has no image of its own. Only the server knows it, and an
+  // older one does not say it.
+  for (const code of ['readiness_failed', 'start_failed']) for (const i of [4, 6]) {
+    // The form for a ZIP has no Project folder.
+    for (const filesFrom of ['github', 'zip', 'ci']) {
+      const files = at(i, code, { filesFrom })
+      assert.equal(files.check, 'Check the files')
+      assert.deepEqual(files.hints, [
+        'The served folder must hold the start page, usually index.php.',
+        ...(filesFrom === 'github' ? ['Project folder must name the folder that holds your project, if it is not at the top.'] : []),
+        'The health path must answer without a sign-in or a redirect.',
+        'To change the folders, retire this site and create it again.'
+      ])
+      assert.deepEqual({ ...files, check: '', hints: [] }, { ...at(i, code), check: '', hints: [] })
+    }
+    for (const filesFrom of [true, '', 'somewhere', undefined]) assert.deepEqual(at(i, code, { filesFrom }), at(i, code))
+  }
+  assert.deepEqual(at(5, 'migration_failed', { filesFrom: 'zip' }).hints, [])
   assert.match(at(4, 'pdo_pgsql_missing').text, /pdo_pgsql/)
   const tables = at(5, 'migration_failed')
   assert.match(tables.text, /some tables may have changed/)
