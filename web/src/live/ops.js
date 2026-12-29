@@ -17,6 +17,7 @@ import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
 import { cloudflareNetworks, siteProtection } from './protection.js'
 import { siteRouting } from './routing.js'
+import { siteSftp } from './sftp.js'
 import { serverSchedule, siteSchedule } from './schedules.js'
 import { siteCache } from './cache.js'
 import { siteLogs } from './logs.js'
@@ -126,7 +127,7 @@ export function siteOps({ s, c, curr }) {
   }
   const tools = { s, c, curr, change, use, read, programs }
   const logs = siteLogs(tools)
-  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), schedule: siteSchedule(tools), ...siteProtection(tools) }
+  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), ...siteProtection(tools) }
   serverSchedule(tools)
   cloudflareNetworks(tools)
 

@@ -22,8 +22,8 @@ const current = computed(
   () => props.model?.rows.find((r) => r.username === selection.value) || props.model?.rows[0]
 )
 const invalid = computed(() =>
-  user.value && !/^[a-z_][a-z0-9_-]{0,31}$/.test(user.value)
-    ? 'Use up to 32 lowercase letters, numbers, underscores or hyphens. Start with a letter or underscore.'
+  user.value && !/^[a-z][a-z0-9_-]{0,31}$/.test(user.value)
+    ? 'Use up to 32 lowercase letters, numbers, underscores or hyphens. Start with a letter.'
     : ''
 )
 const badKey = computed(
@@ -91,7 +91,7 @@ function submit(e) {
       ><UButton
         variant="link"
         class="btn"
-        :disabled="!model?.homes?.length || model.loading || !!model.readError || model.rows.length >= 10"
+        :disabled="!model?.homes?.length || model.loading || !!model.readError || !!model.locked || model.rows.length >= 10"
         @click="open('Add account')"
         >Add account</UButton
       >
@@ -99,7 +99,15 @@ function submit(e) {
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading" role="status">Reading accounts…</p>
     <p v-else-if="model.readError" role="alert" class="red">{{ model.readError }}</p>
+    <template v-else-if="model.locked">
+      <p role="status">{{ model.locked }}</p>
+      <CopyCommand v-if="model.lockCommand" :command="model.lockCommand" />
+    </template>
     <template v-else>
+      <p v-if="model.problem" role="alert" class="red">{{ model.problem }}</p>
+      <p v-if="model.leftOut?.length" role="status">
+        Not restored, because these usernames already exist on this server: {{ model.leftOut.join(', ') }}. Add these accounts again with other names.
+      </p>
       <p v-if="!model.homes.length">This site has no folder to share.</p>
       <p v-if="!model.rows.length">No SFTP accounts yet.</p>
       <p v-if="model.rows.length >= 10">This site has 10 accounts, the maximum.</p>
@@ -121,7 +129,9 @@ function submit(e) {
                 {{ row.label }}<small>{{ row.fingerprint }}</small>
               </td>
               <td>{{ row.lastUsed ? row.lastUsed + ' UTC' : 'Never' }}</td>
-              <td>{{ row.on ? 'On' : 'Off' }}</td>
+              <td>
+                {{ row.on ? 'On' : 'Off' }}<small v-if="row.problem" class="red">{{ row.problem }}</small>
+              </td>
               <td>
                 <div class="row wrap">
                   <UButton
@@ -161,7 +171,7 @@ function submit(e) {
               ['Port', model.port],
               ['Username', current.username],
               ['Fingerprint', model.fingerprint]
-            ]"
+            ].filter(([, value]) => value)"
             :key="name"
           >
             <strong>{{ name }}</strong><CopyCommand :command="String(value)" :key="value" />

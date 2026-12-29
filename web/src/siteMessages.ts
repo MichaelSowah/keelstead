@@ -2,6 +2,19 @@
 // commands, cron jobs and workers. Reviews and job results share them.
 import { ciAnswers, ciJobMessages } from './ciMessages.ts'
 
+// SFTP accounts, in a review, as the result of a job and beside an account.
+export const sftpMessages: Record<string, string> = {
+  username_taken: 'This username already exists on the server.',
+  too_many_accounts: 'This site has 10 accounts, the maximum.',
+  account_missing: 'This account does not exist any more.',
+  no_folder: 'This site has no folder to share.',
+  upgrade_needed: 'Upgrade the server’s inventory first. Refresh to see the command.',
+  sftp_port_taken: 'Another program on the server uses port 2222. No SFTP account works until it is free.',
+  sftp_missing: 'A part of SFTP is not installed on the server. Run keelstead doctor there.',
+  sftp_failed: 'The SFTP service does not run. Run journalctl -u keelstead-sftp on the server to see why.',
+  invalid: 'The server did not accept this account. Check its username, label, home and public key.',
+  stale_plan: 'This account changed in the meantime. Nothing was done. Try again.'
+}
 const lastStep = 35
 export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
 // Files need this inventory. The other site screens need the one before it.
@@ -142,6 +155,7 @@ export function siteMessages(operation: string): Record<string, string> {
     : operation === 'logs' ? logMessages
     : ['protection-save', 'cloudflare-accept'].includes(operation) ? protectionMessages
     : /^(site|host)-(un)?schedule$/.test(operation) ? scheduleMessages
+    : operation.startsWith('sftp') ? sftpMessages
     : operation.startsWith('ci-') ? ciAnswers
     : /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages

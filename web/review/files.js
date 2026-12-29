@@ -235,6 +235,15 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
         .filter((x) => !this.locked(x) && !this.path(x.id).some((y) => fsUI.checked.includes(y.id)))
         .map((x) => this.full(x))
     },
+    owner(f) {
+      return this.locked(f) ? 'release' : curr.value.user
+    },
+    mode(f) {
+      return this.locked(f) ? (f.kind === 'folder' ? '0550' : '0440') : f.mode
+    },
+    where(x) {
+      return this.full(this.by(x.parent))
+    },
     full(x) {
       return (
         '/' +
@@ -543,17 +552,20 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
         )
         let how = choice
         if (prior && !how) {
+          let answered = false
           how = await new Promise((resolve) =>
             open({
               kind: 'conflict',
               title: name + ' already exists',
               values: { all: false },
               choose(action, all) {
+                answered = true
                 if (all) choice = action
                 resolve(action)
                 dismiss()
               },
               left() {
+                if (answered) return
                 // The page is gone, so no further question can be answered.
                 choice = 'Skip'
                 resolve('Skip')

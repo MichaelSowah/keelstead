@@ -235,12 +235,14 @@ export interface AuditEvent {
   fingerprint?: string
   // The backup that its schedule deleted.
   backup?: string
+  // The SFTP account.
+  account?: string
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
+export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
-const logActions = ['logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
+const logActions = ['sftp/edit', 'sftp/off', 'sftp/remove', 'logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
 export function actionPath(action: string, id: string, key?: string) {
   const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
   const server = /^(host|credential|access|cloudflare)-/.test(action)
@@ -267,14 +269,15 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
+const diskEvents = ['create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
     auditEvents.includes(e.event) && ['operator', 'server', 'anonymous', 'ci'].includes(e.actor) &&
     (e.backup === undefined || validID(e.backup)) && (e.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(e.fingerprint)) &&
-    (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
+    (e.account === undefined || /^[a-z][a-z0-9_-]{0,31}$/.test(e.account)) && (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
     Number.isSafeInteger(e.count) && e.count >= 0)
 // Whole-server backups, the off-site state and retired sites.
@@ -576,7 +579,7 @@ export function refusalDetails(data: any): Details {
 }
 const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
-  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source']
+  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
 
 export class Failure {
   constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}
@@ -606,6 +609,8 @@ export const codeWarning = 'Too many wrong codes were entered together with your
 
 type Mutation = { proof: string; action: { body: object; key?: string }; password?: never; backup?: never }
   | { proof: string; piece: Blob; password?: never; backup?: never }
+  // The answer is a part of a file.
+  | { proof: string; action: { body: object; key?: never }; bytes: true; password?: never; backup?: never }
   | { proof: string; password?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
@@ -629,6 +634,10 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
     body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
   if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
+  if (auth && 'bytes' in auth && response.ok) {
+    if (!response.headers.get('Content-Type')?.startsWith('application/octet-stream')) throw new Failure()
+    return await response.arrayBuffer() as T
+  }
   const data = response.headers.get('Content-Type')?.startsWith('application/json') ? await response.json().catch(() => null) : null
   if (!response.ok || !data || ((auth?.backup || action?.key) && ![200, 202].includes(response.status))) throw new Failure(response.status, data?.code, delaySeconds(data?.retryAfterSeconds, response.headers.get('Retry-After')),
     settingName.test(data?.variable) ? data.variable : '',

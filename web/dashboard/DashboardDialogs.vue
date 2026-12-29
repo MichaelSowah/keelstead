@@ -301,8 +301,8 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
         <template v-if="modal.kind === 'filemenu'">
           <p>
             {{ fm.full(modal.file) }} · {{ fm.size(modal.file) }} ·
-            {{ fm.locked(modal.file) ? 'Read only' : modal.file.mode }} ·
-            {{ fm.locked(modal.file) ? 'release' : curr.user }} · {{ fm.age(modal.file) }}
+            <template v-if="!modal.file.trash">{{ fm.locked(modal.file) ? 'Read only' : fm.mode(modal.file) }} ·
+            {{ fm.owner(modal.file) }} · </template>{{ fm.age(modal.file) }}
           </p>
           <div class="filemenu">
             <UButton

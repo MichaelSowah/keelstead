@@ -62,6 +62,8 @@ export interface FileCheck {
   detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string }
   // Folders with an index.php, down to so many levels. Only for a new site.
   startFolders?: { folders: string[]; levels: number }
+  // The folders of the version, for choosing its root folder.
+  directories?: string[]
   refusal?: { code: string }; changed?: string
   // What CI says about its ZIP. Nobody can prove it.
   reportedCommit?: string; startedAt?: string
@@ -101,7 +103,7 @@ export function checkResult(x: FileCheck) {
   return {
     id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
-    migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders),
+    migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), ...(texts(x.directories) && { directories: x.directories }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),
     suggestions: d && {

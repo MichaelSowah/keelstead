@@ -16,12 +16,13 @@ import { engines as engineLabels } from '../../dashboard/database.js'
 import { asText, codeLabel, codeView } from '../files'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { certificateEnd } from '../../dashboard/domainReview.js'
-import { calendarDay, sl } from '../../dashboard/model.js'
+import { calendarDay, Icon, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteData } from './data.js'
+import { siteDisk } from './disk.js'
 import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
@@ -160,6 +161,7 @@ function auditFrom(e, domains) {
   if (e.revision) facts.push(['Revision', 'r' + e.revision])
   if (e.fingerprint) facts.push(['Key', e.fingerprint])
   if (e.backup) facts.push(['Backup', e.backup])
+  if (e.account) facts.push(['SFTP account', e.account])
   if (e.job) facts.push(['Job ID', e.job])
   return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
 }
@@ -493,7 +495,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -505,6 +507,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, dismiss, inlineAt, Icon })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
@@ -1379,7 +1382,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       pending: false,
       portError: '',
       portLocked: true,
-      browseAttrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
+      get browseReason() { return this.locked ? '' : disk.picker.reason },
+      get browseAttrs() { return disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
+      get selected() { return this.at(disk.picker.folder, true) },
       get service() { return serviceSite(curr.value) },
       // Live sites leave php unset (no version to show); PHP is type 0.
       get label() {
@@ -1409,8 +1414,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       get port() { return curr.value.settings['HTTP port'] || '' },
       set port(_) {},
       reset() { delete this.drafts[curr.value.id] },
-      browse() {},
-      finish() {},
+      async browse() {
+        await go('Files & SSH', curr.value)
+        await disk.picker.open(this.draft || '.')
+      },
+      async finish(select) {
+        if (select) this.draft = disk.picker.folder
+        await go('Settings', curr.value)
+        await nextTick()
+        document.getElementById('siteRoot')?.focus()
+      },
       save() {
         const a = curr.value
         if (!this.changed || this.error) return
@@ -1421,6 +1434,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
           accepted: id => trackAction(id, a, undefined, () => { if (curr.value?.id === a.id && a.id && curr.value.stageFacts?.candidate) delete this.drafts[a.id] }) })
       }
     }),
+    fm: disk.fm,
+    fileActions: disk.fileActions,
     // The site itself, outside the console, without the console's address.
     openSite: async (a) => {
       if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
@@ -1434,7 +1449,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
@@ -1444,7 +1459,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment', 'SSH & SFTP']
 }
 
 export default { s, host, actions: liveActions, connected }

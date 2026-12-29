@@ -189,7 +189,7 @@ export default {
           <PickerFolders
             v-if="fsUI.picking"
             :location="fsUI.dir"
-            :parent="fm.dir.parent"
+            :parent="fm.dir?.parent"
             :query="fsUI.query"
             :rows="pickerRows"
             @visit="fm.visit($event)"
@@ -265,11 +265,11 @@ export default {
                   ['size', 'Size'],
                   ['age', 'Modified']
                 ]"
-                :disabled="!k"
+                :disabled="!k || fm.fixedOrder"
                 @click="fm.sort(k)"
               >
                 {{ name }}
-                <Icon v-if="k === fsUI.sort" :name="fsUI.desc ? 'arrow-down' : 'arrow-up'" :size="13" />
+                <Icon v-if="k === fsUI.sort && !fm.fixedOrder" :name="fsUI.desc ? 'arrow-down' : 'arrow-up'" :size="13" />
               </UButton>
               <span></span>
             </div>
@@ -330,12 +330,12 @@ export default {
                   {{ f.name }}
                   <small v-if="f.trash">{{ f.oldPath }} · Deletes {{ f.expiresAt }} UTC</small
                   ><small v-else-if="f.kind === 'special'">Special file · Cannot open</small
-                  ><small v-else-if="!fm.dir || fsUI.query">{{ fm.full(fm.by(f.parent)) }}</small>
+                  ><small v-else-if="!fm.dir || fsUI.query">{{ fm.where(f) }}</small>
                 </span>
                 <Icon v-if="f.star" class="fav" name="star" :size="14" />
               </UButton>
-              <span>{{ fm.locked(f) ? 'release' : curr.user }}</span>
-              <span class="mono">{{ fm.locked(f) ? (f.kind === 'folder' ? '0550' : '0440') : f.mode }}</span>
+              <span>{{ f.trash ? '' : fm.owner(f) }}</span>
+              <span class="mono">{{ fm.mode(f) }}</span>
               <span>{{ fm.size(f) }}</span>
               <span>{{ fm.age(f) }}</span>
               <UDropdownMenu
@@ -349,7 +349,7 @@ export default {
                 </UButton>
               </UDropdownMenu>
             </div>
-            <div class="empty" v-if="!fm.list.length">
+            <div class="empty" v-if="!fm.list.length && !fm.loading">
               {{
                 fsUI.query
                   ? 'No matching files or folders.'
@@ -363,7 +363,7 @@ export default {
             <div class="filefoot between">
               <span v-if="fm.more">Showing the first {{ fm.list.length }} items</span>
               <span v-else>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
-              <span>
+              <span v-if="!fm.loading">
                 {{
                   fm.write
                     ? 'Persistent storage · Kept across deployments'
