@@ -468,15 +468,15 @@ if test "$result" = success; then
   echo 'GitHub reaches the SSH port, and the key is the one of this server. The run goes the usual way.'
 elif grep -Fx 'Reach the port: failure' "$M/ssh-check"; then
   echo mac >"$M/way"
-  echo 'GitHub does not reach the SSH port. Take the way from the Mac in steps 14, 16 and 18.'
+  echo 'GitHub does not reach the SSH port. Stop here and ask the owner.'
 else
   echo 'Something else answered on this address, or the check itself failed. Do not go on.'
   exit 1
 fi
 ```
 
-**The last line before `PASSED: mac 2` names the way.** If GitHub does not reach the port, for example because the firewall of the provider lets only the owner's address in, nobody changes that. Steps 14, 16 and 18 then go [from the Mac](#from-the-mac-instead).
-The operator tells the owner and writes it into the report.
+**The last line before `PASSED: mac 2` names the way.** If GitHub does not reach the port, for example because the firewall of the provider lets only the owner's address in, nobody changes that. **The run stops here and the owner decides,** as agreed on 29 December 2026. Nothing has changed on the server yet.
+Only with a separate yes of the owner do steps 14, 16 and 18 go [from the Mac](#from-the-mac-instead), because a command then handles the private key. The operator writes the decision into the report.
 
 ## Baseline · Record the server and take the backup
 
@@ -1377,9 +1377,12 @@ A failure in `public.log` alone points at the network between the Mac and the se
 The operator writes the result with UTC times, job counts, revisions, the way of the CI part, the links to both runs at GitHub, the names and checksums of both recovery
 sets, the monitor report and every decision of the owner. Recovery sets and both `ks046` folders stay until the owner decides about them.
 
+**The repository `ks046-rehearsal` is archived after the report,** as the owner decided on 29 December 2026. It stays public and readable, with the address and port in it, and nobody can change it or start its workflow any more. The operator
+names the repository and asks for a yes right before. The owner can delete it at any time.
+
 ## From the Mac instead
 
-**Only if step 2 ended with this way.** The same key and the same request, sent by this Mac and not by GitHub. The run then does not prove that a workflow at GitHub reaches this server, and the report says so.
+**Only if step 2 ended with this way and the owner has said yes to it.** The same key and the same request, sent by this Mac and not by GitHub. The run then does not prove that a workflow at GitHub reaches this server, and the report says so.
 
 - **Step 14, instead of points 5 to 8.** The clipboard histories and Handoff are off, as step 3 says. Press **Copy** under the private key. In your terminal window give `bash ~/ks046-live/go key` at once. It hands the clipboard to a separate `ssh-agent`, which keeps the key only in memory, for two hours, and
   empties the clipboard in any case. The terminal shows the fingerprint of the key, never the key, and no file has it. Compare it with the one beside *github* on the page. It ends with `PASSED: key`. If it says that this was not the private key, copy it again and repeat the command. Go on with point 9.
@@ -1536,6 +1539,8 @@ One had deployed, one had not, and one belonged to a site that is retired now.
 | **After the review:** a second key after an installed one was lost, closed early | 4 | 4 | 1, made by the lab | 1 min 59 s |
 
 The four rows in the middle ran before the review and not again.
+
+**Changed after these runs,** on 29 December 2026: without a way from GitHub the run now stops for the owner. In the blocks this changed one printed line of `mac 2`.
 
 **The owner's clicks were made by a real browser,** Chromium, which found every button and field of Keelstead by the words of this guide. It copied the key, the command, the values and the workflow with the **Copy** buttons.
 
