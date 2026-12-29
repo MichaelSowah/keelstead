@@ -37,26 +37,36 @@ type ScheduledRun struct {
 	m             SiteManager
 	server, scope string
 	started       time.Time
-	ready         bool
 }
 
 // StartScheduled comes before the backup, so that End knows how long it took.
-func (m SiteManager) StartScheduled(ctx context.Context, server, scope string) (r ScheduledRun) {
-	r = ScheduledRun{m: m, server: server, scope: scope, started: time.Now()}
-	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (err error) {
-		r.ready, err = db.ProtectionReady()
-		r.ready = r.ready && h.ID == server
+func (m SiteManager) StartScheduled(server, scope string) ScheduledRun {
+	return ScheduledRun{m: m, server: server, scope: scope, started: time.Now()}
+}
+
+// ready is false before schema 35. The version before does not know what the
+// steps here write, and it can still come back then. A stop of the service must
+// not stop this short read.
+func (r ScheduledRun) ready() (ready bool, err error) {
+	if r.server == "" {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = r.m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (err error) {
+		ready, err = db.ProtectionReady()
+		ready = ready && h.ID == r.server
 		return err
 	})
-	return r
+	return ready, err
 }
 
 // Keep deletes what the schedule no longer keeps. It comes after a complete
 // backup. A failure leaves that backup as good as it is, and the page shows it
 // until the next complete run.
 func (r ScheduledRun) Keep(ctx context.Context) ([]Receipt, error) {
-	if !r.ready {
-		return nil, nil
+	if ready, err := r.ready(); err != nil || !ready {
+		return nil, err
 	}
 	gone, err := r.m.retain(ctx, r.server, r.scope, time.Now())
 	if err != nil {
@@ -84,8 +94,8 @@ func (e retainError) reason() string {
 // End names the runs that did not start because this one still ran, and forgets
 // what is older than the last 100 runs.
 func (r ScheduledRun) End() error {
-	if !r.ready {
-		return nil
+	if ready, err := r.ready(); err != nil || !ready {
+		return err
 	}
 	return errors.Join(r.m.nameSkipped(r.server, r.scope, r.started, time.Now()), r.m.trimAttempts(r.scope, time.Now()))
 }

@@ -94,19 +94,25 @@ func (m SiteManager) scheduleFacts(ctx context.Context, db *inventory.Store, h i
 		return
 	}
 	row.BackupSchedule = all[id]
+	if facts.Stats, err = m.scheduleStats(ctx, h, id, all); err != nil && ctx.Err() == nil {
+		err = nil // The page says that it does not know.
+	}
+	return
+}
+
+func (m SiteManager) scheduleStats(ctx context.Context, h inventory.Server, id string, all map[string]inventory.BackupSchedule) (*management.ScheduleStats, error) {
 	root, err := m.host.captureRoot()
 	if err != nil {
-		return
+		return nil, err
 	}
-	free, e := backup.Room(ctx, root)
-	if e != nil {
-		return // The page says that it does not know.
+	free, err := backup.Room(ctx, root)
+	if err != nil {
+		return nil, err
 	}
 	entries, err := os.ReadDir(m.host.backups())
 	if err != nil && !os.IsNotExist(err) {
-		return
+		return nil, err
 	}
-	err = nil
 	stats := &management.ScheduleStats{Count: len(entries), Capacity: management.BackupSlots}
 	type scope struct {
 		newest Receipt
@@ -121,7 +127,7 @@ func (m SiteManager) scheduleFacts(ctx context.Context, db *inventory.Store, h i
 	}
 	for _, entry := range entries {
 		if err = ctx.Err(); err != nil {
-			return
+			return nil, err
 		}
 		if !backup.ValidID(entry.Name()) {
 			continue
@@ -159,8 +165,7 @@ func (m SiteManager) scheduleFacts(ctx context.Context, db *inventory.Store, h i
 		free -= min(free, need)
 	}
 	stats.FreeBytes = int64(min(free, 1<<62))
-	facts.Stats = stats
-	return
+	return stats, nil
 }
 
 // checkSchedule refuses what the server cannot keep. The page knows the same

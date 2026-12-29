@@ -99,7 +99,7 @@ func TestScheduledRun(t *testing.T) {
 	l := scheduled(t, "02:00", 7)
 	l.daily(1, 6)
 	old := l.put(9 * day)
-	run := l.StartScheduled(t.Context(), l.s.ServerID, l.s.ID)
+	run := l.StartScheduled(l.s.ServerID, l.s.ID)
 	r, err := l.ScheduledBackup(t.Context(), l.s.ServerID, l.s.ID, "test")
 	must(t, err)
 	gone, err := run.Keep(t.Context())
@@ -113,7 +113,7 @@ func TestScheduledRun(t *testing.T) {
 	l.put(9 * day)
 	l.damage(l.put(time.Hour))
 	l.attempt(Attempt{Kind: "offsite", Scope: r.ID, State: "complete", Archive: r.ID, Started: time.Now(), Finished: time.Now()})
-	run = l.StartScheduled(t.Context(), l.s.ServerID, l.s.ID)
+	run = l.StartScheduled(l.s.ServerID, l.s.ID)
 	if gone, err = run.Keep(t.Context()); err == nil || len(gone) != 0 {
 		t.Fatal(gone, err)
 	}
@@ -188,7 +188,7 @@ func TestScheduledRunOldSchema(t *testing.T) {
 	m, _ := backupFixture(t)
 	s, err := m.Create(site.Spec{Domain: "old.test", Type: "static", Health: "/"})
 	must(t, err)
-	run := m.StartScheduled(t.Context(), s.ServerID, s.ID)
+	run := m.StartScheduled(s.ServerID, s.ID)
 	_, err = m.ScheduledBackup(t.Context(), s.ServerID, s.ID, "test")
 	must(t, err)
 	run.started = run.started.Add(-5 * time.Hour)
@@ -394,7 +394,7 @@ func TestScheduleWithoutRow(t *testing.T) {
 	if s := list.Schedule; s == nil || s.Settings != want || s.Health != management.ScheduleActive || s.Daily != "02:00" {
 		t.Fatalf("%+v", s)
 	}
-	run := l.StartScheduled(t.Context(), l.s.ServerID, l.s.ID)
+	run := l.StartScheduled(l.s.ServerID, l.s.ID)
 	l.daily(20, 25)
 	r, err := l.ScheduledBackup(t.Context(), l.s.ServerID, l.s.ID, "test")
 	must(t, err)

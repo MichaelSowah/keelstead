@@ -156,7 +156,7 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 	var err error
 	var run host.ScheduledRun
 	if server != "" {
-		run = m.StartScheduled(ctx, server, scope)
+		run = m.StartScheduled(server, scope)
 		defer func() {
 			if e := run.End(); e != nil {
 				fmt.Fprintln(errs, "The list of runs is not complete:", e)
