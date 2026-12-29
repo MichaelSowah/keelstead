@@ -43,6 +43,8 @@ var approvedRequirements = map[string]string{
 	"routing-apply": "",
 	// Rows 79 and 80, and a list of Cloudflare that lets in more networks.
 	"protection-save": "", "cloudflare-accept": "",
+	// Row 82. A new or changed clear command is a saved command.
+	"cache-save": "",
 	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
 	// secret. Removing one also asks for a code while two-factor login is on.
 	"access-add": "password", "access-replace": "password", "access-remove": "password",
@@ -121,7 +123,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -137,7 +139,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s to local only asks for %q", op, got)
 		}
 	}
-	for _, p := range []DeploymentPlan{{Action: SaveProtection, Loosens: []string{"Added visitor ann"}}, {Action: AcceptCloudflare, AddedNetworks: []string{"192.0.2.0/24"}}} {
+	for _, p := range []DeploymentPlan{{Action: SaveProtection, Loosens: []string{"Added visitor ann"}}, {Action: AcceptCloudflare, AddedNetworks: []string{"192.0.2.0/24"}}, {Action: SaveCache, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}} {
 		if got := strings.Join(Requires(p), " "); got != "password" {
 			t.Errorf("%s asks for %q", p.Action, got)
 		}

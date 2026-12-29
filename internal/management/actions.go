@@ -272,6 +272,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = "preview_open"
 		} else if name == "routing/draft" {
 			verb = RoutingSaveAction
+		} else if name == "cache/purge" {
+			verb = CachePurge
 		} else if name == "cron/run" || name == "cron/stop" {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if ciPaths[name] != "" {
@@ -358,6 +360,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		if _, ok := LookupBody(data); !ok {
 			return
 		}
+	} else if op == CachePurge {
+		if len(exactObject(data, &struct{}{})) != 0 || !json.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+			return
+		}
 	} else if DirectCronAction(op) {
 		if _, ok := CronTarget(data); !ok {
 			return
@@ -408,6 +414,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			}
 			if op == SaveProtection+"_preview" {
 				if _, field, _ := parseProtection(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if op == SaveCache+"_preview" {
+				if _, field, _ := parseCache(true, data); field != "" {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}

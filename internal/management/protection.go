@@ -82,7 +82,8 @@ func ValidLogins(list []VisitorLogin) bool {
 
 // protectionAction reports a body with long lists.
 func protectionAction(action string) bool {
-	return strings.TrimSuffix(action, "_preview") == SaveProtection
+	op := strings.TrimSuffix(action, "_preview")
+	return op == SaveProtection || op == SaveCache
 }
 
 // parseProtection names the list that is wrong, if only its value is.

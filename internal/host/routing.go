@@ -97,6 +97,12 @@ func (r siteRouting) with(rules *site.Routing, code int) *site.Route {
 	next := site.Route{Rules: rules}
 	if now := r.site.Route; now != nil {
 		next.Names, next.Certificates = now.Names, now.Certificates
+		// The clear command belongs to the page Cache, and stays too.
+		var clear *site.ClearCommand
+		if now.Rules != nil {
+			clear = now.Rules.Clear
+		}
+		next.Rules = clearedBy(rules, clear)
 	}
 	next.Code = code
 	return next.Clean()

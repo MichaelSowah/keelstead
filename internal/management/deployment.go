@@ -121,6 +121,8 @@ type Selection struct {
 	Protection *Protection       `json:"protection,omitempty"`
 	Passwords  []VisitorPassword `json:"-"`
 	Logins     []VisitorLogin    `json:"logins,omitempty"`
+	// The lifetime of files and the clear command to save.
+	Cache *CacheChange `json:"cache,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -425,6 +427,9 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, len(p.AddedNetworks) > 0
 	case SaveFolders:
 		domain, password = false, false
+	case SaveCache:
+		// Row 82, and the password approves a command that is new or changed.
+		domain, password = false, len(p.Commands) > 0
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -471,7 +476,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveProtection, AcceptCloudflare, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveProtection, SaveCache, AcceptCloudflare, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -572,6 +577,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	}
 	if op == SaveProtection {
 		in, _, ok = parseProtection(preview, raw)
+		return in, ok
+	}
+	if op == SaveCache {
+		in, _, ok = parseCache(preview, raw)
 		return in, ok
 	}
 	if NameAction(op) {

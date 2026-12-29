@@ -27,7 +27,7 @@ func (m SiteManager) ManagementCronLogs(ctx context.Context, id string, since, u
 	if limit < 1 || limit > site.MaxTail || !since.Before(until) {
 		return out, before, errors.New("invalid log window")
 	}
-	names := map[string]string{}
+	names := map[string]string{management.PurgeJob(id): purgeName}
 	if err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
 		jobs, e := db.CronJobs(s.ID)
 		for _, j := range jobs {

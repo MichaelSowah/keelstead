@@ -53,6 +53,13 @@ type AssetCache struct {
 	Except   []string `json:"except,omitempty"`
 }
 
+// ClearCommand empties the cache of the application itself. Somebody approved its
+// text with the password. After a restore of the site nobody has.
+type ClearCommand struct {
+	Command
+	Approved bool `json:"approved,omitempty"`
+}
+
 // Current returns the settings in the oldest format that can hold them. So the
 // same settings have one form, and those of v0.4.6 stay readable for it.
 func (r Routing) Current() Routing {
@@ -152,7 +159,7 @@ func (r Routing) validateNew() error {
 		return errors.New("choose a supported cache policy")
 	}
 	if r.Clear != nil {
-		return (CommandSet{Commands: []Command{*r.Clear}}).Valid()
+		return (CommandSet{Commands: []Command{r.Clear.Command}}).Valid()
 	}
 	return nil
 }

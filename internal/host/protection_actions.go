@@ -259,12 +259,12 @@ func (m SiteManager) saveProtection(ctx context.Context, domain string, in manag
 		if err != nil {
 			return fmt.Errorf("%w: %w", routeFailed, err)
 		}
-		_ = m.host.withActivity(func(a *activity.Store) error { return keepInDraft(a, s, *in.Protection, c.document) })
+		_ = m.host.withActivity(func(a *activity.Store) error { return keepInDraft(a, s, in.Protection.Change, c.document) })
 		return nil
 	})
 }
 
-func keepInDraft(a *activity.Store, s site.Site, change management.Protection, active management.RoutingDocument) error {
+func keepInDraft(a *activity.Store, s site.Site, change func(*management.RoutingDocument), active management.RoutingDocument) error {
 	saved, err := a.Draft(s.ID)
 	if err != nil || len(saved.Document) == 0 {
 		return err
@@ -273,7 +273,7 @@ func keepInDraft(a *activity.Store, s site.Site, change management.Protection, a
 	if err != nil {
 		return err
 	}
-	change.Change(&d)
+	change(&d)
 	var text []byte
 	if !d.Same(active) {
 		if text, err = d.Text(); err != nil {

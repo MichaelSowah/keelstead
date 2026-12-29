@@ -194,6 +194,7 @@ type Response struct {
 	RoutingVersion *RoutingVersionDetail `json:",omitempty"`
 	Protection     *ProtectionState      `json:",omitempty"`
 	Cloudflare     *CloudflareState      `json:",omitempty"`
+	Cache          *CacheState           `json:",omitempty"`
 	// Problem is the row or field of a routing draft that a refusal is about.
 	Problem *RoutingProblem `json:",omitempty"`
 

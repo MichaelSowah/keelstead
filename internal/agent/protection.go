@@ -33,10 +33,11 @@ func hashPasswords(list []management.VisitorPassword) (out []management.VisitorL
 type protectionHost interface {
 	ManagementProtection(context.Context, string) (management.ProtectionState, error)
 	ManagementCloudflare(context.Context) (management.CloudflareState, error)
+	ManagementCache(context.Context, string) (management.CacheState, error)
 }
 
-// protectionRead reads the rules on visitors of a site, or the networks of
-// Cloudflare. The caller has checked the session and checks it again after.
+// protectionRead reads the rules on visitors of a site, its cache policy, or the
+// networks of Cloudflare. The caller has checked the session and checks it again after.
 func (a *authenticator) protectionRead(ctx context.Context, r management.Request) (res management.Response, err error) {
 	host, ok := a.queue.host.(protectionHost)
 	if !ok {
@@ -46,6 +47,12 @@ func (a *authenticator) protectionRead(ctx context.Context, r management.Request
 		var state management.CloudflareState
 		state, err = host.ManagementCloudflare(ctx)
 		res.Cloudflare = &state
+		return res, err
+	}
+	if r.Action == management.CacheRead {
+		var state management.CacheState
+		state, err = host.ManagementCache(ctx, r.Target)
+		res.Cache = &state
 		return res, err
 	}
 	var state management.ProtectionState

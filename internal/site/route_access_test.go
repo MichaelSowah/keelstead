@@ -17,7 +17,7 @@ func protectedRouting() Routing {
 		Access:     []AccessRule{{"address", "203.0.113.7", "deny"}, {"network", "2001:db8::/32", "allow"}, {"network", "0.0.0.0/0", "deny"}, {"bot", "Uptime-Kuma/1.2", "allow"}},
 		Exceptions: []string{"203.0.113.8", "198.51.100.0/24"}, CloudflareOnly: true, BotFilter: true,
 		Login:  &Login{OpenPaths: []string{"/webhooks/", "/.well-known/apple-developer", "/ping"}},
-		Errors: &ErrorLog{30}, Assets: &AssetCache{"week", []string{"/downloads/"}}, CachePolicy: "no-store", Clear: &Command{"php artisan cache:clear", 5}}
+		Errors: &ErrorLog{30}, Assets: &AssetCache{"week", []string{"/downloads/"}}, CachePolicy: "no-store", Clear: &ClearCommand{Command{"php artisan cache:clear", 5}, true}}
 }
 
 func TestRoutingFormats(t *testing.T) {
@@ -26,7 +26,7 @@ func TestRoutingFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const saved = `{"format":2,"compression":"gzip","access":[{"type":"address","match":"203.0.113.7","action":"deny"},{"type":"network","match":"2001:db8::/32","action":"allow"},{"type":"network","match":"0.0.0.0/0","action":"deny"},{"type":"bot","match":"Uptime-Kuma/1.2","action":"allow"}],"exceptions":["203.0.113.8","198.51.100.0/24"],"cloudflare_only":true,"bot_filter":true,"login":{"open_paths":["/webhooks/","/.well-known/apple-developer","/ping"]},"errors":{"days":30},"assets":{"lifetime":"week","except":["/downloads/"]},"cache_policy":"no-store","clear":{"text":"php artisan cache:clear","limit":5}}`
+	const saved = `{"format":2,"compression":"gzip","access":[{"type":"address","match":"203.0.113.7","action":"deny"},{"type":"network","match":"2001:db8::/32","action":"allow"},{"type":"network","match":"0.0.0.0/0","action":"deny"},{"type":"bot","match":"Uptime-Kuma/1.2","action":"allow"}],"exceptions":["203.0.113.8","198.51.100.0/24"],"cloudflare_only":true,"bot_filter":true,"login":{"open_paths":["/webhooks/","/.well-known/apple-developer","/ping"]},"errors":{"days":30},"assets":{"lifetime":"week","except":["/downloads/"]},"cache_policy":"no-store","clear":{"text":"php artisan cache:clear","limit":5,"approved":true}}`
 	if string(data) != saved {
 		t.Fatal(string(data))
 	}

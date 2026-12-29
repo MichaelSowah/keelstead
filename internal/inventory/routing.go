@@ -172,6 +172,11 @@ func (s *Store) importRouting(item, source site.Site, saved savedRouting) error 
 		return err
 	}
 	defer tx.Rollback()
+	if rules != nil && rules.Clear != nil {
+		// Like every command of a backup, somebody has to confirm it here.
+		own := *rules.Clear
+		own.Approved, rules.Clear = false, &own
+	}
 	if err = startRouting(tx, item.ID, rules, code); err != nil {
 		return err
 	}

@@ -131,7 +131,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		res, err = deploymentResponse(ctx, reader, r)
-	case management.ProtectionRead, management.CloudflareRead:
+	case management.ProtectionRead, management.CloudflareRead, management.CacheRead:
 		res, err = a.protectionRead(ctx, r)
 	case "routing", "routing_version":
 		if (r.Action == "routing_version") != (r.Revision != nil) || r.Revision != nil && !management.ValidRevision(*r.Revision) {

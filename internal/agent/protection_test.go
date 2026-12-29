@@ -115,6 +115,10 @@ func TestProtectionSave(t *testing.T) {
 	l.check(r, "invalid")
 }
 
+func (f *protectionFake) ManagementCache(_ context.Context, id string) (management.CacheState, error) {
+	return management.CacheState{State: id}, f.err
+}
+
 func TestProtectionReads(t *testing.T) {
 	l, f, r := actionLab(t)
 	host := &protectionFake{actionFixture: f}
@@ -129,6 +133,10 @@ func TestProtectionReads(t *testing.T) {
 	host.err = nil
 	r.Target = "x"
 	l.check(r, "invalid")
+	r.Action, r.Target = management.CacheRead, f.binding.Environment
+	if res := l.check(r, management.CacheRead); res.Cache == nil || res.Cache.State != r.Target {
+		t.Fatalf("%+v", res)
+	}
 	r.Action, r.Target = management.CloudflareRead, ""
 	if res := l.check(r, management.CloudflareRead); res.Cloudflare == nil || !res.Cloudflare.Changed {
 		t.Fatalf("%+v", res)

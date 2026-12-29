@@ -144,7 +144,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "routing-apply" || op == "protection-save" {
+		if op == "routing-apply" || op == "protection-save" || op == "cache-save" {
 			st, info, e := s.RoutingOutcome(id)
 			if e != nil {
 				return e

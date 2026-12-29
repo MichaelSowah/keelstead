@@ -57,7 +57,8 @@ func readableBefore(t *testing.T, s *Store) {
 // Below schema 35 the inventory takes nothing that v0.4.6 cannot read, whoever
 // asks for it. On 35 the same settings are saved and copied.
 func TestRoutingFormatOfInventory(t *testing.T) {
-	added := &site.Routing{Format: 2, MaxBody: 5, CloudflareOnly: true, Login: &site.Login{OpenPaths: []string{"/ping"}}}
+	added := &site.Routing{Format: 2, MaxBody: 5, CloudflareOnly: true, Login: &site.Login{OpenPaths: []string{"/ping"}},
+		Clear: &site.ClearCommand{Command: site.Command{Text: "php artisan cache:clear", Limit: 5}, Approved: true}}
 	for _, schema := range []int{34, 35} {
 		s, _, old := setupFixture(t, schema)
 		r := rows{t, s}
@@ -96,7 +97,7 @@ func TestRoutingFormatOfInventory(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, copyRouting(tx, schema, shop.ID, stage.ID))
 		workerCheck(t, tx.Commit())
-		if stage = r.load(stage.Domain); stage.Route.Rules.CloudflareOnly || !reflect.DeepEqual(stage.Route.Rules.Login, added.Login) || stage.Route.Rules.MaxBody != added.MaxBody {
+		if stage = r.load(stage.Domain); stage.Route.Rules.CloudflareOnly || !reflect.DeepEqual(stage.Route.Rules.Login, added.Login) || !reflect.DeepEqual(stage.Route.Rules.Clear, added.Clear) || stage.Route.Rules.MaxBody != added.MaxBody {
 			t.Fatalf("staging: %+v", stage.Route)
 		}
 		records, err := s.BackupRecords(t.Context(), shop)
@@ -105,7 +106,10 @@ func TestRoutingFormatOfInventory(t *testing.T) {
 		workerCheck(t, err)
 		one := approvedSite(t, s, old.ServerID, "one.test")
 		workerCheck(t, s.ImportRecords(one, shop, raw, key, key))
-		if one = r.load(one.Domain); !reflect.DeepEqual(one.Route.Rules, added) {
+		// A command of a backup waits for the password.
+		back := *added
+		back.Clear = &site.ClearCommand{Command: added.Clear.Command}
+		if one = r.load(one.Domain); !reflect.DeepEqual(one.Route.Rules, &back) {
 			t.Fatalf("restored: %+v", one.Route)
 		}
 		older, _, target := setupFixture(t, 34)

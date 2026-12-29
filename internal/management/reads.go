@@ -463,7 +463,7 @@ var AuditEvents = map[string]bool{
 	"cron-remove.accepted": true, "cron-remove.transition": true,
 	"cron-pause.accepted": true, "cron-pause.transition": true,
 	"cron-resume.accepted": true, "cron-resume.transition": true,
-	"cron.run": true, "cron.stop": true,
+	"cron.run": true, "cron.stop": true, "cache.purge": true,
 	"ci-allow.accepted": true, "ci-allow.transition": true,
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
@@ -471,6 +471,7 @@ var AuditEvents = map[string]bool{
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"protection-save.accepted": true, "protection-save.transition": true,
+	"cache-save.accepted": true, "cache-save.transition": true,
 	"cloudflare-accept.accepted": true, "cloudflare-accept.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
@@ -873,7 +874,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return
