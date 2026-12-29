@@ -24,9 +24,8 @@ type labUpload struct {
 }
 type labCheck struct {
 	management.FileCheck
-	in      management.CheckInput
-	begun   time.Time
-	secrets bool
+	in    management.CheckInput
+	begun time.Time
 }
 
 var sent = struct {
@@ -99,10 +98,10 @@ func labCommit(n int, online bool) management.Commit {
 		At: fmt.Sprintf("2026-12-27T1%d:20:00Z", 3-n), URL: "https://github.com/team/shop/commit/" + id, Online: online}
 }
 
-func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in management.CheckInput, secrets bool) (management.FileCheck, error) {
+func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in management.CheckInput) (management.FileCheck, error) {
 	sent.Lock()
 	defer sent.Unlock()
-	c := &labCheck{in: in, begun: time.Now(), secrets: secrets}
+	c := &labCheck{in: in, begun: time.Now()}
 	v := &c.FileCheck
 	v.ID, v.Site, v.Source, v.State, v.PHP = uuid.NewString(), id, in.Source, "running", in.PHP
 	v.StartedAt, v.ExpiresAt = labTime(0), labTime(-24*time.Hour)
@@ -156,7 +155,7 @@ func (c *labCheck) now() management.FileCheck {
 	v.State, v.FinishedAt = "failed", labTime(0)
 	name := v.File + v.Repository
 	switch {
-	case strings.Contains(name, "secret") && !(c.secrets && opened(v.Repository)):
+	case strings.Contains(name, "secret") && !opened(v.Repository):
 		v.Refusal = &management.CheckRefusal{Code: "not_found"}
 	case strings.Contains(name, "harmful"):
 		v.Refusal = &management.CheckRefusal{Code: "package_harmful", Package: "acme/x", Version: "1.0.0", Reason: "It sends <b>secrets</b> to a stranger."}
@@ -565,7 +564,7 @@ func labKept(name string) management.KeptWarnings {
 		{Path: "app/<img src=x>", Reason: "link", Text: "not saved: a link"}, {Path: "app.log", Reason: "changed", Text: "saved while it changed", Saved: true}}}}}
 }
 
-func (h demoHost) ManagementCommits(_ context.Context, id string, now, secrets bool) (management.CommitList, error) {
+func (h demoHost) ManagementCommits(_ context.Context, id string, now bool) (management.CommitList, error) {
 	sent.Lock()
 	defer sent.Unlock()
 	s := fileSites.m[id]
@@ -575,7 +574,7 @@ func (h demoHost) ManagementCommits(_ context.Context, id string, now, secrets b
 	if s.source.Repository == "" {
 		return management.CommitList{}, Refusal("no_repository")
 	}
-	if strings.Contains(s.source.Repository, "secret") && !(secrets && opened(s.source.Repository)) {
+	if strings.Contains(s.source.Repository, "secret") && !opened(s.source.Repository) {
 		return management.CommitList{}, Refusal("not_found")
 	}
 	if now {

@@ -783,14 +783,6 @@ func (h demoHost) ManagementCredentials(context.Context) (management.CredentialL
 	defer logins.Unlock()
 	return management.CredentialList{Items: slices.Clone(logins.rows)}, nil
 }
-func (h demoHost) CredentialNames(context.Context) (out []string, err error) {
-	logins.Lock()
-	defer logins.Unlock()
-	for _, r := range logins.rows {
-		out = append(out, strings.TrimSuffix(r.Registry+"/"+r.Owner, "/"))
-	}
-	return
-}
 func (h demoHost) ImageCredential(_ context.Context, image string) (management.CredentialUse, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -1372,7 +1364,6 @@ func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management
 var _ interface {
 	imageHost
 	loginHost
-	credentialHost
 	RuntimeReader
 	UpdateReader
 	SetupReader
