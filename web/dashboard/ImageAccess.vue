@@ -11,9 +11,6 @@ defineEmits(['action'])
       <template v-else-if="info.status === 'credential_refused'"
         >The saved credential for {{ info.registry }} no longer works.</template
       >
-      <template v-else-if="info.status === 'two_factor_required'"
-        >Private images need two-factor login.</template
-      >
       <template v-else
         >Private image · credential for {{ [info.registry, info.owner].filter(Boolean).join('/') }}</template
       >
@@ -26,9 +23,7 @@ defineEmits(['action'])
       @click="
         $emit(
           'action',
-          { image_private: 'add', credential_refused: 'replace', two_factor_required: 'enable' }[
-            info?.status
-          ] || 'registry',
+          { image_private: 'add', credential_refused: 'replace' }[info?.status] || 'registry',
           info?.row
         )
       "
@@ -36,8 +31,7 @@ defineEmits(['action'])
       {{
         {
           image_private: 'Add credential',
-          credential_refused: 'Replace credential',
-          two_factor_required: 'Turn on'
+          credential_refused: 'Replace credential'
         }[info?.status] || 'Registry credentials'
       }}
     </UButton>
