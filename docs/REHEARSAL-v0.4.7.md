@@ -1,6 +1,6 @@
 # v0.4.7 VPS rehearsal
 
-**This guide is for v0.4.7-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
+**This guide is for v0.4.7-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). [Passed on 29 December 2026](milestones/v0.4.7.md#vps-rehearsal-passed--29-december-2026). Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, clicks at the provider, at Cloudflare and in the dashboard, types every password, code and confirmation, and opens both recovery sets with the recovery key. Nobody
 else uses the server during the run.
