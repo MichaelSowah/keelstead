@@ -249,6 +249,23 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **An earlier version of the settings** brings back rules, never names or passwords. If it needs a password and nobody has one, it is refused.
 - **A staging copy** takes over names, passwords and bot filtering. Rules on addresses and **Cloudflare only** stay behind, because a copy answers only on the server.
 
+### Reading and exporting logs
+
+**New in v0.4.7.** The page **Logs** of a site has its container, its workers, its cron jobs, its access and error logs, and the lines of Caddy about it.
+
+- **Another site's line does not appear.** Access and error logs are own files for each site. From the common log of Caddy a line is shown only when it names this site and no other one. A line that names two sites, or none, is only in the terminal: `journalctl -u caddy`. Lines from before the site was made are left out, but a name that moved between two existing sites can show older lines about its certificate.
+- **An error log holds personal data,** like an access log: the address of the visitor, the path and the time. It has no query, no cookie and no other header. It is on for new sites, for 14 days, and has at most 30 MiB. Old lines go as in the access log.
+- **Secret variables are hidden** in every source, also in a path. The page shows `[redacted]`, and a search does not find what is hidden. The output of an application and of a worker also loses every line with a word like `password`. Caddy's lines appear without their addresses, headers and other fields.
+- **An export needs no password,** because the same lines can be read on the page. The audit trail records who exported which source and day. The server writes it into a file without a name, which is gone after the download, after two minutes without a request or when the agent stops. If one file cannot be read to its end, there is no export.
+- **These logs are in no backup.**
+
+### Cache rules and the clear command
+
+**New in v0.4.7.** Browsers and other caches may keep images, styles, scripts and fonts for the time you choose. The rule is off until you turn it on.
+
+- **What is private is not kept for others.** The rule only touches a complete answer with the ending and the type of such a file, without a cookie and without an own rule of the application. On a site with **Basic authentication** only the browser of the visitor may keep it. A staging copy always says *do not store*.
+- **Purge cache runs a saved command** in the container of the site, with the [rules for saved commands](#saved-commands). A new or changed text or time limit needs the password. After a restore the command waits until somebody saves it again. Nothing can empty the browsers of visitors or Cloudflare.
+
 ### Saved commands
 
 **New in v0.4.4.** Saved commands run on production data without a password each time, so these rules hold.

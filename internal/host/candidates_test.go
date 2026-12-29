@@ -37,6 +37,7 @@ type testDocker struct {
 	logMore                 bool
 	logCall                 []any
 	logErr                  error
+	workerLines             map[int][]engine.LogLine
 	folderErr               error
 	checked, swept          []string
 	command                 site.Site
@@ -64,8 +65,12 @@ func (d *testDocker) LogPage(_ context.Context, s site.Site, since, until time.T
 }
 
 func (d *testDocker) LogRows(_ context.Context, _ site.Site, p *site.Process, since, until time.Time, _ []string, each func(engine.LogLine) error) error {
-	for _, l := range d.logLines {
-		if l.Time.Before(since) || !l.Time.Before(until) || p != nil {
+	lines := d.logLines
+	if p != nil {
+		lines = d.workerLines[p.Slot]
+	}
+	for _, l := range lines {
+		if l.Time.Before(since) || !l.Time.Before(until) {
 			continue
 		}
 		if err := each(l); err != nil {

@@ -291,6 +291,25 @@ func TestAllRows(t *testing.T) {
 	}
 }
 
+func TestWorkerRows(t *testing.T) {
+	h := newLogLab(t)
+	at := logNow.Add(-time.Hour)
+	h.docker.logLines = []engine.LogLine{{Time: at, Text: "not a worker"}}
+	h.docker.workerLines = map[int][]engine.LogLine{1: {{Time: at.Add(2), Text: "second"}}, 2: {{Time: at.Add(1), Stderr: true, Text: "first"}}}
+	r, err := h.siteReader(t.Context(), h.site.ID)
+	must(t, err)
+	r.workers = []site.Process{{Role: "worker", Group: "mail", Slot: 1, Replicas: 2}, {Role: "worker", Group: "mail", Slot: 2, Replicas: 2}, {Role: "scheduler"}}
+	sources, status := r.sources(management.WorkerLogs)
+	var got []string
+	for row, err := range merged(t.Context(), sources, logWindow{since: at, until: logNow}) {
+		must(t, err)
+		got = append(got, row.status+" "+row.text)
+	}
+	if strings.Join(got, ", ") != "err mail 2 · first, out mail 1 · second" || status != "ok" || workerName(r.workers[2]) != "scheduler · " {
+		t.Fatal(got, status)
+	}
+}
+
 func TestExportLimit(t *testing.T) {
 	e := &exportSize{out: io.Discard, n: management.MaxLogExport - 1}
 	if _, err := e.Write([]byte{1}); err != nil {

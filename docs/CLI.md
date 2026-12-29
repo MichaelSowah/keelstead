@@ -568,7 +568,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 - **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.
 - **After an interruption** run `keelstead site reconcile`. It leaves the old settings, or the new ones if they were saved.
 
-**New sites** start with compression and with access logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
+**New sites** start with compression and with access logs for 14 days. From [schema 35](#inventory-schema-35) they also have error logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
 
 ## Persistent uploads and memory
 
@@ -680,7 +680,7 @@ These commands work with all three container types. Status and list observe the 
 
 Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
 
-Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command.
+Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command. The page **Logs** of a site has them from v0.4.7, with search and export. All lines of Caddy, for every site, are in `journalctl -u caddy`.
 
 ## Database commands
 
