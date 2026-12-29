@@ -179,6 +179,8 @@ type Response struct {
 	Audit          *AuditList        `json:",omitempty"`
 	ServerSettings *ServerSettings   `json:",omitempty"`
 	Logs           *LogPage          `json:",omitempty"`
+	LogRows        *LogRows          `json:",omitempty"`
+	LogExport      *LogExportState   `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
 	Commands       *CommandState     `json:",omitempty"`
 	Folders        *FolderState      `json:",omitempty"`

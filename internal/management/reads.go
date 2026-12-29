@@ -420,6 +420,8 @@ type AuditEvent struct {
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"logs-export.all": true, "logs-export.application": true, "logs-export.access": true, "logs-export.errors": true,
+	"logs-export.caddy": true, "logs-export.worker": true, "logs-export.cron": true,
 	"host-backup.accepted": true, "host-backup.transition": true,
 	"site-backup-offsite.accepted": true, "site-backup-offsite.transition": true,
 	"host-verify.accepted": true, "host-verify.transition": true,

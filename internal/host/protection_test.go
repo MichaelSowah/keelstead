@@ -44,7 +44,7 @@ func protection(t *testing.T, m SiteManager, id string) management.ProtectionSta
 	return out
 }
 
-func labLogin(name, password string) management.VisitorLogin {
+func siteLogin(name, password string) management.VisitorLogin {
 	return management.VisitorLogin{Name: name, Hash: []byte(password)}
 }
 
@@ -82,7 +82,7 @@ func TestProtection(t *testing.T) {
 	if _, err := review(t, m, s, traffic(now, func(t *management.Traffic) { t.Basic = true })); !errors.As(err, &wrong) || wrong.Code != "names_required" {
 		t.Fatal(err)
 	}
-	in := traffic(now, on, labLogin("ann", "one"))
+	in := traffic(now, on, siteLogin("ann", "one"))
 	loads := lab.reloads
 	p, err := review(t, m, s, in)
 	must(t, err)
@@ -100,7 +100,7 @@ func TestProtection(t *testing.T) {
 
 	// Another password changes no line of the Caddyfile and is loaded anyway.
 	file := lab.file
-	s = applyDeployment(t, m, s, management.SaveProtection, traffic(now, func(*management.Traffic) {}, labLogin("ann", "two")))
+	s = applyDeployment(t, m, s, management.SaveProtection, traffic(now, func(*management.Traffic) {}, siteLogin("ann", "two")))
 	if !equal(file, lab.file) || lab.reloads != loads+2 || lab.entering(s) != "ann=two " || lab.secrets[s.ID] != 2 {
 		t.Fatal(lab.reloads-loads, lab.entering(s), lab.secrets)
 	}
@@ -123,7 +123,7 @@ func TestProtection(t *testing.T) {
 		t.Fatal(p.Loosens, err)
 	}
 	// A name that comes back gets a new password.
-	s = applyDeployment(t, m, s, management.SaveProtection, traffic(now, func(t *management.Traffic) { t.Names = []string{"bob"} }, labLogin("bob", "three")))
+	s = applyDeployment(t, m, s, management.SaveProtection, traffic(now, func(t *management.Traffic) { t.Names = []string{"bob"} }, siteLogin("bob", "three")))
 	now = protection(t, m, s.ID)
 	if _, err = review(t, m, s, traffic(now, func(t *management.Traffic) { t.Names = []string{"ann", "bob"} })); !errors.As(err, &wrong) || wrong.Code != "password_missing" {
 		t.Fatal(err)
@@ -180,9 +180,9 @@ func TestProtectionStops(t *testing.T) {
 	for _, stop := range []string{"", "before protection", "after protection", "before reload", "after reload", "before restore", "after restore"} {
 		t.Run("stop "+stop, func(t *testing.T) {
 			m, lab, s := newProtectionLab(t)
-			s = applyDeployment(t, m, s, management.SaveProtection, traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Basic, t.Names = true, []string{"ann"} }, labLogin("ann", "one")))
+			s = applyDeployment(t, m, s, management.SaveProtection, traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Basic, t.Names = true, []string{"ann"} }, siteLogin("ann", "one")))
 			file, files := lab.file, maps.Clone(lab.protected)
-			in := traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Names = []string{"ann", "bob"} }, labLogin("bob", "two"))
+			in := traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Names = []string{"ann", "bob"} }, siteLogin("bob", "two"))
 			j, r := reviewDeployment(t, m, s, management.SaveProtection, in)
 			lab.stop = stop
 			if stop == "" || strings.Contains(stop, "restore") {
@@ -225,7 +225,7 @@ func TestProtectionStops(t *testing.T) {
 // Lost files come back from the inventory, and Caddy reads them.
 func TestProtectionRepaired(t *testing.T) {
 	m, lab, s := newProtectionLab(t)
-	s = applyDeployment(t, m, s, management.SaveProtection, traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Basic, t.Names, t.Cloudflare = true, []string{"ann"}, true }, labLogin("ann", "one")))
+	s = applyDeployment(t, m, s, management.SaveProtection, traffic(protection(t, m, s.ID), func(t *management.Traffic) { t.Basic, t.Names, t.Cloudflare = true, []string{"ann"}, true }, siteLogin("ann", "one")))
 	files := maps.Clone(lab.protected)
 	clear(lab.protected)
 	loads := lab.reloads
@@ -260,7 +260,7 @@ func TestProtectionOfCopies(t *testing.T) {
 	s := liveSite(t, m, stageSource)
 	s = applyDeployment(t, m, s, management.SaveProtection, traffic(protection(t, m, s.ID), func(t *management.Traffic) {
 		t.Basic, t.Names, t.Cloudflare, t.Filter, t.Exceptions = true, []string{"ann"}, true, true, []string{"203.0.113.7"}
-	}, labLogin("ann", "one")))
+	}, siteLogin("ann", "one")))
 	b, err := m.CloneBaseline(s.Domain, stageTarget, 1, "")
 	must(t, err)
 	stage, err := m.AllocateStaging(t.Context(), s.Domain, stageTarget, b.ID)

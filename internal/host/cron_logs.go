@@ -5,7 +5,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,61 +26,92 @@ func (m SiteManager) ManagementCronLogs(ctx context.Context, id string, since, u
 	if limit < 1 || limit > site.MaxTail || !since.Before(until) {
 		return out, before, errors.New("invalid log window")
 	}
-	names := map[string]string{management.PurgeJob(id): purgeName}
+	var names map[string]string
 	if err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
-		jobs, e := db.CronJobs(s.ID)
-		for _, j := range jobs {
-			names[j.ID] = j.Name
-		}
+		var e error
+		names, e = jobNames(db, s.ID)
 		return e
-	}); err != nil || !m.host.hasActivity() {
+	}); err != nil {
 		return
 	}
-	more, room := false, management.LogBytes
-	err = m.host.withActivity(func(a *activity.Store) error {
-		runs, e := a.SiteRuns(id, since, until.Add(time.Second-1))
-		for len(runs) > 0 && !more && e == nil {
+	page := &newestRows{limit: limit, budget: management.LogBytes}
+	if err = m.cronRows(id, names, logWindow{since: since, until: until, done: page.done}, func(row logRow) error {
+		page.add(row)
+		return nil
+	}); err != nil {
+		return
+	}
+	rows, before := page.result()
+	for _, row := range rows {
+		out.Lines = append(out.Lines, management.LogLine{Time: row.at.Format(time.RFC3339Nano), Stream: "cron", Text: row.text})
+	}
+	out.Truncated = page.more && len(out.Lines) < limit
+	return out, before, nil
+}
+
+func jobNames(db *inventory.Store, id string) (map[string]string, error) {
+	names := map[string]string{management.PurgeJob(id): purgeName}
+	jobs, err := db.CronJobs(id)
+	for _, j := range jobs {
+		names[j.ID] = j.Name
+	}
+	return names, err
+}
+
+// cronRows gives the lines of the runs, the oldest first or, for a page, the
+// newest second first.
+func (m SiteManager) cronRows(id string, names map[string]string, w logWindow, emit func(logRow) error) error {
+	if !m.host.hasActivity() {
+		return nil
+	}
+	return m.host.withActivity(func(a *activity.Store) error {
+		runs, err := a.SiteRuns(id, w.since, w.until.Add(time.Second-1))
+		if err != nil {
+			return err
+		}
+		if w.done == nil {
+			slices.Reverse(runs)
+		}
+		for len(runs) > 0 {
 			second := runs[0].At()
 			end := slices.IndexFunc(runs, func(r activity.Run) bool { return !r.At().Equal(second) })
 			if end < 0 {
 				end = len(runs)
 			}
-			group := slices.Clone(runs[:end])
+			group := runs[:end]
 			runs = runs[end:]
-			slices.Reverse(group)
-			var lines []management.LogLine
-			for _, r := range group {
-				var text []string
-				if text, e = runLines(a, id, r); e != nil {
-					return e
+			if w.done != nil {
+				if w.done(second.Add(time.Second)) {
+					return nil
 				}
-				for _, line := range text {
-					at := second.Add(time.Duration(len(lines)))
-					lines = append(lines, management.LogLine{Time: at.Format(time.RFC3339Nano), Stream: "cron", Text: "[" + names[r.Job] + "] " + line})
-				}
+				slices.Reverse(group)
 			}
-			for i := len(lines) - 1; i >= 0; i-- {
-				if !second.Add(time.Duration(i)).Before(until) {
-					continue
+			line := 0
+			for _, r := range group {
+				text, err := runLines(a, id, r)
+				if err != nil {
+					return err
 				}
-				size, _ := json.Marshal(lines[i].Text)
-				if len(out.Lines) == limit || len(size) > room {
-					more = true
-					break
+				for _, t := range text {
+					at := second.Add(time.Duration(line))
+					if line++; !at.Before(w.until) {
+						continue
+					}
+					if err = emit(logRow{at, management.CronSource, "", "[" + names[r.Job] + "] " + t}); err != nil {
+						return err
+					}
 				}
-				room -= len(size)
-				before = second.Add(time.Duration(i))
-				out.Lines = append(out.Lines, lines[i])
 			}
 		}
-		return e
+		return nil
 	})
-	slices.Reverse(out.Lines)
-	if !more {
-		before = time.Time{}
-	}
-	out.Truncated = more && len(out.Lines) < limit
-	return
+}
+
+func (r *siteReader) cron(_ context.Context, w logWindow, emit func(logRow) error) error {
+	return r.m.cronRows(r.site.ID, r.jobs, w, func(row logRow) error {
+		row.text = r.hide(row.text)
+		return emit(row)
+	})
 }
 
 func runLines(a *activity.Store, siteID string, r activity.Run) ([]string, error) {

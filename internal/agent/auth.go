@@ -46,7 +46,10 @@ type authenticator struct {
 	// enrollments holds the keys for two-factor login nobody confirmed yet.
 	enrollments map[[32]byte]enrollment
 	// logReads admits one log read at a time across all sessions.
-	logReads       sync.Mutex
+	logReads sync.Mutex
+	// export is the one export of logs in progress.
+	exportsMu      sync.Mutex
+	export         *logExport
 	watchingDrafts bool
 	// lookups counts the registry lookups in progress.
 	lookups atomic.Int32
@@ -119,7 +122,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.RoutingSaveAction || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Action != "routing_version" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "cron_runs" && r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -146,6 +149,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.lookupImage(ctx, r)
 		case management.RoutingSaveAction:
 			res, err = a.saveRouting(ctx, r)
+		case management.LogSearch, management.LogExport, management.LogExportPage, management.LogExportStop:
+			res, err = a.siteLogs(ctx, r)
 		case management.CronRunNow, management.CronStop, management.CachePurge:
 			res, err = a.cronNow(ctx, r)
 		case management.CIAddKey, management.CIDiscardKey, management.CIStopKey, management.CISetAddress, management.CICommandsOff:
