@@ -104,7 +104,7 @@ export function siteOps({ s, c, curr }) {
     } finally {
       // Only the password check needed it, and that has happened or never will.
       asked.password = ''
-      if (selection.passwords) asked.selection = {}
+      if (selection.passwords) { asked.selection = {}; delete open[name] }
       gone.delete(flight)
       if (!flight.signal.aborted && mine()) state.busy = false
     }

@@ -18,6 +18,12 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
     places: [], known: {}, kids: {}, items: [], next: null, cut: false, stars: [], tasks: []
   })
   const m = reactive(blank())
+  // The limits are those of the server, so an upload or an open text of the site
+  // before still needs them.
+  const empty = (site = '') => {
+    const { maxFile, maxText, pieceSize, readSize } = m
+    Object.assign(m, blank(), { site, maxFile, maxText, pieceSize, readSize })
+  }
   const jobs = reactive([]) // Uploads and downloads of this page.
   let session = new AbortController(), reading = new AbortController(), polling = false
 
@@ -89,24 +95,27 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
     m.reading = !m.items.length
     try {
       let found = more ? [...m.items] : [], from = more ? m.next : 0, cut = false
+      const ask = (verb, body) => c.diskRequest(verb, site, signal, body)
+      const same = () => { signal.throwIfAborted(); if (m.site !== site) throw new DOMException('Another site is open.', 'AbortError') }
       if (dir === 'star') {
-        for (const ids of parts(m.stars)) found.push(...(await ask('look', { ids }, signal)).items.filter(validItem))
+        for (const ids of parts(m.stars)) found.push(...(await ask('look', { ids })).items.filter(validItem))
+        same()
         found = found.map((x) => take(x))
         if (query) found = found.filter((x) => x.name.toLowerCase().includes(query.toLowerCase()))
         from = null
       } else do {
-        const x = dir === 'trash' ? diskTrash(await ask('trash-list', { ...(query && { query }), from }, signal))
+        const x = dir === 'trash' ? diskTrash(await ask('trash-list', { ...(query && { query }), from }))
           : diskPage(await ask('list', { id: dir, ...(query && { query }), sort: fsUI.sort === 'age' ? 'modified' : fsUI.sort,
             // The youngest file was changed last.
-            descending: (fsUI.sort === 'age') !== fsUI.desc, from, folders: fsUI.picking }, signal))
-        signal.throwIfAborted()
+            descending: (fsUI.sort === 'age') !== fsUI.desc, from, folders: fsUI.picking }))
+        same()
         m.busy = x.busy
         if (x.path) crumbs(x.path)
         found.push(...(dir === 'trash' ? x.items : x.items.map((item) => take(item, m.known[dir]))))
         cut = cut || !!x.truncated
         from = x.next
       } while (from !== null && found.length < fsUI.limit)
-      signal.throwIfAborted()
+      same()
       Object.assign(m, { items: found, next: from, cut, readError: '', reading: false })
       fsUI.checked = fsUI.checked.filter((id) => found.some((x) => x.id === id))
       if (m.known[dir] && !query) {
@@ -134,7 +143,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   // The folders of a site, once when the page opens and again after a while.
   async function start(site) {
     if (m.site !== site) {
-      Object.assign(m, blank(), { site })
+      empty(site)
       try { m.stars = JSON.parse(localStorage.getItem('stars:' + site) || '[]').filter((x) => typeof x === 'string').slice(0, most) } catch {}
       Object.assign(fsUI, { limit: 200, dir: '', query: '', checked: [], expanded: [], tree: false })
       shown = ''
@@ -222,10 +231,13 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   }
   // One change of many entries, and what became of each.
   async function change(verb, ids, body = {}) {
+    // Two sites can have entries with the same id.
+    const site = m.site, signal = session.signal
     let changed = 0
     const refused = []
     for (const some of parts(ids)) {
-      const x = await ask(verb, { ...body, ids: some })
+      const x = await c.diskRequest(verb, site, signal, { ...body, ids: some })
+      if (m.site !== site) throw new DOMException('Another site is open.', 'AbortError')
       changed += x.changed
       refused.push(...(x.refused || []))
       if (['mode', 'move'].includes(verb)) follows(some, x.items || [], x.refused)
@@ -667,7 +679,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
     session.abort()
     session = new AbortController()
     queue = Promise.resolve()
-    Object.assign(m, blank())
+    empty()
     jobs.splice(0)
     shown = ''
   }, { flush: 'sync' })

@@ -19,7 +19,7 @@ const megabytes = (bytes) => (bytes / 1e6).toFixed(1)
 const row = (r) => [r.time.slice(0, 19).replace('T', ' '), labels[r.source] || r.source, r.status, r.text]
 
 export function siteLogs({ s, c, curr }) {
-  let shown, reading, saving, typing
+  let shown, reading, leave, typing
   // One read at a time on the server, so another window can be in the way.
   async function send(site, action, body, signal) {
     for (let tries = 0; ; tries++) {
@@ -40,11 +40,12 @@ export function siteLogs({ s, c, curr }) {
       reset() { m.error = m.done = '' },
       async start({ source, day, search, format }) {
         if (m.busy) return
-        const flight = saving = new AbortController()
+        const flight = new AbortController()
         Object.assign(m, { busy: true, error: '', done: '', progress: '0.0', total: '' })
         let id = ''
         const stop = () => id && c.applicationRequest('logs/export/stop', site.id, new AbortController().signal, { exportId: id }).catch(() => {})
         m.cancel = () => { flight.abort(); void stop(); Object.assign(m, { busy: false, error: notSaved }) }
+        leave = m.cancel
         try {
           const begun = await send(site, 'export', { source: names[source], day: dayOf(day), search, format: format === 'JSON' ? 'json' : 'text' }, flight.signal)
           id = begun?.exportId || ''
@@ -54,7 +55,7 @@ export function siteLogs({ s, c, curr }) {
           for (;;) {
             const x = await send(site, 'export/page', { exportId: id, offset: size }, flight.signal)
             if (x.exportId !== id) throw new Failure()
-            if (x.state === 'preparing') { await sleep(1000, flight.signal); continue }
+            if (x.state === 'preparing') { await sleep(1000, flight.signal); flight.signal.throwIfAborted(); continue }
             const piece = Uint8Array.from(atob(x.data || ''), (ch) => ch.charCodeAt(0))
             if (x.offset !== size || !piece.length && !x.end) throw new Failure()
             parts.push(piece)
@@ -75,7 +76,7 @@ export function siteLogs({ s, c, curr }) {
           if (flight.signal.aborted) return
           void stop()
           m.error = e.status >= 400 && e.code ? refusal(e, 'logs') : notSaved
-        } finally { if (!flight.signal.aborted) m.busy = false }
+        } finally { if (!flight.signal.aborted) { m.busy = false; leave = null } }
       }
     })
     return m
@@ -122,7 +123,7 @@ export function siteLogs({ s, c, curr }) {
     .map(([label, name]) => [label, ['access', 'errors'].includes(name) ? x[name] || 0 : Math.max(1, x[name] || 0)]))
   const open = () => !s.login && s.area === 'site' && s.page === 'Logs' && curr.value?.detailLoaded && curr.value.ops?.logs
   const again = () => { if (open()) void load(curr.value, curr.value.ops.logs) }
-  watch(() => [s.login, s.area, s.page, s.sid], () => { reading?.abort(); saving?.abort(); clearTimeout(typing); s.logOlder = false; s.logNote = '' }, { flush: 'sync' })
+  watch(() => [s.login, s.area, s.page, s.sid], () => { reading?.abort(); leave?.(); leave = null; clearTimeout(typing); s.logOlder = false; s.logNote = '' }, { flush: 'sync' })
   watch(() => [s.day, s.limit, s.log], again)
   watch(() => s.search, () => { clearTimeout(typing); typing = setTimeout(again, 400) })
   return {

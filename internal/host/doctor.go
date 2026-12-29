@@ -100,13 +100,18 @@ func (m SiteManager) archiveHealth(active error) []Check {
 // ErrFilesWarning stops no site. Only the page Files does not open.
 var ErrFilesWarning = errors.New("the page Files cannot open")
 
-// filesHealth does so for the helper of the page Files.
-func (m SiteManager) filesHealth(active error) []Check {
-	ready := false
-	err := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+// schema35 reports if the inventory has what v0.4.7 added.
+func (m SiteManager) schema35() (ready bool, err error) {
+	err = m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
 		ready, e = db.ProtectionReady()
 		return e
 	})
+	return ready, err
+}
+
+// filesHealth does so for the helper of the page Files.
+func (m SiteManager) filesHealth(active error) []Check {
+	ready, err := m.schema35()
 	if err == nil && !ready {
 		return nil
 	}

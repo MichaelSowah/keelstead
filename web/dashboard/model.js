@@ -124,11 +124,16 @@ export function createModel(source) {
     s.notice = message
     timer = setTimeout(() => (s.notice = ''), 3600)
   }
+  // A text of a site that is not saved. It outlives a change of the page.
+  const unsaved = () => {
+    const m = modal.value
+    return m?.kind === 'inspect' && m.editing && (m.sending || m.file.body !== m.values.content || m.draft != null)
+  }
   function closePanel() {
     const m = modal.value
     if (['application', 'deployment','inspect'].includes(m?.kind) && m.sending) return
     if (m?.kind==='conflict') return m.choose('Skip',false)
-    if (m?.kind === 'inspect' && m.editing && (m.file.body !== m.values.content || m.draft != null)) {
+    if (unsaved()) {
       m.exit = true
       return
     }
@@ -1153,7 +1158,7 @@ export function createModel(source) {
 
 
   function notConnected() {}
-  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
+  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x

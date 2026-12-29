@@ -250,8 +250,12 @@ func (r scheduleRecord) health(set management.ScheduleSettings, since, now time.
 	return management.ScheduleActive, ""
 }
 
-// listWarning is for the time before the lists stop.
+// listWarning is for the time before the lists stop. Before inventory 35
+// nothing makes room again, so doctor stays quiet as it was.
 func (m SiteManager) listWarning() string {
+	if ready, err := m.schema35(); err != nil || !ready {
+		return ""
+	}
 	for _, dir := range []string{m.host.backups(), m.host.attempts()} {
 		names, err := os.ReadDir(dir)
 		if err == nil && len(names) >= management.BackupSlots*85/100 {

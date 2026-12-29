@@ -759,6 +759,9 @@ func TestFilesHealth(t *testing.T) {
 	if list := setupHostLab(t, 34).filesHealth(errors.New("inactive")); len(list) != 0 {
 		t.Fatal("asks for a helper that this server cannot use yet", list)
 	}
+	if ready, err := setupHostLab(t, 34).schema35(); err != nil || ready {
+		t.Fatal("doctor would say more than before the upgrade", ready, err)
+	}
 	h := setupHostLab(t, 35)
 	if list := h.filesHealth(nil); len(list) != 1 || list[0].Err != nil {
 		t.Fatal(list)

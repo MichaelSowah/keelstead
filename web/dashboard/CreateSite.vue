@@ -413,7 +413,7 @@ async function submit(event) {
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
               <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
             </label>
-            <BrowseDirectory :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!!project?.result?.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
+            <BrowseDirectory :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!project?.result||!!project.result.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
 <template v-if="container">
               <label
                 >Container port<UInput

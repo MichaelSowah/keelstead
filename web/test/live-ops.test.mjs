@@ -1030,4 +1030,12 @@ test('an export is saved only when every byte arrived', async (t) => {
   assert.equal(m.error, 'Choose one day or a search.')
   assert(api.sent.some((x) => x[0] === 'logs/export/stop'))
   assert.equal(saved.length, 1)
+  // Leaving the page ends it here and on the server.
+  api.plans['logs/export/page'] = () => ({ exportId: draft, state: 'preparing' })
+  const stops = () => api.sent.filter((x) => x[0] === 'logs/export/stop').length, before = stops()
+  void m.start(ask)
+  await settled(() => api.sent.at(-1)[0] === 'logs/export/page')
+  s.page = 'Backups'
+  await settled(() => stops() > before)
+  assert.deepEqual([m.busy, m.error], [false, 'Not complete. No file was saved.'])
 })

@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 
-module.exports = async function disk({p,base,site,report,check,sizes,dialog}) {
+module.exports = async function disk({p,base,site,report,check,sizes,dialog,signIn}) {
   const words = 'fixture long password'
   const files = '/tmp/site-files/uploads/'
   const squash = s => s.replace(/\s+/g,' ').trim()
@@ -63,6 +63,30 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog}) {
   await button('Save file',dialog()).click()
   await closed()
   assert.equal(fs.readFileSync(files+'notes.txt','utf8'),'from this page\n')
+
+  // A text that is not saved outlives Back and the end of a session.
+  await box.getByText('Drop files here or choose Upload.').waitFor()
+  await p.goto(base+site+'#logs')
+  await p.goto(base+site+'#files-ssh')
+  await act('notes.txt','Edit')
+  await editor().fill('not lost\n')
+  await p.goBack()
+  await dialog().getByText('Discard unsaved edits?').waitFor()
+  await button('Keep editing',dialog()).click()
+  assert.equal(await editor().inputValue(),'not lost\n')
+  const cookies = await p.context().cookies()
+  await p.context().clearCookies()
+  await button('Save file',dialog()).click()
+  await dialog().waitFor({state:'detached'})
+  assert(cookies.length)
+  await signIn()
+  await editor().waitFor()
+  assert.equal(await editor().inputValue(),'not lost\n')
+  await button('Save file',dialog()).click()
+  await closed()
+  assert.equal(fs.readFileSync(files+'notes.txt','utf8'),'not lost\n')
+  await p.goto(base+site+'#files-ssh')
+  await row('notes.txt').waitFor()
 
   // Upload in pieces. A lost piece is sent again, and a used name is asked.
   let lost = 0

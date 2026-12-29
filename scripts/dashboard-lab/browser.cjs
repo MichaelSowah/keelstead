@@ -259,7 +259,7 @@ async function run(engine) {
       return console.log(name,'schedules passed')
     }
     if (process.env.KS_ONLY === 'disk') {
-      await require('./disk.cjs')({p,base,site,report,check,sizes,dialog})
+      await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'disk passed')
     }
@@ -460,7 +460,8 @@ async function run(engine) {
     // The server answers in parts, and the page goes on until it has enough.
     await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===120)
     const firstPage = (await logRows.allInnerTexts()).map(squash)
-    assert.match(firstPage[0],/^\d{4}-\d\d-\d\d 12:00:00 UTC Application out \S/)
+    // Six lines of the application come in an hour.
+    assert.match(firstPage[0],/^\d{4}-\d\d-\d\d 04:00:00 UTC Application out \S/)
     assert.match(firstPage.at(-1),/ 23:55:00 UTC Application out \[redacted\]$/)
     assert.ok(firstPage.some(r=>/ \[redacted\]$/.test(r)))
     assert.equal(await p.getByRole('button',{name:'Export logs'}).isEnabled(),true)
@@ -1346,7 +1347,7 @@ async function run(engine) {
     await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
-    await require('./disk.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})

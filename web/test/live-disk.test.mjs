@@ -329,3 +329,42 @@ test('answers and refusals become words', () => {
   const [bad] = diskTasks({ items: [{ id: task, kind: 'extract', name: 'x\u202egnp.zip', state: 'failed', bytes: 0, done: 0, next: 0, folder: 'f', refusal: { code: 'bad_archive', reason: 'password' } }] })
   assert.deepEqual([bad.name, bad.text], ['x�gnp.zip', 'This ZIP has a password. Nothing was extracted.'])
 })
+test('a change of many files stays with the site where it began', async (t) => {
+  const files = server()
+  files.page = 1000
+  for (let i = 0; i < 520; i++) files.files.set('uploads/m' + i, 'x')
+  const p = await page(t, { files })
+  p.fsUI.limit = 1000
+  await until(() => p.fm.list.length > 500)
+  p.fsUI.checked = p.fm.list.map((f) => f.id)
+  files.fail = async (verb) => { if (verb === 'trash') { p.s.sid = blog; p.curr.value = { id: blog, type: 0, detailLoaded: true }; await until(() => files.asked.some((x) => x[0] === 'places' && x[2] === blog)) } }
+  await p.fm.trash()
+  if (p.modal.value) await p.send()
+  await wait(50)
+  assert.deepEqual(files.asked.filter((x) => x[0] === 'trash').map((x) => x[2]), [shop])
+  assert.deepEqual(p.notes, [])
+})
+test('a slow list of one site does not become the list of another', async (t) => {
+  const p = await page(t)
+  let free
+  p.files.fail = (verb, body, piece) => verb === 'list' && !free ? new Promise((done) => { free = done }) : undefined
+  p.fm.visit('id:uploads/2026')
+  await until(() => free)
+  Object.assign(p.s, { page: 'Settings', sid: blog })
+  p.curr.value = { id: blog, type: 0, detailLoaded: true }
+  await until(() => p.picker.ready)
+  free()
+  await wait(30)
+  assert.deepEqual(p.fm.items, [])
+})
+test('an open text can be saved while another site is still loading', async (t) => {
+  const p = await page(t)
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  const m = p.modal.value
+  p.files.fail = (verb) => verb === 'places' ? new Failure() : undefined
+  p.s.sid = blog
+  p.curr.value = { id: blog, type: 0, detailLoaded: true }
+  await until(() => p.fm.error)
+  assert.deepEqual(await m.save({ content: 'mine\n' }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'mine\r\n')
+})

@@ -144,7 +144,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   await p.getByRole('searchbox',{name:'Search logs'}).fill('')
 
   // Cloudflare's new networks let more visitors in.
-  await p.goto(base+'/server/security')
+  await p.goto(base+'/server#security')
   const networks = p.locator('.card').filter({hasText:'Cloudflare changed its networks.'})
   await button('Review and use',networks).click()
   await says('Added · 198.51.100.0/24',networks)
