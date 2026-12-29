@@ -68,9 +68,8 @@ func TestRoutingFormatOfInventory(t *testing.T) {
 		if shop.Route.Rules.Format != 1 || shop.Route.Rules.MaxBody != 7 {
 			t.Fatalf("%+v", shop.Route.Rules)
 		}
-		readableBefore(t, s)
-
 		if schema == 34 {
+			readableBefore(t, s)
 			_, err := s.BeginRouteEdit(shop, "site.routing", &site.Route{Rules: added}, nil)
 			if !errors.Is(err, ErrProtectionSchema) || !strings.Contains(err.Error(), "--to=35 first") {
 				t.Fatal(err)

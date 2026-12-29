@@ -25,7 +25,7 @@ func realBlocks(t *testing.T, sites []site.Site) []string {
 	t.Helper()
 	cfg, err := Render(sites)
 	require(t, err)
-	text, found := strings.CutPrefix(string(cfg.File), globalOptions+Bootstrap)
+	text, found := strings.CutPrefix(string(cfg.File), cfg.globals(globalOptions)+Bootstrap)
 	if !found {
 		t.Fatal("unexpected start of the file")
 	}
@@ -33,7 +33,17 @@ func realBlocks(t *testing.T, sites []site.Site) []string {
 		end := at + strings.Index(text[at:], "\n}\n") + len("\n}\n")
 		text = text[:at] + text[end:]
 	}
+	logs := cfg.errorLogs
 	for _, s := range sites {
+		if s.Route != nil && s.Route.Rules != nil && s.Route.Rules.Errors != nil {
+			block := errorBlock(logName(s.ID), ErrorLog(s.ID), s.Route.Rules.Errors.Days)
+			if !strings.Contains(logs, block) {
+				t.Fatal("no error log of", s.Domain)
+			}
+			logs = strings.Replace(logs, block, "", 1)
+			text += "\n{\n" + errorBlock("(site)", "(error log)", s.Route.Rules.Errors.Days) + "}\n"
+			text = strings.ReplaceAll(text, "log "+logName(s.ID)+" {", "log (site) {")
+		}
 		scratch := Config{Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 		more, depth := "", 1
 		if s.Route != nil {
@@ -66,6 +76,9 @@ func realBlocks(t *testing.T, sites []site.Site) []string {
 			}
 		}
 	}
+	if logs != "" {
+		t.Fatal("an error log of nobody:", logs)
+	}
 	return blocksOf(text)
 }
 
@@ -85,6 +98,18 @@ func TestView(t *testing.T) {
 		},
 		"protected":     func(s *site.Site) { *s = protected(settings(*s)); s.Route.Certificates[0].ID = s.ID },
 		"password only": func(s *site.Site) { s.Route = &site.Route{Rules: &site.Routing{Format: 2, Login: &site.Login{}}} },
+		"errors only": func(s *site.Site) {
+			s.Route = &site.Route{Rules: &site.Routing{Format: 2, Errors: &site.ErrorLog{Days: 3}}}
+		},
+		"new site": func(s *site.Site) { s.Route = &site.Route{Rules: site.NewRouting(true)} },
+		"cached": func(s *site.Site) {
+			*s = settings(*s)
+			s.Route.Certificates, s.Route.Rules.Format, s.Route.Rules.CachePolicy = nil, 2, "private"
+			s.Route.Rules.Assets, s.Route.Rules.Errors = &site.AssetCache{Lifetime: "week", Except: []string{"/downloads/", "/one.css"}}, &site.ErrorLog{Days: 3}
+		},
+		"never stored": func(s *site.Site) {
+			s.Route = &site.Route{Rules: &site.Routing{Format: 2, CachePolicy: "no-store", Login: &site.Login{}, Assets: &site.AssetCache{Lifetime: "year"}}}
+		},
 		"protected HTTP": func(s *site.Site) {
 			*s = protected(settings(*s))
 			s.Route.Certificates = nil

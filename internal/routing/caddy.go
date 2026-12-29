@@ -95,6 +95,13 @@ type Config struct {
 	// private lists the sites only a signed-in operator may open. They are
 	// never part of File, which visitors use. See Management.render.
 	private []privateSite
+	// errorLogs stand in the options of the whole server.
+	errorLogs string
+}
+
+// globals puts the error logs of the sites into the options of the server.
+func (c Config) globals(options string) string {
+	return strings.TrimSuffix(options, "}\n\n") + c.errorLogs + "}\n\n"
 }
 
 // Keeping returns c with the marker of one name left as it is in from. When a
@@ -214,7 +221,7 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 	sort.Slice(cfg.private, func(i, j int) bool { return cfg.private[i].name < cfg.private[j].name })
 	if len(blocks) > 0 {
 		sort.Strings(blocks)
-		cfg.File = []byte(globalOptions + Bootstrap + strings.Join(blocks, ""))
+		cfg.File = []byte(cfg.globals(globalOptions) + Bootstrap + strings.Join(blocks, ""))
 	}
 	if len(asking) > 0 {
 		redirects = append(redirects, loginBlock(asking))

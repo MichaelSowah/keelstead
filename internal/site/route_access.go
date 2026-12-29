@@ -68,7 +68,7 @@ func (r Routing) Current() Routing {
 
 // connected are the settings of format 2 that reach the Caddyfile. The part that
 // writes a setting there adds its name.
-var connected = map[string]bool{"accessRules": true, "ipExceptions": true, "cloudflareOnly": true, "botFilter": true, "basicAuth": true}
+var connected = map[string]bool{"accessRules": true, "ipExceptions": true, "cloudflareOnly": true, "botFilter": true, "basicAuth": true, "errors": true, "assetCache": true, "cache": true, "clearCommand": true}
 
 // Unconnected names the settings in use that nothing puts into the Caddyfile
 // yet. Whoever applies or writes settings must refuse them, or somebody would
@@ -85,7 +85,7 @@ func (r Routing) Added() (out []string) {
 		used bool
 	}{
 		{"accessRules", len(r.Access) > 0}, {"ipExceptions", len(r.Exceptions) > 0}, {"cloudflareOnly", r.CloudflareOnly}, {"botFilter", r.BotFilter},
-		{"basicAuth", r.Login != nil}, {"errors", r.Errors != nil}, {"assetCache", r.Assets != nil}, {"cache", r.CachePolicy != ""},
+		{"basicAuth", r.Login != nil}, {"errors", r.Errors != nil}, {"assetCache", r.Assets != nil}, {"cache", r.CachePolicy != ""}, {"clearCommand", r.Clear != nil},
 	} {
 		if s.used {
 			out = append(out, s.name)
@@ -150,6 +150,9 @@ func (r Routing) validateNew() error {
 	}
 	if !slices.Contains([]string{"", "no-store", "revalidate", "private"}, r.CachePolicy) {
 		return errors.New("choose a supported cache policy")
+	}
+	if r.Clear != nil {
+		return (CommandSet{Commands: []Command{*r.Clear}}).Valid()
 	}
 	return nil
 }

@@ -60,6 +60,7 @@ func (v *view) write() ([]string, error) {
 			return nil, err
 		}
 	}
+	v.errorLog()
 	serving, redirecting := s.Route.Serving(s.Domain), s.Route.Redirecting()
 	https := func(name string) string { return "https://" + v.address(name) }
 	v.blocks(serving, https, func() {
@@ -134,7 +135,7 @@ func (v *view) block(address string, body func()) {
 	if len(v.lines) > 0 {
 		v.lines = append(v.lines, "")
 	}
-	v.add(0, "%s {", address)
+	v.add(0, "%s", strings.TrimLeft(address+" {", " "))
 	body()
 	v.add(0, "}")
 }
@@ -184,11 +185,20 @@ func (v *view) certificate(name string) []string {
 }
 
 func (v *view) log(r site.Routing) {
+	name := ""
+	if r.Errors != nil {
+		name = " (site)"
+	}
 	if r.Logs == nil {
+		if r.Errors != nil {
+			v.add(1, "log (site) {")
+			v.add(2, "output discard")
+			v.add(1, "}")
+		}
 		return
 	}
 	for _, line := range []string{
-		"log {",
+		"log" + name + " {",
 		"    output file (site log) {",
 		"        mode 0640",
 		"        roll_size 10MiB",
@@ -209,6 +219,18 @@ func (v *view) log(r site.Routing) {
 	} {
 		v.add(1, "%s", line)
 	}
+}
+
+// errorLog is the part of this site in the options of the whole server.
+func (v *view) errorLog() {
+	if v.site.Route == nil || v.site.Route.Rules == nil || v.site.Route.Rules.Errors == nil {
+		return
+	}
+	v.block("", func() {
+		for line := range strings.Lines(errorBlock("(site)", "(error log)", v.site.Route.Rules.Errors.Days)) {
+			v.lines = append(v.lines, strings.TrimSuffix(line, "\n"))
+		}
+	})
 }
 
 // guard writes the rules on visitors. What only this server may know has a name
@@ -287,6 +309,7 @@ func (v *view) chain(r site.Routing) {
 		v.all(2, access)
 		v.toApplication(r)
 	}
+	v.all(2, cacheLines(v.site))
 	for _, x := range r.Redirects {
 		v.add(2, "redir %s %s %d", x.From, x.To, x.Code)
 	}

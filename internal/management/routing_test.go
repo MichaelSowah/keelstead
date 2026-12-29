@@ -24,7 +24,7 @@ func fullRouting() *site.Routing {
 // What the tab shows leads back to the same settings.
 func TestRoutingDocument(t *testing.T) {
 	for _, kind := range []string{"php", "proxy"} {
-		for _, r := range []*site.Routing{fullRouting(), site.NewRouting(), {Format: 1}, {Format: 1, Compression: "gzip"}} {
+		for _, r := range []*site.Routing{fullRouting(), site.NewRouting(false), {Format: 1}, {Format: 1, Compression: "gzip"}} {
 			raw, err := RoutingOf(r, 302, kind).Text()
 			if err != nil {
 				t.Fatal(err)

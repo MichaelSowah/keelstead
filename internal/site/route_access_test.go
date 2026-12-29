@@ -17,7 +17,7 @@ func protectedRouting() Routing {
 		Access:     []AccessRule{{"address", "203.0.113.7", "deny"}, {"network", "2001:db8::/32", "allow"}, {"network", "0.0.0.0/0", "deny"}, {"bot", "Uptime-Kuma/1.2", "allow"}},
 		Exceptions: []string{"203.0.113.8", "198.51.100.0/24"}, CloudflareOnly: true, BotFilter: true,
 		Login:  &Login{OpenPaths: []string{"/webhooks/", "/.well-known/apple-developer", "/ping"}},
-		Errors: &ErrorLog{30}, Assets: &AssetCache{"week", []string{"/downloads/"}}, CachePolicy: "no-store"}
+		Errors: &ErrorLog{30}, Assets: &AssetCache{"week", []string{"/downloads/"}}, CachePolicy: "no-store", Clear: &Command{"php artisan cache:clear", 5}}
 }
 
 func TestRoutingFormats(t *testing.T) {
@@ -26,7 +26,7 @@ func TestRoutingFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const saved = `{"format":2,"compression":"gzip","access":[{"type":"address","match":"203.0.113.7","action":"deny"},{"type":"network","match":"2001:db8::/32","action":"allow"},{"type":"network","match":"0.0.0.0/0","action":"deny"},{"type":"bot","match":"Uptime-Kuma/1.2","action":"allow"}],"exceptions":["203.0.113.8","198.51.100.0/24"],"cloudflare_only":true,"bot_filter":true,"login":{"open_paths":["/webhooks/","/.well-known/apple-developer","/ping"]},"errors":{"days":30},"assets":{"lifetime":"week","except":["/downloads/"]},"cache_policy":"no-store"}`
+	const saved = `{"format":2,"compression":"gzip","access":[{"type":"address","match":"203.0.113.7","action":"deny"},{"type":"network","match":"2001:db8::/32","action":"allow"},{"type":"network","match":"0.0.0.0/0","action":"deny"},{"type":"bot","match":"Uptime-Kuma/1.2","action":"allow"}],"exceptions":["203.0.113.8","198.51.100.0/24"],"cloudflare_only":true,"bot_filter":true,"login":{"open_paths":["/webhooks/","/.well-known/apple-developer","/ping"]},"errors":{"days":30},"assets":{"lifetime":"week","except":["/downloads/"]},"cache_policy":"no-store","clear":{"text":"php artisan cache:clear","limit":5}}`
 	if string(data) != saved {
 		t.Fatal(string(data))
 	}
@@ -50,11 +50,11 @@ func TestRoutingFormats(t *testing.T) {
 		if got, err := r.Document(); err != nil || !strings.HasPrefix(string(got), `{"format":2,`) {
 			t.Error(name, string(got), err)
 		}
-		if later := slices.Contains([]string{"Errors", "Assets", "CachePolicy"}, name); later != (len(r.Unconnected()) == 1) {
-			t.Error("connected or not:", name)
+		if len(r.Added()) != 1 || len(r.Unconnected()) != 0 {
+			t.Error("nothing puts it into use:", name)
 		}
 	}
-	for _, r := range []Routing{fullRouting(), {Format: 1}, *NewRouting()} {
+	for _, r := range []Routing{fullRouting(), {Format: 1}, *NewRouting(false)} {
 		before, err := r.Document()
 		if err != nil || len(r.Unconnected()) != 0 {
 			t.Fatal(err, r.Unconnected())
@@ -68,7 +68,7 @@ func TestRoutingFormats(t *testing.T) {
 		!reflect.DeepEqual(*got, Routing{Format: 2, Login: &Login{}, Assets: &AssetCache{Lifetime: "day"}}) {
 		t.Errorf("an empty list is another setting: %+v %v", got, err)
 	}
-	for _, doc := range []string{`{"format":3}`, `{"format":2,"visitors":["a"]}`, `{"format":2,"login":{"names":["a"]}}`, `{"format":2,"login":{"password":"a"}}`} {
+	for _, doc := range []string{`{"format":3}`, `{"format":2,"clear":{"text":"a \"b","limit":5}}`, `{"format":2,"clear":{"text":"a","limit":31}}`, `{"format":2,"visitors":["a"]}`, `{"format":2,"login":{"names":["a"]}}`, `{"format":2,"login":{"password":"a"}}`} {
 		if _, err := ParseRouting([]byte(doc)); err == nil {
 			t.Error("accepted", doc)
 		}

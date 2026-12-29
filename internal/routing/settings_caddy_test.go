@@ -77,7 +77,7 @@ func TestCaddyHostileFields(t *testing.T) {
 		"X-A", "+X-A", "-X-A", "?X-A", ">X-A", "X-", "X-A:", "X-A X-B", "Host", "Cookie", "Set-Cookie", "Authorization", "X-Forwarded-For", "X-Real-IP", "X-Keelstead-Release", "Content-Length", "Transfer-Encoding", "Connection", "Location",
 		"max-age=0, private; a=(b) c/d:e", "geolocation=(), camera=()", "--", "-", "0", "true", "off", "import", "reverse_proxy 127.0.0.1:1", strings.Repeat("a", 5000), "/" + strings.Repeat("a", 5000),
 	}
-	usual := management.RoutingOf(site.NewRouting(), 301, "docker")
+	usual := management.RoutingOf(site.NewRouting(false), 301, "docker")
 	near := settings(route("near.test", 32001))
 	near.ID, near.Route.Certificates = privateID, nil
 	shop := func(d management.RoutingDocument) (site.Site, error) {
@@ -143,7 +143,7 @@ func TestCaddyDocuments(t *testing.T) {
 	*limits[1], *limits[2] = 1, 4096
 	now := s
 	for _, d := range []func(*management.RoutingDocument){
-		func(d *management.RoutingDocument) { *d = management.RoutingOf(site.NewRouting(), 301, "docker") },
+		func(d *management.RoutingDocument) { *d = management.RoutingOf(site.NewRouting(false), 301, "docker") },
 		func(d *management.RoutingDocument) { d.Compression = "gzip"; d.Limit = limits[1] },
 		func(d *management.RoutingDocument) { d.Compression = "Zstandard + gzip"; d.Limit = limits[2] },
 		func(d *management.RoutingDocument) { d.HTTPS, d.RealIP, d.Forward = false, true, true },

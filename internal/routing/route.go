@@ -31,6 +31,9 @@ func CertificateFiles(id string) (chain, key string) {
 // this folder only.
 func AccessLog(id string) string { return "/var/log/caddy/keelstead-" + id + ".log" }
 
+// ErrorLog returns the log of the requests that Caddy could not answer.
+func ErrorLog(id string) string { return "/var/log/caddy/keelstead-errors-" + id + ".log" }
+
 // A reload keeps open WebSocket connections of a site with settings for this
 // long, in place of closing them all at once.
 const streamDelay = "stream_close_delay 5m"
@@ -161,6 +164,15 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	if rules.Logs != nil {
 		log = logBlock(s.ID, *rules.Logs)
 	}
+	if rules.Errors != nil {
+		// The name leads the errors of this site into their own file.
+		if named := strings.Replace(log, "    log {", "    log "+logName(s.ID)+" {", 1); log != "" {
+			log = named
+		} else {
+			log = "    log " + logName(s.ID) + " {\n        output discard\n    }\n"
+		}
+		cfg.errorLogs += errorBlock(logName(s.ID), ErrorLog(s.ID), rules.Errors.Days)
+	}
 
 	var out strings.Builder
 	var plain []string
@@ -269,6 +281,7 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 		b.WriteString(access)
 		toApplication()
 	}
+	b.WriteString(atDepth(2, cacheLines(s)))
 	for _, x := range r.Redirects {
 		line("redir %s %s %d", x.From, x.To, x.Code)
 	}
@@ -302,6 +315,33 @@ func guardedRedirect(s site.Site, name, target string) string {
 	}
 	who, access := accessBlocks(s, false)
 	return fmt.Sprintf("\nhttp://%s {\n    route {\n%s%s        redir https://%s{uri} 308\n    }\n}\n", name, who, access, target)
+}
+
+// logName is how Caddy calls the logs of a site.
+func logName(id string) string { return "keelstead-" + id }
+
+// errorBlock stands in the options of the whole server, because Caddy takes the
+// filter for one kind of line only there. These lines then leave the server's
+// common log. A site keeps at most 30 MiB of them.
+func errorBlock(name, file string, days int) string {
+	return fmt.Sprintf(`    log %[1]s-errors {
+        output file %[2]s {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 2
+            roll_keep_for %[3]dd
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+            }
+        }
+        include http.log.error.%[1]s
+    }
+`, name, file, days)
 }
 
 // logBlock keeps at most 100 MiB for a site. Everything a visitor sent besides

@@ -171,8 +171,6 @@ func TestRouteRefusals(t *testing.T) {
 }
 
 // Settings that were saved as format 2 without a new one give the same bytes.
-// One that nothing writes yet is refused in the file and in the view, because
-// the site would look protected without being it.
 func TestRouteFormats(t *testing.T) {
 	want, err := Render([]site.Site{settings(everySite()[0])})
 	require(t, err)
@@ -182,23 +180,6 @@ func TestRouteFormats(t *testing.T) {
 	require(t, err)
 	if !bytes.Equal(got.File, want.File) {
 		t.Errorf("changed:\n%s", got.File)
-	}
-	for name, change := range map[string]func(*site.Routing){
-		"errors":     func(r *site.Routing) { r.Errors = &site.ErrorLog{Days: 7} },
-		"assetCache": func(r *site.Routing) { r.Assets = &site.AssetCache{Lifetime: "day"} },
-		"cache":      func(r *site.Routing) { r.CachePolicy = "no-store" },
-	} {
-		s := settings(everySite()[0])
-		s.Route.Rules.Format = 2
-		change(s.Route.Rules)
-		require(t, s.Route.Rules.Validate())
-		wanted := "not_connected: this version cannot put these settings into use: " + name
-		if _, err = Render([]site.Site{s}); err == nil || err.Error() != wanted {
-			t.Error("the file:", name, err)
-		}
-		if _, err = View([]site.Site{s}, s.ID); err == nil || err.Error() != wanted {
-			t.Error("the view:", name, err)
-		}
 	}
 }
 

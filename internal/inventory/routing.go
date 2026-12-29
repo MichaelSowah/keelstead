@@ -178,25 +178,27 @@ func (s *Store) importRouting(item, source site.Site, saved savedRouting) error 
 	return tx.Commit()
 }
 
-// SiteLogs says how long the access log of a site is kept. Its lines may be
-// older than the settings in use.
+// SiteLogs says how long the access log or the error log of a site is kept. Its
+// lines may be older than the settings in use.
 type SiteLogs struct {
 	SiteID string
+	Errors bool
 	// Days is the retention in use, or of the last version that had a log.
 	Days int
 	// Writing is a site whose log Caddy keeps open.
 	Writing bool
 }
 
-// AccessLogs lists every site that has or had an access log, also a deleted
-// one until it is removed for good.
-func (s *Store) AccessLogs() ([]SiteLogs, error) {
+// SiteLogs lists every site that has or had an access log or an error log, once
+// for each, also a deleted one until it is removed for good.
+func (s *Store) SiteLogs() ([]SiteLogs, error) {
 	if ready, err := s.RoutingReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT v.site_id,json_extract(v.document,'$.logs.days'),
+	rows, err := s.db.Query(`SELECT v.site_id,k.errors,json_extract(v.document,k.path),
  EXISTS(SELECT 1 FROM site_routing r JOIN sites s ON s.id=r.site_id WHERE r.site_id=v.site_id AND r.active=v.number AND s.domain NOT LIKE '@%')
- FROM routing_versions v WHERE json_extract(v.document,'$.logs.days') IS NOT NULL ORDER BY v.site_id,v.number`)
+ FROM routing_versions v JOIN (SELECT 0 AS errors,'$.logs.days' AS path UNION ALL SELECT 1,'$.errors.days') k
+ WHERE json_extract(v.document,k.path) IS NOT NULL ORDER BY v.site_id,k.errors,v.number`)
 	if err != nil {
 		return nil, err
 	}
@@ -204,11 +206,11 @@ func (s *Store) AccessLogs() ([]SiteLogs, error) {
 	var out []SiteLogs
 	for rows.Next() {
 		var l SiteLogs
-		if err = rows.Scan(&l.SiteID, &l.Days, &l.Writing); err != nil {
+		if err = rows.Scan(&l.SiteID, &l.Errors, &l.Days, &l.Writing); err != nil {
 			return nil, err
 		}
 		last := len(out) - 1
-		if last < 0 || out[last].SiteID != l.SiteID {
+		if last < 0 || out[last].SiteID != l.SiteID || out[last].Errors != l.Errors {
 			out = append(out, l)
 		} else if l.Writing || !out[last].Writing {
 			out[last] = l // The version in use, or else the latest.
