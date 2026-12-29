@@ -10,7 +10,7 @@ base=$(mktemp -d)
 base=$(cd "$base" && pwd -P)
 trap 'rm -rf "$base"' EXIT
 cp web/test/fixtures/deployment-reads.json "$base/"
-cp "$lab"/{browser.cjs,add-site.cjs,create-site.cjs,private-app.cjs,scheduler.cjs,backups.cjs,folders.cjs,updates.cjs,data.cjs,states.cjs,session.cjs,access.cjs,runtime.cjs,ops.cjs,files.cjs,ci.cjs,schedules.cjs,protection.cjs,start.sh,server.txt,ops.txt,files.txt,ci.txt,schedules.txt,protection.txt} "$base/"
+cp "$lab"/{browser.cjs,add-site.cjs,create-site.cjs,private-app.cjs,scheduler.cjs,backups.cjs,folders.cjs,updates.cjs,data.cjs,states.cjs,session.cjs,access.cjs,runtime.cjs,ops.cjs,files.cjs,ci.cjs,schedules.cjs,protection.cjs,disk.cjs,start.sh,server.txt,ops.txt,files.txt,ci.txt,schedules.txt,protection.txt,disk.txt} "$base/"
 sed -n 's/^const Version = "\(v[0-9.rcdev-]*\)"$/\1/p' internal/agent/types.go > "$base/version"
 grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-(dev|rc)\.[0-9]+)?' "$base/version"
 test -f cmd/keelstead-api/dist/manifest.json
@@ -21,7 +21,7 @@ sed 's/package main/package agent/' cmd/keelstead-api/pages.go > "$base/pages.tx
 cp internal/management/session.go "$base/session.txt"
 echo 'func LabHandler(f func(*Request)Response,p http.Handler) http.Handler { return previewHTTP(f,managementHTTP(sessionHTTP(f),p)) }' >> "$base/session.txt"
 cat > "$base/overlay.json" <<END
-{"Replace":{"$PWD/internal/management/session.go":"$base/session.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/agent/browser_ops_test.go":"$base/ops.txt","$PWD/internal/agent/browser_files_test.go":"$base/files.txt","$PWD/internal/agent/browser_ci_test.go":"$base/ci.txt","$PWD/internal/agent/browser_schedules_test.go":"$base/schedules.txt","$PWD/internal/agent/browser_protection_test.go":"$base/protection.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
+{"Replace":{"$PWD/internal/management/session.go":"$base/session.txt","$PWD/internal/agent/lab_pages_test.go":"$base/pages.txt","$PWD/internal/agent/browser_test.go":"$base/server.txt","$PWD/internal/agent/browser_ops_test.go":"$base/ops.txt","$PWD/internal/agent/browser_files_test.go":"$base/files.txt","$PWD/internal/agent/browser_ci_test.go":"$base/ci.txt","$PWD/internal/agent/browser_schedules_test.go":"$base/schedules.txt","$PWD/internal/agent/browser_protection_test.go":"$base/protection.txt","$PWD/internal/agent/browser_disk_test.go":"$base/disk.txt","$PWD/internal/routing/dashboard_lab_test.go":"$lab/routes.txt"}}
 END
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go test -c -overlay="$base/overlay.json" -o "$base/fixture" ./internal/agent
 OUTPUT="$base/Caddyfile" go test -overlay="$base/overlay.json" -run '^TestLabConfig$' ./internal/routing

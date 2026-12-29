@@ -1061,6 +1061,7 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+				labSFTPDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				host.protectionDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				labScheduleDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				host.labCIDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
@@ -1275,6 +1276,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		err = h.opsPlan(&p, id, op, in)
 		if err == nil {
 			err = h.protectionPlan(&p, id, op, in)
+		}
+		if err == nil {
+			err = labSFTPPlan(id, op, in, &p)
 		}
 	}
 	if err == nil {

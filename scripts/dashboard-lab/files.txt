@@ -173,6 +173,7 @@ func (c *labCheck) now() management.FileCheck {
 		if v.Source == "files" {
 			v.Packages.State = "sent"
 		}
+		v.Directories = []string{".", "public", "public/build", "storage"}
 		v.Migrations = []string{"2026_12_27_create_gift_cards.php"}
 		v.Notices = []management.CheckNotice{{Code: "left_out", Items: []string{".git", "node_modules", ".env"}, Total: 640}, {Code: "variables_missing", Items: []string{"MAIL_HOST", "APP_KEY"}, Total: 2}, {Code: "malware_unchecked", Items: []string{}}}
 		preset := site.LaravelPreset()
