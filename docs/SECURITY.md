@@ -199,6 +199,22 @@ So give each token read access to only what this server needs, choose a long pas
 - **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change and every download, without names of files.
 - **The release is read-only.** It can contain secrets that somebody sent with it. The page shows it only to the operator.
 
+### SFTP accounts
+
+**New in v0.4.7.** An account lets a person move files into and out of one site. It is off until you add the first one.
+
+- **What an account can do:** read and write the uploads and the kept folders of its site, and nothing else. **Whoever has an account can put files where your site may run them,** so give it only to people who may change that site.
+- **A service of its own at port 2222.** It has its own settings, its own identity and only file transfer: no shell, no command, no tunnel, no new links. Keelstead never changes a setting of the normal SSH service, so a mistake here cannot lock you out. The service starts with the first account and stops with the last.
+- **Each account is a user of its own** with a number from 70000 to 79999, a locked password, no shell and an empty home that belongs to root. The kernel translates the number for the shown folders only. Outside of them nothing belongs to it. The normal SSH service refuses it, also only for a tunnel, and also if somebody uploads an `.ssh` folder. If you add these users to `AllowUsers` or a key file yourself, that protection is gone.
+- **Links** in the folders stay visible and can be deleted. They never lead out, because the account sees only its own folders.
+- **Only with a key,** Ed25519 or RSA from 2048 bits. Options in front of a key are refused. The private key never reaches the server.
+- **Letting somebody in needs the password:** adding an account, another key, and turning an account on again. **Off** and **Remove** need one confirmation and end open connections before they answer.
+- **When Keelstead replaces a folder,** it ends the connections to it first. A retired site, a staging copy and a restored site have no active account.
+- **Limits:** 20 seconds and 6 attempts to sign in, 60 connections that have not signed in yet and 10 of them from one address, 4 sessions for each connection, and 30 minutes without activity. The service has at most 256 processes, which all accounts share. So somebody with an account can keep others away from SFTP. The sites do not notice.
+- **There is no quota.** An account can fill the disk, as the site itself can.
+- **The system log** has the IP address and the name of every attempt to sign in, as for the normal SSH service. Keelstead reads from it only when an account came last. It never logs the names of files.
+- **The numbers stay the same,** but a restored site gets new ones on the new server.
+
 ### Access secrets
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:
