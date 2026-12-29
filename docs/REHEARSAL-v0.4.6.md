@@ -1,7 +1,6 @@
 # v0.4.6 VPS rehearsal
 
-**This guide waits for the release candidate.** Its commit and two checksums are missing in [step 1](#1-mac--operator-sets-up-and-checks), and the guide refuses to start without them. It has not
-run on the test server yet. Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
+**This guide is for v0.4.6-rc.1.** Its commit and two checksums stand in [step 1](#1-mac--operator-sets-up-and-checks). It has not run on the test server yet. Read the [stop rules](#stop-rules) and the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives two approvals, makes and deletes one DNS record, types
 every password, code and confirmation, clicks in the dashboard and at GitHub, and opens both recovery sets with the recovery key. Nobody
@@ -227,9 +226,9 @@ umask 077
 export LC_ALL=C TZ=UTC PYTHONDONTWRITEBYTECODE=1
 trap 'echo "STOP at: ${BASH_COMMAND%%$'"'\n'"'*}" >&2' ERR
 rc=v0.4.6-rc.1
-source=COMMIT-OF-THE-CANDIDATE
-package=SHA256-OF-THE-AMD64-PACKAGE
-dash=SHA256-OF-ITS-DASHBOARD.JSON
+source=e88b3d92848e63b344983cdb6279e3c2b8b77138
+package=672276a1c7e11d5690daf9727ed300a85e4df7d706c435c72f2f44d579f6d410
+dash=6e88509da6e080d46b20ec063250401cf5882b983a7f7d4a6dfe7157a6ecd89f
 M=$HOME/ks046-live
 cd "$(cat "$M/repo")"
 H=root@$(cat "$M/host")

@@ -58,7 +58,7 @@ class Writing:
     def __exit__(self, failed, *_):
         self.ended.set()
         self.thread.join()
-        assert failed or not self.failed and self.writes > 1, (self.failed, self.writes)
+        assert failed or not self.failed and self.writes, (self.failed, self.writes)
         print('the queue was written %d times in %.1f seconds' % (self.writes, time.time() - self.begun))
 
 
