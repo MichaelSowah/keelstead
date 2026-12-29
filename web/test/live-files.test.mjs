@@ -332,6 +332,14 @@ test('GitHub gets the clean name, folder and the folders that were changed by ha
     writableFolders: [{ path: 'storage', kind: 'kept', leaveOut: ['logs'] }, { path: 'cache', kind: 'version' }] })
   assert.equal(x.m.result.commit.message, 'Fix the cart')
 })
+test('a ZIP is checked without the folder that was typed for a repository', async () => {
+  const x = files({ source: 'git', repository: 'team/shop', projectFolder: '/api/' })
+  x.f.source = 'files'
+  await x.m.send(zip())
+  x.server.checks = [ready()]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.find((q) => q.action === 'check').body, { source: 'files', uploadId: uuid(4), phpVersion: '8.5' })
+})
 test('a repository that GitHub does not show asks for a token only if there is none', async () => {
   for (const [repository, missing] of [['team/shop', true], ['known/shop', false]]) {
     const x = files({ source: 'git', repository })
