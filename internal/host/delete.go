@@ -113,7 +113,7 @@ func (m SiteManager) retire(ctx context.Context, domain, confirmation string, ti
 			return err
 		}
 		// A file that cannot be deleted now goes at the next change of the routes.
-		_ = m.sweepCertificates(db)
+		_ = m.sweepRouteFiles(db)
 		return nil
 	})
 }

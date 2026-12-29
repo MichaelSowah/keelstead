@@ -570,6 +570,9 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	if err != nil {
 		return stopped, err
 	}
+	if _, err = m.repairProtection(db); err != nil {
+		return stopped, err
+	}
 	if err = db.CheckSnapshot(); err != nil {
 		return stopped, err
 	}

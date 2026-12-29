@@ -489,6 +489,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	// Caddy itself refuses the repair if a file is still missing. The problem of
 	// another site must not hold up this one, and site reconcile names it.
 	_ = m.repairCertificates(db)
+	reload, _ := m.repairProtection(db)
 	if e, err := db.PendingRouteEdit(); err != nil {
 		return err
 	} else if e.SiteID == id {
@@ -505,7 +506,10 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 			return err
 		}
 	}
-	err = errors.Join(m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
+	if reload {
+		err = m.reloadProtection(ctx)
+	}
+	err = errors.Join(err, m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err

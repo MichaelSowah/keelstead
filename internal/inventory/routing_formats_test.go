@@ -97,7 +97,7 @@ func TestRoutingFormatOfInventory(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, copyRouting(tx, schema, shop.ID, stage.ID))
 		workerCheck(t, tx.Commit())
-		if stage = r.load(stage.Domain); !reflect.DeepEqual(stage.Route.Rules, added) {
+		if stage = r.load(stage.Domain); stage.Route.Rules.CloudflareOnly || !reflect.DeepEqual(stage.Route.Rules.Login, added.Login) || stage.Route.Rules.MaxBody != added.MaxBody {
 			t.Fatalf("staging: %+v", stage.Route)
 		}
 		records, err := s.BackupRecords(t.Context(), shop)

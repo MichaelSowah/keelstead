@@ -273,6 +273,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Routing)
 		case RoutingSaveAction:
 			_ = enc.Encode(res.RoutingDraft)
+		case ProtectionRead:
+			_ = enc.Encode(res.Protection)
+		case CloudflareRead:
+			_ = enc.Encode(res.Cloudflare)
 		case "routing_version":
 			_ = enc.Encode(res.RoutingVersion)
 		case "commands":
@@ -343,7 +347,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "draft_changed", "route_failed", "page_outdated":
+			case "draft_changed", "route_failed", "page_outdated", "names_required", "password_missing", "cloudflare_current":
 				status = http.StatusConflict
 			case "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required":
 				status = http.StatusBadRequest

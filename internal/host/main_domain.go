@@ -111,6 +111,9 @@ func (m SiteManager) moveSite(ctx context.Context, db *inventory.Store, s site.S
 	if err = m.syncProcesses(ctx, db, s, true, ""); err != nil {
 		return errors.Join(err, m.abortSwitch(db, p, s, true))
 	}
+	if _, err = m.protect(db, next, inventory.VisitorChange{All: true}, false); err != nil {
+		return errors.Join(err, m.abortSwitch(db, p, s, false))
+	}
 	if err = m.router.Install(ctx, before, kept, false); errors.Is(err, routing.ErrUntouched) {
 		return errors.Join(err, m.abortSwitch(db, p, s, false))
 	}

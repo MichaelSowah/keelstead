@@ -562,6 +562,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 | `keelstead site routing revert DOMAIN --version=N` | Show what going back to that version changes, and print the command with `--confirm=TOKEN`. Nothing changes yet. |
 
 - **The preview warns** when that version lets in visitors who are kept out now, and says how. The dashboard asks for the password then. Root in a terminal needs none.
+- **Site protection belongs to a version, the names do not.** A version that asks for a password is refused while nobody has one. Add a name in the dashboard under **Settings → Security**, or choose another version. To let everybody in again without the dashboard, go back to a version without **Basic authentication**.
 - **A revert becomes the newest version.** Domains, certificates and the redirect code of further domains stay as they are. A draft in the dashboard stays too.
 - **Caddy reloads once.** Keelstead then checks the site, its further domains and one redirect. If a check fails, the previous settings return.
 - **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.

@@ -8,7 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
@@ -19,8 +19,6 @@ import (
 // variables start with env/, so this can never become one.
 const visitorSecret = "visitor/"
 
-var visitorName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
-
 // ErrVisitorLimit refuses one name too many for a site.
 var ErrVisitorLimit = fmt.Errorf("a site has at most %d names for basic authentication", MaxVisitors)
 
@@ -30,22 +28,24 @@ func VisitorScope(item site.Site, name string) vault.Scope {
 }
 
 // Visitor is a name for basic authentication. Changed is when its password was
-// saved.
-type Visitor struct{ Name, Changed string }
+// saved. Seal is another one for each saved password, also within one second. It
+// says nothing about the password.
+type Visitor struct{ Name, Changed, Seal string }
 
 // Visitors lists the names of a site, and none before schema 35.
 func (s *Store) Visitors(id string) (out []Visitor, err error) {
 	if ready, e := s.ProtectionReady(); e != nil || !ready {
 		return nil, e
 	}
-	rows, err := s.db.Query("SELECT name,changed_at FROM visitor_names WHERE site_id=? ORDER BY name", id)
+	rows, err := s.db.Query(`SELECT name,changed_at,coalesce((SELECT max(hex(nonce)) FROM secrets WHERE site=visitor_names.site_id AND secrets.name=?||visitor_names.name),'')
+ FROM visitor_names WHERE site_id=? ORDER BY name`, visitorSecret, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v Visitor
-		if err = rows.Scan(&v.Name, &v.Changed); err != nil {
+		if err = rows.Scan(&v.Name, &v.Changed, &v.Seal); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -53,11 +53,131 @@ func (s *Store) Visitors(id string) (out []Visitor, err error) {
 	return out, rows.Err()
 }
 
+// VisitorLogin is a visitor with the hash of the password.
+type VisitorLogin struct {
+	Name string
+	Hash []byte
+}
+
+// VisitorLogins opens the hashes of everybody who may enter, by name.
+func (s *Store) VisitorLogins(item site.Site, key []byte) (out []VisitorLogin, err error) {
+	names, err := s.Visitors(item.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range names {
+		hash, err := s.Secret(key, VisitorScope(item, v.Name))
+		if err != nil {
+			return nil, fmt.Errorf("the password of a visitor of %s: %w", item.Domain, err)
+		}
+		out = append(out, VisitorLogin{v.Name, hash})
+	}
+	return out, nil
+}
+
+// VisitorChange leaves only the names in Keep, or All of them, and saves those in
+// Logins, new or with another password.
+type VisitorChange struct {
+	All    bool
+	Keep   []string
+	Logins []VisitorLogin
+}
+
+func (c VisitorChange) keeps(name string) bool { return c.All || slices.Contains(c.Keep, name) }
+
+// After is who may enter once the change is done.
+func (c VisitorChange) After(now []VisitorLogin) (out []VisitorLogin) {
+	saved := func(name string) bool {
+		return slices.ContainsFunc(c.Logins, func(v VisitorLogin) bool { return v.Name == name })
+	}
+	for _, v := range now {
+		if c.keeps(v.Name) && !saved(v.Name) {
+			out = append(out, v)
+		}
+	}
+	return append(out, c.Logins...)
+}
+
+// Save belongs in the commit of a route edit.
+func (c VisitorChange) Save(tx *sql.Tx, item site.Site, key []byte) error {
+	rows, err := tx.Query("SELECT name FROM visitor_names WHERE site_id=?", item.ID)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			break
+		}
+		if !c.keeps(name) && !slices.ContainsFunc(c.Logins, func(v VisitorLogin) bool { return v.Name == name }) {
+			gone = append(gone, name)
+		}
+	}
+	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, name := range gone {
+		if err = RemoveVisitor(tx, item, name); err != nil {
+			return err
+		}
+	}
+	for _, v := range c.Logins {
+		if err = SaveVisitor(tx, item, key, v.Name, v.Hash); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyVisitors gives a new staging copy the names of production with their
+// hashes, sealed for the copy.
+func copyVisitors(tx *sql.Tx, version int, from, to site.Site, key []byte) error {
+	if version < ProtectionSchemaVersion {
+		return nil
+	}
+	rows, err := tx.Query("SELECT name FROM visitor_names WHERE site_id=? ORDER BY name", from.ID)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			break
+		}
+		names = append(names, name)
+	}
+	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil || len(names) == 0 {
+		return err
+	}
+	if len(key) == 0 {
+		return errors.New("copying the names for basic authentication needs the key of this server")
+	}
+	for _, name := range names {
+		scope := VisitorScope(from, name)
+		var r vault.Record
+		if err = tx.QueryRow("SELECT key_version,nonce,ciphertext FROM secrets WHERE site=? AND environment=? AND name=?", scope.Site, scope.Environment, scope.Name).Scan(&r.Version, &r.Nonce, &r.Ciphertext); err != nil {
+			return err
+		}
+		hash, err := vault.Open(key, scope, r)
+		if err != nil {
+			return err
+		}
+		err = SaveVisitor(tx, to, key, name, hash)
+		clear(hash)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SaveVisitor saves a name with the hash of its password, or a new hash. The
 // name and its hash belong together, so both go into the transaction of the
 // caller, which can also change the settings with them. See CommitRouteEdit.
 func SaveVisitor(tx *sql.Tx, item site.Site, key []byte, name string, hash []byte) error {
-	if !visitorName.MatchString(name) || len(hash) == 0 || len(hash) > 512 {
+	if !site.ValidVisitor(name) || len(hash) == 0 || len(hash) > 512 {
 		return errors.New("invalid name or password hash for a visitor")
 	}
 	if err := protectionReady(tx); err != nil {

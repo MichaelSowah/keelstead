@@ -321,7 +321,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = maxCertificateBody
 	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
 		limit = 8192
-	} else if commandsAction(op) {
+	} else if commandsAction(op) || protectionAction(op) {
 		limit = MaxSetup
 	} else if tokenAction(op) {
 		limit = maxTokenBody
@@ -403,6 +403,11 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			}
 			if op == SaveSource+"_preview" {
 				if _, field, _ := parseSourceSave(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if op == SaveProtection+"_preview" {
+				if _, field, _ := parseProtection(true, data); field != "" {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}

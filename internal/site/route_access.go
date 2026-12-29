@@ -16,7 +16,14 @@ const (
 	MaxAccessRules = 100
 	MaxExceptions  = 50
 	MaxOpenPaths   = 50
+	// MaxVisitors is how many names for basic authentication a site has.
+	MaxVisitors = 10
 )
+
+var visitorName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
+
+// ValidVisitor reports whether a name can be one for basic authentication.
+func ValidVisitor(name string) bool { return visitorName.MatchString(name) }
 
 // AccessRule allows or refuses one address, network or bot. Type is "address",
 // "network" or "bot", and Action is "allow" or "deny". The match of a bot is a

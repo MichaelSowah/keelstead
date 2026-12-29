@@ -79,7 +79,7 @@ func StageIdentity(baseline string) string {
 	return uuid.NewHash(sha256.New(), uuid.NameSpaceOID, []byte("keelstead/private-stage/"+baseline), 8).String()
 }
 
-func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline) error {
+func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.CloneBaseline, key []byte) error {
 	var occupied bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM environments WHERE application_id=? AND name='staging' AND retired=0)`, prod.ID).Scan(&occupied); err != nil {
 		return err
@@ -115,6 +115,9 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 	if err = copyRouting(tx, version, prod.ID, stage.ID); err != nil {
 		return err
 	}
+	if err = copyVisitors(tx, version, prod, stage, key); err != nil {
+		return err
+	}
 	if err = s.copyCommands(tx, version, prod, stage); err != nil {
 		return err
 	}
@@ -128,12 +131,13 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 }
 
 // AllocateStaging binds metadata only. Approval, settings, data and routing
-// remain separate from production. The caller holds the host writer lock.
-func (s *Store) AllocateStaging(prod site.Site, target, id string) (site.Site, error) {
+// remain separate from production. The caller holds the host writer lock. Only a
+// site with names for basic authentication needs the key of this server.
+func (s *Store) AllocateStaging(prod site.Site, target, id string, key ...byte) (site.Site, error) {
 	if !strings.HasSuffix(target, ".test") || uuid.Validate(id) != nil {
 		return site.Site{}, errors.New("staging requires a .test domain and a baseline UUID")
 	}
-	if _, err := s.clone(prod, target, 0, id, true); err != nil {
+	if _, err := s.clone(prod, target, 0, id, true, key); err != nil {
 		return site.Site{}, err
 	}
 	stage, err := s.Site(target)

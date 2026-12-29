@@ -470,6 +470,8 @@ var AuditEvents = map[string]bool{
 	"ci.install": true, "ci.remove": true, "ci.key": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
+	"protection-save.accepted": true, "protection-save.transition": true,
+	"cloudflare-accept.accepted": true, "cloudflare-accept.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
@@ -838,6 +840,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "server_settings"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/cloudflare" {
+		req.Action = CloudflareRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/ci" {
 		req.Action = CIKeysRead
 		return
@@ -867,7 +873,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

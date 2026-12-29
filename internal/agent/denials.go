@@ -35,7 +35,7 @@ func denialReason(reason string) string {
 		return reason
 	case "credential_refused", "credential_exists":
 		return reason
-	case "draft_changed", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "page_outdated", "routing_too_large":
+	case "draft_changed", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "page_outdated", "routing_too_large", "names_required", "password_missing", "cloudflare_current":
 		return reason
 	// Nothing sends these two since v0.4.7. The dashboard still has a text for them.
 	case "two_factor_required", "credentials_stored":

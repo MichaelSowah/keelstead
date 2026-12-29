@@ -16,7 +16,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -65,7 +64,7 @@ func (p Protection) files(dir string) (map[string][]byte, error) {
 	}
 	logins := sortedLogins(p.Logins)
 	for _, v := range logins {
-		if !loginName.MatchString(v.Name) || !bytes.HasPrefix(v.Hash, []byte("$2")) {
+		if !site.ValidVisitor(v.Name) || !bytes.HasPrefix(v.Hash, []byte("$2")) {
 			return nil, errors.New("invalid name or password hash of a visitor")
 		}
 		out[hashFile(p.SiteID, v)] = v.Hash
@@ -74,8 +73,6 @@ func (p Protection) files(dir string) (map[string][]byte, error) {
 	out[p.SiteID+".accounts"] = []byte(accountsText(dir, p.SiteID, logins))
 	return out, nil
 }
-
-var loginName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 
 func networksText(networks []netip.Prefix) []byte {
 	text := "remote_ip"

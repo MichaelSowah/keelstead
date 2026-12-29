@@ -50,8 +50,8 @@ func TestRoutingFormats(t *testing.T) {
 		if got, err := r.Document(); err != nil || !strings.HasPrefix(string(got), `{"format":2,`) {
 			t.Error(name, string(got), err)
 		}
-		if len(r.Unconnected()) != 1 {
-			t.Error("nothing says that it is not connected:", name)
+		if later := slices.Contains([]string{"Errors", "Assets", "CachePolicy"}, name); later != (len(r.Unconnected()) == 1) {
+			t.Error("connected or not:", name)
 		}
 	}
 	for _, r := range []Routing{fullRouting(), {Format: 1}, *NewRouting()} {

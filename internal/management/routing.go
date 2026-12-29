@@ -139,6 +139,8 @@ func (e *RoutingError) Error() string {
 		"not_connected":     "this setting comes later and keeps its default",
 		"routing_too_large": "the routing settings are too large",
 		"page_outdated":     "this page is older than the server; reload it",
+		"names_required":    "nobody has a name and a password for this site; add one under Settings → Security, or choose another version",
+		"password_missing":  "this name needs a password",
 		"https_required":    "this needs HTTPS for every visitor",
 		"upgrade_required":  "this setting needs a newer inventory; run " + e.Command + " first",
 	}[e.Code]

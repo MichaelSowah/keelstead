@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -34,6 +35,8 @@ type routeEdit struct {
 	// files writes what only the new route needs. It runs when the journal
 	// knows about the change, so a repair can find and delete them.
 	files func() error
+	// visitors is a change of who may enter with a password. commit saves it.
+	visitors *inventory.VisitorChange
 	// certified are names that must have their certificate at the end. Without
 	// it the old route returns.
 	certified []string
@@ -53,6 +56,15 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 	}
 	next := s
 	next.Route = edit.route.Clean()
+	visitors := inventory.VisitorChange{All: true}
+	if edit.visitors != nil {
+		visitors = *edit.visitors
+	}
+	if p, err := m.protectionOf(db, next, visitors); err != nil {
+		return nil, err // Before anything is written.
+	} else {
+		p.Clear()
+	}
 	before, after, err := renderChange(db, next)
 	if err != nil {
 		return nil, err
@@ -73,15 +85,21 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 		return nil, err
 	}
 	// A key that cannot be deleted now goes at the next repair.
-	defer func() { _ = m.sweepCertificates(db) }()
+	defer func() { _ = m.sweepRouteFiles(db) }()
 	if edit.files != nil {
 		if err = edit.files(); err != nil {
 			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
 		}
 	}
+	// The files keep their names, so Caddy can have to load them although the
+	// Caddyfile is the same.
+	reload, err := m.protect(db, next, visitors, true)
+	if err != nil {
+		return nil, errors.Join(err, m.undoRouteEdit(db, e, s, before, before))
+	}
 	if fetch {
 		if err = m.router.Install(ctx, before, from, false); errors.Is(err, routing.ErrUntouched) {
-			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+			return nil, errors.Join(err, m.dropRouteEdit(db, e, s))
 		}
 		if err == nil {
 			err = m.awaitAutomatic(ctx, s, back)
@@ -89,8 +107,11 @@ func (m SiteManager) applyRoute(ctx context.Context, db *inventory.Store, s site
 	}
 	if err == nil {
 		if err = m.router.Install(ctx, from, after, false); errors.Is(err, routing.ErrUntouched) && !fetch {
-			return nil, errors.Join(err, db.AbortRouteEdit(e.ID))
+			return nil, errors.Join(err, m.dropRouteEdit(db, e, s))
 		}
+	}
+	if err == nil && reload && bytes.Equal(from.File, after.File) {
+		err = m.reloadProtection(ctx)
 	}
 	if err == nil {
 		err = m.answerAutomatic(ctx, s, next, back)
@@ -171,11 +192,23 @@ func nameTimeout(old, s site.Site, name string) time.Duration {
 // Variables, so that a test need not wait.
 var certificateWait, nameWait = 90 * time.Second, 12 * time.Second
 
+// dropRouteEdit ends a change that Caddy never saw.
+func (m SiteManager) dropRouteEdit(db *inventory.Store, e inventory.RouteEdit, s site.Site) error {
+	if _, err := m.protect(db, s, inventory.VisitorChange{All: true}, false); err != nil {
+		return err
+	}
+	return db.AbortRouteEdit(e.ID)
+}
+
 // undoRouteEdit brings the old routes back. The startup file is one of steps, or
 // already the old one.
 func (m SiteManager) undoRouteEdit(db *inventory.Store, e inventory.RouteEdit, s site.Site, before routing.Config, steps ...routing.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	// First the files as they were. The old routes need them.
+	if _, err := m.protect(db, s, inventory.VisitorChange{All: true}, false); err != nil {
+		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
+	}
 	if s.Revision > 0 { // Otherwise there is no route yet.
 		var problems []error
 		for _, step := range steps {
@@ -211,7 +244,7 @@ func (m SiteManager) repairRouteEdit(ctx context.Context, db *inventory.Store, h
 	if err := m.repairEdit(ctx, db, h, e, busy); err != nil {
 		return err
 	}
-	return m.sweepCertificates(db)
+	return m.sweepRouteFiles(db)
 }
 
 func (m SiteManager) repairEdit(ctx context.Context, db *inventory.Store, h inventory.Server, e inventory.RouteEdit, busy ticketScope) error {

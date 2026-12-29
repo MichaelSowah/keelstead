@@ -91,7 +91,8 @@ func startRouting(tx *sql.Tx, id string, rules *site.Routing, code int) error {
 }
 
 // copyRouting gives a new staging copy the settings of its production site,
-// once. Names and certificates stay behind, because they belong to one site.
+// once. Names and certificates stay behind, because they belong to one site. So
+// do rules on addresses and Cloudflare. See StageRules.
 func copyRouting(tx *sql.Tx, version int, from, to string) error {
 	if version < RoutingSchemaVersion {
 		return nil
@@ -112,7 +113,8 @@ func copyRouting(tx *sql.Tx, version int, from, to string) error {
 	if err != nil {
 		return err
 	}
-	return startRouting(tx, to, rules, code)
+	own := rules.StageRules()
+	return startRouting(tx, to, &own, code)
 }
 
 // savedRouting is the part of a site archive that a single restore reads. The

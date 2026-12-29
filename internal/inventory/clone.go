@@ -31,10 +31,10 @@ PRAGMA user_version=17;`
 // CloneBaseline runs under the host writer lock. A retry for the same source
 // revision returns the original job. A check never advances the saved baseline.
 func (s *Store) CloneBaseline(prod site.Site, target string, expected int64, checkID string) (site.CloneBaseline, error) {
-	return s.clone(prod, target, expected, checkID, false)
+	return s.clone(prod, target, expected, checkID, false, nil)
 }
 
-func (s *Store) clone(prod site.Site, target string, expected int64, checkID string, allocate bool) (site.CloneBaseline, error) {
+func (s *Store) clone(prod site.Site, target string, expected int64, checkID string, allocate bool, key []byte) (site.CloneBaseline, error) {
 	var b site.CloneBaseline
 	if err := site.CheckCustomerDomain(target); err != nil {
 		return b, err
@@ -128,7 +128,7 @@ func (s *Store) clone(prod site.Site, target string, expected int64, checkID str
 			return b, site.ErrConflict
 		}
 		if allocate && bound == "" {
-			if err = s.bindStaging(tx, v, prod, b); err != nil {
+			if err = s.bindStaging(tx, v, prod, b, key); err != nil {
 				return b, err
 			}
 			return b, tx.Commit()

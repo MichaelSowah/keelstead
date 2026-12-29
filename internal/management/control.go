@@ -192,6 +192,8 @@ type Response struct {
 	Routing        *RoutingState         `json:",omitempty"`
 	RoutingDraft   *RoutingDraft         `json:",omitempty"`
 	RoutingVersion *RoutingVersionDetail `json:",omitempty"`
+	Protection     *ProtectionState      `json:",omitempty"`
+	Cloudflare     *CloudflareState      `json:",omitempty"`
 	// Problem is the row or field of a routing draft that a refusal is about.
 	Problem *RoutingProblem `json:",omitempty"`
 
@@ -246,7 +248,7 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	result := Response{Code: "incompatible"}
 	err = dec.Decode(&h)
 	limit := MaxFrame
-	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || h.Action == RoutingSaveAction) {
+	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || protectionAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
 	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece) {
 		limit = MaxSettingFrame

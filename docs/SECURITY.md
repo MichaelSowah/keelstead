@@ -232,6 +232,23 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **Old lines go every hour.** In the file in use Keelstead overwrites them with spaces, because Caddy keeps the file open. A full file goes when its newest line is too old. On a site that fills files slowly, a line can therefore stay up to twice the chosen days.
 - **A log that was turned off, or of a retired site,** goes when its last line is older than the days chosen before. Removing a retired site for good deletes its logs at once.
 
+### Site protection
+
+**New in v0.4.7.** Rules on who may open a site, for every site type and every name of a site. They run in Caddy before redirects and everything else. A private site needs none, because it is behind the sign-in of the dashboard. The dashboard and SSH are never behind these rules.
+
+- **The order is fixed.** IP and bot rules first, then **Cloudflare only**, **Bot filtering** and **Basic authentication**. An IP exception skips the last three and never a **Deny**. **Allow** for an address wins over a **Deny** for a wider network. **Allow** for a bot only skips bot filtering.
+- **Exceptions and Allow look only at the address that really connected.** With **Cloudflare only**, the address that Cloudflare reports in `CF-Connecting-IP` goes to the application and into the access log, and a **Deny** uses it too. It can keep somebody out and never lets anybody in. On every other site such a header changes nothing.
+- **Cloudflare only does not prove which account a visitor came through.** Anybody can send requests to your server through an own Cloudflare account. Cloudflare can also answer from its own cache without asking your server. Then no rule here runs.
+- **The networks of Cloudflare** come with Keelstead. While a site uses them, Keelstead reads `https://www.cloudflare.com/ips-v4` and `ips-v6` once a day. Nothing about the server is sent except its address. A new list is only used after you accept it, with the password when it adds networks.
+- **Bot filtering is polite, not strong.** It keeps out bots that give their real name.
+- **Passwords of visitors** have 12 characters or more. Keelstead keeps only a bcrypt hash, encrypted in the inventory and in a file that only root and Caddy can read. Between the review and the submission the hash is in the memory of the agent, and an accepted job carries it encrypted. The names stand in that file too, not in the Caddyfile that everybody on the server can read. Answers, jobs, the audit and logs hold no password and no hash.
+- **Wrong passwords.** A site compares one password at a time, so an attack slows down the sign-in of that site and no other site. An unknown name is refused without a comparison. Somebody who measures the time can find out which names exist. Nobody is locked out.
+- **The application never sees the password.** Caddy removes `Authorization` after the sign-in.
+- **Keelstead's own checks** pass with a secret that is new after each change of the rules and counts only from the server itself. Caddy removes it before the application. After each change Keelstead also asks without the secret. If the first rule that applies does not refuse, the change is taken back.
+- **If the protected files are lost,** Caddy keeps what it has read. It refuses to start or reload without them, so a site never opens by accident. `keelstead site reconcile` writes them again.
+- **An earlier version of the settings** brings back rules, never names or passwords. If it needs a password and nobody has one, it is refused.
+- **A staging copy** takes over names, passwords and bot filtering. Rules on addresses and **Cloudflare only** stay behind, because a copy answers only on the server.
+
 ### Saved commands
 
 **New in v0.4.4.** Saved commands run on production data without a password each time, so these rules hold.

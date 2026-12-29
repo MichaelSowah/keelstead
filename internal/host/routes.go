@@ -233,6 +233,10 @@ func (m SiteManager) publishAs(ctx context.Context, db *inventory.Store, s site.
 		}
 		return errors.Join(err, cleanup)
 	}
+	// Files that were lost must not stop the switch.
+	if _, err = m.protect(db, next, inventory.VisitorChange{All: true}, false); err != nil {
+		return errors.Join(err, m.abortSwitch(db, p, s, false))
+	}
 	if err = m.router.Install(ctx, before, after, false); err == nil {
 		err = m.verify(ctx, next)
 	} else if errors.Is(err, routing.ErrUntouched) {
@@ -346,6 +350,9 @@ func (m SiteManager) verify(ctx context.Context, s site.Site) error {
 	defer cancel()
 	for {
 		err := m.router.Verify(ctx, s)
+		if router, ok := m.router.(protectRouter); ok && err == nil {
+			err = router.VerifyProtection(ctx, s)
+		}
 		if err == nil {
 			return nil
 		}
@@ -444,7 +451,8 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 		}
 		defer func() { err = errors.Join(err, reconcileRequests(db, busy.Request, busy.WorkRequest)) }()
 		broken := m.repairCertificates(db)
-		defer func() { err = errors.Join(err, broken) }()
+		reload, unprotected := m.repairProtection(db)
+		defer func() { err = errors.Join(err, broken, unprotected) }()
 		if p, e := db.PendingRetirement(); e != nil {
 			return e
 		} else if p.ID != "" {
@@ -497,6 +505,9 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			return err
 		}
 		if p.ID == "" {
+			if reload { // The files were lost or damaged. A change of a route loads them itself.
+				defer func() { err = errors.Join(err, m.reloadProtection(ctx)) }()
+			}
 			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {

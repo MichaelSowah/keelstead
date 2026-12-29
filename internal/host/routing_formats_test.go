@@ -120,26 +120,25 @@ func TestRevertToOldFormatLoosens(t *testing.T) {
 	must(t, err)
 	want := []string{"Basic authentication off", "Cloudflare only off", "Deny removed or narrowed: 192.0.2.0/24"}
 	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
-		// Nothing can write the settings in use yet, so neither gets further.
 		p, err := m.routingPlan(t.Context(), db, s, agent.Binding{}, management.DeploymentPlan{Action: management.RoutingApply}, management.Selection{RoutingDraft: draft.Number})
-		if err == nil || !slices.Equal(p.Loosens, want) || !slices.Equal(management.Requires(p), []string{"password"}) {
+		if err != nil || !slices.Equal(p.Loosens, want) || !slices.Equal(management.Requires(p), []string{"password"}) {
 			t.Error("draft:", p.Loosens, err)
 		}
 		c, err := revertTo(db, s, 1)
-		if err == nil || !slices.Equal(c.Loosens, want) {
+		if err != nil || !slices.Equal(c.Loosens, want) {
 			t.Error("terminal:", c.Loosens, err)
 		}
 		return nil
 	}))
 }
 
-// Until something puts the new settings into use, no way in accepts them: not
-// the draft, not the review of one that is there already, and not
-// the terminal. Below schema 35 the answer is the command for the upgrade.
+// Without a name nobody could enter, so no way in accepts a login: not the draft,
+// not the review of one that is there already, and not the terminal. Below
+// schema 35 the answer is the command for the upgrade.
 func TestNewRoutingSettingsRefused(t *testing.T) {
 	for schema, want := range map[int]management.RoutingProblem{
 		34: {Code: "upgrade_required", Field: "basicAuth", Command: "keelstead inventory upgrade --to=35"},
-		35: {Code: "not_connected", Field: "basicAuth"},
+		35: {Code: "names_required", Field: "basicAuth"},
 	} {
 		m, lab, s := newDraftLabAt(t, schema)
 		state := lab.state(t, m, s.ID)

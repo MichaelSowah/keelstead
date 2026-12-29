@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/netip"
@@ -71,7 +72,9 @@ func (s *Store) AcceptCloudflareNetworks(networks []netip.Prefix) error {
 			return errors.New("invalid network in the list of Cloudflare")
 		}
 	}
-	_, err := s.db.Exec(`INSERT INTO cloudflare_networks(singleton,networks) VALUES(1,?)
+	return s.changeCredential(context.Background(), func(tx *sql.Tx) error { // Together with its request.
+		_, err := tx.Exec(`INSERT INTO cloudflare_networks(singleton,networks) VALUES(1,?)
  ON CONFLICT(singleton) DO UPDATE SET networks=excluded.networks,accepted_at=CURRENT_TIMESTAMP`, strings.Join(lines, "\n"))
-	return err
+		return err
+	})
 }

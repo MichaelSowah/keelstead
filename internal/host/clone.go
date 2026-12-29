@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -52,7 +53,12 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 	}
 	err = m.updateSite(targets(ctx, target), source, false, func(db *inventory.Store, prod site.Site) error {
 		var e error
-		stage, e = db.AllocateStaging(prod, target, id)
+		key, e := os.ReadFile(m.host.key())
+		if e != nil {
+			return e
+		}
+		defer clear(key)
+		stage, e = db.AllocateStaging(prod, target, id, key...)
 		if e != nil || stage.Revision != 0 || stage.Candidate.Open() {
 			return e
 		}

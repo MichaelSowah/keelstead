@@ -84,6 +84,9 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |
 | Imported certificates | `/etc/caddy/keelstead/.certificates/ID.crt` and `ID.key` | From v0.4.4. The folder is `root:caddy` with mode `0750`, a key `0640`. Every import has a new ID. Unused files are deleted |
+| Site protection | `/etc/caddy/keelstead/.protection/` | From v0.4.7. `root:caddy`, mode `0750`, files `0640`. For each protected site the names and password hashes of its visitors and the secret of Keelstead's own checks, and `cloudflare` with the networks in use. Written again from the inventory |
+| Sign-in of visitors | `/var/lib/caddy/keelstead-login.sock` | From v0.4.7, only while a site asks for a password. Caddy compares passwords behind this socket, one at a time for each site. Mode `0600`, user `caddy` |
+| Published networks | `/run/keelstead/cloudflare.json` | What Cloudflare published at the last daily comparison |
 | Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.
