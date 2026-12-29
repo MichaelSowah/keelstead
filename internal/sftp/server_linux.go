@@ -376,7 +376,7 @@ func shown(a Account) (bool, error) {
 func show(a Account) error {
 	for _, s := range a.Shares {
 		at := root(a.Name) + s.Path
-		if err := os.MkdirAll(at, 0755); err != nil {
+		if err := openFolders(runFolder, a.Name+s.Path); err != nil {
 			return err
 		}
 		if err := sitefiles.Show(s.Dir, s.Owner, a.UID, at); err != nil {

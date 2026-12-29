@@ -4,10 +4,35 @@
 package sftp
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// The agent runs with a strict umask, and the account must get into each of
+// these folders. A folder that was there keeps its mode.
+func TestOpenFolders(t *testing.T) {
+	// Umask is process-wide. Keep this test sequential.
+	defer syscall.Umask(syscall.Umask(0077))
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := openFolders(dir, "media/storage/app"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]os.FileMode{"": 0700, "media": 0755, "media/storage": 0755, "media/storage/app": 0755} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.IsDir() || info.Mode().Perm() != want {
+			t.Errorf("%q: %v %v", name, info.Mode(), err)
+		}
+	}
+}
 
 func TestLogins(t *testing.T) {
 	got := logins(`1767000000.100200 host sshd[10]: Accepted publickey for media from 10.0.0.1 port 1 ssh2: ED25519 SHA256:a

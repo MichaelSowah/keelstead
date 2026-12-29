@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -234,4 +235,23 @@ type Service interface {
 	Logins(ctx context.Context, since time.Time) (map[string]time.Time, error)
 	// Active says whether the service runs.
 	Active(context.Context) bool
+}
+
+// openFolders makes the folders of path in dir. The account must get into each
+// of them, and the umask of the agent would forbid that. A folder that is there
+// keeps its mode.
+func openFolders(dir, path string) error {
+	at := dir
+	for _, name := range strings.Split(strings.Trim(path, "/"), "/") {
+		at = filepath.Join(at, name)
+		if err := os.Mkdir(at, 0755); errors.Is(err, os.ErrExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := os.Chmod(at, 0755); err != nil {
+			return err
+		}
+	}
+	return nil
 }

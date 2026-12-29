@@ -31,9 +31,10 @@ esac
 export TMPDIR=/root KS_TEST_SFTP=1 KS_TEST_FILES_UNIT=1 KS_TEST_FILES_COUNT=${COUNT:-9999}
 state=/var/lib/ks-sftp-lab
 t(){ # program, tests. The last line of a run says PASS, also if all were skipped.
-  local log; log=$(mktemp)
+  local log mask=0077; log=$(mktemp) # The umask of the unit of the agent.
+  [[ $1 != sitefiles ]] || mask=0022  # The file helper sets its own.
   echo "== $1 $2"
-  timeout 900 "$here/$1.test" -test.count=1 -test.v -test.run "$2" >"$log" 2>&1 || { cat "$log"; exit 1; }
+  (umask $mask; exec timeout 900 "$here/$1.test" -test.count=1 -test.v -test.run "$2") >"$log" 2>&1 || { cat "$log"; exit 1; }
   # That one is a part of TestInstalledHelper and runs inside the unit.
   if grep -- '^--- SKIP' "$log" | grep -v TestInsideTheHelper; then echo 'FAILED: a test was left out'; exit 1; fi
   grep -E '^--- PASS| ms for |^PASS' "$log"; rm -f "$log"

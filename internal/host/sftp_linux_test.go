@@ -31,6 +31,7 @@ func TestSFTPServer(t *testing.T) {
 	_, err := run("", "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", dir+"/key")
 	must(t, err)
 	must(t, os.WriteFile(dir+"/photo.txt", []byte("photo"), 0644))
+	must(t, os.Chmod(dir+"/photo.txt", 0644)) // Also with a strict umask. The client sends this mode.
 	options := []string{"-F", "/dev/null", "-i", dir + "/key", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", "-P", "2222"}
 	client := func(lines string) (string, error) {
 		return run(lines+"\n", "sftp", append(append([]string{"-b", "-"}, options...), "ks-media@127.0.0.1")...)
