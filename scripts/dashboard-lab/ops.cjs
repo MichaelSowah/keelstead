@@ -487,7 +487,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await open(0,'#logs')
   await p.locator('.logFilters').getByRole('combobox').first().click()
   await p.getByRole('option',{name:'Cron jobs',exact:true}).click()
-  await p.locator('.logs').getByText('[Report] <i>No recipients</i>').waitFor()
+  await p.locator('.logs').getByText('[Report] <i>No recipients</i>').first().waitFor()
   await check('ops-cron-logs')
   await open(1,'#workers-cron')
   await (await card('cron-jobs')).getByText('Jobs start again at 2026-12-28 14:05 UTC.',{exact:false}).waitFor()

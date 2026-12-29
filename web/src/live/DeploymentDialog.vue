@@ -340,7 +340,7 @@ async function submit() {
       ...(files.value==='Private copy' ? ['Uploads are still empty. Stop production before copying.'] : []),
       ...(lifetime.value!=='Manual' ? ['Retirement is still manual. Choose '+lifetime.value+' to enroll.'] : [])
     ].join(' ')
-    if (given) model.dropFiles()
+    if (given || model.image && selection.digest === model.image) model.dropFiles()
     model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
@@ -376,7 +376,7 @@ onMounted(async () => {
     origins.value = sources.origins.map(o => o.url)
     sourcesReady.value = true
     if (action === 'launch') {
-      if (stage && site.container && !site.rev) value.value = site.sourceDigest || ''
+      if (stage && site.container) value.value = site.rev ? model.image || '' : site.sourceDigest || ''
       if (site.container && !approved.value) problem.value = 'Approve a repository first.'
       if (!site.container && !origins.value.length) problem.value = 'Approve an origin first.'
     }

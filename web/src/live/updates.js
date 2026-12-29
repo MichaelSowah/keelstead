@@ -69,7 +69,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   const acting = new Set()
   const flow = reactive({
     plan: null, view: null, job: '', from: '', problem: '', retry: '', busy: false, origin: 'Overview',
-    deploy, choose, migrationNote, image: imageLookup(c), command: setupUpgrade,
+    deploy, stage, choose, migrationNote, image: imageLookup(c), command: setupUpgrade,
     // Labels and migrations need the newer saved data on the server.
     get full() { return s.setup?.ready === true }, results: {}, recent: { site: '', items: [] }
   })
@@ -301,6 +301,34 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     while (read === undefined && !signal.aborted)
     return read
   }
+  // The digest that a tag means now. Another repository is a problem of the form.
+  async function imageNow(plan, image, signal) {
+    const found = await flow.image.resolve(image, signal)
+    if (found.repository === plan.repository) return found.digest
+    plan.error = 'This site only runs images from ' + plan.repository + '.'
+  }
+  // Try in staging, for an image. It sends nothing: the review of the staging
+  // copy does. The files of a site come with their own check.
+  async function stage() {
+    const plan = flow.plan
+    if (!plan || plan.project || flow.busy) return
+    const { digest, image, error } = releaseDigest(plan.source, plan.repository)
+    plan.error = error || servingChoice(plan.serving).error || ''
+    if (plan.error) return
+    flow.busy = true
+    const flight = new AbortController()
+    const stop = watch(() => [s.login, s.area, s.sid], () => flight.abort(), { flush: 'sync' })
+    try {
+      const resolved = image ? await imageNow(plan, image, flight.signal) : digest
+      stop()
+      if (resolved && !flight.signal.aborted) await s.projects.tryInStaging(plan.a, { image: resolved }, plan.serving)
+    } catch (e) {
+      if (!flight.signal.aborted) plan.error = reason(e)
+    } finally {
+      stop()
+      flow.busy = false
+    }
+  }
   async function deploy({ password: entered } = {}) {
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
@@ -338,11 +366,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         if (!read) return (plan.error = unread('writable folders'))
       }
       let resolved = digest
-      if (image && !plan.retry) {
-        const found = await flow.image.resolve(image, flight.signal)
-        if (found.repository !== plan.repository) return (plan.error = 'This site only runs images from ' + plan.repository + '.')
-        resolved = found.digest
-      }
+      if (image && !plan.retry && !(resolved = await imageNow(plan, image, flight.signal))) return
       const password = plan.password || entered || ''
       plan.password = ''
       const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id } : { digest: resolved }), ...(label && { label }), ...serving.values,

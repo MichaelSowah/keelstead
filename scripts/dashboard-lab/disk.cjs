@@ -255,6 +255,23 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   const staging = '/environments/11111111-1111-4111-8111-000000000013'
   await p.goto(base+staging+'#settings')
   const browse = p.locator('.domainSettings').getByRole('button',{name:'Browse directory'})
+  // The complete run leaves a candidate here. While one waits, no other folder
+  // can be chosen.
+  const waiting = p.getByText('Candidate saved',{exact:true})
+  await waiting.or(p.locator('.domainSettings button:enabled',{hasText:'Browse directory'})).first().waitFor()
+  if (await waiting.count()) {
+    assert(await browse.isDisabled())
+    await p.getByText('Test the private candidate, or discard it in Deployments, before choosing another folder.').waitFor()
+    await p.getByRole('tab',{name:'Deployments',exact:true}).click()
+    await button('Discard candidate').click()
+    await button('Staging · Discard candidate',dialog()).click()
+    await dialog().getByText(/Succeeded/).first().waitFor({timeout:12000})
+    await done()
+    await p.goto('about:blank')
+    await p.goto(base+staging+'#settings')
+    await browse.waitFor()
+    assert.equal(await waiting.count(),0)
+  }
   await browse.click()
   await box.locator('.pickerBar').waitFor()
   const count = report.writes.filter(path=>!path.includes('/disk/')).length

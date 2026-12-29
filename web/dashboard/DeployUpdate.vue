@@ -50,6 +50,7 @@ function stage() {
     if(r&&!plan.project.locked&&a.ops?.folders)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version})
     return
   }
+  if(s.live)return flow.stage()
   if(plan.kind==='image' && !s.access.allowed(plan.source))return
   clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'')
 }
@@ -168,9 +169,8 @@ function stage() {
         <UButton type="submit" class="primary" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project || !!databaseIssue || servingInvalid" :title="s.live && !plan.project ? 'Not connected yet' : databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
-          <span v-if="s.live && !plan.project">· Not connected yet</span>
         </UButton>
       </div>
       </template>
