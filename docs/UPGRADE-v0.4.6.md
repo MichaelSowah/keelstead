@@ -56,6 +56,8 @@ Follow [Inventory schema 34](CLI.md#inventory-schema-34). Pause dispatch, take a
 keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"
 ```
 
+If management is on and writes to the queue at that moment, the command waits up to five seconds for it. [What to do if it still refuses](CLI.md#recover-an-interrupted-sqlite-write).
+
 Check the server, backup and date before you type `yes`. Afterwards run `keelstead doctor`, compare every site with your record and take a new full backup. Resume dispatch if it was running before. If the command is interrupted, the inventory is either complete at 33 or complete at 34. Run it again to see which.
 
 The upgrade adds five tables and one line in the audit of retired sites. Four tables are empty. The fifth is the list of CI keys, see below. No site restarts, Caddy does not reload, and nothing changes in the SSH file.

@@ -25,6 +25,43 @@ def schemas():
     return found
 
 
+class Writing:
+    """Another program writes to the queue again and again, one second each. The
+    first write goes on already when the block begins. Every one is taken back."""
+
+    def __enter__(self):
+        self.ended, self.writes, self.failed, ready = threading.Event(), 0, [], threading.Event()
+        self.thread = threading.Thread(target=self.write, args=(ready,))
+        self.begun = time.time()
+        self.thread.start()
+        assert ready.wait(20) and not self.failed, self.failed
+        return self
+
+    def write(self, ready):
+        db = sqlite3.connect('/var/lib/keelstead/queue.db', timeout=20, isolation_level=None)
+        try:
+            while not self.ended.is_set():
+                db.execute('begin immediate')
+                db.execute('update control set paused=1-paused')
+                assert os.path.exists('/var/lib/keelstead/queue.db-journal')
+                ready.set()
+                time.sleep(1)
+                db.execute('rollback')
+                self.writes += 1
+                time.sleep(.2)
+        except Exception as e:
+            self.failed.append(repr(e))
+            ready.set()
+        finally:
+            db.close()
+
+    def __exit__(self, failed, *_):
+        self.ended.set()
+        self.thread.join()
+        assert failed or not self.failed and self.writes > 1, (self.failed, self.writes)
+        print('the queue was written %d times in %.1f seconds' % (self.writes, time.time() - self.begun))
+
+
 def main():
     arrange()
     begin(schema=30)
@@ -77,12 +114,12 @@ def main():
     ks('agent', 'pause')
     bid = field(ks('backup', 'create'), 'Backup')
     refused('keelstead inventory upgrade --to=31', 'inventory', 'upgrade', '--to=32', '--backup=' + bid)
-    saved_data(31)
+    saved_data(31, Writing())
     ks('agent', 'resume')
     assert schemas()[0] == 31 and port('shop.test') == (8080, 2)
     web.protect()
     assert schemas() == [31, 7], schemas()
-    ok('the one-way upgrade to inventory 31, then queue 7 with the first use of two-factor login')
+    ok('the one-way upgrade to inventory 31 while something writes to the queue, then queue 7 with the first use of two-factor login')
 
     # A person installs the earlier release again, against the guide.
     ks('agent', 'pause')
@@ -128,12 +165,12 @@ def main():
     status, page = web.call('GET', routing)
     assert status == 200 and page['refusal'] == 'needs_32' and page['upgrade'].startswith('keelstead inventory upgrade --to=32'), (status, page)
     ks('agent', 'pause')
-    saved_data(32)
+    saved_data(32, Writing())
     ks('agent', 'resume')
     assert schemas() == [32, 7], schemas()
     one_story(web, 'shop.test', (9000, '/up', 288, 20))
     assert [c['id'] for c in web.credentials()] == [login] and web.call('GET', 'session')[1]['twoFactor']
-    ok('the one-way upgrade to inventory 32: the ports, the limits, the login and two-factor login stay')
+    ok('the one-way upgrade to inventory 32 while something writes to the queue: the ports, the limits, the login and two-factor login stay')
 
     # A rule may cover the health path of another version, and then that one waits.
     web.act('runtime', env, {'port': 8080, 'healthPath': '/', 'restart': True})

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of sites.sh only.
+import contextlib
 import gzip
 import hashlib
 import http.client
@@ -669,10 +670,12 @@ def upgrade():
     return site
 
 
-def saved_data(to=29):
+def saved_data(to=29, beside=contextlib.nullcontext()):
+    """beside is what goes on during the command itself."""
     bid = field(ks('backup', 'create'), 'Backup')
     ks('backup', 'verify', bid)
-    out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
+    with beside:
+        out = confirm('inventory', 'upgrade', '--to=%d' % to, '--backup=' + bid)
     assert 'schema %d' % to in out, out
     if to >= 33:
         archives()
