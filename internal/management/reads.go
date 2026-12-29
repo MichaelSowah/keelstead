@@ -418,6 +418,8 @@ type AuditEvent struct {
 	Count    int    `json:"count"`
 	// Fingerprint names the key of CI that the event is about.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Account names the SFTP account that the event is about.
+	Account string `json:"account,omitempty"`
 }
 
 // AuditEvents are the event codes the audit read returns.
@@ -470,6 +472,10 @@ var AuditEvents = map[string]bool{
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
 	"ci.install": true, "ci.remove": true, "ci.key": true,
+	"sftp-add.accepted": true, "sftp-add.transition": true,
+	"sftp-key.accepted": true, "sftp-key.transition": true,
+	"sftp-on.accepted": true, "sftp-on.transition": true,
+	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
@@ -869,7 +875,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

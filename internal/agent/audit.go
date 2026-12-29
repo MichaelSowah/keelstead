@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -91,13 +92,21 @@ type auditRow struct {
 	Count    int    `json:"count,omitempty"`
 	// Fingerprint names a key of CI, as the page shows it.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Account names an SFTP account.
+	Account string `json:"account,omitempty"`
 }
 
-// name takes the key out of the column for the request. Entries about a key of
-// CI keep its fingerprint there, which no ID of a request looks like.
+// sftpEntry stands before the name of an SFTP account in the column for the
+// request, so it cannot be taken for an ID.
+const sftpEntry = "sftp:"
+
+// name takes the key or the account out of the column for the request. Entries
+// about a key of CI keep its fingerprint there, which no ID of a request looks like.
 func (r *auditRow) name() {
 	if site.Fingerprint(r.Request) {
 		r.Fingerprint, r.Request = sshkeys.Display(r.Request), r.Job
+	} else if name, ok := strings.CutPrefix(r.Request, sftpEntry); ok {
+		r.Account, r.Request = name, r.Job
 	}
 }
 
@@ -186,7 +195,7 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 			return nil, err
 		}
 		r.name()
-		e.Job, e.Fingerprint = r.Request, r.Fingerprint
+		e.Job, e.Fingerprint, e.Account = r.Request, r.Fingerprint, r.Account
 		if !management.AuditEvents[e.Event] || len(out) == limit {
 			continue
 		}

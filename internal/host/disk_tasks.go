@@ -45,6 +45,8 @@ type siteDisks struct {
 	base    context.Context
 	works   chan struct{}
 	pending sync.WaitGroup
+	sftp    sftpState
+	wake    chan struct{} // See wakeSFTP.
 }
 
 type diskHold struct{ site, reason string }
@@ -70,7 +72,7 @@ type diskUpload struct {
 var allDisks sync.Map
 
 func (m SiteManager) disks() *siteDisks {
-	v, _ := allDisks.LoadOrStore(m.host.sites, &siteDisks{base: context.Background(), works: make(chan struct{}, 2)})
+	v, _ := allDisks.LoadOrStore(m.host.sites, &siteDisks{base: context.Background(), works: make(chan struct{}, 2), wake: make(chan struct{}, 1)})
 	return v.(*siteDisks)
 }
 
@@ -130,6 +132,9 @@ func (m SiteManager) holdFiles(ctx context.Context, reason string, sites ...site
 	ctx, cancel := context.WithTimeout(ctx, holdTime)
 	defer cancel()
 	d := m.disks()
+	if reason != holdWork {
+		undo = append(undo, m.wakeSFTP) // This runs last, when the files are free.
+	}
 	for _, s := range sites {
 		h := &diskHold{s.ID, reason}
 		d.mu.Lock()
@@ -152,6 +157,11 @@ func (m SiteManager) holdFiles(ctx context.Context, reason string, sites ...site
 			case <-ctx.Done():
 				return nil, errFilesBusy
 			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		if reason != holdWork {
+			if err = m.endSFTP(ctx, s); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -751,6 +761,7 @@ func (m SiteManager) settleDisks(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
+	defer m.wakeSFTP() // It may have waited in vain for one of them.
 	for _, s := range sites {
 		if ctx.Err() != nil {
 			return
@@ -759,7 +770,12 @@ func (m SiteManager) settleDisks(ctx context.Context, now time.Time) {
 		if err != nil {
 			continue
 		}
-		if unix.Flock(descriptor(f), unix.LOCK_EX|unix.LOCK_NB) == nil {
+		err = unix.Flock(descriptor(f), unix.LOCK_EX|unix.LOCK_NB)
+		for n := 0; err != nil && n < 40; n++ {
+			time.Sleep(50 * time.Millisecond) // syncSFTP needs only a moment.
+			err = unix.Flock(descriptor(f), unix.LOCK_EX|unix.LOCK_NB)
+		}
+		if err == nil {
 			_ = m.settleTrash(ctx, s, now)
 		}
 		f.Close()

@@ -96,6 +96,9 @@ func (s *Store) ImportProtection(item, source site.Site, raw, oldKey, newKey []b
 			return nil, err
 		}
 	}
+	if err = s.leaveOutSFTP(tx, item.ID, left); err != nil {
+		return nil, err
+	}
 	return left, tx.Commit()
 }
 

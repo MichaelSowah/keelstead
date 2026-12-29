@@ -227,6 +227,11 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 	if err != nil {
 		return nil, nil, err
 	}
+	users, err := x.accounts(p.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	actions = append(actions, users...)
 	z := purgeFiles{digests: files, site: &p.RetirementPreview, proof: state.Sequence == 0 && !state.Waived}
 	if err = z.scanRoots(ctx, l, p.Application, state); err != nil {
 		return nil, nil, err
@@ -247,7 +252,7 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 }
 
 // purgeKinds are the resources that a plan searches for on the server.
-var purgeKinds = []string{"uploads", "static", "database", "role", "hba", "schedule", "trash"}
+var purgeKinds = []string{"uploads", "static", "database", "role", "hba", "schedule", "trash", "sftp_user"}
 
 // An interrupted effect may have finished before the verified checkpoint.
 // Only the single started resource may be absent. Every later fingerprint

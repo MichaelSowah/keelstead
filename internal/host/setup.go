@@ -26,6 +26,7 @@ import (
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/sftp"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sitefiles"
 	"github.com/keelstead/keelstead/internal/sshkeys"
@@ -48,6 +49,8 @@ type siteTools struct {
 	archives func(context.Context) (io.ReadWriteCloser, error)
 	// files works in place of the helper for the files of a site.
 	files func(...sitefiles.Place) (*sitefiles.Session, error)
+	// sftp works in place of the second SSH service.
+	sftp sftp.Service
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools

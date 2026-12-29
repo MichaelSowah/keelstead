@@ -79,6 +79,8 @@ type Selection struct {
 	CronJob string     `json:"jobId,omitempty"`
 	// The CI key that gets its right back, by its fingerprint.
 	CIKey string `json:"keyId,omitempty"`
+	// The SFTP account to add, to change or to turn on again.
+	SFTP *SFTPInput `json:"sftp,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -314,6 +316,8 @@ type DeploymentPlan struct {
 	Staging      bool `json:"stagingOutdated,omitempty"`
 	// The key of a site's CI that gets its right back.
 	CIKey *CIReview `json:"ciKey,omitempty"`
+	// The SFTP account that gets a right.
+	SFTP *SFTPReview `json:"sftp,omitempty"`
 	// Older backups still hold the imported key that this change deletes.
 	KeyInBackups bool `json:"keyInBackups,omitempty"`
 }
@@ -406,7 +410,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
 		domain = false
 	case RoutingApply:
 		domain, password = false, len(p.Loosens) > 0
@@ -451,7 +455,7 @@ func CodeWhileOn(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -659,6 +663,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("keyId") && site.Fingerprint(in.CIKey)
 	case CICommandsOn:
 		ok = true
+	case AddSFTP, ChangeSFTP, StartSFTP:
+		if ok = take("sftp"); ok {
+			in.SFTP, ok = selectedSFTP(op, raw)
+		}
 	case "uploads-enable":
 		ok = true
 	case RoutingApply:

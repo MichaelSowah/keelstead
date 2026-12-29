@@ -21,7 +21,7 @@ func TestPurgeKindsNobodySearches(t *testing.T) {
 	for kind, known := range map[string]bool{
 		"uploads": true, "static": true, "database": true, "role": true, "hba": true, "schedule": true,
 		// Whoever adds one searches for the resource and adds the kind to purgeKinds.
-		"trash": true, "sftp_user": false, "future": false,
+		"trash": true, "sftp_user": true, "future": false,
 	} {
 		state := inventory.PurgeState{Steps: []inventory.PurgeStep{step(kind), step("inventory")}, Count: 2}
 		if _, err := alignActions(state, last); err == nil {

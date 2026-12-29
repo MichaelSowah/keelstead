@@ -291,6 +291,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CIAccess)
 		case CIKeysRead:
 			_ = enc.Encode(res.CIKeys)
+		case SFTPRead:
+			_ = enc.Encode(res.SFTP)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -368,6 +370,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "credential_refused", "credential_exists":
 				status = http.StatusConflict
 			case CIUpgradeNeeded, CIAddressChanged, "stopped_key", "key_known", "key_missing", "key_not_waiting", "too_many_waiting", "too_many_keys":
+				status = http.StatusConflict
+			case "username_taken", "too_many_accounts", "account_missing", "no_folder", "sftp_missing", "sftp_port_taken", "sftp_failed":
 				status = http.StatusConflict
 			default:
 				res.Code = "unavailable"

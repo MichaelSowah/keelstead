@@ -279,6 +279,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if ciPaths[name] != "" {
 			verb = ciPaths[name]
+		} else if sftpPaths[name] != "" {
+			verb = sftpPaths[name]
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -302,7 +304,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || DirectCIAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -367,6 +369,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 	} else if DirectCIAction(op) {
 		if _, ok := ParseCI(op, data); !ok {
+			return
+		}
+	} else if DirectSFTPAction(op) {
+		if _, ok := ParseSFTP(op, data); !ok {
 			return
 		}
 	} else if op == RoutingSaveAction {

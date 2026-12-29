@@ -517,8 +517,14 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
 	}
+	about := ""
 	if input.Operation == management.AllowCI {
-		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event='ci-allow.accepted'", input.Selection.CIKey, v.Job); err != nil {
+		about = input.Selection.CIKey
+	} else if management.SFTPAction(input.Operation) {
+		about = sftpEntry + input.Selection.SFTP.Username
+	}
+	if about != "" {
+		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event=?", about, v.Job, input.Operation+".accepted"); err != nil {
 			return empty, err
 		}
 	}

@@ -187,6 +187,7 @@ type Response struct {
 	CronRun        *CronRun          `json:",omitempty"`
 	CIAccess       *CIAccess         `json:",omitempty"`
 	CIKeys         *CIKeyList        `json:",omitempty"`
+	SFTP           *SFTPAccess       `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`

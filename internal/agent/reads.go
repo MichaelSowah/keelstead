@@ -200,6 +200,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Code = r.Action
 	case management.CIAccessRead, management.CIKeysRead:
 		res, err = a.ciRead(ctx, r)
+	case management.SFTPRead:
+		res, err = a.sftpRead(ctx, r.Target)
 	case "commands":
 		res.Commands, err = commandState(ctx, reader, r.Target)
 	case "folders":
