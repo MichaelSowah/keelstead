@@ -80,6 +80,19 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
     await p.unroute(databases,answer)
   }
   await form(0)
+  // Try in staging opens the review of the copy with this image. A new release
+  // is sent only from there.
+  const deployed = report.writes.filter(path => !path.endsWith('/lookup')).length
+  await image.fill(repo+':2.0')
+  await click('Try in staging')
+  await dialog().getByText('stage.northline.test').first().waitFor()
+  await p.waitForFunction(() => /^sha256:[a-f0-9]{64}$/.test(document.querySelector('.dialog input[placeholder^="sha256"]')?.value))
+  await sizes('update-try-in-staging',async()=>{})
+  assert.equal(report.writes.filter(path => !path.endsWith('/lookup')).length,deployed)
+  await dialog().getByRole('button',{name:'Review',exact:true}).click()
+  await dialog().getByText('Digest',{exact:true}).waitFor()
+  await dialog().getByRole('button',{name:'Cancel',exact:true}).click()
+  await form(0)
   // One click: a review and one submission. Progress stays on this page.
   let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
   await image.fill(repo+'@'+digest)

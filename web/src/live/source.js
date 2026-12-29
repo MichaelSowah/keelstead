@@ -30,7 +30,7 @@ import { updateView } from '../update'
 import { ciPage } from './ci.js'
 import { keepOps, siteOps } from './ops.js'
 import { sitePhp } from './php.js'
-import { chosenFiles, forgetFiles, stagingFiles } from './staging.js'
+import { chosenFiles, chosenImage, forgetFiles, stagingFiles } from './staging.js'
 import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -519,8 +519,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const action = site.staging ? 'stage-' + verb : verb
     const production = site.staging ? site.stagingOf?.id || curr.value?.id : ''
     const files = verb === 'launch' && production ? chosenFiles(production) : null
+    const image = verb === 'launch' && production ? chosenImage(production) : ''
     open({
-    kind: 'deployment', action, site, candidate, production, files, path, serving, title: jobName({ operation: action }),
+    kind: 'deployment', action, site, candidate, production, files, image, path, serving, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure, access: s.access, dropFiles: () => forgetFiles(production), source: () => curr.value?.ops?.source,
     accepted: trackAction
     })
