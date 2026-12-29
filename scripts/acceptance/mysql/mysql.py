@@ -259,7 +259,11 @@ def cut(word, wait=0):
                 continue
     os.close(fd)
     os.waitpid(child, 0)
-    assert not mysqlds(word), mysqlds(word)
+    # A killed server stays in the list for a few milliseconds.
+    end = time.time() + 10
+    while mysqlds(word):
+        assert time.time() < end, mysqlds(word)
+        time.sleep(.01)
 
 
 def stopped(text):
