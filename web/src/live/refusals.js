@@ -1,5 +1,6 @@
 // Why the server refused a review or a submission.
 import { dataMessages } from '../dataMessages'
+import { fileMessages } from '../fileMessages'
 import { folderRefusals } from '../folders'
 import { sharedMessages, siteMessages } from '../siteMessages'
 
@@ -13,6 +14,7 @@ export const refusal = (e, action) => {
 export const errors = {
   ...sharedMessages,
   ...folderRefusals,
+  ...fileMessages,
   ...dataMessages,
   database_exists:'This database already exists or its setup details have changed. Refresh the Database tab.',
   setup_pending:'This site’s setup is not finished. Choose Continue on the site to finish it.',

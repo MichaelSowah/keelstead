@@ -30,12 +30,19 @@ var approvedRequirements = map[string]string{
 	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
+	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
+	"folders-save": "", "folder-delete": "password",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	// v0.4.4: a new main name restarts the site, and an import brings a key.
 	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
 	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
-	"env-set": "password", "env-unset": "password",
+	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
+	// secret. Removing one also asks for a code while two-factor login is on.
+	"access-add": "password code", "access-replace": "password code", "access-remove": "password",
+	// The source decides whose code runs here.
+	"source-save": "password",
+	"env-set":     "password", "env-unset": "password",
 	// It asks for the password when the command is your own.
 	"worker-save":   "",
 	"worker-enable": "", "worker-disable": "", "worker-scale": "", "scheduler-enable": "", "scheduler-disable": "",

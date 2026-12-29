@@ -39,6 +39,20 @@ Two limits to know:
 - **HTTP/1.1 is not fully covered.** Browsers use HTTP/2 or later on an HTTPS site, and those visitors are kept. A new HTTP/1.1 connection, for example from a webhook or a monitor, can still be dropped while Caddy reloads.
 - **It applies to every program on the server,** not only to Caddy. It matters where several listeners share one port. Linux then moves waiting connections from a listener that closes to another one, and its documentation warns that this may crash a program if the two have different settings. If the server runs other services that share a port, check that their listeners are set up alike before you apply it.
 
+## Upgrading to v0.4.5
+
+Keelstead installs the Composer packages of PHP projects. That needs the Composer program of the release package and network rules of its own. Without them everything else keeps working, `keelstead doctor` warns, and only Composer is refused. In the unpacked package:
+
+```bash
+sha256sum -c SHA256SUMS
+install -D -m 0644 composer.phar /usr/local/lib/keelstead/composer.phar
+keelstead network protect
+keelstead network protect --apply
+keelstead doctor
+```
+
+This writes `/etc/keelstead-composer.nft` and `keelstead-composer.service`. The rules of the sites stay as they are, and nothing restarts. The new service also loads the rules of the sites again after a restart or reload of `nftables.service`. Until you run this, `keelstead doctor` warns. Repeat the first `install` with every release that brings another Composer: Keelstead accepts only the exact file of its own release.
+
 ## Upgrading a v0.1.6 test host
 
 Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.
@@ -79,14 +93,15 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.4.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.5.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.4.4-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.4.5-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
+ssh "$TARGET" 'cd keelstead-package && install -D -m 0644 composer.phar /usr/local/lib/keelstead/composer.phar'
 ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
 ```
 
@@ -109,6 +124,8 @@ Compare the checksums before continuing. On a fresh host, put the binary on the 
 ssh "$TARGET" 'test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead.new /usr/local/bin/keelstead'
 ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
 ```
+
+To install Composer packages for PHP projects, also copy `composer.phar` to `/usr/local/lib/keelstead/`, owned by root. [This file](../internal/composer/program.json) names its version, address and SHA-256.
 
 The preview checks the OS, installation prerequisites, known packages and paths, and local TCP listeners on ports 80, 443, 2019, 5432 and 8080. It does not write a journal, fetch keys, run APT or start services. APT resolves exact package versions and dependency upgrades during installation. Package removals are disabled. Use a clean VM if existing software is detected.
 
@@ -157,10 +174,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 32. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login) and [cron jobs](CLI.md#cron-jobs) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 33. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs) and [PHP sites from files](CLI.md#inventory-schema-33) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.4.4.** Older programs refuse inventory 32. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md) and then [to v0.4.4](UPGRADE-v0.4.4.md).
+- **A new server cannot run a release older than v0.4.5.** Older programs refuse inventory 33. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md) and then [to v0.4.5](UPGRADE-v0.4.5.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
@@ -210,8 +227,9 @@ systemd-sysusers /etc/sysusers.d/keelstead-api.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/keelstead-api.conf
 install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
 install -m 0644 keelstead-password.socket keelstead-password@.service /etc/systemd/system/
+install -m 0644 keelstead-archive.socket keelstead-archive@.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now keelstead-password.socket
+systemctl enable --now keelstead-password.socket keelstead-archive.socket
 keelstead agent status
 keelstead doctor
 # First setup only, from an interactive root terminal
@@ -219,7 +237,7 @@ keelstead operator create
 keelstead api enable
 ```
 
-Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
 
 ### Reach the probe from a workstation
 

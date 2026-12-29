@@ -39,6 +39,8 @@ type PromotionPlan struct {
 	Removed *management.Served `json:",omitempty"`
 	// Commands are the saved ones of production, which run in this promotion.
 	Commands management.CommandReview `json:",omitzero"`
+	// Files are the saved folders and file commands of production.
+	Files nextSettings `json:",omitzero"`
 }
 
 // Promote previews when Confirm is empty. Each invocation independently
@@ -109,7 +111,15 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		p.Target = site.Candidate{Image: st.Active.Image, ReleaseID: st.Active.ReleaseID, Runtime: st.Active.Runtime}
 	}
 	// Production receives the folder and files that staging tested.
-	p.Target.Folder, p.Target.Files = st.Active.Folder, st.Active.Files
+	p.Target.Folder, p.Target.Files, p.Target.Tree = st.Active.Folder, st.Active.Files, st.Active.Tree.Choice()
+	if p.Target.FromFiles() {
+		// The folders and commands are those that production saved.
+		var err error
+		if p.Files, err = nextFiles(db, prod); err != nil {
+			return err
+		}
+		p.Target.Tree = p.Files.of(p.Target.Tree)
+	}
 	// The port and health path that staging tested go with it. The same image
 	// on another port is something else to put online.
 	if st.Port != prod.Port || st.Health != prod.Health {
@@ -194,7 +204,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		return err
 	}
 	for i, change := range p.Migrations.Pending {
-		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i]}
+		opt := RunOptions{Migration: true, BackupConfirmed: true, MigrationID: change.Name, Image: stage.Active.Image, Folder: &change.Folder, Args: o.Commands[i], version: &p.Target}
 		code, e := m.runLocked(ctx, db, prod, opt, io.Discard)
 		if e != nil {
 			return fmt.Errorf("migration %s: %w", change.Name, e)
@@ -227,7 +237,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		}()
 	}
 	unlimited := ctx // Saved commands have their own limits.
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
 	if stage.Bundle(stage.Active) != "" {
 		if err = m.copySnapshot(ctx, stage, prod); err != nil {
@@ -237,15 +247,15 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	binding := inventory.Promotion{Stage: stage, BackupID: receipt.ID, Confirmation: p.Confirmation, Schema: o.Schema}
 	prod.Candidate, err = db.BeginPromotion(prod, p.Target, binding)
 	if err != nil {
-		return err
+		return savedRefusal(err)
 	}
 	if !prod.Direct() {
 		prod.Candidate, err = m.launch(ctx, db, d, prod, stage.Active.Runtime)
 		if err != nil {
 			return err
 		}
-		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || prod.Candidate.Runtime != stage.Active.Runtime {
-			return errors.Join(errors.New("production runtime differs from the staged release"), removeCandidate(db, d, prod, "failed"))
+		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || !prod.Candidate.SameCode(stage.Active) || prod.Candidate.Runtime != stage.Active.Runtime {
+			return errors.Join(errors.New("production runtime differs from the staged release"), m.removeCandidate(db, d, prod, "failed"))
 		}
 	}
 	if err = m.checkPair(ctx, db, p, d); err == nil {
@@ -257,7 +267,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 	}
 	if err != nil && commands != nil {
 		// Without its deploy commands this release can never go online.
-		return errors.Join(err, removeCandidate(db, d, prod, "failed"))
+		return errors.Join(err, m.removeCandidate(db, d, prod, "failed"))
 	}
 	if commands != nil {
 		if err = commands.promoted(unlimited, d, prod); err != nil {
@@ -312,6 +322,17 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 	}
 	if e = plan.selectRelease(db, o.Upstream); e != nil {
 		return e
+	}
+	if plan.Target.FromFiles() {
+		if e = m.fits(plan.Target.Tree.Files, plan.Files.folders(), plan.Target.Folder); e != nil {
+			return e
+		}
+		if o.Confirm != "" {
+			// Before the backup. The review has no time to read every file.
+			if e = (newFiles{tree: plan.Target.Tree}).verified(ctx, m); e != nil {
+				return e
+			}
+		}
 	}
 	if plan.Commands, e = reviewPromotion(db, prod, stage, plan.Target); e != nil {
 		return e

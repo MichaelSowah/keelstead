@@ -90,8 +90,9 @@ func (m SiteManager) planVersion(db *inventory.Store, s, running site.Site, cand
 
 // reviewCommands adds the saved commands to the review of a deployment, and
 // refuses what could not run. It returns the set, which is empty if there is
-// nothing to run or to leave out.
-func reviewCommands(db *inventory.Store, s site.Site, p *management.DeploymentPlan, omit []int) (inventory.SavedCommands, error) {
+// nothing to run or to leave out. Next is the version that they would run in,
+// and stage the copy that a promotion takes it from.
+func reviewCommands(db *inventory.Store, s site.Site, next site.Candidate, stage string, p *management.DeploymentPlan, omit []int) (inventory.SavedCommands, error) {
 	set, err := db.Commands(s.ID)
 	if err != nil {
 		return set, err
@@ -110,6 +111,14 @@ func reviewCommands(db *inventory.Store, s site.Site, p *management.DeploymentPl
 	}
 	if runs := listCommands(p, set, list, omit); runs && !set.Approved {
 		return set, errUnapproved
+	}
+	finished, err := db.FinishedCommands(s, next, stage, list)
+	if err != nil {
+		return set, err
+	}
+	for i := range p.Commands {
+		c := &p.Commands[i]
+		c.Finished = !c.File && slices.Contains(finished, c.Position)
 	}
 	if !migrates(*p) {
 		return set, nil
@@ -144,7 +153,7 @@ func listCommands(p *management.DeploymentPlan, set inventory.SavedCommands, lis
 }
 
 func migrates(p management.DeploymentPlan) bool {
-	return len(p.Commands) > 0 && p.Commands[0].Migration && p.Commands[0].Include
+	return slices.ContainsFunc(p.Commands, func(c management.PlannedCommand) bool { return c.Migration && c.Include })
 }
 
 func isMigration(c site.NumberedCommand) bool { return c.Number == 0 }
@@ -257,6 +266,9 @@ func (x versionRun) step(ctx context.Context, d commandRunner, c site.NumberedCo
 	// Only a migration gets the owner of the tables, and it has no network.
 	env, err := x.m.commandEnvironment(x.db, x.site, x.site.Candidate, isMigration(c))
 	if err != nil {
+		return err
+	}
+	if err = x.db.OwnFolders(x.site); err != nil {
 		return err
 	}
 	job, err := x.db.BeginStep(x.version, c.Number)
@@ -401,7 +413,7 @@ func newVersion(db *inventory.Store, s site.Site) (bool, error) {
 		return false, nil
 	}
 	_, known, err := db.VersionDone(c.ID)
-	moved := s.Revision > 0 && c.Image == s.Active.Image && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
+	moved := s.Revision > 0 && c.SameCode(s.Active) && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
 	return !known && !moved, err
 }
 
@@ -415,7 +427,7 @@ func reviewActivation(db *inventory.Store, s site.Site, p *management.Deployment
 		return err
 	}
 	if runs {
-		if _, err = reviewCommands(db, s, p, in.Omit); err != nil {
+		if _, err = reviewCommands(db, s, s.Candidate, "", p, in.Omit); err != nil {
 			return err
 		}
 		// A first migration of a copy asks for nothing. RetryMigration tells the
@@ -463,13 +475,13 @@ func (m SiteManager) activateVersion(ctx context.Context, db *inventory.Store, r
 }
 
 // reviewPromotion returns the commands of production that a promotion runs.
-// The same migration must have ended well in staging, with this exact image.
+// The same migration must have ended well in staging, with this exact code.
 func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Candidate) (management.CommandReview, error) {
 	var p management.DeploymentPlan
-	if !prod.Container() || target.Image == prod.Active.Image {
+	if !prod.Container() || target.SameCode(prod.Active) {
 		return p.CommandReview, nil // Only another root folder, port or health path.
 	}
-	set, err := reviewCommands(db, prod, &p, nil)
+	set, err := reviewCommands(db, prod, target, stage.ID, &p, nil)
 	if err != nil {
 		if errors.Is(err, errUnapproved) {
 			err = errors.Join(err, errors.New("confirm the saved commands of production with your password first"))
@@ -477,7 +489,7 @@ func reviewPromotion(db *inventory.Store, prod, stage site.Site, target site.Can
 		return management.CommandReview{}, err
 	}
 	if migrates(p) {
-		tested, err := db.Tested(stage.ID, target.Image, *set.Migration)
+		tested, err := db.Tested(stage.ID, target, *set.Migration)
 		if err != nil {
 			return management.CommandReview{}, err
 		}
@@ -500,7 +512,7 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	if err != nil {
 		return nil, err
 	}
-	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
 	image, err := d.Pull(withLogins(pull, db, nil), p.Target.Image)
 	if err != nil {
@@ -508,7 +520,12 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	}
 	// Its release does not exist yet. The web container of staging has the
 	// same image, and tells which programs are in it.
-	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names, Serving: prod.Serve(p.Target.Serving)}
+	prod.Candidate = site.Candidate{Image: p.Target.Image, ImageID: image, Folder: p.Target.Folder, Config: prod.Config, Names: prod.Active.Names, Serving: prod.Serve(p.Target.Serving), Tree: p.Target.Tree.Choice()}
+	done, err := m.openCommands(pull, db, d, &prod)
+	defer done()
+	if err != nil {
+		return nil, folderRefusal(err)
+	}
 	stage.Candidate = stage.Active
 	x, err := m.planVersion(db, prod, stage, "", set, nil, nil)
 	if err == nil {
@@ -536,7 +553,7 @@ func (x *versionRun) promoted(ctx context.Context, d candidateEngine, s site.Sit
 		}
 		err = errors.Join(agent.Refusal("readiness_failed"), err)
 	}
-	return errors.Join(err, x.db.SkipRest(x.version), removeCandidate(x.db, d, s, "discarded"))
+	return errors.Join(err, x.db.SkipRest(x.version), x.m.removeCandidate(x.db, d, s, "discarded"))
 }
 
 var errStillRuns = errors.New("a command of a deployment still runs; Keelstead waits for it")
@@ -647,7 +664,7 @@ func (m SiteManager) stoppedInCommands(request string) (stopped bool) {
 }
 
 // StillRuns reports that a command of this job goes on although its agent
-// stopped, or that Docker does not say.
+// stopped, or that Docker does not say. Then its end has to wait, too.
 func (m SiteManager) StillRuns(j agent.Job) (runs bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -666,7 +683,7 @@ func (m SiteManager) StillRuns(j agent.Job) (runs bool) {
 		runs = err != nil || r.State == engine.CommandRunning
 		return err
 	})
-	return
+	return runs || m.needsDocker(ctx, j)
 }
 
 // lateStep returns the command of a job that has no recorded end.
@@ -689,6 +706,7 @@ func lateStep(db *inventory.Store, j agent.Job) (site.Site, string, error) {
 // deployment did. If this agent stops too, it reports false and the next one
 // waits again.
 func (m SiteManager) WaitLate(ctx context.Context, j agent.Job) (agent.Result, bool) {
+	m.waitForDocker(ctx, j)
 	for ctx.Err() == nil {
 		err := m.inventoryContext(asCaller(ctx, agentWriter), true, func(db *inventory.Store, _ inventory.Server) error {
 			s, job, err := lateStep(db, j)

@@ -1,4 +1,9 @@
 // Simulated actions for the design review. The installed console never imports this file.
+import {setupPhp, applyPhp} from './php.js'
+import {phpValues,phpFacts} from '../dashboard/php.js'
+import {reviewCi} from './ci.js'
+import {projects} from './projects.js'
+import { filesGone } from '../dashboard/project.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
@@ -19,10 +24,25 @@ export function reviewActions(ctx) {
   s.flow = flow
   s.access=sampleAccess(s)
   s.runtime=reviewRuntime(s,activate)
+  s.projects=projects(s,{go,clone,activate,job})
   for(const site of s.sites)setupOperations(site,s,exists)
+  s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
+  let previousHash = location.hash
   function route() {
+    const destination = location.hash
+    if (s.ci.page && previousHash !== destination && !s.login &&
+        s.ci.beforeLeave?.(() => {
+          history.pushState(null, '', destination)
+          route()
+        })) {
+      history.replaceState(null, '', previousHash)
+      return
+    }
+    previousHash = destination
+    s.ci.page=false
+    s.ci.dialog=null
     fsUI.picking = false
     flow.variable = null
     flow.database = null
@@ -49,6 +69,10 @@ export function reviewActions(ctx) {
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
       setupOperations(a,s,exists)
+      setupPhp(a,activate)
+      s.ci.prepare(a)
+      s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
+      s.ci.focus=location.hash.endsWith('/commands')
       a.disk ??= fileSet(a)
 
       if (s.sid !== a.id) {
@@ -325,6 +349,10 @@ export function reviewActions(ctx) {
     return s.jobs[0]
   }
   function taskDetails(j) {
+    if(j.code==='file_command_failed'&&j.recovery){
+      s.projects.recovery=j.recovery
+      return
+    }
     const deployment = flow.runs.find(r => r.task.id === j.id)
     if (deployment) return flow.progress(deployment)
     const modes = {
@@ -337,7 +365,7 @@ export function reviewActions(ctx) {
     const can = j.state === 'Review' || (j.state === 'Waiting' && j.capture)
     confirm(
       j.name,
-      j.ci_skipped_commands?'This version came from CI. Commands did not run.':modes[j.state] || 'Inspect the operation before retrying.',
+      modes[j.state] || 'Inspect the operation before retrying.',
       can ? (j.state === 'Review' ? 'Acknowledge' : 'Cancel job') : 'Done',
       () => {
         if (can) {
@@ -383,7 +411,7 @@ export function reviewActions(ctx) {
       [0.68, 0.82, 0.76, 0.73]
     ][i][s.range]
   }
-  function clone(a, candidate = null, update = '', migration = false,serving={},image='') {
+  function clone(a, candidate = null, update = '', migration = false,serving={},image='',prepared=null) {
     if (databaseBlock(a)) return note(databaseBlock(a))
     const existing = a.stage
     const fields = [
@@ -399,7 +427,7 @@ export function reviewActions(ctx) {
       fields,
       {
         'Staging domain': existing?.name || 'stage.' + a.name,
-        'Runtime version': existing?.version || a.version,
+        'Runtime version': prepared?.version||existing?.version || a.version,
         Database: a.db.length ? 'Masked copy' : 'None',
         Uploads: 'Private copy',
         Expiry: '7 days',
@@ -408,7 +436,8 @@ export function reviewActions(ctx) {
       (v) => {
         const stage = makeStage(a, v['Staging domain'], v['Runtime version'], v.Database)
         Object.assign(stage, {
-          serving:{...current(a),...v.serving},image,
+          phpSettings:a.ops?.php?phpValues(a.ops.php.rows):undefined,
+          serving:{...current(a),...v.serving},image,prepared,
           uploads: v.Uploads,
           expires: v.Expiry,
           checks: false,
@@ -527,10 +556,12 @@ export function reviewActions(ctx) {
       applySaved(a)
     }
     if(variablesCurrent)pendingLimits(a)
+    if(a.lastCommands?.keyName)a.lastCommands=null
     a.rev++
     a.version = version
     a.stopped = false
-    a.releases.unshift({ rev: a.rev, title, age: 0, version, by: source })
+    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true}:{}),rev: a.rev, title, age: 0, version, by: source })
+    if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
     if (!task) job(title, a.name)
@@ -548,14 +579,17 @@ export function reviewActions(ctx) {
         makeBackup(a)
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
+        applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
         activate(a, 'Promoted from staging', st.version)
+        if(st.prepared)Object.assign(a.releases[0],{commit:st.prepared.commit,file:st.prepared.file})
         if (st.reviewUpdate) a.updated = true
         a.stage = null
         flow.result(a, 'Promotion complete. Revision r' + a.rev + ' is serving traffic.')
       },
       {
+        phpReview: phpFacts(a,st.phpSettings),
         facts: [
           ['Production', a.name],
           ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
@@ -572,19 +606,27 @@ export function reviewActions(ctx) {
   }
   function rollback(a, r = a.releases[1]) {
     if (!r || flow.pending(a)) return
+    if(r.kept===false)return note(filesGone(r))
     const revision = a.rev
+    function restore(){
+      if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
+      if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      applyPhp(a,r.phpSettings)
+      applyRuntime(a,r)
+      activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
+      if(a.project)Object.assign(a.releases[0],{commit:r.commit,file:r.file,folders:r.folders})
+      flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
+    }
     confirm(
       'Roll back ' + a.name + '?',
-      'Rollback runs no commands. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
+      (a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
       'Roll back',
       () => {
-        if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
-        if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
-        applyRuntime(a,r)
-        activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)
-        flow.result(a, 'Rolled back to r' + r.rev + ' as r' + a.rev + '. Database and uploads were kept.')
+        if(a.project&&s.projects.failRollback)return s.projects.recover(a,r,restore)
+        restore()
       },
       {
+        phpReview: phpFacts(a,r.phpSettings),
         facts: [
           ['Current', 'r' + a.rev],
           ['Target', 'r' + r.rev + ' · ' + r.title],
@@ -594,12 +636,12 @@ export function reviewActions(ctx) {
       }
     )
   }
-  function deploy(a) {
+  function deploy(a,release) {
     if (!a) {
       choose('Deploy an application', deploy)
       return
     }
-    flow.update(a)
+    flow.update(a,release)
   }
   function backup(a) {
     if (a && !a.all) return startBackup(a)
@@ -680,7 +722,7 @@ export function reviewActions(ctx) {
         a.retired = true
         job('Site retired', a.name)
         go()
-        flow.result(null, a.name + ' retired. Its files and backups were kept.')
+        flow.result(null, a.name + ' retired. Its data and backups were kept.')
       },
       { match: a.name, danger: true, reviewPassword: () => true }
     )

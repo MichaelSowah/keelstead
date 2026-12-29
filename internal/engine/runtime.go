@@ -26,12 +26,12 @@ import (
 
 var (
 	errRuntime    = errors.New("could not verify application runtime")
-	ErrPHPVersion = errors.New("require FrankenPHP with PHP 8.4 or 8.5")
+	ErrPHPVersion = errors.New("require FrankenPHP with PHP 8.4, 8.5 or 8.6")
 	ErrNoPostgres = errors.New("managed PostgreSQL requires pdo_pgsql")
 	ErrNoMySQL    = errors.New("managed MySQL requires pdo_mysql")
 )
 var goVersion = regexp.MustCompile(`^go[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:rc[0-9]+)?$`)
-var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[45]\.[0-9]+)\b`)
+var frankenVersion = regexp.MustCompile(`^FrankenPHP (v[0-9]+\.[0-9]+\.[0-9]+) PHP (8\.[456]\.[0-9]+)\b`)
 var extension = regexp.MustCompile(`^[A-Za-z0-9_ -]{1,64}$`)
 
 func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {

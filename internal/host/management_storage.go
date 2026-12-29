@@ -24,9 +24,11 @@ import (
 // retired sites. The destination's address and token stay here.
 func (m SiteManager) ManagementServerBackups(ctx context.Context) (out management.ServerBackups, err error) {
 	var server string
-	err = m.inventoryContext(ctx, false, func(_ *inventory.Store, h inventory.Server) error {
+	var kept map[string][]string
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (err error) {
 		server = h.ID
-		return nil
+		kept, err = db.RetiredKept()
+		return err
 	})
 	if err != nil {
 		return
@@ -59,7 +61,7 @@ func (m SiteManager) ManagementServerBackups(ctx context.Context) (out managemen
 		}
 		out.Retired = append(out.Retired, management.RetiredSite{
 			ID: r.ID, Domain: r.Domain, Type: r.Type, Environment: env,
-			RetiredAt: retiredAt(r.Archived), PurgePending: r.Pending != "",
+			RetiredAt: retiredAt(r.Archived), PurgePending: r.Pending != "", Kept: kept[r.ID],
 		})
 	}
 	return out, nil

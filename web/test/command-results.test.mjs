@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commandResult } from '../src/commandResults.ts'
+import { commandResult, runsCommands } from '../src/commandResults.ts'
 import { updateView } from '../src/update.ts'
 import { setupProblem, setupView } from '../src/setup.ts'
 import { setupRequest, siteDraft } from '../dashboard/siteDraft.js'
@@ -15,8 +15,13 @@ test('the commands of a job show their time, exit code and output as text', () =
   assert.equal(commandResult({ operation: 'setup', revision: 0, commands: [row()] }).creating, true)
   assert.equal(commandResult({ operation: 'activate', revision: 0, commands: [row()] }).creating, true)
 })
+test('commands that create files come first and have their own numbers', () => {
+  const r = commandResult({ operation: 'rollback', revision: 4, commands: [row({ fileCommand: true }), row({ position: 0, migration: true }), row(), ...Array(18).fill(row())] })
+  assert(runsCommands.includes('rollback'))
+  assert.deepEqual(r.commands.slice(0, 3).map((c) => [!!c.fileCommand, c.position]), [[true, 1], [false, 0], [false, 1]])
+})
 test('a job without commands, or with something else, shows none', () => {
-  for (const commands of [undefined, [], 'x', [{ ...row(), state: 'other' }], [{ ...row(), text: 1 }], [{ ...row(), output: {} }], Array(12).fill(row())])
+  for (const commands of [undefined, [], 'x', [{ ...row(), state: 'other' }], [{ ...row(), text: 1 }], [{ ...row(), output: {} }], Array(22).fill(row())])
     assert.equal(commandResult({ operation: 'update', revision: 1, commands }), null)
 })
 test('a failed command is no failed migration of the old kind', () => {

@@ -1,5 +1,5 @@
 <script setup>
-import { databaseNote } from './commands.js'
+import { databaseNote, finishedNote } from './commands.js'
 defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: String, listed: Boolean })
 defineEmits(['include', 'backup', 'review'])
 </script>
@@ -15,14 +15,15 @@ defineEmits(['include', 'backup', 'review'])
       <UButton type="button" variant="link" class="link" @click="$emit('review')">Open Deployments → Commands</UButton>
     </p>
     <p v-if="!commands.length">No commands saved.</p>
+    <template v-for="(cmd, i) in commands" :key="i">
     <UCheckbox
-      v-for="(cmd, i) in commands"
-      :key="i"
-      :disabled="!approved"
+      :disabled="!approved||cmd.fileCommand"
       :model-value="cmd.include"
-      :label="(cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
+      :label="(cmd.fileCommand?'File command '+cmd.position:cmd.migration ? 'Migration' : 'Command ' + cmd.position) + ' · ' + cmd.text"
       @update:model-value="$emit('include', i, $event)"
     />
+    <small v-if="cmd.finished && cmd.include" role="status">{{ finishedNote(cmd.text, { choose: true }) }}</small>
+    </template>
     <UCheckbox
       label="Back up first"
       :disabled="commands.some((c) => c.migration && c.include)"

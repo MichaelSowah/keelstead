@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -52,6 +54,9 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 		var e error
 		stage, e = db.AllocateStaging(prod, target, id)
 		if e != nil || stage.Revision != 0 || stage.Candidate.Open() {
+			return e
+		}
+		if e = m.approveOwnImage(db, prod, &stage); e != nil {
 			return e
 		}
 		if !stage.Direct() {
@@ -129,4 +134,24 @@ func (m SiteManager) copySnapshot(ctx context.Context, source, target site.Site)
 	}
 	_, err = static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), bundleCheck(source, source.Active), false)
 	return err
+}
+
+// approveOwnImage gives a new copy the approval of production for the images of
+// Keelstead. Nobody chose them, and production runs them. An image that the
+// owner chose is approved for staging by the owner.
+func (m SiteManager) approveOwnImage(db *inventory.Store, prod site.Site, stage *site.Site) error {
+	if !m.runsOwnImage(prod) {
+		return nil
+	}
+	if err := db.Authorize(*stage, prod.Repository); err != nil {
+		return err
+	}
+	stage.Repository = prod.Repository
+	return nil
+}
+
+// runsOwnImage reports a site from files on an image that Keelstead brings.
+func (m SiteManager) runsOwnImage(s site.Site) bool {
+	return s.Active.FromFiles() && s.Allows(s.Active.Image) == nil &&
+		slices.ContainsFunc(m.phpImages(), func(p engine.PHPImage) bool { return p.Image == s.Active.Image })
 }

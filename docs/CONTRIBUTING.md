@@ -16,17 +16,37 @@ The same test runs 30 switches each for static snapshots, two HTTPS origins shar
 
 The opt-in `TestCommandDocker` test starts, stops and reads real commands, one with 1 GB of output. Run the compiled Linux engine test as root in a disposable Docker with `KEELSTEAD_TEST_COMMAND_IMAGE` set to an image there, by name and digest, that has a shell.
 
+[folders/lab.sh](../scripts/acceptance/folders/lab.sh) tests the writable folders of a PHP site from files, its commands that create files and uploaded PHP files on a real Docker and PostgreSQL. It needs Podman, the offline ARM64 guest image, its nftables package in `NFT_DEB` and local images of `packaging/php`. It downloads nothing and stops when one of them is missing.
+
+[files/lab.sh](../scripts/acceptance/files/lab.sh) puts two PHP projects online from their files with the real programs, Docker, Caddy, systemd and PostgreSQL: updates, staging, promotion, rollback, another PHP version, many deployments with steady disk use, and the agent killed at every step. It needs the same and `LAB_CADDY`, the Caddy of a real installation, the pinned `composer.phar` in `COMPOSER_PHAR`, and a local image with a Laravel application. Its programs are built from the source and know the local images. With `FILES_PACKAGE=1` it takes the programs of a release package and the published images, which must already be on this computer as archives with their real digests.
+
+[archives/run.sh](../scripts/acceptance/archives/run.sh) lets the tests of a released version write backups and restores each of them with the current code. It needs Git with the tag of that version and the Go modules of both versions, and downloads nothing.
+
 The [step C restore drill](milestones/v0.3.md#review-fixes-and-local-checks-for-c) needs a disposable PostgreSQL 16 container with root access, only loopback networking and an empty cluster. Before starting PostgreSQL, put a copy of the cluster’s `pg_hba.conf` at `/etc/postgresql/16/main/pg_hba.conf` owned by the postgres user. Start the cluster with `-c hba_file=/etc/postgresql/16/main/pg_hba.conf` and TCP disabled. Run the host test binary with `KEELSTEAD_TEST_BACKUP_LAB=1` and `-test.run '^Test(Snapshot|BackupPreemptionLab)' -test.v`. Check that `TestSnapshotPostgresRestore` ran. The test removes the two databases it created before restoring the archive into a fresh inventory. Discard the container after the run.
 
 The [busy upload tests](../internal/host/backup_integration_test.go) require a disposable Linux container with only loopback networking, an empty PostgreSQL 16 cluster on its default Unix socket and no host data mounted. Compile the host tests for the container architecture and run the binary as root inside the container with `KEELSTEAD_TEST_BACKUP_LAB=1` and `-test.run '^TestBusy' -test.v`. The tests create temporary databases, restore a row and its matching file from site and host archives, and exercise promotion with simulated Docker and routing while real files arrive. Discard the container and its data after the run.
 
-Lint the template with `actionlint templates/ci/deploy.yml`. Run the [example builds](CI-CD.md#run-the-templates-outside-github) from committed sources. Confirm a failed build prevents publication. Exercise the restricted deployment path with a dedicated key, including a lost reply, a wrong repository and reuse of a retired domain.
+Lint the template with `actionlint templates/ci/deploy.yml`. Run `python3 scripts/test_templates.py` on macOS, whose old bash goes on after a failed `[[ ]]`, and on Linux. It checks what the build and publish scripts refuse and accept, with stand-ins for the engine, and needs only Git and Python. Run the [example builds](CI-CD.md#run-the-templates-outside-github) from committed sources. Confirm a failed build prevents publication. Exercise the restricted deployment path with a dedicated key, including a lost reply, a wrong repository and reuse of a retired domain.
 
 The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Docker host as root. It uses a temporary inventory and a real pinned image. Both failure tests deliberately probe a missing path. The replacement test uses real Docker containers and a simulated router to keep the fixture private. Run it separately from the default suite.
 
 ```bash
 KEELSTEAD_TEST_DOCKER=1 go test -count=1 -run '^TestDocker(Private|Replacement)Failure$' -v ./internal/host
 ```
+
+`python3 scripts/test_php_images.py` tests how the PHP images are saved, published and checked, with small images and a registry on this computer. Set `TEST_REGISTRY`, such as `127.0.0.1:5000`, to keep them in a real registry that you can throw away.
+
+## Publishing the PHP images
+
+The images in [packaging/php](../packaging/php/Dockerfile) run the code of sites from files. Publish them only with the owner's yes. They go to `ghcr.io/keelstead/php`. In a copy of the repository the workflow uses the account that has the copy. Sites and backups keep the full address, so it can never change for an image that is in use.
+
+1. Start the workflow **PHP images** by hand and tick its field **publish**. GitHub offers this only if the workflow file is on the default branch. Without the tick the run builds and tests the images and publishes nothing.
+2. The run tests six images, for three PHP versions on two processors, and publishes exactly these. Each PHP version gets a tag that never moves, such as `8.5.14-20261228`, and then `8.5`. If the run stops halfway, run only its failed jobs again within a day. The run refuses to change a tag that never moves.
+3. A new package is private. The owner makes it public in its settings on GitHub. This cannot be undone. **Not tried yet:** the exact names of these buttons, and whether the organization first has to allow public packages.
+4. Download `published.json` from the run and check the public images without an account: `python3 packaging/php/images.py check published.json`. A refusal with *no access* means that the package is still private.
+5. The check prints the three entries for [images.go](../internal/engine/images.go). Put them in front of older ones of the same PHP version, with the `Support` date that is there. Keelstead uses only the digest and no tag. Never remove an entry or an image that was in a release.
+
+Before step 5 Keelstead has no PHP image. The list of PHP versions on the server is empty, and a site from files is refused with *This release of Keelstead has no image for this PHP version.* If the entries are there and the package is still private, the download fails. Sites from an image are not affected.
 
 ## Licensing contributions
 

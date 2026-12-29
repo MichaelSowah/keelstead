@@ -106,6 +106,12 @@ var usage = `Keelstead — single-server host management
   keelstead site commands show DOMAIN
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
+  keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
+  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
+  keelstead site files list DOMAIN
+  keelstead site files show DOMAIN ID
+  keelstead php list
+  keelstead php install VERSION
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -114,16 +120,17 @@ var usage = `Keelstead — single-server host management
   keelstead site list
   keelstead site status DOMAIN
   keelstead site logs DOMAIN [--tail=100] [--follow]
-  keelstead site start DOMAIN [--expected-revision=N]
+  keelstead site start DOMAIN [--expected-revision=N] [--empty-folders]
   keelstead site stop DOMAIN [--expected-revision=N]
   keelstead site restart DOMAIN [--expected-revision=N]
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --private [--expected-revision=0]
+  keelstead site deploy DOMAIN --prepared=ID [--root=FOLDER] --private [--expected-revision=N]
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
   keelstead site activate DOMAIN --candidate=ID (--local|--public) [--expected-revision=0]
-  keelstead site rollback DOMAIN --expected-revision=N
+  keelstead site rollback DOMAIN --expected-revision=N [--empty-folders]
   keelstead site reconcile
 
 Download from a separate computer or use mounted recovery storage.
@@ -201,6 +208,8 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return operationError(errs, err)
 		}
 		return 0
+	case "php":
+		return phpCommand(args[1:], out, errs, host.Sites())
 	case "ci":
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())
 	case "database":
@@ -278,6 +287,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		}
 		if len(args) > 1 && args[1] == "commands" {
 			return commandsCommand(args[2:], out, errs, host.Sites())
+		}
+		if len(args) > 1 && args[1] == "files" {
+			return filesCommand(args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "cron" {
 			return cronCommand(args[2:], out, errs, host.Sites())
@@ -380,7 +392,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
+			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrPackageWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

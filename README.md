@@ -4,6 +4,8 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
+**[v0.4.5 released and tagged](docs/milestones/v0.4.5.md#package-identity) · 29 December 2026.** Send the PHP files you wrote, from GitHub or as a ZIP. Keelstead installs the Composer packages and puts each version online with a ready-made PHP image. Change the PHP version, keep uploads between versions and roll back. Read the [upgrade guide](docs/UPGRADE-v0.4.5.md) first: the new inventory version is one-way.
+
 **[v0.4.4 released and tagged](docs/milestones/v0.4.4.md#package-identity) · 27 December 2026.** Give a site more than one domain, change the main one and use your own certificate. Set redirects, rewrites, headers and access logs, with a review before each change. Run your own commands with a deployment, as cron jobs or as workers. Read the [upgrade guide](docs/UPGRADE-v0.4.4.md) first: the new inventory version is one-way.
 
 **[v0.4.3 released and tagged](docs/milestones/v0.4.3.md#package-identity) · 27 December 2026.** Protect the dashboard with two-factor login. Use private Docker images with one saved login per registry. Change the port, health path, memory limit and grace period of a running site, and go back with a rollback. Read the [upgrade guide](docs/UPGRADE-v0.4.3.md) first: the new inventory version is one-way.
@@ -186,6 +188,7 @@ Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. All rights re
 |---|---|
 | Keelstead Core, API, CLI, Agent and Dashboard | [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`) |
 | Original documentation, including this README and the guides in `docs/` | [Creative Commons Attribution 4.0 International](LICENSE-DOCS) (`CC-BY-4.0`) |
+| [Composer](https://getcomposer.org), the unchanged file `composer.phar` in the release packages | [MIT](packaging/composer/LICENSE), © Nils Adermann, Jordi Boggiano. The libraries inside keep their own licenses. |
 | Keelstead name, logo and official brand assets | All rights reserved. See the [trademark and branding policy](TRADEMARKS.md). |
 
 When sharing the documentation, credit Michael Tawiah Sowah and Keelstead contributors. See the [attribution example and contribution terms](docs/CONTRIBUTING.md#licensing-contributions).

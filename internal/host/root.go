@@ -20,7 +20,7 @@ func (m SiteManager) changedFolder(db *inventory.Store, s site.Site, folder stri
 		return out, errors.New("activate a release before choosing another folder")
 	}
 	c, active := &out.Candidate, s.Active
-	*c = site.Candidate{Image: active.Image, Digest: active.Digest, IndexHash: active.IndexHash, Origin: active.Origin, Files: active.Files, Folder: chosenFolder(s, &folder)}
+	*c = site.Candidate{Image: active.Image, Digest: active.Digest, IndexHash: active.IndexHash, Origin: active.Origin, Files: active.Files, Folder: chosenFolder(s, &folder), Tree: active.Tree.Choice()}
 	out.Site = s
 	if c.Folder == active.Folder {
 		return out, folderRefusal(site.FolderSame)
@@ -84,7 +84,7 @@ func (m SiteManager) ChangeFolder(ctx context.Context, domain, folder string, ex
 			return e
 		}
 		if s.Container() {
-			out.Candidate, e = m.launchPrivate(ctx, db, s, site.Release{Image: out.Image, Folder: out.Folder, Label: s.Active.Label, Names: s.Active.Names}, expected, s.Active.Runtime)
+			out.Candidate, e = m.launchPrivate(ctx, db, s, site.Release{Image: out.Image, Folder: out.Folder, Label: s.Active.Label, Names: s.Active.Names, Tree: out.Tree}, expected, s.Active.Runtime)
 			return e
 		}
 		if s.Type == "proxy" {

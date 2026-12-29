@@ -19,10 +19,11 @@ function form(type = 'Laravel') {
   return Object.assign(f, { source: 'image', image: ' ghcr.io/team/shop:1.0 ', domain: 'shop.test' })
 }
 
-test('only a PHP image site is created on the server today', () => {
+test('only a PHP site is created on the server today', () => {
   assert(creates(form()) && creates(form('PHP')))
   assert(creates({ ...form(), private: true }))
-  assert(!creates({ ...form(), source: 'git' }))
+  assert(creates({ ...form(), source: 'git' }) && creates({ ...form('PHP'), source: 'files' }))
+  assert(!creates({ ...form('PHP'), preset: 'Symfony', source: 'git' }))
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
   assert(!creates({ ...form('PHP'), preset: 'WordPress' }))
   assert(!creates({ ...form('PHP'), preset: 'WooCommerce' }))
@@ -117,7 +118,7 @@ test('creation shows its own stages in order', () => {
   assert.equal(v.title, 'Creating shop.test')
   assert.equal(v.done, 2)
   assert.deepEqual(v.steps.slice(1, 4).map((x) => [x.label, x.note]),
-    [['Approving the image source', 'Done'], ['Creating your database', 'Working…'], ['Saving your variables', '']])
+    [['Approving the source', 'Done'], ['Creating your database', 'Working…'], ['Saving your variables', '']])
   assert.match(setupView(setup('waiting', '', stages('pending'), { waitCode: 'paused' }), 'x').text, /paused/)
   const done = setupView(setup('succeeded', 'complete', stages('done')), 'shop.test')
   assert.deepEqual([done.kind, done.text], ['done', 'Your site is online.'])

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/activity"
+	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
 
@@ -62,10 +63,35 @@ func Doctor() []Check {
 	}
 	if len(checks) == 3 && checks[2].Err == nil {
 		checks = append(checks, Sites().backupHealth(time.Now()), Sites().processHealth(), managementHealth())
+		checks = append(checks, Sites().archiveHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", archive.Unit))...)
 	}
 	checks = append(checks, Services()...)
-	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)},
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(),
 		Check{"Time synchronisation", clockHealth(kernelClockError)})
+}
+
+// ErrArchiveWarning stops no site. Only new files cannot be checked.
+var ErrArchiveWarning = errors.New("PHP files cannot be unpacked")
+
+// archiveHealth looks at the helper once this server can have versions from
+// files. Active is the answer of systemd about its socket.
+func (m SiteManager) archiveHealth(active error) []Check {
+	ready := false
+	err := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (e error) {
+		ready, e = db.FilesReady()
+		return e
+	})
+	if err == nil && !ready {
+		return nil
+	}
+	c := Check{Name: "Archive helper"}
+	if err == nil && active != nil {
+		err = archive.ErrHelper
+	}
+	if err != nil {
+		c.Err = fmt.Errorf("%w: %w", ErrArchiveWarning, err)
+	}
+	return []Check{c}
 }
 
 var ErrProcessWarning = errors.New("background process needs attention")

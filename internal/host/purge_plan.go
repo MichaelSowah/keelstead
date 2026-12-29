@@ -136,7 +136,7 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	if err = state.CheckBlockers(target.Blockers); err != nil {
 		return plan, err
 	}
-	files := purgeFiles{collect: true, digests: make(purgeDigests)}
+	files := purgeFiles{collect: true, digests: make(purgeDigests), site: &target, proof: state.Sequence == 0 && c.archive != "waive"}
 	if err = files.scanRoots(ctx, m.host, target.Application, state); err != nil {
 		return plan, err
 	}
@@ -214,7 +214,7 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 	l := x.manager.host
 	first := state.Sequence == 0 && !admitted
 	if first {
-		if err := p.inspectUploads(ctx, l.sites, x.readers.uploadUID); err != nil {
+		if err := p.inspectUploads(ctx, l.sites, x.readers.uploadUID, !state.Waived); err != nil {
 			return nil, nil, err
 		}
 		if err := p.inspectStaticFiles(ctx, l.publicRoot(), files); err != nil {
@@ -225,7 +225,7 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 	if err != nil {
 		return nil, nil, err
 	}
-	z := purgeFiles{digests: files}
+	z := purgeFiles{digests: files, site: &p.RetirementPreview, proof: state.Sequence == 0 && !state.Waived}
 	if err = z.scanRoots(ctx, l, p.Application, state); err != nil {
 		return nil, nil, err
 	}
@@ -250,7 +250,7 @@ func (x purgeRunner) resources(ctx context.Context, p *PurgePreview, state inven
 func alignActions(state inventory.PurgeState, actions []purgeAction) ([]purgeAction, error) {
 	expected := state.Steps[state.Next:]
 	if state.Started && len(actions)+1 == len(expected) {
-		actions = append([]purgeAction{{step: expected[0], label: "verify interrupted " + expected[0].Kind + " effect"}}, actions...)
+		actions = append([]purgeAction{{step: expected[0], label: "verify interrupted " + state.Shown(expected[0].Kind) + " effect"}}, actions...)
 	}
 	if len(actions) != len(expected) {
 		return nil, errPurgeChanged
@@ -343,7 +343,10 @@ func (x purgeRunner) plan(ctx context.Context, db *inventory.Store, id string, c
 	}
 	shown := map[string]bool{}
 	for _, a := range actions {
-		label := a.step.Kind + " · " + a.label
+		label := state.Shown(a.step.Kind) + " · " + a.label
+		if a.shown != "" {
+			label = "remove " + a.shown
+		}
 		if !shown[a.step.Kind] {
 			shown[a.step.Kind] = true
 			switch a.step.Kind {
@@ -447,7 +450,10 @@ func currentCoverage(ctx context.Context, db *inventory.Store, p PurgePreview, e
 	if s.ID == "" {
 		return "", errPurgeChanged
 	}
-	env := backup.Environment{Site: s, Retired: true}
+	env := backup.Environment{Site: s, Retired: true, Files: s.Active.Tree.Files}
+	if env.Kept, err = keptFoldersOf(db, s.ID); err != nil {
+		return "", err
+	}
 	for i := int64(1); i <= s.Revision; i++ {
 		c, mode, e := db.Deployment(s, i)
 		if e != nil {

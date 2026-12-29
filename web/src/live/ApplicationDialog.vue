@@ -7,6 +7,9 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
 import { folderReview } from '../folders'
+import { fileMessages } from '../fileMessages'
+import { codeLabel, codeView, validCode } from '../files'
+import { filesGone } from '../../dashboard/project.js'
 import { needs } from '../update'
 import { servingChanges, showValue } from '../../dashboard/runtime.js'
 
@@ -43,6 +46,8 @@ const refusals = {
   rule_health: 'A routing rule covers the health path of that release. Change the rule on Routing first.',
   invalid: 'Check the domain, application type and HTTP settings.'
 }
+const texts = { ...fileMessages, ...refusals }
+const sentence = (code) => code === 'files_missing' ? filesGone(codeView(plan.value?.targetCode)) : Object.hasOwn(texts, code) && texts[code]
 const blocked = computed(() => plan.value && (rollback ? !plan.value.eligible : !plan.value.available))
 const folder = computed(() => rollback && plan.value
   ? folderReview(plan.value, Object.keys(typeIndex).find(key => typeIndex[key] === model.site.type) || '', 'rollback', !!model.site.staging)
@@ -52,9 +57,9 @@ const facts = computed(() => {
   if (rollback) return [
     ['Site', p.domain],
     ['Current', 'r' + p.currentRevision + ' · ' + utc(p.currentAt)],
-    ['Current release', p.currentRelease],
+    ['Current release', p.currentCode ? codeLabel(p.currentCode) : p.currentRelease],
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
-    ['Target release', p.targetRelease],
+    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease],
     ...folder.value.facts,
     // An older version starts with the limits that are saved now.
     ...(p.running && p.next ? servingChanges({ ...p.running, memory: p.next.memory, grace: p.next.grace }, { ...p.next, ranWith: p.ranWith }, true) : []),
@@ -123,12 +128,12 @@ async function send() {
       preview ? (rollback ? {} : application()) : submitted, key)
     controller.signal.throwIfAborted()
     if (preview) {
-      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires)
+      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires) || [result.currentCode, result.targetCode].some(x => x && !validCode(x))
         : !result.application || result.application.type !== form.type)) throw new Failure()
       if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
       if (result.publish) model.title = 'Publish local service'
       plan.value = result
-      if (blocked.value) error.value = refusals[result.refusal || 'domain_taken'] || refusals.unavailable
+      if (blocked.value) error.value = sentence(result.refusal || 'domain_taken') || refusals.unavailable
     } else {
       if (!validID(result?.jobId)) throw new Failure()
       model.accepted(result.jobId)
@@ -141,7 +146,7 @@ async function send() {
       ? 'The server may have accepted this request. Retry with the same key, or check Activity before starting again.'
       : e.code === 'action_limit' ? 'Action limit reached. Try again in ' + e.delay + ' seconds.'
       : preview && !rollback && e.code === 'stale_plan' ? 'Registration requires inventory schema 27 or later. Upgrade in the CLI first.'
-      : refusals[e.code] || (e instanceof Failure ? e.message : refusals.unavailable)
+      : sentence(e.code) || (e instanceof Failure ? e.message : refusals.unavailable)
   } finally {
     waiting.value = model.sending = false
   }
@@ -178,7 +183,7 @@ onUnmounted(() => controller.abort())
     </template>
     <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
-      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.{{ model.site.container ? ' Rollback runs no commands.' : '' }}</p>
+      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.{{ plan.targetCode ? ' Rollback rebuilds missing folders with the old file commands. It runs no data commands.' : model.site.container ? ' Rollback runs no commands.' : '' }}</p>
       <template v-else>
         <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
         <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>

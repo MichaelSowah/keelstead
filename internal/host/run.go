@@ -31,6 +31,9 @@ type RunOptions struct {
 	// probe asks a question as the migration user without recording a
 	// migration. Its output is not redacted, so it must never be shown or kept.
 	probe bool
+	// version is the version that Image belongs to. Its code can be beside the
+	// image, so one that comes from files must be named here.
+	version *site.Candidate
 }
 
 func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out io.Writer) (int, error) {
@@ -66,6 +69,15 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err != nil {
 		return code, folderRefusal(err)
 	}
+	version := s.Active
+	if o.Image != "" {
+		version = site.Candidate{}
+		if o.version != nil {
+			version = *o.version
+		} else if s.Active.FromFiles() || s.Candidate.FromFiles() {
+			return code, folderRefusal(site.FilesOnly)
+		}
+	}
 	if o.Migration && (s.Database.State != "complete" || revision < s.Database.Config) {
 		return code, errors.New("migration requires a managed database in the selected configuration")
 	}
@@ -86,7 +98,7 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	}
 	defer d.Close()
 	// The command has its own limit, and ends when that is over.
-	pull, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+version.Tree.CommandTime())
 	defer cancel()
 	imageID, err := d.Pull(withLogins(pull, db, nil), image)
 	if err != nil && image == s.Active.Image {
@@ -100,11 +112,24 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err = pull.Err(); err != nil {
 		return code, err
 	}
-	s.Candidate = site.Candidate{Image: image, ImageID: imageID, Folder: folder}
-	if folder != "" {
+	s.Candidate = site.Candidate{Image: image, ImageID: imageID, Folder: folder, Config: revision, Names: o.Names || names, Tree: version.Tree}
+	if version.FromFiles() {
+		s.Candidate.Folder = version.Folder
+		if version.Tree.Contents == "" {
+			done, e := m.openCommands(pull, db, d, &s)
+			defer done()
+			if e != nil {
+				return code, folderRefusal(e)
+			}
+		}
+	} else if folder != "" {
 		if _, err = d.CheckFolder(pull, s); err != nil {
 			return code, folderRefusal(err)
 		}
+	}
+	// What a command writes there is data, also if its version never starts.
+	if err = db.OwnFolders(s); err != nil {
+		return code, err
 	}
 	var id string
 	if o.Migration {
@@ -115,7 +140,7 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 		if e != nil {
 			return code, e
 		}
-		id, err = db.BeginMigration(s, o.MigrationID, image, folder, revision, key, o.Args, o.HistoryReviewed)
+		id, err = db.BeginMigration(s, o.MigrationID, site.Candidate{Image: image, Folder: folder, Tree: version.Tree.Choice()}, revision, key, o.Args, o.HistoryReviewed)
 		if errors.Is(err, inventory.ErrApplied) {
 			code = 0
 			fmt.Fprintln(out, "Migration already applied in job", id)

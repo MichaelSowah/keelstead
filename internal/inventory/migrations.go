@@ -32,7 +32,8 @@ func fingerprint(key []byte, args []string) []byte {
 
 // Reserve the logical name and create its job atomically, before Docker runs.
 // A reused name can never launch another process, even after a lost exit.
-func (s *Store) BeginMigration(item site.Site, name, image, folder string, config int64, key []byte, args []string, reviewed bool) (string, error) {
+func (s *Store) BeginMigration(item site.Site, name string, c site.Candidate, config int64, key []byte, args []string, reviewed bool) (string, error) {
+	image, folder := c.Image, c.Folder
 	if !migrationName.MatchString(name) || len(key) == 0 || len(args) == 0 || item.Allows(image) != nil || item.Database.State != "complete" || config < item.Database.Config {
 		return "", errors.New("invalid migration identity or target")
 	}
@@ -62,7 +63,11 @@ func (s *Store) BeginMigration(item site.Site, name, image, folder string, confi
 		if started != folder {
 			return "", fmt.Errorf("migration ID already reserved in %s; it cannot run in %s", item.FolderName(started), item.FolderName(folder))
 		}
-		if digest != image || rev != config || !hmac.Equal(fp, prev) {
+		code, e := migrationFiles(tx, id)
+		if e != nil {
+			return "", e
+		}
+		if digest != image || code != c.Tree.Files || rev != config || !hmac.Equal(fp, prev) {
 			return "", errors.New("migration ID already reserved with different inputs; review history")
 		}
 		if step == "exit-0" || review == "applied" {
@@ -97,6 +102,9 @@ func (s *Store) BeginMigration(item site.Site, name, image, folder string, confi
 	if err = saveMigrationFolder(tx, item, id, folder); err != nil {
 		return "", err
 	}
+	if err = saveMigrationFiles(tx, id, c.Tree.Files); err != nil {
+		return "", err
+	}
 	return id, s.commitOperation(tx, id)
 }
 
@@ -119,6 +127,8 @@ type Migration struct {
 	// Folder is where the command started. Omit an empty value so existing
 	// promotion confirmations keep their hash.
 	Folder string `json:",omitzero"`
+	// Files is the code of a version from files. Its image has none.
+	Files string `json:",omitzero"`
 }
 
 func (s *Store) Migrations(id string) ([]Migration, error) {
@@ -129,13 +139,17 @@ func (s *Store) migrationsContext(ctx context.Context, id string) ([]Migration, 
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0,'',COALESCE(r.step,''),'' FROM jobs j`
+	query := `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),'legacy','','',0,'',COALESCE(r.step,''),'','' FROM jobs j`
 	folder, join := "''", ""
 	if v >= FolderSchemaVersion {
 		folder, join = "COALESCE(f.folder,'')", " LEFT JOIN migration_folders f ON f.job_id=j.id"
 	}
+	files := "''"
+	if v >= FilesSchemaVersion {
+		files, join = "COALESCE(t.files,'')", join+" LEFT JOIN migration_files t ON t.job_id=j.id"
+	}
 	if v >= 15 {
-		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0),hex(m.fingerprint),COALESCE(r.step,''),` + folder + `
+		query = `SELECT j.id,j.step,j.started_at,COALESCE(j.finished_at,''),COALESCE(m.name,'legacy'),COALESCE(m.image,''),COALESCE(m.database_id,''),COALESCE(m.config,0),hex(m.fingerprint),COALESCE(r.step,''),` + folder + `,` + files + `
  FROM jobs j LEFT JOIN migrations m ON m.job_id=j.id` + join
 	}
 	query += " LEFT JOIN jobs r ON r.operation='site.migration.review' AND r.target=j.id"
@@ -147,7 +161,7 @@ func (s *Store) migrationsContext(ctx context.Context, id string) ([]Migration, 
 	var history []Migration
 	for rows.Next() {
 		var r Migration
-		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config, &r.command, &r.Review, &r.Folder); err != nil {
+		if err := rows.Scan(&r.Job, &r.Step, &r.Started, &r.Finished, &r.Name, &r.Image, &r.Database, &r.Config, &r.command, &r.Review, &r.Folder, &r.Files); err != nil {
 			return nil, err
 		}
 		history = append(history, r)

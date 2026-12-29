@@ -323,7 +323,7 @@ Apply these steps to each application type. Skip database, migration, worker and
 
 ### Recover an interrupted promotion
 
-Inspect `site status` and `site migrations` for both environments. Run `keelstead site reconcile` to resolve an interrupted one-off, switch or drain. A live one-off must finish first. A recovered switch may leave a private promotion candidate. Run reconciliation again to retire that candidate. Ordinary activation of a promotion candidate is refused.
+Inspect `site status` and `site migrations` for both environments. Run `keelstead site reconcile` to resolve an interrupted one-off, switch or drain. A live one-off must finish first. A recovered switch may leave a private promotion candidate. Run reconciliation again to retire that candidate. Ordinary activation of a promotion candidate is refused. From v0.4.5 the agent does this itself for a promotion from the dashboard.
 
 If a compatible migration succeeded before a later step failed, it remains applied. Resolve uncertain results against the application's own ledger. Preview again and supply only the remaining commands. Reconcile a committed switch with pending cleanup before taking further action. A successful promotion makes the old staging baseline stale.
 

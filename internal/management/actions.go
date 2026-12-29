@@ -19,6 +19,20 @@ type RollbackGroup struct {
 	Group    string `json:"group"`
 	Replicas int    `json:"replicas"`
 }
+
+// Code names a version from files. Many of them have the same image, so its
+// digest and release do not tell two commits apart.
+type Code struct {
+	// Files is the digest of the prepared files.
+	Files string `json:"files"`
+	// Origin is zip, github or ci, and Revision the commit if there is one.
+	Origin   string `json:"origin"`
+	Revision string `json:"revision,omitempty"`
+	// Name is the ZIP, or the repository of the commit.
+	Name string `json:"name,omitempty"`
+	// PHP is empty if no release of Keelstead had this image.
+	PHP string `json:"phpVersion,omitempty"`
+}
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
@@ -35,6 +49,8 @@ type RollbackPlan struct {
 	Scheduler       bool            `json:"scheduler"`
 	CurrentFolder   *string         `json:"currentFolder,omitempty"`
 	TargetFolder    *string         `json:"targetFolder,omitempty"`
+	CurrentCode     *Code           `json:"currentCode,omitempty"`
+	TargetCode      *Code           `json:"targetCode,omitempty"`
 	CurrentServed   *Served         `json:"currentServed,omitempty"`
 	TargetServed    *Served         `json:"targetServed,omitempty"`
 	// Running is what the version online has. Next is what the target gets:
@@ -45,10 +61,13 @@ type RollbackPlan struct {
 	RanWith *Limits  `json:"ranWith,omitempty"`
 	// Variables changed since the target release. The site keeps the values
 	// it runs with now.
-	Changed  []string `json:"changedVariables,omitempty"`
-	Eligible bool     `json:"eligible"`
-	Refusal  string   `json:"refusal"`
-	Digest   string   `json:"planDigest"`
+	Changed []string `json:"changedVariables,omitempty"`
+	// EmptyFolders offers a start without the commands that create files,
+	// because one of them failed when the site last went back to this release.
+	EmptyFolders bool   `json:"emptyFolders,omitempty"`
+	Eligible     bool   `json:"eligible"`
+	Refusal      string `json:"refusal"`
+	Digest       string `json:"planDigest"`
 }
 type Application struct {
 	Type   string `json:"type"`
@@ -68,9 +87,10 @@ type RegistrationPlan struct {
 type ActionInput struct {
 	Publish bool `json:"publish,omitempty"`
 	Application
-	Revision    int64  `json:"expectedRevision,omitempty"`
-	TypedDomain string `json:"typedDomain,omitempty"`
-	Digest      string `json:"planDigest,omitempty"`
+	Revision     int64  `json:"expectedRevision,omitempty"`
+	EmptyFolders bool   `json:"emptyFolders,omitempty"`
+	TypedDomain  string `json:"typedDomain,omitempty"`
+	Digest       string `json:"planDigest,omitempty"`
 }
 
 func (a Application) Spec() site.Spec {
@@ -132,6 +152,12 @@ func ParseAction(op string, data []byte) (in ActionInput, ok bool) {
 				return in, false
 			}
 			delete(fields, "publish")
+		}
+		if fields["emptyFolders"] {
+			if !in.EmptyFolders {
+				return in, false
+			}
+			delete(fields, "emptyFolders")
 		}
 		if fields["typedDomain"] {
 			name, e := site.Domain(in.TypedDomain)
@@ -206,6 +232,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			}
 		}
 		return
+	}
+	if mine, refused := parseFiles(r, q); mine {
+		return refused
 	}
 	const root = "/api/v1/environments"
 	var op, id string
@@ -364,6 +393,16 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}
+			if op == SaveSource+"_preview" {
+				if _, field, _ := parseSourceSave(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if AccessAction(strings.TrimSuffix(op, "_preview")) {
+				if _, field, _ := parseAccess(op, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()
 				if field := site.RefusedField(err); field != "" {
@@ -373,6 +412,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			return
 		} else if in.Certificate != nil {
 			in.Certificate.Clear()
+		} else {
+			clear(in.Secret)
 		}
 	} else if _, ok := ParseAction(op, data); !ok {
 		return

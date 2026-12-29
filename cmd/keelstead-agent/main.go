@@ -11,12 +11,20 @@ import (
 	"syscall"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/host"
 )
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "password-helper" {
 		if agent.PasswordHelper(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
+	if len(os.Args) == 2 && os.Args[1] == "archive-helper" {
+		if archive.Serve(os.Stdin, os.Stdout) != nil {
 			os.Exit(1)
 		}
 		return

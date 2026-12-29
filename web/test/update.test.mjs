@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { needs, releaseDigest, updateView, validStages } from '../src/update.ts'
+import { needs, releaseDigest, releaseLabel, updateView, validStages } from '../src/update.ts'
 import { jobName, jobResult, waitReasons } from '../src/presentation.ts'
 import { deploymentActions } from '../src/api.ts'
 
@@ -67,6 +67,9 @@ test('a failed update reports what happened without guessing which revision is l
   const pull = updateView(job('failed', 'image_pull_failed', stages('done', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
   assert.doesNotMatch(pull.text, /still on revision|r7/)
   assert.match(pull.text, /pull or verify/)
+  // Refused before the first stage: none of them failed.
+  const early = updateView(job('failed', 'stale_plan', stages('skipped', 'skipped', 'skipped', 'skipped')), 'shop.test')
+  assert.deepEqual([early.title, early.steps.map((x) => x.state)], ['The site changed during the update', ['skipped', 'skipped', 'skipped']])
   const changed = updateView(job('failed', 'stale_plan', stages('skipped', 'failed', 'skipped', 'skipped'), { next: 'deploy' }), 'shop.test')
   assert.equal(changed.title, 'The site changed during the update')
   assert.deepEqual(changed.actions, ['overview'])
@@ -202,4 +205,9 @@ test('continuing and keeping the current version end with a clear result', () =>
   assert.equal(run('restart', 'cancelled').text, 'The restart was cancelled.')
   assert.match(run('restart', 'failed', { resultCode: 'worker_drain_pending' }).text, /A worker is still finishing a job\. Nothing was switched\. Activate or discard the waiting copy/)
   assert.doesNotMatch(run('start', 'failed').text, /still on revision/)
+})
+
+test('a commit message becomes a label that the server takes', () => {
+  assert.equal(releaseLabel('Fix the cart\n\nMore\u202e'), 'Fix the cart  More')
+  assert.equal([...releaseLabel('é😀'.repeat(100))].length, 128)
 })

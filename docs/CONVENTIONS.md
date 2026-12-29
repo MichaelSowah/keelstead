@@ -18,7 +18,7 @@ Use `example.com` and its subdomains for hosted sites in examples. Keep the proj
 
 ## Source and images
 
-The Go module path is in use. The GitHub organization, public repository and registry below are intended publishing locations. Verify project control before publishing packages or directing users to them.
+The Go module path, the GitHub organization and the repository are in use. The registry holds the PHP images below.
 
 | Purpose | Name |
 |---|---|
@@ -26,9 +26,9 @@ The Go module path is in use. The GitHub organization, public repository and reg
 | Main repository | `keelstead/keelstead` |
 | Go module | `github.com/keelstead/keelstead` |
 | Container registry namespace | `ghcr.io/keelstead` |
-| FrankenPHP runtime images | `ghcr.io/keelstead/frankenphp` |
+| PHP images for sites from files | `ghcr.io/keelstead/php`, with a tag for each PHP version such as `8.5` |
 
-Hosted Go applications keep their own module paths. A PHP build can use a Keelstead runtime image as its base. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
+Hosted Go applications keep their own module paths. The PHP images run the code of [sites from files](../packaging/php/Dockerfile) and are [published by hand](CONTRIBUTING.md#publishing-the-php-images). They are no base for your own image. Publish the finished application to the operator’s chosen registry and [deploy it by digest](CI-CD.md#ssh-protocol-and-recovery).
 
 ## Commands and services
 
@@ -36,6 +36,7 @@ Hosted Go applications keep their own module paths. A PHP build can use a Keelst
 |---|---|---|
 | CLI | `keelstead` | v0.1 |
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
+| Composer program | `/usr/local/lib/keelstead/composer.phar` | v0.4.5 |
 | API service | `keelstead-api` | v0.3.4 Step A, systemd unit `keelstead-api.service` |
 | Server agent | `keelstead-agent` | Optional v0.3.1 host executable |
 | Agent service | `keelstead-agent` | Optional v0.3.1 systemd unit `keelstead-agent.service` |
@@ -66,11 +67,19 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
+| Archive helper socket | `/run/keelstead-archive.sock` | Root only, activates `keelstead-archive@.service`. From v0.4.5 |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
 | Runtime directory | `/run/keelstead/` | Temporary files and local service sockets |
 | Sites directory | `/srv/keelstead/sites/` | Private site data and future persistent uploads |
+| Waiting files | `/srv/keelstead/incoming/` | Root only. ZIP files on their way and checks. Ends after 24 hours. In no backup |
+| Prepared files | `/srv/keelstead/files/DIGEST/app/` | Root only above `app`. The unpacked files of versions and finished checks |
+| Composer downloads of a site | `/srv/keelstead/sites/APPLICATION_ID/SITE_ID/packages/` | At most 500 MiB, for this site only. In no backup |
+| Composer work folder | `/srv/keelstead/packages/` | Empty unless Composer runs. A file of 1 GiB with its own file system |
+| Composer lock | `/var/lib/keelstead/packages.lock` | Empty. Held while Composer runs. In no backup |
+| Composer in memory | `/run/keelstead/packages/` | The checked program and, during the download, the access secrets |
+| Composer network rules | `/etc/keelstead-composer.nft`, `keelstead-composer.service` | Table `keelstead_composer`, for the bridge `ks-composer` alone |
 | Active route | `/etc/caddy/keelstead/DOMAIN/` | `PORT-REVISION.live` for containers or `DIGEST-REVISION.live` for static and proxy sites |
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |

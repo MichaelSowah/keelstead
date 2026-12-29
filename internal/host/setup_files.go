@@ -1,0 +1,227 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// plannedForm is the approved form of a setup as its site keeps it: without any
+// value, and with the files that the site starts with.
+type plannedForm struct {
+	management.Setup
+	Tree *site.Tree `json:"tree,omitempty"`
+}
+
+// candidate is the version that the form asks for.
+func (f plannedForm) candidate(image string) site.Candidate {
+	c := site.Candidate{Image: image, Folder: *f.Folder}
+	if f.Tree != nil {
+		c.Tree = *f.Tree
+	}
+	return c
+}
+
+// use puts checked files into the form. From then on it has an image, as every
+// other form, and the site needs the check no more.
+func (f plannedForm) use(n newFiles) plannedForm {
+	f.Image = n.image.Image
+	_, f.Digest, _ = strings.Cut(f.Image, "@")
+	f.Prepared, f.Writable, f.Tree = n.prepared.ID, n.Folders, &n.tree
+	return f
+}
+
+// names are the variables that the site will have.
+func (f plannedForm) names(p management.DeploymentPlan) []string {
+	names := slices.Clone(p.Supplied)
+	for _, v := range f.Variables {
+		names = append(names, v.Name)
+	}
+	if f.Key != nil {
+		names = append(names, "APP_KEY")
+	}
+	return names
+}
+
+// checkedFiles finds the files that a form for a new site was checked with.
+// Their check belongs to no site, so the inventory does not know it.
+func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f newFiles, from site.Source, err error) {
+	if ready, err := db.FilesReady(); err != nil {
+		return f, from, err
+	} else if !ready {
+		return f, from, folderRefusal(site.FilesUpgrade)
+	}
+	if f.nextSettings, err = formFiles(form); err != nil {
+		return f, from, err
+	}
+	const changed = agent.Refusal("prepared_changed")
+	if !backup.ValidID(form.Prepared) {
+		return f, from, changed
+	}
+	c, err := readCheck(filepath.Join(m.host.incoming(), checkPrefix+form.Prepared))
+	if errors.Is(err, fs.ErrNotExist) {
+		return f, from, changed
+	}
+	if err != nil {
+		return f, from, err
+	}
+	r, images := c.rec, m.phpImages()
+	at := slices.IndexFunc(images, func(p engine.PHPImage) bool { return p.Image == r.Image })
+	// Not old(): that one is false for a check that somebody holds.
+	if c.bad || time.Since(c.started()) >= waitingTime || r.View.State != "ready" || r.View.Site != "" || at < 0 {
+		return f, from, changed
+	}
+	report, err := json.Marshal(r)
+	if err != nil {
+		return f, from, err
+	}
+	f.image, f.prepared = images[at], r.prepared(string(report))
+	p := f.prepared
+	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
+	if from = r.From; r.Origin != "github" {
+		from = site.Source{Folder: from.Folder}
+	}
+	return f, from, m.fits(f.tree.Files, f.folders(), *form.Folder)
+}
+
+// formFiles are the first folders and commands of a site, before it has any.
+func formFiles(form management.Setup) (f nextSettings, err error) {
+	if _, err = management.WritableFolders(form.Writable, *form.Folder); err != nil {
+		return f, folderRefusal(err)
+	}
+	f.Folders = append([]management.WritableFolder{}, form.Writable...)
+	if form.Commands != nil {
+		// The password for the review of the form approves them.
+		f.Set, f.Approved, f.commands = 1, true, site.EncodeCommands(form.Commands.Files)
+	}
+	return f, nil
+}
+
+// fits compares files with the folders that a form names. The version is checked
+// again when it starts.
+func (m SiteManager) fits(files string, folders []site.Folder, root string) error {
+	list, err := tree.Read(m.host.treeRoot(), files)
+	if err != nil {
+		return errors.Join(agent.Refusal("prepared_changed"), err)
+	}
+	if !list.HasFolder(root) {
+		return folderRefusal(site.FolderMissing)
+	}
+	var writable []string
+	for _, w := range folders {
+		if !list.HasFolder(w.Path) {
+			return folderRefusal(site.FoldersMissing)
+		}
+		writable = append(writable, w.Path)
+	}
+	if _, err = list.Visitors(root, writable); err != nil {
+		return errors.Join(folderRefusal(site.FoldersAddress), err)
+	}
+	return nil
+}
+
+// holdCheck keeps the clean-up away from the check of a new site until the site
+// names its files itself. Call it before the lock of the server, see
+// incoming.go. A clean-up that runs already ends first.
+func (m SiteManager) holdCheck(ctx context.Context, id string) (func(), error) {
+	short, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	done, err := m.host.openIncoming(short)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	f, err := tryLock(filepath.Join(m.host.incoming(), checkPrefix+id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, agent.Refusal("prepared_changed")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if f == nil {
+		return nil, context.DeadlineExceeded // Another request for it goes on.
+	}
+	return func() { f.Close() }, nil
+}
+
+// otherFiles takes another check for a setup that did not finish. What the first
+// one changed on the site stays.
+func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm, given *management.Setup) (inventory.PlannedChange, plannedForm, newFiles, error) {
+	var n newFiles
+	if f.Tree == nil || s.Revision > 0 {
+		return c, f, n, agent.Refusal("invalid")
+	}
+	saved, err := nextFiles(db, s)
+	if err != nil {
+		return c, f, n, err
+	}
+	if given.Writable != nil {
+		// They become the list of the site, as those of the first form did.
+		if _, err = management.WritableFolders(given.Writable, *f.Folder); err != nil {
+			return c, f, n, folderRefusal(err)
+		}
+		saved.Folders, c.Folders = given.Writable, siteFolders(given.Writable)
+	}
+	if n, err = m.filesFor(ctx, db, s, given.Prepared, saved); err != nil {
+		return c, f, n, err
+	}
+	if err = m.fits(n.tree.Files, n.folders(), *f.Folder); err != nil {
+		return c, f, n, err
+	}
+	f = f.use(n)
+	c, err = replan(c, f, n.image.Image)
+	return c, f, n, err
+}
+
+// savedAgain goes on with the files of a setup. Its folders and commands can have
+// been saved again since then. Changed says so.
+func (m SiteManager) savedAgain(db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm) (_ inventory.PlannedChange, _ plannedForm, saved nextSettings, changed bool, err error) {
+	if f.Tree == nil || s.Revision > 0 {
+		return c, f, saved, false, nil
+	}
+	if saved, err = nextFiles(db, s); err != nil {
+		return c, f, saved, false, err
+	}
+	next := saved.of(*f.Tree)
+	if changed = next != *f.Tree; !changed {
+		return c, f, saved, false, nil
+	}
+	if err = m.fits(next.Files, saved.folders(), *f.Folder); err != nil {
+		return c, f, saved, false, err
+	}
+	f.Tree, f.Writable = &next, saved.Folders
+	c, err = replan(c, f, c.Image)
+	return c, f, saved, true, err
+}
+
+// replan lets a setup go on with another version. That one needs its own check
+// and migration.
+func replan(c inventory.PlannedChange, f plannedForm, image string) (inventory.PlannedChange, error) {
+	options, err := json.Marshal(f)
+	if err != nil {
+		return c, err
+	}
+	c.Image, c.Options, c.Stages = image, string(options), slices.Clone(c.Stages)
+	for i, v := range c.Stages {
+		if v.Name == "check" || v.Name == "migrate" || v.Name == "online" {
+			c.Stages[i].State = "planned"
+		}
+	}
+	return c, nil
+}

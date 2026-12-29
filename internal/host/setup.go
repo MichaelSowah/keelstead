@@ -11,6 +11,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -24,6 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
@@ -32,6 +36,15 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
+	// additions gives a version from files more than its code and folders.
+	additions func(site.Site, site.Candidate) (site.Addition, error)
+	// github answers in place of GitHub, and archives in place of the helper that
+	// reads them. Only tests set them, so nothing else can change an address.
+	github   http.RoundTripper
+	archives func(context.Context) (io.ReadWriteCloser, error)
+	// images are the PHP images of this release. Only tests set them.
+	images   func() []engine.PHPImage
+	packages packageTools
 }
 
 func (t siteTools) scheduler() scheduler {
@@ -155,7 +168,11 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 		add(site.AddressVariable, site.Setting{Value: address, Visible: true})
 		add("LOG_CHANNEL", site.Setting{Value: "stderr", Visible: true})
-		add("VIEW_COMPILED_PATH", site.Setting{Value: "/tmp/views", Visible: true})
+		views := "/tmp/views"
+		if slices.ContainsFunc(f.Writable, func(w management.WritableFolder) bool { return w.Path == "bootstrap/cache" }) {
+			views = site.ProjectFolder + "/bootstrap/cache/views"
+		}
+		add("VIEW_COMPILED_PATH", site.Setting{Value: views, Visible: true})
 	}
 	return batch
 }
@@ -166,7 +183,7 @@ func setupStages(f management.Setup) (stages []string) {
 		want bool
 	}{
 		{"register", true}, {"repository", true}, {"database", f.Database},
-		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil},
+		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
 		if v.want {
@@ -317,7 +334,20 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 	if registrationReady(db) != nil {
 		return p, b, agent.Refusal("unavailable")
 	}
-	p = setupPlan("setup", *f, id)
+	form, files := plannedForm{Setup: *f}, newFiles{}
+	if f.Prepared != "" {
+		if files, _, err = m.checkedFiles(db, *f); err != nil {
+			return p, b, err
+		}
+		form = form.use(files)
+	}
+	p = setupPlan("setup", form.Setup, id)
+	if f.Prepared != "" {
+		if err = m.reviewFiles(site.Site{}, form.names(p), files, &p); err != nil {
+			return p, b, err
+		}
+		p.TargetCode = m.codeOf(form.candidate(files.image.Image))
+	}
 	if f.Commands != nil {
 		if ready, err = db.CommandsReady(); err != nil {
 			return p, b, err
@@ -340,16 +370,16 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 }
 
 // plannedSetup reads back what was approved, without any value.
-func plannedSetup(c inventory.PlannedChange) (f management.Setup, err error) {
+func plannedSetup(c inventory.PlannedChange) (f plannedForm, err error) {
 	err = json.Unmarshal([]byte(c.Options), &f)
 	return
 }
 
 // adoptRelease makes the release that waits on the site the one its setup
 // continues with. The operator prepared it because the first one was wrong.
-func adoptRelease(c inventory.PlannedChange, f management.Setup, s site.Site) (inventory.PlannedChange, management.Setup, bool, error) {
+func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (inventory.PlannedChange, plannedForm, bool, error) {
 	w := s.Candidate
-	if !w.Open() || s.Revision > 0 || w.SameRelease(site.Candidate{Image: c.Image, Folder: *f.Folder}) {
+	if !w.Open() || s.Revision > 0 || w.SameRelease(f.candidate(c.Image)) {
 		return c, f, false, nil
 	}
 	if w.Step != "ready" {
@@ -357,17 +387,17 @@ func adoptRelease(c inventory.PlannedChange, f management.Setup, s site.Site) (i
 	}
 	_, digest, _ := strings.Cut(w.Image, "@")
 	f.Image, f.Digest, f.Folder = w.Image, digest, &w.Folder
-	options, e := json.Marshal(f)
-	if e != nil {
-		return c, f, false, e
-	}
-	c.Image, c.Options, c.Stages = w.Image, string(options), slices.Clone(c.Stages)
-	for i, v := range c.Stages {
-		if v.Name == "check" || v.Name == "migrate" || v.Name == "online" {
-			c.Stages[i].State = "planned"
+	f.Prepared, f.Writable, f.Tree = "", nil, nil
+	if w.FromFiles() {
+		folders, e := w.WritableFolders()
+		if e != nil {
+			return c, f, false, e
 		}
+		files := w.Tree.Choice()
+		f.Writable, f.Tree = management.FolderRows(folders), &files
 	}
-	return c, f, true, nil
+	next, e := replan(c, f, w.Image)
+	return next, f, e == nil, e
 }
 
 func stageOpen(c inventory.PlannedChange, name string) bool {
@@ -401,7 +431,21 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	if c, f, _, e = adoptRelease(c, f, s); e != nil {
 		return p, e
 	}
-	p = setupPlan("setup-continue", f, s.ID)
+	var files newFiles
+	if in.Setup != nil && in.Setup.Prepared != "" {
+		if c, f, files, e = m.otherFiles(ctx, db, s, c, f, in.Setup); e != nil {
+			return p, e
+		}
+	} else if f.Tree != nil {
+		if _, e = tree.Read(m.host.treeRoot(), f.Tree.Files); e != nil {
+			return p, errors.Join(agent.Refusal("prepared_changed"), e)
+		}
+		if c, f, files.nextSettings, _, e = m.savedAgain(db, s, c, f); e != nil {
+			return p, e
+		}
+	}
+	p = setupPlan("setup-continue", f.Setup, s.ID)
+	p.TargetCode = m.codeOf(f.candidate(c.Image))
 	p.Revision, p.Config, p.Continuing, p.Stages = s.Revision, s.Config, true, nil
 	for _, v := range c.Stages {
 		if v.State != "done" {
@@ -423,6 +467,19 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	} else {
 		p.Supplied, p.LeftAlone = nil, nil
 	}
+	if files.prepared.ID != "" {
+		saved, e := db.Settings(s, s.Config, nil)
+		if e == nil {
+			e = m.reviewFiles(s, append(f.names(p), slices.Collect(maps.Keys(saved))...), files, &p)
+		}
+		if e != nil {
+			return p, e
+		}
+	} else if f.Tree != nil && s.Revision == 0 {
+		if e = files.review(&p); e != nil {
+			return p, e
+		}
+	}
 	if given := in.Setup; given != nil {
 		names := []string{}
 		for _, v := range given.Variables {
@@ -435,7 +492,7 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	}
 	own := true
 	if s.Database.ID == "" {
-		if e = m.planDatabaseName(ctx, db, f, &p); e != nil {
+		if e = m.planDatabaseName(ctx, db, f.Setup, &p); e != nil {
 			return p, e
 		}
 	} else {
@@ -505,7 +562,7 @@ type setupRun struct {
 	m      SiteManager
 	db     *inventory.Store
 	server string
-	form   management.Setup
+	form   plannedForm
 	image  string
 	// The operator gave the password for a database that may hold data.
 	approved bool
@@ -523,13 +580,27 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		f := *r.Selection.Setup
 		id = f.Environment
 		image, _ := site.ParseImage(f.Image)
-		form := f.WithoutValues()
+		form := plannedForm{Setup: f.WithoutValues()}
 		form.Commands = nil // They are saved as the first set of the site.
+		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Digest: r.PlanDigest}
+		if f.Prepared != "" {
+			// The plan is the reviewed one, so these are the files it showed. From
+			// this record on, the site names them itself.
+			files, from, e := m.checkedFiles(db, f)
+			if e == nil {
+				e = files.verified(ctx, m)
+			}
+			if e != nil {
+				return deploymentRefusal(e)
+			}
+			form = form.use(files)
+			c.Image, c.Source, c.Access, c.Folders = files.image.Image, from, files.prepared.Access, siteFolders(files.Folders)
+		}
 		options, e := json.Marshal(form)
 		if e != nil {
 			return agent.Result{State: agent.Failed, Info: "unavailable"}
 		}
-		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Options: string(options), Digest: r.PlanDigest}
+		c.Options = string(options)
 		for _, name := range setupStages(f) {
 			c.Stages = append(c.Stages, inventory.PlannedStage{Name: name})
 		}
@@ -557,7 +628,18 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		if e != nil {
 			return interrupted
 		}
-		next, _, replaced, e := adoptRelease(c, f, s)
+		next, form, replaced, e := adoptRelease(c, f, s)
+		if given := r.Selection.Setup; e == nil && given != nil && given.Prepared != "" {
+			var files newFiles
+			if next, _, files, e = m.otherFiles(ctx, db, s, next, form, given); e == nil {
+				e = files.verified(ctx, m)
+			}
+			replaced = true
+		} else if e == nil {
+			changed := false
+			next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			replaced = replaced || changed
+		}
 		if e == nil && replaced {
 			e = db.ReplaceImage(next)
 		}
@@ -613,7 +695,9 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		if e == nil && first && run.approved {
 			// Tables exist, whoever made them. The password never comes alone.
-			_, e = m.trackRequest(r.ID, "manual", r.Domain, func() (Receipt, error) { return m.backup(ctx, r.Domain, agent.Version, "", "") })
+			_, e = m.trackRequest(r.ID, "manual", r.Domain, func() (Receipt, error) {
+				return m.backup(ctx, r.Domain, agent.Version, "", "")
+			})
 			if e != nil && !storageError(e) {
 				e = errors.Join(agent.Refusal("backup_failed"), e)
 			}
@@ -733,7 +817,7 @@ func (x setupRun) stage(ctx context.Context, name, change string, s site.Site) e
 		if e != nil {
 			return e
 		}
-		batch := setupSettings(x.form, saved)
+		batch := setupSettings(x.form.Setup, saved)
 		if len(batch) == 0 {
 			return nil
 		}
@@ -828,7 +912,7 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 		return s.Active, nil
 	}
 	image, _ := site.ParseImage(x.form.Image)
-	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true}, 0, "")
+	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true, Tree: x.form.candidate(x.image).Tree, Saved: x.form.Tree != nil}, 0, "")
 }
 
 func (x setupRun) migrate(ctx context.Context, s site.Site) error {

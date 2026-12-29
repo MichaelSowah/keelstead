@@ -41,6 +41,7 @@ type setupDocker struct {
 	env                     site.Environment
 	command                 site.Environment
 	args                    []string
+	mounts                  []string // Folders that some container has.
 	migrations              int
 	// What the image check answers, and whether migrations miss our database.
 	definition string
@@ -966,7 +967,7 @@ func TestSetupDatabaseFromElsewhere(t *testing.T) {
 	must(t, h.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
 		s, e := db.Site(form.Domain)
 		must(t, e)
-		return setupRun{m: h.SiteManager, db: db, form: *form}.database(t.Context(), s)
+		return setupRun{m: h.SiteManager, db: db, form: plannedForm{Setup: *form}}.database(t.Context(), s)
 	}))
 	p, j, r := h.review(t, id, "setup-continue", &management.Setup{Variables: form.Variables})
 	if !slices.Equal(management.Requires(p), []string{"password"}) {
@@ -1243,4 +1244,9 @@ func TestManagementImage(t *testing.T) {
 			t.Error(code, e)
 		}
 	}
+}
+
+// Mounted answers from the folders that a test gives to some container.
+func (d *setupDocker) Mounted(_ context.Context, folder string) (bool, error) {
+	return slices.Contains(d.mounts, folder), nil
 }

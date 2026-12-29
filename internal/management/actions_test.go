@@ -23,6 +23,8 @@ func TestTypedHTTP(t *testing.T) {
 		{root, proxy, id, "invalid_post"},
 		{root, `{"type":"static","domain":"one.test","spa":false,"planDigest":"` + digest + `"}`, id, "register"},
 		{root + "/" + id + "/rollback", roll, id, "rollback"},
+		{root + "/" + id + "/rollback", strings.Replace(roll, "{", `{"emptyFolders":true,`, 1), id, "rollback"},
+		{root + "/" + id + "/rollback", strings.Replace(roll, "{", `{"emptyFolders":false,`, 1), id, "invalid_post"},
 		{root + "/" + id + "/rollback", roll, "", "invalid_post"},
 		{root + "/" + id + "/rollback", strings.Replace(roll, "2,", `2,"expectedRevision":2,`, 1), id, "invalid_post"},
 		{root + "/" + id + "/publish/preview", `{"domain":"shop.example.org"}`, "", "publish_preview"},

@@ -187,7 +187,7 @@ func TestKeyOfCancelledJob(t *testing.T) {
 	must(t, err)
 	_, err = l.queue.runOne()
 	must(t, err)
-	if l.waiting() != 0 || bytes.Contains(kept.Key, []byte("PRIVATE")) {
+	if l.waiting() != 0 || bytes.Contains(kept.certificate.Key, []byte("PRIVATE")) {
 		t.Fatal("kept the key")
 	}
 }
@@ -268,7 +268,7 @@ func TestKeyOfEveryEndedReview(t *testing.T) {
 	for name, end := range map[string]func(*testing.T, *keyLab, management.Request){
 		"accepted": func(t *testing.T, l *keyLab, r management.Request) {
 			id := l.check(r, "accepted").Submission.JobID
-			if string(l.queue.keys[id].Key) != l.key {
+			if string(l.queue.keys[id].certificate.Key) != l.key {
 				t.Error("the job lost its key")
 			}
 		},

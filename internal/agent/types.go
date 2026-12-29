@@ -22,7 +22,7 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.4.4"
+const Version = "v0.4.5"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -49,6 +49,7 @@ type Request struct {
 	Upstream         string
 	Commands         [][]string
 	CandidateID      string `json:",omitempty"`
+	EmptyFolders     bool   `json:",omitempty"`
 }
 
 func Decode(data []byte, value any) error {
@@ -76,7 +77,7 @@ func (r Request) Validate() error {
 	} else if r.Operation != "backup" || r.ExpectedRevision != 0 {
 		return bad
 	}
-	if r.Operation != "discard" && r.CandidateID != "" || r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
+	if r.Operation != "rollback" && r.EmptyFolders || r.Operation != "discard" && r.CandidateID != "" || r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
 		r.Operation != "deploy" && r.Operation != "migrate" && r.Image != "" ||
 		r.Operation != "promote" && (r.Stage != "" || r.StageRevision != 0 || r.Baseline != "" || r.Confirm != "" || r.Schema != "" || r.Upstream != "") ||
 		r.Operation != "promote" && r.Operation != "migrate" && r.Commands != nil {

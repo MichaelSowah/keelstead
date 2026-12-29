@@ -51,23 +51,31 @@ func (m SiteManager) sweepCommands(ctx context.Context, db *inventory.Store, h i
 	if err != nil {
 		return err
 	}
-	if _, err = os.Lstat(m.host.activity()); err == nil {
-		err = m.host.withActivity(func(s *activity.Store) error {
-			runs, err := s.OpenRuns()
-			for _, r := range runs {
-				open[r.ID] = true
-			}
-			return err
-		})
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	runs, err := m.recordedRuns()
+	if err != nil {
 		return err
 	}
-	err = nil
+	for _, r := range runs {
+		open[r.ID] = true
+	}
 	for _, l := range left {
 		if !open[l.ID] && !busy(l.SiteID) {
 			err = errors.Join(err, finder.EndCommand(ctx, l))
 		}
 	}
 	return err
+}
+
+// recordedRuns lists the cron runs that have not ended.
+func (m SiteManager) recordedRuns() (runs []activity.Run, err error) {
+	if _, err = os.Lstat(m.host.activity()); err == nil {
+		err = m.host.withActivity(func(s *activity.Store) (e error) {
+			runs, e = s.OpenRuns()
+			return
+		})
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return
 }

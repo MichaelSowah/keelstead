@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -34,6 +35,7 @@ type candidateEngine interface {
 	Inspect(context.Context, site.Site) (site.Runtime, error)
 	Stop(context.Context, site.Site) error
 	Logs(context.Context, site.Site, int, bool, io.Writer, []string) error
+	UsedFolders(context.Context) ([]engine.UsedFolder, error)
 	Close() error
 }
 
@@ -170,8 +172,22 @@ func checkServingChoice(db *inventory.Store, s site.Site, v site.Serving) error 
 // folderRefusal keeps the reason for the agent and dashboard.
 func folderRefusal(err error) error {
 	var code site.FolderError
-	if errors.As(err, &code) {
+	var folders site.FoldersError
+	var files site.FilesError
+	switch {
+	case errors.As(err, &code):
 		return errors.Join(agent.Refusal(code), err)
+	case errors.As(err, &folders):
+		return errors.Join(agent.Refusal(folders), err)
+	case errors.As(err, &files):
+		return errors.Join(agent.Refusal(files), err)
+	}
+	return err
+}
+
+func savedRefusal(err error) error {
+	if errors.Is(err, inventory.ErrSavedFiles) {
+		return errors.Join(agent.Refusal("stale_plan"), err)
 	}
 	return err
 }
@@ -195,7 +211,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if expected != s.Revision {
 		return site.Candidate{}, errors.New("active revision changed")
 	}
-	next := site.Candidate{Image: r.Image, Folder: r.Folder}
+	next := site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err
 	}
@@ -218,7 +234,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 		return site.Candidate{}, err
 	}
 	defer docker.Close()
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute+r.Tree.CommandTime())
 	defer cancel()
 	if c.Step == "ready" {
 		if s.Type == "node" && tested != "" && c.Runtime != tested {
@@ -237,7 +253,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	}
 	s.Candidate, err = db.BeginRelease(s, r, expected)
 	if err != nil {
-		return site.Candidate{}, err
+		return site.Candidate{}, savedRefusal(err)
 	}
 	return m.launch(ctx, db, docker, s, tested)
 }
@@ -271,7 +287,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	c := &s.Candidate
 	failed := func(reason string, cause error) (site.Candidate, error) {
 		c.Failure = reason
-		cleanupErr := removeCandidate(db, docker, s, "failed")
+		cleanupErr := m.removeCandidate(db, docker, s, "failed")
 		return site.Candidate{}, errors.Join(fmt.Errorf("%s: %w", reason, cause), cleanupErr)
 	}
 	// Only a release that already ran here has a recorded image.
@@ -294,6 +310,9 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	env, err := m.environment(db, s, *c)
 	if err != nil {
 		return failed("configuration failed", err)
+	}
+	if err = m.openVersion(ctx, db, &s, env); err != nil {
+		return failed("files not ready", folderRefusal(err))
 	}
 	c.ContainerID, err = docker.Create(ctx, s, env)
 	if err != nil {
@@ -336,7 +355,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	return *c, nil
 }
 
-func removeCandidate(db *inventory.Store, docker candidateEngine, s site.Site, final string) error {
+func (m SiteManager) removeCandidate(db *inventory.Store, docker candidateEngine, s site.Site, final string) error {
 	// Use a fresh deadline for compensation even after a canceled pull or probe.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -346,9 +365,10 @@ func removeCandidate(db *inventory.Store, docker candidateEngine, s site.Site, f
 			return err
 		}
 	}
-	if err := docker.Remove(ctx, s); err != nil {
+	if err := errors.Join(docker.Remove(ctx, s), endFileCommands(ctx, docker, s)); err != nil {
 		return fmt.Errorf("cleanup incomplete, retry site discard: %w", err)
 	}
+	m.host.dropTemporary(s, c.ID)
 	return db.AdvanceCandidate(c, final, "", "")
 }
 
@@ -375,8 +395,28 @@ func (m SiteManager) discard(ctx context.Context, domain, id string) error {
 		if renamed {
 			s.Recovery = false
 		}
-		return removeCandidate(db, docker, s, "discarded")
+		return m.removeCandidate(db, docker, s, "discarded")
 	})
+}
+
+// waitsForOperator reports a private release that somebody can put online. Any
+// other one belongs to a request that still works, or to nobody.
+func waitsForOperator(db *inventory.Store, c site.Candidate) (bool, error) {
+	if c.Step != "ready" {
+		return false, nil
+	}
+	// If its commands did not all finish, it can never go online.
+	if done, known, err := db.VersionDone(c.ID); err != nil || known && !done {
+		return false, err
+	}
+	if single, _, err := db.OneSwitch(c.ID); err != nil || single {
+		return false, err
+	}
+	if promotion, err := db.IsPromotion(c.ID); err != nil || promotion {
+		return false, err
+	}
+	restart, err := db.RestartOnly(c.ID)
+	return !restart, err
 }
 
 // With the writer lock held and no route change pending, any incomplete
@@ -398,30 +438,21 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		if !c.Open() {
 			continue
 		}
-		single, renamed, e := db.OneSwitch(c.ID)
+		if waits, e := waitsForOperator(db, *c); e != nil {
+			return e
+		} else if waits {
+			continue
+		}
+		_, renamed, e := db.OneSwitch(c.ID)
 		if e != nil {
 			return e
 		}
 		if renamed {
 			s.Recovery = false
 		}
-		// Its commands did not all finish, so it can never go online.
 		done, known, err := db.VersionDone(c.ID)
 		if err != nil {
 			return err
-		}
-		if c.Step == "ready" && !single && (done || !known) {
-			isPromotion, err := db.IsPromotion(c.ID)
-			if err != nil {
-				return err
-			}
-			restart, err := db.RestartOnly(c.ID)
-			if err != nil {
-				return err
-			}
-			if !isPromotion && !restart {
-				continue
-			}
 		}
 		if s.ServerID != h.ID || c.ID == s.Active.ID || (c.ContainerID != "" && c.ContainerID == s.Active.ContainerID) {
 			return errors.New("invalid cleanup target")
@@ -445,7 +476,7 @@ func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server
 		} else if c.Failure == "" {
 			c.Failure = "interrupted deployment"
 		}
-		if err = removeCandidate(db, docker, s, final); err != nil {
+		if err = m.removeCandidate(db, docker, s, final); err != nil {
 			return err
 		}
 	}
@@ -463,11 +494,20 @@ func (m SiteManager) sweepFolderChecks(ctx context.Context, db *inventory.Store,
 	if err != nil {
 		return err
 	}
+	files, err := db.FilesReady()
+	if err != nil {
+		return err
+	}
 	skip := map[string]bool{}
 	containers := false
 	for _, s := range items {
 		containers = containers || s.Container()
 		skip[s.ID] = busy.has(s.Domain)
+		if files && !skip[s.ID] {
+			if err = db.AbandonFiles(s.ID); err != nil {
+				return err
+			}
+		}
 	}
 	if !containers {
 		return nil

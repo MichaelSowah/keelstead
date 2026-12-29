@@ -130,6 +130,15 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 		if former[id] != "" {
 			e.Revision, e.State = 2, "public-active"
 		}
+		if s := labFiles(id); s != nil && e.Revision > 0 {
+			e.Revision = int64(len(s.releases))
+			if v := h.labStaging(id); v != nil && v.Environment == "staging" {
+				e.State = "local-active"
+			}
+			if s.stopped {
+				e.State = "stopped"
+			}
+		}
 		return e, nil
 	}
 	d := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
@@ -172,7 +181,12 @@ func (h demoHost) ManagementEnvironment(_ context.Context, id string) (managemen
 // Up to three published revisions per site: a CI deploy, a rollback and the live deploy.
 func (h demoHost) ManagementReleases(_ context.Context, id string, limit int) ([]management.Release, error) {
 	if _, ok := created[id]; ok {
-		return []management.Release{}, nil
+		out := []management.Release{}
+		if s := labFiles(id); s != nil {
+			out = slices.Clone(s.releases)
+			slices.Reverse(out)
+		}
+		return out[:min(len(out), limit)], nil
 	}
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -230,6 +244,9 @@ func (h demoHost) ManagementCandidate(_ context.Context, id string) (management.
 	} else {
 		out.Candidate = staged(id)
 	}
+	if v := h.labStaging(id); v != nil && v.Environment == "staging" {
+		out.Candidate = v.Facts.Candidate
+	}
 	return out, nil
 }
 
@@ -253,6 +270,9 @@ func (h demoHost) ManagementSources(_ context.Context, id string) (management.Ap
 	case sample(4).ID:
 		out = h.Proxy
 		out.Active = &out.Origins[0]
+	}
+	if labFiles(id) != nil {
+		out.Repository = "docker.io/keelstead/php"
 	}
 	out.EnvironmentID = id
 	return out, nil
@@ -446,6 +466,11 @@ func (h demoHost) ManagementSave(_ context.Context, id string, restart bool, sta
 
 // The PHP site has three recovery points and an off-site daily schedule.
 func (h demoHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
+	if labFiles(id) != nil {
+		return management.BackupList{Items: []management.RecoveryPoint{
+			{ID: "6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a", CompletedAt: labTime(time.Hour), SizeBytes: 5 << 20, Check: "passed", KeptWarnings: labKept(created[id].Domain)},
+			{ID: "7e6d5c4b-3a2f-4e1d-8c9b-8a7f6e5d4c3b", CompletedAt: labTime(26 * time.Hour), SizeBytes: 5 << 20, Check: "passed"}}}, nil
+	}
 	id = known(id)
 	for i := 0; i <= 26; i++ {
 		if v := sample(i); v.ID == id {
@@ -486,7 +511,7 @@ func (h demoHost) ManagementHistory(_ context.Context, rangeCode string) (manage
 
 // The lab host's whole-server backups, off-site state and retired sites.
 func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBackups, error) {
-	return management.ServerBackups{
+	out := management.ServerBackups{
 		Items: []management.RecoveryPoint{
 			{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", CompletedAt: "2026-12-19T02:15:09Z", SizeBytes: 3 << 30, Offsite: true, Check: "passed"},
 			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
@@ -497,7 +522,14 @@ func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBac
 			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
 			{ID: "2e3f4051-6b7c-4d8e-9f0a-1b2c3d4e5f60", Domain: "stage.old.test", Type: "php", Environment: "staging", RetiredAt: "2026-12-11T09:00:00Z", PurgePending: true},
 		},
-	}, nil
+	}
+	// Once there are sites from files, a backup and a retired site have some of theirs.
+	sent.Lock()
+	defer sent.Unlock()
+	if len(fileSites.m) > 0 {
+		out.Items[1].KeptWarnings, out.Retired[1].Kept = labKept("zip.example.test"), []string{"storage", "app/<b>data</b>"}
+	}
+	return out, nil
 }
 
 // The lab host's disk: fixed sizes; uploads not measured in time.
@@ -513,6 +545,7 @@ func (h demoHost) ManagementStorage(context.Context) (management.DiskUsage, erro
 func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	mb := func(n int64) *int64 { n <<= 20; return &n }
 	return management.ServiceList{
+		PHPVersions: labImages(),
 		Services: []management.Service{
 			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
 			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
@@ -571,7 +604,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 32, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 33, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -585,6 +618,9 @@ func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, err
 const stageDomain = "stage.northline.test"
 
 func (h demoHost) ManagementStagingPage(_ context.Context, id string, page, size int) (management.Staging, error) {
+	if v := h.labStaging(id); v != nil {
+		return *v, nil
+	}
 	id = known(id)
 	prod, stage := sample(0), sample(6)
 	switch id {
@@ -738,7 +774,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 32, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 33, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -865,7 +901,9 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	} else if e.Type == "static" {
 		running, next, then = nil, nil, nil
 	}
-	return management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}, b, err
+	p := management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}
+	labRollback(id, &p)
+	return p, b, err
 }
 func (h demoHost) ManagementRegistration(_ context.Context, a management.Application) (management.RegistrationPlan, Binding, error) {
 	b := h.binding
@@ -982,17 +1020,23 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if op := result.Job.Operation; management.CredentialAction(op) {
 				out = saveCredential(op)
+			} else if management.AccessAction(op) {
+				out = saveAccess(op)
 			} else if op == "update" || management.StageVerb(op) == "runtime" {
 				out = serve(result.Job.ID, result.Job.EnvironmentID, op, result.Job.Revision)
 				if choice(result.Job.EnvironmentID+op).Digest == "sha256:"+strings.Repeat("9", 64) {
 					out = Result{State: Failed, Info: "image_private"}
 				}
 			}
+			if code := once("/tmp/fail-" + result.Job.Operation); code != "" {
+				out = Result{State: Failed, Info: code}
+			}
 			if out.State == Success && result.Job.EnvironmentID != "" {
 				out = host.opsFinish(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+				labFilesDone(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 			}
 			if err := l.s.finish(result.Job.ID, out); err != nil {
 				t.Error(err)
@@ -1009,11 +1053,14 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if management.ScheduleAction(op) {
 			p.PriorDaily, p.PriorOffsite = "02:15", true
 		}
-		if management.CredentialAction(op) {
+		if management.SecretAction(op) {
 			if in.ReviewedPlan != "" {
 				data.Lock()
 				data.chosen[op] = in
 				data.Unlock()
+			}
+			if management.AccessAction(op) {
+				return p, b, accessPlan(&p, op, in)
 			}
 			return p, b, credentialPlan(&p, op, in)
 		}
@@ -1035,8 +1082,15 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		if f.Database {
 			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
 		}
+		if err := labSetup(f, &p); err != nil {
+			delete(created, f.Environment)
+			return p, b, err
+		}
 		opsSetup(f, &p)
 		return p, b, nil
+	}
+	if code := once("/tmp/refuse-" + op); code != "" {
+		return management.DeploymentPlan{}, h.binding, Refusal(code)
 	}
 	e, err := h.ManagementEnvironment(ctx, id)
 	b := h.binding
@@ -1094,6 +1148,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	if management.ScheduleAction(op) {
 		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
+	}
+	if err := labFilesPlan(id, op, in, &p); err != nil {
+		return p, b, err
 	}
 	switch op {
 	case "runtime", "stage-runtime", "update", "launch", "stage-launch":
@@ -1174,6 +1231,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		}
 	}
 	if err == nil {
+		err = labCopyPlan(id, op, in, &p, &b)
+	}
+	if err == nil {
 		err = h.opsPlan(&p, id, op, in)
 	}
 	return p, b, err
@@ -1189,6 +1249,15 @@ func (h demoHost) ManagementUpdate(_ context.Context, _ string, planned manageme
 		out[0].State = "skipped"
 	}
 	return out, "", "", nil
+}
+
+// once reads a code that the browser script left for the next review or job.
+func once(file string) string {
+	code, err := os.ReadFile(file)
+	if err == nil {
+		os.Remove(file)
+	}
+	return string(code)
 }
 
 // Sites created from the form. One whose name starts with "stops." fails its

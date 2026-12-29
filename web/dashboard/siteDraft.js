@@ -1,4 +1,5 @@
 import { list } from './commands.js'
+import { writableRows } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
 import { nameProblem } from './database.js'
@@ -66,8 +67,12 @@ export function valueError(name, value) {
   return ''
 }
 
-// The creation request. The server accepts exactly these fields.
-export function setupRequest(f, digest) {
+// A PHP site whose files Keelstead checks and runs on its own image.
+export const fromFiles = (f) => f.type === 0 && ['git', 'files'].includes(f.source)
+
+// The creation request. The server accepts exactly these fields. Given is the
+// digest of the image, or the check of the files.
+export function setupRequest(f, given) {
   const laravel = isLaravel(f)
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
@@ -77,8 +82,9 @@ export function setupRequest(f, digest) {
     ...(f.private
       ? { access: 'private', address: f.previewAddress.split(':')[0] }
       : { access: 'public', domain: f.domain }),
-    [f.source]: sourceName(f),
-    digest,
+    ...(fromFiles(f)
+      ? { preparedId: given, writableFolders: writableRows(f.folders) }
+      : { [f.source]: sourceName(f), digest: given }),
     port: Number(f.port),
     healthPath: f.health,
     folder: f.root,
@@ -92,7 +98,7 @@ export function setupRequest(f, digest) {
     migrate: !saved && laravel && f.database && f.migrate,
     ...(saved?.length && {
       commandSet: {
-        migration: f.commandSet.migration.text.trim() ? plain(f.commandSet.migration) : null,
+        ...(f.commandSet.fileCommands?{fileCommands:f.commandSet.fileCommands.map(plain)}:{}),migration: f.commandSet.migration.text.trim() ? plain(f.commandSet.migration) : null,
         commands: f.commandSet.commands.map(plain)
       }
     }),
@@ -145,8 +151,26 @@ export function siteDraft(previewAddress) {
   }
 }
 
+// What a form may leave in the browser: no key and no value of a variable.
+const extras = { choice: '', repository: '', projectFolder: '', version: '', customPort: false, customHealth: false, customRoot: false, customVersion: false,
+  customPreset: false, customFolders: false, customCommands: false }
+export function harmless(f) {
+  const { keyValue, vars, ...rest } = siteDraft('')
+  const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
+  return JSON.parse(JSON.stringify({ ...out, folders: f.folders, commandSet: f.commandSet, vars: f.vars.map((v) => v.name) }))
+}
+export function fillAgain(f, saved) {
+  const known = { ...siteDraft(''), ...extras }
+  for (const [key, value] of Object.entries(known))
+    if (key === 'type' ? saved.type === 0 : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
+  const names = (Array.isArray(saved.vars) ? saved.vars : []).filter((name) => typeof name === 'string')
+  f.vars = names.map((name) => ({ name, value: '' }))
+  f.folders = Array.isArray(saved.folders) ? saved.folders : []
+  if (typeof saved.commandSet?.migration?.text === 'string' && Array.isArray(saved.commandSet.commands)) f.commandSet = saved.commandSet
+}
+
 export function sourceName(f) {
-  return { git: f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+  return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 export function selectPreset(f, preset) {
@@ -194,7 +218,7 @@ export function validateDraft(f, checkDomain) {
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'
-  if (f.source === 'git' && !f.branch.trim()) return 'Enter a branch to deploy.'
+  if (f.source === 'git' && f.type!==0 && !f.branch.trim()) return 'Enter a branch to deploy.'
   if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
     return 'Include an image tag or SHA-256 digest.'
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))

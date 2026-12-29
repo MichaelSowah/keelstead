@@ -110,6 +110,22 @@ func (d *Docker) LocalImage(ctx context.Context, image, recorded string) error {
 	return err
 }
 
+// HasImage reports an image that is on this server and passes the checks of a
+// fresh pull.
+func (d *Docker) HasImage(ctx context.Context, image string) (bool, error) {
+	if err := site.Image(image); err != nil {
+		return false, err
+	}
+	if _, err := d.api.ImageInspect(ctx, image); err != nil {
+		if errdefs.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, err := d.verifiedID(ctx, image)
+	return err == nil, err
+}
+
 func (d *Docker) verifiedID(ctx context.Context, image string) (string, error) {
 	result, err := d.inspectPulled(ctx, image, image)
 	if err != nil {
@@ -187,6 +203,11 @@ func backend(s site.Site) network.Port {
 	return network.MustParsePort(fmt.Sprintf("%d/tcp", s.As(s.Candidate).Port))
 }
 
+// temporary is the small folder in memory that every container has.
+func temporary() map[string]string {
+	return map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=32m,mode=1777"}
+}
+
 func createOptions(s site.Site, networkID, hostPort string) client.ContainerCreateOptions {
 	port := backend(s)
 	limit := int64(128)
@@ -201,7 +222,7 @@ func createOptions(s site.Site, networkID, hostPort string) client.ContainerCrea
 			NetworkMode:  container.NetworkMode(networkID),
 			PortBindings: network.PortMap{port: {{HostIP: loopback, HostPort: hostPort}}},
 			CapDrop:      []string{"ALL"}, SecurityOpt: []string{"no-new-privileges=true"},
-			ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "rw,nosuid,nodev,noexec,size=32m,mode=1777"},
+			ReadonlyRootfs: true, Tmpfs: temporary(),
 			Resources:     container.Resources{Memory: s.MemoryLimit() << 20, MemorySwap: s.MemoryLimit() << 20, NanoCPUs: 500_000_000, PidsLimit: &limit},
 			LogConfig:     container.LogConfig{Type: "local", Config: map[string]string{"max-size": "5m", "max-file": "2"}},
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
@@ -258,6 +279,9 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err = applyFolder(s, &opts, dir); err != nil {
 		return "", err
 	}
+	if err = applyContents(s, &opts); err != nil {
+		return "", err
+	}
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", containerError(err, "cannot create candidate container")
@@ -270,7 +294,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 		if err != nil {
 			return res.ID, errors.New("cannot inspect candidate before start")
 		}
-		if err = verifyFolder(s, r.Container, dir); err != nil {
+		if err = errors.Join(verifyFolder(s, r.Container, dir), verifyContents(s, r.Container)); err != nil {
 			return res.ID, err
 		}
 	}
@@ -312,6 +336,9 @@ func (d *Docker) Start(ctx context.Context, s site.Site) error {
 		if err = d.verifyStageNetwork(ctx, s, r.Container); err != nil {
 			return err
 		}
+	}
+	if err := d.checkContents(ctx, s, s.Candidate.ContainerID); err != nil {
+		return err
 	}
 	if err := checkAvailable(s.As(s.Candidate)); err != nil {
 		return err
@@ -378,6 +405,9 @@ func binding(s site.Site, c container.InspectResponse) (uint16, error) {
 	}
 	if c.State == nil || !c.State.Running || c.State.Restarting || c.NetworkSettings == nil {
 		return 0, errors.New("candidate identity or running state mismatch")
+	}
+	if err := verifyContents(s, c); err != nil {
+		return 0, err
 	}
 	port := backend(s)
 	var found uint16

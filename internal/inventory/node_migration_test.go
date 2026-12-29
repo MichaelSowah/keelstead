@@ -252,7 +252,7 @@ func TestNodeSchemaCrash(t *testing.T) {
 	if path := os.Getenv("KEELSTEAD_TEST_NODE_DB"); path != "" {
 		s, err := Open(path, false)
 		workerCheck(t, err)
-		kill := func() error { return syscall.Kill(os.Getpid(), syscall.SIGKILL) }
+		kill := killSelf
 		if os.Getenv("KEELSTEAD_TEST_KILL") == "before" {
 			t.Fatal(prepareNodeSchema(t.Context(), s.db, kill))
 		}

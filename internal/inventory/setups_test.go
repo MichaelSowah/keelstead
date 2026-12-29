@@ -36,6 +36,9 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= RoutingSchemaVersion {
 		workerCheck(t, s.UpgradeRoutingSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= FilesSchemaVersion {
+		workerCheck(t, s.UpgradeFilesSchema(t.Context(), uuid.NewString()))
+	}
 	return s, path, old
 }
 
@@ -138,7 +141,7 @@ func TestSetupUpgradeCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), SetupSchemaVersion, uuid.NewString(), func(_ *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_SETUP_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))

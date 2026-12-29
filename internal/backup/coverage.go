@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
 
@@ -35,6 +36,11 @@ type TargetV1 struct {
 	DatabaseOID, AppOID, DDLOID                                        uint32
 	HBABlock, Timer, Service, Members                                  string
 	Incomplete                                                         bool
+	// Only a site from files has these two. Without them a record keeps the
+	// bytes that earlier versions wrote. Files is the digest of its active
+	// version, Kept that of its kept folders with what each leaves out. What is
+	// in a kept folder is part of Members.
+	Files, Kept string `json:",omitempty"`
 }
 
 func coverageHash(v any) string {
@@ -113,6 +119,18 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 				}
 			}
 		}
+		if e.Files != "" && index[filesFolder+e.Files].Size == 0 {
+			return bad
+		}
+		t.Files, t.Kept = e.Files, keptDigest(e.Kept)
+		for _, f := range e.Kept {
+			if !index[KeptMember(s.ID, f.Path)].Directory {
+				return bad
+			}
+			if f.Count > 0 {
+				t.Incomplete = true // It does not hold everything, see Named.
+			}
+		}
 		if (t.Timer == "") != (t.Service == "") {
 			return bad
 		}
@@ -171,6 +189,9 @@ func (m *Manifest) checkCoverage(data []byte) error {
 		return nil
 	}
 	var c CoverageV1
+	if err := inspect.FewValues(data, maxValues); err != nil {
+		return fmt.Errorf("malformed retirement coverage: %w", err)
+	}
 	if err := json.Unmarshal(data, &c); err != nil {
 		return errors.New("missing or malformed retirement coverage")
 	}
@@ -189,7 +210,11 @@ func memberDigest(prefix string, members []Entry) string {
 	slices.SortFunc(members, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
 	projection := make([][]any, 0, len(members))
 	for _, f := range members {
-		projection = append(projection, []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256})
+		member := []any{strings.TrimPrefix(f.Name, prefix), f.Directory, f.UID, f.GID, f.Mode, f.Size, f.SHA256}
+		if f.Holes {
+			member = append(member, "holes")
+		}
+		projection = append(projection, member)
 	}
 	return coverageHash(projection)
 }
@@ -215,6 +240,18 @@ func (t *TargetV1) CompareMembers(env Environment, records any, entries []Entry)
 		appendJSON("node.json", b)
 	}
 	t.Application, t.Domain, t.Kind, t.Type, t.Uploads = s.ApplicationID, s.Domain, s.EnvironmentName, s.Type, s.Uploads
+	t.Files, t.Kept = env.Files, keptDigest(env.Kept)
 	t.Members = memberDigest(prefix, entries)
 	return nil
+}
+
+func keptDigest(kept []KeptFolder) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	var list [][]any
+	for _, f := range kept {
+		list = append(list, []any{f.Path, append([]string{}, f.LeaveOut...)})
+	}
+	return coverageHash(list)
 }

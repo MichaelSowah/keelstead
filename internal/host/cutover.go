@@ -44,6 +44,9 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 				return e
 			}
 		} else {
+			if s.Active.FromFiles() && s.Active.Tree.Contents == "" {
+				return errors.New("this version was never ready on this server; start the site and stop it again first")
+			}
 			d, e = m.connect()
 			if e != nil {
 				return e
@@ -88,7 +91,7 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 			return e
 		}
 		if e = m.publish(ctx, db, s, "public", "site.cutover", d); e != nil {
-			return dropSwitch(db, d, s, e)
+			return m.dropSwitch(db, d, s, e)
 		}
 		if s, e = db.Site(next.Domain); e == nil {
 			plan.Returned, e = m.returnNames(ctx, db, s)

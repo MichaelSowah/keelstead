@@ -57,7 +57,7 @@ func CarriesToken(op string) bool { return op == "credential-add" || op == "cred
 
 func tokenAction(action string) bool {
 	op, preview := strings.CutSuffix(action, "_preview")
-	return preview && CarriesToken(op)
+	return preview && (CarriesToken(op) || EntersToken(op))
 }
 
 func printable(s string) bool {

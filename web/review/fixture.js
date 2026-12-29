@@ -180,7 +180,6 @@ sites[0].stage = makeStage(sites[0], 'stage.northline.app', '8.5')
 sites[0].stage.databases.push('sandbox')
 sites[3].stage = makeStage(sites[3], 'stage.dispatch.io', 'OCI', 'Empty database')
 sites[3].stage.baseline--
-sites[0].lastCommands={ci_skipped_commands:true}
 const jobs = [
   ['Deploy release', 'northline.app', 'Succeeded', 14],
   ['Capture backup', 'api.northline.app', 'Succeeded', 28],

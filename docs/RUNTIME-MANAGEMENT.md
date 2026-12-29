@@ -51,7 +51,7 @@ Configure the image and the site with matching values for `--port` and `--health
 
 ### Initial PHP catalog
 
-The [planned Keelstead runtime repository](CONVENTIONS.md#source-and-images) is `ghcr.io/keelstead/frankenphp`. When those builds are available, record the base image digest separately from the finished application digest. Staging and production use the finished application digest for promotion.
+Keelstead's own [PHP images](CONVENTIONS.md#source-and-images) are only for sites from files. For your own image, record the digest of its base separately from the finished application digest. Staging and production use the finished application digest for promotion.
 
 Start with tested [FrankenPHP images](https://frankenphp.dev/docs/docker/) for PHP 8.4 and 8.5, subject to the [PHP support schedule](https://www.php.net/supported-versions.php) and application requirements. Record exact parent digests, extension lists, build dates and supported architectures. Include `pdo_pgsql` for PostgreSQL applications.
 

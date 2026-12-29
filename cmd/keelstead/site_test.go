@@ -88,6 +88,12 @@ func (s *testSites) LaunchFolder(ctx context.Context, domain, image string, fold
 	}
 	return s.item.Candidate, nil
 }
+func (s *testSites) LaunchPrepared(_ context.Context, domain, id string, folder *string, expected int64) (site.Candidate, error) {
+	if domain != s.item.Domain || expected != 3 || folder == nil || *folder != "public" {
+		return site.Candidate{}, site.ErrMissing
+	}
+	return site.Candidate{ID: "files", Step: "ready", Image: "image", Folder: "public", Tree: site.Tree{Files: "digest", Origin: "github", Revision: id, Name: "acme/shop"}}, nil
+}
 func (s *testSites) ChangeFolder(_ context.Context, domain, folder string, expected int64) (p host.Prepared, err error) {
 	if domain != s.item.Domain || expected != 3 {
 		return p, site.ErrMissing

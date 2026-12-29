@@ -10,6 +10,7 @@ import { refusal } from './refusals.js'
 import { siteCommands } from './commands.js'
 import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
+import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
 import { siteRouting } from './routing.js'
@@ -18,8 +19,12 @@ import { siteWorker } from './worker.js'
 
 const states = reactive({})
 // A read of the site replaces its record. The state of its forms must stay.
-export const keepOps = (site) => Object.defineProperties(site, {
+export const keepOps = (site, { version = '' } = site) => Object.defineProperties(site, {
   ops: { configurable: true, enumerable: false, get() { return states[site.id] } },
+  // Only a site from files has a project.
+  project: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.project } },
+  version: { configurable: true, get() { return states[site.id]?.source?.project?.version || version } },
+  newerImage: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.newerImage } },
   // CI runs no commands, and says so where their result would be.
   lastCommands: { configurable: true, enumerable: false, get() { return site.ciSkipped ? { ci_skipped_commands: true, commands: [] } : states[site.id]?.last.result } }
 })
@@ -105,7 +110,7 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, use, read, programs }
-  const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools) }
+  const parts = { domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools) }
 
   watch(() => s.login, (login) => {
     if (!login) return
@@ -153,4 +158,5 @@ export function siteOps({ s, c, curr }) {
       if (x && last.job === job.id) last.result = x.id === job.id ? commandResult(x) : null
     } catch { last.job = '' }
   }, { immediate: true })
+  return { change }
 }

@@ -187,22 +187,80 @@ func stopInstance(ctx context.Context, d candidateEngine, s site.Site) error {
 	return nil
 }
 
+// readyAgain makes a version ready that a restore of the server left stopped,
+// because that did not work then. It ends with a stopped container, as every
+// other start finds it. If it fails, the next start tries it again.
+func (m SiteManager) readyAgain(ctx context.Context, db *inventory.Store, d candidateEngine, s *site.Site) (err error) {
+	if err = m.requireServices(); err != nil {
+		return err
+	}
+	next := *s
+	c := &next.Candidate
+	*c = s.Active
+	c.ContainerID, c.Port = "", 0
+	if d.LocalImage(ctx, c.Image, c.ImageID) != nil {
+		if c.ImageID, err = d.Pull(withLogins(ctx, db, nil), c.Image); err != nil {
+			return err
+		}
+	}
+	env, err := m.environment(db, next, *c)
+	if err != nil {
+		return err
+	}
+	// A start that was killed can have left its container.
+	if err = d.Remove(ctx, next); err != nil {
+		return err
+	}
+	if err = m.openVersion(ctx, db, &next, env); err != nil {
+		return folderRefusal(err)
+	}
+	defer func() {
+		if err != nil {
+			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			err = errors.Join(err, d.Remove(clean, next))
+			m.host.dropTemporary(next, c.ID)
+		}
+	}()
+	if c.ContainerID, err = d.Create(ctx, next, env); err != nil {
+		return err
+	}
+	if c.Port, err = d.Binding(ctx, next); err != nil {
+		return err
+	}
+	if err = db.RestoreBinding(next, *c); err != nil {
+		return err
+	}
+	s.Active = *c
+	return nil
+}
+
 // Stop removes routing before releasing the port. Start does the reverse.
 // Reconciliation can repeat either operation using the last committed site.
 func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site.Site, p inventory.Power, recovering bool) error {
-	ctx, cancel := context.WithTimeout(ctx, graceTime(s.Active, 165*time.Second))
+	stop := p.Operation == "site.stop"
+	limit := graceTime(s.Active, 165*time.Second)
+	unready := !stop && s.Active.FromFiles() && s.Active.Tree.Contents == ""
+	if unready {
+		limit += 5*time.Minute + s.Active.Tree.CommandTime()
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	d, err := m.connect()
 	if err != nil {
 		return err
 	}
 	defer d.Close()
+	if unready {
+		if err = m.readyAgain(ctx, db, d, &s); err != nil {
+			return err
+		}
+	}
 	s.Candidate = s.Active
 	live, err := d.Inspect(ctx, s)
 	if err != nil {
 		return err
 	}
-	stop := p.Operation == "site.stop"
 	if !stop && s.Isolated() {
 		if err := m.requireServices(); err != nil {
 			return err

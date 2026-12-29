@@ -110,6 +110,9 @@ func (s *Store) commandSet(siteID string, number int64) (c SavedCommands, err er
 	if err = json.Unmarshal([]byte(raw), &c.CommandSet); err == nil {
 		err = c.Valid()
 	}
+	if err == nil {
+		err = s.loadFileCommands(siteID, &c)
+	}
 	if err != nil {
 		return SavedCommands{}, fmt.Errorf("saved command set %d: %w", c.Number, err)
 	}
@@ -142,6 +145,8 @@ func (s *Store) insertCommands(tx *sql.Tx, item site.Site, set site.CommandSet, 
 	if err := set.Valid(); err != nil {
 		return "", err
 	}
+	files := set.Files
+	set.Files = nil // They have a table of their own.
 	raw, err := json.Marshal(set)
 	if err != nil {
 		return "", err
@@ -160,7 +165,10 @@ func (s *Store) insertCommands(tx *sql.Tx, item site.Site, set site.CommandSet, 
 	if err = s.linkJob(tx, job); err != nil {
 		return "", err
 	}
-	return job, change(tx, "INSERT INTO command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, expected+1, job, string(raw), approved)
+	if err = change(tx, "INSERT INTO command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, expected+1, job, string(raw), approved); err != nil {
+		return "", err
+	}
+	return job, saveFileCommands(tx, item, job, files, expected+1, approved)
 }
 
 // copyCommands gives a new staging copy the set of production, once.
@@ -170,7 +178,8 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 	}
 	var raw string
 	var approved bool
-	err := tx.QueryRow("SELECT commands,approved FROM command_sets WHERE site_id=? ORDER BY number DESC LIMIT 1", source.ID).Scan(&raw, &approved)
+	var number int64
+	err := tx.QueryRow("SELECT commands,approved,number FROM command_sets WHERE site_id=? ORDER BY number DESC LIMIT 1", source.ID).Scan(&raw, &approved, &number)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -178,7 +187,10 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 		return err
 	}
 	var set site.CommandSet
-	if err = json.Unmarshal([]byte(raw), &set); err != nil || set.Empty() {
+	if err = json.Unmarshal([]byte(raw), &set); err != nil {
+		return err
+	}
+	if set.Files, err = savedFileCommands(tx, version, source.ID, number); err != nil || set.Empty() && len(set.Files) == 0 {
 		return err
 	}
 	_, err = s.insertCommands(tx, target, set, 0, approved)
@@ -187,9 +199,9 @@ func (s *Store) copyCommands(tx *sql.Tx, version int, source, target site.Site) 
 
 // importCommands takes the newest set of a backup. It needs the password again,
 // because the archive may come from somebody else's server.
-func (s *Store) importCommands(item, source site.Site, records []commandRecord) error {
+func (s *Store) importCommands(item, source site.Site, records, files []commandRecord) error {
 	var newest commandRecord
-	for _, r := range records {
+	for _, r := range slices.Concat(records, files) {
 		if r.Site != source.ID || r.Number < 1 {
 			return errors.New("foreign command set")
 		}
@@ -207,7 +219,18 @@ func (s *Store) importCommands(item, source site.Site, records []commandRecord) 
 	if err := json.Unmarshal([]byte(newest.Commands), &set); err != nil {
 		return errors.New("invalid command set in the backup")
 	}
-	if set.Empty() {
+	// The commands that create files have the number of the same set.
+	for _, r := range files {
+		if r.Number == newest.Number {
+			if len(set.Files) > 0 {
+				return errors.New("invalid command set in the backup")
+			}
+			if err := json.Unmarshal([]byte(r.Commands), &set.Files); err != nil {
+				return errors.New("invalid command set in the backup")
+			}
+		}
+	}
+	if set.Empty() && len(set.Files) == 0 {
 		return nil
 	}
 	tx, err := s.db.Begin()
@@ -323,7 +346,7 @@ func keepVersion(tx *sql.Tx, from, to string) error {
 }
 
 // KeepVersion does this for a setup that starts its checked release anew. It
-// takes the newest version of the site with the same image and folder, and
+// takes the newest version of the site with the same code and folder, and
 // reports false if that one did not finish.
 func (s *Store) KeepVersion(item site.Site, c site.Candidate) (bool, error) {
 	ready, err := s.CommandsReady()
@@ -333,10 +356,14 @@ func (s *Store) KeepVersion(item site.Site, c site.Candidate) (bool, error) {
 	if done, known, err := s.VersionDone(c.ID); err != nil || known {
 		return done, err
 	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return false, err
+	}
 	var from string
 	err = s.db.QueryRow(`SELECT r.job_id FROM release_commands r JOIN candidates c ON c.job_id=r.job_id
  LEFT JOIN release_folders f ON f.job_id=r.job_id
- WHERE r.site_id=? AND c.image=? AND COALESCE(f.folder,'')=? ORDER BY r.rowid DESC LIMIT 1`, item.ID, c.Image, c.Folder).Scan(&from)
+ WHERE r.site_id=? AND c.image=? AND COALESCE(f.folder,'')=? AND `+filesOf(v, "c")+`=? ORDER BY r.rowid DESC LIMIT 1`, item.ID, c.Image, c.Folder, c.Tree.Files).Scan(&from)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -586,7 +613,7 @@ func (s *Store) CommandsStopped(request string) (string, error) {
 		return "", err
 	}
 	var open, done, ready bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND finished_at IS NULL),
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE request_id=?1 AND `+openJobs+`),
  NOT EXISTS(SELECT 1 FROM command_steps c WHERE c.version=?2 AND c.state<>'ok' AND NOT (c.state='skipped'
  AND EXISTS(SELECT 1 FROM release_commands r, json_each(r.omitted) o WHERE r.version=c.version AND o.value=c.command))),
  EXISTS(SELECT 1 FROM release_commands r JOIN jobs j ON j.id=r.job_id WHERE r.version=?2 AND j.operation='site.private' AND j.step='ready')`, request, v.ID).Scan(&open, &done, &ready)
@@ -652,18 +679,22 @@ func (s *Store) MigrationDoubt(siteID string) (doubt bool, err error) {
 	return
 }
 
-// Tested reports whether the last time that a site migrated with this image,
-// it was with the same command and ended well.
-func (s *Store) Tested(siteID, image string, migration site.Command) (bool, error) {
+// Tested reports whether the last time that a site migrated with the code of
+// this version, it was with the same command and ended well.
+func (s *Store) Tested(siteID string, c site.Candidate, migration site.Command) (bool, error) {
 	ready, err := s.CommandsReady()
 	if err != nil || !ready {
+		return false, err
+	}
+	v, err := s.schemaVersion()
+	if err != nil {
 		return false, err
 	}
 	var state string
 	var set int64
 	err = s.db.QueryRow(`SELECT c.state,c.set_number FROM command_steps c JOIN jobs j ON j.id=c.job_id
- WHERE c.site_id=? AND c.command=0 AND EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND k.image=?)
- ORDER BY j.rowid DESC LIMIT 1`, siteID, image).Scan(&state, &set)
+ WHERE c.site_id=? AND c.command=0 AND EXISTS(SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version AND k.image=? AND `+filesOf(v, "k")+`=?)
+ ORDER BY j.rowid DESC LIMIT 1`, siteID, c.Image, c.Tree.Files).Scan(&state, &set)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -682,18 +713,93 @@ func (s *Store) Tested(siteID, image string, migration site.Command) (bool, erro
 	return err == nil && slices.Equal(a, b), err
 }
 
+// FinishedCommands returns those of the list whose newest run with the code of
+// this version and the same database ended well. One that was left out or had no
+// program did not run. A set can have other numbers by now, so the words decide.
+// Stage is the copy that a promotion takes it from.
+func (s *Store) FinishedCommands(item site.Site, c site.Candidate, stage string, list []site.NumberedCommand) (numbers []int, err error) {
+	v, err := s.schemaVersion()
+	if err != nil || v < RoutingSchemaVersion {
+		return nil, err
+	}
+	code := "k.image=?3 AND " + filesOf(v, "k") + "=?4"
+	// A promotion migrates before its release exists. If it got one, its request
+	// knows it. Otherwise it took what the copy had online, and still has. If
+	// nobody knows, a run that did not end well counts for every code.
+	release := "SELECT 1 FROM release_commands r JOIN candidates k ON k.job_id=r.job_id WHERE r.version=c.version"
+	request := "SELECT 1 FROM jobs p JOIN jobs j ON j.request_id=p.request_id JOIN candidates k ON k.job_id=j.id AND k.site_id=c.site_id WHERE p.id=c.version"
+	rows, err := s.db.Query(`SELECT c.set_number,c.command,c.state='ok' FROM command_steps c JOIN jobs run ON run.id=c.job_id
+ WHERE c.site_id=?1 AND c.database_id=?2 AND run.step<>'program_missing' AND (
+ EXISTS(`+release+` AND `+code+`) OR EXISTS(`+request+` AND `+code+`)
+ OR c.state<>'ok' AND NOT EXISTS(`+release+`) AND NOT EXISTS(`+request+`)
+ OR ?5<>'' AND NOT EXISTS(SELECT 1 FROM release_commands r WHERE r.version=c.version)
+ AND (SELECT p.rowid FROM jobs p WHERE p.id=c.version)>(SELECT MAX(j.rowid) FROM route_changes o JOIN jobs j ON j.id=o.job_id WHERE o.site_id=?5 AND o.committed=1))
+ ORDER BY run.rowid DESC`,
+		item.ID, item.Database.ID, c.Image, c.Tree.Files, stage)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type step struct {
+		set    int64
+		number int
+		ok     bool
+	}
+	var steps []step
+	for rows.Next() {
+		var r step
+		if err = rows.Scan(&r.set, &r.number, &r.ok); err != nil {
+			return nil, err
+		}
+		steps = append(steps, r)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	sets := map[int64][]site.NumberedCommand{}
+	open := slices.Clone(list)
+	for _, r := range steps {
+		if sets[r.set] == nil {
+			set, err := s.CommandSet(item.ID, r.set)
+			if err != nil {
+				return nil, err
+			}
+			if sets[r.set], err = set.List(); err != nil {
+				return nil, err
+			}
+		}
+		i := slices.IndexFunc(sets[r.set], func(u site.NumberedCommand) bool { return u.Number == r.number })
+		if i < 0 {
+			continue
+		}
+		used := sets[r.set][i]
+		open = slices.DeleteFunc(open, func(n site.NumberedCommand) bool {
+			same := (used.Number == 0) == (n.Number == 0) && slices.Equal(used.Words, n.Words)
+			if same && r.ok {
+				numbers = append(numbers, n.Number)
+			}
+			return same
+		})
+	}
+	return numbers, nil
+}
+
 // CISkipped reports that a release came from CI while the site had commands,
-// and that no later deployment ran them for this image. CI runs none.
+// and that no later deployment ran them for this code. CI runs none.
 func (s *Store) CISkipped(candidate string) (skipped bool, err error) {
 	ready, err := s.CommandsReady()
 	if err != nil || !ready || candidate == "" {
 		return false, err
 	}
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image
+	v, err := s.schemaVersion()
+	if err != nil {
+		return false, err
+	}
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM candidates a JOIN candidates c ON c.site_id=a.site_id AND c.image=a.image AND `+filesOf(v, "c")+`=`+filesOf(v, "a")+`
  JOIN ci_requests i ON i.job_id=c.job_id JOIN jobs j ON j.id=c.job_id
  WHERE a.job_id=?1 AND COALESCE((SELECT json_type(v.commands,'$.migration')='object' OR COALESCE(json_array_length(v.commands,'$.commands'),0)>0
   FROM command_sets v JOIN jobs k ON k.id=v.job_id WHERE v.site_id=c.site_id AND k.rowid<j.rowid ORDER BY v.number DESC LIMIT 1),0)
  AND NOT EXISTS(SELECT 1 FROM candidates l JOIN release_commands r ON r.job_id=l.job_id JOIN jobs m ON m.id=l.job_id
-  WHERE l.site_id=a.site_id AND l.image=a.image AND (l.job_id=?1 OR m.rowid>j.rowid)))`, candidate).Scan(&skipped)
+  WHERE l.site_id=a.site_id AND l.image=a.image AND `+filesOf(v, "l")+`=`+filesOf(v, "a")+` AND (l.job_id=?1 OR m.rowid>j.rowid)))`, candidate).Scan(&skipped)
 	return
 }

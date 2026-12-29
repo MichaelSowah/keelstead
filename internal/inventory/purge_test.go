@@ -121,7 +121,7 @@ func TestPurgeMigrationCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), PurgeSchemaVersion, uuid.NewString(), func(tx *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_PURGE_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))

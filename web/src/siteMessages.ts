@@ -1,12 +1,14 @@
 // One sentence for each refusal of the site screens: domains, routing,
 // commands, cron jobs and workers. Reviews and job results share them.
-const lastStep = 32
+const lastStep = 33
 export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
-export function upgradeNote(command?: string) {
+// Files need this inventory. The other site screens need the one before it.
+export const filesStep = 33
+export function upgradeNote(command?: string, needed = 32) {
   if (!command) return ''
   const to = Number(/^keelstead inventory upgrade --to=(\d+)$/.exec(command)?.[1])
   if (!to) return 'Upgrade the server’s inventory to use this here.'
-  return 'Run ' + command + (to < lastStep ? ' on the server first. Another upgrade follows.' : ' on the server to use this here.')
+  return 'Run ' + command + (to < needed ? ' on the server first. Another upgrade follows.' : ' on the server to use this here.')
 }
 const needs32 = 'Upgrade the server’s inventory first. Refresh to see the command.'
 
@@ -81,12 +83,27 @@ export const workerMessages: Record<string, string> = {
   stale_plan: 'The site changed. Review this group again.',
   needs_32: needs32
 }
+const changed = { stale_plan: 'The site changed. Nothing was done. Try again.' }
+export const sourceMessages: Record<string, string> = {
+  invalid: 'The server did not accept this source. Check the repository, the branch and the project folder.', ...changed
+}
+export const folderMessages: Record<string, string> = {
+  invalid: 'The server did not accept these folders. Check each path.', not_found: 'This folder has no data any more. Refresh the page.', ...changed
+}
+// A promotion takes files that were checked for its staging copy.
+const promotionMessages: Record<string, string> = {
+  prepared_changed: 'The files of the staging copy changed. Nothing was promoted. Deploy them to staging again.',
+  file_command_failed: 'A command that creates files failed, so nothing was promoted. Production still runs its old version. The output says why.'
+}
 export function siteMessages(operation: string): Record<string, string> {
-  return /^(domain|certificate)-/.test(operation) ? domainMessages
+  return operation === 'stage-promote' ? promotionMessages
+    : /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages
       : operation === 'commands-save' ? commandMessages
         : operation.startsWith('cron') ? cronMessages
-          : operation === 'worker-save' ? workerMessages : {}
+          : operation === 'worker-save' ? workerMessages
+            : operation === 'source-save' ? sourceMessages
+              : ['folders-save', 'folder-delete'].includes(operation) ? folderMessages : {}
 }
 // Codes that say the same wherever they come from. The others need their screen.
 const { value_too_large: _a, invalid: _b, stale_plan: _c, ...commands } = commandMessages

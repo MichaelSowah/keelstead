@@ -96,7 +96,7 @@ func (r CommandRun) validate() error {
 
 // own is the site as the labels and the name of the run see it.
 func (r CommandRun) own(s site.Site) site.Site {
-	s.Candidate = site.Candidate{ID: r.ID, Image: s.Candidate.Image, ImageID: s.Candidate.ImageID, Folder: s.Candidate.Folder}
+	s.Candidate = site.Candidate{ID: r.ID, Image: s.Candidate.Image, ImageID: s.Candidate.ImageID, Folder: s.Candidate.Folder, Tree: s.Candidate.Tree}
 	return s
 }
 
@@ -142,6 +142,9 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	}
 	opts := runOptions(s, run, env, bridge)
 	applyCommandFolder(s, &opts, dir)
+	if err = applyContents(s, &opts); err != nil {
+		return err
+	}
 	result, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || result.ID == "" || len(result.Warnings) != 0 {
 		return containerError(err, "cannot create one-off container")
@@ -171,7 +174,10 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	return nil
 }
 
-// command inspects the container of a run and checks its owner.
+// command inspects the container of a run and checks its owner. It does not
+// compare the folders: only what starts a container does. A caller that reads
+// the end of a run, or stops it, often knows only the site, and that can have
+// another version by then.
 func (d *Docker) command(ctx context.Context, s site.Site, run CommandRun) (container.InspectResponse, CommandResult, error) {
 	own := run.own(s)
 	r, err := d.api.ContainerInspect(ctx, name(own), client.ContainerInspectOptions{})

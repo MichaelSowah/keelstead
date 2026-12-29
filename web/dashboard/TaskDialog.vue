@@ -1,4 +1,5 @@
 <script setup>
+import { ref } from 'vue'
 import Modal from '@nuxt/ui/components/Modal.vue'
 defineProps({
   title: String,
@@ -10,6 +11,8 @@ defineProps({
   danger: Boolean
 })
 defineEmits(['close', 'submit'])
+const button = ref()
+defineExpose({ focus: () => button.value?.$el.focus() })
 </script>
 <template>
   <Modal
@@ -44,6 +47,7 @@ defineEmits(['close', 'submit'])
             >Cancel</UButton
           >
           <UButton
+            ref="button"
             type="submit"
             variant="link"
             :class="danger && !done ? 'btn red' : 'primary'"

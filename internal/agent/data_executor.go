@@ -135,7 +135,9 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 		var eligible bool
 		claimErr = q.store.db.QueryRowContext(wait, dispatchSQL+`SELECT EXISTS(SELECT 1 FROM candidates WHERE id=? AND hold IS NULL AND earlier IS NULL AND executor IS NULL)`, blockers{Open: seen.Open}.json(), j.ID).Scan(&eligible)
 		if claimErr == nil && eligible {
-			claimed, claimErr = q.store.claimData(wait, j.ID, j.Operation)
+			// Not with wait: SQLite can save a change and still report that the
+			// context ended. Nobody would work on a job claimed that way.
+			claimed, claimErr = q.store.claimData(context.Background(), j.ID, j.Operation)
 		}
 		if claimed {
 			limit := 6 * time.Hour
@@ -185,7 +187,7 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if claimErr != nil && !errors.Is(claimErr, context.DeadlineExceeded) && !errors.Is(claimErr, context.Canceled) {
+	if claimErr != nil && !errors.Is(claimErr, context.DeadlineExceeded) && !errors.Is(claimErr, context.Canceled) && !locked(claimErr) {
 		return false, claimErr
 	}
 	if !claimed {

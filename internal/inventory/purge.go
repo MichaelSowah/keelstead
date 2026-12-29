@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/inspect"
 )
 
@@ -27,6 +29,18 @@ type PurgeState struct {
 	Started                                          bool
 	Finished                                         string
 	Count                                            int
+	// Kept names the kept folders with data that go, or went, with the site.
+	Kept      []string `json:",omitempty"`
+	FromFiles bool     `json:",omitempty"`
+}
+
+// Shown names a kind of step for the owner. The journal has no kind of its own
+// for the folders of a site from files.
+func (p PurgeState) Shown(kind string) string {
+	if kind == "uploads" && p.FromFiles {
+		return "site folders"
+	}
+	return kind
 }
 
 func (s *Store) PurgeStatus(ctx context.Context, target string) (p PurgeState, err error) {
@@ -44,6 +58,16 @@ func (s *Store) PurgeStatus(ctx context.Context, target string) (p PurgeState, e
 	err = s.db.QueryRowContext(ctx, "SELECT id FROM server").Scan(&p.Server)
 	if err != nil {
 		return
+	}
+	if ready, e := s.FilesReady(); e != nil {
+		return p, e
+	} else if ready {
+		if p.Kept, err = s.texts(ctx, purgedFolders, target); err != nil {
+			return
+		}
+		if err = s.db.QueryRowContext(ctx, fromFiles, target).Scan(&p.FromFiles); err != nil {
+			return
+		}
 	}
 	err = s.db.QueryRowContext(ctx, "SELECT operation_id,finished,resource_count FROM purge_completions WHERE environment_id=?", target).Scan(&p.ID, &p.Finished, &p.Count)
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -118,6 +142,33 @@ func (s *Store) PurgeProof(ctx context.Context, key []byte, id, archive string) 
 		return p, errors.New("no matching coverage proof for this retirement")
 	}
 	return p, s.VerifyCoverage(ctx, key, p)
+}
+
+// purgedFolderOp is the finished job that names a kept folder which went with
+// its site. The records of a removal have no room for names, and jobs stay.
+const purgedFolderOp = "site.purge-folder"
+
+const purgedFolders = "SELECT path FROM site_folders WHERE site_id=?1 AND kept=1 AND made_at IS NOT NULL UNION SELECT step FROM jobs WHERE target=?1 AND operation='" + purgedFolderOp + "' ORDER BY 1"
+
+// nameFolders records them with the decision to remove the site.
+func nameFolders(tx *sql.Tx, id string) error {
+	var v int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v < FilesSchemaVersion {
+		return err
+	}
+	rows, err := tx.Query(keptWithData, id)
+	if err != nil {
+		return err
+	}
+	list, err := scanFolders(rows)
+	rows.Close()
+	for _, f := range list {
+		if err == nil {
+			_, err = tx.Exec(`INSERT INTO jobs(id,operation,target,step,finished_at) SELECT ?1,?2,?3,?4,CURRENT_TIMESTAMP
+ WHERE NOT EXISTS(SELECT 1 FROM jobs WHERE operation=?2 AND target=?3 AND step=?4)`, uuid.NewString(), purgedFolderOp, id, f.Path)
+		}
+	}
+	return err
 }
 
 func (s *Store) PurgeDigest(ctx context.Context, id string) (string, error) {
@@ -243,6 +294,9 @@ func (s *Store) StartPurge(ctx context.Context, p *PurgeState, plan string) erro
 			steps = append(steps, resourceRecord{a.Kind, a.Digest})
 		}
 		if _, err = recordIntent(tx, p.ID, p.Target, p.Retirement, plan, p.Archive, p.Waived, steps); err != nil {
+			return err
+		}
+		if err = nameFolders(tx, p.Target); err != nil {
 			return err
 		}
 	} else {
@@ -411,7 +465,7 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 		return err
 	}
 	rules := retirementRules(version)
-	order := []string{"shown_commands", "cron_pauses", "cron_jobs", "command_steps", "release_commands", "command_sets", "site_routing", "routing_versions", "certificate_names", "certificates", "route_edits", "site_names", "release_serving", "site_limits", "visible_settings", "database_accounts", "database_names", "further_databases", "planned_stages", "planned_changes", "address_changes", "private_sites", "release_details", "worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
+	order := []string{"access_uses", "file_command_runs", "file_command_sets", "site_folders", "prepared_files", "migration_files", "release_files", "file_sources", "shown_commands", "cron_pauses", "cron_jobs", "command_steps", "release_commands", "command_sets", "site_routing", "routing_versions", "certificate_names", "certificates", "route_edits", "site_names", "release_serving", "site_limits", "visible_settings", "database_accounts", "database_names", "further_databases", "planned_stages", "planned_changes", "address_changes", "private_sites", "release_details", "worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
 	for name, rule := range rules {
 		if rule.action == "delete" && !slices.Contains(order, name) {
 			return fmt.Errorf("unhandled payload table %s", name)
@@ -424,7 +478,9 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 		switch name {
 		case "releases":
 			for _, rid := range x.Releases {
-				if err := change(tx, "DELETE FROM releases WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM candidates WHERE release_id=?1) AND NOT EXISTS(SELECT 1 FROM clone_baselines WHERE release_id=?1)", rid); err != nil {
+				// Another site from files can have the same PHP image. Any other
+				// release that two sites share was refused, see dependencies.
+				if _, err := tx.Exec("DELETE FROM releases WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM candidates WHERE release_id=?1) AND NOT EXISTS(SELECT 1 FROM clone_baselines WHERE release_id=?1)", rid); err != nil {
 					return err
 				}
 			}
@@ -466,9 +522,13 @@ func availableForCandidate(tx *sql.Tx, id, image string) error {
 	if e := tx.QueryRow("PRAGMA user_version").Scan(&version); e != nil || version < PurgeSchemaVersion {
 		return e
 	}
+	only := ""
+	if version >= FilesSchemaVersion {
+		only = " AND c." + finishedImage // A PHP image is never reserved.
+	}
 	var conflict bool
 	if e := tx.QueryRow("SELECT EXISTS("+outstandingPurge+` AND (i.environment_id=? OR EXISTS(
- SELECT 1 FROM candidates c JOIN releases r ON r.id=c.release_id WHERE c.site_id=i.environment_id AND r.image=?)))`, id, image).Scan(&conflict); e != nil {
+ SELECT 1 FROM candidates c JOIN releases r ON r.id=c.release_id WHERE c.site_id=i.environment_id AND r.image=?`+only+")))", id, image).Scan(&conflict); e != nil {
 		return e
 	}
 	if conflict {

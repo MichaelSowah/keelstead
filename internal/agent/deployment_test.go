@@ -69,7 +69,7 @@ func TestDeploymentAdmission(t *testing.T) {
 
 func TestFolderCodes(t *testing.T) {
 	const digest = `{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","folder":null`
-	for _, code := range []string{"folder_missing", "folder_link", "folder_unreadable", "folder_unsupported", "folder_setting", "folder_index", "folder_health", "folder_upgrade", "folder_files", "folder_same", "folder_staging"} {
+	for _, code := range []string{"folder_missing", "folder_link", "folder_unreadable", "folder_unsupported", "folder_setting", "folder_index", "folder_health", "folder_upgrade", "folder_files", "folder_same", "folder_staging", "writable_invalid", "files_upgrade", "files_only", "files_missing"} {
 		l, h, r := actionLab(t)
 		r.Action, r.Key, r.Body = "launch_preview", "", []byte(digest+"}")
 		h.failure = fmt.Errorf("reason: %w", Refusal(code))
@@ -93,6 +93,20 @@ func TestFolderCodes(t *testing.T) {
 		view.Session, view.Target = r.Session, id
 		if got := l.check(view, "job").Job.ResultCode; got != code {
 			t.Error("result", got)
+		}
+	}
+}
+
+func TestFolderResult(t *testing.T) {
+	for _, tc := range [][4]string{
+		{copyUploads, "writable_link: app/a: b", "writable_link", "app/a: b"},
+		{copyUploads, "writable_changed", "writable_changed", ""},
+		{copyUploads, "unavailable: x", "", ""},
+		{"launch", "writable_link: x", "", ""},
+		{"launch", "folder_health", "folder_health", ""},
+	} {
+		if code, path := folderResult(tc[0], tc[1]); code != tc[2] || path != tc[3] {
+			t.Error(tc, code, path)
 		}
 	}
 }

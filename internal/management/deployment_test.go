@@ -130,6 +130,15 @@ func TestUpdateRequestShapes(t *testing.T) {
 			t.Errorf("submit %s: %t", body, ok)
 		}
 	}
+	files := `"preparedId":"11111111-1111-4111-8111-111111111111"`
+	for body, want := range map[string]bool{
+		files: true, files + `,"backup":true,"migrate":true`: true, files + `,"port":9000`: true, files + `,"label":"x"`: true,
+		files + `,"` + digest[1:]: false, `"preparedId":"x"`: false, `"preparedId":""`: false, files + `,"migrate":true`: false,
+	} {
+		if in, ok := ParseDeployment("update_preview", []byte("{"+body+"}")); ok != want || ok && in.Prepared == "" {
+			t.Errorf("%s: %t", body, ok)
+		}
+	}
 	if ServerAction("update") {
 		t.Error("server action")
 	}
@@ -168,6 +177,24 @@ func TestParseDatabaseUser(t *testing.T) {
 			if _, ok := ParseDeployment(op+"_preview", []byte(body)); ok != want[op] {
 				t.Errorf("%s %s: %t", op, body, ok)
 			}
+		}
+	}
+}
+
+// What a site from an image is reviewed by has the same text as before v0.4.5.
+// The text goes into the digest that the operator approves.
+func TestImagePlansStayTheSame(t *testing.T) {
+	folder := "public"
+	for _, c := range []struct {
+		plan any
+		want string
+	}{
+		{Selection{Digest: "sha256:1", Backup: true, Migrate: true, Label: "1.2"}, `{"digest":"sha256:1","backup":true,"label":"1.2","migrate":true}`},
+		{DeploymentPlan{Action: "update", Domain: "shop.test", Release: "sha256:1"}, `{"action":"update","domain":"shop.test","type":"","revision":0,"config":0,"healthPath":"","visibility":"","candidateId":"","release":"sha256:1","repository":"","origin":"","address":"","memoryMiB":0,"workers":0,"scheduler":false,"requires":null,"publish":false,"planDigest":""}`},
+		{Setup{Type: "php", Access: "local", Domain: "shop.test", Image: "ghcr.io/acme/shop:1", Digest: "sha256:1", Port: 8080, Health: "/", Folder: &folder, Memory: 512}, `{"type":"php","access":"local","domain":"shop.test","image":"ghcr.io/acme/shop:1","digest":"sha256:1","port":8080,"healthPath":"/","folder":"public","memoryMiB":512}`},
+	} {
+		if got, err := json.Marshal(c.plan); err != nil || string(got) != c.want {
+			t.Errorf("%s %v", got, err)
 		}
 	}
 }

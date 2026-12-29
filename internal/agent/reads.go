@@ -77,7 +77,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
+	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -200,6 +200,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Code = r.Action
 	case "commands":
 		res.Commands, err = commandState(ctx, reader, r.Target)
+	case "folders":
+		res.Folders, err = folderState(ctx, reader, r.Target)
 	case "databases":
 		var list management.DatabaseList
 		list.Items, err = reader.ManagementDatabases(ctx, r.Target)
@@ -224,6 +226,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		if reason != "" {
 			return a.deny(ctx, reason), nil
 		}
+	case "access", "files", "upload", "check":
+		res, err = a.filesRead(ctx, r)
 	case "credentials":
 		host, ok := a.queue.host.(loginHost)
 		if !ok {
@@ -408,6 +412,18 @@ func startsVersion(op string) bool { return op == "update" || management.StageVe
 
 // managementJob reads any queue job for the main administrator. A dashboard
 // backup whose queue row is gone falls back to its own attribution record.
+// folderResult reads what a job says about a folder. Only a copy to staging also
+// names the file that it stopped at.
+func folderResult(op, result string) (code, path string) {
+	if op == copyUploads {
+		result, path, _ = strings.Cut(result, ": ")
+	}
+	if !site.FolderCode(result) {
+		return "", ""
+	}
+	return result, path
+}
+
 func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
 	var h historyRow
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
@@ -454,8 +470,8 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			// The migration of a promotion comes first, then a known reason.
 			reason, migrated := strings.CutPrefix(result, migratedNotSwitched+": ")
 			migrated = migrated || result == migratedNotSwitched
-			if site.FolderCode(reason) {
-				out.ResultCode = reason
+			if code, path := folderResult(h.operation, reason); code != "" {
+				out.ResultCode, out.ResultPath = code, path
 			}
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
 				out.ResultCode, out.Failure = "capacity", f
@@ -468,8 +484,10 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 					use, _ := host.SiteCredential(ctx, h.environment)
 					out.Registry = use.Registry
 				}
+			case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "prepared_changed":
+				out.ResultCode = reason
 			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
-				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "pdo_pgsql_missing", "php_unsupported",
+				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
 				"command_failed", "command_timeout", "command_unknown", "program_missing", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit",
@@ -509,6 +527,13 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" || out.Cause == "readiness_failed" {
 			out.Failure = &tried
+		}
+	}
+	if lookup, ok := reader.(interface {
+		ManagementJobBackup(string) (management.KeptWarnings, error)
+	}); ok && (active || h.operation == "host-backup") && (h.operation == "backup" || h.operation == "update" || h.operation == "stage-promote" || h.operation == "setup-continue" || management.BackupAction(h.operation)) {
+		if out.KeptWarnings, err = lookup.ManagementJobBackup(id); err != nil {
+			return nil, err
 		}
 	}
 	if lookup, ok := reader.(UpdateReader); ok && active && h.operation == "update" {

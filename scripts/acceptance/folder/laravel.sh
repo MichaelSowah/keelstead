@@ -177,7 +177,7 @@ D
 else
   test "$(uname -m)" = x86_64 || { echo 'native AMD64 required, or use: laravel.sh standin' >&2; exit 2; }
   arch=amd64
-  for runtime in "$@"; do [[ $runtime = php84 || $runtime = php85 ]]; done
+  for runtime in "$@"; do [[ $runtime = php84 || $runtime = php85 ]] || { echo "unknown runtime $runtime" >&2; exit 2; }; done
   composer create-project laravel/laravel "$tmp/app" 12.12.2 --no-interaction --no-plugins --no-scripts --no-dev --prefer-dist --no-audit --ignore-platform-reqs
   rm -rf "$tmp/app/vendor" "$tmp/app/.env"
   overlay "$tmp/app"

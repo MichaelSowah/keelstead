@@ -48,7 +48,13 @@ func openBackup(t *testing.T, m SiteManager, id age.Identity, domain string) (Re
 	t.Helper()
 	r, err := m.Backup(t.Context(), domain, "test")
 	must(t, err)
-	_, err = m.VerifyBackup(r.ID)
+	manifest, plain := readBackup(t, m, id, r)
+	return r, manifest, plain
+}
+
+func readBackup(t *testing.T, m SiteManager, id age.Identity, r Receipt) (backup.Manifest, []byte) {
+	t.Helper()
+	_, err := m.VerifyBackup(r.ID)
 	must(t, err)
 	path := filepath.Join(m.host.backups(), r.ID, backup.Archive)
 	data := read(t, path)
@@ -67,7 +73,7 @@ func openBackup(t *testing.T, m SiteManager, id age.Identity, domain string) (Re
 	if manifest.Scope != r.Scope || manifest.ServerID != r.ServerID {
 		t.Fatal("receipt mismatch")
 	}
-	return r, manifest, plain
+	return manifest, plain
 }
 func TestBackupScopeIntegrity(t *testing.T) {
 	m, id := backupFixture(t)
@@ -328,7 +334,8 @@ func TestCaptureKilledBeforePublication(t *testing.T) {
 		must(t, err)
 		defer guard.Close()
 		_, err = l.capture(t.Context(), &backup.Manifest{Recipient: id.Recipient().String()}, func(tmp string, _ *backup.Writer) error {
-			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			killCrashChild()
+			return nil
 		})
 		t.Fatal("missed capture kill", err)
 	}

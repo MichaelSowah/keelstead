@@ -46,11 +46,14 @@ type Selection struct {
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
 	Digest       string `json:"digest,omitempty"`
-	Candidate    string `json:"candidateId,omitempty"`
-	Visibility   string `json:"visibility,omitempty"`
-	Repository   string `json:"repository,omitempty"`
-	Origin       string `json:"origin,omitempty"`
-	Memory       int64  `json:"memoryMiB,omitempty"`
+	// Prepared is the finished check whose files go online. It takes the place of
+	// Digest: the check knows its PHP image.
+	Prepared   string `json:"preparedId,omitempty"`
+	Candidate  string `json:"candidateId,omitempty"`
+	Visibility string `json:"visibility,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Origin     string `json:"origin,omitempty"`
+	Memory     int64  `json:"memoryMiB,omitempty"`
 	// Nil keeps the active folder and an empty value selects the default. The
 	// wire format writes the default as null and never as an empty string.
 	Folder *string `json:"folder,omitempty"`
@@ -65,6 +68,10 @@ type Selection struct {
 	Omit []int `json:"omit,omitempty"`
 	// The commands to save.
 	CommandSet *site.CommandSet `json:"commandSet,omitempty"`
+	// The writable folders to save. Path is the one whose data is deleted, or
+	// copied to staging in place of the uploads.
+	Folders []WritableFolder `json:"folders,omitzero"`
+	Path    string           `json:"path,omitempty"`
 	// The scheduled job to save, or the ID of the one to change.
 	Cron    *CronInput `json:"cron,omitempty"`
 	CronJob string     `json:"jobId,omitempty"`
@@ -91,6 +98,13 @@ type Selection struct {
 	Registry   string  `json:"registry,omitempty"`
 	Username   string  `json:"username,omitempty"`
 	Token      *string `json:"token,omitempty"`
+	// Secret is an entered token of GitHub or of a Composer host. Like a
+	// certificate it stays in the memory of the agent. WithToken says in the
+	// queue that there is one, and only the agent sets it.
+	Secret    []byte `json:"-"`
+	WithToken bool   `json:"withToken,omitempty"`
+	// Where the files of the site come from. An empty one means ZIP files.
+	Source *site.Source `json:"source,omitempty"`
 	// Where a version answers, and how long a container may finish its
 	// requests. Empty keeps the value of the site. Memory is above.
 	Port   int    `json:"port,omitempty"`
@@ -192,9 +206,12 @@ type DeploymentPlan struct {
 	Origin     string `json:"origin"`
 	Address    string `json:"address"`
 	Previous   string `json:"previousAddress,omitempty"`
-	Memory     int64  `json:"memoryMiB"`
-	Workers    int    `json:"workers"`
-	Scheduler  bool   `json:"scheduler"`
+	// CurrentCode and TargetCode are there for a promotion of files.
+	CurrentCode *Code `json:"currentCode,omitempty"`
+	TargetCode  *Code `json:"targetCode,omitempty"`
+	Memory      int64 `json:"memoryMiB"`
+	Workers     int   `json:"workers"`
+	Scheduler   bool  `json:"scheduler"`
 	// What the operator must supply, from Requires. The agent sets it.
 	Requires []string `json:"requires"`
 	// The saved schedule sends backups off the server and this change stops it.
@@ -221,10 +238,21 @@ type DeploymentPlan struct {
 
 	// The saved login this plan is about or needs, and the sites that use it.
 	Credential *CredentialUse `json:"credential,omitempty"`
-	Sites      []string       `json:"sites,omitempty"`
+	Access     *AccessUse     `json:"access,omitempty"`
+	// Where files come from now, and after this change.
+	CurrentSource *site.Source `json:"currentSource,omitempty"`
+	Source        *site.Source `json:"source,omitempty"`
+	Sites         []string     `json:"sites,omitempty"`
+	ProjectReview
 
 	CommandReview
 	Cron *CronReview `json:"cron,omitempty"`
+	// The writable folders after a save, and those whose data stays on the
+	// server without being on the list. Or the one that a deletion or a copy is
+	// about.
+	Folders []FolderRow    `json:"folders,omitempty"`
+	Unused  []UnusedFolder `json:"unusedFolders,omitempty"`
+	Copy    *FolderCopy    `json:"copy,omitempty"`
 
 	Publish bool   `json:"publish"`
 	Plan    string `json:"planDigest"`
@@ -329,7 +357,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || CredentialAction(op)
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op)
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -346,8 +374,10 @@ func ExpiryAction(op string) bool {
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
-	case "credential-add", "credential-replace":
+	case "credential-add", "credential-replace", AddAccess, ReplaceAccess:
 		return []string{"password", "code"}
+	case RemoveAccess:
+		return []string{"password"} // See CodeWhileOn.
 	case "credential-remove":
 		return []string{}
 	case "retire", "approve-origin", "stage-approve-origin":
@@ -362,8 +392,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder:
 		domain = false
+	case SaveFolders:
+		domain, password = false, false
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -401,15 +433,20 @@ func NeedsCode(op string) bool {
 	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
 }
 
+// CodeWhileOn says that an action asks for a code besides the password, but only
+// while two-factor login is on. Without it, the password is enough: the action
+// takes a right away and must always be possible.
+func CodeWhileOn(op string) bool { return op == RemoveAccess }
+
 func DeploymentAction(op string) bool {
-	if CredentialAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveCommands, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -500,6 +537,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		in, _, ok = parseCredential(action, raw)
 		return in, ok
 	}
+	if AccessAction(op) {
+		in, _, ok = parseAccess(action, raw)
+		return in, ok
+	}
+	if op == SaveSource {
+		in, _, ok = parseSourceSave(preview, raw)
+		return in, ok
+	}
 	if NameAction(op) {
 		return parseNames(op, preview, raw)
 	}
@@ -558,6 +603,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = true
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
+		// Without a path it copies the uploads.
+		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -583,6 +630,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = ok && (!take("restart") || in.Restart)
 	case SaveCommands:
 		ok = take("commandSet") && selectedCommands(raw, &in.Selection)
+	case SaveFolders:
+		if ok = take("folders"); ok {
+			in.Folders, ok = parseFolders(raw, "folders")
+		}
+	case DeleteFolder:
+		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
 	case SaveCron:
 		ok = take("cron")
 		if ok {
@@ -667,12 +720,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 				ok = folder() && ok
 			}
 			ok = answers() && ok
+		} else if stage && take("preparedId") {
+			ok = backup.ValidID(in.Prepared) && answers()
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil && answers() && in.Port == 0
 		}
 	case "update":
-		ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		if take("preparedId") {
+			ok = backup.ValidID(in.Prepared)
+		} else {
+			ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
+		}
 		ok = answers() && ok
 		take("backup")
 		ok = ok && (!take("omit") || validOmit(in.Omit))

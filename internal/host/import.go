@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -56,6 +58,44 @@ func (l layout) publishInventory(ctx context.Context, live, db *inventory.Store,
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// importedSite has the ID of the site that a restore of one site makes. It is in
+// the temporary folder of that restore, whose name starts with importPrefix.
+const (
+	importPrefix = ".site-restore-"
+	importedSite = "new-site"
+)
+
+// dropImport takes the folders of a site away that never came into the
+// inventory. removeAway removes them.
+func (l layout) dropImport(id string) error {
+	return putAway(filepath.Join(l.sites, id))
+}
+
+// sweepImports finishes that for restores that were killed. The caller has the
+// writer lock, and a restore keeps it to its end, so none is running.
+func (l layout) sweepImports(db *inventory.Store) error {
+	entries, err := os.ReadDir(l.data)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), importPrefix) || !e.IsDir() {
+			continue
+		}
+		tmp := filepath.Join(l.data, e.Name())
+		raw, bad := os.ReadFile(filepath.Join(tmp, importedSite))
+		if id := string(raw); bad == nil && backup.ValidID(id) {
+			known, e := db.HasSite(id)
+			if e == nil && !known {
+				e = l.dropImport(id)
+			}
+			if e != nil {
+				err = errors.Join(err, e)
+				continue
+			}
+		}
+		err = errors.Join(err, os.RemoveAll(tmp))
+	}
+	return err
 }
 
 func planImportDB(db *inventory.Store, s *site.Site, original site.Database, key []byte) error {
@@ -109,6 +149,28 @@ type ImportPlan struct {
 	Revision                            int64
 	// Users were added to the original. The copy does not get them.
 	Users []string
+	// Kept is what the backup lacks, see Receipt.
+	Kept []KeptWarning
+	// NoFiles is set for a stopped site from files: the copy starts nothing, so
+	// it gets no version. The commit or the ZIP that it says must come again.
+	NoFiles string
+}
+
+// readRecords reads the rows of one site. Whoever made the archive decides how
+// many there are, so it refuses more than any site has.
+func readRecords(path string) ([]byte, error) {
+	st, err := os.Lstat(path)
+	if err == nil && st.Size() > 64<<20 {
+		err = errors.New("too large")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the records of the site: %w", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = inspect.FewValues(raw, 500_000)
+	}
+	return raw, err
 }
 
 func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm string, in io.Reader) (plan ImportPlan, err error) {
@@ -128,14 +190,14 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		return plan, errors.New("expected source recovery key on stdin")
 	}
 	l := m.host
-	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, h inventory.Server) error {
+	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, h inventory.Server) (result error) {
 		if e := requireSettled(live); e != nil {
 			return e
 		}
 		if _, e := live.Site(domain); !errors.Is(e, site.ErrMissing) {
 			return errors.New("restore requires a new hostname")
 		}
-		tmp, e := os.MkdirTemp(l.data, ".site-restore-")
+		tmp, e := os.MkdirTemp(l.data, importPrefix)
 		if e != nil {
 			return e
 		}
@@ -183,7 +245,15 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			return errors.New("active deployment mismatch")
 		}
 		plan = ImportPlan{Source: src.Domain, Target: domain, Image: src.Active.Image, Stopped: src.Stopped, Revision: src.Revision,
+			Kept:         keptWarnings(b.Environments),
 			Confirmation: fmt.Sprintf("%x", sha256.Sum256([]byte("site-restore-v1/"+h.ID+"/"+digest+"/"+domain)))}
+		if src.Stopped && env.Files != "" {
+			t := src.Active.Tree
+			plan.NoFiles = fmt.Sprintf("commit %.7s of %s again", t.Revision, t.Name)
+			if t.Origin == "zip" {
+				plan.NoFiles = fmt.Sprintf("the same ZIP again (%q)", t.Name)
+			}
+		}
 		if confirm != "" && confirm != plan.Confirmation {
 			return errors.New("restore input or destination changed")
 		}
@@ -248,12 +318,19 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				return e
 			}
 		}
-		raw, e := os.ReadFile(filepath.Join(sitePayload(tmp, src), "records.json"))
+		raw, e := readRecords(filepath.Join(sitePayload(tmp, src), "records.json"))
 		if e != nil {
 			return e
 		}
 		if e = db.ImportRecords(s, src, raw, old, key); e != nil {
 			return e
+		}
+		from, e := db.FileSource(s.ID)
+		if e != nil {
+			return e
+		}
+		if clean, wrong := management.ParseSource(from.Repository, from.Branch, from.Folder, false); wrong != "" || clean != from {
+			return errors.New("invalid source of the files in the backup")
 		}
 		if e = db.MarkRecovered(s, src, id); e != nil {
 			return e
@@ -276,6 +353,17 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		}
 		// Refuse before anything on this host changes.
 		if e = checkFolderChoice(db, s, src.Active); e != nil {
+			return e
+		}
+		if e = checkKept(db, s.ID, env.Kept); e != nil {
+			return e
+		}
+		if env.Files != "" {
+			if e = takesFiles(db, s); e != nil {
+				return e
+			}
+		}
+		if e = l.treesFit(ctx, tmp, map[string]backup.Environment{src.ID: env}, b.Entries); e != nil {
 			return e
 		}
 		if src.Revision > 0 {
@@ -318,8 +406,28 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = ctx.Err(); e != nil {
 			return e
 		}
+		// Until the inventory has the site, nothing would find its folders again.
+		if e = os.WriteFile(filepath.Join(tmp, importedSite), []byte(s.ID), 0600); e != nil {
+			return e
+		}
+		defer func() {
+			if _, open := os.Lstat(snapshot); open == nil { // It became the inventory otherwise.
+				result = errors.Join(result, l.dropImport(s.ID))
+			}
+		}()
+		if env.Files != "" && !src.Stopped {
+			// Held until the new version names them.
+			release, e := l.loadTree(ctx, tmp, env.Files)
+			if e != nil {
+				return e
+			}
+			defer release()
+		}
+		if e = l.restoreKept(ctx, tmp, s, src.ID, env.Kept, b.Entries); e != nil {
+			return e
+		}
 		if src.Uploads {
-			if e = l.importUploads(tmp, s, src.ID, b.Entries); e != nil {
+			if e = l.importUploads(ctx, tmp, s, src.ID, b.Entries); e != nil {
 				return e
 			}
 		}

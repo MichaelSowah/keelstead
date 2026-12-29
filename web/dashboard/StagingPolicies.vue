@@ -9,7 +9,11 @@ const copy = computed(() => site.stage ? {
 const expiry = ref('14')
 const terms = ['7','14','30'].map(value => ({ value, label: value + ' days' }))
 const busy = computed(() => ['pending','retiring'].includes(site.expiryState))
-const canCopy = computed(() => site.stage?.revision === 0 && site.stage.uploads !== 'None' && !site.stageFacts?.candidate)
+// A site from files has kept folders instead, and each is copied on its own.
+// The review looks at the folder while production still runs.
+const unused = computed(() => site.stage?.revision === 0 && !site.stageFacts?.candidate)
+const folders = computed(() => unused.value ? (site.ops?.folders?.rows || []).filter((f) => f.kind === 'kept') : [])
+const canCopy = computed(() => unused.value && site.stage.uploads !== 'None')
 </script>
 
 <template>
@@ -37,6 +41,14 @@ const canCopy = computed(() => site.stage?.revision === 0 && site.stage.uploads 
         <p v-else>Copy into an empty directory. Start production again when the copy finishes.</p>
       </div>
       <UButton variant="link" color="neutral" class="btn" :disabled="!site.stopped || busy" @click="deploy(copy,'copy-uploads')">Copy private uploads</UButton>
+    </div>
+    <div v-for="folder in folders" :key="folder.path" class="between wrap">
+      <div>
+        <h2>Private files · {{ folder.path }}</h2>
+        <p v-if="!site.stopped">Stop production before copying files into this unused staging copy.</p>
+        <p v-else>Copy into an empty directory. Start production again when the copy finishes.</p>
+      </div>
+      <UButton variant="link" color="neutral" class="btn" :disabled="busy" :aria-label="'Copy private files of ' + folder.path" @click="deploy(copy,'copy-uploads',null,folder.path)">Copy private files</UButton>
     </div>
   </section>
 </template>
