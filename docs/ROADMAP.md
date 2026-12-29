@@ -127,7 +127,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 - **MySQL moves from v1.x to v0.4.2.** Many Laravel applications use it and WordPress needs it.
 - **GitHub moves from v1.x to v0.4.5,** for PHP files. Checking for new commits is an outgoing request, so the dashboard stays behind the SSH tunnel.
-- **Two-factor login comes first in v0.4.3,** before Keelstead stores registry or GitHub credentials. Certificate import follows in v0.4.4. Team accounts stay in v0.8.
+- **Two-factor login comes first in v0.4.3,** before Keelstead stores registry or GitHub credentials. From v0.4.7 it is a free choice: saved tokens work without it, with a warning (owner decision, 29 December 2026). Certificate import follows in v0.4.4. Team accounts stay in v0.8.
 - **Domains and routing come before the PHP version.** On 27 December 2026 v0.4.4 and v0.4.5 traded places. Domains, routing and cron jobs need nothing from v0.4.3, so both can be built at the same time.
 - **You build, Keelstead runs.** Decided on 27 December 2026. Anything that must be compiled is built in CI or on your computer: npm, Node.js and Go. PHP is the exception, because the files you write are the files that run. Keelstead accepts plain PHP files, installs the Composer packages without running their code, and runs both in a ready-made PHP image. The site cannot change these files. Each site keeps its own container and its own PHP version. The server has no PHP.
 - **Laravel is a preset, not a requirement.** Any PHP project can set its own migration command and deploy commands. They run in the site's container, never on the server.
