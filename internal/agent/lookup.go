@@ -58,18 +58,6 @@ func (a *authenticator) lookupImage(ctx context.Context, r management.Request) (
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	logins, private := a.queue.host.(loginHost)
-	if private {
-		use, err := logins.ImageCredential(ctx, image)
-		if err != nil {
-			return empty, err
-		}
-		if use.ID != "" {
-			// Nothing leaves the server before this answer.
-			if res, err := a.credentialRefusal(ctx, a.s.db); err != nil || res.Code != "" {
-				return res, err
-			}
-		}
-	}
 	found, err := host.ManagementImage(ctx, image)
 	if err != nil {
 		res := a.deny(ctx, planError(err))

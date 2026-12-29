@@ -459,7 +459,7 @@ func TestCIFilesWaitForTheirTurn(t *testing.T) {
 	entered, release := x.slowArchives()
 	one.m, two.m = x.SiteManager, x.SiteManager
 	for _, id := range []string{x.now().ID, ""} {
-		_, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: upload}, true)
+		_, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: upload})
 		must(t, err)
 		<-entered
 	}

@@ -144,27 +144,40 @@ func (x *credentialLab) noToken(shown ...any) {
 	}
 }
 
+// Saving a login needs the password, and the code as well while two-factor
+// login is on.
 func TestCredentialAdmission(t *testing.T) {
 	x := newCredentialLab(t)
-	x.ask("credential-add_preview", "", addBody, "two_factor_required")
 	x.host.schema = 30
 	x.host.refusal = Refusal("upgrade_required")
 	if res := x.ask("credential-add_preview", "", addBody, "upgrade_required"); res.Command != UpgradeCommand {
 		t.Fatal(res.Command)
 	}
-	x.host.schema, x.host.refusal = 31, nil
-	x.on()
+	for name, on := range map[string]bool{"off": false, "on": true} {
+		t.Run(name, func(t *testing.T) { admitCredential(t, on) })
+	}
+}
+
+func admitCredential(t *testing.T, on bool) {
+	x := newCredentialLab(t)
+	requires, code := []string{"password"}, []byte(nil)
+	if on {
+		x.on()
+		requires, code = []string{"password", "code"}, x.code(0)
+	}
 	x.ask("credential-add_preview", x.host.binding.Environment, addBody, "invalid")
 	res := x.ask("credential-add_preview", "", addBody, "deployment_preview")
 	p := res.Deployment
-	if !slices.Equal(p.Requires, []string{"password", "code"}) || p.Draft == "" || p.ServerID != x.host.binding.Server {
+	if !slices.Equal(p.Requires, requires) || p.Draft == "" || p.ServerID != x.host.binding.Server {
 		t.Fatalf("%+v", p)
 	}
 	r := x.submission("credential-add", p)
 	x.check(r, "reauth_required")
-	x.verify(r, p.ServerID, nil, "code_required") // The password alone is not enough.
-	x.check(r, "reauth_required")
-	x.verify(r, p.ServerID, x.code(0), "verified")
+	if on {
+		x.verify(r, p.ServerID, nil, "code_required") // The password alone is not enough.
+		x.check(r, "reauth_required")
+	}
+	x.verify(r, p.ServerID, code, "verified")
 	first := x.check(r, "accepted")
 	if again := x.check(r, "replayed"); again.Submission.JobID != first.Submission.JobID {
 		t.Fatal("a second job")
@@ -174,10 +187,12 @@ func TestCredentialAdmission(t *testing.T) {
 	if j.Domain != serverLabel(p.ServerID) || j.Environment != p.ServerID {
 		t.Fatalf("%+v", j)
 	}
-	// Two-factor login stays on while a login is on its way.
-	off := x.inSession("two_factor_off", x.r.Session)
-	off.Password, off.Code = []byte(testPassword), x.code(1)
-	x.check(off, "change_pending")
+	if on {
+		// It can be turned off at any time, also while a login is on its way.
+		off := x.inSession("two_factor_off", x.r.Session)
+		off.Password, off.Code = []byte(testPassword), x.code(1)
+		x.check(off, "two_factor_saved")
+	}
 	x.noToken(res, first, j)
 	// What exports and the inventory keep of the request does not depend on it.
 	input, err := x.s.load(&j)
@@ -211,8 +226,8 @@ func TestCredentialAdmission(t *testing.T) {
 	x.noToken(status)
 }
 
-// Two-factor login can be taken away in the terminal between the review and
-// the submission. The rule is checked where the job is accepted.
+// Two-factor login can be turned on or taken away between the review and the
+// submission. What counts is how it is where the job is accepted.
 func TestCredentialRuleAtAcceptance(t *testing.T) {
 	x := newCredentialLab(t)
 	x.on()
@@ -221,29 +236,47 @@ func TestCredentialRuleAtAcceptance(t *testing.T) {
 	x.verify(r, p.ServerID, x.code(0), "verified")
 	_, err := x.s.db.Exec("DELETE FROM second_factor")
 	must(t, err)
-	x.check(r, "two_factor_required")
-	assertCount(t, x.s.db, 0, "requests")
+	x.check(r, "accepted")
 
-	// The same for work that would use a saved login.
+	// What the password alone allowed ends when two-factor login is turned on.
 	x = newCredentialLab(t)
-	x.on()
+	p = x.ask("credential-add_preview", "", addBody, "deployment_preview").Deployment
+	r = x.submission("credential-add", p)
+	x.verify(r, p.ServerID, nil, "verified")
+	x.enroll(x.r.Session)
+	x.confirm(r.Session, x.code(0), "two_factor_saved")
+	x.check(r, "reauth_required")
+	x.verify(r, p.ServerID, nil, "code_required")
+	x.verify(r, p.ServerID, x.code(1), "verified")
+	x.check(r, "accepted")
+}
+
+// Work that uses a saved login asks for nothing more, whether two-factor login
+// is on, off, or was turned off while the login is saved.
+func TestSavedCredentialUse(t *testing.T) {
+	x := newCredentialLab(t)
 	x.host.use.ID = uuid.NewString()
 	body := fmt.Sprintf(`{"digest":"%s"}`, updateImage)
-	p = x.ask("update_preview", x.r.Target, body, "deployment_preview").Deployment
-	if p.Credential == nil || p.Credential.ID != x.host.use.ID {
-		t.Fatal(p.Credential)
+	use := func() {
+		t.Helper()
+		p := x.ask("update_preview", x.r.Target, body, "deployment_preview").Deployment
+		if p.Credential == nil || p.Credential.ID != x.host.use.ID || len(p.Requires) != 0 {
+			t.Fatalf("%+v", p)
+		}
+		r := x.r
+		r.Action, r.Key, r.Revision = "update", uuid.NewString(), nil
+		r.Body = []byte(fmt.Sprintf(`{"digest":"%s","expectedRevision":3,"planDigest":"%s"}`, updateImage, testDigest))
+		x.check(r, "accepted")
+		_, err := x.s.db.Exec("DELETE FROM requests; DELETE FROM api_actions")
+		must(t, err)
 	}
-	_, err = x.s.db.Exec("DELETE FROM second_factor")
-	must(t, err)
-	x.ask("update_preview", x.r.Target, body, "two_factor_required")
-	r = x.r
-	r.Action, r.Key, r.Revision = "update", uuid.NewString(), nil
-	r.Body = []byte(fmt.Sprintf(`{"digest":"%s","expectedRevision":3,"planDigest":"%s"}`, updateImage, testDigest))
-	x.check(r, "two_factor_required")
-	assertCount(t, x.s.db, 0, "requests")
-	// A public image needs nothing.
-	x.host.use.ID = ""
-	x.check(r, "accepted")
+	use()
+	x.on()
+	use()
+	off := x.inSession("two_factor_off", x.r.Session)
+	off.Password, off.Code = []byte(testPassword), x.code(0)
+	x.check(off, "two_factor_saved")
+	use()
 }
 
 func TestCredentialDraftEnds(t *testing.T) {
@@ -307,18 +340,18 @@ func TestPrivateImageLookup(t *testing.T) {
 	if res := x.ask("image_lookup", "", body, "image_private"); res.Registry != "ghcr.io" || res.Credential != nil {
 		t.Fatalf("%+v", res)
 	}
-	// With a saved login nothing leaves the server before the rule holds.
+	// A saved login works without two-factor login.
 	x.host.use.ID, x.host.contacts = uuid.NewString(), 0
-	if x.ask("image_lookup", "", body, "two_factor_required"); x.host.contacts != 0 {
-		t.Fatal("asked the registry")
-	}
-	x.on()
 	x.host.use.LastCheck, x.host.refusal = "refused", Refusal("credential_refused")
 	if res := x.ask("image_lookup", "", body, "credential_refused"); res.Registry != "ghcr.io" || res.Credential == nil || *res.Credential != x.host.use {
 		t.Fatalf("%+v", res)
 	}
 	x.host.refusal = nil
 	x.ask("image_lookup", "", body, "image_lookup")
+	x.on()
+	if x.ask("image_lookup", "", body, "image_lookup"); x.host.contacts != 3 {
+		t.Fatal(x.host.contacts)
+	}
 }
 
 func TestCredentialListRead(t *testing.T) {

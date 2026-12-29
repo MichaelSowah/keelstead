@@ -139,7 +139,7 @@ A deployment with commands does this:
 
 **Each command runs once for each version.** Restarting, changing variables, another port, health path or root folder for the same image, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
 
-**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. Each command may use as much memory as the version it belongs to.
+**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. From v0.4.7 a saved token works [with and without two-factor login](SECURITY.md#two-factor-login). Each command may use as much memory as the version it belongs to.
 
 **Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image. If the new version does not get online after its migration, the old version keeps serving with the changed database. The job says so and names the backup, and no other command of that version runs.
 

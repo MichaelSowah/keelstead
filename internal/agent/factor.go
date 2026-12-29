@@ -169,38 +169,6 @@ func (a *authenticator) upgradeRequired(ctx context.Context) management.Response
 	return res
 }
 
-// credentialRefusal is the one rule for credentials of private images, and for
-// the tokens of GitHub and Composer hosts: the dashboard may save one, or look
-// up or fetch something with one, only while two-factor login is on. An empty
-// code allows it.
-//
-// Call it inside the transaction that accepts the request, so that turning
-// two-factor login off cannot slip in between. Rollback, restart, limits,
-// backup and CI never ask. The site must stay repairable.
-//
-// Every job that can write a credential is named "credential-*" or "access-*".
-// dropFactor waits for those, and for no others. No terminal command writes one. Taking
-// two-factor login away in the terminal, and a restore on a new server, leave
-// credentials without it: they stay locked here until it is on again, and
-// only the list and removing one keep working. Removing a token of GitHub or a
-// Composer host then needs the password alone, and also a code while two-factor
-// login is on. See management.CodeWhileOn.
-func (a *authenticator) credentialRefusal(ctx context.Context, q retryReader) (management.Response, error) {
-	f, err := a.s.factor(ctx, q)
-	if err != nil || f.on {
-		return management.Response{}, err
-	}
-	if !f.table {
-		if err = a.queue.inventoryReady(ctx); errors.Is(err, errFactorUpgrade) {
-			return a.upgradeRequired(ctx), nil
-		}
-		if err != nil {
-			return management.Response{}, err
-		}
-	}
-	return a.deny(ctx, "two_factor_required"), nil
-}
-
 // enrollment is a key nobody confirmed yet. It lives in memory only, for one
 // session, and ends with the agent.
 type enrollment struct {
@@ -252,15 +220,6 @@ func (a *authenticator) twoFactor(ctx context.Context, r management.Request, id 
 		return a.login(ctx, r, id)
 	case "two_factor_confirm":
 		return a.confirmFactor(ctx, r, id)
-	}
-	// Name the credentials before asking anything else of the operator. The
-	// transaction checks again.
-	if f, err := a.s.factor(ctx, a.s.db); err != nil {
-		return management.Response{}, err
-	} else if f.on {
-		if res, err := a.storedCredentials(ctx); err != nil || res.Code != "" {
-			return res, err
-		}
 	}
 	return a.login(ctx, r, id)
 }
@@ -410,49 +369,14 @@ func (a *authenticator) endOthers(d [32]byte, now time.Time) {
 	a.closeOtherPreviewsLocked(d)
 }
 
-type credentialHost interface {
-	CredentialNames(context.Context) ([]string, error)
-}
-
-// storedCredentials refuses while credentials are stored. A host that cannot
-// say so is an error: two-factor login then stays on.
-func (a *authenticator) storedCredentials(ctx context.Context) (management.Response, error) {
-	h, ok := a.queue.host.(credentialHost)
-	if !ok {
-		return management.Response{}, errors.New("credentials unavailable")
-	}
-	names, err := h.CredentialNames(ctx)
-	if err != nil || len(names) == 0 {
-		return management.Response{}, err
-	}
-	res := a.deny(ctx, "credentials_stored")
-	res.Credentials = names
-	return res, nil
-}
-
-// credentialOps matches every job that can store a credential.
-const credentialOps = "(operation GLOB 'credential-*' OR operation GLOB 'access-*')"
-
 // dropFactor turns two-factor login off after password and code were right.
-// Any refusal rolls back, so the code stays good.
+// Saved tokens keep working, also one that is just being saved. Any refusal rolls back, so the code stays good.
 func (a *authenticator) dropFactor(ctx context.Context, tx *sql.Tx, r management.Request, actor, id string, now time.Time) (management.Response, error) {
 	var empty management.Response
 	if _, err := liveSession(ctx, tx, digest(r.Session), now); errors.Is(err, sql.ErrNoRows) {
 		return a.deny(ctx, "session"), nil
 	} else if err != nil {
 		return empty, err
-	}
-	// This transaction holds the queue, so no new job can be accepted. Without
-	// an unfinished one the inventory cannot gain a credential either.
-	var pending bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM requests WHERE "+credentialOps+" AND state IN "+unfinishedStates+")").Scan(&pending); err != nil {
-		return empty, err
-	}
-	if pending {
-		return a.deny(ctx, "change_pending"), nil
-	}
-	if res, err := a.storedCredentials(ctx); err != nil || res.Code != "" {
-		return res, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM second_factor"); err != nil {
 		return empty, err
@@ -475,7 +399,7 @@ type RemovedFactor struct {
 
 // RemoveTwoFactor is the way back in without a code. Only root on the server
 // gets here. It reports whether there was anything to remove, and otherwise
-// changes nothing. Stored credentials stay, and stay locked.
+// changes nothing. Saved tokens stay and keep working.
 //
 // The caller must show the wrong codes. Someone who knows the password can
 // lock the operator out to get two-factor login removed.

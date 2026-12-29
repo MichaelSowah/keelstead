@@ -25,12 +25,9 @@ type schemaHost struct {
 	*fake
 	schema int
 	failed error
-	names  []string
-	broken error
 }
 
-func (h *schemaHost) InventorySchema(context.Context) (int, error)      { return h.schema, h.failed }
-func (h *schemaHost) CredentialNames(context.Context) ([]string, error) { return h.names, h.broken }
+func (h *schemaHost) InventorySchema(context.Context) (int, error) { return h.schema, h.failed }
 
 func queueVersion(t *testing.T, s *store) int {
 	t.Helper()

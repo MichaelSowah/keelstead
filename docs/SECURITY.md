@@ -124,11 +124,20 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **Each code works once,** for signing in and for confirming an action together. The step of the last code is stored in the same transaction as the session. A code from an earlier step no longer works either.
 - **A wrong password and a wrong code give the same answer.** A missing code is refused before the password is checked.
 - **Wrong codes have their own wait,** which counts only when the password was right. The fifth wrong code in a row means 15 minutes, the sixth 30, and each one after that an hour. Restarting the agent, waiting or resetting the password does not end the count. A right code does. The next sign-in warns that someone used the password with a wrong code. **Reset the password if that was not you.**
-- **Turning it off** needs the password and a code. Keelstead refuses it while a credential for private images is stored.
+- **Turning it off** needs the password and a code. From v0.4.7 it is possible at any time, and saved tokens keep working. Up to v0.4.6 Keelstead refused it while one was stored.
 - **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. If you are locked out by a wait and did not enter wrong codes yourself, run `keelstead operator reset` first. The removal ends every session and is written to the audit. If wrong codes were entered with the right password, it says how many and when the last one was. The next sign-in cannot warn any more. **If that was not you, run `keelstead operator reset` before you sign in again:** until then the password alone is enough. `keelstead operator reset` changes the password only and keeps the second factor.
 - **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
 
-**While two-factor login is off, the dashboard cannot save or use a [credential for private images](#private-images).** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
+**From v0.4.7 two-factor login is a free choice.** Every feature of the dashboard works without it. Tokens for [private images](#private-images), GitHub and Composer can be saved, replaced and used while it is off. Saving or replacing one needs the password, and also a code while two-factor login is on. Up to v0.4.6 the dashboard refused all of this while it was off.
+
+**What someone with only the panel password can reach while it is off.** They also need a way to the dashboard, which is an SSH tunnel to this server. Then they have everything that you have:
+
+- **Your sites:** deploy, change, stop and retire them, read their logs, and run a command of their own in a site. Such a command can read the variables and the data of that site.
+- **Your saved tokens, by using them:** see the commits and check the files of every repository, load every Composer package and deploy every private image that a token opens. A repository or an image that they deploy can be read by the site that runs it, and so by them. The token itself is never shown, not even to them.
+- **The token's place:** replace a saved token with their own. Afterwards your server downloads with it.
+- **Two-factor login itself:** turn it on with their own phone. You get back in through the terminal: first `keelstead operator reset`, then `keelstead operator two-factor --remove`.
+
+So give each token read access to only what this server needs, choose a long password that you use nowhere else, and turn two-factor login on if you can. While it is on, the password alone opens none of this.
 
 **What it does not protect against:**
 
@@ -140,16 +149,16 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 ### Private images
 
-**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31) and two-factor login.
+**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31). Up to v0.4.6 it also needs two-factor login.
 
 - **Use a token that can only read.** For GitHub that is a classic token with `read:packages`. Whoever controls the registry account decides which code your sites run.
 - **Give an owner or path** on a registry that many people share, such as Docker Hub. A credential for all of `docker.io` covers every public image there too. If its token expires, new deployments of those images fail as well.
 - **Which one is used:** the one with the longest path that matches whole parts of the image name. `ghcr.io/team` covers `ghcr.io/team/shop`, and never `ghcr.io/team-other/shop`. The registry must match exactly, with its port.
-- **Saving** needs the password and a code, and checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
+- **Saving** needs the password, and also a code [while two-factor login is on](#two-factor-login). It checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
 - **Storage.** The token is encrypted in the inventory with the host key and is never shown again. It is in no job, audit, log, error or process argument, and in no Docker configuration file.
 - **Where it goes.** Keelstead passes it to the local Docker service with each request, only for images of its own registry. Docker sends it to that registry and to the login service the registry names. It does not follow a redirect to another host name. A registry that redirects to another port of its own name can receive it there.
 - **What uses it:** Add site, Deploy update, staging, CI, migrations and [saved commands](DEPLOYMENT.md#saved-commands). A command in a site that is online also works after the credential is gone, because its image is already on the server.
-- **While two-factor login is off,** the dashboard refuses every lookup or deployment of an image that a saved credential covers, also when that image is public. The list and **Remove** keep working. Restart, rollback and the repair of a site that already exists also keep working. They can use the credential to download the image that the site already runs.
+- **Using it** asks for nothing. From v0.4.7 this does not depend on two-factor login. Up to v0.4.6 the dashboard refused every lookup or deployment of an image that a saved credential covers while two-factor login was off.
 - **Removing it** needs one confirmation. The sites keep running and can be restarted. A version that is no longer on the server cannot be downloaded again.
 - **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
 - **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
@@ -180,12 +189,12 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:
 
-- **Add and replace** need the password and a code. **Remove** needs the password, and also a code while two-factor login is on. While it is off the password is enough, so you can always take a token away. A removal that you prepared before you turned it on asks for the code too.
+- **Add, replace and remove** need the password, and also a code while two-factor login is on. What you prepared before you turned it on asks for the code too. Up to v0.4.6, add and replace were refused while it was off.
 - **The user name is encrypted together with the token.** The inventory shows only the owner or host, the dates and the last answer about the token.
 - **The GitHub token goes only to `api.github.com`,** never to the address of the archive, a log, a job, an answer or a container. GitHub is asked before the token is saved, so a wrong one never replaces one that works. Create a fine-grained token with **Contents: read-only**.
 - **A Composer secret** goes only to the container that installs the packages of a site, and only if the project needs its host. Keelstead cannot test it before that, so its last check shows **none** at first. A host without a token is only allowed for downloads.
 - **Whoever is signed in can read what a saved token can read.** Listing commits and checking files need no password, also for a site that does not exist yet. So a signed-in session can look into every repository of the owner that the GitHub token opens, and load every package that the Composer secret opens. Give each token only the repositories and packages that this server needs.
-- **While two-factor login is off,** the dashboard refuses to look up or check files with a saved token.
+- **Looking up and checking files** with a saved token does not depend on two-factor login from v0.4.7. Up to v0.4.6 the dashboard refused it while two-factor login was off.
 - **Backups:** a backup of the whole server contains them, encrypted. A backup of one site does not.
 
 ### Private previews

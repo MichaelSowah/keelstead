@@ -381,15 +381,13 @@ func ExpiryAction(op string) bool {
 }
 
 // Requires lists what the operator must supply for this plan: "domain" for
-// the typed site name, "password", and "code" for the second factor. It is
-// the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
+// the typed site name and "password". The agent adds "code" for CodeWhileOn. It
+// is the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
 // unknown action asks for the domain and the password.
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
-	case "credential-add", "credential-replace", AddAccess, ReplaceAccess:
-		return []string{"password", "code"}
-	case RemoveAccess:
+	case "credential-add", "credential-replace", AddAccess, ReplaceAccess, RemoveAccess:
 		return []string{"password"} // See CodeWhileOn.
 	case "credential-remove":
 		return []string{}
@@ -440,16 +438,12 @@ func Requires(p DeploymentPlan) []string {
 	return out
 }
 
-// NeedsCode says that an action asks for a code besides the password. Such an
-// action is refused while two-factor login is off.
-func NeedsCode(op string) bool {
-	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
+// CodeWhileOn says that an action asks for a code besides the password while
+// two-factor login is on. Without it, the password is enough: how to sign in is
+// the operator's choice, and every action must work with either.
+func CodeWhileOn(op string) bool {
+	return CarriesToken(op) || EntersToken(op) || op == RemoveAccess
 }
-
-// CodeWhileOn says that an action asks for a code besides the password, but only
-// while two-factor login is on. Without it, the password is enough: the action
-// takes a right away and must always be possible.
-func CodeWhileOn(op string) bool { return op == RemoveAccess }
 
 func DeploymentAction(op string) bool {
 	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) {

@@ -336,20 +336,3 @@ func TestCredentialKeyChange(t *testing.T) {
 		t.Error("a site setting can write a credential")
 	}
 }
-
-func TestCredentialNames(t *testing.T) {
-	s, _, _ := setupFixture(t, 30)
-	if names, err := s.CredentialNames(t.Context()); err != nil || len(names) != 0 {
-		t.Fatal(names, err)
-	}
-	s, _, _ = setupFixture(t, 31)
-	for _, c := range [][2]string{{"quay.io", ""}, {"ghcr.io", "team/shop"}, {"ghcr.io", ""}} {
-		_, err := s.db.Exec("INSERT INTO credentials(id,registry,path,username) VALUES(?,?,?,'robot')", uuid.NewString(), c[0], c[1])
-		workerCheck(t, err)
-	}
-	names, err := s.CredentialNames(t.Context())
-	workerCheck(t, err)
-	if want := []string{"ghcr.io", "ghcr.io/team/shop", "quay.io"}; !reflect.DeepEqual(names, want) {
-		t.Fatal(names)
-	}
-}

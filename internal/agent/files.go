@@ -14,18 +14,17 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 )
 
-// filesHost gets files ready for a site. Secrets says that saved tokens may be
-// used, because two-factor login is on.
+// filesHost gets files ready for a site.
 type filesHost interface {
 	UploadBegin(context.Context, management.UploadInput) (management.Upload, error)
 	UploadPiece(ctx context.Context, id string, number int64, data []byte) (management.Upload, error)
 	UploadFinish(context.Context, string, management.UploadInput) (management.Upload, error)
 	UploadCancel(context.Context, string) error
 	Upload(context.Context, string) (management.Upload, error)
-	ManagementCheckBegin(ctx context.Context, site string, in management.CheckInput, secrets bool) (management.FileCheck, error)
+	ManagementCheckBegin(ctx context.Context, site string, in management.CheckInput) (management.FileCheck, error)
 	ManagementCheckStop(context.Context, string) (management.FileCheck, error)
 	ManagementCheck(context.Context, string) (management.FileCheck, error)
-	ManagementCommits(ctx context.Context, site string, now, secrets bool) (management.CommitList, error)
+	ManagementCommits(ctx context.Context, site string, now bool) (management.CommitList, error)
 	ManagementPHPInstall(ctx context.Context, version string) (management.PHPImage, error)
 	ManagementFiles(context.Context, string) (management.SiteFiles, error)
 	ManagementAccess(context.Context) (management.AccessList, error)
@@ -102,10 +101,6 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 	if err != nil {
 		return res, err
 	}
-	f, err := a.s.factor(ctx, a.s.db)
-	if err != nil {
-		return res, err
-	}
 	event, target := "", r.Target
 	switch r.Action {
 	case management.UploadBegin, management.UploadFinish:
@@ -142,7 +137,7 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 		}
 		event = "files.check"
 		var c management.FileCheck
-		c, err = host.ManagementCheckBegin(ctx, r.Target, in, f.on)
+		c, err = host.ManagementCheckBegin(ctx, r.Target, in)
 		if res.Check = &c; target == "" {
 			target = c.ID
 		}
@@ -166,7 +161,7 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 			return res, nil
 		}
 		var list management.CommitList
-		list, err = host.ManagementCommits(ctx, r.Target, now, f.on)
+		list, err = host.ManagementCommits(ctx, r.Target, now)
 		res.Commits = &list
 	case management.PHPInstall:
 		version, ok := management.ParsePHPInstall(r.Body)

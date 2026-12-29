@@ -315,9 +315,8 @@ func (m SiteManager) checkLogin(ctx context.Context, l engine.Login) error {
 	return registry.Login(ctx, l)
 }
 
-// needsLogin names the saved login that this work could use for a download.
-// Everything else keeps working without two-factor login: rollback, restart,
-// limits, backup and CI. A site must stay repairable.
+// needsLogin names the saved login that this work could use for a download, for
+// the review.
 func needsLogin(ctx context.Context, db *inventory.Store, p *management.DeploymentPlan) error {
 	switch p.Action {
 	case "setup", "setup-continue", "update", "launch", "stage-launch", "stage-promote":

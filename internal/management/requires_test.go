@@ -27,7 +27,7 @@ var approvedRequirements = map[string]string{
 	"setup": "", "setup-continue": "",
 	// v0.4.3: the login for a private image. Removing one takes no right away
 	// that a password would protect.
-	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
+	"credential-add": "password", "credential-replace": "password", "credential-remove": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
 	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
@@ -41,7 +41,7 @@ var approvedRequirements = map[string]string{
 	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
 	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
 	// secret. Removing one also asks for a code while two-factor login is on.
-	"access-add": "password code", "access-replace": "password code", "access-remove": "password",
+	"access-add": "password", "access-replace": "password", "access-remove": "password",
 	// The source decides whose code runs here.
 	"source-save": "password",
 	"env-set":     "password", "env-unset": "password",

@@ -184,7 +184,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 // asksCode says whether this request needs a code while two-factor login is
 // on. Confirming an action asks for one only if the action does.
 func asksCode(r management.Request) bool {
-	return r.Action == "login" || r.Action == "two_factor_off" || r.Action == "reauth" && (len(r.Code) != 0 || management.NeedsCode(r.Verification.Operation) || management.CodeWhileOn(r.Verification.Operation))
+	return r.Action == "login" || r.Action == "two_factor_off" || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
 }
 
 // login checks the password, and the code where one is needed, for signing in
@@ -220,8 +220,6 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return a.deny(ctx, "two_factor_on"), nil
 	case !f.on && r.Action == "two_factor_off":
 		return a.deny(ctx, "two_factor_off"), nil
-	case !f.on && r.Action == "reauth" && management.NeedsCode(r.Verification.Operation):
-		return a.credentialRefusal(ctx, a.s.db)
 	}
 	// A code that arrives while two-factor login is off is ignored.
 	coded := f.on && asksCode(r)

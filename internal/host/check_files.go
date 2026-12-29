@@ -268,10 +268,6 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 			if err != nil || a.ID == "" {
 				return packageAccess{}, false, err
 			}
-			if a.Token && !r.secrets {
-				clear(token)
-				return packageAccess{}, false, agent.Refusal("two_factor_required")
-			}
 			if !slices.Contains(r.rec.Access, a.ID) {
 				r.rec.Access = append(r.rec.Access, a.ID)
 			}

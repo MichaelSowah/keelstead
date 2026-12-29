@@ -39,13 +39,6 @@ func TestAccessSecrets(t *testing.T) {
 		!AccessFor(list, AccessComposer, "repo.example.com").Token || AccessFor(list, AccessComposer, "cdn.example.com").Token || list[0].Saved == "" {
 		t.Fatal(list)
 	}
-	// Two-factor login cannot be turned off while a token is stored. A host
-	// that is only allowed does not count.
-	names, err := s.CredentialNames(ctx)
-	workerCheck(t, err)
-	if want := []string{"github.com/Example-Org", "repo.example.com"}; !reflect.DeepEqual(names, want) {
-		t.Fatal(names)
-	}
 	workerCheck(t, s.ReplaceAccess(ctx, key, owner.ID, "", []byte("three")))
 	if _, token, err := s.AccessLogin(key, owner.ID); err != nil || string(token) != "three" {
 		t.Fatal(string(token), err)
@@ -69,9 +62,6 @@ func TestAccessSecrets(t *testing.T) {
 	}
 	if err = s.ReplaceAccess(ctx, key, owner.ID, "", []byte("x")); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
-	}
-	if names, err = s.CredentialNames(ctx); err != nil || len(names) != 0 {
-		t.Fatal(names, err)
 	}
 }
 

@@ -133,13 +133,13 @@ func TestTwoFactorAnswers(t *testing.T) {
 // have forms of their own, and no review can stand in for one.
 func TestTwoFactorIsNoSiteAction(t *testing.T) {
 	for _, op := range []string{"two-factor-on", "two-factor-off", "two-factor-remove", "two_factor_off"} {
-		if DeploymentAction(op) || NeedsCode(op) {
+		if DeploymentAction(op) || CodeWhileOn(op) {
 			t.Error(op)
 		}
 	}
 	for op := range approvedRequirements {
-		if NeedsCode(op) != (op == "credential-add" || op == "credential-replace" || EntersToken(op)) {
-			t.Error(op, "asks for a code:", NeedsCode(op))
+		if CodeWhileOn(op) != (op == "credential-add" || op == "credential-replace" || AccessAction(op)) {
+			t.Error(op, "asks for a code:", CodeWhileOn(op))
 		}
 	}
 	for _, event := range []string{"two_factor.on", "two_factor.off", "two_factor.remove"} {

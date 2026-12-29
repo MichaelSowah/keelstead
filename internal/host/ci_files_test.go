@@ -136,7 +136,7 @@ func TestCINeverTakesTheChecksOfTheDashboard(t *testing.T) {
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
 	begin := func(id, want string) {
 		t.Helper()
-		if _, err := x.ManagementCheckBegin(t.Context(), id, in, true); refusedAs(err) != want {
+		if _, err := x.ManagementCheckBegin(t.Context(), id, in); refusedAs(err) != want {
 			t.Fatal(err)
 		}
 		if want == "" {

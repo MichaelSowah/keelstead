@@ -48,8 +48,8 @@ func (h *sentHost) UploadCancel(context.Context, string) error { return h.refuse
 func (h *sentHost) Upload(_ context.Context, id string) (management.Upload, error) {
 	return management.Upload{ID: id}, h.refused
 }
-func (h *sentHost) ManagementCheckBegin(_ context.Context, id string, in management.CheckInput, secrets bool) (management.FileCheck, error) {
-	h.site, h.check, h.secrets = id, in, append(h.secrets, secrets)
+func (h *sentHost) ManagementCheckBegin(_ context.Context, id string, in management.CheckInput) (management.FileCheck, error) {
+	h.site, h.check = id, in
 	return management.FileCheck{ID: testUpload, State: "running"}, h.refused
 }
 func (h *sentHost) ManagementCheckStop(_ context.Context, id string) (management.FileCheck, error) {
@@ -58,8 +58,7 @@ func (h *sentHost) ManagementCheckStop(_ context.Context, id string) (management
 func (h *sentHost) ManagementCheck(_ context.Context, id string) (management.FileCheck, error) {
 	return management.FileCheck{ID: id}, h.refused
 }
-func (h *sentHost) ManagementCommits(_ context.Context, id string, now, secrets bool) (management.CommitList, error) {
-	h.secrets = append(h.secrets, secrets)
+func (h *sentHost) ManagementCommits(_ context.Context, id string, now bool) (management.CommitList, error) {
 	return management.CommitList{Branch: "main"}, h.refused
 }
 func (h *sentHost) ManagementPHPInstall(_ context.Context, version string) (management.PHPImage, error) {
@@ -109,9 +108,6 @@ func TestFilesNow(t *testing.T) {
 	}
 	x.ask("files", id, "", "files")
 	x.ask("access", "", "", "access")
-	if slices.Contains(h.secrets, true) || len(h.secrets) != 3 {
-		t.Fatal("may use tokens without two-factor login", h.secrets)
-	}
 	assertCount(t, x.s.db, 0, "requests")
 	for event, n := range map[string]int{"files.upload": 1, "files.cancel": 1, "files.check": 2, "files.stop": 1, "files.php": 1} {
 		assertCount(t, x.s.db, n, "audit WHERE event=? AND outcome='accepted'", event)
@@ -120,11 +116,6 @@ func TestFilesNow(t *testing.T) {
 	must(t, err)
 	if !slices.ContainsFunc(events, func(e management.AuditEvent) bool { return e.Event == "files.check" && e.Target == id }) {
 		t.Fatal("the page does not show it", events)
-	}
-	x.on()
-	x.ask(management.CommitsLookup, id, `{}`, management.CommitsLookup)
-	if !h.secrets[len(h.secrets)-1] {
-		t.Fatal("tokens stay locked")
 	}
 }
 
@@ -205,29 +196,46 @@ func (x *credentialLab) accessJob(op string, p *management.DeploymentPlan) manag
 	return r
 }
 
+// Saving a token needs the password, and the code as well while two-factor
+// login is on.
 func TestAccessAdmission(t *testing.T) {
+	for name, on := range map[string]bool{"off": false, "on": true} {
+		t.Run(name, func(t *testing.T) { admitAccess(t, on) })
+	}
+}
+
+func admitAccess(t *testing.T, on bool) {
 	x, _ := newSentLab(t)
-	x.ask("access-add_preview", "", accessBody, "two_factor_required")
-	remove := `{"credentialId":"` + testUpload + `"}`
-	x.on()
-	if p := x.ask("access-remove_preview", "", remove, "deployment_preview").Deployment; !slices.Equal(p.Requires, []string{"password", "code"}) {
-		t.Fatalf("%+v", p)
+	requires, code := []string{"password"}, []byte(nil)
+	if on {
+		x.on()
+		requires, code = []string{"password", "code"}, x.code(0)
+	}
+	for op, body := range map[string]string{"access-remove": `{"credentialId":"` + testUpload + `"}`, "access-replace": `{"credentialId":"` + testUpload + `","token":"` + registryToken + `"}`} {
+		if p := x.ask(op+"_preview", "", body, "deployment_preview").Deployment; !slices.Equal(p.Requires, requires) {
+			t.Fatalf("%s %+v", op, p)
+		}
 	}
 	res := x.ask("access-add_preview", "", accessBody, "deployment_preview")
 	p := res.Deployment
-	if !slices.Equal(p.Requires, []string{"password", "code"}) || p.Draft == "" || p.Access == nil || !p.Access.Token {
+	if !slices.Equal(p.Requires, requires) || p.Draft == "" || p.Access == nil || !p.Access.Token {
 		t.Fatalf("%+v", p)
 	}
 	r := x.accessJob("access-add", p)
 	x.check(r, "reauth_required")
-	x.verify(r, p.ServerID, nil, "code_required")
-	x.check(r, "reauth_required")
-	x.verify(r, p.ServerID, x.code(0), "verified")
+	if on {
+		x.verify(r, p.ServerID, nil, "code_required")
+		x.check(r, "reauth_required")
+	}
+	x.verify(r, p.ServerID, code, "verified")
 	first := x.check(r, "accepted")
 	x.check(r, "replayed")
-	off := x.inSession("two_factor_off", x.r.Session)
-	off.Password, off.Code = []byte(testPassword), x.code(1)
-	x.check(off, "change_pending")
+	if on {
+		// The secret in the memory of the agent stays for the job.
+		off := x.inSession("two_factor_off", x.r.Session)
+		off.Password, off.Code = []byte(testPassword), x.code(1)
+		x.check(off, "two_factor_saved")
+	}
 	j, err := x.s.lookup(first.Submission.JobID)
 	must(t, err)
 	x.noToken(res, first, j)

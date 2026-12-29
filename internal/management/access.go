@@ -22,8 +22,7 @@ const (
 	accessHost    = "composer"
 )
 
-// AccessAction reports a change of an access secret. The agent finds
-// unfinished ones by the prefix when two-factor login is turned off.
+// AccessAction reports a change of an access secret.
 func AccessAction(op string) bool {
 	return op == AddAccess || op == ReplaceAccess || op == RemoveAccess
 }

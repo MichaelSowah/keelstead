@@ -154,8 +154,6 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			p.Requires = append(p.Requires, "code")
 		}
 	}
-	// The host names a login that this work would use. Removing one uses none.
-	private := token || management.EntersToken(op) || p.Credential != nil && !management.CredentialAction(op)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -176,11 +174,6 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case !preview && management.Refused(p) != "":
 		refusal = management.Refused(p)
 	case preview:
-		if private {
-			if res, e := a.credentialRefusal(ctx, a.s.db); e != nil || res.Code != "" {
-				return res, e
-			}
-		}
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
@@ -227,7 +220,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal, private)
+	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password

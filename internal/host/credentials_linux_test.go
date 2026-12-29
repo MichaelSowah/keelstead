@@ -83,7 +83,9 @@ func TestCredentialThroughDashboard(t *testing.T) {
 	body := func(v any) []byte { data, err := json.Marshal(v); must(t, err); return data }
 	form := addShop(registryToken)
 	add := signed(management.Request{Action: "credential-add_preview", Body: body(form)})
-	ask("two_factor_required", add)
+	if p := ask("deployment_preview", add).Deployment; !slices.Equal(p.Requires, []string{"password"}) {
+		t.Fatal(p.Requires)
+	}
 
 	enroll := ask("two_factor_key", signed(management.Request{Action: "two_factor_enroll", Password: []byte(password)}))
 	ask("two_factor_saved", signed(management.Request{Action: "two_factor_confirm", Code: appCode(t, enroll.Factor.Key, -1)}))
@@ -148,6 +150,12 @@ func TestCredentialThroughDashboard(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	x.registry.Account(registryUser, registryToken)
+	job(update(agent.Success))
+	// The saved login keeps working when two-factor login is turned off.
+	ask("two_factor_saved", signed(management.Request{Action: "two_factor_off", Password: []byte(password), Code: appCode(t, enroll.Factor.Key, 1)}))
+	if again := ask("image_lookup", lookup).Image; again.Digest != x.second || again.Credential == nil {
+		t.Fatalf("%+v", again)
+	}
 	job(update(agent.Success))
 	if s, err = x.recorded(s.Domain); err != nil || s.Active.Image != stageRepo+"@"+x.second {
 		t.Fatal(s.Active, err)

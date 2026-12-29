@@ -540,28 +540,6 @@ func TestTwoFactorOff(t *testing.T) {
 	r.Password, r.Code, r.Proof = []byte(testPassword), l.code(0), ""
 	l.check(r, "csrf")
 
-	l.host.names = []string{"ghcr.io/team", "quay.io"}
-	if got := off(testPassword, l.code(0), "credentials_stored").Credentials; !slices.Equal(got, l.host.names) {
-		t.Fatal(got)
-	}
-	l.host.names, l.host.broken = nil, errors.New("locked")
-	off(testPassword, l.code(0), "unavailable")
-	l.host.broken = nil
-	// A credential on its way counts as stored, also when it arrives while
-	// the password is being checked.
-	job := request("backup")
-	submit(t, l.queue, job)
-	_, err := l.s.db.Exec("UPDATE requests SET operation='credential-save' WHERE id=?", job.ID)
-	must(t, err)
-	off(testPassword, l.code(0), "change_pending")
-	_, err = l.s.db.Exec("DELETE FROM requests")
-	must(t, err)
-	l.hash = func(ctx context.Context, s, p []byte) ([]byte, error) {
-		l.host.names = []string{"ghcr.io"}
-		return testHash(ctx, s, p)
-	}
-	off(testPassword, l.code(0), "credentials_stored")
-	l.hash, l.host.names = testHash, nil
 	assertCount(t, l.s.db, 1, "second_factor")
 
 	// None of these refusals used up the code.
@@ -592,7 +570,6 @@ func TestRemoveTwoFactor(t *testing.T) {
 	}
 	_ = token
 
-	l.host.names = []string{"ghcr.io"}
 	if removed, err := l.admin.RemoveTwoFactor(t.Context()); !removed.Removed || err != nil {
 		t.Fatal(removed, err)
 	}
@@ -689,43 +666,6 @@ func TestDamagedSecondFactor(t *testing.T) {
 		must(t, err)
 		l.check(r, "unavailable")
 		assertCount(t, l.s.db, 1, "sessions")
-	}
-}
-
-// The one rule for credentials, inside the transaction that accepts.
-func TestCredentialRule(t *testing.T) {
-	l := newFactorLab(t)
-	rule := func(want, command string) {
-		t.Helper()
-		tx, err := l.s.db.BeginTx(t.Context(), nil)
-		must(t, err)
-		defer tx.Rollback()
-		res, err := l.credentialRefusal(t.Context(), tx)
-		must(t, err)
-		if res.Code != want || res.Command != command {
-			t.Fatalf("got %q %q, want %q", res.Code, res.Command, want)
-		}
-	}
-	l.host.schema = 30
-	rule("upgrade_required", UpgradeCommand)
-	l.host.schema = 31
-	rule("two_factor_required", "")
-	token := l.check(l.credentials(), "login_ok").Token
-	l.enroll(token)
-	rule("two_factor_required", "") // Not confirmed yet.
-	l.confirm(token, l.code(0), "two_factor_saved")
-	rule("", "")
-	// It holds again after the way back in through the terminal.
-	_, err := l.admin.RemoveTwoFactor(t.Context())
-	must(t, err)
-	rule("two_factor_required", "")
-	if denialReason("two_factor_required") != "two_factor_required" {
-		t.Fatal("not in the audit")
-	}
-	_, err = l.s.db.Exec("DROP TABLE second_factor")
-	must(t, err)
-	if _, err = l.credentialRefusal(t.Context(), l.s.db); err == nil {
-		t.Fatal("a damaged queue allowed a credential")
 	}
 }
 

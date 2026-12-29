@@ -4,7 +4,4 @@
 package agent
 
 // Names for host_test.go, which cannot be in this package: host imports it.
-type (
-	InventoryHost  = inventoryHost
-	CredentialHost = credentialHost
-)
+type InventoryHost = inventoryHost

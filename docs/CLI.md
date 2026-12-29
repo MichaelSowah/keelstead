@@ -12,7 +12,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 |---|---|
 | `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
 | `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
-| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Stored credentials for private images stay, and stay locked until two-factor login is on again. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
 | `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
@@ -825,7 +825,7 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 - **If the first deployment of a site from files stops,** the page lists what to check. You can change variables, saved commands and writable folders on the site and choose **Continue**. Before a version is online the dashboard takes no other files and no other folders for the project. For those, retire the site and create it again. The terminal needs no new site: check the corrected files with `site files prepare`, start them with `site deploy DOMAIN --prepared=ID --root=PUBLIC_FOLDER --private --expected-revision=0`, and choose **Continue** on the site.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
-- The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. The dashboard cannot.
+- The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. From v0.4.7 the dashboard can too.
 
 ## Cron jobs
 

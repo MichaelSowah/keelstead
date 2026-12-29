@@ -425,8 +425,6 @@ func (m SiteManager) PrepareArchive(ctx context.Context, domain string, from Fil
 	o.body, o.report = body, report
 	if from.Origin == "ci" {
 		o.rec.View.Reported = from.Revision
-	} else {
-		o.secrets = true // Files from CI never need one.
 	}
 	r, err := m.openCheck(ctx, o)
 	if err != nil {

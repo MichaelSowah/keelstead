@@ -264,7 +264,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal, false)
+		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal)
 	}
 }
 
@@ -352,9 +352,8 @@ SELECT count(*) FILTER(WHERE data=?3 AND NOT ci)>=2 AND ?7 OR count(*) FILTER(WH
 }
 
 // Called under the same admission mutex as terminal rollback. Only signal
-// preemption after durable acceptance, never for a replay or a refusal. A
-// request with "private" set saves or uses the login of a private image.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string, private bool) (management.Response, error) {
+// preemption after durable acceptance, never for a replay or a refusal.
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -394,11 +393,6 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			a.mu.Unlock()
 		}
 		return a.deny(ctx, refusal), nil
-	}
-	if private {
-		if res, e := a.credentialRefusal(ctx, tx); e != nil || res.Code != "" {
-			return res, e
-		}
 	}
 	if q.paused {
 		return a.deny(ctx, "dispatch_paused"), nil

@@ -46,8 +46,7 @@ type CredentialList struct {
 	Items []SavedCredential `json:"items"`
 }
 
-// CredentialAction reports a change of a saved registry login. The agent
-// finds unfinished ones by this prefix when two-factor login is turned off.
+// CredentialAction reports a change of a saved registry login.
 func CredentialAction(op string) bool {
 	return op == "credential-add" || op == "credential-replace" || op == "credential-remove"
 }
