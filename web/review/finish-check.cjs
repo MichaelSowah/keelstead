@@ -1,0 +1,82 @@
+// Run after building the review. See offline.cjs for the build command.
+const assert = require('node:assert/strict')
+const engines = require('./offline.cjs')
+const engine = process.argv[2] || 'chromium'
+async function run(browser, width) {
+  const p = await browser.newPage({
+    viewport: { width, height: 820 },
+    colorScheme: width === 390 ? 'dark' : 'light'
+  })
+  const errors = []
+  p.setDefaultTimeout(3500)
+  p.on('pageerror', (e) => {
+    errors.push(e.stack)
+    console.error(e.message)
+  })
+  p.on('requestfailed', (r) => errors.push(r.url()))
+  const button = (name, root = p) => root.getByRole('button', { name, exact: true }).first()
+  const click = (name, root) => button(name, root).click()
+  const see = (t) =>
+    p
+      .getByText(t, { exact: typeof t === 'string' })
+      .first()
+      .waitFor()
+  const dialog = p.locator('form.taskDialog')
+  const input = (name, value) => dialog.locator('[name="' + name + '"]').fill(value)
+  const narrow = async () =>
+    assert.ok(
+      await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      'Page overflow ' + p.url()
+    )
+  const nav = async (path) => {
+    await p.goto('http://localhost:9445/#/' + path)
+    await p.waitForTimeout(180)
+    await narrow()
+  }
+  try {
+    await nav('site/101/settings')
+    const panel = async (id) => {
+      const root = p.locator('#' + id)
+      await root.locator('.panel-toggle').press('Enter')
+      return root
+    }
+    const traffic = await panel('security')
+    await button('Edit', traffic).press('Enter')
+    await traffic.getByRole('checkbox', { name: 'Basic authentication' }).press('Space')
+    await traffic.getByLabel('Name', { exact: true }).fill('client')
+    await click('Make one', traffic)
+    await traffic.locator('[name=password]').fill('wrong')
+    await click('Confirm changes', traffic)
+    await see(/enter any new visitor passwords/)
+    assert.equal(await traffic.locator('input[type=password]').first().inputValue(), '')
+    await click('Make one', traffic)
+    await traffic.locator('[name=password]').fill('demo')
+    await click('Confirm changes', traffic)
+    await see('Traffic restrictions saved.')
+    await see('Saved. It cannot be shown again.')
+    await narrow()
+    await nav('server/security/firewall')
+    await click('Review and use')
+    await see(/Added · 192/)
+    await narrow()
+    // next
+    assert.deepEqual(errors, [])
+    console.log(engine, width, 'v0.4.7 passed')
+  } catch (e) {
+    console.log((await p.locator('body').innerText()).slice(-650))
+    throw e
+  } finally {
+    await p.close()
+  }
+}
+;(async () => {
+  const b = await engines[engine].launch(engine === 'chromium' ? { channel: 'chrome' } : { timeout: 15000 })
+  try {
+    for (const w of [1366, 390]) await run(b, w)
+  } finally {
+    await b.close()
+  }
+})().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

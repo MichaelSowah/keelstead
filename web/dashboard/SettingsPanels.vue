@@ -1,4 +1,6 @@
 <script>
+import CloudflareReview from './CloudflareReview.vue'
+import TrafficRestrictions from './TrafficRestrictions.vue'
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
@@ -20,7 +22,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
   methods: {
     liveRuntime(p) {
@@ -30,6 +32,7 @@ export default {
 }
 </script>
 <template>
+  <CloudflareReview v-if="s.area==='server'&&s.page==='Security'&&s.tab==='Firewall'" :model="s.cloudflare" :sample="!s.live" @apply="s.cloudflare.apply($event)"/>
   <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow bottom">
     <strong>Two-factor login</strong>
     <span v-if="s.access" class="badge">{{s.access.enabled?'On':'Off'}}</span>
@@ -71,7 +74,8 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <CiAccess v-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
+    <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
+    <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
