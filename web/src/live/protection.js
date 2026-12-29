@@ -21,7 +21,7 @@ export function siteProtection({ c, change, read }) {
       body: (plan) => ({ passwords: undefined, draftId: plan.draftId }),
       failed: (code, text, e) => { m.asks = e?.plan?.loosens || []; return text }
     })
-    if (ok !== undefined) await load(site, model)
+    if (ok !== undefined) await load(site, model, true)
     // The answer of a change that is saved must not wait for its new state.
     return ok
   }
@@ -50,9 +50,10 @@ export function siteProtection({ c, change, read }) {
       return reactive({ ...facts, rows: [], save(row) { return change(this, row) }, remove(row) { return change(this, row, true) } })
     }
   }
-  async function load(site, m) {
+  // Reasons of a refused save stay with its form.
+  async function load(site, m, asked = false) {
     const both = [m, site.ops?.trafficRules].filter(Boolean)
-    for (const model of both) model.asks = []
+    if (!asked) for (const model of both) model.asks = []
     const all = (x) => { for (const model of both) Object.assign(model, x) }
     if (site.privateRecovery) return all({ loading: false, readError: 'Not available for this copy.' })
     try {

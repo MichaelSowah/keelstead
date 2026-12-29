@@ -786,7 +786,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 34, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 35, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
