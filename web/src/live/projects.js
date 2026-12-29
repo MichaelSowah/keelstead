@@ -12,8 +12,7 @@ export function siteProjects({ s, c, go }) {
   let reading, work, shown = 0
   const p = reactive({
     github: [], composer: [], loading: false, error: '', locked: '', lockCommand: '', dialog: null,
-    // Without two-factor login the server does not use a saved token.
-    secret: (owner) => !!s.access?.enabled && p.github.some((r) => same(r.owner, owner)),
+    secret: (owner) => p.github.some((r) => same(r.owner, owner)),
     load, open, submit,
     source: (site, fields) => site.ops.source.save(fields),
     async addVariables(site, names) {
@@ -29,8 +28,7 @@ export function siteProjects({ s, c, go }) {
     token: 'Check the token. It must be one line of up to 4 KiB.',
     invalid: 'Check these fields and try again.',
     access_exists: 'name_taken',
-    not_found: 'This entry no longer exists. Close this window and refresh.',
-    two_factor_required: 'Turn on two-factor login first.'
+    not_found: 'This entry no longer exists. Close this window and refresh.'
   }
   const secrets = secretDialog({ c, s, dialog: () => p.dialog, texts: names, errors: ['pending_approval', 'token_refused'] })
 

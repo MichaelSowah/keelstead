@@ -48,7 +48,7 @@ function openConsole(t, on = false) {
       if (api.refuse[action]) throw api.refuse[action]
       if (action === 'reauth') return
       if (!key) return { action, domain: 'SERVER', serverId: server, revision: 0, publish: false, planDigest: 'd'.repeat(64),
-        ...(action === 'credential-remove' ? { requires: [] } : { requires: ['password', 'code'], draftId: draft }) }
+        ...(action === 'credential-remove' ? { requires: [] } : { requires: c.twoFactor.value ? ['password', 'code'] : ['password'], draftId: draft }) }
       api.operation = action
       api.keys.push(key)
       if (api.lose-- > 0) throw new Failure()
@@ -102,13 +102,11 @@ test('every refusal of the off switch has words', async (t) => {
   const { a, api, c } = openConsole(t, true)
   a.open('disable')
   for (const [e, want] of [[new Failure(403, 'reauth_denied', 2), 'login'], [new Failure(409, 'code_used', 20), 'code_used'],
-    [new Failure(409, 'clock_wrong', 0, '', '', { serverTime: '2026-12-27T10:00:00Z' }), 'clock_wrong'],
-    [new Failure(409, 'credentials_stored', 0, '', '', { credentials: ['ghcr.io/acme'] }), 'credentials_stored']]) {
+    [new Failure(409, 'clock_wrong', 0, '', '', { serverTime: '2026-12-27T10:00:00Z' }), 'clock_wrong']]) {
     api.refuse.off = e
     await a.submit('disable', { password: 'x', code: '123456' })
     assert.equal(a.dialog.error, want)
   }
-  assert.deepEqual(a.dialog.names, ['ghcr.io/acme'])
   api.refuse.off = new Failure(429, 'code_throttled', 900)
   await a.submit('disable', { password: 'x', code: '123456' })
   assert.match(a.dialog.error, /operator reset.*two-factor --remove.*15 minutes/)
@@ -162,10 +160,25 @@ test('what the registry refuses is shown where the token was typed', async (t) =
   assert.deepEqual([a.dialog.error, a.dialog.command], ['upgrade_required', 'keelstead inventory upgrade --to=31'])
 })
 
-test('without two-factor login the form says so, but removing works', async (t) => {
-  const { a, api } = openConsole(t)
+test('without two-factor login a credential is saved with the password alone', async (t) => {
+  const { a, api, c } = openConsole(t)
   a.open('add')
-  assert.equal(a.dialog.error, 'two_factor_required')
+  assert.equal(a.dialog.error, '')
+  const { code: _, ...typed } = form
+  await a.submit('add', typed)
+  assert.equal(a.dialog.done, 'Credential saved.')
+  assert(api.sent.every(([, body]) => !('code' in JSON.parse(body))))
+  api.sent = []
+  // Another window turned it on. The form then asks for the code.
+  a.open('add')
+  api.reallyOn = true
+  api.refuse.reauth = new Failure(403, 'code_required')
+  await a.submit('add', typed)
+  assert.match(a.dialog.error, /code from your authenticator/)
+  await until(() => a.enabled, 'the code field')
+  c.twoFactor.value = false
+  api.refuse = {}
+  api.sent = []
   a.open('remove', { ...row, owner: '' })
   await a.submit('remove', { id: login })
   assert.equal(a.dialog.done, 'Credential removed.')

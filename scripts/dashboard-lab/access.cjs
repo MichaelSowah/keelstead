@@ -69,12 +69,17 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
     await p.getByRole('heading',{name:'Registry credentials'}).waitFor()
   }
 
-  // Without two-factor login nothing can be saved, and the panel says why.
+  // Without two-factor login each form warns, and asks for the password alone.
   await settings()
-  await p.getByText('Turn on two-factor login first.').first().waitFor()
-  for (const name of ['Add GitHub token','Add secret']) assert(await button(name).isDisabled())
-  assert(await button('Add credential').isDisabled())
-  await check('registry-locked')
+  for (const name of ['Add GitHub token','Add secret','Add credential']) {
+    await button(name).click()
+    if (name !== 'Add credential') await dialog().getByText('Two-factor login is off.',{exact:false}).waitFor()
+    else await sizes('token-warning',() => dialog().getByText('to download your private images.',{exact:false}).waitFor())
+    await dialog().getByLabel('Operator password').waitFor()
+    assert.equal(await dialog().getByLabel('Authentication code').count(),0)
+    await dialog().getByRole('button',{name:'Close'}).click()
+    await closed()
+  }
 
   // Turning it on: the password first, then the key once.
   await p.locator('aside').getByRole('button',{name:'Security',exact:true}).click()
@@ -229,22 +234,17 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await button('Done',dialog()).click()
   await closed()
 
-  // Two-factor login cannot be turned off while a credential needs it.
+  // Turning it off says that saved tokens keep working.
   const turnOff = async () => {
     await button('Account').click()
     await p.getByRole('button',{name:'Turn off two-factor login'}).click()
     await dialog().getByText('After this change, signing in will only require your password.').waitFor()
   }
-  await refuse('two-factor/off',409,{code:'credentials_stored',credentials:['registry.example.com/team']})
+  await p.goto(base+site)
   await turnOff()
-  await operator(wrong())
-  await button('Turn off',dialog()).click()
-  await dialog().getByText('Remove these registry credentials and access secrets first').waitFor()
-  await dialog().getByText('registry.example.com/team').waitFor()
+  await dialog().getByText('Your saved tokens keep working.').waitFor()
   await check('two-factor-credentials')
-  await button('Registry credentials',dialog()).click()
-  await dialog().locator('.taskTable tbody tr').waitFor()
-  await button('Done',dialog()).click()
+  await dialog().getByRole('button',{name:'Close'}).click()
   await closed()
 
   // A private image on Deploy update opens each missing step in place.
@@ -266,10 +266,6 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await button('Check and save',dialog()).click()
   await done('Credential replaced.')
   assert.equal(await image.inputValue(),'registry.example.com/team/app:refused')
-  await refuse('images/lookup',409,{code:'two_factor_required'})
-  await image.fill('registry.example.com/team/app:locked')
-  await p.getByText('Private images need two-factor login.').waitFor()
-  await check('update-two-factor')
 
   // Removing asks nothing more than a click, and the image is private again.
   await settings()

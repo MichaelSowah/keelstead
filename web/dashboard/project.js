@@ -167,7 +167,6 @@ export function fileRefusal(e = {}) {
       ? 'GitHub allows more requests at ' + utcTime(e.retryAt) + '.'
       : 'GitHub has paused requests. Try again later.',
     github_unreachable: 'GitHub did not answer. Try again.',
-    two_factor_required: 'This server still requires two-factor login for this request.',
     network_policy: e.command ? once : e.reason ? e.reason[0].toUpperCase() + e.reason.slice(1) + '.' : 'Check the server network policy.',
     helper_missing: e.command ? once : 'A part of Keelstead that reads archives is not running on the server.',
     no_php_image: 'This release of Keelstead has no image for this PHP version.',

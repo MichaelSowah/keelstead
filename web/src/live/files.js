@@ -7,7 +7,7 @@ import { fileIdentity, fileRefusal, insideProject, repositoryName, writableRows 
 import { leftCheck, keepCheck } from './leftChecks'
 import { sleep } from './updates.js'
 
-const uploadCodes = ['upload_limit', 'too_large', 'disk_full', 'two_factor_required', 'busy']
+const uploadCodes = ['upload_limit', 'too_large', 'disk_full', 'busy']
 const unread = 'Could not read this check. It continues on the server. Check the files again.'
 
 // What the check of a new site is asked. A site that exists has its source saved.

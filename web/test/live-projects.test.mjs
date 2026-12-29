@@ -63,7 +63,7 @@ test('the list shows owners and hosts, and never a sign that it has a token', as
   assert.deepEqual([p.composer[0].host, p.composer[0].onlyHost, p.composer[0].lastCheck], ['cdn.example.com', true, ''])
   assert(p.secret('team') && !p.secret('other'))
   s.access.enabled = false
-  assert(!p.secret('team'))
+  assert(p.secret('team'), 'a saved token works without two-factor login')
   for (const wrong of [{ sites: 'x' }, { savedAt: '' }, { kind: 'other' }, { id: 'x' }]) assert.throws(() => accessRows({ items: [{ ...saved()[0], ...wrong }] }), Failure)
   s.login = true
   assert.deepEqual([p.github, p.composer], [[], []])
@@ -128,7 +128,7 @@ test('every refusal has its words and keeps the window open', async (t) => {
   await p.open('github')
   const ask = async () => { await p.submit('github', 'add', { owner: 'team', ...form }); return p.dialog.error }
   for (const [e, want] of [[new Failure(400, 'invalid', 0, '', 'name'), /owner/], [new Failure(400, 'invalid', 0, '', 'token'), /token/], [new Failure(400, 'invalid'), /fields/],
-    [new Failure(409, 'access_exists'), /^name_taken$/], [new Failure(409, 'two_factor_required'), /^Turn on two-factor login first\.$/], [new Failure(404, 'not_found'), /no longer exists/]]) {
+    [new Failure(409, 'access_exists'), /^name_taken$/], [new Failure(404, 'not_found'), /no longer exists/]]) {
     api.refuse['access-add'] = e
     assert.match(await ask(), want)
   }

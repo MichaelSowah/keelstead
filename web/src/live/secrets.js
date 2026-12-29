@@ -35,9 +35,7 @@ export function secretDialog({ c, s, dialog, texts, errors: shown = [] }) {
     const details = e.details || {}
     if (e.code === 'invalid' && Object.hasOwn(texts, e.field)) return Object.assign(d, { error: texts[e.field] })
     if (Object.hasOwn(texts, e.code)) return Object.assign(d, { error: texts[e.code] })
-    if (e.code === 'credentials_stored') return Object.assign(d, { error: e.code, names: details.credentials || [] })
     if (e.code === 'upgrade_required') return Object.assign(d, { error: details.command ? e.code : errors.upgrade_required, command: details.command })
-    if (e.code === 'two_factor_required') return Object.assign(d, { error: e.code })
     if (e.code === 'reauth_denied') return Object.assign(d, { error: 'login' })
     if (e.code === 'code_used') {
       until = Date.now() + (e.delay || 30) * 1000
@@ -48,6 +46,8 @@ export function secretDialog({ c, s, dialog, texts, errors: shown = [] }) {
       return Object.assign(d, { error: e.code })
     }
     if (e.code === 'code_wrong') return Object.assign(d, { error: 'The code is not correct. Wait for the next one and enter it.' })
+    // Another window turned it on. The form shows the field once this is known.
+    if (e.code === 'code_required') void c.readTwoFactor(new AbortController().signal).catch(() => {})
     if (e.code === 'code_required') return Object.assign(d, { error: 'Enter the code from your authenticator too.' })
     if (e.code === 'enrollment_expired') return Object.assign(d, { error: 'This key expired. Close this window and turn on two-factor login again.' })
     if (e.code === 'two_factor_on') return Object.assign(d, { error: 'Two-factor login is already on. Reload this page.' })

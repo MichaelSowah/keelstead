@@ -19,7 +19,6 @@ const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
   image_private: 'This image does not exist or is private.',
   credential_refused: 'The registry did not accept the saved user name and token.',
-  two_factor_required: 'Private images need two-factor login.',
   wrong_platform: 'This image was not built for this server’s processor. Build it for the right platform.',
   registry_unreachable: 'The registry did not answer. Nothing was changed. Try again.'
 }

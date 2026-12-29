@@ -93,8 +93,9 @@ export function siteAccess({ s, c, changePassword }) {
   function begin(kind, row) {
     const known = row?.id && flow.rows.find((r) => r.id === row.id)
     flow.dialog = { kind, row: known || (row ? { sites: [], ...row } : row), error: '', busy: false, done: '', seconds: 0, serverTime: '' }
-    if (['add', 'replace'].includes(kind) && !flow.enabled) flow.dialog.error = 'two_factor_required'
-    if (kind === 'registry') void load()
+    // Turning it off says whether tokens are saved.
+    if (['registry', 'disable'].includes(kind)) void load()
+    if (kind === 'disable') void s.projects?.load()
   }
   function close() {
     shown++

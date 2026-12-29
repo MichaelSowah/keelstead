@@ -422,7 +422,7 @@ const codes = {
   archive_refused: [{ reason: 'unsafe_name', entry: '../x' }, /cannot be used\. · \.\.\/x · This name is not safe\./],
   writable_file: [{ entry: 'storage' }, /This path is a file.*storage/], writable_missing: [{}, /not in the checked files/], writable_many: [{}, /up to 8/],
   writable_address: [{}, /cannot protect/], writable_waiting: [{}, /waits to go online/],
-  no_php_image: [{}, /no image/], no_repository: [{}, /no repository/], files_missing: [{}, /no longer kept/], two_factor_required: [{}, /two-factor/],
+  no_php_image: [{}, /no image/], no_repository: [{}, /no repository/], files_missing: [{}, /no longer kept/],
   check_running: [{}, /Another check/], check_limit: [{}, /Other checks/], upload_limit: [{}, /Two other ZIP/], check_gone: [{}, /no longer on the server/], upload_missing: [{}, /Choose it again/], busy: [{}, /busy/], interrupted: [{}, /stopped during/], not_ready: [{}, /not complete/]
 }
 test('every refusal has one understandable sentence with its parts', () => {

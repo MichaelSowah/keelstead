@@ -45,6 +45,7 @@ export const routeMessages: Record<string, string> = {
   rule_loop: 'This path would create a loop.',
   route_failed: 'Caddy did not accept the change. The previous configuration is online, and your draft is kept.',
   not_connected: 'This setting comes later. Keep its default for now.',
+  page_outdated: 'Keelstead was updated while this page was open. Reload the page. Your last change is not saved.',
   routing_too_large: 'The routing draft must fit in 64 KiB.',
   invalid: 'The server did not accept a value. Check it and try again.',
   stale_plan: 'The site changed. Review the changes again.',
@@ -114,7 +115,7 @@ export const sharedMessages: Record<string, string> = {
   ...commands,
   ...ciJobMessages,
   definition_missing: workerMessages.definition_missing,
-  ...Object.fromEntries(['draft_changed', 'rule_health', 'rule_overlap', 'rule_loop', 'route_failed', 'not_connected', 'routing_too_large'].map(code => [code, routeMessages[code]])),
+  ...Object.fromEntries(['draft_changed', 'rule_health', 'rule_overlap', 'rule_loop', 'route_failed', 'not_connected', 'routing_too_large', 'page_outdated'].map(code => [code, routeMessages[code]])),
   ...Object.fromEntries(['certificate_waiting', 'key_mismatch', 'expired', 'chain_broken', 'key_protected', 'covers_other_site', 'not_covered', 'still_listed', 'domain_limit', 'domain_failed'].map(code => [code, domainMessages[code]])),
   ...Object.fromEntries(['cron_limit', 'cron_unapproved', 'not_online', 'not_running'].map(code => [code, cronMessages[code]])),
   // Every other change waits a while for the cron jobs of the site.

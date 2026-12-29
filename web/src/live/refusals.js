@@ -8,6 +8,7 @@ import { sharedMessages, siteMessages } from '../siteMessages'
 // the general one of the answer.
 export const refusal = (e, action) => {
   const own = siteMessages(action)
+  if (e.code === 'upgrade_required' && e.details?.command) return 'Upgrade the server’s inventory first: ' + e.details.command
   return Object.hasOwn(own, e.code) ? own[e.code] : Object.hasOwn(errors, e.code) ? errors[e.code]
     : e.status === 429 && e.delay ? 'Please wait ' + e.delay + (e.delay === 1 ? ' second' : ' seconds') + ' before trying again.' : e.message
 }
@@ -54,8 +55,7 @@ export const errors = {
   repository_locked: 'Changing the repository would change which code this site can run. The current binding is permanent.',
   image_private: 'This image is private, or its name is wrong. Add a registry credential.',
   credential_refused: 'The registry did not accept the saved user name and token. Replace the credential.',
-  two_factor_required: 'Private images need two-factor login. Turn it on under Security → Panel access.',
-  upgrade_required: 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=31',
+  upgrade_required: 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=35',
   code_required: 'Enter the code from your authenticator too.',
   code_used: 'This code was already used. Wait for the next one.',
   reauth_denied: 'Password incorrect. Enter your operator password again.',
