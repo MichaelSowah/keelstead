@@ -9,9 +9,9 @@
 | Existing sites, databases, passwords, jobs, CI keys and backups | Unchanged | Unchanged |
 | GitHub tokens and private images without two-factor login | Available, with a warning | Available, with a warning |
 | Search and export of logs | Available | Available |
-| Page **Files** | Shown with the command to run | Available |
+| Page **Files** | Files can be looked at. Changing them shows the command to run. | Available |
 | SFTP accounts, basic authentication, IP and bot rules, Cloudflare only, cache policy | Shown with the command to run | Available. All are off until you turn them on. |
-| Hourly and weekly backup schedules, and how long to keep backups | Shown with the command to run | Available. Existing schedules stay daily and delete nothing. |
+| Hourly and weekly backup schedules, and how long to keep backups | Shown with the command to run. A daily schedule that keeps everything can be saved. | Available. Existing schedules stay daily and delete nothing. |
 | Return | [Reinstall v0.4.6](#return-to-v046) | Offline restore of the set taken before the upgrade. All later work is lost. |
 
 A server first installed with v0.4.7 starts at 35 and has nothing to upgrade. An inventory older than 34 first needs the [v0.4.6 guide](UPGRADE-v0.4.6.md).
