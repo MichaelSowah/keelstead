@@ -32,3 +32,27 @@ export function formatSize(bytes) {
   const gb = bytes >= 1e9
   return Number((bytes / (gb ? 1e9 : 1e6)).toFixed(2)) + (gb ? ' GB' : ' MB')
 }
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+// An hour is easily mistyped, so say when the next run is and how far away.
+export function nextRun({ frequency, time, minute, weekday }, now = Date.now()) {
+  const next = new Date(now)
+  if (frequency === 'Hourly') {
+    if (!Number.isInteger(minute) || minute < 0 || minute > 59) return ''
+    next.setUTCMinutes(minute, 0, 0)
+    if (next.getTime() <= now) next.setUTCHours(next.getUTCHours() + 1)
+  } else {
+    if (!time) return ''
+    const [hour, min] = time.split(':').map(Number)
+    next.setUTCHours(hour, min, 0, 0)
+    while (next.getTime() <= now || (frequency === 'Weekly' && weekdays[next.getUTCDay()] !== weekday))
+      next.setUTCDate(next.getUTCDate() + 1)
+  }
+  const mins = Math.ceil((next.getTime() - now) / 60000)
+  const parts = [
+    [Math.floor(mins / 1440), ' d'],
+    [Math.floor(mins / 60) % 24, ' h'],
+    [mins % 60, ' min']
+  ]
+  const wait = parts.filter(([n]) => n).map(([n, unit]) => n + unit)
+  return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait.join(' ')
+}

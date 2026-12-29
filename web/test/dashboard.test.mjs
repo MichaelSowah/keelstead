@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { delaySeconds, Failure, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validRecovery, validHistory, validDomain, validWorker, validRelease, validSiteRelease } from '../src/api.ts'
-import { age, utc, nextDaily, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName, releaseTitle } from '../src/presentation.ts'
+import { age, utc, jobResult, schedulerDrainAdvice, statusLabel, pending, statusKind, typeName, releaseTitle } from '../src/presentation.ts'
 import { bundledIcons } from '../src/icons.ts'
 import { icons } from '@iconify-json/lucide'
 
@@ -26,15 +26,6 @@ test('distinguish missing receipts, invalid times and exact UTC', () => {
   assert.equal(utc(value), '2026-12-18 01:00:00 UTC')
   assert.equal(age(value, Date.parse(value)+3600000), '1 hour ago')
   assert.notEqual(age(null, 0), age('invalid', 0))
-})
-
-test('a daily time says how far away the next run is', () => {
-  const now = Date.parse('2026-12-23T00:29:30Z')
-  assert.equal(nextDaily('00:35', now), '2026-12-23 00:35 UTC · in 6 min')
-  // The rehearsal saved this hour by mistake.
-  assert.equal(nextDaily('03:35', now), '2026-12-23 03:35 UTC · in 3 h 6 min')
-  assert.equal(nextDaily('00:29', now), '2026-12-24 00:29 UTC · in 24 h')
-  assert.equal(nextDaily('23:59', Date.parse('2026-12-31T23:59:00Z')), '2027-01-01 23:59 UTC · in 24 h')
 })
 
 test('only active jobs poll and all runtime glyphs exist locally', () => {
@@ -132,14 +123,18 @@ test('worker groups carry counts and a drain limit, never a command', () => {
 
 test('backup lists carry no checksums and only fixed check codes', () => {
   const b = { id: '3f2a9c1e-0000-4000-8000-000000000001', completedAt: '2026-12-19T03:30:00Z', sizeBytes: 4096, offsite: true, check: 'passed' }
-  const s = { daily: '03:30', offsite: false, active: true, installed: true, enabled: true, inconsistent: false }
-  assert.equal(validBackupList({ items: [b], schedule: s }), true)
-  assert.equal(validBackupList({ items: [], schedule: null }), true)
+  const settings = { frequency: 'Daily', time: '03:30', minute: 0, weekday: '', retention: 0, enabled: true }
+  const s = { daily: '03:30', offsite: false, active: true, installed: true, enabled: true, inconsistent: false, settings, health: 'active', healthText: '' }
+  const scheduleStats = { lastBytes: null, freeBytes: 1, count: 0, scheduled: 0, capacity: 4096 }
+  assert.equal(validBackupList({ items: [b], schedule: s, scheduleStats }), true)
+  assert.equal(validBackupList({ items: [], schedule: null, scheduleStats: null, scheduleUpgrade: 'keelstead inventory upgrade --to=35' }), true)
+  for (const good of [{ frequency: 'Hourly', time: '', minute: 59, retention: 7 }, { frequency: 'Weekly', weekday: 'Monday', retention: 14 }])
+    assert.equal(validBackupList({ items: [], schedule: { ...s, daily: '', settings: { ...settings, ...good } }, scheduleStats }), true, JSON.stringify(good))
   for (const bad of [{ id: 'x' }, { completedAt: 'soon' }, { sizeBytes: -1 }, { offsite: 'yes' }, { check: 'verified' }])
-    assert.equal(validBackupList({ items: [{ ...b, ...bad }], schedule: null }), false, JSON.stringify(bad))
-  for (const bad of [{ daily: '3:30' }, { daily: '24:00' }, { active: 1 }, { lastFailed: 'true' }, { enabled: 0 }])
-    assert.equal(validBackupList({ items: [], schedule: { ...s, ...bad } }), false, JSON.stringify(bad))
-  assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null }), false)
+    assert.equal(validBackupList({ items: [{ ...b, ...bad }], schedule: null, scheduleStats }), false, JSON.stringify(bad))
+  for (const bad of [{ settings: { ...settings, time: '3:30' } }, { settings: { ...settings, time: '24:00' } }, { settings: { ...settings, retention: 5 } }, { settings: { ...settings, weekday: 'Monday' } }, { settings: { ...settings, frequency: '' } }, { health: 'late' }, { active: 1 }, { lastFailed: 'true' }, { enabled: 0 }])
+    assert.equal(validBackupList({ items: [], schedule: { ...s, ...bad }, scheduleStats }), false, JSON.stringify(bad))
+  assert.equal(validBackupList({ items: Array(51).fill(b), schedule: null, scheduleStats }), false)
 })
 
 test('settings carry the value of a setting and never of a secret', () => {
@@ -225,7 +220,9 @@ test('accept server backups and disk usage only with fixed codes', () => {
   const id = '7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d'
   const x = {
     items: [{ id, completedAt: '2026-12-19T02:15:04Z', sizeBytes: 4096, offsite: false, check: 'passed' }],
-    schedule: { daily: '02:15', lastFailed: true, offsite: false, active: true, installed: true, enabled: true, inconsistent: false },
+    schedule: { daily: '02:15', lastFailed: true, offsite: false, active: true, installed: true, enabled: true, inconsistent: false, health: 'failed', healthText: 'The last run ended with an error.',
+      settings: { frequency: 'Daily', time: '02:15', minute: 0, weekday: '', retention: 0, enabled: true } },
+    scheduleStats: null,
     offsite: 'missing',
     retired: [{ id, domain: 'old.test', type: 'static', environment: 'production', retiredAt: '2026-12-18T09:00:00Z', purgePending: false }]
   }

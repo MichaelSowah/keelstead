@@ -432,20 +432,11 @@ export function createModel(source) {
           ],
           { Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }
         )
-      if (t === 'Schedules')
-        return table(
-          'Scope|Schedule|Destination|Retention',
-          s.schedules
-            .filter((x) => (a ? a.name === x.Scope : x.Scope === 'Full server'))
-            .map((x) =>
-              row(
-                [label(x.Scope, x.Status), x.Frequency + ' · ' + x.Time, x.Destination, x.Retention],
-                act('Edit', () => scheduleBackup(a, x), '', 'scheduleBackup'),
-                s.live ? act('Remove', () => scheduleBackup(a,x,true), '', 'scheduleBackup') : del('schedule', s.schedules, x)
-              )
-            ),
-          act('New schedule', () => scheduleBackup(a), 'plus', 'scheduleBackup')
-        )
+      // BackupSchedules shows it. The number belongs to the panel.
+      if (t === 'Schedules') {
+        const m = a ? a.ops?.schedule : s.schedule
+        return table('Scope', m?.saved ? [row([m.scope])] : [])
+      }
       return table(
         'Recovery point|Created|Size|Status',
         bs.map((b) =>
@@ -1165,7 +1156,7 @@ export function createModel(source) {
   const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
   const off = (name) => {
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
     return name in provided ? {} : { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' }

@@ -13,6 +13,7 @@ const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
 const { rollbackRecovery } = await vite.ssrLoadModule('/src/live/recovery.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
 const { refusal } = await vite.ssrLoadModule('/src/live/refusals.js')
+const { scheduleChoice, scheduleView } = await vite.ssrLoadModule('/src/live/schedules.js')
 const { jobResult } = await vite.ssrLoadModule('/src/presentation.ts')
 
 const [shop, job, draft, cronId] = [1, 2, 3, 4].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
@@ -39,7 +40,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
   const curr = ref(record())
   const s = reactive({ login: false, sid: shop, area: 'site', page, projects: {} })
   const c = {
-    used: ref(0), site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
+    used: ref(0), backupList: ref(), serverBackups: ref(), site: ref({ id: shop }), domains: ref([name('www.shop.test', { mode: 'redirect' }), name('shop.test')]), refreshed: 0, lookupFailure() {},
     async refresh() { this.refreshed++; curr.value = record() },
     async applicationRequest(action, id, signal, body, key) {
       api.sent.push([action + (key ? '!' : ''), structuredClone(JSON.parse(JSON.stringify(body))), id])
@@ -804,4 +805,60 @@ test('a failed rollback in the list opens the same window until the site changes
   api.job = { ...failedRollback, resultCode: 'checks_failed' }
   assert.equal(await p.reopen(curr.value, row), false)
   assert.equal(p.recovery, null)
+})
+
+const settings = (more = {}) => ({ frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, enabled: true, ...more })
+const kept = (more = {}) => ({ items: [], schedule: { settings: settings(), offsite: true, health: 'attention', healthText: 'The last backup is late.', next: 'Sun 2027-01-03 02:00:00 UTC', last: '2026-12-27T02:00:01Z' },
+  scheduleStats: { lastBytes: 10, freeBytes: 900, count: 41, scheduled: 5, capacity: 4096 }, ...more })
+const form = (more = {}) => ({ frequency: 'Hourly', time: '02:00', minute: 5, weekday: 'Sunday', retention: 7, destination: 'Local', status: 'Enabled', ...more })
+
+test('a schedule shows what the server saved and sends only the fields of its frequency', async (t) => {
+  const { c, curr, api, ops } = await openConsole(t, 'Backups')
+  const m = ops.schedule
+  assert.equal(m.loading, true)
+  c.backupList.value = kept()
+  curr.value = { ...curr.value }
+  keepOps(curr.value)
+  await nextTick()
+  assert.deepEqual([m.loading, m.scope, m.state, m.note, m.last, m.locked], [false, 'shop.test', 'Needs attention', 'The last backup is late.', '2026-12-27 02:00 UTC', ''])
+  assert.deepEqual({ ...m.saved }, { frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, destination: 'Local + off-site', status: 'Enabled' })
+  api.plans['site-schedule'] = () => ({ requires: ['password'] })
+  await m.save(form({ password: 'test' }))
+  assert.deepEqual(api.sent[0], ['site-schedule', { schedule: { frequency: 'Hourly', minute: 5, retention: 7, enabled: true }, mode: 'local' }, shop])
+  assert.deepEqual(api.sent[1].slice(0, 1).concat(api.sent[1][2], api.sent[1][1].password), ['reauth!', shop, 'test'])
+  assert.equal(api.sent[2][0], 'site-schedule!')
+  assert.equal(m.done, 'Schedule saved.')
+  assert.deepEqual(scheduleChoice(form({ frequency: 'Weekly', destination: 'Local + off-site', status: 'Disabled', retention: 0 })),
+    { schedule: { frequency: 'Weekly', time: '02:00', weekday: 'Sunday', retention: 0, enabled: false }, mode: 'offsite' })
+  assert.deepEqual(scheduleChoice(form({ frequency: 'Daily' })).schedule, { frequency: 'Daily', time: '02:00', retention: 7, enabled: true })
+})
+test('a refused schedule says why and keeps the page', async (t) => {
+  const { api, ops } = await openConsole(t, 'Backups')
+  for (const [status, code, text] of [[507, 'insufficient_storage', /Too little space/], [409, 'backup_list_full', /Too many backups/], [409, 'page_outdated', /Reload the page/], [503, 'unavailable', /Nothing was saved/]]) {
+    api.refuse['site-schedule'] = new Failure(status, code)
+    await ops.schedule.save(form())
+    assert.match(ops.schedule.error, text, code)
+    assert.equal(ops.schedule.busy, false)
+  }
+})
+test('the schedule of the server asks for the password of the server, not of a site', async (t) => {
+  const { s, c, api } = await openConsole(t, 'Backups')
+  s.area = 'server'
+  c.serverBackups.value = kept({ schedule: null, scheduleStats: null, scheduleUpgrade: 'keelstead inventory upgrade --to=35' })
+  const m = s.schedule
+  assert.deepEqual([m.scope, m.saved, m.stats, m.lockCommand], ['Full server', null, null, 'keelstead inventory upgrade --to=35'])
+  assert.match(m.locked, /--to=35 on the server to use this here/)
+  Object.assign(api.job, { environmentId: '', siteActive: false, domain: '' })
+  api.plans['host-unschedule'] = () => ({ domain: 'SERVER', serverId: draft, requires: ['password'] })
+  await m.save({ remove: true, password: 'test' })
+  assert.deepEqual(api.sent.map((x) => [x[0], x[2]]), [['host-unschedule', ''], ['reauth!', draft], ['host-unschedule!', '']])
+  assert.deepEqual(api.sent[0][1], {})
+  assert.equal(m.done, 'Schedule removed.')
+  assert.equal(c.refreshed, 1)
+  s.login = true
+  assert.equal(s.schedule, undefined)
+})
+test('a timer that cannot be read still says so and can be saved again', () => {
+  const x = scheduleView(kept({ schedule: { settings: settings({ frequency: '', time: '' }), inconsistent: true, health: 'attention', healthText: 'They differ.', offsite: false } }))
+  assert.deepEqual([x.saved, x.state, x.note], [null, 'Needs attention', 'They differ.'])
 })

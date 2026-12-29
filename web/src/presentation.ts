@@ -36,16 +36,6 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
-// The operator reviews an hour they may have mistyped, so say how far away it is.
-export function nextDaily(daily: string, now = Date.now()) {
-  const [hour, minute] = daily.split(':').map(Number)
-  const next = new Date(now)
-  next.setUTCHours(hour, minute, 0, 0)
-  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1)
-  const mins = Math.ceil((next.getTime() - now) / 60000)
-  const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
-  return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
-}
 const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
 // Why a promotion stopped after its migration. The sentences of other screens
 // can say that nothing was changed, so only these are used here.
@@ -276,6 +266,7 @@ const auditActions: Record<string, string> = {
   'ci.install': 'CI key installed',
   'ci.remove': 'CI key removed from the server',
   'ci.key': 'CI key made on the server',
+  'backup.deleted': 'Old backup deleted by its schedule',
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']

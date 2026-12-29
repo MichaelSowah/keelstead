@@ -192,16 +192,33 @@ export interface BackupSchedule {
   enabled: boolean
   inconsistent: boolean
   lastFailed?: boolean
+  next?: string
+  last?: string
+  settings: ScheduleSettings
+  health: 'active' | 'attention' | 'failed' | 'disabled'
+  healthText: string
 }
-export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null }
+export interface ScheduleSettings { frequency: '' | 'Hourly' | 'Daily' | 'Weekly'; time: string; minute: number; weekday: string; retention: number; enabled: boolean }
+// The facts for the estimate. null if the server could not read them.
+export interface ScheduleStats { lastBytes: number | null; freeBytes: number; count: number; scheduled: number; capacity: number }
+export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null; scheduleStats: ScheduleStats | null; scheduleUpgrade?: string }
+const clockText = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+// A timer that cannot be read has no frequency.
+const validSchedule = (x: ScheduleSettings, unread: boolean) => !!x && typeof x.enabled === 'boolean' && (unread && x.frequency === '' ||
+  whole(x.minute) && x.minute < 60 && [0, 7, 14, 30, 90].includes(x.retention) && (x.frequency === 'Hourly' && x.time === '' || ['Daily', 'Weekly'].includes(x.frequency) && clockText.test(x.time)) &&
+  (x.frequency === 'Weekly' ? weekdays.includes(x.weekday) : x.weekday === ''))
+const validStats = (x: ScheduleStats | null) => x === null || !!x && (x.lastBytes === null || whole(x.lastBytes)) && [x.freeBytes, x.count, x.scheduled, x.capacity].every(whole)
 export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   typeof b.completedAt === 'string' && !Number.isNaN(Date.parse(b.completedAt)) &&
   Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
   ['passed', 'failed', 'unchecked'].includes(b.check) &&
   (b.kept === undefined || Array.isArray(b.kept) && b.kept.every(validKept)) && (b.keptMore === undefined || whole(b.keptMore))
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
-  l.items.every(validRecoveryPoint) && (l.schedule === null || typeof l.schedule === 'object' &&
-  /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(l.schedule.daily) && typeof l.schedule.offsite === 'boolean' &&
+  l.items.every(validRecoveryPoint) && validStats(l.scheduleStats) && (l.scheduleUpgrade === undefined || rootCommand(l.scheduleUpgrade)) &&
+  (l.schedule === null || typeof l.schedule === 'object' && validSchedule(l.schedule.settings, l.schedule.inconsistent) &&
+  ['active', 'attention', 'failed', 'disabled'].includes(l.schedule.health) && typeof l.schedule.healthText === 'string' &&
+  (l.schedule.next === undefined || typeof l.schedule.next === 'string') && (l.schedule.last === undefined || !Number.isNaN(Date.parse(l.schedule.last))) && typeof l.schedule.offsite === 'boolean' &&
   typeof l.schedule.active === 'boolean' && typeof l.schedule.installed === 'boolean' &&
   typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
   (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
@@ -225,6 +242,8 @@ export interface AuditEvent {
   revision: number; job: string; outcome: string; count: number
   // The key of CI that this is about.
   fingerprint?: string
+  // The backup that its schedule deleted.
+  backup?: string
 }
 export interface AuditList { items: AuditEvent[] }
 export const deploymentActions = ['access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
@@ -256,12 +275,12 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
     auditEvents.includes(e.event) && ['operator', 'server', 'anonymous', 'ci'].includes(e.actor) &&
-    (e.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(e.fingerprint)) &&
+    (e.backup === undefined || validID(e.backup)) && (e.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(e.fingerprint)) &&
     (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
     Number.isSafeInteger(e.count) && e.count >= 0)

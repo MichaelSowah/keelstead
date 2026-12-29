@@ -93,6 +93,15 @@ export const sourceMessages: Record<string, string> = {
 export const folderMessages: Record<string, string> = {
   invalid: 'The server did not accept these folders. Check each path.', not_found: 'This folder has no data any more. Refresh the page.', ...changed
 }
+// The list of backups and the free space can change after the page was read.
+export const scheduleMessages: Record<string, string> = {
+  invalid: 'The server did not accept this schedule. Check the frequency, time and retention.',
+  insufficient_storage: 'Too little space on the server for these backups and one more. Choose a shorter retention period or free space on the server.',
+  backup_list_full: 'Too many backups on the server for this schedule. Choose a shorter retention period.',
+  not_found: 'This schedule was already removed. Refresh the page.',
+  stale_plan: 'The schedule changed, or a backup is running now. Nothing was saved. Try again.',
+  unavailable: 'The server could not read its timer files, its free space or the off-site destination. Nothing was saved.'
+}
 // A promotion takes files that were checked for its staging copy.
 const promotionMessages: Record<string, string> = {
   prepared_changed: 'The files of the staging copy changed. Nothing was promoted. Deploy them to staging again.',
@@ -100,6 +109,7 @@ const promotionMessages: Record<string, string> = {
 }
 export function siteMessages(operation: string): Record<string, string> {
   return operation === 'stage-promote' ? promotionMessages
+    : /^(site|host)-(un)?schedule$/.test(operation) ? scheduleMessages
     : operation.startsWith('ci-') ? ciAnswers
     : /^(domain|certificate)-/.test(operation) ? domainMessages
     : operation.startsWith('routing') ? routeMessages

@@ -79,7 +79,6 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <p class="taskHint" v-if="title==='Schedules'&&!scheduleModel"><UButton variant="link" class="btn" disabled>Hourly, weekly and automatic retention</UButton> Not connected yet</p>
     <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
     <TrafficRules v-else-if="curr && title==='IP and bot rules'" :model="curr.ops?.trafficRules" :sample="!s.live" @save="curr.ops.trafficRules.save($event)" @remove="curr.ops.trafficRules.remove($event)"/>
     <SftpAccounts v-else-if="curr && title==='SSH & SFTP'" :model="curr.ops?.sftp" :sample="!s.live" :generate="curr.ops?.sftp?.generate" @save="curr.ops.sftp.save($event)" @reset="curr.ops.sftp.reset()"/>

@@ -1,7 +1,7 @@
 <script setup>
 import { vFocusFirst } from './focusFirst.js'
 import { computed, ref, watch } from 'vue'
-import { estimate, passwordNeeded, formatSize } from './retention.js'
+import { estimate, passwordNeeded, formatSize, nextRun } from './retention.js'
 import { submitted } from './access.js'
 import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
@@ -14,7 +14,8 @@ const original = computed(() => props.model.saved)
 const hourly = computed(() => d.value?.frequency === 'Hourly')
 const weekly = computed(() => d.value?.frequency === 'Weekly')
 const stats = computed(() => props.model.stats)
-const cost = computed(() => estimate(d.value, stats.value))
+// Without the free space the server saves nothing.
+const cost = computed(() => stats.value && estimate(d.value, stats.value))
 const password = computed(() => d.value && passwordNeeded(d.value, original.value))
 const invalidMinute = computed(
   () => hourly.value && (!Number.isInteger(d.value.minute) || d.value.minute < 0 || d.value.minute > 59)
@@ -23,6 +24,7 @@ const invalid = computed(
   () =>
     (props.model.locked && (d.value.frequency !== 'Daily' || d.value.retention !== 0)) ||
     invalidMinute.value ||
+    !cost.value ||
     (d.value.status === 'Enabled' && (cost.value.over || cost.value.space))
 )
 const retentionName = (n) => (n ? n + ' days' : 'Manual')
@@ -75,6 +77,12 @@ function send(e) {
             {{ retentionName(original.retention) }} · {{ original.status }}
           </p>
           <p v-else>No scheduled backups.</p>
+          <p v-if="model.state && (model.state !== 'Off' || model.note)">
+            <span class="badge">{{ model.state }}</span> {{ model.note }}
+          </p>
+          <small v-if="model.next || model.last">{{
+            [model.next && 'Next run ' + model.next, model.last && 'Last run ' + model.last].filter(Boolean).join(' · ')
+          }}</small>
         </div>
         <div class="row wrap">
           <UButton class="btn" variant="link" @click="edit()">{{
@@ -166,6 +174,8 @@ function send(e) {
             </label>
           </div>
           <div class="taskReview" aria-live="polite">
+            <p v-if="!cost" class="red" role="alert">Could not read the free space. Refresh the page to try again.</p>
+            <template v-else>
             <p v-if="cost.manual">Manual keeps every backup. The estimate includes the next run.</p>
             <p v-if="cost.bytes == null">The size is known after the first backup.</p>
             <p v-else>
@@ -181,10 +191,12 @@ function send(e) {
               Too many backups on the server. This needs {{ cost.total }} slots. The limit is
               {{ stats.capacity }}.
             </p>
+            </template>
             <p>Only backups of this schedule are deleted. The newest two that passed a check always stay.</p>
             <p v-if="d.destination !== 'Local'">
               Copies there are not deleted. Set an expiry rule at your provider.
             </p>
+            <p v-if="d.status === 'Enabled' && nextRun(d)">Next run {{ nextRun(d) }}.</p>
             <p v-if="d.status === 'Enabled'">A missed run may start when you save. All times are UTC.</p>
           </div>
           <OperatorFields v-if="password" :sample="sample" />

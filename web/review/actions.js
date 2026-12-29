@@ -842,32 +842,6 @@ export function reviewActions(ctx) {
     if (!a) return choose('Choose an application', dbUser, active.value.filter(x => x.db.some(d => d.status === 'ready')))
     dbAction('database-user-add', a)
   }
-  function scheduleBackup(a, item) {
-    editList(
-      'schedule',
-      s.schedules,
-      [
-        ['Scope', a ? [a.name] : ['Full server']],
-        ['Frequency', ['Hourly', 'Daily', 'Weekly']],
-        ['Time', 'time'],
-        ['Retention', ['7 days', '14 days', '30 days', '90 days']],
-        ['Destination', ['Local', ...s.destinations.map((x) => 'Local + ' + x.Provider)]],
-        ['Status', enabled]
-      ],
-      {
-        Scope: a?.name || 'Full server',
-        Frequency: 'Daily',
-        Time: '02:00',
-        Retention: '14 days',
-        Destination: 'Local',
-        Status: 'Enabled'
-      },
-      item
-    )
-    modal.value.reviewPassword = (values) =>
-      (item?.Status === 'Enabled' && values.Status === 'Disabled') ||
-      (item?.Destination?.startsWith('Local + ') && values.Destination === 'Local')
-  }
   function service(v, action) {
     confirm(
       action + ' ' + v.name,
@@ -1054,5 +1028,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editVariable, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editVariable, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

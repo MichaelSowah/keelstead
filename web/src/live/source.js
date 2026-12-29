@@ -117,15 +117,6 @@ const recoveryFrom = (b, site) => ({
   ],
   note: 'Encrypted archive. Check it with keelstead backup verify ' + b.id + '. The checksum stays on the server.'
 })
-const scheduleFrom = (x, site) => ({
-  Scope: site.name,
-  Status: (x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled') + (x.lastFailed ? ' · Last run failed' : ''),
-  details: x,
-  Frequency: 'Daily',
-  Time: x.daily + ' UTC',
-  Destination: x.offsite ? 'Local + off-site' : 'Local',
-  Retention: 'Manual'
-})
 // Settings: only what Keelstead stores. The value of a secret, images and
 // proxy addresses stay on the server.
 function settingsInto(site, x) {
@@ -174,6 +165,7 @@ function auditFrom(e, domains) {
   ]
   if (e.revision) facts.push(['Revision', 'r' + e.revision])
   if (e.fingerprint) facts.push(['Key', e.fingerprint])
+  if (e.backup) facts.push(['Backup', e.backup])
   if (e.job) facts.push(['Job ID', e.job])
   return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
 }
@@ -598,7 +590,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
         s.mobile = s.account = false
         s.settings.Hostname = 'Reading…'
         s.backups = []
-        s.schedules = []
         s.destinations = []
         s.retired = []
         s.activity = []
@@ -911,7 +902,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(c.serverBackups, (x) => {
     if (!x) return
     s.backups = [...s.backups.filter((b) => b.site), ...x.items.map((b) => recoveryFrom(b, fullServer))]
-    s.schedules = [...s.schedules.filter((v) => v.Scope !== fullServer.name), ...(x.schedule ? [scheduleFrom(x.schedule, fullServer)] : [])]
     s.destinations = [{ Name: 'Off-site collection', Provider: 'HTTPS', Region: '—', Status: offsiteStatus[x.offsite] }]
     s.retired = x.retired.map((r) => ({
       id: r.id,
@@ -962,7 +952,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const kept = c.backupList.value
     // Whole-server entries stay: the server read owns them.
     s.backups = [...(kept?.items || []).map((b) => recoveryFrom(b, site)), ...s.backups.filter((b) => !b.site)]
-    s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
     site.privateRecovery = !!detail.recovery?.private
@@ -1339,13 +1328,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     },
     switchAuth() {},
     backup, archiveAction,
-    scheduleBackup(a, row, remove=false) {
-      if (a && (curr.value?.id!==a.id || a.privateRecovery)) return
-      const action=(a?'site-':'host-')+(remove?'unschedule':'schedule')
-      open({kind:'deployment', action, site:a || { name:'SERVER', id:'', rev:0 },
-        title:jobName({operation:action}), timer:{server:!a,remove,old:row?.details},
-        send:c.applicationRequest,failure:c.lookupFailure,accepted:trackAction})
-    },
     exportAudit() {
       open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
     },

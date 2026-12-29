@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { estimate, passwordNeeded } from '../dashboard/retention.js'
+import { estimate, nextRun, passwordNeeded } from '../dashboard/retention.js'
 const stats = { lastBytes: 10, freeBytes: 300, count: 4094, scheduled: 1, capacity: 4096 }
 test('hourly thinning, weekly floor, manual growth and space before deletion', () => {
   const hourly = estimate({ frequency: 'Hourly', retention: 7 }, stats)
@@ -25,4 +25,18 @@ test('schedule passwords cover enabling or shortening retention and reductions i
   assert.ok(!passwordNeeded({ retention: 0 }, { retention: 14 }))
   assert.ok(passwordNeeded({ status: 'Disabled' }, { status: 'Enabled' }))
   assert.ok(passwordNeeded({ destination: 'Local' }, { destination: 'Local + S3' }))
+})
+test('a time says when the next run is and how far away', () => {
+  const now = Date.parse('2026-12-23T00:29:30Z') // a Wednesday
+  const daily = (time, at = now) => nextRun({ frequency: 'Daily', time }, at)
+  assert.equal(daily('00:35'), '2026-12-23 00:35 UTC · in 6 min')
+  // The rehearsal saved this hour by mistake.
+  assert.equal(daily('03:35'), '2026-12-23 03:35 UTC · in 3 h 6 min')
+  assert.equal(daily('00:29'), '2026-12-24 00:29 UTC · in 1 d')
+  assert.equal(daily('23:59', Date.parse('2026-12-31T23:59:00Z')), '2027-01-01 23:59 UTC · in 1 d')
+  assert.equal(daily(''), '')
+  assert.equal(nextRun({ frequency: 'Hourly', minute: 29 }, now), '2026-12-23 01:29 UTC · in 1 h')
+  assert.equal(nextRun({ frequency: 'Hourly', minute: '' }, now), '')
+  assert.equal(nextRun({ frequency: 'Weekly', time: '00:35', weekday: 'Wednesday' }, now), '2026-12-23 00:35 UTC · in 6 min')
+  assert.equal(nextRun({ frequency: 'Weekly', time: '00:20', weekday: 'Wednesday' }, now), '2026-12-30 00:20 UTC · in 6 d 23 h 51 min')
 })
