@@ -170,7 +170,7 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 			t.Error("v0.4.6 cannot read this draft")
 		}
 
-		// Everything else works as before, and v0.4.6 can read what is saved.
+		// Everything else works as before, and v0.4.6 can read what is saved on 34.
 		plain := fullDocument(state.Document)
 		draft, err := save(t, m, s.ID, lab.state(t, m, s.ID).Draft.Number, plain)
 		must(t, err)
@@ -181,8 +181,11 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 			t.Error("fields of the draft:", len(fields), string(document))
 		}
 		s = applyDeployment(t, m, s, management.RoutingApply, management.Selection{RoutingDraft: draft.Number})
+		// A new site on schema 35 has an error log, which needs format 2. v0.4.6
+		// cannot open that schema.
+		format := map[int]string{34: `{"format":1,`, 35: `{"format":2,`}[schema]
 		rows := routingRows(t, m, s.ID)
-		if len(rows) != 2 || slices.ContainsFunc(rows, func(row string) bool { return !strings.HasPrefix(row, `{"format":1`) }) {
+		if len(rows) != 2 || slices.ContainsFunc(rows, func(row string) bool { return !strings.HasPrefix(row, format) }) {
 			t.Error(rows)
 		}
 
