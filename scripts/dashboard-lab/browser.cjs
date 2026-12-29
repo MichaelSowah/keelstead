@@ -423,9 +423,10 @@ async function run(engine) {
     assert.deepEqual((await env.locator('tbody tr').allInnerTexts()).map(squash),['APP_ENV production Setting In use Edit Remove','APP_KEY •••••••• Secret In use Edit Remove'])
     for (const name of ['Edit','Remove','Add variable'])
       assert(await env.getByRole('button',{name}).first().isEnabled())
-    for (const panel of ['#cache','#security','#ip-and-bot-rules']) {
+    // See protection.cjs for the rest of these.
+    for (const [panel,text] of [['#cache','Lifetime'],['#security','Visitors need a name and a password before they see this site.'],['#ip-and-bot-rules','No rules yet.']]) {
       await p.locator(panel+' .panel-toggle').click()
-      await p.locator(panel).getByText('Not connected yet').waitFor()
+      await p.locator(panel).getByText(text,{exact:true}).waitFor()
     }
     await check('settings')
     // Logs: the application's redacted output, paged back through yesterday.
@@ -448,15 +449,16 @@ async function run(engine) {
     }
     await checkLogArrows()
     await p.locator('main [role=combobox]').first().click()
-    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['All','Application','Cron jobs'])
+    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['All','Application','Access','Caddy','Worker','Cron jobs','Error logs'])
     await p.keyboard.press('Escape')
     await choose(1,'Yesterday')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===100)
+    // The server answers in parts, and the page goes on until it has enough.
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===120)
     const firstPage = (await logRows.allInnerTexts()).map(squash)
-    assert.match(firstPage[0],/^15:40:00 UTC Application (out|err) \S/)
-    assert.match(firstPage.at(-1),/^23:55:00 UTC Application (out|err) \S/)
+    assert.match(firstPage[0],/^\d{4}-\d\d-\d\d 12:00:00 UTC Application out \S/)
+    assert.match(firstPage.at(-1),/ 23:55:00 UTC Application out \[redacted\]$/)
     assert.ok(firstPage.some(r=>/ \[redacted\]$/.test(r)))
-    assert.equal(await p.getByRole('button',{name:'Export logs'}).getAttribute('aria-disabled'),'true')
+    assert.equal(await p.getByRole('button',{name:'Export logs'}).isEnabled(),true)
     await check('logs')
     const logSearch = p.getByRole('searchbox',{name:'Search logs'})
     await logSearch.focus()
@@ -470,14 +472,12 @@ async function run(engine) {
     }), ['solid','none','none',true])
     await check('logs-focus')
     await click('Show older lines')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===200)
-    await click('Show older lines')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===288)
-    assert.match(squash(await logRows.first().innerText()),/^00:00:00 UTC /)
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===240)
+    assert.match(squash(await logRows.first().innerText()),/ 00:00:00 UTC /)
     assert.equal(await p.getByRole('button',{name:'Show older lines'}).count(),0)
-    // Search filters only the lines already read.
+    // The server searches the whole day.
     await p.getByPlaceholder('Search logs').fill('slow query')
-    assert.equal(await logRows.count(),48)
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===48)
     await p.getByPlaceholder('Search logs').fill('no-such-line')
     await wait('text=No matching logs.')
     await p.getByPlaceholder('Search logs').fill('')
@@ -488,7 +488,8 @@ async function run(engine) {
     await choose(2,'100 lines')
     // A static site has no container output.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
-    await wait('text=Logs are available for container sites only.')
+    await choose(0,'Application')
+    await wait('text=This source is available for container sites only.')
     await check('logs-static')
     // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
     const recovered = '/environments/11111111-1111-4111-8111-000000000009'
@@ -1339,6 +1340,7 @@ async function run(engine) {
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
     await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
@@ -1848,7 +1850,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/ci\/(add|discard|stop|address|commands-off)$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|protection-save|cache-save|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/(ci\/(add|discard|stop|address|commands-off)|cache\/purge|logs\/(search|export(\/(page|stop))?))$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|server\/cloudflare-accept(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

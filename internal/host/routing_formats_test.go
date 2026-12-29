@@ -170,10 +170,8 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 			t.Error("v0.4.6 cannot read this draft")
 		}
 
-		// Everything else works as before, and v0.4.6 can read what is saved. On
-		// schema 35 a new site has error logs, which are not part of that.
+		// Everything else works as before, and v0.4.6 can read what is saved on 34.
 		plain := fullDocument(state.Document)
-		plain.Errors = false
 		draft, err := save(t, m, s.ID, lab.state(t, m, s.ID).Draft.Number, plain)
 		must(t, err)
 		document := saved(t, m, s.ID)
@@ -187,13 +185,7 @@ func TestNewRoutingSettingsRefused(t *testing.T) {
 		// cannot open that schema.
 		format := map[int]string{34: `{"format":1,`, 35: `{"format":2,`}[schema]
 		rows := routingRows(t, m, s.ID)
-		if len(rows) != 2 || strings.Contains(rows[0], `"errors"`) != (schema == 35) {
-			t.Error(rows)
-		}
-		if schema == 35 {
-			rows = rows[1:]
-		}
-		if slices.ContainsFunc(rows, func(row string) bool { return !strings.HasPrefix(row, `{"format":1`) }) {
+		if len(rows) != 2 || slices.ContainsFunc(rows, func(row string) bool { return !strings.HasPrefix(row, format) }) {
 			t.Error(rows)
 		}
 
