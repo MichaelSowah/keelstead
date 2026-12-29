@@ -30,11 +30,11 @@ https://app.example.com, https://www.app.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -164,11 +164,11 @@ https://old.app.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -276,11 +276,11 @@ https://plain.example.com, https://www.plain.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -460,11 +460,11 @@ https://old.plain.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -556,11 +556,11 @@ https://shop.example.com, https://www.shop.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -705,11 +705,11 @@ https://old.shop.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -801,11 +801,11 @@ http://app.example.com, http://www.app.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -952,11 +952,11 @@ http://old.app.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1030,11 +1030,11 @@ http://old.plain.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1108,11 +1108,11 @@ http://old.shop.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1186,11 +1186,11 @@ http://plain.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1264,11 +1264,11 @@ http://shop.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1342,11 +1342,11 @@ http://www.plain.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
@@ -1420,11 +1420,11 @@ http://www.shop.example.com {
     route {
         @ks_own {
             remote_ip 127.0.0.1 ::1
-            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
-            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+            header_regexp Proxy-Authorization "^[0-9a-f]+$"
+            vars {http.request.header.Proxy-Authorization} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
         }
         vars @ks_own ks_own yes
-        request_header -X-Keelstead-Check
+        request_header -Proxy-Authorization
         @ks_cloudflare {
             import /etc/caddy/keelstead/.protection/cloudflare
         }
