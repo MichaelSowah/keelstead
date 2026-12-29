@@ -696,6 +696,8 @@ def archives():
             run('install', '-m', '0644', str(LAB / 'packaging/systemd' / unit), '/etc/systemd/system/' + unit)
         run('systemd-sysusers', str(LAB / 'packaging/sysusers.d/keelstead-api.conf'))
         sockets.append('keelstead-files.socket')
+        # The agent starts this one with the first SFTP account.
+        run('install', '-m', '0644', str(LAB / 'packaging/systemd/keelstead-sftp.service'), '/etc/systemd/system/')
     run('systemctl', 'daemon-reload')
     run('systemctl', 'enable', '--now', *sockets)
 

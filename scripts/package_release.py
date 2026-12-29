@@ -24,7 +24,7 @@ LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text()
 BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
          "keelstead-archive@.service", "keelstead-api.socket", "keelstead-password.socket", "keelstead-archive.socket",
-         "keelstead-files@.service", "keelstead-files.socket")
+         "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service")
 COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE"}
 # The one place that names the Composer program. The agent has the same file.
 COMPOSER = json.loads((ROOT / "internal/composer/program.json").read_text())
@@ -61,7 +61,7 @@ def check(archive, arch, rev, expected):
     names = COMMON | {"SHA256SUMS"}
     if rev in LEGACY:
         names -= {"composer.phar", "composer.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
-                  "keelstead-files@.service", "keelstead-files.socket"}
+                  "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service"}
         require(expected == LEGACY[rev].get(arch), "unknown legacy package")
     else:
         names.add("dashboard.json")

@@ -101,8 +101,7 @@ var translations struct {
 }
 
 // translation is a user namespace in which the site has the number of the
-// helper. The program that brings it to life never runs: it is stopped before
-// its first step.
+// helper.
 func translation(owner int) (int, error) {
 	uid, gid, err := numbers()
 	if err != nil {
@@ -114,18 +113,7 @@ func translation(owner int) (int, error) {
 	if fd, ok := translations.fds[key]; ok {
 		return fd, nil
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	c := exec.Command("/proc/self/exe", "version")
-	users := []syscall.SysProcIDMap{{ContainerID: owner, HostID: uid, Size: 1}}
-	groups := []syscall.SysProcIDMap{{ContainerID: owner, HostID: gid, Size: 1}, {ContainerID: 0, HostID: rootGroup, Size: 1}}
-	c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER, UidMappings: users, GidMappings: groups, Ptrace: true}
-	if err = c.Start(); err != nil {
-		return -1, fmt.Errorf("the translation of the user number: %w", err)
-	}
-	fd, err := unix.Open(fmt.Sprintf("/proc/%d/ns/user", c.Process.Pid), unix.O_RDONLY|unix.O_CLOEXEC, 0)
-	_ = c.Process.Kill()
-	_ = c.Wait()
+	fd, err := namespace(owner, uid, gid)
 	if err != nil {
 		return -1, err
 	}
@@ -134,6 +122,47 @@ func translation(owner int) (int, error) {
 	}
 	translations.fds[key] = fd
 	return fd, nil
+}
+
+// namespace makes a user namespace in which owner has another number. The
+// program that brings it to life never runs: it is stopped before its first step.
+func namespace(owner, uid, gid int) (int, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	c := exec.Command("/proc/self/exe", "version")
+	users := []syscall.SysProcIDMap{{ContainerID: owner, HostID: uid, Size: 1}}
+	groups := []syscall.SysProcIDMap{{ContainerID: owner, HostID: gid, Size: 1}, {ContainerID: 0, HostID: rootGroup, Size: 1}}
+	c.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER, UidMappings: users, GidMappings: groups, Ptrace: true}
+	if err := c.Start(); err != nil {
+		return -1, fmt.Errorf("the translation of the user number: %w", err)
+	}
+	fd, err := unix.Open(fmt.Sprintf("/proc/%d/ns/user", c.Process.Pid), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	_ = c.Process.Kill()
+	_ = c.Wait()
+	return fd, err
+}
+
+// Show puts a folder of a site at another place, where it belongs to the user
+// number uid. It stays there until it is unmounted or the server restarts.
+func Show(dir *os.File, owner, uid int, target string) error {
+	users, err := namespace(owner, uid, uid)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(users)
+	tree, err := unix.OpenTree(int(dir.Fd()), "", unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC|unix.AT_EMPTY_PATH)
+	if err != nil {
+		return fmt.Errorf("the folder for %s: %w", target, err)
+	}
+	defer unix.Close(tree)
+	a := unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_IDMAP, Userns_fd: uint64(users)}
+	if err = unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, &a); err != nil {
+		return fmt.Errorf("the translation of the user number: %w", err)
+	}
+	if err = unix.MoveMount(tree, "", unix.AT_FDCWD, target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+		return fmt.Errorf("the folder at %s: %w", target, err)
+	}
+	return nil
 }
 
 // Serve runs once in the unit, never as root and never from a terminal.
