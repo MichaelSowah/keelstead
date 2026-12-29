@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { submitted } from './access.js'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -59,10 +59,17 @@ async function make() {
     problem.value = 'Could not make a key here. Paste a public key instead.'
   }
 }
+const filename = computed(() => user.value + '.key')
+watch(
+  () => props.model?.done,
+  (done) => {
+    if (done) clear()
+  }
+)
 function download() {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([secret.value]))
-  a.download = user.value + '.key'
+  a.download = filename.value
   a.click()
   URL.revokeObjectURL(a.href)
 }
@@ -74,7 +81,8 @@ function submit(e) {
     ...(editing.value ? { home: home.value, label: label.value, publicKey: key.value.trim() } : {}),
     password
   }
-  clear()
+  secret.value = ''
+  saved.value = false
   emit('save', payload)
 }
 </script>
@@ -85,13 +93,14 @@ function submit(e) {
       ><UButton
         variant="link"
         class="btn"
-        :disabled="!model?.homes?.length || model.loading || model.rows.length >= 10"
+        :disabled="!model?.homes?.length || model.loading || !!model.readError || model.rows.length >= 10"
         @click="open('Add account')"
         >Add account</UButton
       >
     </div>
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading" role="status">Reading accounts…</p>
+    <p v-else-if="model.readError" role="alert" class="red">{{ model.readError }}</p>
     <template v-else>
       <p v-if="!model.homes.length">This site has no folder to share.</p>
       <p v-if="!model.rows.length">No SFTP accounts yet.</p>
@@ -157,8 +166,7 @@ function submit(e) {
             ]"
             :key="name"
           >
-            <strong>{{ name }}</strong
-            ><CopyCommand :command="String(value)" :key="value" />
+            <strong>{{ name }}</strong><CopyCommand :command="String(value)" :key="value" />
           </div>
         </div>
         <CopyCommand
@@ -195,7 +203,7 @@ function submit(e) {
             >Protocol<select class="taskInput">
               <option>SFTP</option>
               <option disabled>SSH</option></select
-            ><small>SSH · Not connected yet. No shell access.</small></label
+            ><small>No shell access.</small></label
           >
           <label class="taskField"
             >Home<select class="taskInput" v-model="home" required>
@@ -210,7 +218,8 @@ function submit(e) {
               :readonly="!!secret"
               placeholder="ssh-ed25519 …"
             ></textarea
-            ><small v-if="badKey" class="red">Paste one SSH public key.</small
+            ><small v-if="badKey" class="red"
+              >Paste one Ed25519 (ssh-ed25519) or RSA (ssh-rsa) public key.</small
             ><small v-else-if="!add">Leave blank to keep the existing key.</small></label
           >
           <UButton variant="link" class="link" v-if="!secret" :disabled="!generate" @click="make"
@@ -222,9 +231,16 @@ function submit(e) {
             ><small v-if="sample">Design review only. This key does not work.</small>
             <CopyCommand :command="secret" />
             <div class="row wrap">
-              <UButton variant="link" class="link" @click="download">Download</UButton
+              <UButton variant="link" class="link" @click="download" :disabled="!user || !!invalid"
+                >Download</UButton
               ><UButton variant="link" class="link" @click="clear">Discard key</UButton>
             </div>
+            <template v-if="user && !invalid">
+              <CopyCommand :command="'chmod 600 ' + filename" />
+              <CopyCommand
+                :command="'sftp -i ' + filename + ' -P ' + model.port + ' ' + user + '@' + model.host"
+              />
+            </template>
             <UCheckbox label="I saved the private key" v-model="saved" />
           </div>
           <label class="taskField"
@@ -237,6 +253,7 @@ function submit(e) {
           {{ action }} {{ user }}?
           {{ action === 'Turn on' ? 'File access will resume.' : 'Open connections will end immediately.' }}
         </p>
+        <OperatorFields v-if="action === 'Turn on'" :sample="sample" />
       </TaskDialog>
     </template>
   </div>

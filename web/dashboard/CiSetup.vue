@@ -38,14 +38,25 @@ const heading = ref(),
 // Where the key will be kept at GitHub. Each place has its own values and file.
 const place = ref('environment')
 const form = computed(() => ciForm(props.model, place.value))
-const groups = computed(() => ['secret', 'variable'].map(kind => ({
-  kind,
-  label: kind === 'secret' ? 'Secret' : 'Variables',
-  where: place.value === 'environment'
-    ? kind === 'secret' ? 'Environment secrets' : 'Environment variables'
-    : 'Settings → Secrets and variables → Actions → tab ' + (kind === 'secret' ? 'Secrets' : 'Variables'),
-  rows: form.value.values.filter(row => row.kind === kind)
-})))
+const groups = computed(() => {
+  const environment = place.value === 'environment'
+  const repository = row => environment && ofRepository(row.name)
+  const values = form.value.values
+  const result = ['secret', 'variable'].map(kind => ({
+    kind,
+    label: kind === 'secret' ? 'Secret' : 'Variables',
+    where: environment
+      ? kind === 'secret' ? 'Environment secrets' : 'Environment variables'
+      : 'Settings → Secrets and variables → Actions → tab ' + (kind === 'secret' ? 'Secrets' : 'Variables'),
+    rows: values.filter(row => row.kind === kind && !repository(row))
+  }))
+  const rows = values.filter(repository)
+  if (rows.length) result.push({
+    kind: 'repository', label: 'Repository variables',
+    where: 'Settings → Secrets and variables → Actions → tab Variables', rows
+  })
+  return result
+})
 const waits = computed(() => ciWaits(props.model))
 const latest = computed(() => props.model.keys?.find((k) => k.id === current.value))
 const asking = ref('')
@@ -448,9 +459,6 @@ function download() {
               <tr v-for="row in group.rows" :key="row.name">
                 <td data-label="Name">
                   {{ row.name }}
-                  <small v-if="place === 'environment' && ofRepository(row.name)" class="taskHint">
-                    A name that contains the site belongs to the variables of the repository, not to the environment.
-                  </small>
                 </td>
                 <td data-label="Value">
                   <CopyCommand

@@ -80,7 +80,7 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
     )
     add(25, 1, 'large.dat', 'binary', 108000)
     add(26, 1, 'shortcut', 'special')
-    for (let n = 1; n <= 205; n++) add(100 + n, 5, 'report-' + n + '.txt', 'text', 1, 0, 'Report ' + n)
+    for (let n = 1; n <= 205; n++) add(10000 + n, 5, 'report-' + n + '.txt', 'text', 1, 0, 'Report ' + n)
     for (const [i, row] of (a.ops.folders?.rows || []).entries())
       items.push({ ...items[0], id: 30 + i, name: row.path, locked: row.kind !== 'kept' })
     const files = items.filter((x) => {
@@ -134,6 +134,11 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
     },
     get transfers() {
       return jobs.filter((j) => j.site === curr.value.id)
+    },
+    clearFinished() {
+      for (let i = jobs.length - 1; i >= 0; i--) {
+        if (jobs[i].site === curr.value.id && jobs[i].state !== 'running') jobs.splice(i, 1)
+      }
     },
     cancel(id) {
       const j = jobs.find((x) => x.id === id)
@@ -458,27 +463,20 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
         (!v['Archive name'].endsWith('.zip') ? 'Use the .zip extension.' : '')
     },
     extract(x) {
-      confirm(
-        'Extract archive?',
-        x.payload.map((f) => f.name).join(', ') + ' · Existing files will be kept.',
-        'Extract',
-        () => {
-          start('Extract', () => {
-            const id = newID()
-            this.items.push({
-              id,
-              parent: x.parent,
-              name: this.unique(x.name.slice(0, -4), x.parent),
-              kind: 'folder',
-              mode: '0750',
-              age: 0
-            })
-            x.payload.forEach((y) => this.unpack(y, id))
-            this.visit(x.parent)
-            this.done('Archive extracted')
-          })
-        }
-      )
+      start('Extract', () => {
+        const id = newID()
+        this.items.push({
+          id,
+          parent: x.parent,
+          name: this.unique(x.name.slice(0, -4), x.parent),
+          kind: 'folder',
+          mode: '0750',
+          age: 0
+        })
+        x.payload.forEach((y) => this.unpack(y, id))
+        this.visit(x.parent)
+        this.done('Archive extracted')
+      })
     },
     binCopy(copy, f) {
       this.items.push({
@@ -508,17 +506,8 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
       )
     },
     trash() {
-      const batch = this.selectedRoots
-      confirm(
-        'Move to trash?',
-        batch.map((x) => x.name).join(', ') + '. You can restore these items from Trash.',
-        'Move to trash',
-        () => {
-          for (const x of batch) this.bin(x)
-          this.done('Moved to trash')
-        },
-        { danger: true }
-      )
+      for (const x of this.selectedRoots) this.bin(x)
+      this.done('Moved to trash')
     },
     restore() {
       const batch = this.picked
@@ -616,51 +605,56 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
       else this.inspect(f)
     },
     inspect(f, editing = false) {
+      const site = curr.value
       open({
         kind: 'inspect',
         title: f.name,
         file: f,
         locked: this.busy || this.locked(f),
         original: f.body,
-        validate(v) {
-          if (new Blob([v.content]).size > 1000000) return 'Edit up to 1 MB of text.'
+        reload(m) {
+          m.draft = m.values.content
+          m.original = m.values.content = f.body
+          m.conflict = false
+          m.error = ''
+        },
+        editing,
+        values: { content: f.body },
+        save: async ({ content, original, asCopy }) => {
+          await new Promise((resolve) => setTimeout(resolve, 500))
+          const bytes = new Blob([content]).size
+          if (bytes > 1000000) return { error: 'Edit up to 1 MB of text.' }
+          if (site !== curr.value || !this.items.includes(f) || this.hidden(f) || this.locked(f) || this.busy)
+            return { error: 'The folder is no longer available for changes.' }
+          if (asCopy) {
+            this.items.push({
+              ...f,
+              id: newID(),
+              name: this.unique(f.name, f.parent),
+              versions: [],
+              body: content,
+              blob: null,
+              size: Math.ceil(bytes / 1000)
+            })
+            this.done('Saved as a new file')
+            return { saved: true }
+          }
           if (f.id === 12 && !f.changed) {
             f.body += 'Updated by the site.'
             f.changed = true
           }
-          if (this.original !== f.body) return 'This file changed since you opened it.'
-        },
-        reload(m) {
-          m.draft = m.values.content
-          m.original = m.values.content = f.body
-          m.error = ''
-        },
-        saveAs: (m) => {
-          this.items.push({
-            ...f,
-            id: newID(),
-            name: this.unique(f.name, f.parent),
-            versions: [],
-            body: m.values.content,
-            blob: null,
-            size: Math.ceil(new Blob([m.values.content]).size / 1000)
-          })
-          dismiss()
-          this.done('Saved as a new file')
-        },
-        editing,
-        values: { content: f.body },
-        run: (v) => {
-          if (v.content !== f.body) {
+          if (original !== f.body) return { conflict: true, error: 'This file changed since you opened it.' }
+          if (content !== f.body) {
             const previous = { ...f, id: newID(), versions: [] }
             fm.binCopy(previous, f)
             f.versions.unshift(f.body)
             f.blob = null
-            f.body = v.content
+            f.body = content
             f.age = 0
-            f.size = Math.ceil(f.body.length / 1024)
+            f.size = Math.ceil(bytes / 1000)
             this.done('Saved ' + f.name)
           }
+          return { saved: true }
         }
       })
     },
@@ -725,7 +719,7 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
     return fm.actions(f).map(([name, icon]) => ({
       label: name,
       icon: () => h(Icon, { name: icon, size: 16 }),
-      color: name === 'Trash' ? 'error' : 'neutral',
+      class: name === 'Trash' || name === 'Delete now' ? 'fileDanger' : undefined,
       onSelect: () => {
         fsUI.checked = [f.id]
         setTimeout(() => fm.act(name, f), 10)

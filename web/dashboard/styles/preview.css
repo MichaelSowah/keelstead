@@ -169,7 +169,9 @@ td.editCell {
   background: var(--blue);
   color: var(--paper);
 }
-.ksMenu [role='menuitem']:last-child[data-color='error'] {
+.ksMenu [role='menuitem']:last-child[data-color='error'],
+.ksMenu [role='menuitem'].fileDanger,
+.ksMenu [role='menuitem'].fileDanger .icon {
   color: var(--red);
 }
 .fileRow .renamer .ksInput input {

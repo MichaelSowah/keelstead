@@ -9,7 +9,9 @@ export function estimate({ frequency, retention }, { lastBytes, freeBytes, count
       : frequency === 'Weekly'
         ? Math.max(2, Math.ceil(days / 7))
         : days
-  const extra = Math.max(1, copies - scheduled)
+  // Automated retention needs space for a complete new copy before pruning.
+  // Manual already includes exactly the next run.
+  const extra = manual ? 1 : Math.max(1, copies + 1 - scheduled)
   return {
     manual,
     copies,

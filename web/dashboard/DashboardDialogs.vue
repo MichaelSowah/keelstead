@@ -28,6 +28,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
   <component
     :is="overlayComponent"
     :close="false"
+    :dismissible="modal?.kind!=='inspect'||!modal.sending"
     :open="!!modal"
     @update:open="
       (v) => {
@@ -51,7 +52,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             <Icon v-if="modal.tracking || modal.sending" name="loader" class="spin" />
             {{ modal.title }}
           </h2>
-          <UButton variant="link" color="neutral" class="ic" @click="closePanel" aria-label="Close">
+          <UButton variant="link" color="neutral" class="ic" :disabled="modal.kind==='inspect' && !!modal.sending" @click="closePanel" aria-label="Close">
             <Icon name="x" />
           </UButton>
         </div>
@@ -308,7 +309,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
               variant="link"
               color="neutral"
               v-for="[n, i] in fm.actions(modal.file)"
-              :class="{ red: n === 'Trash' }"
+              :class="{ red: n === 'Trash' || n === 'Delete now' }"
               @click="fm.act(n, modal.file)"
             >
               <Icon :name="i" />
@@ -334,16 +335,17 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             aria-label="File content"
             class="editor"
             spellcheck="false"
-            :readonly="!modal.editing"
+            :readonly="!modal.editing || modal.sending"
           ></UTextarea>
-<div v-if="modal.error" class="banner" role="alert">{{modal.error}}
-<template v-if="modal.original!==modal.file.body">
+          <p v-if="modal.sending" role="status">Saving file…</p>
+          <div v-if="modal.error" class="banner" role="alert">{{modal.error}}
+<template v-if="modal.conflict">
 <UButton variant="link" class="link" @click="modal.reload(modal)">Load the new one</UButton>
-<UButton variant="link" class="btn" @click="modal.saveAs(modal)">Save as a new file</UButton>
+<UButton variant="link" class="btn" @click="submit('copy')">Save as a new file</UButton>
 </template></div>
-<UButton variant="link" class="link" v-if="modal.draft!=null" @click="modal.values.content=modal.draft">Restore my edits</UButton>
+<UButton variant="link" class="link" v-if="!modal.sending && modal.draft!=null" @click="modal.values.content=modal.draft">Restore my edits</UButton>
 <div class="end wrap">
-<UButton variant="link" color="neutral" class="btn" v-if="!modal.locked && modal.file.versions.length"
+<UButton variant="link" color="neutral" class="btn" v-if="!modal.sending && !modal.locked && modal.file.versions.length"
               @click="
                 () => {
                   modal.values.content = modal.file.versions[0]
@@ -360,7 +362,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
               </UButton>
               <UButton variant="link" color="neutral" class="red" @click="dismiss">Discard</UButton>
             </div>
-            <UButton variant="link" color="neutral" v-else class="btn" @click="closePanel">Close</UButton>
+            <UButton variant="link" color="neutral" v-else class="btn" :disabled="modal.sending" @click="closePanel">Close</UButton>
             <UButton
               variant="link"
               color="neutral"
@@ -371,7 +373,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
               <Icon name="download" />
               Download
             </UButton>
-            <UButton variant="link" color="neutral" v-if="modal.editing" class="primary" @click="submit">
+            <UButton variant="link" color="neutral" v-if="modal.editing" class="primary" :loading="modal.sending" :disabled="modal.sending" @click="submit">
               Save file
             </UButton>
             <UButton

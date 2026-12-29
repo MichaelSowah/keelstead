@@ -2,6 +2,10 @@ import { pending } from './pending.js'
 export function schedules(s, site) {
   const sizeMB = site?.id === 101 ? 1200 : site ? 456 : 6200
   return {
+    locked:
+      site?.id === 105
+        ? 'Upgrade the inventory to use hourly or weekly backups and automatic retention.'
+        : '',
     get scope() {
       return site?.name || 'Full server'
     },

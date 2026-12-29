@@ -76,7 +76,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
     security: {
       'Basic authentication': 'Disabled',
       'Cloudflare only': 'Disabled',
-      'Bot filtering': 'Enabled',
+      'Bot filtering': 'Disabled',
       'IP exceptions': 'None'
     },
     blocks: [],

@@ -1,10 +1,12 @@
 <script setup>
+import { vFocusFirst } from './focusFirst.js'
 import { computed, ref, watch } from 'vue'
 import OperatorFields from './OperatorFields.vue'
 import CopyCommand from './CopyCommand.vue'
 import LockNotice from './LockNotice.vue'
 import { submitted } from './access.js'
 import { lines, ipBits, network, pathProblem, protectionChanges } from './protection.js'
+const showError = ref(false)
 const props = defineProps({ model: Object, sample: Boolean })
 const emit = defineEmits(['save', 'routing'])
 const empty = { basic: false, cloudflare: false, filter: false, paths: [], exceptions: [], names: [] }
@@ -17,6 +19,7 @@ function person(name = '') {
   return { id: ++id, name, saved: !!name, replace: false, password: '', show: false }
 }
 function reset(edit = false) {
+  showError.value = false
   const v = saved.value
   draft.value = {
     basic: v.basic,
@@ -42,18 +45,24 @@ watch(
   }
 )
 const blocked = computed(
-  () => !props.model || props.model.locked || props.model.private || props.model.loading || props.model.busy
+  () =>
+    !props.model ||
+    props.model.locked ||
+    props.model.private ||
+    props.model.loading ||
+    props.model.readError ||
+    props.model.busy
 )
 const settings = computed(() => ({
   ...draft.value,
-  paths: lines(draft.value.paths),
+  paths: draft.value.basic ? lines(draft.value.paths) : saved.value.paths,
   exceptions: lines(draft.value.exceptions),
   names: people.value.map((p) => p.name),
   replace: people.value.filter((p) => p.replace).map((p) => p.name)
 }))
 const changes = computed(() => protectionChanges(saved.value, settings.value))
 const badIP = computed(() => settings.value.exceptions.find((x) => !ipBits(x) && !network(x)))
-const badPath = computed(() => pathProblem(settings.value.paths))
+const badPath = computed(() => draft.value.basic && pathProblem(settings.value.paths))
 const issue = (p) =>
   !p.name
     ? 'Enter a name.'
@@ -86,6 +95,7 @@ const invalid = computed(
     (!changes.value.tighter.length && !changes.value.looser.length)
 )
 function save(e) {
+  showError.value = true
   if (blocked.value || invalid.value) return
   const passwords = people.value
     .filter((p) => !p.saved || p.replace)
@@ -109,19 +119,30 @@ function save(e) {
     <LockNotice :model="model" />
     <p v-if="!model">Not connected yet</p>
     <p v-else-if="model.loading" role="status">Reading traffic restrictions…</p>
+    <p v-else-if="model.readError" class="red" role="alert">{{ model.readError }}</p>
     <p v-else-if="model.private">Private previews use the dashboard sign-in.</p>
     <p v-if="model?.staging" class="taskHint">This copy answers only on the server.</p>
-    <form @submit.prevent="save" autocomplete="off">
+    <form
+      v-if="!model?.loading && !model?.readError"
+      v-focus-first="editing"
+      @submit.prevent="save"
+      autocomplete="off"
+    >
       <fieldset :disabled="!!blocked || !editing">
         <div class="taskLine taskGap">
           <UCheckbox
             label="Basic authentication"
             :model-value="draft.basic"
-            :disabled="!model?.https"
+            :disabled="!model?.https && !draft.basic"
             @update:model-value="basic"
           />
           <p class="taskHint">Visitors need a name and a password before they see this site.</p>
-          <p v-if="model && !model.https" class="banner">Turn on Force HTTPS in Routing first.</p>
+          <p
+            v-if="model && !model.loading && !model.readError && !model.https && !draft.basic"
+            class="banner"
+          >
+            Turn on Force HTTPS in Routing first.
+          </p>
           <template v-if="draft.basic">
             <p v-if="!people.length">Add at least one name.</p>
             <div class="taskReview" v-for="p in people" :key="p.id">
@@ -177,12 +198,13 @@ function save(e) {
             {{ people.length }} of 10
             <label class="taskField"
               >Paths without a password<textarea class="taskInput" v-model="draft.paths" /><small
-                >For webhooks and payment services, for example /webhooks/. Include paths where the
-                application needs the Authorization header. One path per line.</small
+                >For webhooks and payment services, for example /webhooks/ and everything below it. Include
+                paths where the application needs the Authorization header. One path per line.</small
               ></label
             >
             <p v-if="badPath" class="red">
-              {{ badPath }} · Enter a path starting with / without empty or relative segments.
+              {{ badPath }} · Enter a specific path such as /webhooks/. Avoid wildcards, braces, quotes and
+              empty or relative segments.
             </p>
           </template>
         </div>
@@ -237,10 +259,14 @@ function save(e) {
           </div></template
         >
       </fieldset>
-      <p v-if="model?.error" role="alert" class="red">{{ model.error }}</p>
+      <p v-if="showError && model?.error" role="alert" class="red">{{ model.error }}</p>
       <p v-if="!editing && model?.done" role="status">{{ model.done }}</p>
     </form>
-    <UButton v-if="model && !model.https" class="link" variant="link" @click="emit('routing')"
+    <UButton
+      v-if="model && !model.loading && !model.readError && !model.https && !draft.basic"
+      class="link"
+      variant="link"
+      @click="emit('routing')"
       >Routing</UButton
     >
   </section>

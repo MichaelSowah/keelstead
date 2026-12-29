@@ -27,9 +27,8 @@ export function cache(site) {
           this.error = 'Could not clear the application cache.'
           return
         }
-        this.done =
-          'Cache purged. ' +
-          (this.saved.command.text === 'php artisan cache:clear'
+        this.done = 'Cache purged.'
+        this.output = (this.saved.command.text === 'php artisan cache:clear'
             ? 'INFO  Application cache cleared successfully.'
             : 'Clear command exited with status 0.')
       })

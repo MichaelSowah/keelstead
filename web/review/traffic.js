@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 import { pending } from './pending.js'
 export function traffic(site) {
   const m = reactive({
-    saved: { basic: false, names: [], cloudflare: false, filter: true, paths: [], exceptions: [] },
+    saved: { basic: false, names: [], cloudflare: false, filter: false, paths: [], exceptions: [] },
     get domains() {
       return site.ops.domains.rows.map((d, i) => ({ name: d.name, proxied: i === 0 && site.id === 101 }))
     },

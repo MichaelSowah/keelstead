@@ -34,7 +34,7 @@ export function sftp(site, s) {
         changed = !!publicKey
       pending(this, () => {
         if (wrong) {
-          this.error = 'Check your password and enter the key again.'
+          this.error = 'Check your operator password and try again.'
           return
         }
         const row = this.rows.find((r) => r.username === username)

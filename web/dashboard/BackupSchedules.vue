@@ -1,7 +1,9 @@
 <script setup>
+import { vFocusFirst } from './focusFirst.js'
 import { computed, ref, watch } from 'vue'
 import { estimate, passwordNeeded, formatSize } from './retention.js'
 import { submitted } from './access.js'
+import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 const props = defineProps({ model: Object, sample: Boolean })
@@ -18,7 +20,10 @@ const invalidMinute = computed(
   () => hourly.value && (!Number.isInteger(d.value.minute) || d.value.minute < 0 || d.value.minute > 59)
 )
 const invalid = computed(
-  () => invalidMinute.value || (d.value.status === 'Enabled' && (cost.value.over || cost.value.space))
+  () =>
+    (props.model.locked && (d.value.frequency !== 'Daily' || d.value.retention !== 0)) ||
+    invalidMinute.value ||
+    (d.value.status === 'Enabled' && (cost.value.over || cost.value.space))
 )
 const retentionName = (n) => (n ? n + ' days' : 'Manual')
 const timeOf = (row) =>
@@ -32,8 +37,8 @@ function edit(remove = false) {
     ? null
     : {
         frequency: 'Daily',
-        time: '02:00',
-        minute: 0,
+        time: '',
+        minute: '',
         weekday: 'Monday',
         retention: 0,
         destination: 'Local',
@@ -61,6 +66,7 @@ function send(e) {
     <p v-if="model.loading" role="status">Reading the schedule…</p>
     <p v-else-if="model.readError" role="alert" class="red">{{ model.readError }}</p>
     <template v-else>
+      <LockNotice :model="model" />
       <div class="between wrap" v-if="!d">
         <div>
           <strong>{{ model.scope }}</strong>
@@ -78,15 +84,21 @@ function send(e) {
         </div>
       </div>
       <p role="status" v-if="model.done && !removing">{{ model.done }}</p>
-      <form v-if="d" @submit.prevent="send" @keydown.esc="!model.busy && (d = null)" autocomplete="off">
+      <form
+        v-if="d"
+        v-focus-first
+        @submit.prevent="send"
+        @keydown.esc="!model.busy && (d = null)"
+        autocomplete="off"
+      >
         <h3>{{ model.scope }} · Backup schedule</h3>
         <fieldset :disabled="model.busy">
           <div class="taskGrid">
             <label class="taskField"
               >Frequency<select class="taskInput" v-model="d.frequency">
-                <option>Hourly</option>
+                <option :disabled="!!model.locked">Hourly</option>
                 <option>Daily</option>
-                <option>Weekly</option>
+                <option :disabled="!!model.locked">Weekly</option>
               </select></label
             >
             <label v-if="weekly" class="taskField"
@@ -123,7 +135,12 @@ function send(e) {
             /></label>
             <label class="taskField"
               >Retention<select v-model="d.retention" class="taskInput" aria-label="Retention">
-                <option v-for="n in [0, 7, 14, 30, 90]" :key="n" :value="n" :disabled="weekly && n === 7">
+                <option
+                  v-for="n in [0, 7, 14, 30, 90]"
+                  :key="n"
+                  :value="n"
+                  :disabled="(!!model.locked && n !== 0) || (weekly && n === 7)"
+                >
                   {{ retentionName(n) }}
                 </option>
               </select>
@@ -197,7 +214,7 @@ function send(e) {
         @close="removing = false"
       >
         <p>Stop scheduled backups for {{ model.scope }}? Existing backups stay.</p>
-        <OperatorFields v-if="original?.status === 'Enabled'" :sample="sample" /> </TaskDialog
+        <OperatorFields :sample="sample" /> </TaskDialog
     ></template>
   </div>
 </template>

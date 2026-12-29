@@ -126,8 +126,9 @@ export function createModel(source) {
   }
   function closePanel() {
     const m = modal.value
-    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
-    if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
+    if (['application', 'deployment','inspect'].includes(m?.kind) && m.sending) return
+    if (m?.kind==='conflict') return m.choose('Skip',false)
+    if (m?.kind === 'inspect' && m.editing && (m.file.body !== m.values.content || m.draft != null)) {
       m.exit = true
       return
     }
@@ -145,9 +146,28 @@ export function createModel(source) {
   function form(title, fields, values, run, label = 'Save changes', text = '') {
     open({ title, fields: editorFields(...fields), values: snapshot(values), kind: 'form', run, label, text })
   }
-  function submit() {
+  async function saveFile(m, asCopy) {
+    if (m.sending || !m.editing || m.locked) return
+    m.sending = true
+    m.error = ''
+    m.exit = false
+    try {
+      const result = await m.save({content: m.values.content, original:m.original, asCopy})
+      if (result?.error) {
+        m.error=result.error
+        m.conflict=!!result.conflict
+      } else if (result?.saved && modal.value===m) dismiss()
+      else m.error='Could not confirm the save. Your edits are still here.'
+    } catch {
+      m.error='Could not save the file. Your edits are still here.'
+    } finally {
+      m.sending=false
+    }
+  }
+  function submit(action) {
     const m = modal.value
     if (!m) return
+    if (m.kind==='inspect') return saveFile(m,action==='copy')
     if (m.match && m.values.confirm !== m.match) {
       m.error = 'Enter ' + m.match + ' to confirm.'
       return
@@ -1020,6 +1040,7 @@ export function createModel(source) {
   }
   const fsUI = reactive({
     picking: false,
+    limit: 200,
     dir: 1,
     query: '',
     checked: [],

@@ -1,8 +1,21 @@
 <script>
-const amount = (n) => Math.round(n / 10000) / 100
+function amount(job) {
+  const [scale, unit] = job.bytes >= 1000000 ? [1000000, 'MB'] : job.bytes >= 1000 ? [1000, 'KB'] : [1, 'B']
+  const format = (n) => (scale === 1 ? Math.floor(n) : Math.round((n * 100) / scale) / 100)
+  return format((job.bytes * job.progress) / 100) + ' of ' + format(job.bytes) + ' ' + unit
+}
+import PickerFolders from './PickerFolders.vue'
 import { useDashboard } from './context.js'
 export default {
+  components: { PickerFolders },
   setup: useDashboard,
+  computed: {
+    pickerRows() {
+      return this.fm.list
+        .filter((x) => x.kind === 'folder')
+        .map((f) => ({ id: f.id, name: f.name, path: this.fm.full(f) }))
+    }
+  },
   methods: {
     amount,
     pick(e) {
@@ -32,16 +45,17 @@ export default {
         >
       </div>
       <div class="banner" role="status" v-if="fm.busy">{{ fm.busy }}</div>
+      <UButton
+        v-if="fm.transfers.some((job) => job.state !== 'running')"
+        class="link pad"
+        variant="link"
+        @click="fm.clearFinished()"
+        >Clear finished</UButton
+      >
       <div class="between wrap pad" v-for="job in fm.transfers" :key="job.id">
         <div class="grow" style="overflow-wrap: anywhere; min-width: 0">
           <strong>{{ job.name }}</strong> ·
-          {{
-            job.state === 'running'
-              ? job.bytes
-                ? amount((job.bytes * job.progress) / 100) + ' of ' + amount(job.bytes) + ' MB'
-                : job.progress + '%'
-              : job.state
-          }}
+          {{ job.state === 'running' ? (job.bytes ? amount(job) : job.progress + '%') : job.state }}
           <div
             v-if="job.state === 'running'"
             role="progressbar"
@@ -88,7 +102,9 @@ export default {
             <Icon name="chevron-right" :size="14" />
             <UButton variant="link" color="neutral" @click="fm.visit(x.id)">{{ x.name }}</UButton>
           </template>
-          <span v-if="!fm.dir">/ {{ fsUI.dir === 'star' ? 'Starred' : 'Trash' }}</span>
+          <span v-if="['star', 'trash'].includes(fsUI.dir)"
+            >/ {{ fsUI.dir === 'star' ? 'Starred' : 'Trash' }}</span
+          >
         </div>
         <div class="row wrap controls">
           <label class="find">
@@ -170,27 +186,14 @@ export default {
           </div>
         </div>
         <div class="pane">
-          <div v-if="fsUI.picking" class="pickerFolders">
-            <UButton variant="link" color="neutral" v-if="fm.dir.parent" @click="fm.visit(fm.dir.parent)">
-              <Icon name="corner-left-up" />
-              Parent folder
-            </UButton>
-            <UButton
-              variant="link"
-              color="neutral"
-              v-for="f in fm.list.filter((x) => x.kind === 'folder')"
-              :key="f.id"
-              @click="fm.visit(f.id)"
-            >
-              <Icon name="folder" />
-              {{ f.name }}
-              <small v-if="fsUI.query">{{ fm.full(f) }}</small>
-              <Icon name="chevron-right" :size="15" />
-            </UButton>
-            <div class="empty" v-if="!fm.list.some((x) => x.kind === 'folder')">
-              {{ fsUI.query ? 'No matching folders.' : 'No subfolders in this directory.' }}
-            </div>
-          </div>
+          <PickerFolders
+            v-if="fsUI.picking"
+            :location="fsUI.dir"
+            :parent="fm.dir.parent"
+            :query="fsUI.query"
+            :rows="pickerRows"
+            @visit="fm.visit($event)"
+          />
           <template v-else>
             <div v-if="fsUI.dir === 'trash'" class="between wrap readonly">
               Files stay here for 30 days.<UButton
@@ -233,13 +236,13 @@ export default {
                   variant="link"
                   color="neutral"
                   :disabled="!!fm.busy || !fm.places.length"
-                  @click="fm.compress"
+                  @click="fm.compress()"
                   >Compress</UButton
                 >
                 <template v-if="fm.modifiable">
                   <UButton variant="link" color="neutral" @click="fm.transfer(false)">Move</UButton>
-                  <UButton variant="link" color="neutral" @click="fm.changeMode">Permissions</UButton>
-                  <UButton variant="link" color="neutral" class="red" @click="fm.trash"
+                  <UButton variant="link" color="neutral" @click="fm.changeMode()">Permissions</UButton>
+                  <UButton variant="link" color="neutral" class="red" @click="fm.trash()"
                     >Move to trash</UButton
                   >
                 </template>
@@ -358,7 +361,8 @@ export default {
               }}
             </div>
             <div class="filefoot between">
-              <span>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
+              <span v-if="fm.more">Showing the first {{ fm.list.length }} items</span>
+              <span v-else>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
               <span>
                 {{
                   fm.write

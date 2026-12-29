@@ -16,7 +16,7 @@ test('hourly thinning, weekly floor, manual growth and space before deletion', (
     null
   )
   assert.equal(estimate({ frequency: 'Daily', retention: 0 }, { ...stats, scheduled: 5 }).copies, 6)
-  assert.equal(estimate({ frequency: 'Daily', retention: 30 }, { ...stats, freeBytes: 289 }).space, true)
+  assert.equal(estimate({ frequency: 'Daily', retention: 30 }, { ...stats, freeBytes: 299 }).space, true)
 })
 test('schedule passwords cover enabling or shortening retention and reductions in protection', () => {
   assert.ok(passwordNeeded({ retention: 7 }))

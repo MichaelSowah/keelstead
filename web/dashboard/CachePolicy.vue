@@ -10,7 +10,8 @@ const mode = ref(''),
   paths = ref('')
 const choices = ['Off', '1 hour', '1 day', '1 week', '1 month', '1 year']
 const hasCommand = computed(
-  () => props.model?.saved.engine === 'Application' && !!props.model.saved.command?.text
+  () =>
+    props.model?.container && props.model.saved?.engine === 'Application' && !!props.model.saved.command?.text
 )
 const excluded = computed(() =>
   paths.value
@@ -24,10 +25,11 @@ const invalid = computed(() =>
     : ''
 )
 const badCommand = computed(() => draft.value?.engine === 'Application' && lineError(draft.value.command, 30))
-function open(name) {
+function open(name, add = false) {
   emit('reset')
   mode.value = name
   draft.value = { ...props.model.saved, command: { ...props.model.saved.command } }
+  if (add) draft.value.engine = 'Application'
   paths.value = draft.value.excluded.join('\n')
 }
 function send() {
@@ -90,6 +92,9 @@ function send() {
       @close="mode = ''"
       @submit="send"
     >
+      <template #result>
+        <pre v-if="model.output">{{ model.output }}</pre>
+      </template>
       <template v-if="mode === 'Purge cache'">
         <label class="taskField"
           >Scope<select class="taskInput">
@@ -100,7 +105,8 @@ function send() {
         >
         <p>Does not empty your visitors' browsers or Cloudflare.</p>
         <pre v-if="hasCommand">{{ model.saved.command.text }}</pre>
-        <UButton v-else variant="link" class="link" @click="open('Edit cache policy')"
+        <p v-else-if="!model.container">This site has no application container to run a clear command.</p>
+        <UButton v-else variant="link" class="link" @click="open('Edit cache policy', true)"
           >Add a clear command</UButton
         >
         <pre v-if="model.output" role="status">{{ model.output }}</pre>
