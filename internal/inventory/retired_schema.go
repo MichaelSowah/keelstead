@@ -24,6 +24,10 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"visitor_names":       {35, "delete", "site_id=sites.id", site},
+		"sftp_accounts":       {35, "delete", "site_id=sites.id", site},
+		"backup_schedules":    {35, "delete", "site_id=sites.id", site},
+		"trash":               {35, "delete", "site_id=sites.id", site},
 		"ci_keys":             {34, "delete", "site_id=sites.id", site},
 		"ci_commands":         {34, "delete", "site_id=sites.id", site},
 		"ci_files":            {34, "delete", "site_id=sites.id job_id=candidates.job_id", site},

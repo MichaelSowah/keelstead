@@ -115,6 +115,11 @@ func (s *Store) Archive(p Retirement) error {
 			return err
 		}
 	}
+	if v >= ProtectionSchemaVersion {
+		if err = retireProtection(tx, p.SiteID); err != nil {
+			return err
+		}
+	}
 	if err = change(tx, "INSERT INTO archived_sites(site_id,domain,job_id) VALUES(?,?,?)", p.SiteID, p.Domain, p.ID); err != nil {
 		return err
 	}

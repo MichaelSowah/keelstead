@@ -667,6 +667,10 @@ def upgrade():
         saved_data(34)
         expect('before.test', (200, 'before web'))
         ok('schema 34 keeps the sites')
+    if (LAB / 'schema-35').exists():
+        saved_data(35)
+        expect('before.test', (200, 'before web'))
+        ok('schema 35 keeps the sites')
     return site
 
 
@@ -690,7 +694,7 @@ def archives():
 
 
 # A new installation starts with it.
-NEWEST = 34
+NEWEST = 35
 
 
 def first_inventory(recipient):

@@ -124,9 +124,10 @@ class Console(Browser):
         assert not token or token not in json.dumps(plan), 'the review shows the token'
         key = str(uuid.uuid4())
         if plan['requires']:
-            assert plan['requires'] == ['password', 'code'], plan
+            on = self.call('GET', 'session')[1]['twoFactor']
+            assert plan['requires'] == ['password', 'code'][:1 + on], plan
             status, reply = self.call('POST', 'reauth', {'environmentId': plan['serverId'], 'operation': 'credential-' + op, 'planDigest': plan['planDigest'],
-                                                         'password': self.password, 'code': self.code()}, key)
+                                                         'password': self.password, **({'code': self.code()} if on else {})}, key)
             assert status == 204, (status, reply)
         draft = {'draftId': plan['draftId']} if token else {}
         status, reply = self.call('POST', path, {**fields, **draft, 'expectedRevision': 0, 'planDigest': plan['planDigest']}, key)
@@ -310,7 +311,7 @@ def in_files(values):
     return files_read
 
 
-def begin(new=True, schema=34):
+def begin(new=True, schema=35):
     """A server with the programs in the lab folder, and both registries."""
     if new:
         # The labs of setup.py stop the first start at every moment.

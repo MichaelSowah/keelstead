@@ -73,8 +73,9 @@ const schema31Hash = "adaf7c8f1cc7a418bac302000a2cdb92a0f8b9ccf331f99e770889df0d
 const schema32Hash = "41d3f73541a5a13ced975491819f15c8b5e0128db2946d9176374db705bf41be"
 const schema33Hash = "b599ed2dcb14774cdc71bd2955636e5c04988847302ddb70e615aeff46ff99de"
 const schema34Hash = "0f9eb1d4084fa079c7647d6a2c74fc894384fe640fa7bcdd36141bb77860a473"
+const schema35Hash = "5dafea3740c99e1a6425438dec46ac900ca813dcac5914406423b8d5c59d9a2d"
 
-var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash}
+var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash}
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
@@ -116,7 +117,7 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema}
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema, ProtectionSchemaVersion: protectionSchema}
 
 // These opt-in upgrades only add tables, then record the archive that can
 // undo them. Each accepts exactly the schema before it.

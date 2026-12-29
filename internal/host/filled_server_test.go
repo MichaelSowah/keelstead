@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -24,6 +25,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/vault"
 )
 
 // siteRows prints the rows of every table that names a site, by table.
@@ -69,8 +71,11 @@ func siteRows(t *testing.T, path, id string) map[string][]string {
 	return found
 }
 
-// What a site can have since v0.4.4, in the inventory and beside it.
+// What a site can have since v0.4.4, in the inventory and beside it. Schedules
+// and trash stay behind when a server is restored.
 var (
+	protectionRows = []string{"backup_schedules", "sftp_accounts", "trash", "visitor_names"}
+
 	addedRows    = []string{"certificate_names", "certificates", "command_sets", "command_steps", "cron_jobs", "cron_pauses", "release_commands", "route_edits", "routing_versions", "shown_commands", "site_names", "site_routing"}
 	activityRows = []string{"drafts", "outputs", "runs"}
 )
@@ -141,9 +146,50 @@ func fill(t *testing.T, m SiteManager, lab *routeLab, s site.Site) site.Site {
 		must(t, a.SaveOutput(step, s.ID, activity.Output{Body: []byte("cleared")}, time.Now()))
 		return a.SaveOutput(run.ID, s.ID, activity.Output{Body: []byte("sent")}, time.Now())
 	}))
+	protect(t, m, s)
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	return s
+}
+
+const visitorHash = "$2a$hash"
+
+// protect gives a site one row in every table of schema 35. The account has the
+// first part of the name of the site.
+func protect(t *testing.T, m SiteManager, s site.Site) {
+	t.Helper()
+	account, _, _ := strings.Cut(s.Domain, ".")
+	key := read(t, m.host.key())
+	scope := vault.Scope{Site: s.ID, Environment: s.EnvironmentName, Name: "visitor/client"}
+	hash, err := vault.SealVersion(key, scope, []byte(visitorHash), m.host.keyVersion())
+	must(t, err)
+	db, err := sql.Open("sqlite", m.host.database())
+	must(t, err)
+	defer db.Close()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{"INSERT INTO secrets VALUES(?,?,?,?,?,?)", []any{scope.Site, scope.Environment, scope.Name, hash.Version, hash.Nonce, hash.Ciphertext}},
+		{"INSERT INTO visitor_names(site_id,name) VALUES(?,'client')", []any{s.ID}},
+		{"INSERT INTO sftp_accounts(name,site_id,uid,public_key,enabled) SELECT ?,?,2000+count(*),'ssh-ed25519 AAAA',1 FROM sftp_accounts", []any{account, s.ID}},
+		{"INSERT INTO backup_schedules(site_id,kind,keep_days) VALUES(?,'hourly',7)", []any{s.ID}},
+		{"INSERT INTO trash(id,site_id,place,path,directory,size,reason,state) VALUES(?,?,'',x'610aff',0,3,'deleted','kept')", []any{uuid.NewString(), s.ID}},
+	} {
+		if _, err = db.Exec(q.sql, q.args...); err != nil {
+			t.Fatal(err, q.sql)
+		}
+	}
+}
+
+func openVisitor(t *testing.T, m SiteManager, s site.Site) string {
+	t.Helper()
+	var hash []byte
+	must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (err error) {
+		hash, err = db.Secret(read(t, m.host.key()), vault.Scope{Site: s.ID, Environment: s.EnvironmentName, Name: "visitor/client"})
+		return err
+	}))
+	return string(hash)
 }
 
 func (m SiteManager) filled(t *testing.T, id string) (inv, act map[string][]string) {
@@ -152,7 +198,7 @@ func (m SiteManager) filled(t *testing.T, id string) (inv, act map[string][]stri
 	if got := slices.Collect(maps.Keys(act)); len(got) != len(activityRows) {
 		t.Fatal("not filled", got)
 	}
-	for _, name := range addedRows {
+	for _, name := range slices.Concat(addedRows, protectionRows) {
 		if len(inv[name]) == 0 {
 			t.Fatal("not filled", name)
 		}
@@ -164,8 +210,9 @@ func (m SiteManager) filled(t *testing.T, id string) (inv, act map[string][]stri
 }
 
 // filledCopy restores a filled site under another name. It has everything, but
-// nothing of it works before somebody approves it.
-func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path string, original site.Site) {
+// nothing of it works before somebody approves it. An SFTP account whose name is
+// taken here is left out.
+func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path string, original site.Site, taken string) {
 	t.Helper()
 	before := siteRows(t, m.host.database(), original.ID)
 	var plan ImportPlan
@@ -181,6 +228,13 @@ func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path st
 	}
 	if w := m.waitingNames(t, s); len(w.Names) != 1 || len(w.Certificates) != 1 {
 		t.Fatalf("%+v", w)
+	}
+	rows, accounts := siteRows(t, m.host.database(), s.ID), 1
+	if taken != "" {
+		accounts = 0
+	}
+	if strings.Join(plan.Accounts, " ") != taken || len(rows["sftp_accounts"]) != accounts || openVisitor(t, m, s) != visitorHash || len(rows["backup_schedules"])+len(rows["trash"]) != 0 {
+		t.Fatal(plan.Accounts, rows)
 	}
 	commands, err := m.ManagementCommands(t.Context(), s.ID)
 	must(t, err)
@@ -226,7 +280,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34} {
+	for _, schema := range []int{31, 32, 33, 34, 35} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -255,6 +309,9 @@ func TestFilledServer(t *testing.T) {
 			t.Errorf("%s: %d rows restored of %d", name, len(restored[name]), len(inv[name]))
 		}
 	}
+	if len(restored["visitor_names"]) != 1 || len(restored["sftp_accounts"]) != 1 || len(restored["backup_schedules"])+len(restored["trash"]) != 0 || openVisitor(t, target, shop) != visitorHash {
+		t.Error("restored protection:", restored)
+	}
 	must(t, target.withInventory(false, func(db *inventory.Store, _ inventory.Server) error {
 		s, err := db.ActiveEnvironment(t.Context(), shop.ID)
 		if err != nil {
@@ -269,10 +326,15 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 33)
+	empty, _, _ := deploymentLabKey(t, 35)
 	empty.connect = m.connect
-	for _, server := range []SiteManager{target, empty} {
-		server.filledCopy(t, m, one.ID, path, shop)
+	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
+		server.filledCopy(t, m, one.ID, path, shop, account)
+	}
+	older, _, _ := deploymentLabKey(t, 34)
+	older.connect = m.connect
+	if _, err = older.RestoreSite(t.Context(), one.ID, path, "copy.test", "", bytes.NewReader(read(t, m.host.key()))); !errors.Is(err, inventory.ErrProtectionSchema) || !strings.Contains(err.Error(), "--to=35 first") {
+		t.Fatal(err)
 	}
 
 	must(t, m.Delete(t.Context(), shop.Domain, Confirmation(shop)))
