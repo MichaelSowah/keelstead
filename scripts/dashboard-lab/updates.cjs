@@ -268,6 +268,10 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   assert.deepEqual(seen[0],seen[1])
 
   // A lost request with migrations asks for no password again, on any field.
+  // An earlier update of this site can still run. Deploy waits for its end, so
+  // a click at the moment when the page learns of it would do nothing.
+  await open(0)
+  while (await p.evaluate(async path => (await (await fetch(path)).json()).items.some(j => ['queued','waiting','running'].includes(j.state)),'/api/v1'+site+'/activity')) await p.waitForTimeout(100)
   await form(0)
   await image.fill(repo+'@'+digest)
   await migrate.click()
