@@ -35,7 +35,7 @@ func earlierSite(t *testing.T, s *Store, server, domain string) site.Site {
 func TestNewSiteRouting(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	r := rows{t, s}
-	want := &site.Route{Rules: site.NewRouting()}
+	want := &site.Route{Rules: site.NewRouting(false)}
 	shop := approvedSite(t, s, old.ServerID, "shop.test")
 	private, err := s.RegisterPrivate(old.ServerID, site.Spec{Domain: site.NewPreviewHost(), Type: "php", Port: 80, Health: "/"})
 	workerCheck(t, err)
@@ -146,6 +146,21 @@ func TestImportedRouting(t *testing.T) {
 	}
 }
 
+func TestErrorLogs(t *testing.T) {
+	s, _, old := setupFixture(t, 35)
+	r := rows{t, s}
+	both := r.edit(approvedSite(t, s, old.ServerID, "both.test"), &site.Route{Rules: &site.Routing{Format: 2, Logs: &site.AccessLog{Format: "json", Days: 7}, Errors: &site.ErrorLog{Days: 3}}})
+	only := r.edit(approvedSite(t, s, old.ServerID, "only.test"), &site.Route{Rules: &site.Routing{Format: 2, Errors: &site.ErrorLog{Days: 5}}})
+	r.edit(only, &site.Route{Rules: routing(1)})
+	list, err := s.SiteLogs()
+	workerCheck(t, err)
+	for _, l := range []SiteLogs{{both.ID, false, 7, true}, {both.ID, true, 3, true}, {only.ID, true, 5, false}} {
+		if !slices.Contains(list, l) {
+			t.Errorf("no %+v in %+v", l, list)
+		}
+	}
+}
+
 func TestAccessLogs(t *testing.T) {
 	s, _, old := setupFixture(t, 32)
 	r := rows{t, s}
@@ -159,9 +174,9 @@ func TestAccessLogs(t *testing.T) {
 	r.edit(off, &site.Route{Rules: routing(1)})
 	r.edit(none, &site.Route{Rules: routing(1)})
 	r.must("UPDATE sites SET domain='@'||id WHERE id=?", gone.ID)
-	list, err := s.AccessLogs()
+	list, err := s.SiteLogs()
 	workerCheck(t, err)
-	want := []SiteLogs{{on.ID, 7, true}, {off.ID, 7, false}, {gone.ID, 8, false}}
+	want := []SiteLogs{{on.ID, false, 7, true}, {off.ID, false, 7, false}, {gone.ID, false, 8, false}}
 	for _, l := range want {
 		if !slices.Contains(list, l) {
 			t.Errorf("no %+v in %+v", l, list)

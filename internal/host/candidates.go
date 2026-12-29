@@ -428,7 +428,7 @@ func waitsForOperator(db *inventory.Store, c site.Candidate) (bool, error) {
 // With the writer lock held and no route change pending, any incomplete
 // launch is abandoned. Only ordinary ready candidates are operator checkpoints.
 func (m SiteManager) reconcileCandidates(db *inventory.Store, h inventory.Server, busy ticketScope) error {
-	if err := m.sweepCertificates(db); err != nil {
+	if err := m.sweepRouteFiles(db); err != nil {
 		return err
 	}
 	items, err := db.Sites()

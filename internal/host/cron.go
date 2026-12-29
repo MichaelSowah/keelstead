@@ -228,7 +228,7 @@ func (m SiteManager) tryCron(ctx context.Context, r activity.Run) (_ activity.Ru
 
 // cronTarget reads what a run needs. The version that is online runs it.
 func cronTarget(db *inventory.Store, r activity.Run) (s site.Site, run engine.CommandRun, j inventory.CronJob, err error) {
-	if j, err = db.CronJob(r.Site, r.Job); err != nil {
+	if j, err = siteJob(db, r.Site, r.Job); err != nil {
 		return
 	}
 	if !j.Approved {
@@ -488,7 +488,7 @@ func (m SiteManager) stopRun(ctx context.Context, d commandRunner, s site.Site, 
 // the change is repaired. See releasePauses.
 func (m SiteManager) pauseCron(ctx context.Context, db *inventory.Store, s site.Site) error {
 	jobs, err := db.CronJobs(s.ID)
-	if err != nil || len(jobs) == 0 {
+	if err != nil || len(jobs) == 0 && clearOf(s) == nil {
 		return err
 	}
 	if err = db.PauseCron(s.ID); err != nil {
@@ -516,7 +516,7 @@ func (m SiteManager) pauseCron(ctx context.Context, db *inventory.Store, s site.
 			all.Wait()
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(errJobRunning, errors.New("a cron job of this site still runs; wait for it or stop it, then try again"), err)
+			return errors.Join(errJobRunning, errors.New("a cron job or the clear command of this site still runs; wait for it or stop it, then try again"), err)
 		}
 		if err = sleep(ctx, min(cronPoll, 250*time.Millisecond)); err != nil {
 			return err

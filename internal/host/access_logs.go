@@ -22,9 +22,9 @@ import (
 	"github.com/keelstead/keelstead/internal/routing"
 )
 
-// Caddy writes the access logs and removes a full file when it is too old. It
-// does nothing for a file that never gets full, for a log that was turned off
-// and for a site that is gone. That is done here. An access log has the
+// Caddy writes the access logs and the error logs and removes a full file when
+// it is too old. It does nothing for a file that never gets full, for a log that
+// was turned off and for a site that is gone. That is done here. Both have the
 // addresses of visitors, so nothing may stay longer than the site says.
 
 // accessLogs is the folder of Caddy's package. Caddy itself writes there as
@@ -36,8 +36,9 @@ func (l layout) accessLogs() string {
 	return filepath.Join(l.logs, "caddy")
 }
 
-// The second part is the time that Caddy adds to a full file.
-var accessLogName = regexp.MustCompile(`^keelstead-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(-[0-9A-Za-z.:-]+)?\.log(?:\.gz)?$`)
+// The first part says that it is an error log, and the last one is the time that
+// Caddy adds to a full file.
+var accessLogName = regexp.MustCompile(`^keelstead-(errors-)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(-[0-9A-Za-z.:-]+)?\.log(?:\.gz)?$`)
 
 // logCleaner works in one open folder. It never follows a link out of it.
 type logCleaner struct {
@@ -81,9 +82,9 @@ func (c *logCleaner) removeOld(sites []inventory.SiteLogs) error {
 	names, err := c.names()
 	for _, name := range names {
 		part := accessLogName.FindStringSubmatch(name)
-		at := slices.IndexFunc(sites, func(s inventory.SiteLogs) bool { return s.SiteID == part[1] })
+		at := slices.IndexFunc(sites, func(s inventory.SiteLogs) bool { return s.SiteID == part[2] && s.Errors == (part[1] != "") })
 		if at >= 0 {
-			if sites[at].Writing && part[2] == "" {
+			if sites[at].Writing && part[3] == "" {
 				continue
 			}
 			var st unix.Stat_t
@@ -108,11 +109,18 @@ func (c *logCleaner) cutoff(s inventory.SiteLogs) time.Time { return c.now.AddDa
 func (c *logCleaner) removeSite(id string) error {
 	names, err := c.names()
 	for _, name := range names {
-		if accessLogName.FindStringSubmatch(name)[1] == id {
+		if accessLogName.FindStringSubmatch(name)[2] == id {
 			err = errors.Join(err, c.remove(name))
 		}
 	}
 	return err
+}
+
+func siteLog(id string, errors bool) string {
+	if errors {
+		return routing.ErrorLog(id)
+	}
+	return routing.AccessLog(id)
 }
 
 // blankOld overwrites the old lines at the start of the file in use with
@@ -120,7 +128,7 @@ func (c *logCleaner) removeSite(id string) error {
 // neither be replaced nor cut without losing a line. New lines only come at
 // its end. The size stays, at most 10 MiB.
 func (c *logCleaner) blankOld(s inventory.SiteLogs) error {
-	name := filepath.Base(routing.AccessLog(s.SiteID))
+	name := filepath.Base(siteLog(s.SiteID, s.Errors))
 	fd, err := unix.Openat(int(c.dir.Fd()), name, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
@@ -258,7 +266,7 @@ func (m SiteManager) cleanAccessLogs(ctx context.Context, owner uint32, now time
 			return err
 		}
 		var err error
-		if sites, err = db.AccessLogs(); err != nil {
+		if sites, err = db.SiteLogs(); err != nil {
 			return err
 		}
 		return c.removeOld(sites)

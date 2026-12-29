@@ -445,6 +445,8 @@ const BackupDeleted = "backup.deleted"
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"logs-export.all": true, "logs-export.application": true, "logs-export.access": true, "logs-export.errors": true,
+	"logs-export.caddy": true, "logs-export.worker": true, "logs-export.cron": true,
 	"host-backup.accepted": true, "host-backup.transition": true,
 	"site-backup-offsite.accepted": true, "site-backup-offsite.transition": true,
 	"host-verify.accepted": true, "host-verify.transition": true,
@@ -489,13 +491,16 @@ var AuditEvents = map[string]bool{
 	"cron-remove.accepted": true, "cron-remove.transition": true,
 	"cron-pause.accepted": true, "cron-pause.transition": true,
 	"cron-resume.accepted": true, "cron-resume.transition": true,
-	"cron.run": true, "cron.stop": true,
+	"cron.run": true, "cron.stop": true, "cache.purge": true,
 	"ci-allow.accepted": true, "ci-allow.transition": true,
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
 	"ci.install": true, "ci.remove": true, "ci.key": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
+	"protection-save.accepted": true, "protection-save.transition": true,
+	"cache-save.accepted": true, "cache-save.transition": true,
+	"cloudflare-accept.accepted": true, "cloudflare-accept.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
@@ -865,6 +870,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "server_settings"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/cloudflare" {
+		req.Action = CloudflareRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/ci" {
 		req.Action = CIKeysRead
 		return
@@ -894,7 +903,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

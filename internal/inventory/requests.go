@@ -144,7 +144,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "routing-apply" {
+		if op == "routing-apply" || op == "protection-save" || op == "cache-save" {
 			st, info, e := s.RoutingOutcome(id)
 			if e != nil {
 				return e
@@ -159,7 +159,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if (strings.HasPrefix(op, "credential-") || strings.HasPrefix(op, "access-")) && state == "failed" && result == "refused before changes" {
+		if (strings.HasPrefix(op, "credential-") || strings.HasPrefix(op, "access-") || op == "cloudflare-accept") && state == "failed" && result == "refused before changes" {
 			return s.finishRequest(id, state, result)
 		}
 		if op == "setup" || op == "setup-continue" {

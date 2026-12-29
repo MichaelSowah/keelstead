@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -37,8 +38,11 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
-	ssh      func() sshkeys.Service
-	address  func() string
+	// lookup asks DNS, and cloudflare answers in place of Cloudflare.
+	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
+	cloudflare http.RoundTripper
+	ssh        func() sshkeys.Service
+	address    func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that

@@ -77,7 +77,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || history
+	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -131,6 +131,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			return a.deny(ctx, "invalid"), nil
 		}
 		res, err = deploymentResponse(ctx, reader, r)
+	case management.ProtectionRead, management.CloudflareRead, management.CacheRead:
+		res, err = a.protectionRead(ctx, r)
 	case "routing", "routing_version":
 		if (r.Action == "routing_version") != (r.Revision != nil) || r.Revision != nil && !management.ValidRevision(*r.Revision) {
 			return a.deny(ctx, "invalid"), nil

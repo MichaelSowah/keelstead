@@ -54,10 +54,14 @@ func (c Caddy) groupID() (int, error) {
 	return caddyGroup()
 }
 
-// certificateFolder creates the folder on the first import. Afterwards it must
-// be exactly as it was made, or somebody else could read a key.
+// certificateFolder creates the folder on the first import.
 func (c Caddy) certificateFolder(gid int, create bool) error {
-	path := c.importedDir()
+	return c.caddyFolder(c.importedDir(), gid, create)
+}
+
+// caddyFolder creates a folder that only root and Caddy can read. Afterwards it
+// must be exactly as it was made, or somebody else could read a key.
+func (c Caddy) caddyFolder(path string, gid int, create bool) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) && create {
 		if err = c.targetDir(filepath.Dir(path), true); err != nil {
@@ -84,7 +88,7 @@ func (c Caddy) certificateFolder(gid int, create bool) error {
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode().Perm() != 0750 || int(st.Uid) != os.Geteuid() || int(st.Gid) != gid {
-		return errors.New("unexpected certificate folder owner or permissions")
+		return errors.New("unexpected owner or permissions of " + filepath.Base(path))
 	}
 	return nil
 }

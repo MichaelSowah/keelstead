@@ -124,6 +124,13 @@ type Selection struct {
 	Grace  int    `json:"graceSeconds,omitempty"`
 	// All settings of PHP. They restart the site and come alone.
 	PHP *site.PHPSettings `json:"php,omitempty"`
+	// The rules on visitors to save. Passwords are only in the body of a review,
+	// and Logins, their hashes, only in the review and sealed in the queue payload.
+	Protection *Protection       `json:"protection,omitempty"`
+	Passwords  []VisitorPassword `json:"-"`
+	Logins     []VisitorLogin    `json:"logins,omitempty"`
+	// The lifetime of files and the clear command to save.
+	Cache *CacheChange `json:"cache,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -315,7 +322,13 @@ type DeploymentPlan struct {
 	// needs the password then.
 	Loosens      []string `json:"loosens,omitempty"`
 	CurrentLines []string `json:"currentLines,omitempty"`
-	Lines        []string `json:"lines,omitempty"`
+	// NotProxied are names whose visitors Cloudflare only would refuse, because
+	// they do not lead to Cloudflare.
+	NotProxied []ProxiedName `json:"notProxied,omitempty"`
+	// The networks that a new list of Cloudflare adds and removes.
+	AddedNetworks   []string `json:"addedNetworks,omitempty"`
+	RemovedNetworks []string `json:"removedNetworks,omitempty"`
+	Lines           []string `json:"lines,omitempty"`
 	// The names of a change on the screen Domains, and an entered certificate.
 	Names       []NameReview       `json:"names,omitempty"`
 	Certificate *CertificateReview `json:"certificate,omitempty"`
@@ -387,7 +400,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op)
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op) || op == AcceptCloudflare
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -422,10 +435,15 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, p.Migrate
 	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
 		domain = false
-	case RoutingApply:
+	case RoutingApply, SaveProtection:
 		domain, password = false, len(p.Loosens) > 0
+	case AcceptCloudflare:
+		domain, password = false, len(p.AddedNetworks) > 0
 	case SaveFolders:
 		domain, password = false, false
+	case SaveCache:
+		// Row 82, and the password approves a command that is new or changed.
+		domain, password = false, len(p.Commands) > 0
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -472,7 +490,7 @@ func DeploymentAction(op string) bool {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveProtection, SaveCache, AcceptCloudflare, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -569,6 +587,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	}
 	if op == SaveSource {
 		in, _, ok = parseSourceSave(preview, raw)
+		return in, ok
+	}
+	if op == SaveProtection {
+		in, _, ok = parseProtection(preview, raw)
+		return in, ok
+	}
+	if op == SaveCache {
+		in, _, ok = parseCache(preview, raw)
 		return in, ok
 	}
 	if NameAction(op) {
@@ -679,6 +705,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case CICommandsOn:
 		ok = true
 	case "uploads-enable":
+		ok = true
+	case AcceptCloudflare:
 		ok = true
 	case RoutingApply:
 		ok = take("draft") && in.RoutingDraft > 0
@@ -802,7 +830,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

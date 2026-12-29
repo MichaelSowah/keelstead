@@ -55,6 +55,8 @@ type siteRouting struct {
 	ready  bool
 	// upgrade is the command to run before the settings of v0.4.7 can be saved.
 	upgrade string
+	// names may enter with a password.
+	names []inventory.Visitor
 }
 
 func readRouting(db *inventory.Store, s site.Site) (r siteRouting, err error) {
@@ -75,6 +77,9 @@ func readRouting(db *inventory.Store, s site.Site) (r siteRouting, err error) {
 	if r.code, err = db.RedirectCode(s.ID); err != nil {
 		return r, err
 	}
+	if r.names, err = db.Visitors(s.ID); err != nil {
+		return r, err
+	}
 	r.active = management.RoutingOf(rulesOf(s.Route), r.code, s.Type)
 	return r, nil
 }
@@ -92,6 +97,12 @@ func (r siteRouting) with(rules *site.Routing, code int) *site.Route {
 	next := site.Route{Rules: rules}
 	if now := r.site.Route; now != nil {
 		next.Names, next.Certificates = now.Names, now.Certificates
+		// The clear command belongs to the page Cache, and stays too.
+		var clear *site.ClearCommand
+		if now.Rules != nil {
+			clear = now.Rules.Clear
+		}
+		next.Rules = clearedBy(rules, clear)
 	}
 	next.Code = code
 	return next.Clean()
@@ -131,6 +142,10 @@ func (r siteRouting) checked(d management.RoutingDocument) (*site.Route, int, er
 	}
 	if err != nil {
 		return nil, 0, err
+	}
+	if rules.Login != nil && len(r.names) == 0 {
+		// Nobody could enter. An earlier version never brings a name back.
+		return nil, 0, &management.RoutingError{Code: "names_required", Field: "basicAuth"}
 	}
 	return r.with(rules, code), code, nil
 }
@@ -351,27 +366,13 @@ func (m SiteManager) routingPlan(ctx context.Context, db *inventory.Store, s sit
 	}
 	if in.ReviewedPlan == "" && p.Reload {
 		// Later the file is checked again, right before it is used.
-		if err = m.tryRoute(ctx, after); err != nil {
+		if err = m.tryRoute(ctx, db, next, inventory.VisitorChange{All: true}, after); err != nil {
 			return p, err
 		}
 	}
 	b.Action = ""
 	p.Plan = planHash("routing/v1", b, p, s.Spec, s.Route, change.route, change.code, s.Mode, s.Private)
 	return p, nil
-}
-
-func (m SiteManager) tryRoute(ctx context.Context, to routing.Config) error {
-	caddy, ok := m.router.(routeTrier)
-	if !ok {
-		return errors.New("this router cannot check a configuration")
-	}
-	ctx, cancel := context.WithTimeout(ctx, checkWait)
-	defer cancel()
-	err := caddy.Try(ctx, to)
-	if errors.Is(err, routing.ErrRejected) {
-		return routeFailed
-	}
-	return err
 }
 
 // draftedChange is a draft that can be applied.
@@ -443,6 +444,10 @@ func (m SiteManager) applySettings(ctx context.Context, db *inventory.Store, s s
 // uncertain change took effect.
 func (m SiteManager) routingRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	err := m.applyDraft(ctx, r.Domain, r.Selection.RoutingDraft)
+	return routingResult(db, r, err)
+}
+
+func routingResult(db *inventory.Store, r agent.Request, err error) agent.Result {
 	if err == nil {
 		return agent.Result{State: agent.Success, Info: "complete"}
 	}

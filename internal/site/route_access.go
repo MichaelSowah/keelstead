@@ -16,7 +16,14 @@ const (
 	MaxAccessRules = 100
 	MaxExceptions  = 50
 	MaxOpenPaths   = 50
+	// MaxVisitors is how many names for basic authentication a site has.
+	MaxVisitors = 10
 )
+
+var visitorName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
+
+// ValidVisitor reports whether a name can be one for basic authentication.
+func ValidVisitor(name string) bool { return visitorName.MatchString(name) }
 
 // AccessRule allows or refuses one address, network or bot. Type is "address",
 // "network" or "bot", and Action is "allow" or "deny". The match of a bot is a
@@ -46,6 +53,13 @@ type AssetCache struct {
 	Except   []string `json:"except,omitempty"`
 }
 
+// ClearCommand empties the cache of the application itself. Somebody approved its
+// text with the password. After a restore of the site nobody has.
+type ClearCommand struct {
+	Command
+	Approved bool `json:"approved,omitempty"`
+}
+
 // Current returns the settings in the oldest format that can hold them. So the
 // same settings have one form, and those of v0.4.6 stay readable for it.
 func (r Routing) Current() Routing {
@@ -61,7 +75,7 @@ func (r Routing) Current() Routing {
 
 // connected are the settings of format 2 that reach the Caddyfile. The part that
 // writes a setting there adds its name.
-var connected = map[string]bool{}
+var connected = map[string]bool{"accessRules": true, "ipExceptions": true, "cloudflareOnly": true, "botFilter": true, "basicAuth": true, "errors": true, "assetCache": true, "cache": true, "clearCommand": true}
 
 // Unconnected names the settings in use that nothing puts into the Caddyfile
 // yet. Whoever applies or writes settings must refuse them, or somebody would
@@ -78,7 +92,7 @@ func (r Routing) Added() (out []string) {
 		used bool
 	}{
 		{"accessRules", len(r.Access) > 0}, {"ipExceptions", len(r.Exceptions) > 0}, {"cloudflareOnly", r.CloudflareOnly}, {"botFilter", r.BotFilter},
-		{"basicAuth", r.Login != nil}, {"errors", r.Errors != nil}, {"assetCache", r.Assets != nil}, {"cache", r.CachePolicy != ""},
+		{"basicAuth", r.Login != nil}, {"errors", r.Errors != nil}, {"assetCache", r.Assets != nil}, {"cache", r.CachePolicy != ""}, {"clearCommand", r.Clear != nil},
 	} {
 		if s.used {
 			out = append(out, s.name)
@@ -143,6 +157,9 @@ func (r Routing) validateNew() error {
 	}
 	if !slices.Contains([]string{"", "no-store", "revalidate", "private"}, r.CachePolicy) {
 		return errors.New("choose a supported cache policy")
+	}
+	if r.Clear != nil {
+		return (CommandSet{Commands: []Command{r.Clear.Command}}).Valid()
 	}
 	return nil
 }

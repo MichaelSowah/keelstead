@@ -219,6 +219,11 @@ func (m SiteManager) forgetJobs(db *inventory.Store, siteID string) error {
 	if err != nil || !m.host.hasActivity() {
 		return err
 	}
+	if j, e := siteJob(db, siteID, management.PurgeJob(siteID)); e == nil {
+		jobs = append(jobs, j)
+	} else if !errors.Is(e, errNoClear) {
+		return e
+	}
 	return m.host.withActivity(func(a *activity.Store) error {
 		known, err := a.Jobs(siteID)
 		for _, id := range known {
@@ -341,7 +346,7 @@ func (m SiteManager) cronRead(ctx context.Context, siteID, id string, read func(
 		} else if !ready {
 			return needs32(db)
 		}
-		j, err := db.CronJob(s.ID, id)
+		j, err := siteJob(db, s.ID, id)
 		if err != nil || read == nil {
 			return err
 		}

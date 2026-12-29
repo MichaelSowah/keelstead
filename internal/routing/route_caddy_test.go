@@ -56,7 +56,8 @@ func importCertificate(t *testing.T, id string, covers ...string) site.Certifica
 type caddyLab struct {
 	*testing.T
 	Caddy
-	loads int
+	loads  int
+	server *exec.Cmd
 }
 
 func newCaddyLab(t *testing.T) *caddyLab {
@@ -71,6 +72,8 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, home)
 	}
+	// Without the logs of the test before.
+	require(t, os.RemoveAll("/var/log/caddy"))
 	require(t, os.MkdirAll("/var/log/caddy", 0755))
 	require(t, os.MkdirAll("/etc/caddy", 0755))
 	l := &caddyLab{T: t}
@@ -94,6 +97,7 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	var log bytes.Buffer
 	cmd.Stderr = &log
 	require(t, cmd.Start())
+	l.server = cmd
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()

@@ -257,6 +257,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.ServerSettings)
 		case "logs":
 			_ = enc.Encode(res.Logs)
+		case LogSearch:
+			_ = enc.Encode(res.LogRows)
+		case LogExport, LogExportPage, LogExportStop:
+			_ = enc.Encode(res.LogExport)
 		case "domains":
 			_ = enc.Encode(res.Domains)
 		case "databases":
@@ -273,6 +277,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Routing)
 		case RoutingSaveAction:
 			_ = enc.Encode(res.RoutingDraft)
+		case ProtectionRead:
+			_ = enc.Encode(res.Protection)
+		case CacheRead:
+			_ = enc.Encode(res.Cache)
+		case CloudflareRead:
+			_ = enc.Encode(res.Cloudflare)
 		case "routing_version":
 			_ = enc.Encode(res.RoutingVersion)
 		case "commands":
@@ -283,7 +293,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Cron)
 		case "cron_runs":
 			_ = enc.Encode(res.CronRuns)
-		case CronRunNow, CronStop:
+		case CronRunNow, CronStop, CachePurge:
 			_ = enc.Encode(res.CronRun)
 		case CIAccessRead:
 			_ = enc.Encode(res.CIAccess)
@@ -333,7 +343,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
 				status = http.StatusConflict
-			case "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "not_online", "not_running", "cron_limit":
+			case "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "not_online", "not_running", "cron_limit", "command_missing", "logs_slow", "export_incomplete":
 				status = http.StatusConflict
 			case "insufficient_storage":
 				status = http.StatusInsufficientStorage
@@ -343,11 +353,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				status = http.StatusNotFound
 			case "invalid", "too_many_variables", "value_too_large", "encryption_key_invalid":
 				status = http.StatusBadRequest
-			case "draft_changed", "route_failed", "page_outdated":
+			case "draft_changed", "route_failed", "page_outdated", "names_required", "password_missing", "cloudflare_current":
 				status = http.StatusConflict
 			case "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required":
 				status = http.StatusBadRequest
-			case "setup_too_large", "routing_too_large":
+			case "setup_too_large", "routing_too_large", "export_too_large":
 				status = http.StatusRequestEntityTooLarge
 			case "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "dns_missing", "dns_unavailable",
 				"code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "two_factor_on", "two_factor_off", "upgrade_required",

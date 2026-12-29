@@ -33,7 +33,9 @@ func CronAction(op string) bool {
 }
 
 // DirectCronAction reports one that the agent does at once.
-func DirectCronAction(action string) bool { return action == CronRunNow || action == CronStop }
+func DirectCronAction(action string) bool {
+	return action == CronRunNow || action == CronStop || action == CachePurge
+}
 
 // CronRead reports a read of the jobs of a site or of the runs of one job.
 func CronRead(action string) bool { return action == "cron" || action == "cron_runs" }

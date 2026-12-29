@@ -126,6 +126,32 @@ func TestRemoveOldLogs(t *testing.T) {
 	}
 }
 
+// The access log and the error log of a site have their own days, and each can
+// be off while the other one is written.
+func TestRemoveOldErrorLogs(t *testing.T) {
+	f := logFolder{t, t.TempDir()}
+	id := uuid.NewString()
+	const full = "-2026-12-01T10-00-00.000.log.gz"
+	f.add(id, ".log", "x", 5)
+	f.add(id, full, "x", 5)
+	f.add("errors-"+id, ".log", "x", 90)
+	f.add("errors-"+id, full, "x", 5)
+	c := f.open()
+	must(t, c.removeOld([]inventory.SiteLogs{{SiteID: id, Days: 3}, {SiteID: id, Errors: true, Days: 7, Writing: true}}))
+	if got := f.names(); !slices.Equal(got, []string{"keelstead-errors-" + id + full, "keelstead-errors-" + id + ".log"}) {
+		t.Fatal(got)
+	}
+	must(t, c.removeOld([]inventory.SiteLogs{{SiteID: id, Days: 3}}))
+	if got := f.names(); len(got) != 0 {
+		t.Fatal(got)
+	}
+	f.add("errors-"+id, full, "x", 0)
+	must(t, c.removeSite(id))
+	if got := f.names(); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
 func TestBlankOldLines(t *testing.T) {
 	for _, format := range []string{"json", "console"} {
 		t.Run(format, func(t *testing.T) {
@@ -247,7 +273,7 @@ func TestCleanAccessLogs(t *testing.T) {
 
 	// An open change may have turned on a log that no record names.
 	lab.stop = "after install"
-	if _, err := lab.apply(t, m, s.Domain, routeEdit{operation: "site.routing", route: &site.Route{Rules: site.NewRouting()}}); err == nil {
+	if _, err := lab.apply(t, m, s.Domain, routeEdit{operation: "site.routing", route: &site.Route{Rules: site.NewRouting(false)}}); err == nil {
 		t.Fatal("missed the stop")
 	}
 	if m.cleanAccessLogs(t.Context(), owner, logNow) == nil || len(f.names()) != 2 {

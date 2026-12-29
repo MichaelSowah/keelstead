@@ -92,6 +92,12 @@ func validSealed(r Request, actor string) bool {
 				sel.Token = &token
 			}
 		}
+		if r.Operation == management.SaveProtection {
+			if !backup.ValidID(sel.Draft) || !management.ValidLogins(sel.Logins) {
+				return false
+			}
+			sel.Draft, sel.Logins = "", nil
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false

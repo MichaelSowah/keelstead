@@ -118,6 +118,29 @@ func TestCronNow(t *testing.T) {
 	}
 }
 
+// A purge is a run of the job that stands for the clear command of the site.
+func TestPurgeNow(t *testing.T) {
+	l, f, r, _ := cronRequests(t)
+	r.Action, r.Body = management.CachePurge, []byte("{}")
+	first := l.check(r, management.CachePurge).CronRun
+	if again := l.check(r, management.CachePurge).CronRun; again.ID != first.ID || !slices.Equal(f.asked[:4], []string{"run", r.Target, management.PurgeJob(r.Target), first.ID}) {
+		t.Fatal(f.asked)
+	}
+	bad := r
+	bad.Key = ""
+	l.check(bad, "invalid")
+	bad = r
+	bad.Proof = "other"
+	l.check(bad, "csrf")
+	f.err = Refusal("command_missing")
+	l.check(r, "command_missing")
+	events, e := l.queue.store.auditEvents(t.Context(), 25)
+	must(t, e)
+	if raw, _ := json.Marshal(events); bytes.Count(raw, []byte(`"cache.purge"`)) != 2 {
+		t.Fatal(string(raw))
+	}
+}
+
 func TestCronReads(t *testing.T) {
 	l, f, r, job := cronRequests(t)
 	read := management.Request{Host: r.Host, Session: r.Session, Target: r.Target, Action: "cron"}
@@ -157,5 +180,21 @@ func TestSaveCronAdmission(t *testing.T) {
 	raw, _ := json.Marshal(events)
 	if !bytes.Contains(raw, []byte("cron-save.accepted")) || bytes.Contains(raw, []byte("glueful")) {
 		t.Fatal(string(raw))
+	}
+}
+
+func TestSaveCacheAdmission(t *testing.T) {
+	l, _, r := actionLab(t)
+	form := `{"cache":{"state":"` + testDigest + `","engine":"Application","lifetime":"1 week","excluded":[],"command":{"text":"php artisan cache:clear","limit":5}}`
+	r.Action, r.Body = "cache-save_preview", []byte(form+"}")
+	submit := r
+	r.Key = ""
+	l.check(r, "deployment_preview")
+	submit.Action, submit.Body = "cache-save", []byte(form+`,"expectedRevision":3,"planDigest":"`+testDigest+`"}`)
+	l.check(submit, "accepted")
+	var data []byte
+	must(t, l.queue.store.db.QueryRow("SELECT payload FROM requests").Scan(&data))
+	if bytes.Contains(data, []byte("artisan")) {
+		t.Fatal("not sealed")
 	}
 }

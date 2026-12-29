@@ -32,6 +32,11 @@ type draftLab struct {
 
 func (d *draftLab) Try(context.Context, routing.Config) error { d.tried++; return d.refuse }
 
+func (d *draftLab) TryProtected(context.Context, routing.Config, routing.Protection) error {
+	d.tried++
+	return d.refuse
+}
+
 func newDraftLab(t *testing.T) (SiteManager, *draftLab, site.Site) {
 	t.Helper()
 	return newDraftLabAt(t, 32)

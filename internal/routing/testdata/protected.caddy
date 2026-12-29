@@ -1,0 +1,1495 @@
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://app.example.com, https://www.app.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        request_header X-Region "eu"
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/app.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000005-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.app.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://app.example.com{uri} 301
+    }
+}
+
+https://docker.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/docker.example.com"
+        try_files *.live *.live
+    }
+    handle @live {
+        map {file_match.relative} {backend} {revision} {
+            ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+        }
+        reverse_proxy 127.0.0.1:{backend} {
+            header_down X-Keelstead-Revision {revision}
+        }
+    }
+    respond 503
+}
+
+https://plain.example.com, https://www.plain.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000008-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        @ks_login {
+            not vars ks_pass yes
+            not {
+                path /webhooks/* /ping
+                not vars_regexp {http.request.orig_uri} "(?i)^[^?]*(?://|/[.]{1,2}(?:[/;?]|$)|%2[ef5]|%5c|%3b|%00|\\)"
+            }
+        }
+        header @ks_login {
+            CDN-Cache-Control no-store
+            defer
+        }
+        route @ks_login {
+            import /etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.names
+            forward_auth unix//var/lib/caddy/keelstead-login.sock {
+                uri /00000008-0000-4000-8000-000000000001
+                header_up Host keelstead-login
+                header_up -Cookie
+                transport http {
+                    max_conns_per_host 1
+                }
+            }
+            request_header -Authorization
+        }
+        request_header X-Region "eu"
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/plain.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @httpOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/http"
+                    try_files */*
+                }
+                handle @httpOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        header_up X-Forwarded-For {client_ip}
+                    }
+                }
+                @httpsOrigin file {
+                    root "/etc/caddy/keelstead/.pins/00000008-0000-4000-8000-000000000001/{vars.ks_digest}/https"
+                    try_files */*
+                }
+                handle @httpsOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        header_up X-Forwarded-For {client_ip}
+                        transport http {
+                            tls
+                            tls_server_name {authority}
+                            keepalive off
+                        }
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.plain.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000008-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://plain.example.com{uri} 301
+    }
+}
+
+https://shop.example.com, https://www.shop.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000001-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        @ks_login {
+            not vars ks_pass yes
+            not {
+                path /webhooks/* /ping
+                not vars_regexp {http.request.orig_uri} "(?i)^[^?]*(?://|/[.]{1,2}(?:[/;?]|$)|%2[ef5]|%5c|%3b|%00|\\)"
+            }
+        }
+        header @ks_login {
+            CDN-Cache-Control no-store
+            defer
+        }
+        route @ks_login {
+            import /etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.names
+            forward_auth unix//var/lib/caddy/keelstead-login.sock {
+                uri /00000001-0000-4000-8000-000000000001
+                header_up Host keelstead-login
+                header_up -Cookie
+                transport http {
+                    max_conns_per_host 1
+                }
+            }
+            request_header -Authorization
+        }
+        request_header X-Region "eu"
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/shop.example.com"
+            try_files *.live *.live
+        }
+        handle @live {
+            map {file_match.relative} {backend} {revision} {
+                ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            reverse_proxy 127.0.0.1:{backend} {
+                header_down X-Keelstead-Revision {revision}
+                stream_close_delay 5m
+                header_up X-Forwarded-For {client_ip}
+            }
+        }
+        respond 503
+    }
+}
+
+https://old.shop.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000001-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://shop.example.com{uri} 301
+    }
+}
+
+http://app.example.com, http://www.app.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        request_body {
+            max_size 1MB
+        }
+        request_header X-Real-IP {client_ip}
+        request_header X-Forwarded-Server {host}
+        header {
+            X-Frame-Options "DENY"
+            Referrer-Policy "unsafe-url"
+            defer
+        }
+        encode zstd gzip
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        request_header X-Region "eu"
+        redir /home /start 308
+        redir /blog/* /articles 302
+        rewrite /help /support
+        rewrite /support /lost
+        @live file {
+            root "/etc/caddy/keelstead/app.example.com"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                root * "/srv/keelstead-public/00000005-0000-4000-8000-000000000001/{vars.ks_digest}/public"
+                header X-Keelstead-Revision {vars.ks_revision}
+                @navigation {
+                    method GET HEAD
+                    not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
+                    file {path} {path}/ /index.html
+                }
+                rewrite @navigation {file_match.relative}
+                file_server
+            }
+        }
+        respond 503
+    }
+}
+
+http://docker.example.com {
+    redir https://docker.example.com{uri} 308
+}
+
+http://keelstead-login {
+    bind unix//var/lib/caddy/keelstead-login.sock|0600
+    handle /00000001-0000-4000-8000-000000000001 {
+        import /etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.accounts
+        respond 204
+    }
+    handle /00000008-0000-4000-8000-000000000001 {
+        import /etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.accounts
+        respond 204
+    }
+    respond 403
+}
+
+http://old.app.example.com {
+    log {
+        output file /var/log/caddy/keelstead-00000005-0000-4000-8000-000000000001.log {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 9
+            roll_keep_for 14d
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+                resp_headers delete
+            }
+        }
+    }
+    log_append user_agent {http.request.header.User-Agent}
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000005-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir http://app.example.com{uri} 301
+    }
+}
+
+http://old.plain.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://plain.example.com{uri} 308
+    }
+}
+
+http://old.shop.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://shop.example.com{uri} 308
+    }
+}
+
+http://plain.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://plain.example.com{uri} 308
+    }
+}
+
+http://shop.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://shop.example.com{uri} 308
+    }
+}
+
+http://www.plain.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000008-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://www.plain.example.com{uri} 308
+    }
+}
+
+http://www.shop.example.com {
+    route {
+        @ks_own {
+            remote_ip 127.0.0.1 ::1
+            header_regexp X-Keelstead-Check "^[0-9a-f]+$"
+            vars {http.request.header.X-Keelstead-Check} {file./etc/caddy/keelstead/.protection/00000001-0000-4000-8000-000000000001.check}
+        }
+        vars @ks_own ks_own yes
+        request_header -X-Keelstead-Check
+        @ks_cloudflare {
+            import /etc/caddy/keelstead/.protection/cloudflare
+        }
+        vars @ks_cloudflare ks_cloudflare yes
+        @ks_reported {
+            vars ks_cloudflare yes
+            vars_regexp {http.request.header.CF-Connecting-IP} "^[0-9A-Fa-f:.]+$"
+        }
+        vars @ks_reported ks_reported yes
+        vars @ks_reported client_ip {http.request.header.CF-Connecting-IP}
+        @ks_direct {
+            not vars ks_cloudflare yes
+        }
+        request_header @ks_direct -CF-Connecting-IP
+        @ks_deny_1 {
+            not vars ks_own yes
+            remote_ip 127.0.5.0/24
+            not remote_ip 127.0.5.7
+        }
+        vars @ks_deny_1 ks_refused yes
+        @ks_deny_2 {
+            not vars ks_own yes
+            remote_ip 203.0.113.0/24
+            not remote_ip 203.0.113.7
+        }
+        vars @ks_deny_2 ks_refused yes
+        @ks_deny_reported {
+            vars ks_reported yes
+            client_ip 127.0.5.0/24 203.0.113.0/24
+        }
+        vars @ks_deny_reported ks_refused yes
+        @ks_deny_bot {
+            not vars ks_own yes
+            header_regexp User-Agent "(?i)(?:/bad|Evil  bot\+\.x)"
+        }
+        vars @ks_deny_bot ks_refused yes
+        @ks_pass {
+            vars ks_own yes
+        }
+        vars @ks_pass ks_pass yes
+        @ks_exception {
+            remote_ip 127.0.7.0/24
+        }
+        vars @ks_exception ks_pass yes
+        @ks_outside {
+            not vars ks_pass yes
+            not vars ks_reported yes
+        }
+        vars @ks_outside ks_refused yes
+        @ks_unclear {
+            not vars ks_pass yes
+            not client_ip 0.0.0.0/0 ::/0
+        }
+        vars @ks_unclear ks_refused yes
+        @ks_bot {
+            not vars ks_pass yes
+            header_regexp User-Agent "(?i)(?:GPTBot|ClaudeBot|CCBot|Bytespider|Scrapy)"
+            not header_regexp User-Agent "(?i)(?:ClaudeBot)"
+        }
+        vars @ks_bot ks_refused yes
+        @ks_no_entry {
+            vars ks_refused yes
+        }
+        header @ks_no_entry Cache-Control no-store
+        respond @ks_no_entry 403
+        redir https://www.shop.example.com{uri} 308
+    }
+}

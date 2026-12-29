@@ -199,7 +199,7 @@ func TestAccessChanges(t *testing.T) {
 			t.Fatal(name, r, err)
 		}
 		var e *RoutingError
-		if !errors.As(Later(r, ""), &e) || e.Code != "not_connected" || e.Field != name || e.Command != "" {
+		if Later(r, "") != nil {
 			t.Errorf("%s: %+v", name, e)
 		}
 		if !errors.As(Later(r, "run this"), &e) || e.Code != "upgrade_required" || e.Field != name || e.Problem().Command != "run this" || !strings.Contains(e.Error(), "run this first") {

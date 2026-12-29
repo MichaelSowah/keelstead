@@ -101,6 +101,9 @@ type Routing struct {
 	// "revalidate" or "private".
 	Assets      *AssetCache `json:"assets,omitempty"`
 	CachePolicy string      `json:"cache_policy,omitempty"`
+	// Clear is the command that empties the application's own cache, when an
+	// operator asks for it. It belongs to the page Cache, not to the Routing tab.
+	Clear *ClearCommand `json:"clear,omitempty"`
 }
 
 // From is an exact path or ends in /*. To is one path on the same site.

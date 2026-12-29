@@ -49,6 +49,11 @@ func (m SiteManager) managementDeployment(ctx context.Context, id, op string, in
 			p, b, e = m.accessReview(ctx, db, h, id, op, in)
 			return e
 		}
+		if op == management.AcceptCloudflare {
+			var e error
+			p, b, e = m.cloudflareReview(db, h, id)
+			return e
+		}
 		if op == "setup" {
 			var e error
 			if p, b, e = m.setupReview(ctx, db, h, id, in); e == nil {
@@ -136,7 +141,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const stale = agent.Refusal("stale_plan")
 	pushed := op == "update" && in.Pushed && isCopy(s)
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -177,6 +182,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.RoutingApply {
 		return m.routingPlan(ctx, db, s, b, p, in)
+	}
+	if op == management.SaveProtection {
+		return m.protectionPlan(ctx, db, s, b, p, in)
+	}
+	if op == management.SaveCache {
+		return m.cachePlan(ctx, db, s, b, p, in)
 	}
 	if management.NameAction(op) {
 		return m.namesReview(ctx, db, s, b, p, op, in)
