@@ -1206,7 +1206,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+34\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+35\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')

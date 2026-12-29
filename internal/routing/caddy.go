@@ -156,6 +156,9 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
 	blocks := make([]string, 0, len(sites))
 	var redirects, asking []string
+	// The list is in the order of the names, and a site can get another name.
+	// The file must not depend on that, or Keelstead would not recognize it.
+	sites = slices.SortedStableFunc(slices.Values(sites), func(a, b site.Site) int { return strings.Compare(a.ID, b.ID) })
 	loaded, err := loadedCertificates(sites, returning)
 	if err != nil {
 		return Config{}, err

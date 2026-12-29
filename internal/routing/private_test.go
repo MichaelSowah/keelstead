@@ -9,11 +9,13 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -172,6 +174,26 @@ func TestPrivateSiteLifecycle(t *testing.T) {
 	// A block that is gone or changed is not accepted as this server's own.
 	if c.Check(ctx, next, s) == nil {
 		t.Fatal("accepted a file without the guard")
+	}
+}
+
+// A site that gets another name moves in the list of all sites. The file must
+// stay the same, or Keelstead would not recognize its own.
+func TestRenderIgnoresTheOrderOfSites(t *testing.T) {
+	var sites []site.Site
+	for i, name := range []string{"now.test", "plain.test", "stage.test"} {
+		s := route(name, uint16(30001+i))
+		s.ID = fmt.Sprintf("11111111-1111-4111-8111-00000000002%d", i)
+		s.Route = &site.Route{Rules: &site.Routing{Format: 2, Login: &site.Login{}, Errors: &site.ErrorLog{Days: 14}}}
+		sites = append(sites, s)
+	}
+	want, err := Render(sites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(sites)
+	if got, err := Render(sites); err != nil || !bytes.Equal(got.File, want.File) {
+		t.Fatalf("%v\n%s\n%s", err, got.File, want.File)
 	}
 }
 
