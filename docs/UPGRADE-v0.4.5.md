@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.4 to v0.4.5
 
-> **v0.4.5 is not released yet.** The installation, the upgrade and the way back to v0.4.4 passed on local ARM64 test servers. They still have to pass in the [rehearsal on the test server](REHEARSAL-v0.4.5.md), which does not try the way back. Keelstead has no stable public release yet.
+> [v0.4.5](milestones/v0.4.5.md#package-identity) was released on 29 December 2026. The installation and the upgrade passed on local test servers and in the [rehearsal on the test server](milestones/v0.4.5.md#vps-rehearsal-passed--28-december-2026). The way back to v0.4.4 passed only on local test servers. Keelstead has no stable public release yet.
 
 **Installing v0.4.5 and upgrading the inventory are separate decisions.** On inventory 32 you can run v0.4.5 as long as you like and still return to v0.4.4. Schema 33 is **one-way**. The queue stays at schema 7.
 

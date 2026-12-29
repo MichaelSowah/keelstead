@@ -1,6 +1,7 @@
 # v0.4.5 VPS rehearsal
 
-**For v0.4.5-rc.1,** built from `308d83f`, with the public PHP images of 28 December 2026. It has not run on the test server yet. Read the [stop rules](#stop-rules) and
+**For v0.4.5-rc.1,** built from `308d83f`, with the public PHP images of 28 December 2026. [Passed on 28 December 2026](milestones/v0.4.5.md#vps-rehearsal-passed--28-december-2026).
+Read the [stop rules](#stop-rules) and
 the [lab check](#lab-check-of-this-guide) first.
 
 The **operator** runs every terminal block, from a Mac over SSH. The **owner** gives one approval, makes and deletes one DNS record, types
@@ -1028,7 +1029,7 @@ if test ! -e retired; then
   test "$(db queue 'select count(*) from sessions')" = 0
   if test ! -e retired.before; then keelstead site retired | awk 'NR>1{print $1,$2}' >retired.before; fi
   while read -r name id; do
-    if keelstead site retired | grep -F "$id"; then continue; fi
+    if keelstead site retired | grep "^$id "; then continue; fi
     keelstead site delete "$name" </dev/null >delete.plan
     keelstead site delete "$name" "$(grep -oE -- '--confirm=[^ ]+' delete.plan | head -n 1)" </dev/null
     rm delete.plan
@@ -1254,6 +1255,8 @@ An earlier text with a package from `5219c96b` also passed three runs: steps 8, 
 after step 8.
 
 **Step 1 also ran once for real** on a Mac, unchanged, with the AMD64 packages and in a folder of its own. Without an account it found both PHP images on ghcr.io with exactly these digests, and the example on the public `main`.
+
+**Corrected after the live run:** step 18 now looks only at a site's own line in the list of retired sites. The live run used the corrected line, no lab did.
 
 **Changed for the lab:** ARM64 packages and checksums, revision 1 for the two hello sites, and 1 request at the start instead of 535. GitHub, Packagist, the registry, DNS and the certificate authority were stand-ins inside the guest.
 So the check of the issuer also accepted the lab's own, and after step 8 the lab added its authority to the list of trusted ones in the unpacked files of both PHP images, because Composer runs in them. The container program replaced
