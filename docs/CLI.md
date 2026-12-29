@@ -1171,11 +1171,19 @@ Type that exact **operation UUID** at the controlling terminal. The command remo
 
 Run `keelstead site backup DOMAIN` for one environment or `keelstead backup create` for the host. Use `keelstead backup verify ID` on the host and `keelstead backup verify ID --stdin` with a decrypted tar on the operator computer. Follow the [capture and verification procedure](BACKUP-RECOVERY.md#encrypted-backups) before relying on either command.
 
-Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
+Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. From v0.4.7 with [schema 35](#inventory-schema-35) a schedule can also run hourly or weekly, and it can delete its own old backups:
+
+```bash
+keelstead backup schedule orders.example.com --hourly=05 --keep=7
+keelstead backup schedule orders.example.com --daily=03:30 --keep=30
+keelstead backup schedule --weekly=Sun@02:00 --keep=90 --offsite
+```
+
+`--hourly` takes the minute. `--keep` takes 7, 14, 30 or 90 days, or `manual`, which deletes nothing. A weekly schedule starts at 14 days. Without `--keep` the present choice stays, and a new schedule is manual. The command prints it. It refuses a schedule whose backups would not fit, as the dashboard does. The terminal asks for no password here, so read [what a schedule deletes](BACKUP-RECOVERY.md#what-a-schedule-deletes) first. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
 
-Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
+Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. It counts all kinds together: backups by hand, before an update or promotion, and from every schedule. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
 
 ## Private host restore
 

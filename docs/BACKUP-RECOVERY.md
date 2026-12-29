@@ -99,21 +99,23 @@ A scheduled capture stopped for rollback can retry **once** after the rollback c
 
 ## Attempts and local retention
 
-**Dashboard catalogue limit.** Keelstead keeps attempt records even
-after local archive pruning. The dashboard checks at most 4,096 entries
-per directory, across the host and all sites. At the next entry it
-refuses the catalogue rather than showing an incomplete list. Ten daily
-schedules alone can reach that point in about 410 days. Retries, manual
-runs and transfers can bring it forward. Use `keelstead backup history`
-to inspect attempts. Do not remove records by hand.
+**Dashboard catalogue limit.** The dashboard checks at most 4,096
+entries per directory, across the host and all sites: one for the
+backups and one for the attempts. At the next entry it refuses the
+catalogue rather than showing an incomplete list. From schema 35 each
+schedule keeps its last 100 attempts and removes older ones itself, with
+the checks and transfers of backups it deleted. Attempts by hand, by
+jobs and of removed schedules stay. `doctor` warns from about 3,480
+entries, and a schedule that would pass the limit is refused. Before
+schema 35 every attempt stays. Do not remove records by hand.
 
-`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum. Each run adds a `verify` record with its result, which the dashboard shows; `doctor` ignores those records.
+`keelstead backup history` lists captures, scheduled runs, promotion backups, per-site fallback attempts and off-site transfers, newest first. A durable `unfinished` record also covers an interrupted command. Check whether it is still running before retrying. `doctor` reports the latest local whole-host backup age, or `never`, and warns on incomplete latest attempts or an age over 36 hours. From v0.4.7 it asks the schedule of the host: the limit is 6 hours for an hourly one, 36 hours for a daily one or none, and 8 and a half days for a weekly one. Age uses receipt timestamps and file sizes. Run `backup verify` for the full checksum. Each run adds a `verify` record with its result, which the dashboard shows; `doctor` ignores those records.
 
 Starting in `v0.3.2-dev.3`, a subsequent capture or `keelstead site reconcile` with no pending route, power or command work reclaims abandoned `.capture-*` directories. Cleanup runs under the host writer lock and skips locked directories, links, nested directories and unfamiliar files. It preserves published backups and the original attempt history. Avoid deleting scratch directories by hand while a capture may be running.
 
 If whole-host capture fails while the caller is still active and helper cleanup is confirmed, Keelstead tries independent encrypted backups of active environments that remain reserved, using the same snapshot and backup slot. Released sites are reported as skipped because their original files may have changed. Never treat the resulting site archives as a full recovery set. It reports individual IDs and skipped environments and exits nonzero, even when every fallback succeeds. Retired environments are only in complete host sets. With `--offsite` each successful fallback is also sent. Resolve the failed job or pause changing writers and repeat the whole-host capture. Literal backslashes in Unix filenames are preserved.
 
-Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. Retention is operator-triggered.
+Preview local retention with `keelstead backup prune --keep=7 --check`. Review every listed archive before repeating with `--confirm="$TOKEN"` in place of `--check`. Keep at least two sets per host or environment UUID. Confirmation rechecks the plan and verifies ciphertext before removing complete pairs of local archive and receipt files. Off-site objects, recovery keys and attempt history are separate. This command only runs when you start it. It counts all kinds of backups of a host or environment together, also those of a schedule, so it can remove one that a schedule would still keep.
 
 ## Schema 27 retirement coverage
 
@@ -140,7 +142,7 @@ Preserve shared artifacts, external upstreams, the replacement site at a reused 
 
 ## Scheduled backups
 
-Install the development binary at `/usr/local/bin/keelstead`. Choose a quiet daily window in UTC. The first example covers the host. The second covers only one environment.
+Install the development binary at `/usr/local/bin/keelstead`. Choose a quiet window in UTC. The first example covers the host. The second covers only one environment.
 
 ```bash
 keelstead backup schedule --daily=02:00
@@ -154,7 +156,34 @@ Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets o
 
 **Last run failed** describes the backup service. A recognized timer remains editable. Check the service journal for the failure. You can change the time or disable the timer without `systemctl reset-failed`. An inconsistent schedule still needs inspection.
 
-Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore.
+Unscheduling disables the timer and keeps its unit files, any running capture and all prior backups. Retiring a site leaves the timer bound to the retired UUID. Disable it explicitly. A new site at the same domain needs its own schedule. Recreate schedules deliberately after a restore. From schema 35 unscheduling also forgets the period, and nothing deletes the backups that this schedule made. A schedule that you make again owns none of them.
+
+### Hourly and weekly schedules
+
+**New in v0.4.7. Needs [inventory schema 35](CLI.md#inventory-schema-35).** Until then every schedule is daily and deletes nothing, as before.
+
+Backups wait for each other. If an hourly backup still waits or runs when the next one is due, systemd does not start the next one, and it does not come later. At the end of the long run Keelstead names each one that was skipped, in `keelstead backup history` with `skipped` and `reason=still_running` and in the dashboard. If this comes often, choose daily.
+
+A missed run can start with every change of the time, the kind or the destination, and after a reboot. Changing only how long backups stay does not touch the timer.
+
+### What a schedule deletes
+
+A schedule is on **Manual** and deletes nothing until you choose 7, 14, 30 or 90 days. After each complete backup it then deletes what is older, with these rules:
+
+- **Only its own backups.** Each one names its schedule in its receipt. Backups by hand, before an update or a promotion, and from before schema 35 have no name and stay.
+- **The newest two always stay.** They must pass a full check just before the deletion. If one does not, nothing is deleted, the backup of this run stays good, and the page and `doctor` say so until the next complete run.
+- **At least as many as fit in the period stay.** Seven days of daily backups are seven backups, also after a week in which the server was off or after its clock jumped ahead. Such old copies go when enough newer ones exist. A backup from the time ahead of a wrong clock is neither counted nor deleted.
+- **Hourly:** the newest 24 stay, then the last one of each day until the period ends.
+- **What something else needs stays:** a backup in use, for example by a restore or a transfer, the proof of a permanent removal that began or finished, and the newest backup that covers a retired site whose data is still here.
+- **A turned off or removed schedule deletes nothing.** The same is true while the timer and the saved kind differ, for example after an interrupted change.
+
+If the backup of the whole host fails, the fallback archives of the sites belong to the schedule too. Each site then has its own newest two.
+
+Every deleted backup is in the activity list as `backup.deleted`. A deletion that was cut off is finished by the next run, and each backup still has one entry. After a restore of the host all schedules are gone. Make them again and choose the period.
+
+**Off-site copies are never deleted.** Set an expiry rule at your provider, with a period at least as long as the one here.
+
+Before you save, the dashboard compares the size of the last backup with the free space, without the reserve and without what the other schedules will still need. A schedule that cannot fit is refused. The size can grow later. A run without enough room fails before it writes and deletes nothing.
 
 ## Off-site storage
 

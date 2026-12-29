@@ -25,8 +25,12 @@ import (
 func (m SiteManager) ManagementServerBackups(ctx context.Context) (out management.ServerBackups, err error) {
 	var server string
 	var kept map[string][]string
+	var row scheduleRow
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (err error) {
 		server = h.ID
+		if row, out.ScheduleFacts, err = m.scheduleFacts(ctx, db, h, ""); err != nil {
+			return err
+		}
 		kept, err = db.RetiredKept()
 		return err
 	})
@@ -37,7 +41,7 @@ func (m SiteManager) ManagementServerBackups(ctx context.Context) (out managemen
 		return
 	}
 	// The server's timer is named for the server ID and backs up "host".
-	out.Schedule = m.scheduleStatus(ctx, server, "")
+	out.Schedule = m.scheduleStatus(ctx, server, "", row)
 	switch _, e := m.host.remote(); {
 	case e == nil:
 		out.Offsite = "configured"

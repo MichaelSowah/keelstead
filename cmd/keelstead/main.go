@@ -50,12 +50,12 @@ var usage = `Keelstead — single-server host management
   keelstead site backup DOMAIN [--offsite]
   keelstead backup cutover PRIVATE_DOMAIN (--check | --confirm=TOKEN)
   keelstead backup history
-  keelstead backup prune --keep=N (--check | --confirm=TOKEN)
+  keelstead backup prune --keep=N (--check | --confirm=TOKEN)   counts all kinds together
   keelstead backup create [--offsite]
   keelstead backup restore ID --to=NEW.test --archive=/absolute/site.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup push ID
-  keelstead backup schedule [DOMAIN] --daily=HH:MM [--offsite]
+  keelstead backup schedule [DOMAIN] (--hourly=MM | --daily=HH:MM | --weekly=DAY@HH:MM) [--keep=(7|14|30|90|manual)] [--offsite]
   keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN

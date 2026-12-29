@@ -246,17 +246,29 @@ type KeptFile struct {
 	Saved  bool   `json:"saved"`
 }
 
-// BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
+// The states of a schedule. HealthText says why it is not only active.
+const (
+	ScheduleActive    = "active"
+	ScheduleAttention = "attention"
+	ScheduleFailed    = "failed"
+	ScheduleDisabled  = "disabled"
+)
+
+// BackupSchedule is the timer of a site or the server, with all of its
+// settings. Daily is HH:MM in UTC, and empty if it runs hourly or weekly.
 type BackupSchedule struct {
-	LastFailed   bool   `json:"lastFailed,omitempty"`
-	Installed    bool   `json:"installed"`
-	Enabled      bool   `json:"enabled"`
-	Inconsistent bool   `json:"inconsistent"`
-	Next         string `json:"next,omitempty"`
-	Last         string `json:"last,omitempty"`
-	Daily        string `json:"daily"`
-	Offsite      bool   `json:"offsite"`
-	Active       bool   `json:"active"`
+	LastFailed   bool             `json:"lastFailed,omitempty"`
+	Installed    bool             `json:"installed"`
+	Enabled      bool             `json:"enabled"`
+	Inconsistent bool             `json:"inconsistent"`
+	Next         string           `json:"next,omitempty"`
+	Last         string           `json:"last,omitempty"`
+	Daily        string           `json:"daily"`
+	Offsite      bool             `json:"offsite"`
+	Active       bool             `json:"active"`
+	Settings     ScheduleSettings `json:"settings"`
+	Health       string           `json:"health"`
+	HealthText   string           `json:"healthText"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or
@@ -264,6 +276,14 @@ type BackupSchedule struct {
 type BackupList struct {
 	Items    []RecoveryPoint `json:"items"`
 	Schedule *BackupSchedule `json:"schedule"`
+	ScheduleFacts
+}
+
+// ScheduleFacts are for the form of a schedule. Stats is null if they cannot be
+// read. Upgrade is the command to run before anything but daily and Manual.
+type ScheduleFacts struct {
+	Stats   *ScheduleStats `json:"scheduleStats"`
+	Upgrade string         `json:"scheduleUpgrade,omitempty"`
 }
 
 // SiteSettings are the settings Keelstead stores for a site. Port and
@@ -416,7 +436,12 @@ type AuditEvent struct {
 	Count    int    `json:"count"`
 	// Fingerprint names the key of CI that the event is about.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Backup is the backup that a schedule deleted.
+	Backup string `json:"backup,omitempty"`
 }
+
+// BackupDeleted is the event of a backup that its schedule deleted.
+const BackupDeleted = "backup.deleted"
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
@@ -430,6 +455,7 @@ var AuditEvents = map[string]bool{
 	"host-schedule.accepted": true, "host-schedule.transition": true,
 	"site-unschedule.accepted": true, "site-unschedule.transition": true,
 	"host-unschedule.accepted": true, "host-unschedule.transition": true,
+	BackupDeleted: true,
 
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
@@ -523,6 +549,7 @@ type ServerBackups struct {
 	Schedule *BackupSchedule `json:"schedule"`
 	Offsite  string          `json:"offsite"`
 	Retired  []RetiredSite   `json:"retired"`
+	ScheduleFacts
 }
 
 // RetiredSite is a retired environment kept for review. Environment is

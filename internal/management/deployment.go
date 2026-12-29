@@ -23,6 +23,10 @@ import (
 type TimerIntent struct {
 	Daily, Invocation, Trigger, ServiceStart, Link, Destination string
 	Offsite, Enabled, Active                                    bool
+	// The row of this schedule in the inventory, if there is one. Keep is a
+	// number of days.
+	Schedule, Kind string `json:",omitempty"`
+	Keep           int    `json:",omitempty"`
 }
 type Selection struct {
 	Daily       string       `json:"daily,omitempty"`
@@ -42,6 +46,10 @@ type Selection struct {
 	StageDomain string       `json:"stageDomain,omitempty"`
 	Baseline    string       `json:"baselineId,omitempty"`
 	Policy      string       `json:"policyId,omitempty"`
+
+	// Schedule has every setting of scheduled backups and is there instead of
+	// Daily.
+	Schedule *ScheduleSettings `json:"schedule,omitempty"`
 
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
@@ -222,6 +230,12 @@ type DeploymentPlan struct {
 	Requires []string `json:"requires"`
 	// The saved schedule sends backups off the server and this change stops it.
 	EndsOffsite bool `json:"endsOffsite,omitempty"`
+	// Backups are deleted from now on, or earlier than before.
+	DeletesSooner bool `json:"deletesSooner,omitempty"`
+	// The schedule that runs now stops.
+	StopsBackups bool `json:"stopsBackups,omitempty"`
+	// What scheduled backups had before and get now.
+	Backups *ScheduleReview `json:"schedule,omitempty"`
 
 	// A migration runs on a database that can already hold data.
 	Migrate bool `json:"migratesData,omitempty"`
@@ -399,7 +413,7 @@ func Requires(p DeploymentPlan) []string {
 		"database-user-add", "database-user-password":
 		domain = false
 	case "site-schedule", "host-schedule":
-		domain, password = false, p.EndsOffsite
+		domain, password = false, p.EndsOffsite || p.DeletesSooner || p.StopsBackups
 	case "stage-promote":
 		password = p.Publish || p.Migrate
 	case "activate", "rollback":
@@ -602,7 +616,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op = StageVerb(op)
 	switch op {
 	case "site-schedule", "host-schedule":
-		ok = take("daily") && dailyTime(in.Daily) && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+		if take("schedule") {
+			in.Schedule, ok = parseSchedule(raw)
+		} else {
+			ok = take("daily") && dailyTime(in.Daily)
+		}
+		ok = ok && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
 	case "site-unschedule", "host-unschedule":
 		ok = true
 	case "host-backup":

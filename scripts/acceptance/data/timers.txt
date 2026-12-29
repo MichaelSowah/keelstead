@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -235,7 +237,7 @@ echo finish >> /run/test-backups
 					t.Fatal("failed run not detected")
 				}
 				prod := SiteManager{host: production, supported: m.supported}
-				status := prod.scheduleStatus(ctx, target.server, id)
+				status := prod.scheduleStatus(ctx, target.server, id, scheduleRow{})
 				if status == nil || !status.LastFailed || status.Inconsistent || !status.Enabled || !status.Active {
 					t.Fatal("failure status", status)
 				}
@@ -256,4 +258,167 @@ echo finish >> /run/test-backups
 			}
 		})
 	}
+}
+
+// v0.4.7: hourly and weekly timers, the row beside them, turning off, and what
+// systemd does with a run that takes longer than an hour.
+func TestScheduleKinds(t *testing.T) {
+	if os.Getenv("KS_ISOLATED_GUEST") != "1" || os.Geteuid() != 0 {
+		t.Skip("isolated systemd guest only")
+	}
+	ctx := t.Context()
+	const marker = "/run/kinds"
+	must(t, os.WriteFile("/usr/local/bin/keelstead", []byte("#!/bin/sh\necho start >> /run/kinds\nwhile test -e /run/hold; do sleep .1; done\n"), 0755))
+	starts := func() int { data, _ := os.ReadFile(marker); return strings.Count(string(data), "start") }
+	m, _ := deploymentLabAt(t, 35)
+	s, e := m.Create(site.Spec{Domain: "kinds.example.test", Type: "static", Health: "/"})
+	must(t, e)
+	var target timerTarget
+	live := func() timerState { s, e := target.read(ctx); must(t, e); return s }
+	row := func() (r inventory.BackupSchedule) {
+		must(t, m.withInventory(false, func(db *inventory.Store, _ inventory.Server) (err error) {
+			r, err = db.BackupSchedule(s.ID)
+			return
+		}))
+		return
+	}
+	review := func(set *management.ScheduleSettings) (management.DeploymentPlan, agent.Job, agent.Request) {
+		t.Helper()
+		op, sel := "site-schedule", management.Selection{Schedule: set, Mode: "local"}
+		if set == nil {
+			op, sel = "site-unschedule", management.Selection{}
+		}
+		p, b, e := m.ManagementDeployment(ctx, s.ID, op, sel)
+		must(t, e)
+		target = timerFor(b.Server, s.ID)
+		sel.Timer = p.Timer
+		r := agent.Request{ID: uuid.NewString(), Operation: op, Domain: s.Domain, Selection: &sel, PlanDigest: p.Plan, ExpectedRevision: p.Revision}
+		return p, agent.Job{ID: r.ID, Binding: b, Operation: op, Domain: s.Domain, ExpectedRevision: p.Revision}, r
+	}
+	act := func(j agent.Job, r agent.Request, recovering bool) agent.Result {
+		return m.TimerAction(ctx, j, r, func() bool { return true }, recovering)
+	}
+	save := func(set *management.ScheduleSettings) management.DeploymentPlan {
+		t.Helper()
+		// Edits here come faster than systemd allows.
+		if target.server != "" {
+			_ = target.control(ctx, "reset-failed", target.name(".service"), target.name(".timer"))
+		}
+		p, j, r := review(set)
+		if got := act(j, r, false); got.State != agent.Success {
+			t.Fatalf("%+v: %+v", set, got)
+		}
+		id, invocation := row(), live().Invocation
+		if got := act(j, r, true); got.State != agent.Success || row() != id || live().Invocation != invocation {
+			t.Fatalf("again %+v: %+v", set, got)
+		}
+		return p
+	}
+	status := func() *management.BackupSchedule {
+		return (SiteManager{host: production, supported: m.supported}).scheduleStatus(ctx, s.ServerID, s.ID, scheduleRow{row(), true})
+	}
+
+	must(t, production.directories(true))
+	later := time.Now().UTC().Add(30 * time.Minute)
+	hourly := management.ScheduleSettings{Frequency: management.Hourly, Minute: later.Minute(), Retention: 7, Enabled: true}
+	if p := save(&hourly); !p.DeletesSooner || p.Backups.Prior != nil || *p.Backups.Next != hourly || p.Backups.Estimate == nil {
+		t.Fatalf("%+v", p)
+	}
+	first := row()
+	if v := live(); !v.Enabled || !v.Active || v.stale || v.Daily != hourly.Calendar() || first.Kind != "hourly" || first.Keep != 7 {
+		t.Fatal(v, first)
+	}
+	if v := status(); v.Settings != hourly || v.Daily != "" || v.Health != management.ScheduleActive || v.Next == "" {
+		t.Fatalf("%+v", v)
+	}
+
+	weekly := management.ScheduleSettings{Frequency: management.Weekly, Time: later.Format("15:04"), Weekday: later.Weekday().String(), Retention: 30, Enabled: true}
+	if p := save(&weekly); p.DeletesSooner || *p.Backups.Prior != hourly {
+		t.Fatalf("%+v", p)
+	}
+	if r := row(); r.ID != first.ID || r.Kind != "weekly" || r.Keep != 30 || status().Settings != weekly {
+		t.Fatal(r, status())
+	}
+
+	// Only another period does not touch the timer.
+	before := live()
+	weekly.Retention = 14
+	if p := save(&weekly); !p.DeletesSooner {
+		t.Fatalf("%+v", p)
+	}
+	if live() != before || row().Keep != 14 {
+		t.Fatal(live(), before, row())
+	}
+
+	// Turned off keeps the settings and starts nothing, not even a missed run.
+	n := starts()
+	off := management.ScheduleSettings{Frequency: management.Daily, Time: time.Now().UTC().Add(-time.Minute).Format("15:04"), Retention: 14}
+	if p := save(&off); !p.StopsBackups {
+		t.Fatalf("%+v", p)
+	}
+	if v := status(); v.Settings != off || v.Health != management.ScheduleDisabled || starts() != n || row().ID != first.ID {
+		t.Fatalf("%+v %d %d", v, starts(), n)
+	}
+	off.Time = "03:00"
+	save(&off)
+	daily := off
+	daily.Enabled, daily.Time = true, later.Format("15:04")
+	save(&daily)
+
+	// An old page knows only a time.
+	_, _, e = m.ManagementDeployment(ctx, s.ID, "site-schedule", management.Selection{Daily: "04:00", Mode: "local"})
+	if wrong := management.ProblemOf(e); wrong == nil || wrong.Code != "page_outdated" {
+		t.Fatal(e)
+	}
+
+	// A stop between the timer and the row. The page says that they differ, and
+	// the recovery writes the row.
+	_, j, r := review(&hourly)
+	in := *r.Selection
+	in.Daily = in.Calendar()
+	if got := target.apply(ctx, in, live(), false); got.State != agent.Success {
+		t.Fatal(got)
+	}
+	if v := status(); v.Health != management.ScheduleAttention || !v.Inconsistent || row().Kind != "daily" {
+		t.Fatalf("%+v", v)
+	}
+	if got := act(j, r, true); got.State != agent.Success || row().Kind != "hourly" || row().Keep != 7 || status().Settings != hourly {
+		t.Fatal(got, row(), status())
+	}
+
+	// The next hour comes while the run before still works. systemd starts no
+	// second one, also not after the first ends.
+	must(t, target.control(ctx, "reset-failed", target.name(".service"), target.name(".timer")))
+	at := time.Now().UTC().Add(75 * time.Second)
+	soon := management.ScheduleSettings{Frequency: management.Hourly, Minute: at.Minute(), Retention: 7, Enabled: true}
+	save(&soon)
+	must(t, os.WriteFile("/run/hold", nil, 0600))
+	n = starts()
+	must(t, target.control(ctx, "--no-block", "start", target.name(".service")))
+	time.Sleep(time.Until(at.Truncate(time.Minute).Add(4 * time.Second)))
+	if starts() != n+1 {
+		t.Fatal("runs at once:", starts()-n)
+	}
+	must(t, os.Remove("/run/hold"))
+	time.Sleep(4 * time.Second)
+	if v := live(); starts() != n+1 || !v.Active || v.Trigger == "" {
+		t.Fatal("a skipped run came later:", starts()-n, v)
+	}
+	slots := skippedSlots(soon, at.Truncate(time.Minute).Add(-20*time.Second), time.Now())
+	if len(slots) != 1 || !slots[0].Equal(at.Truncate(time.Minute)) {
+		t.Fatal(slots)
+	}
+
+	save(nil)
+	if row() != (inventory.BackupSchedule{}) || status() != nil {
+		t.Fatal(row(), status())
+	}
+	if again := row(); again.ID != "" {
+		t.Fatal(again)
+	}
+	save(&daily)
+	if row().ID == first.ID {
+		t.Fatal("a new schedule owns the backups of the old one")
+	}
+	save(nil)
 }

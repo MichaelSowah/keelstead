@@ -172,6 +172,20 @@ func (m SiteManager) auditTerminal(ctx context.Context, event, target, fingerpri
 	return err
 }
 
+// auditHas reports an entry of auditTerminal.
+func (m SiteManager) auditHas(ctx context.Context, event, about string) (bool, error) {
+	path := filepath.Join(m.host.data, "queue.db")
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	a, err := agent.OpenAdmin(path)
+	if err != nil {
+		return false, err
+	}
+	defer a.Close()
+	return a.HasEvent(ctx, event, about)
+}
+
 // RemoveCI blocks a key for good and takes its line out. left reports another
 // line with the same key, which stays. One half is done even if the other one
 // fails, and the error says which.

@@ -111,7 +111,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
-- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit.
+- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
