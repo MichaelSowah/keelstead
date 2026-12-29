@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,7 @@ type diskTask struct {
 	mu     sync.Mutex
 	site   site.Site
 	view   management.DiskTask
+	shown  atomic.Pointer[management.DiskTask] // See show.
 	last   time.Time
 	stop   context.CancelFunc
 	upload *diskUpload
@@ -213,11 +215,14 @@ func (d *siteDisks) has(id string) bool {
 	return slices.ContainsFunc(d.tasks, func(t *diskTask) bool { return t.view.ID == id })
 }
 
-func (t *diskTask) now() management.DiskTask {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.view
+// show publishes the view after each change, so that nobody who only reads it
+// waits for a piece that a slow disk holds up. The caller has the lock.
+func (t *diskTask) show() {
+	v := t.view
+	t.shown.Store(&v)
 }
+
+func (t *diskTask) now() management.DiskTask { return *t.shown.Load() }
 
 func (d *siteDisks) list(site string) management.DiskTaskList {
 	d.mu.Lock()
@@ -261,6 +266,7 @@ func (d *siteDisks) add(t *diskTask) error {
 		return &management.CheckRefusal{Code: "task_limit", Limit: int64(most)}
 	}
 	t.last = time.Now()
+	t.show()
 	d.tasks = append(d.tasks, t)
 	return nil
 }
@@ -285,6 +291,7 @@ func (t *diskTask) endLocked(state string, item *management.DiskItem, err error)
 	if t.view.State != "running" {
 		return
 	}
+	defer t.show()
 	t.view.State, t.view.Item, t.last = state, item, time.Now()
 	if err != nil {
 		t.view.Refusal = &management.CheckRefusal{Code: "unavailable"}
@@ -444,6 +451,7 @@ func (m SiteManager) ManagementDiskPiece(ctx context.Context, id, task string, n
 		return out, err
 	}
 	t.last, t.view.Next, t.view.Done = time.Now(), number+1, at+int64(len(data))
+	t.show()
 	out.Value = t.view
 	return out, nil
 }
@@ -640,6 +648,7 @@ func (d siteDisk) runWork(ctx context.Context, t *diskTask, j diskJob) (item man
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			t.view.Done, t.view.Bytes = before+now, before+all
+			t.show()
 		}
 		var s *sitefiles.Session
 		if from != nil {

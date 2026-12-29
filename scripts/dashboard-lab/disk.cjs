@@ -17,7 +17,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog}) {
   }
   const closed = () => dialog().waitFor({state:'detached'})
   const editor = () => dialog().getByLabel('File content')
-  const close = async () => { await button('Close',dialog()).click(); await closed() }
+  const close = async () => { await button('Close',dialog()).last().click(); await closed() }
   const names = async () => (await box.locator('.fileRow.entry .filename > span').allInnerTexts()).map(s=>s.split('\n')[0].trim())
   const list = want => p.waitForFunction(want=>[...document.querySelectorAll('.fileRow.entry .filename > span')].map(e=>e.innerText.split('\n')[0].trim()).join('|')===want,want.join('|'))
 
