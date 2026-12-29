@@ -38,7 +38,7 @@ defineExpose({ focus: () => button.value?.$el.focus() })
           /></UButton>
         </div>
         <div class="taskBody">
-          <p v-if="done" role="status">{{ done }}</p>
+          <template v-if="done"><p role="status">{{ done }}</p><slot name="result"/></template>
           <slot v-else />
           <p v-if="error" class="red" role="alert">{{ error }}</p>
         </div>

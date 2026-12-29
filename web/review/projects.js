@@ -1,3 +1,4 @@
+import {directories} from './directory.js'
 import { reactive } from 'vue'
 import { pending } from './pending.js'
 import { line } from '../dashboard/commands.js'
@@ -80,7 +81,7 @@ export function preparation(s, form, site, same = false) {
       return (
         form.source === 'git' &&
         /private/i.test(form.repository) &&
-        (!s.access.enabled || !s.projects.github.some((r) => r.owner === ownerOf(form.repository)))
+        (!s.projects.github.some((r) => r.owner === ownerOf(form.repository)))
       )
     },
     reset() {
@@ -160,6 +161,7 @@ export function preparation(s, form, site, same = false) {
         const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
+          directories: directories(plain),
           id: crypto.randomUUID(),
           commit,
           file: same ? site.releases[0].file : form.source === 'files' ? form.file : '',
@@ -289,7 +291,7 @@ export function projects(s, { go, clone, activate, job }) {
     submit(kind, action, { id, owner, host, username, password, code, token, onlyHost = false }) {
       const d = p.dialog
       const error =
-        password === 'wrong' || (s.access.enabled ? code !== '123456' : action !== 'remove')
+        password === 'wrong' || (s.access.enabled && code !== '123456')
           ? 'login'
           : token === 'pending'
             ? 'pending_approval'

@@ -1,4 +1,5 @@
 <script setup>
+import TokenWarning from './TokenWarning.vue'
 import LockNotice from './LockNotice.vue'
 import { utcTime } from './project.js'
 import TaskDialog from './TaskDialog.vue'
@@ -19,8 +20,6 @@ const owner = ref(''),
 const only = ref(false),
   fieldError = ref('')
 const github = computed(() => props.dialog?.kind === 'github')
-// Without two-factor login an entry can only be removed.
-const allowed = computed(() => props.enabled || props.dialog?.action === 'remove')
 const refusal = computed(
   () =>
     ({
@@ -44,7 +43,7 @@ watch(
 )
 function send(e) {
   const d = props.dialog
-  if (d.locked || d.busy || !allowed.value) return
+  if (d.locked || d.busy) return
   const code = e.currentTarget.elements.code
   if (code && !validCode(digits(code.value))) {
     fieldError.value = 'Enter the six digits from your authenticator.'
@@ -64,7 +63,7 @@ function send(e) {
         <UButton
           class="btn smallbtn"
           variant="link"
-          :disabled="!model || !enabled || model.loading || !!model.locked"
+          :disabled="!model || model.loading || !!model.locked"
           @click="emit('open', kind)"
           >{{ kind === 'github' ? 'Add GitHub token' : 'Add secret'
           }}{{ !model ? ' · Not connected yet' : '' }}</UButton
@@ -74,10 +73,6 @@ function send(e) {
       <p v-if="model?.loading">Reading access secrets…</p>
       <p v-else-if="model?.error" class="red" role="alert">{{ model.error }}</p>
       <template v-else-if="model">
-        <p v-if="!enabled" class="banner taskGap">
-          Turn on two-factor login first.
-          <UButton variant="link" class="link" @click="emit('enable')">Turn on</UButton>
-        </p>
         <p v-if="!model[kind]?.length" class="taskHint taskGap">No access secrets saved.</p>
         <div v-else class="taskTable taskGap">
           <table>
@@ -103,7 +98,7 @@ function send(e) {
                     v-for="a in ['Replace', 'Remove']"
                     class="link"
                     variant="link"
-                    :disabled="(!enabled && a === 'Replace') || !!model.locked"
+                    :disabled="!!model.locked"
                     @click="emit('open', kind, '', false, a.toLowerCase(), r)"
                     >{{ a }}</UButton
                   >
@@ -121,7 +116,7 @@ function send(e) {
       (dialog.action === 'add' ? 'Add' : dialog.action === 'remove' ? 'Remove' : 'Replace') +
       (github ? ' GitHub token' : ' Composer secret')
     "
-    :submit="!allowed ? '' : dialog.action === 'remove' ? 'Remove' : 'Check and save'"
+    :submit="dialog.action === 'remove' ? 'Remove' : 'Check and save'"
     :disabled="!!dialog.locked"
     :busy="dialog.busy"
     :done="dialog.done"
@@ -131,63 +126,57 @@ function send(e) {
   >
     <LockNotice :model="dialog" />
     <fieldset :disabled="dialog.busy || !!dialog.locked">
-      <template v-if="!allowed"
-        >Turn on two-factor login first.
-        <UButton class="link" variant="link" @click="emit('enable')">Turn on</UButton></template
-      >
+      <TokenWarning
+        v-if="!enabled && dialog.action !== 'remove' && (github || !only)"
+        @enable="emit('enable')"
+      />
+      <p v-if="dialog.action === 'remove'">
+        Remove access to {{ dialog.row.owner || dialog.row.host }}? Future deployments may fail.
+        {{ dialog.row.sites.join(', ') }}
+      </p>
       <template v-else>
-        <p v-if="dialog.action === 'remove'">
-          Remove access to {{ dialog.row.owner || dialog.row.host }}? Future deployments may fail.
-          {{ dialog.row.sites.join(', ') }}
-        </p>
+        <template v-if="github">
+          <label class="taskField"
+            >Owner<input
+              class="taskInput"
+              name="owner"
+              required
+              pattern="[a-zA-Z0-9\-]+"
+              v-model="owner"
+              :readonly="!!dialog.row"
+          /></label>
+          <p class="taskHint">
+            Create a fine-grained token with "Contents: read-only". It does not work for repositories where
+            you are an outside collaborator. An organization may have to approve it.
+          </p>
+        </template>
         <template v-else>
-          <template v-if="github">
-            <label class="taskField"
-              >Owner<input
-                class="taskInput"
-                name="owner"
-                required
-                pattern="[a-zA-Z0-9\-]+"
-                v-model="owner"
-                :readonly="!!dialog.row"
-            /></label>
-            <p class="taskHint">
-              Create a fine-grained token with "Contents: read-only". It does not work for repositories where
-              you are an outside collaborator. An organization may have to approve it.
-            </p>
-          </template>
-          <template v-else>
-            <label class="taskField"
-              >Host<input
-                class="taskInput"
-                required
-                name="host"
-                pattern="[a-zA-Z0-9.\-]+"
-                placeholder="repo.example.com"
-                v-model="host"
-                :readonly="!!dialog.row"
-            /></label>
-            <UCheckbox class="taskGap" label="Only allow downloads from this host" v-model="only" />
-            <label v-show="!only" class="taskField"
-              >User name (optional)<input
-                name="username"
-                class="taskInput"
-                v-model="username"
-                :disabled="only"
-            /></label>
-          </template>
-          <label v-show="!only" class="taskField"
-            >Token<input
-              name="token"
-              :disabled="only"
-              type="password"
-              autocomplete="new-password"
+          <label class="taskField"
+            >Host<input
               class="taskInput"
               required
+              name="host"
+              pattern="[a-zA-Z0-9.\-]+"
+              placeholder="repo.example.com"
+              v-model="host"
+              :readonly="!!dialog.row"
+          /></label>
+          <UCheckbox class="taskGap" label="Only allow downloads from this host" v-model="only" />
+          <label v-show="!only" class="taskField"
+            >User name (optional)<input name="username" class="taskInput" v-model="username" :disabled="only"
           /></label>
         </template>
-        <OperatorFields :sample="sample" :code="enabled" />
+        <label v-show="!only" class="taskField"
+          >Token<input
+            name="token"
+            :disabled="only"
+            type="password"
+            autocomplete="new-password"
+            class="taskInput"
+            required
+        /></label>
       </template>
+      <OperatorFields :sample="sample" :code="enabled" />
     </fieldset>
   </TaskDialog>
 </template>

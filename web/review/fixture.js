@@ -76,7 +76,7 @@ function site(name, type, rev, age, count, title, hue = type % 8) {
     security: {
       'Basic authentication': 'Disabled',
       'Cloudflare only': 'Disabled',
-      'Bot filtering': 'Enabled',
+      'Bot filtering': 'Disabled',
       'IP exceptions': 'None'
     },
     blocks: [],
@@ -208,7 +208,7 @@ const backups = sites
     rev: a.rev,
     remote: false
   }))
-backups.push({ id: newID(), name: 'Full server', age: 140, size: '6.2 GB', verified: true, remote: true })
+backups.push({ id: newID(), name: 'Full server', schedule: 'Daily · 02:00 UTC', age: 140, size: '6.2 GB', verified: true, remote: true })
 const old = site('archive.foundry.studio', 2, 3, 4100, 0, 'Retired preview')
 old.retired = true
 sites.push(old)
@@ -252,7 +252,7 @@ const state = reactive({
       ['System','2.1 GB','4.3%']
     ]
   },
-  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
+  services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 && !['Redis','Varnish'].includes(name) })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
   engines: Object.entries(versions)
     .flatMap(([Name, v]) => v.map((Version, i) => ({ Name, Version, Available: i < 2 }))),
   firewall: [
@@ -307,7 +307,7 @@ const state = reactive({
       Scope: 'Full server',
       Frequency: 'Daily',
       Time: '02:00',
-      Retention: '14 days',
+      Retention: 'Manual',
       Destination: 'Local + S3',
       Status: 'Enabled'
     }

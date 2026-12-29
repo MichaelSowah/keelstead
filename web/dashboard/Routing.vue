@@ -73,7 +73,7 @@ const summary = computed(() => {
     x.headers.length + ' custom · ' + (x.ip ? 'Real IP on' : 'Real IP off'),
     x.compression + ' · ' + (x.limit === null ? 'No limit' : x.limit + ' MB'),
     (x.access ? x.format + ' · ' + x.keep + ' days' : 'Access logs off') +
-      (x.errors ? ' · Errors on' : ' · Errors off'),
+      (x.errors ? ' · Errors on'+(state.errorLogs?' · '+x.errorDays+' days':'') : ' · Errors off'),
     'Caddyfile and configuration history'
   ]
 })
@@ -130,7 +130,7 @@ const fields = computed(() => {
         'cache',
         'Cache policy',
         ['Application default', 'No storage', 'Revalidate', 'Private · 5 minutes'],
-        'Comes later'
+        state.cachePolicy?'For everything except images, styles, scripts and fonts.':'Not connected yet'
       ]
     ],
     [
@@ -146,7 +146,8 @@ const fields = computed(() => {
             ['keep', 'Access log retention', 'days', 'At most 100 MB for each site.']
           ]
         : []),
-      ['errors', 'Error logs', 'toggle', 'Comes later']
+      ['errors', 'Error logs', 'toggle',state.errorLogs?'Requests that Caddy could not answer.':'Not connected yet'],
+      ...(state.errorLogs && x.errors?[['errorDays','Error log retention','days','Keep error logs for 1 to 365 days.']]:[])
     ],
     []
   ]
@@ -234,7 +235,7 @@ function showAdvanced(tab = 'Caddyfile') {
     )
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-const locked = (i, key) => i === 2 || ['index', 'cache', 'errors'].includes(key) || state.busy
+const locked = (i, key) => i === 2 || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
 function older(h) {
   if (h.data) return replace(h.data)
@@ -398,6 +399,7 @@ function replace(doc) {
                         <span class="rUnit">{{ options }}</span>
                       </template>
                     </UInput>
+                    <small class="red" v-if="options==='days' && (!Number.isInteger(c[key])||c[key]<1||c[key]>365)">Choose 1 to 365 days.</small>
                   </div>
                 </fieldset>
                 <template v-if="i === 1 || i === 3">

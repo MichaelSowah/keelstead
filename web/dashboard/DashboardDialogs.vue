@@ -1,4 +1,5 @@
 <script>
+import FilePicture from './FilePicture.vue'
 import { permissions } from './database.js'
 import Modal from '@nuxt/ui/components/Modal.vue'
 import Slideover from '@nuxt/ui/components/Slideover.vue'
@@ -11,7 +12,7 @@ import CommandResults from './CommandResults.vue'
 import ImageAccess from './ImageAccess.vue'
 import ServingFields from './ServingFields.vue'
 import ReviewPassword from './ReviewPassword.vue'
-export default { components: { PhpReview, CommandResults, ImageAccess, ServingFields, AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
+export default { components: { FilePicture, PhpReview, CommandResults, ImageAccess, ServingFields, AuditExport, ApplicationDialog, DeploymentDialog, ReviewPassword }, setup: useDashboard,
   computed: {
     permissions() { return permissions },
     longReview() {
@@ -27,6 +28,7 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
   <component
     :is="overlayComponent"
     :close="false"
+    :dismissible="modal?.kind!=='inspect'||!modal.sending"
     :open="!!modal"
     @update:open="
       (v) => {
@@ -50,7 +52,7 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
             <Icon v-if="modal.tracking || modal.sending" name="loader" class="spin" />
             {{ modal.title }}
           </h2>
-          <UButton variant="link" color="neutral" class="ic" @click="closePanel" aria-label="Close">
+          <UButton variant="link" color="neutral" class="ic" :disabled="modal.kind==='inspect' && !!modal.sending" @click="closePanel" aria-label="Close">
             <Icon name="x" />
           </UButton>
         </div>
@@ -307,7 +309,7 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
               variant="link"
               color="neutral"
               v-for="[n, i] in fm.actions(modal.file)"
-              :class="{ red: n === 'Trash' }"
+              :class="{ red: n === 'Trash' || n === 'Delete now' }"
               @click="fm.act(n, modal.file)"
             >
               <Icon :name="i" />
@@ -315,45 +317,17 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
             </UButton>
           </div>
         </template>
-        <template v-if="modal.kind === 'upload'">
-          <p>Choose sample files to add to {{ fm.full(fm.dir) }}. Nothing is read from your device.</p>
-          <label class="row sample" v-for="[name, kind, size] in modal.samples">
-            <UCheckbox
-              :model-value="modal.values.selection.includes(name)"
-              @update:model-value="
-                modal.values.selection = $event
-                  ? [...modal.values.selection, name]
-                  : modal.values.selection.filter((x) => x !== name)
-              "
-            />
-            <Icon :name="kind === 'image' ? 'image' : 'file-text'" />
-            <span class="grow">{{ name }}</span>
-            {{ size }} KB
-          </label>
-          <div class="end">
-            <UButton variant="link" color="neutral" class="btn" @click="dismiss">Cancel</UButton>
-            <UButton
-              variant="link"
-              color="neutral"
-              class="primary"
-              @click="submit"
-              :disabled="!modal.values.selection.length"
-            >
-              Upload {{ modal.values.selection.length }}
-            </UButton>
-          </div>
-        </template>
+        <template v-if="modal.kind === 'conflict'">
+<p>Replace puts the previous file in the trash.</p>
+<UCheckbox v-model="modal.values.all" label="Do this for all"/>
+<div class="end wrap"><UButton v-for="choice in ['Skip','Keep both','Replace']" :key="choice" class="btn" variant="link" @click="modal.choose(choice,modal.values.all)">{{choice}}</UButton></div>
+</template>
         <template v-if="modal.kind === 'inspect'">
           <p>
             {{ fm.full(modal.file) }} · {{ fm.size(modal.file) }} ·
             {{ modal.locked ? 'Read only' : modal.file.mode }}
           </p>
-          <img
-            v-if="modal.file.kind === 'image'"
-            :src="fm.picture(modal.file)"
-            :alt="modal.file.name"
-            class="art"
-          />
+<FilePicture v-if="modal.file.kind==='image'" :file="modal.file"/>
           <UTextarea
             variant="none"
             v-else
@@ -361,14 +335,17 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
             aria-label="File content"
             class="editor"
             spellcheck="false"
-            :readonly="!modal.editing"
+            :readonly="!modal.editing || modal.sending"
           ></UTextarea>
-          <div class="end wrap">
-            <UButton
-              variant="link"
-              color="neutral"
-              class="btn"
-              v-if="!modal.locked && modal.file.versions.length"
+          <p v-if="modal.sending" role="status">Saving file…</p>
+          <div v-if="modal.error" class="banner" role="alert">{{modal.error}}
+<template v-if="modal.conflict">
+<UButton variant="link" class="link" @click="modal.reload(modal)">Load the new one</UButton>
+<UButton variant="link" class="btn" @click="submit('copy')">Save as a new file</UButton>
+</template></div>
+<UButton variant="link" class="link" v-if="!modal.sending && modal.draft!=null" @click="modal.values.content=modal.draft">Restore my edits</UButton>
+<div class="end wrap">
+<UButton variant="link" color="neutral" class="btn" v-if="!modal.sending && !modal.locked && modal.file.versions.length"
               @click="
                 () => {
                   modal.values.content = modal.file.versions[0]
@@ -385,7 +362,7 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
               </UButton>
               <UButton variant="link" color="neutral" class="red" @click="dismiss">Discard</UButton>
             </div>
-            <UButton variant="link" color="neutral" v-else class="btn" @click="closePanel">Close</UButton>
+            <UButton variant="link" color="neutral" v-else class="btn" :disabled="modal.sending" @click="closePanel">Close</UButton>
             <UButton
               variant="link"
               color="neutral"
@@ -396,7 +373,7 @@ export default { components: { PhpReview, CommandResults, ImageAccess, ServingFi
               <Icon name="download" />
               Download
             </UButton>
-            <UButton variant="link" color="neutral" v-if="modal.editing" class="primary" @click="submit">
+            <UButton variant="link" color="neutral" v-if="modal.editing" class="primary" :loading="modal.sending" :disabled="modal.sending" @click="submit">
               Save file
             </UButton>
             <UButton

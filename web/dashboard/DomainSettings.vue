@@ -48,13 +48,17 @@ export default { setup: useDashboard }
             type="button"
             v-if="!directory.proxy"
             class="btn"
-            :disabled="!!editing"
+            :disabled="!!editing||!!directory.browseReason"
+            :aria-describedby="directory.browseReason || directory.browseAttrs?.disabled ? 'browseHint' : undefined"
             v-bind="directory.browseAttrs || {}"
             @click="directory.browse()"
           >
             <Icon name="folder-open" :size="16" />
             Browse directory
           </UButton>
+        </div>
+        <div v-if="!directory.proxy && (directory.browseReason || directory.browseAttrs?.disabled)" class="rootHint" id="browseHint">
+          {{ directory.browseReason || 'Not connected yet' }}
         </div>
         <div id="rootHint" class="rootHint" aria-live="polite">
           <span v-if="directory.error" class="red">{{ directory.error }}</span>

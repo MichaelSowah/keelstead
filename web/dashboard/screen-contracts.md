@@ -218,3 +218,41 @@ the table:
 - DeploymentDialog and ApplicationDialog show PhpReview for every rollback and
   promotion. For other reviews they show it only if the settings change or the
   threads can use more than the limit.
+
+## v0.4.7
+
+For site forms the model is on `curr.ops` unless noted. `loading` and
+`readError` describe the read. Suppress stale controls and empty messages
+until the read succeeds. `busy`, `error` and `done` describe the write.
+`locked` gives the reason for a version restriction and `lockCommand` is
+optional. Clear previous feedback when a new operation starts. All times
+are UTC. Send operator passwords only with the action that needs them.
+
+| Screen | Component and data | Events or callbacks |
+| --- | --- | --- |
+| 1. Traffic restrictions | TrafficRestrictions reads `traffic.saved` with basic, names, paths, cloudflare, filter and exceptions. Also https, private, staging, domains (name, proxied) and bots. CloudflareReview reads `s.cloudflare` with changed, added and removed. | save sends settings, replace (names), passwords (name and password for each new or replaced login) and optional operator password. routing opens Routing. apply sends the operator password for added networks. Set changed to false after applying. |
+| 2. IP and bot rules | TrafficRules reads `trafficRules.rows` with id, type, match and action. Also staging and private. | save and remove send the rule with an optional password. A new rule has no id. Check address families separately. |
+| 3. Files | FileManager reads fm and fsUI. Items carry id, parent, name, kind, mode, size, age, star and any trash metadata (oldPath, expiresAt). The view uses tree, list, more, truncated, busy, write, image, uploadsOff and transfers (id, name, bytes, progress in percent, state). | visit, sort, create, rename, changeMode, transfer, compress, extract, trash, erase, restore, upload, download, cancel and clearFinished. See the file dialog contract below. |
+| 4. Browse directory | DomainSettings uses directory.browseReason, browseAttrs and selected. CreateSite passes the current root and checked project result.directories to BrowseDirectory. PickerFolders displays immediate folders or search results and emits visit(id). | directory.browse() opens Release, finish(select) returns to Settings. BrowseDirectory emits select(path) for Add site. Neither saves a deployment. Use a dot for the root. |
+| 5. SFTP | SftpAccounts reads sftp.rows (username, label, fingerprint, home, lastUsed, on), suggested, first, homes, host, port, server fingerprint and nameError. generate() returns a publicKey and a privateKey in the browser. | reset clears feedback. save sends action, username and, for account edits, home, label and publicKey. Password required for Add account, Turn on and key changes. Turn off and Remove end open connections. |
+| 6. Logs | SiteLogs reads logs.sources (days by source, zero when off), progress, total, readError and export feedback. Routing uses errorLogs for availability, errors for the switch and errorDays for retention. | read({source,day,search}) selects rows for display. day is a UTC day offset, zero today. start adds format (Text or JSON). cancel saves nothing. reset clears the previous result. Routing uses its existing save and apply events. |
+| 7. Cache | CachePolicy reads cache.saved (engine, lifetime, excluded and command), container, staging and output. CommandInput takes text, words and limit. Routing uses cachePolicy for availability and cache for the rule on other responses. | reset clears feedback. save submits the policy. purge({scope:'all'}) runs the saved command. Return output independently of done or error. |
+| 8. Backup schedules | BackupSchedules reads schedule on the site or s.schedule on the server. Supply scope, destinations, saved (null if absent), stats (lastBytes or null, freeBytes, count, scheduled, capacity), locked and lockCommand. | reset clears feedback. save sends frequency, minute, time, weekday, retention in days (0 for Manual), destination, status and password when required. Remove sends remove:true and password, even for an inactive schedule. |
+| 9. Set up CI | CiSetup groups values by kind at the selected place. IMAGE_REPOSITORY_ names always belong to repository variables. | Existing copy, key and address actions are unchanged. |
+| 10. Tokens | RegistryPanel, AccessDialog, AccessSecrets and ImageAccess use enabled to choose the code field or TokenWarning. savedTokens also covers GitHub and Composer. | Keep the existing open, action, enable, close and submit handlers. Include code only if enabled. Turning off two-factor login leaves saved tokens usable. |
+
+### Files and secrets
+
+- List 200 entries at a time. Closing a conflict dialog calls choose('Skip', false).
+  An explicit Replace, Keep both or Skip can also set the flag for the rest of the batch.
+- The editor calls save({content, original, asCopy}) and waits for a promise.
+  Only {saved:true} closes the editor. A refusal returns {error} with optional
+  conflict:true. reload keeps the draft while showing the newer file. Use
+  the same save callback for a copy. The review compares the original text.
+  The connected adapter can keep a revision token for this check.
+- On SFTP submission discard the private key immediately. Keep the public key
+  in the form until success or cancellation. The review generator produces
+  unusable example keys. Never send a private key or return a saved password.
+- A locked schedule still allows Daily and Manual. New times start empty.
+  The space and count checks include the incoming backup before pruning.
+  Only backups carrying that schedule's identifier count toward its retention.

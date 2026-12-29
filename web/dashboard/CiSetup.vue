@@ -38,6 +38,25 @@ const heading = ref(),
 // Where the key will be kept at GitHub. Each place has its own values and file.
 const place = ref('environment')
 const form = computed(() => ciForm(props.model, place.value))
+const groups = computed(() => {
+  const environment = place.value === 'environment'
+  const repository = row => environment && ofRepository(row.name)
+  const values = form.value.values
+  const result = ['secret', 'variable'].map(kind => ({
+    kind,
+    label: kind === 'secret' ? 'Secret' : 'Variables',
+    where: environment
+      ? kind === 'secret' ? 'Environment secrets' : 'Environment variables'
+      : 'Settings → Secrets and variables → Actions → tab ' + (kind === 'secret' ? 'Secrets' : 'Variables'),
+    rows: values.filter(row => row.kind === kind && !repository(row))
+  }))
+  const rows = values.filter(repository)
+  if (rows.length) result.push({
+    kind: 'repository', label: 'Repository variables',
+    where: 'Settings → Secrets and variables → Actions → tab Variables', rows
+  })
+  return result
+})
 const waits = computed(() => ciWaits(props.model))
 const latest = computed(() => props.model.keys?.find((k) => k.id === current.value))
 const asking = ref('')
@@ -423,24 +442,24 @@ function download() {
           </div>
         </div>
         <p v-if="m.addressError" role="alert" class="red">{{ m.addressError }}</p>
-        <div class="taskTable taskGap">
-          <table>
+        <p class="taskHint taskGap">GitHub hides secrets and shows variables. In the wrong place the workflow cannot find them.</p>
+        <div class="taskLine" v-for="group in groups" :key="group.kind">
+          <h3>{{ group.label }}</h3>
+          <p>{{ group.where }}</p>
+          <p v-if="!group.rows.length" class="taskHint">No values in this group.</p>
+          <div v-else class="taskTable taskGap">
+          <table :aria-label="group.label">
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Kind</th>
                 <th>Value</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in form.values" :key="row.name">
+              <tr v-for="row in group.rows" :key="row.name">
                 <td data-label="Name">
                   {{ row.name }}
-                  <small v-if="place === 'environment' && ofRepository(row.name)" class="taskHint">
-                    A name that contains the site belongs to the variables of the repository, not to the environment.
-                  </small>
                 </td>
-                <td data-label="Kind">{{ row.kind }}</td>
                 <td data-label="Value">
                   <CopyCommand
                     v-if="row.value"
@@ -453,6 +472,7 @@ function download() {
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
         <a
           class="link"

@@ -82,6 +82,8 @@ export function problem(c, health) {
     return 'The routing draft must fit in 64 KiB.'
   if (c.limit !== null && (!Number.isInteger(c.limit) || c.limit < 1 || c.limit > 4096))
     return 'Maximum request body must be 1 to 4,096 MB.'
+  if(c.errors&&'errorDays' in c&&(!Number.isInteger(c.errorDays)||c.errorDays<1||c.errorDays>365))
+    return 'Keep error logs for 1 to 365 days.'
   if (c.access && (!Number.isInteger(c.keep) || c.keep < 1 || c.keep > 365))
     return 'Keep access logs for 1 to 365 days.'
   for (const key of ['rules', 'headers']) {

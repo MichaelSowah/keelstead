@@ -31,13 +31,13 @@ test('login code spacing and wait time', () => {
   for (const value of ['6543', '1234567', '123 45a']) assert.equal(validCode(value), false)
   assert.match(waitMessage(900), /15 minutes/)
 })
-test('registry uses the longest matching path and locks when two-factor is off', () => {
+test('registry uses the longest matching path even when two-factor is off', () => {
   const a = sampleAccess({})
   a.rows = [
     { registry: 'ghcr.io', owner: 'a', lastCheck: 'ok' },
     { registry: 'ghcr.io', owner: 'a/b', lastCheck: 'refused' }
   ]
-  assert.equal(a.image('ghcr.io/a/app').status, 'two_factor_required')
+  assert.equal(a.image('ghcr.io/a/app').status, 'ok')
   a.enabled = true
   assert.equal(a.image('ghcr.io/a/b/app').status, 'credential_refused')
   assert.equal(a.allowed('ghcr.io/a/other'), true)
