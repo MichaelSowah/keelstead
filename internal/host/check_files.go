@@ -28,6 +28,9 @@ import (
 // fileCost is about what an entry needs on the disk beside its bytes.
 const fileCost = 4 << 10
 
+// maxStarts is how many folders with an index.php an answer names.
+const maxStarts = 200
+
 // noticeItems is how many names a notice shows. Total has their number.
 const noticeItems = 100
 
@@ -404,6 +407,19 @@ func migration(name string) bool {
 	return slices.ContainsFunc(strings.Split(path.Dir(name), "/"), func(part string) bool { return strings.EqualFold(part, "migrations") })
 }
 
+// startFolders names the folders that a site could serve and that have an
+// index.php. If there are too many it leaves out the deepest ones, always all
+// of one level.
+func startFolders(list tree.List) *management.StartFolders {
+	all := slices.DeleteFunc(list.StartFolders(), func(name string) bool { return site.ValidFolder(name) != nil })
+	out := management.StartFolders{Folders: all, Levels: site.FolderDepth}
+	if len(all) > maxStarts {
+		out.Levels = tree.FolderLevels(all[maxStarts]) - 1
+		out.Folders = slices.DeleteFunc(all, func(name string) bool { return tree.FolderLevels(name) > out.Levels })
+	}
+	return &out
+}
+
 // compare names what is new for the site: migrations that the version that is
 // online does not have, and variables that nobody has set.
 func (r *checkRun) compare(list tree.List) {
@@ -425,6 +441,9 @@ func (r *checkRun) compare(list tree.List) {
 				v.Migrations = append(v.Migrations, archive.Shown(e.Path))
 			}
 		}
+	}
+	if r.site.ID == "" {
+		v.Start = startFolders(list)
 	}
 	var missing []string
 	for _, name := range r.rec.Example {

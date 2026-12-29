@@ -416,6 +416,32 @@ func TestVisitors(t *testing.T) {
 	}
 }
 
+// The server in the image runs an index.php for every address without a file.
+// It follows a link to a file, and a folder or another spelling does not count.
+func TestStartFolders(t *testing.T) {
+	root := store(t)
+	d, err := Begin(root)
+	check(t, err)
+	check(t, errors.Join(file(d, "public/index.php", ""), file(d, "a/b/index.php", ""), file(d, "case/Index.php", ""), file(d, "page/index.html", ""),
+		d.Folder("folder/index.php"), d.Folder("empty"), d.Link("web", "public"), d.Folder("linked"), d.Link("linked/index.php", "../public/index.php"),
+		d.Folder("twice"), d.Link("twice/index.php", "../web/index.php"), d.Folder("through"), d.Link("through/index.php", "../folder"),
+		d.Folder("lost"), d.Link("lost/index.php", "../storage/index.php")))
+	name, err := d.Publish(t.Context())
+	check(t, err)
+	l, err := Read(root, name)
+	check(t, err)
+	if got, want := l.StartFolders(), []string{"linked", "public", "twice", "a/b"}; !reflect.DeepEqual(got, want) {
+		t.Error(got)
+	}
+	l.Entries = append(l.Entries, Entry{Path: "index.php"})
+	if got := l.StartFolders(); got[0] != "." || len(got) != 5 {
+		t.Error(got)
+	}
+	if got := (List{}).StartFolders(); got == nil || len(got) != 0 {
+		t.Error(got)
+	}
+}
+
 // Signs that change the direction of a name make it look like another one.
 // Names in other scripts and pictures need some signs that nobody sees.
 func TestInvisibleCharacters(t *testing.T) {

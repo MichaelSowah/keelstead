@@ -11,6 +11,7 @@ const hold = '/tmp/hold-check'
 module.exports = async function files(lab) {
   try {
     const zipped = await zipSite(lab)
+    await noStart(lab)
     const git = await gitSite(lab)
     await updateGit(lab, git)
     await rollback(lab, git)
@@ -166,6 +167,75 @@ async function zipSite({ p, base, report, check, sizes }) {
   return new URL(p.url()).pathname
 }
 
+// The check of these files finds no index.php in the folder that is served. It
+// only warns, and follows the field of the form.
+const warned = 'No index.php in the served folder. The site may not start. '
+async function noStart({ p, base, report, check, sizes }) {
+  const { draft, button, field, sent, open, choose } = addSite({ p, base, report })
+  const warning = draft.locator('.projectCheck .banner').filter({ hasText: 'No index.php' })
+  const gone = () => warning.waitFor({ state: 'detached' })
+  const checked = async (name) => {
+    await button(name).click()
+    await draft.getByText('Files checked', { exact: true }).waitFor()
+  }
+  const theme = async (dark) => {
+    await p.getByRole('button', { name: 'Account', exact: true }).first().click()
+    await p.getByRole('button', { name: dark ? 'Dark mode' : 'Light mode', exact: true }).click()
+    await p.keyboard.press('Escape')
+    assert.equal(await p.evaluate(() => document.documentElement.classList.contains('night')), dark)
+  }
+  // The part to look at is in the middle of the picture.
+  const looks = async (screen, part) => {
+    const show = () => part.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await sizes(screen, show)
+    await theme(true)
+    await sizes(screen + '-dark', show)
+    await theme(false)
+  }
+  await open('Repository')
+  await draft.getByPlaceholder('owner/name').fill('team/nostart')
+  await checked('Check files')
+  assert.equal(await warning.innerText(), warned + 'Check Project folder and Public folder.')
+  await looks('files-no-start-repository', warning)
+  // Another project folder needs another check, as for every other result.
+  await draft.locator('.filesForm summary').filter({ hasText: 'Advanced' }).click()
+  await draft.getByPlaceholder('/api').fill('/api')
+  await draft.getByText('Files checked', { exact: true }).waitFor({ state: 'detached' })
+  assert.equal(await warning.count(), 0)
+
+  await open('Upload files')
+  await choose(zip('nostart.zip'))
+  await button('Remove ZIP').waitFor()
+  await checked('Check files')
+  assert.equal(await warning.innerText(), warned + 'Check Public folder and your ZIP.')
+  await looks('files-no-start', warning)
+  await draft.getByText('Advanced settings', { exact: true }).click()
+  const from = sent().length
+  assert.equal(await field('Public folder').inputValue(), 'public')
+  await field('Public folder').fill('web')
+  await gone()
+  await draft.getByText('Files checked', { exact: true }).waitFor()
+  await field('Public folder').fill('Web')
+  await warning.waitFor()
+  await field('Public folder').fill('public')
+  assert.deepEqual(sent().slice(from), [])
+  // It is no obstacle. The page of the failed setup then says what to look at.
+  await p.getByPlaceholder('shop.example.com').fill('stops.zip.test')
+  await field('Operator password').fill('fixture long password')
+  await button('Create site and put it online').click()
+  await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 15000 })
+  await draft.getByRole('heading', { name: 'Check the files', exact: true }).waitFor()
+  assert.deepEqual(await draft.locator('.setupHints li').allInnerTexts(), ['The served folder must hold the start page, usually index.php.',
+    'The health path must answer without a sign-in or a redirect.', 'To change the folders, retire this site and create it again.'])
+  await looks('files-setup-stopped', draft.locator('.setupHints'))
+  await button('Continue').click()
+  await field('MAIL_TOKEN').fill('only-for-test')
+  await field('Operator password').fill('fixture long password')
+  await button('Continue').click()
+  await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 15000 })
+  await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
+}
+
 async function gitSite({ p, base, report, check, sizes }) {
   const { draft, button, field, sent, open } = addSite({ p, base, report })
   const repository = draft.getByPlaceholder('owner/name')
@@ -233,6 +303,7 @@ async function updateGit(lab, site) {
   await form.getByText('bootstrap/cache · New for each version').waitFor()
   assert(await form.getByLabel('File command 1 · php artisan package:discover').isDisabled())
   assert(await form.getByLabel('Back up first').isChecked())
+  assert.equal(await p.getByText('No index.php').count(), 0)
   await sizes('files-update', async () => {})
 
   // Leaving is safe here too.
@@ -471,7 +542,7 @@ async function phpVersion(lab, site) {
   const button = (name, at = dialog) => at.getByRole('button', { name, exact: true })
   await p.goto(base + '/server#services/runtimes')
   const row = (version) => p.locator('tr').filter({ hasText: 'PHP ' + version })
-  await row('8.5').getByText('git.example.test, zip.example.test').waitFor()
+  await row('8.5').getByText('git.example.test, stops.zip.test, zip.example.test').waitFor()
   assert(await button('Install', row('8.5')).isDisabled())
   let from = sent().length
   await button('Install', row('8.6')).click()
@@ -489,6 +560,7 @@ async function phpVersion(lab, site) {
   await button('Check files').click()
   assert.deepEqual((await asked).postDataJSON(), { source: 'online', phpVersion: '8.6' })
   await button('Deploy').waitFor()
+  assert.equal(await p.getByText('No index.php').count(), 0)
   await check('files-php-version')
 
   // The site changed after the check. The window stays, and so does the focus.

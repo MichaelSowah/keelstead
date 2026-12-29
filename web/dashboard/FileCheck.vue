@@ -3,7 +3,7 @@ import LockNotice from './LockNotice.vue'
 import { computed } from 'vue'
 import { checkSteps, fileRefusal, fileSize, utcTime } from './project.js'
 import CopyCommand from './CopyCommand.vue'
-const props = defineProps({ model: Object })
+const props = defineProps({ model: Object, warning: String })
 defineEmits(['stop', 'addVariables', 'addToken', 'retry'])
 const r = computed(() => props.model.result)
 const notices = computed(() => r.value?.notices || {})
@@ -67,6 +67,7 @@ const e = computed(() => props.model.error)
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
         </p>
         <p v-if="r.migrations?.length">New migration files · {{ r.migrations.join(', ') }}</p>
+        <p v-if="warning" class="banner">{{ warning }}</p>
         <p v-if="notices.assets_missing" class="banner">
           package.json has a build script, but no built files were found. npm does not run on this server.
           Build on your computer or in CI and send the result.

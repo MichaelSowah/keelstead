@@ -60,6 +60,8 @@ export interface FileCheck {
   commit?: Commit; fileName?: string; files: number; bytes: number; packages?: { state: 'sent' | 'installed' | 'none'; count: number }
   migrations: string[]; notices: { code: string; items: string[]; total: number }[]; writableFolders: Folder[]
   detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string }
+  // Folders with an index.php, down to so many levels. Only for a new site.
+  startFolders?: { folders: string[]; levels: number }
   refusal?: { code: string }; changed?: string
   // What CI says about its ZIP. Nobody can prove it.
   reportedCommit?: string; startedAt?: string
@@ -92,12 +94,14 @@ export function checkError(r: { code: string; command?: string } | undefined, ab
     owner: (about.repository || '').split('/')[0], branch: about.branch || ''
   }
 }
+// Only a warning depends on it, so a wrong one is the same as none.
+const startFolders = (s: FileCheck['startFolders']) => s && texts(s.folders) && count(s.levels) ? s : null
 export function checkResult(x: FileCheck) {
   const d = x.detected
   return {
     id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
-    migrations: x.migrations.map(s => shown(s)),
+    migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),
     suggestions: d && {

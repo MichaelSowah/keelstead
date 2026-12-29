@@ -75,7 +75,7 @@ server lists. Pass busy, loading, done and error with each applicable model.
 | Screen | Component and data | Events or callbacks |
 | --- | --- | --- |
 | 1 | CreateSite, RepositoryFields and ProjectFiles take form.source, repository, branch, projectFolder, file, version and model.upload with sent, size and state, plus privateMissing. | upload(File) starts and upload() resumes. cancelUpload, check, reset, addToken. The review uses only the file name and size. |
-| 2 | FileCheck takes model.step, busy, stopped, error (code and context) and result with commit or file, bytes, count, vendor, packages, migrations, notices and suggestions. | stop, addVariables(names), addToken(kind, name, only). Check again uses the same check callback. |
+| 2 | FileCheck takes model.step, busy, stopped, error (code and context) and result with commit or file, bytes, count, vendor, packages, migrations, notices, starts and suggestions. | stop, addVariables(names), addToken(kind, name, only). Check again uses the same check callback. |
 | 3 | WritableFolders takes root, modelValue rows (path, kind, leaveOut, bytes, used, public) and model.unused in Settings. | update:modelValue in Add site. save(rows), deleteData({path, password}) and close in Settings. |
 | 4 | CommandFields, CommandList, Commands and CommandResults add fileCommands to the saved set. Execution rows are marked fileCommand and appear before migration and data commands. | update:modelValue and save on the existing form, with one password. File commands are required on deployment. |
 | 5 | DeployUpdate uses plan.project, form.commit, commits, checked, refresh state, result and the existing command and backup plan. The history uses release.commit, file and kept. | refresh plus screen 1 and 2 events, flow.deploy and clone with prepared files. ProjectDialogs uses recovery.output and empty() for file_command_failed. |
@@ -106,6 +106,11 @@ File scenarios in Design review simulate refusals, loss of connection, changed
 settings and rollback failure. Use a repository containing “private” for the
 token path, code 123456 and test credentials only. No archive is read, no
 command is run and no token is stored.
+
+Since v0.4.6 `result.starts` has the folders with an index.php (`folders`,
+`levels`) for a new site, or nothing if the server does not know. ProjectFiles
+compares it with form.root and gives FileCheck the sentence in `warning`. The
+page of a stopped setup reads `filesFrom` of the job for its list.
 
 The connected console fills these models in `web/src/live/`: setup.js and
 files.js (screens 1, 2, 4), siteFiles.js (3, 6), updates.js with updateFiles.js

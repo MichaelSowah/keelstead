@@ -181,6 +181,11 @@ func (c *labCheck) now() management.FileCheck {
 		for _, f := range preset.Folders {
 			v.Detected.Writable = append(v.Detected.Writable, management.NewFolder(f.Folder, f.LeaveOut))
 		}
+		// A site that exists says it too, and its page must not show it.
+		v.Start = &management.StartFolders{Folders: []string{preset.Root}, Levels: site.FolderDepth}
+		if strings.Contains(name, "nostart") || v.Site != "" {
+			v.Start.Folders = []string{"web"}
+		}
 		if len(c.in.Writable) == 0 {
 			v.Writable = v.Detected.Writable
 		}

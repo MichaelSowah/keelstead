@@ -47,6 +47,17 @@ export const fileIdentity = (f) =>
     f.source === 'git' ? [f.repository, f.branch, f.projectFolder, f.commit] : f.file,
     f.version
   ])
+// For a new site: the folder in the form can change after the check, so the
+// server names all that have an index.php. Empty if it does not know.
+export function startWarning(result, { source, root }) {
+  const starts = result?.starts
+  // Other names are refused when the site is created.
+  if (!starts || !/^(\.|\w[\w.-]*(\/\w[\w.-]*)*)$/.test(root ?? '')) return ''
+  const levels = root === '.' ? 0 : root.split('/').length
+  return levels > starts.levels || starts.folders.includes(root) ? ''
+    : 'No index.php in the served folder. The site may not start. ' +
+        (source === 'git' ? 'Check Project folder and Public folder.' : 'Check Public folder and your ZIP.')
+}
 export const folderErrors = {
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
