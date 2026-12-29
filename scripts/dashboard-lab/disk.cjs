@@ -32,8 +32,8 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog}) {
   assert.notEqual(await p.title(),'broken')
   await close()
   await button('logo.png',row('logo.png')).click()
-  await dialog().locator('img').waitFor()
-  await p.waitForFunction(()=>document.querySelector('.dialog img')?.naturalWidth===1)
+  await dialog().getByRole('img',{name:'logo.png'}).waitFor()
+  await p.waitForFunction(()=>{const c=document.querySelector('.dialog canvas'); return c?.width===1&&c.getContext('2d').getImageData(0,0,1,1).data[3]>0})
   await check('files-picture')
   await close()
 
