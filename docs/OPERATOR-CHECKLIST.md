@@ -56,4 +56,5 @@ Report the operator, date, commit, architecture, completed steps, sanitized job 
 
 ## Separate recovery check
 
+- [ ] If a schedule deletes its old backups, look at the activity list after its first period. Compare the deleted backups with `keelstead backup history`, and set an expiry rule at the off-site provider.
 - [ ] Before inviting users, restore a current full backup to an empty Ubuntu machine with isolated storage. A fresh VM is sufficient. Use the [fresh-server drill](BACKUP-RECOVERY.md#fresh-server-drill) with disposable application data. Verify private routes, database records, uploads, migration history and suspended worker definitions. After controlled cutover and explicit resume, verify worker counts and a single scheduler. Record the source and target versions, elapsed time and any manual repairs. Keep this result separate from the human walkthrough.
