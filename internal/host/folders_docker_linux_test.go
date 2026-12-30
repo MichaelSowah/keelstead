@@ -219,7 +219,7 @@ func TestFoldersDocker(t *testing.T) {
 	// commands, and the first version starts with them.
 	first := &sourceLab{&filesLab{h.setupHost, t, "zip.test"}, testutil.NewGitHub(registryToken)}
 	first.connectFiles(t, &first.SiteManager)
-	first.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: image}} }
+	first.tools.images = func() []engine.OwnImage { return []engine.OwnImage{{PHP: "8.5", Image: image}} }
 	_, err = h.Create(site.Spec{Domain: first.domain, Type: "php", Health: "/", Port: 8080})
 	must(t, err)
 	must(t, h.Authorize(first.domain, stageRepo))

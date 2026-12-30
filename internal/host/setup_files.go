@@ -81,8 +81,8 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	if err != nil {
 		return f, from, err
 	}
-	r, images := c.rec, m.phpImages()
-	at := slices.IndexFunc(images, func(p engine.PHPImage) bool { return p.Image == r.Image })
+	r, images := c.rec, m.images(form.Type)
+	at := slices.IndexFunc(images, func(p engine.OwnImage) bool { return p.Image == r.Image })
 	// Not old(): that one is false for a check that somebody holds.
 	if c.bad || time.Since(c.started()) >= waitingTime || r.View.State != "ready" || r.View.Site != "" || at < 0 {
 		return f, from, changed

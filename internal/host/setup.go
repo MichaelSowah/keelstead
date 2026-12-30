@@ -56,8 +56,9 @@ type siteTools struct {
 	// sftp works in place of the second SSH service.
 	sftp sftp.Service
 	// images are the PHP images of this release. Only tests set them.
-	images   func() []engine.PHPImage
-	packages packageTools
+	images     func() []engine.OwnImage
+	nodeImages func() []engine.OwnImage
+	packages   packageTools
 	// agent answers in place of the running one. Only tests set it.
 	agent func(agent.Message) (agent.Reply, error)
 }

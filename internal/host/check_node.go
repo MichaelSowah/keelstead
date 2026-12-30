@@ -1,0 +1,186 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path"
+	"runtime"
+	"slices"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/archive"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/nodebuild"
+	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+)
+
+// Codes of a Node.js build that cannot run here.
+const (
+	packagesMissing = "packages_missing"
+	wrongPlatform   = "wrong_platform"
+)
+
+func (o checkOrder) node() bool { return o.site.Type == "node" }
+
+// foundNode describes a Node.js build. It is finished, so nothing is added.
+func (r *checkRun) foundNode(res archive.Result) {
+	v := &r.rec.View
+	v.Files, v.Bytes = len(res.Files), res.Bytes
+	v.Packages = &management.Packages{State: "none"}
+	r.notice("left_out", res.LeftOut)
+	if res.Pointers {
+		r.notice("lfs", []string{".gitattributes"})
+	}
+	r.rec.Example = exampleNames(res.Texts[".env.example"])
+}
+
+// inspect reads a Node.js build, suggests the values of the form and refuses
+// what cannot start. It does so again for files that were checked before,
+// because the version, the command and the folders can be others.
+func (r *checkRun) inspect(ctx context.Context, files fs.FS, list tree.List) error {
+	if err := r.step("packages"); err != nil {
+		return err
+	}
+	limit, cancel := context.WithTimeout(ctx, unpackTime)
+	defer cancel()
+	images := r.m.nodeImages()
+	var versions []string
+	for _, p := range images {
+		versions = append(versions, p.Version)
+	}
+	b := nodebuild.New(files, list)
+	found := b.Look(versions)
+	v := &r.rec.View
+	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/"}
+	v.Detected = d
+	if at := slices.Index(versions, found.Node); at >= 0 {
+		d.Node = images[at].Node
+		if r.suggest {
+			r.use(images[at])
+		}
+	}
+	for _, name := range found.Folders {
+		d.Writable = append(d.Writable, management.WritableFolder{Path: name, Kind: management.VersionFolder, LeaveOut: []string{}})
+	}
+	words, dir := r.start, r.site.Active.Folder
+	if found.Start != nil {
+		d.Start = site.CommandLine(found.Start)
+	}
+	if words == nil {
+		words, dir = found.Start, "."
+	}
+	if found.NoStyles {
+		r.notice("styles_missing", []string{".next/static"})
+	}
+	folders := r.folders()
+	r.notice("writable_code", b.Writes(folders))
+	if words != nil {
+		v.Command = site.CommandLine(words)
+		if err := r.starts(b, list, words, dir, folders); err != nil {
+			return err
+		}
+	}
+	foreign, err := b.Foreign(limit, nodebuild.Server{Arch: runtime.GOARCH, ABI: r.image.ABI})
+	if err != nil {
+		return timed(limit, ctx, err, unpackTime)
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	refusal := &management.CheckRefusal{Code: wrongPlatform, Found: int64(len(foreign)), Text: "packages were compiled for another system: " + foreign[0].Package}
+	for _, p := range foreign[:min(len(foreign), noticeItems)] {
+		refusal.Packages = append(refusal.Packages, management.BuildPackage{Name: archive.Shown(p.Package), Systems: p.Systems})
+	}
+	return refusal
+}
+
+// starts looks for what the start command loads, and for the packages that these
+// files ask for. The site must not be able to change them.
+func (r *checkRun) starts(b *nodebuild.Build, list tree.List, words []string, dir string, folders []string) error {
+	// What is unclear matters only beside writable folders, see below.
+	loaded, _ := site.StartFiles(words, path.Join(site.ProjectFolder, dir))
+	var files, missing []string
+	for _, l := range loaded {
+		if l.Package != "" {
+			if !b.Installed(dir, l.Package) {
+				missing = append(missing, l.Package)
+			}
+			continue
+		}
+		if path.IsAbs(l.Path) {
+			continue // A part of the image, or one of the folders that the rule below refuses.
+		}
+		file := b.Find(l)
+		if file != "" {
+			files = append(files, file)
+		} else if !l.Optional {
+			return &management.CheckRefusal{Code: string(site.StartMissing), Entry: archive.Shown(l.Name), Text: site.StartMissing.Error() + ": " + archive.Shown(l.Name)}
+		}
+	}
+	var writable []site.Folder
+	for _, f := range folders {
+		writable = append(writable, site.Folder{Path: f})
+	}
+	if err := site.ValidStartFolders(writable, words, path.Join(site.ProjectFolder, dir)); err != nil {
+		return folderRefusal(err)
+	}
+	resolve := list.Resolver()
+	for _, file := range files {
+		// The names were fine. Now where their links lead.
+		if at, err := resolve(file, folders); err != nil || at != file {
+			return folderRefusal(site.FoldersStart)
+		}
+		missing = append(missing, b.Missing(file)...)
+	}
+	slices.Sort(missing)
+	missing = slices.Compact(missing)
+	if len(missing) == 0 {
+		return nil
+	}
+	refusal := &management.CheckRefusal{Code: packagesMissing, Found: int64(len(missing)), Text: "the build has no package " + archive.Shown(missing[0]) + "; add node_modules without the development packages"}
+	for _, p := range missing[:min(len(missing), noticeItems)] {
+		refusal.Packages = append(refusal.Packages, management.BuildPackage{Name: archive.Shown(p)})
+	}
+	return refusal
+}
+
+// inspectTree is inspect for files that are published already.
+func (r *checkRun) inspectTree(ctx context.Context, name string, list tree.List) error {
+	if !r.node() {
+		return nil
+	}
+	app, err := tree.Dir(r.m.host.treeRoot(), name)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(app)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return r.inspect(ctx, root.FS(), list)
+}
+
+// startWords is the command that a check looks at: the one of the form, or the
+// saved one of the site.
+func (o *checkOrder) startWords(line string) (err error) {
+	if !o.node() {
+		if line != "" {
+			return agent.Refusal("invalid")
+		}
+		return nil
+	}
+	if line != "" {
+		o.start, err = site.ParseStart(line)
+		return folderRefusal(err)
+	}
+	if o.site.Active.FromFiles() {
+		o.start, err = o.site.Active.Tree.StartWords()
+	}
+	return folderRefusal(err)
+}

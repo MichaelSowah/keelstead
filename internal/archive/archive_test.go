@@ -285,6 +285,25 @@ func TestUnpack(t *testing.T) {
 	}
 }
 
+// The packages of a finished Node.js build stay, with the links that npm and
+// pnpm make. Secrets are left out there too.
+func TestUnpackModules(t *testing.T) {
+	x := newLab(t)
+	res, digest, err := x.unpack(t.Context(), zipOf(t, item{name: "server.js", text: "x"}, item{name: ".next/BUILD_ID", text: "x"},
+		item{name: "node_modules/.bin/next", target: "../next/dist/bin/next"}, item{name: "node_modules/next/dist/bin/next", text: "x", mode: 0755},
+		item{name: "node_modules/pg", target: ".pnpm/pg@8/node_modules/pg"}, item{name: "node_modules/.pnpm/pg@8/node_modules/pg/index.js", text: "x"},
+		item{name: "node_modules/a/.env", text: "S=1"}, item{name: "node_modules/a/.git/config", text: "x"}), Options{Modules: true})
+	check(t, err)
+	l, err := tree.Verify(t.Context(), filepath.Join(x.root, "files"), digest)
+	check(t, err)
+	slices.Sort(res.LeftOut)
+	if got := slices.DeleteFunc(names(l), func(n string) bool { return strings.HasSuffix(n, "/") }); !slices.Equal(got, []string{".next/BUILD_ID", "node_modules/.bin/next@../next/dist/bin/next",
+		"node_modules/.pnpm/pg@8/node_modules/pg/index.js", "node_modules/next/dist/bin/next*", "node_modules/pg@.pnpm/pg@8/node_modules/pg", "server.js"}) ||
+		!slices.Equal(res.LeftOut, []string{"node_modules/a/.env", "node_modules/a/.git"}) {
+		t.Fatalf("%q %q", got, res.LeftOut)
+	}
+}
+
 // raw changes bytes of a ZIP that the library would never write.
 func raw(data []byte, change func([]byte)) []byte {
 	data = slices.Clone(data)
@@ -436,9 +455,12 @@ func TestHostileArchives(t *testing.T) {
 	for _, h := range all {
 		t.Run(h.name, func(t *testing.T) {
 			x := newLab(t)
-			_, _, err := x.unpack(t.Context(), h.data, Options{Format: h.format, Writable: []string{"storage"}})
-			if r := Reason(err); r == nil || *r != h.want {
-				t.Fatalf("%v, want %+v", err, h.want)
+			// A build of Node.js keeps more, and has the same limits and rules.
+			for _, modules := range []bool{true, false} {
+				_, _, err := x.unpack(t.Context(), h.data, Options{Format: h.format, Writable: []string{"storage"}, Modules: modules})
+				if r := Reason(err); r == nil || *r != h.want {
+					t.Fatalf("%v, want %+v", err, h.want)
+				}
 			}
 			if files := append(left(t, x.root), left(t, x.temp)...); len(files) != 0 {
 				t.Fatal("left", files)

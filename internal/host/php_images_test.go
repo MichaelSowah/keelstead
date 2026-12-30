@@ -52,9 +52,9 @@ func TestPHPImages(t *testing.T) {
 	x := newDeployLab(t)
 	images := labImages()
 	images[1].Version, images[1].Built, images[1].Support = "8.5.10", "2026-12-20", "2029-12-31"
-	old := engine.PHPImage{PHP: "8.5", Version: "8.5.9", Image: images[1].Image}
+	old := engine.OwnImage{PHP: "8.5", Version: "8.5.9", Image: images[1].Image}
 	images[1].Image = "ghcr.io/keelstead/php@sha256:" + strings.Repeat("6", 64)
-	x.tools.images = func() []engine.PHPImage { return append(images[:2:2], old) }
+	x.tools.images = func() []engine.OwnImage { return append(images[:2:2], old) }
 	d := &imageDocker{there: map[string]bool{old.Image: true}, wait: make(chan error), pulls: make(chan string, 9)}
 	x.connect = func() (candidateEngine, error) { return d, nil }
 	rows := func() []management.PHPImage {

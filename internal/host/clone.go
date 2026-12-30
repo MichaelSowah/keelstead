@@ -163,5 +163,5 @@ func (m SiteManager) approveOwnImage(db *inventory.Store, prod site.Site, stage 
 // runsOwnImage reports a site from files on an image that Keelstead brings.
 func (m SiteManager) runsOwnImage(s site.Site) bool {
 	return s.Active.FromFiles() && s.Allows(s.Active.Image) == nil &&
-		slices.ContainsFunc(m.phpImages(), func(p engine.PHPImage) bool { return p.Image == s.Active.Image })
+		slices.ContainsFunc(m.images(s.Type), func(p engine.OwnImage) bool { return p.Image == s.Active.Image })
 }

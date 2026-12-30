@@ -39,8 +39,9 @@ const (
 	// maxChecks is how many can go on at once on the server, without the one of
 	// CI. That one starts only while the dashboard does not use both, and the
 	// dashboard never waits for it. So for a short time there can be three.
-	maxChecks  = 2
-	defaultPHP = "8.5"
+	maxChecks   = 2
+	defaultPHP  = "8.5"
+	defaultNode = "26"
 )
 
 // Limits of one step. The helper that reads an archive has 10 minutes of its
@@ -97,7 +98,11 @@ type checkOrder struct {
 	// other one that must be there: those of its staging copy can be different.
 	saved []management.WritableFolder
 	also  []string
-	image engine.PHPImage
+	image engine.OwnImage
+	// suggest says that nobody has chosen the version yet, so the project can.
+	suggest bool
+	// start is the start command of a Node.js site, or nil.
+	start []string
 	// commit was chosen by hand. Otherwise it is the newest.
 	commit string
 	// names are the variables that the site has.
@@ -147,44 +152,69 @@ func (m SiteManager) work() *fileWork {
 	return v.(*fileWork)
 }
 
-func (m SiteManager) phpImages() []engine.PHPImage {
+func (m SiteManager) phpImages() []engine.OwnImage {
 	if m.tools.images != nil {
 		return m.tools.images()
 	}
 	return engine.PHPImages()
 }
 
-// phpVersion is the one that a site runs, or the one for new sites.
-func (m SiteManager) phpVersion(s site.Site) string {
-	all := m.phpImages()
-	if at := slices.IndexFunc(all, func(p engine.PHPImage) bool { return p.Image == s.Active.Image }); at >= 0 {
-		return all[at].PHP
+func (m SiteManager) nodeImages() []engine.OwnImage {
+	if m.tools.nodeImages != nil {
+		return m.tools.nodeImages()
 	}
-	if len(all) > 0 && !slices.ContainsFunc(all, func(p engine.PHPImage) bool { return p.PHP == defaultPHP }) {
-		return all[len(all)-1].PHP
-	}
-	return defaultPHP
+	return engine.NodeImages()
 }
 
-func (m SiteManager) phpImage(version string) (engine.PHPImage, error) {
-	all := m.phpImages()
-	at := slices.IndexFunc(all, func(p engine.PHPImage) bool { return p.PHP == version })
-	if at < 0 {
-		return engine.PHPImage{}, errors.Join(agent.Refusal("no_php_image"), fmt.Errorf("this release has no PHP image for %s", version))
+// images are those for the files of one type of site.
+func (m SiteManager) images(kind string) []engine.OwnImage {
+	if kind == "node" {
+		return m.nodeImages()
 	}
-	return all[at], nil
+	return m.phpImages()
+}
+
+// release is the version of PHP or Node.js that a site runs, or the one for new
+// sites.
+func (m SiteManager) release(s site.Site) string {
+	all, usual := m.images(s.Type), defaultPHP
+	if s.Type == "node" {
+		usual = defaultNode
+	}
+	if at := slices.IndexFunc(all, func(p engine.OwnImage) bool { return p.Image == s.Active.Image }); at >= 0 {
+		return all[at].Release()
+	}
+	if len(all) > 0 && !slices.ContainsFunc(all, func(p engine.OwnImage) bool { return p.Release() == usual }) {
+		return all[len(all)-1].Release()
+	}
+	return usual
+}
+
+func (m SiteManager) image(kind, version string) (engine.OwnImage, error) {
+	all := m.images(kind)
+	at := slices.IndexFunc(all, func(p engine.OwnImage) bool { return p.Release() == version })
+	switch {
+	case at >= 0:
+		return all[at], nil
+	case kind == "node":
+		return engine.OwnImage{}, errors.Join(agent.Refusal("no_node_image"), fmt.Errorf("this release has no Node.js image for %s", version))
+	}
+	return engine.OwnImage{}, errors.Join(agent.Refusal("no_php_image"), fmt.Errorf("this release has no PHP image for %s", version))
+}
+
+func (m SiteManager) phpImage(version string) (engine.OwnImage, error) {
+	return m.image("php", version)
 }
 
 // order reads the facts about the site. The caller adds where the files come
 // from.
-func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (site.Site, error), version string) (o checkOrder, err error) {
+func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (site.Site, error), in management.CheckInput) (o checkOrder, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (e error) {
 		if find == nil {
-			if ready, e := db.FilesReady(); e != nil || !ready {
-				return errors.Join(e, folderRefusal(site.FilesUpgrade))
+			if o.site.ServerID, o.site.Type = h.ID, "php"; in.Type != "" {
+				o.site.Type = in.Type
 			}
-			o.site.ServerID = h.ID
-			return nil
+			return takesFiles(db, o.site)
 		}
 		if o.site, e = find(db); e != nil {
 			return e
@@ -222,12 +252,27 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	if err != nil {
 		return o, err
 	}
-	if version == "" {
-		version = m.phpVersion(o.site)
+	version, other := in.PHP, in.Node
+	if o.node() {
+		version, other = in.Node, in.PHP
 	}
-	o.image, err = m.phpImage(version)
-	o.rec.Image, o.rec.View.PHP, o.rec.View.Site = o.image.Image, version, o.site.ID
+	if other != "" {
+		return o, agent.Refusal("invalid")
+	}
+	if err = o.startWords(in.Start); err != nil {
+		return o, err
+	}
+	if version == "" {
+		version, o.suggest = m.release(o.site), find == nil
+	}
+	image, err := m.image(o.site.Type, version)
+	o.use(image)
+	o.rec.View.Site = o.site.ID
 	return o, err
+}
+
+func (o *checkOrder) use(image engine.OwnImage) {
+	o.image, o.rec.Image, o.rec.View.PHP, o.rec.View.Node = image, image.Image, image.PHP, image.Node
 }
 
 // choose takes the folders of the form, with the rules and codes of the settings
@@ -259,7 +304,7 @@ func withDomain(domain string) func(*inventory.Store) (site.Site, error) {
 
 // asked makes an order from the form.
 func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (site.Site, error), in management.CheckInput) (o checkOrder, err error) {
-	if o, err = m.order(ctx, find, in.PHP); err != nil {
+	if o, err = m.order(ctx, find, in); err != nil {
 		return o, err
 	}
 	if find == nil {
@@ -273,6 +318,9 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 		return m.sameFiles(o)
 	}
 	if in.Source == "git" {
+		if rules, _ := o.site.FileRules(); !rules.From("github") {
+			return o, folderRefusal(site.FilesType)
+		}
 		if o.rec.From.Repository == "" {
 			return o, agent.Refusal("no_repository")
 		}
@@ -742,9 +790,12 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
 	for _, n := range old.View.Notices {
-		if n.Code != "variables_missing" {
+		if !slices.Contains([]string{"variables_missing", "styles_missing", "writable_code"}, n.Code) {
 			v.Notices = append(v.Notices, n)
 		}
+	}
+	if err := r.inspectTree(ctx, old.Files, list); err != nil {
+		return true, err
 	}
 	r.compare(list)
 	return true, r.keep(ctx, func(ctx context.Context) (string, error) {

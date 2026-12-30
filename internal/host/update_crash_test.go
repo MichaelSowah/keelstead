@@ -154,7 +154,7 @@ func updateCrashChild(t *testing.T, root string) {
 	m.services = func() []Check { at.hit(); return nil }
 	if os.Getenv("KS_FILES") != "" {
 		ownFolders(t)
-		m.tools.images = func() []engine.PHPImage { at.hit(); return labImages() }
+		m.tools.images = func() []engine.OwnImage { at.hit(); return labImages() }
 		m.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
 			at.hit()
 			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
@@ -164,7 +164,7 @@ func updateCrashChild(t *testing.T, root string) {
 		}
 	}
 	if os.Getenv("KS_PUSH") != "" {
-		m.tools.images = func() []engine.PHPImage { at.hit(); return approvedImages() }
+		m.tools.images = func() []engine.OwnImage { at.hit(); return approvedImages() }
 		m.tools.additions = nil
 	}
 	ctx := agent.WithProgress(t.Context(), func(string) { at.hit() })

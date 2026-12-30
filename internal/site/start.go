@@ -52,7 +52,10 @@ const (
 	StartInvalid StartError = "start_invalid"
 	StartShell   StartError = "start_shell"
 	StartPackage StartError = "start_package"
-	StartMissing StartError = "start_missing"
+	// StartRequired says that there is no command, StartMissing that its file is
+	// not in the build.
+	StartRequired StartError = "start_required"
+	StartMissing  StartError = "start_missing"
 )
 
 func (e StartError) Error() string {
@@ -62,13 +65,15 @@ func (e StartError) Error() string {
 	case StartPackage:
 		return "npm, npx, yarn and pnpm are not on the server; write the command behind the script, for example node dist/main.js"
 	case StartMissing:
+		return "the start command names a file that is not in the build"
+	case StartRequired:
 		return "a Node.js site from files needs a start command, for example node server.js"
 	}
 	return "write the start command in one line, for example node server.js"
 }
 
 func startCode(code string) bool {
-	return slices.Contains([]StartError{StartInvalid, StartShell, StartPackage, StartMissing}, StartError(code))
+	return slices.Contains([]StartError{StartInvalid, StartShell, StartPackage, StartRequired, StartMissing}, StartError(code))
 }
 
 // ParseStart reads a start command: one program with its arguments.
@@ -155,24 +160,46 @@ var nodeFlags = []string{"--enable-source-maps", "--expose-gc", "--insecure-http
 	"--preserve-symlinks-main", "--throw-deprecation", "--trace-deprecation", "--trace-uncaught", "--trace-warnings", "--use-bundled-ca",
 	"--use-env-proxy", "--use-openssl-ca", "--use-system-ca", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules"}
 
-// startFiles lists the files inside the project that a start command loads. It
-// refuses a command that leaves open which ones, because only sites with
-// writable folders need the answer and guessing would be worse than asking.
-func startFiles(words []string, dir string) (list []string, err error) {
-	add := func(name string) error {
-		if !path.IsAbs(name) {
-			name = path.Join(dir, name)
+// nodeModules are the options of nodeFiles that take a module. A name without
+// ./ in front is a package there and no file of the project.
+var nodeModules = []string{"-r", "--require", "--import", "--loader", "--experimental-loader"}
+
+// Loaded is something that a start command loads by its name.
+type Loaded struct {
+	Name string // As in the command.
+	// Path is inside the project, or absolute if it is anywhere else.
+	Path string
+	// Package is the name of a package, if Node.js looks for one.
+	Package string
+	// Module says that Node.js also finds it without its ending, and a folder by
+	// its package.json.
+	Module   bool
+	Optional bool
+}
+
+// StartFiles lists what a start command loads by name, the program itself last.
+// The error says that the command leaves open which other files there are.
+func StartFiles(words []string, dir string) (list []Loaded, err error) {
+	add := func(l Loaded) error {
+		at := l.Name
+		if !path.IsAbs(at) {
+			at = path.Join(dir, at)
 		}
-		if name = path.Clean(name); name == ProjectFolder || name == dir {
+		at = path.Clean(at)
+		if l.Path = strings.TrimPrefix(at, ProjectFolder+"/"); at == ProjectFolder {
+			l.Path = "."
+		}
+		list = append(list, l)
+		if at == ProjectFolder || at == dir {
 			return FoldersUnclear // package.json decides.
-		}
-		if rel, ok := strings.CutPrefix(name, ProjectFolder+"/"); ok {
-			list = append(list, rel)
 		}
 		return nil
 	}
-	if strings.Contains(words[0], "/") {
-		if err = add(words[0]); err != nil || !isNode(words[0]) && len(list) > 0 {
+	if len(words) == 0 {
+		return nil, FoldersUnclear
+	}
+	if at := words[0]; strings.Contains(at, "/") && (!path.IsAbs(at) || strings.HasPrefix(path.Clean(at), ProjectFolder+"/")) {
+		if err = add(Loaded{Name: at}); err != nil || !isNode(at) {
 			return list, err
 		}
 	}
@@ -186,37 +213,64 @@ func startFiles(words []string, dir string) (list []string, err error) {
 		}
 		switch {
 		case !strings.HasPrefix(words[i], "-"):
-			return list, add(words[i])
+			return list, add(Loaded{Name: words[i], Module: true})
 		case slices.Contains(nodeFiles, option):
 			if !joined {
 				if i++; i == len(words) {
-					return nil, FoldersUnclear
+					return list, FoldersUnclear
 				}
 				value = words[i]
 			}
-			if strings.Contains(value, ":") {
-				return nil, FoldersUnclear // An address such as file: or data:
+			if value == "" || strings.Contains(value, ":") {
+				return list, FoldersUnclear // An address such as file: or data:
 			}
-			if err = add(value); err != nil {
-				return nil, err
+			l := Loaded{Name: value, Module: slices.Contains(nodeModules, option), Optional: option == "--env-file-if-exists"}
+			if l.Module && !path.IsAbs(value) && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") {
+				l.Package = PackageName(value)
+			}
+			if err = add(l); err != nil {
+				return list, err
 			}
 		case option == "--eval" || option == "--print" || option == "--build-snapshot-config":
-			return nil, FoldersUnclear
+			return list, FoldersUnclear
 		case !(joined && strings.HasPrefix(option, "--")) && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option):
-			return nil, FoldersUnclear
+			return list, FoldersUnclear
 		}
 	}
-	return nil, FoldersUnclear
+	return list, FoldersUnclear
+}
+
+// PackageName is the package of a module, such as @scope/a for @scope/a/b.
+func PackageName(module string) string {
+	parts := strings.SplitN(module, "/", 3)
+	if strings.HasPrefix(module, "@") && len(parts) > 1 {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
 }
 
 // ValidStartFolders refuses a writable folder with code that this command
 // starts. Otherwise the site could change what its next start runs. It knows
 // only the names: links, and what the start file loads, need the files.
 func ValidStartFolders(list []Folder, words []string, dir string) error {
+	files, err := StartFiles(words, dir)
+	places := files
+	if len(words) > 0 && strings.Contains(words[0], "/") {
+		at := words[0]
+		if !path.IsAbs(at) {
+			at = path.Join(dir, at)
+		}
+		places = append(slices.Clone(files), Loaded{Path: path.Clean(at)})
+	}
+	for _, file := range places {
+		// Every site can write there, also without a folder of its own.
+		if inside(file.Path, "/uploads") || inside(file.Path, "/tmp") {
+			return FoldersStart
+		}
+	}
 	if len(list) == 0 {
 		return nil
 	}
-	files, err := startFiles(words, dir)
 	if err != nil {
 		return err
 	}
@@ -226,7 +280,7 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 			return FoldersModules
 		}
 		for _, file := range files {
-			if inside(strings.ToLower(file), name) {
+			if inside(strings.ToLower(file.Path), name) {
 				return FoldersStart
 			}
 		}

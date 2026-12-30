@@ -186,7 +186,7 @@ func TestTreeByType(t *testing.T) {
 		"node in a folder":     {"node", "apps/api", good, nil, false},
 		"node from CI":         {"node", "", with(func(t *site.Tree) { t.Origin = "ci" }), nil, false},
 		"node from GitHub":     {"node", "", with(func(t *site.Tree) { t.Origin = "github" }), nil, true},
-		"node without a start": {"node", "", with(func(t *site.Tree) { t.Start = "" }), site.StartMissing, true},
+		"node without a start": {"node", "", with(func(t *site.Tree) { t.Start = "" }), site.StartRequired, true},
 		"node with npm":        {"node", "", with(func(t *site.Tree) { t.Start = `["npm","start"]` }), site.StartPackage, true},
 		"node with PHP":        {"node", "", with(func(t *site.Tree) { t.PHP = "{}" }), nil, true},
 		"php":                  {"php", "public", with(func(t *site.Tree) { t.Start = "" }), nil, false},

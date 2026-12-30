@@ -109,7 +109,7 @@ var usage = `Keelstead — single-server host management
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
   keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
-  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION] [--writable=FOLDER | --keep=FOLDER]...
+  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION | --node=VERSION --start=COMMAND] [--writable=FOLDER | --keep=FOLDER]...
   keelstead site files list DOMAIN
   keelstead site files show DOMAIN ID
   keelstead php list

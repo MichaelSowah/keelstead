@@ -8,34 +8,50 @@ import (
 	"strings"
 )
 
-// PHPImage is one of Keelstead's own images, which run the code of versions
-// from files.
-type PHPImage struct {
+// OwnImage is one of Keelstead's own images, which run the code of versions
+// from files. It has PHP or Node.js, and never both.
+type OwnImage struct {
 	PHP     string // Such as 8.5.
+	Node    string // Such as 26.
 	Image   string // Repository and digest.
 	Version string // The exact one, such as 8.5.10.
 	Built   string // A date, such as 2026-12-20.
-	Support string // The day until which PHP gets security fixes.
+	Support string // The day until which PHP or Node.js gets security fixes.
+	// ABI is process.versions.modules. Compiled packages can need exactly it.
+	ABI string
 }
+
+// Release is the version that somebody chooses, such as 8.5 or 26.
+func (i OwnImage) Release() string { return i.PHP + i.Node }
 
 // Built, tested and published by .github/workflows/php-images.yml from
 // packaging/php (docs/CONTRIBUTING.md). Put a newer image in front of the older
 // ones of its PHP version. Never remove one: old versions and backups still need
 // it.
-var phpImages = []PHPImage{
+var phpImages = []OwnImage{
 	{PHP: "8.4", Image: "ghcr.io/keelstead/php@sha256:10f650069702e85455fda106da8e1b74f16a21673a4ea0ee2e4bc67e7f30f145", Version: "8.4.29", Built: "2026-12-28", Support: "2028-12-31"},
 	{PHP: "8.5", Image: "ghcr.io/keelstead/php@sha256:96b106098ef4a04aaaa0e7597e395b8f8d92b97f6b2e67709c2fd2a4c6fe8787", Version: "8.5.14", Built: "2026-12-28", Support: "2029-12-31"},
 	{PHP: "8.6", Image: "ghcr.io/keelstead/php@sha256:ed7a4e519995c7b0e2478aca1e912e16d6a05d0b9bbb3092e64cc7470a6b2b7c", Version: "8.6.1", Built: "2026-12-28", Support: "2030-12-31"},
 }
 
+// Built by .github/workflows/node-images.yml from packaging/node, with the same
+// rules. The preferred version comes first. Until the first images are published
+// there are none, and no site can have files from a Node.js build.
+var nodeImages = []OwnImage{}
+
 // PHPImages lists the published images of this release. The first one of a PHP
 // version is the newest. The later ones are only for what runs already.
-func PHPImages() []PHPImage {
-	return slices.DeleteFunc(slices.Clone(phpImages), func(p PHPImage) bool { return !strings.Contains(p.Image, "@sha256:") })
+func PHPImages() []OwnImage { return published(phpImages) }
+
+// NodeImages is the same for Node.js.
+func NodeImages() []OwnImage { return published(nodeImages) }
+
+func published(all []OwnImage) []OwnImage {
+	return slices.DeleteFunc(slices.Clone(all), func(p OwnImage) bool { return !strings.Contains(p.Image, "@sha256:") })
 }
 
 // ownPHP reports one of these exact images. Their server file has a rule that
 // the official one lacks: it runs no file that a visitor uploaded.
 func ownPHP(image string) bool {
-	return image != "" && slices.ContainsFunc(PHPImages(), func(p PHPImage) bool { return p.Image == image })
+	return image != "" && slices.ContainsFunc(PHPImages(), func(p OwnImage) bool { return p.Image == image })
 }

@@ -160,6 +160,24 @@ func (d *Draft) close() {
 	}
 }
 
+// List is what the draft holds until now, in the order of a published tree.
+func (d *Draft) List() List {
+	l := d.list
+	l.Entries = slices.Clone(l.Entries)
+	slices.SortFunc(l.Entries, byPath)
+	return l
+}
+
+// Open gives the files to somebody who reads them before they are published.
+func (d *Draft) Open() (*os.Root, error) {
+	if d.failed != nil || d.dir == "" {
+		return nil, errors.Join(errors.New("these files are incomplete"), d.failed)
+	}
+	return os.OpenRoot(filepath.Join(d.dir, "app"))
+}
+
+func byPath(a, b Entry) int { return strings.Compare(a.Path, b.Path) }
+
 // Size is what the draft holds until now.
 func (d *Draft) Size() (entries int, bytes int64) { return len(d.list.Entries), d.list.Bytes }
 
@@ -271,7 +289,7 @@ func (d *Draft) Publish(ctx context.Context) (string, error) {
 	if d.failed != nil || d.dir == "" {
 		return "", errors.Join(errors.New("these files are incomplete"), d.failed)
 	}
-	slices.SortFunc(d.list.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
+	slices.SortFunc(d.list.Entries, byPath)
 	if err := d.list.check(); err != nil {
 		return "", d.fail(err)
 	}

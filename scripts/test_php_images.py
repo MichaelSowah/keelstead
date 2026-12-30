@@ -164,7 +164,7 @@ class PHPImages(unittest.TestCase):
         """An archive as Docker writes it: here one layer is packed and one not."""
         layers = [cls.layer(b"system " + php.encode()), cls.layer(content + processor.encode())]
         config = {"os": "linux", "architecture": processor, "created": "2026-12-28T07:35:21.9Z",
-                  "config": {"Env": ["PATH=/bin", "PHP_VERSION=" + VERSIONS[php]],
+                  "config": {"Env": ["PATH=/bin", "PHP_VERSION=" + VERSIONS.get(php, "")],
                              "Labels": {"org.opencontainers.image." + k: v for k, v in (("source", SOURCE), ("revision", REVISION), ("licenses", "MIT"))}},
                   "rootfs": {"type": "layers", "diff_ids": [digest(d) for d in layers]}, **change}
         raw = json.dumps(config).encode()
@@ -175,7 +175,7 @@ class PHPImages(unittest.TestCase):
                 entry = tarfile.TarInfo(name)
                 entry.size = len(data)
                 t.addfile(entry, io.BytesIO(data))
-        return cls.script("save", php, folder, env={"DOCKER": str(cls.base / "docker"), "SAVED": str(saved), "IMAGE_ID": digest(raw), "SAYS": VERSIONS[php], **env})
+        return cls.script("save", php, folder, env={"DOCKER": str(cls.base / "docker"), "SAVED": str(saved), "IMAGE_ID": digest(raw), "SAYS": VERSIONS.get(php, ""), **env})
 
     @staticmethod
     def layer(data):
@@ -300,7 +300,7 @@ class PHPImages(unittest.TestCase):
         repository = self.repository
         for left in [*range(1, writes, 3), writes - 1]:
             with self.subTest(left):
-                self.repository = repository + "/cut%d" % left
+                self.repository = repository.replace("/php", "/cut%d/php" % left)
                 self.registry.left = left
                 if not self.registry.upstream:
                     self.registry.blobs.clear()
@@ -347,6 +347,27 @@ class PHPImages(unittest.TestCase):
         path.write_text(good)
         self.registry.hidden.add(json.loads(self.get(arm["digest"], kind=arm["mediaType"]))["layers"][0]["digest"])
         self.refused(self.check(), "is missing")
+
+    def test_node(self):
+        """The Node.js images go the same way, and never as PHP or back."""
+        images, versions, kind = self.tmp / "node", {"24": "24.24.0", "26": "26.15.1"}, {"KIND": "node"}
+        self.repository = self.repository.replace("/php", "/node")
+        for node, version in versions.items():
+            for processor in "amd64", "arm64":
+                labels = {"org.opencontainers.image." + k: v for k, v in (("source", SOURCE), ("revision", REVISION), ("licenses", "MIT"))}
+                config = {"Env": ["NODE_VERSION=" + version], "Labels": labels}
+                self.ok(self.save(images / ("node-%s-%s" % (node, processor)), node, processor, b"node", {**kind, "SAYS": version}, config=config))
+        self.refused(self.push(images), "images.py")
+        self.refused(self.push(**kind), "images.py")
+        place, self.repository = self.repository, self.repository.replace("/node", "/php")
+        self.refused(self.push(images, **kind), "is not the place of the Node.js images")
+        self.repository = place
+        self.assertEqual(self.registry.writes, [])
+        self.ok(self.push(images, **kind))
+        out = self.ok(self.script("check", "published.json", cwd=self.tmp, env=kind))
+        for node, version in versions.items():
+            self.assertIn('{Node: "%s", Image: "%s@%s", Version: "%s", Built: "2026-12-28"' % (node, self.repository, digest(self.get(node)), version), out)
+        self.refused(self.check(), "expected PHP")
 
     def test_save_refuses(self):
         for values, word in [

@@ -175,7 +175,7 @@ func (c *composerTest) installFrom(ctx context.Context, project string) (package
 	must(c.T, err)
 	defer d.Discard()
 	c.step = nil
-	report, err := c.m.installPackages(ctx, d, packageRequest{Site: c.site, Project: project, Image: engine.PHPImage{PHP: "8.5", Image: "php"}, Job: uuid.NewString(), Hosts: func(_ context.Context, host string) (packageAccess, bool, error) {
+	report, err := c.m.installPackages(ctx, d, packageRequest{Site: c.site, Project: project, Image: engine.OwnImage{PHP: "8.5", Image: "php"}, Job: uuid.NewString(), Hosts: func(_ context.Context, host string) (packageAccess, bool, error) {
 		c.asked = append(c.asked, host)
 		a, ok := c.allowed[host]
 		a.Secret = slices.Clone(a.Secret)

@@ -92,7 +92,9 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	flags.StringVar(&file, "zip", "", "ZIP on this server")
 	flags.StringVar(&in.Commit, "commit", "", "full ID of a commit")
 	flags.StringVar(&in.PHP, "php", "", "PHP version")
-	online := flags.Bool("online", false, "the files that are online, for another PHP image")
+	flags.StringVar(&in.Node, "node", "", "Node.js version")
+	flags.StringVar(&in.Start, "start", "", "start command of a Node.js site")
+	online := flags.Bool("online", false, "the files that are online, for another image")
 	folder := func(kind string) func(string) error {
 		return func(path string) error {
 			in.Writable = append(in.Writable, management.WritableFolder{Path: path, Kind: kind})
@@ -123,7 +125,11 @@ func prepareFiles(ctx context.Context, domain string, in management.CheckInput, 
 		for _, s := range c.Steps {
 			if s.State == "running" && s.ID != last {
 				last = s.ID
-				fmt.Fprintln(out, map[string]string{"get": "Getting the files", "unpack": "Unpacking and checking", "packages": "Installing packages"}[s.ID])
+				packages := "Installing packages"
+				if c.Node != "" {
+					packages = "Checking the build"
+				}
+				fmt.Fprintln(out, map[string]string{"get": "Getting the files", "unpack": "Unpacking and checking", "packages": packages}[s.ID])
 			}
 		}
 	}
@@ -185,9 +191,13 @@ func listChecks(out io.Writer, domain string, page management.SiteFiles) {
 		return
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tSTATE\tFILES\tPHP\tSTARTED\tENDS")
+	program := "PHP"
+	if page.Checks[0].Node != "" {
+		program = "NODE.JS"
+	}
+	fmt.Fprintf(w, "ID\tSTATE\tFILES\t%s\tSTARTED\tENDS\n", program)
 	for _, c := range page.Checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, checkState(c), fromText(c), c.PHP, c.StartedAt, c.ExpiresAt)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, checkState(c), fromText(c), c.PHP+c.Node, c.StartedAt, c.ExpiresAt)
 	}
 	w.Flush()
 }
@@ -228,6 +238,9 @@ func showCheck(out io.Writer, c management.FileCheck) {
 				fmt.Fprintf(out, "%s: %q\n", d[0], d[1])
 			}
 		}
+		for _, p := range r.Packages {
+			fmt.Fprintf(out, "  %s %s\n", p.Name, strings.Join(p.Systems, ", "))
+		}
 		if r.Output != "" {
 			fmt.Fprintln(out, "Composer wrote:")
 			for line := range strings.Lines(r.Output) {
@@ -244,8 +257,15 @@ func showCheck(out io.Writer, c management.FileCheck) {
 	if c.State != "ready" {
 		return
 	}
-	fmt.Fprintf(out, "PHP: %s\nFiles: %d, %d bytes\n", c.PHP, c.Files, c.Bytes)
-	if p := c.Packages; p != nil {
+	version := "PHP: " + c.PHP
+	if c.Node != "" {
+		version = "Node.js: " + c.Node
+		if c.Command != "" {
+			version += "\nStart command: " + c.Command
+		}
+	}
+	fmt.Fprintf(out, "%s\nFiles: %d, %d bytes\n", version, c.Files, c.Bytes)
+	if p := c.Packages; p != nil && c.Node == "" {
 		fmt.Fprintln(out, "PHP packages:", map[string]string{"sent": "sent with the files", "none": "none"}[p.State]+map[bool]string{true: fmt.Sprintf("installed by Composer: %d", p.Count)}[p.State == "installed"])
 	}
 	for _, name := range c.Migrations {

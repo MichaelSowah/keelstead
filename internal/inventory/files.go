@@ -38,7 +38,7 @@ func validTree(item site.Site, c site.Candidate) error {
 	}
 	if rules.Start {
 		if c.Tree.Start == "" {
-			return site.StartMissing
+			return site.StartRequired
 		}
 		if _, err := c.Tree.StartWords(); err != nil {
 			return err

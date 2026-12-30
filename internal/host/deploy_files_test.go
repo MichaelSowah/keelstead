@@ -285,7 +285,7 @@ func TestDeployFilesGoneMeanwhile(t *testing.T) {
 	j, r := reviewDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Prepared: c.ID, Backup: true})
 	creates, images := x.docker.creates, x.tools.images
 	gone := false
-	x.tools.images = func() []engine.PHPImage {
+	x.tools.images = func() []engine.OwnImage {
 		if list := attemptsOf(t, x.SiteManager, j.ID); !gone && len(list) == 1 && list[0].State == "complete" {
 			gone = true
 			x.sql(t, "DELETE FROM prepared_files")
@@ -480,7 +480,7 @@ func TestSetupFilesChanged(t *testing.T) {
 	late("another PHP image", func(*management.Setup) {
 		images := labImages()
 		images[1].Image = images[0].Image
-		x.tools.images = func() []engine.PHPImage { return images }
+		x.tools.images = func() []engine.OwnImage { return images }
 	})
 }
 
@@ -688,7 +688,7 @@ func TestCleanUpWaitsForANewSite(t *testing.T) {
 	id := uuid.NewString()
 	_, j, r := x.review(t, id, "setup", form)
 	images, cleaned := x.tools.images, false
-	x.tools.images = func() []engine.PHPImage {
+	x.tools.images = func() []engine.OwnImage {
 		if !cleaned {
 			cleaned = true
 			x.age(t, checkPrefix+form.Prepared)

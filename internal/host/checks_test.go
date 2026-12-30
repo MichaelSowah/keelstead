@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,7 +43,12 @@ func zipFiles(t *testing.T, files map[string]string) []byte {
 	var b bytes.Buffer
 	w := zip.NewWriter(&b)
 	for name, text := range files {
-		f, err := w.Create(name)
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		if target, ok := strings.CutPrefix(text, "-> "); ok {
+			h.SetMode(fs.ModeSymlink | 0777)
+			text = target
+		}
+		f, err := w.CreateHeader(h)
 		must(t, err)
 		_, err = io.WriteString(f, text)
 		must(t, err)
@@ -1344,7 +1350,7 @@ func (x *sourceLab) fromZip(t *testing.T, data []byte) site.Release {
 // TestFoldersDocker does the same with the real images.
 func TestZipToFirstVersion(t *testing.T) {
 	x := newSourceLab(t)
-	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: sourceImage}} }
+	x.tools.images = func() []engine.OwnImage { return []engine.OwnImage{{PHP: "8.5", Image: sourceImage}} }
 	laravel(t, x.docker)
 	r := x.fromZip(t, laravelZip(t, "<?php", "<?php"))
 	list, err := tree.Read(x.host.treeRoot(), r.Tree.Files)

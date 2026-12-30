@@ -99,10 +99,12 @@ func ownFolders(t *testing.T) {
 	t.Cleanup(func() { siteUser, siteGroup = user, group })
 }
 
-func newFilesLab(t *testing.T) *filesLab {
+func newFilesLab(t *testing.T) *filesLab { return filesLabAt(t, 33) }
+
+func filesLabAt(t *testing.T, schema int) *filesLab {
 	t.Helper()
 	ownFolders(t)
-	h := &filesLab{setupHostLab(t, 33), t, "store.test"}
+	h := &filesLab{setupHostLab(t, schema), t, "store.test"}
 	_, err := h.Create(site.Spec{Domain: h.domain, Type: "php", Health: "/", Port: 8080})
 	must(t, err)
 	must(t, h.Authorize(h.domain, stageRepo))

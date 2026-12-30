@@ -23,7 +23,7 @@ import (
 type newFiles struct {
 	nextSettings
 	prepared inventory.Prepared
-	image    engine.PHPImage
+	image    engine.OwnImage
 	tree     site.Tree
 }
 
@@ -124,11 +124,11 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 	if err != nil {
 		return f, err
 	}
-	images := m.phpImages()
+	images := m.images(s.Type)
 	at := slices.IndexFunc(ready, func(p inventory.Prepared) bool { return p.ID == id })
 	which := -1
 	if at >= 0 {
-		which = slices.IndexFunc(images, func(p engine.PHPImage) bool { return p.Image == ready[at].Image })
+		which = slices.IndexFunc(images, func(p engine.OwnImage) bool { return p.Image == ready[at].Image })
 	}
 	if which < 0 {
 		return f, changed
@@ -299,8 +299,12 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 		v.Commit.Online = v.Commit.ID == s.Active.Tree.Revision
 	}
 	p.Project = v
-	if s.Active.ID != "" {
-		p.CurrentPHP = m.phpVersion(s)
+	switch {
+	case s.Active.ID == "":
+	case s.Type == "node":
+		p.CurrentNode = m.release(s)
+	default:
+		p.CurrentPHP = m.release(s)
 	}
 	return f.review(p)
 }
