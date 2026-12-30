@@ -273,6 +273,9 @@ func ValidFolders(list []Folder, root string) error {
 // inventory and backups ask only this, because a version has passed its own rule.
 func FoldersFit(list []Folder, root string) error { return validFolders(list, root, validBuildFolder) }
 
+// ValidWritable checks the name of one such folder, for work on its data.
+func ValidWritable(name string) bool { return validBuildFolder(name) }
+
 // Served is the root folder that visitors see. Those of a version with a start
 // command see only what its program answers.
 func (c Candidate) Served() string {

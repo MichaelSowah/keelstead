@@ -233,7 +233,7 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 		return backup.ValidID(s.Environment) && s.Domain == domain && v.Valid().Code == ""
 	}
 	rest := v
-	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health = nil, nil, "", nil, 0, ""
+	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health, rest.Start = nil, nil, "", nil, 0, "", ""
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 

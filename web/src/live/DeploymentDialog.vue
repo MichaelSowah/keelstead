@@ -15,7 +15,7 @@ import { typeIndex } from '../../dashboard/data.js'
 import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
-import { codeLabel, startRow, validCode } from '../files'
+import { codeRows } from '../files'
 import { retireText } from '../keptFiles'
 import { folderCopy } from './folderCopy.js'
 import { refusedAccess } from './image.js'
@@ -198,8 +198,6 @@ const invalidRuntime=computed(()=>{
 })
 const copied = computed(() => copying && model.path ? folderCopy(review.value?.copy, model.path) : null)
 const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
-// Versions from files have the same image, so its digest cannot tell them apart.
-const versions = (p, image) => validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)], ...startRow(p)] : [[image, p.release]]
 // A promotion always says what PHP needs. Other changes only if there is news.
 const php = computed(() => {
   const x = phpPlan(review.value?.php, site.ops?.php)
@@ -220,7 +218,7 @@ const facts = computed(() => {
     ['Free network addresses',p.headroom!=null && String(p.headroom)]
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
-    ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ...versions(p, 'Release'),
+    ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ...codeRows(p, 'Release'),
     ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',migrating.value?'The saved migration runs':'No pending migrations'],
     ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
@@ -235,7 +233,7 @@ const facts = computed(() => {
     ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
-    ['Pinned address', p.address], ...versions(p, 'Digest'), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
+    ['Pinned address', p.address], ...codeRows(p, 'Digest'), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']

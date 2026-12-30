@@ -434,12 +434,24 @@ func TestPublishedPHPImages(t *testing.T) {
 	if len(PHPImages()) != len(phpImages) || newest["8.4"] == "" || newest["8.5"] == "" || newest["8.6"] == "" {
 		t.Fatal("a PHP version has no image", PHPImages())
 	}
+	newest = map[string]string{}
 	node := regexp.MustCompile(`^ghcr\.io/keelstead/node@sha256:[0-9a-f]{64}$`)
 	for _, p := range NodeImages() {
 		if !node.MatchString(p.Image) || seen[p.Image] || p.PHP != "" || !strings.HasPrefix(p.Version, p.Node+".") || p.ABI == "" || ownPHP(p.Image) {
 			t.Error("wrong entry", p)
 		}
-		seen[p.Image] = true
+		for _, day := range []string{p.Built, p.Support} {
+			if _, err := time.Parse(time.DateOnly, day); err != nil {
+				t.Error(p.Image, err)
+			}
+		}
+		if last := newest[p.Node]; last != "" && last < p.Built {
+			t.Error("an older image is in front of", p)
+		}
+		seen[p.Image], newest[p.Node] = true, p.Built
+	}
+	if len(NodeImages()) != 0 && (newest["24"] == "" || newest["26"] == "") {
+		t.Fatal("a Node.js version has no image", NodeImages())
 	}
 	if ownPHP("ghcr.io/keelstead/php:8.5") || ownPHP("ghcr.io/keelstead/php@sha256:"+strings.Repeat("a", 64)) {
 		t.Fatal("another image counts as published")

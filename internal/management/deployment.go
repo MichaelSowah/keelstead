@@ -766,7 +766,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 		// Without a path it copies the uploads.
-		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
+		ok = ok && (!take("path") || site.ValidWritable(in.Path))
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -809,7 +809,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			in.Folders, ok = parseFolders(raw, "folders")
 		}
 	case DeleteFolder:
-		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
+		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
 		ok = take("cron")
 		if ok {

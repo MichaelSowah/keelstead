@@ -164,3 +164,9 @@ test('the resolved folder reads as an image path, and never as a server path', (
   assert.equal(folderPlace('static', '', '.'), 'Serves files from the whole bundle')
   assert.equal(folderPlace('proxy', '', 'assets'), 'Serves files from assets, inside the uploaded bundle')
 })
+
+test('a Node.js build starts in its project, not in a folder of the image', () => {
+  const p = { revision: 1, currentFolder: '', folder: 'api' }
+  assert.deepEqual(folderReview({ ...p, startChange: {} }, 'node', 'stage-root', true).facts, [['Folder', '. (release folder) → api']])
+  assert.deepEqual(folderReview(p, 'node', 'stage-root', true).facts, [['Folder', 'Set by the image → api']])
+})
