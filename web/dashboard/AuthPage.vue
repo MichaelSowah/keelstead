@@ -1,8 +1,7 @@
 <script setup>
-import { ref } from 'vue'
-import {codeMessage,waitMessage,validCode,digits} from './access.js'
-import CopyCommand from './CopyCommand.vue'
-const lost=ref(false)
+import { nextTick, ref, watch } from 'vue'
+import { codeMessage, waitMessage } from './access.js'
+import AuthCode from './AuthCode.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
 
 const props = defineProps({
@@ -15,11 +14,19 @@ const props = defineProps({
   // as approved; the API checks only the password until accounts arrive.
   live: Boolean,
   failure: String,
-  busy:Boolean, twoFactor:Boolean, retryAfter:Number
+  busy: Boolean, retryAfter: Number,
+  // The password is given. Now the code.
+  codeStep: Boolean
 })
-const emit = defineEmits(['submit', 'switch'])
+const emit = defineEmits(['submit', 'back', 'switch'])
 const visible = ref(false)
 const error = ref('')
+// Back from the code.
+watch(() => props.codeStep, async (on) => {
+  if (on) return
+  await nextTick()
+  document.getElementById('auth-password')?.focus()
+})
 
 function submit(event) {
   const fields = event.currentTarget.elements
@@ -35,17 +42,14 @@ function submit(event) {
     return
   }
   if(props.retryAfter || props.busy)return
-  const code=fields.code && digits(fields.code.value)
-  if(fields.code && !validCode(code)){error.value='Enter six digits.';fields.code.focus();return}
-  if(fields.code) fields.code.value=''
   if (!props.live) {
     fields.password.value=''
     if(fields.confirmation) fields.confirmation.value=''
-    return emit('submit', { name, email: fields.email.value.trim(),code })
+    return emit('submit', { name, email: fields.email.value.trim() })
   }
   const password = fields.password.value
   fields.password.value = ''
-  emit('submit', { name, email: fields.email.value.trim(), password,...(code && {code}) })
+  emit('submit', { name, email: fields.email.value.trim(), password })
 }
 </script>
 
@@ -54,7 +58,13 @@ function submit(event) {
     <div class="authPanel">
       <div class="brand"><KeelsteadLogo /></div>
       <div class="card">
-        <form autocomplete="off" aria-labelledby="auth-title" @submit.prevent="submit" @input="error = ''">
+        <AuthCode
+          v-if="codeStep && !register"
+          :live="live" :busy="busy" :retry-after="retryAfter" :failure="failure"
+          @submit="emit('submit', { code: $event })"
+          @back="emit('back')"
+        />
+        <form v-else autocomplete="off" aria-labelledby="auth-title" @submit.prevent="submit" @input="error = ''">
           <h1 id="auth-title">{{ register ? 'Create account' : 'Sign in' }}</h1>
           <p class="authContext">{{ register ? 'Main administrator setup' : 'Operator access' }}<template v-if="!live"> · {{ host }}</template></p>
           <p v-if="expired && !register" role="alert" class="banner">
@@ -123,13 +133,6 @@ function submit(event) {
               <Icon :name="visible ? 'eye-off' : 'eye'" :size="17" />
             </UButton>
           </div>
-          <template v-if="twoFactor && !register">
-            <label for="auth-code">Authentication code</label>
-            <input class="taskInput" id="auth-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="000 000" required/>
-            <small v-if="!live">Review code 123456 · Try 111111 for reuse or 000000 for a wait.</small>
-            <UButton class="link" variant="link" :aria-expanded="lost" @click="lost=!lost">Lost your phone?</UButton>
-            <div v-if="lost"><CopyCommand command="keelstead operator two-factor --remove"/><small>Run it as root on the server.</small></div>
-          </template>
           <template v-if="register">
             <label for="auth-confirm">Confirm password</label>
             <UInput
@@ -151,7 +154,7 @@ function submit(event) {
             <Icon name="arrow-right" />
           </UButton>
         </form>
-        <div v-if="canCreateAdmin" class="authSwitch">
+        <div v-if="canCreateAdmin && !codeStep" class="authSwitch">
           {{ register ? 'Already have an account?' : 'First-time setup?' }}
           <UButton variant="link" class="link" @click="emit('switch')">
             {{ register ? 'Sign in' : 'Create account' }}

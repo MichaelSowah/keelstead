@@ -230,6 +230,7 @@ const state = reactive({
   register: false,
   expired: false,
   previewEmail: 'operator@example.test',
+  codeStep: false,
   folder: '/',
   search: '',
   tab: '',

@@ -21,6 +21,7 @@ import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
+import { createSignIn } from './signIn.js'
 import { siteData } from './data.js'
 import { siteDisk } from './disk.js'
 import { siteProjects } from './projects.js'
@@ -399,6 +400,7 @@ const s = reactive({
   live: true,
   sessionView: 'checking',
   authFailure: '',
+  codeStep: false,
   authBusy: false,
   jobPage: null,
   releaseSites: null,
@@ -1200,8 +1202,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
       s.tab = serverTabs.value.find((t) => sl(t) === tab) || serverTabs.value[0] || ''
     } else s.page = 'Sites'
-    s.mobile = false
-    s.account = false
     s.folder = '/'
     s.log = 'Application'
     s.search = ''
@@ -1213,7 +1213,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   }
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
-  watch(() => route.fullPath, sync)
+  watch(() => route.fullPath, () => {
+    s.mobile = s.account = false
+    sync()
+  })
   // A text that is not saved asks before another page opens. The question needs
   // the text on the screen. Anywhere else it only waits.
   router.beforeEach((to, from) => {
@@ -1235,12 +1238,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  function login({ password, code }) {
-    if (!c.canLogin.value || c.busy.value || c.session.value) return
-    c.password.value = password || ''
-    c.code.value = code || ''
-    c.login()
-  }
+  const { submit: login, back: signInBack } = createSignIn({ c, s })
   async function shortcut(summary, verb, release) {
     const power = verb !== 'launch'
     const flight = new AbortController()
@@ -1326,6 +1324,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       })
     },
     switchAuth() {},
+    signInBack,
     backup, archiveAction,
     exportAudit() {
       open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})

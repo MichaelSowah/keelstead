@@ -29,6 +29,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   const names = async () => (await box.locator('.fileRow.entry .filename > span').allInnerTexts()).map(s=>s.split('\n')[0].trim())
   const list = want => p.waitForFunction(want=>[...document.querySelectorAll('.fileRow.entry .filename > span')].map(e=>e.innerText.split('\n')[0].trim()).join('|')===want,want.join('|'))
 
+  await p.goto(base+'/server#security')
   await p.goto(base+site+'#files-ssh')
   await list(['2026','<b>odd<b>.html','logo.png','notes.txt'])
   assert.match(squash(await row('notes.txt').innerText()),/notes\.txt site 0640 25 B/)
@@ -118,8 +119,10 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
 
   // A text that is not saved outlives Back and the end of a session.
   await box.getByText('Drop files here or choose Upload.').waitFor()
-  await p.goto(base+site+'#logs')
-  await p.goto(base+site+'#files-ssh')
+  // By click: Back from a typed address can leave the page as a whole.
+  await p.getByRole('tab',{name:'Logs',exact:true}).click()
+  await p.waitForFunction(url=>location.href===url,base+site+'#logs')
+  await p.getByRole('tab',{name:'Files & SSH',exact:true}).click()
   await act('notes.txt','Edit')
   await write('not lost\n')
   const here = p.url()
@@ -149,6 +152,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await button('Save',box).click({timeout:1000}).catch(()=>{})
   await editor().waitFor({state:'detached'})
   await p.goBack()
+  assert.equal(p.url(),base+site+'#logs')
   await signIn()
   await p.getByText('Your text in notes.txt is not saved. It is still open in Files of northline.app.').waitFor()
   await p.getByRole('tab',{name:'Overview',exact:true}).click()

@@ -55,7 +55,8 @@ export function siteAccess({ s, c, changePassword }) {
     if (!notice) return ''
     if (code === 'code_used') return c.cooldown.value ? code : ''
     if (code === 'clock_wrong') return codeMessage(code, 0, clock(Date.parse(c.serverTime.value) || Date.now()))
-    if (code === 'code_required') return 'Enter the code from your authenticator too.'
+    // The page asks for the code by itself.
+    if (code === 'code_required') return ''
     if (code === 'code_throttled') return codeWarning + (c.cooldown.value ? ' ' + waitMessage(c.cooldown.value) : '')
     if (code === 'login' && c.twoFactor.value) return code
     return notice

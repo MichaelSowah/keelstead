@@ -169,8 +169,9 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         try { await watchJob(id, named, inner.signal) } finally { leave() }
         if (later && flow.results[site.id]?.kind === 'done') flow.results[site.id].text += later
       } else {
-        const end = await follow(id, named, flight.signal, () => {})
-        if (end) { say(end.kind, end.text + (end.kind === 'done' ? later : ''), { job: id }); await c.refresh() }
+        let revision
+        const end = await follow(id, named, flight.signal, (_, job) => { revision = job.committedRevision })
+        if (end) { say(end.kind, end.text + (end.kind === 'done' ? later : ''), { job: id, revision }); await c.refresh() }
       }
     } catch (e) {
       if (flight.signal.aborted) return
@@ -426,7 +427,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       if (!view || signal.aborted || view.kind !== 'done') return
       // An old link must not announce a revision that has been replaced.
       if (committed && committed < site.rev) return go(flow.origin, site)
-      await finish(site, view.text)
+      await finish(site, view.text, committed || site.rev)
     } catch (e) {
       if (signal.aborted) return
       flow.problem = e.status === 404 ? 'This update does not belong to this site.' : 'Could not read this update. The job keeps running. Refresh to try again.'
@@ -447,8 +448,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     await progressPage(flow.job, site, signal)
     if (!signal.aborted) await c.refresh()
   }
-  async function finish(site, text) {
-    flow.results[site.id] = { kind: 'done', text }
+  async function finish(site, text, revision) {
+    flow.results[site.id] = { kind: 'done', text, revision }
     await go(flow.origin, site)
     await c.refresh()
   }

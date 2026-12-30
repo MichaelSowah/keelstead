@@ -88,8 +88,9 @@ export default {
         :email="s.previewEmail"
         :live="s.live"
         :failure="s.authFailure"
-        :busy="s.authBusy" :two-factor="s.access?.enabled" :retry-after="s.access?.retryAfter"
+        :busy="s.authBusy" :code-step="s.codeStep" :retry-after="s.access?.retryAfter"
         @submit="login"
+        @back="signInBack"
         @switch="switchAuth"
       />
       <div v-else class="workSpace" :inert="s.mobile">

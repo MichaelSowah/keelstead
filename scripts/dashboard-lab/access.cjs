@@ -141,32 +141,52 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   assert.match(squash(await p.locator('main').innerText()),/Two-factor login On Turn off/)
   await check('two-factor-on')
 
-  // Signing in asks for both. A used code is not a wrong password.
+  // Signing in asks for the password, then for the code on its own screen.
+  // A used code is not a wrong password.
+  const digit = n => p.getByRole('group',{name:'Authentication code'}).locator('input').nth(n)
   const signOut = async () => {
     await button('Account').click()
     await button('Sign out').click()
     if (await p.locator('.sessionGate button').count()) await p.locator('.sessionGate button').click()
-    await p.locator('#auth-code').waitFor()
+    await p.locator('#auth-password').waitFor()
   }
   const signIn = async (password,value) => {
-    await p.locator('#auth-password').fill(password)
-    await p.locator('#auth-code').fill(value)
-    await button('Sign in').click()
+    if (password) {
+      await p.locator('#auth-password').fill(password)
+      await button('Sign in').click()
+    }
+    // The last digit signs in.
+    await digit(0).waitFor()
+    await digit(0).focus()
+    await p.keyboard.type(value)
   }
   const gate = text => p.locator('.authError').filter({hasText:text}).waitFor()
   await signOut()
+  assert.equal(await digit(0).count(),0)
+  await p.locator('#auth-password').fill(words)
+  await button('Sign in').click()
+  await digit(0).waitFor()
+  assert.equal(await p.locator('#auth-password').count(),0)
+  await p.waitForFunction(() => document.activeElement.closest('[role=group]'))
   await sizes('login-code',async () => {})
+  await button('Sign in').click()
+  await gate('Enter six digits.')
   await button('Lost your phone?').click()
   await p.getByText('keelstead operator two-factor --remove').waitFor()
   await check('login-lost-phone')
-  await signIn(words,wrong())
-  await gate('The password or code is not correct.')
-  assert.equal(await p.locator('#auth-password').inputValue()+await p.locator('#auth-code').inputValue(),'')
+  await signIn('',wrong())
+  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
+  assert.equal(await digit(0).inputValue(),'')
+  // Back asks for the password again and keeps nothing.
+  await button('Back').click()
+  assert.equal(await p.locator('#auth-password').inputValue(),'')
+  assert.equal(await p.locator('.authError').filter({hasText:'not correct'}).count(),0)
+  await p.waitForFunction(() => !document.querySelector('.authPanel .primary').disabled)
   await signIn(words,codeAt(last))
   await gate('This code was already used. Wait for the next one:')
   await check('login-used-code')
   await p.reload()
-  await p.locator('#auth-code').waitFor()
+  await p.locator('#auth-password').waitFor()
   await signIn(words,await code())
   await p.locator('.workSpace').waitFor()
   await clean('signing in')
@@ -236,11 +256,25 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
 
   // Turning it off says that saved tokens keep working.
   const turnOff = async () => {
-    await button('Account').click()
+    if (!await button('Turn off two-factor login').count()) await button('Account').click()
     await p.getByRole('button',{name:'Turn off two-factor login'}).click()
     await dialog().getByText('After this change, signing in will only require your password.').waitFor()
   }
+  // The details of the site arrive while the menu is open. It stays open.
+  let arrive
+  const held = new Promise(done => { arrive = done })
+  const detail = '**/api/v1'+site
+  await p.route(detail,async r => { await held; await r.continue() })
   await p.goto(base+site)
+  await button('Account').click()
+  await button('Turn off two-factor login').waitFor()
+  const came = p.waitForResponse(detail)
+  arrive()
+  await came
+  await p.getByRole('tab',{name:'Files & SSH',exact:true}).waitFor()
+  await p.waitForTimeout(300)
+  assert.equal(await button('Turn off two-factor login').count(),1)
+  await p.unroute(detail)
   await turnOff()
   await dialog().getByText('Your saved tokens keep working.').waitFor()
   await check('two-factor-credentials')

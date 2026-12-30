@@ -185,8 +185,19 @@ export function reviewActions(ctx) {
     s.scenario = ''
     history.replaceState(null, '', target)
   }
-  function login({ name, email, code }) {
+  function signInBack() {
+    s.codeStep = false
+    s.authFailure = ''
+  }
+  function login({ name, email = s.previewEmail, code }) {
+    if (!name && s.access.enabled && !s.codeStep) {
+      s.previewEmail = email
+      s.authFailure = ''
+      s.codeStep = true
+      return
+    }
     if(!name && !s.access.login(code))return
+    s.codeStep = false
     if (name) {
       readAdminSetup()
       if (!s.register || !s.canCreateAdmin) return route()
@@ -1037,5 +1048,5 @@ export function reviewActions(ctx) {
     if (!location.hash) history.replaceState(null, '', '#/sites')
     route()
   }
-  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editVariable, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
+  return { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbAction, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editVariable, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid, start }
 }

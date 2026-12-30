@@ -85,6 +85,7 @@ export function folderControl(site: FolderSite) {
 }
 
 interface FolderPlan {
+  revision?: number
   currentFolder?: string
   folder?: string
   targetFolder?: string
@@ -101,7 +102,9 @@ export function folderReview(p: FolderPlan, type: string, action: string, stagin
   const folder = action === 'rollback' ? p.targetFolder : p.folder
   const served = action === 'rollback' ? p.targetServed : p.served
   if (p.currentFolder === undefined || folder === undefined) return { facts, warnings }
-  change('Folder', releaseFolder(p.currentFolder, p.currentServed, type), releaseFolder(folder, served, type))
+  const next = releaseFolder(folder, served, type)
+  // Before the first version there is nothing to compare with.
+  change('Folder', p.revision === 0 ? next : releaseFolder(p.currentFolder, p.currentServed, type), next)
   if (served || p.currentServed)
     change('Files served first', p.currentServed ? filesText(p.currentServed) : 'None', served ? filesText(served) : 'None')
   if (action.endsWith('discard')) return { facts, warnings }

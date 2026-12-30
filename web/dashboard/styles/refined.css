@@ -1114,6 +1114,24 @@ body {
 .authPanel input[aria-invalid='true'] {
   border-color: var(--red);
 }
+.authPanel .pin {
+  display: flex;
+  gap: 8px;
+}
+/* The last input holds the whole code for the browser and is not shown. */
+.authPanel .pin input[data-slot='base'] {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.authPanel .codeLinks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 14px;
+}
 .authPassword {
   position: relative;
 }
