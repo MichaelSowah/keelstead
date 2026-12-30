@@ -47,12 +47,18 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 	if err := treeChoice(item, c); err != nil {
 		return err
 	}
-	if err := folderChoice(item, c); err != nil || c.Folder == "" && c.Files == "" && !c.FromFiles() {
+	if err := staticChoice(item, c); err != nil {
+		return err
+	}
+	if err := folderChoice(item, c); err != nil || c.Folder == "" && c.Files == "" && !c.FromFiles() && !c.Static.Chosen() {
 		return err
 	}
 	v, err := s.schemaVersion()
 	if err != nil {
 		return err
+	}
+	if c.Static.Chosen() && v < StaticFilesSchemaVersion {
+		return tooOld(v, site.StaticUpgrade)
 	}
 	if v < FolderSchemaVersion {
 		return site.FolderUpgrade

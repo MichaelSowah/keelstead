@@ -354,7 +354,7 @@ func (m SiteManager) verify(ctx context.Context, s site.Site) error {
 			err = router.VerifyProtection(ctx, s)
 		}
 		if err == nil {
-			return nil
+			return m.privateFiles(ctx, s)
 		}
 		select {
 		case <-ctx.Done():

@@ -12,9 +12,6 @@ import (
 
 const NodeFilesSchemaVersion = 36
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = NodeFilesSchemaVersion
-
 // release_start belongs to a version from files, like release_php. It has the
 // words of the command that starts it, as site.EncodeStart writes them.
 //

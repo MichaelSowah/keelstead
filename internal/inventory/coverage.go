@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/inspect"
@@ -40,7 +41,11 @@ func (s *Store) RetirementBinding(ctx context.Context, id string) (RetiredSite, 
 	switch {
 	case rows[0].Type == "static":
 		bundles = `SELECT DISTINCT coalesce(a.digest,'') FROM candidates c
- LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=? ORDER BY 1`
+ LEFT JOIN route_artifacts a ON a.job_id=c.job_id WHERE c.site_id=?1 ORDER BY 1`
+		if version >= StaticFilesSchemaVersion {
+			// Files that were removed on purpose are nothing that a backup needs.
+			bundles = strings.Replace(bundles, " ORDER", " AND NOT EXISTS(SELECT 1 FROM removed_files g WHERE g.site_id=?1 AND g.digest=a.digest) ORDER", 1)
+		}
 	case rows[0].Type == "proxy" && version >= FolderSchemaVersion:
 		bundles = `SELECT DISTINCT f.files FROM candidates c
  JOIN release_folders f ON f.job_id=c.job_id WHERE c.site_id=? AND f.files<>'' ORDER BY 1`

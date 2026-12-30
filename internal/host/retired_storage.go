@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/keelstead/keelstead/internal/inspect"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/static"
 )
 
@@ -214,8 +215,8 @@ func inspectBundle(ctx context.Context, parent *os.File, digest string, indexes 
 	if tree.manifest.Digest() != digest {
 		return 0, errors.New("static content mismatch")
 	}
-	for folder, index := range indexes {
-		if tree.manifest.IndexAt(folder) != index {
+	for key, index := range indexes {
+		if tree.manifest.FileAt(inventory.IndexPlace(key)) != index {
 			return 0, errors.New("static content mismatch")
 		}
 	}

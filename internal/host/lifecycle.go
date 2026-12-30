@@ -63,7 +63,7 @@ func (m SiteManager) observe(items []site.Site) {
 			defer cancel()
 			if s.Direct() {
 				s.Live.Health = "unhealthy"
-				if m.router.Verify(ctx, *s) == nil {
+				if m.router.Verify(ctx, *s) == nil && m.privateIndex(*s) == nil {
 					s.Live.Health = "healthy"
 				}
 				return

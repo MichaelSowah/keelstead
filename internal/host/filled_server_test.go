@@ -294,7 +294,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34, 35, 36} {
+	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -350,7 +350,7 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 36)
+	empty, _, _ := deploymentLabKey(t, 37)
 	empty.connect = m.connect
 	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
 		server.filledCopy(t, m, one.ID, path, shop, account)

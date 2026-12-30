@@ -61,6 +61,9 @@ type DirectRelease struct {
 	Health   string
 	Expected int64
 	Dry      bool
+	// Sent replaces Input for a static site, see SentFiles.
+	Sent   *SentFiles
+	Choice StaticChoice
 }
 
 // Prepared adds what visitors can download without the application.
@@ -68,13 +71,15 @@ type Prepared struct {
 	site.Candidate
 	Site   site.Site // As it was before this candidate.
 	Served static.Served
+	// LeftOut names the sent files that are not published.
+	LeftOut []string
 }
 
 // PrepareRelease resolves the folder and files before comparing with a
 // waiting candidate.
 func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r DirectRelease) (out Prepared, err error) {
 	prepare := func(db *inventory.Store, s site.Site) error {
-		if !s.Direct() || s.Type != r.Kind || r.Files != nil && s.Type != "proxy" {
+		if !s.Direct() || s.Type != r.Kind || r.Files != nil && s.Type != "proxy" || (r.Sent != nil || r.Choice != StaticChoice{}) && s.Type != "static" {
 			return errors.New("deployment input does not match site type")
 		}
 		if !r.Dry && r.Expected != s.Revision {
@@ -87,11 +92,11 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 			if e := checkFolderChoice(db, s, *c); e != nil {
 				return e
 			}
-			manifest, e := static.Publish(ctx, m.host.publicRoot(), s.ID, r.Input, func(b static.Manifest) error { return b.CheckFolder(c.Folder) }, preview)
+			files, e := m.staticFiles(ctx, db, s, r, preview, c)
 			if e != nil {
 				return folderRefusal(e)
 			}
-			c.Digest, c.IndexHash = manifest.Digest(), manifest.IndexAt(c.Folder)
+			out.LeftOut = files.LeftOut()
 			if !r.Dry && s.Candidate.Open() && c.SameRelease(s.Candidate) {
 				if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 					return err
@@ -201,9 +206,9 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 	var manifest static.Manifest
 	switch {
 	case src != "":
-		manifest, err = static.Publish(ctx, root, s.ID, src, check, preview)
+		manifest, err = static.Publish(ctx, root, s.ID, src, site.TerminalRule, check, preview)
 	case kept != "":
-		if manifest, err = static.Verify(ctx, root, s.ID, kept); err == nil {
+		if manifest, err = static.Verify(ctx, root, s.ID, kept, site.TerminalRule); err == nil {
 			err = check(manifest)
 		}
 	default:
@@ -228,7 +233,7 @@ func probeOrigin(ctx context.Context, s site.Site, o site.Origin) error {
 // bundleCheck ties published files to the release that recorded them.
 func bundleCheck(s site.Site, c site.Candidate) func(static.Manifest) error {
 	return func(b static.Manifest) error {
-		if b.Digest() != s.Bundle(c) || s.Type == "static" && b.IndexAt(c.Folder) != c.IndexHash {
+		if b.Digest() != s.Bundle(c) || s.Type == "static" && (b.IndexOf(c) != c.IndexHash || c.Static.Chosen() && b.CheckChoice(c.Folder, c.Static) != nil) {
 			return errors.New("static release changed")
 		}
 		if s.Type == "proxy" {
@@ -242,7 +247,7 @@ func (m SiteManager) checkFiles(ctx context.Context, s site.Site, c site.Candida
 	if s.Bundle(c) == "" {
 		return nil
 	}
-	manifest, err := static.Verify(ctx, m.host.publicRoot(), s.ID, s.Bundle(c))
+	manifest, err := static.Verify(ctx, m.host.publicRoot(), s.ID, s.Bundle(c), staticRule(c))
 	if err != nil {
 		return err
 	}
@@ -250,6 +255,9 @@ func (m SiteManager) checkFiles(ctx context.Context, s site.Site, c site.Candida
 }
 
 func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
+	if err := presentFiles(ctx, db, s, c); err != nil {
+		return err
+	}
 	if err := m.checkFiles(ctx, s, c); err != nil || s.Type == "static" {
 		return err
 	}

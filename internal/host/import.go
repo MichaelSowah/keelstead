@@ -395,7 +395,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			}
 			if digest := src.Bundle(src.Active); digest != "" {
 				dir := filepath.Join(sitePayload(tmp, src), "static", digest, "public")
-				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, bundleCheck(src, src.Active), confirm == ""); e != nil {
+				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, staticRule(src.Active), bundleCheck(src, src.Active), confirm == ""); e != nil {
 					return e
 				}
 			}
