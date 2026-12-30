@@ -1109,6 +1109,23 @@ The upgrade restarts no site, reloads nothing and changes no routing settings. E
 
 After a restore from a backup, visitors keep their names and passwords. SFTP accounts are off and have no user on the new server. A site that is restored alone does not get an account whose name is taken there, and the command names it. Every schedule deletes nothing again, and the trash is empty. The accepted list of Cloudflare's networks comes back with a server, not with a single site.
 
+## Inventory schema 36
+
+**New in v0.5.1.** Installing v0.5.1 changes no data. A server on schema 35 keeps every feature of v0.4.8. Schema 36 adds the start command of each version from files, and which sites get their database address written for Node.js. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.8 cannot open schema 36.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 35 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.5.1 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=36 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site and reloads nothing. Node.js sites that exist already keep the address and the names of their database. An interrupted upgrade leaves 35 or 36 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
