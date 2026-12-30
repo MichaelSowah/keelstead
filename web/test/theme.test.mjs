@@ -10,16 +10,16 @@ const block = (selector) => {
 }
 const light = block('html,\n.root.refined')
 const dark = block('html.night,\n.root.refined.dark')
-const color = (name) => {
-  const value = dark[name]
-  return value.startsWith('var(') ? color(value.slice(4, -1)) : value
+const color = (name, theme) => {
+  const value = theme[name]
+  return value.startsWith('var(') ? color(value.slice(4, -1), theme) : value
 }
 const brightness = (hex) => {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt((hex.length === 4 ? hex.replace(/\w/g, '$&$&') : hex).slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
-const contrast = (a, b) => {
-  const [low, high] = [brightness(color(a)), brightness(color(b))].sort((x, y) => x - y)
+const contrast = (a, b, theme = dark) => {
+  const [low, high] = [brightness(color(a, theme)), brightness(color(b, theme))].sort((x, y) => x - y)
   return (high + 0.05) / (low + 0.05)
 }
 
@@ -35,5 +35,8 @@ test('text, fields and Nuxt UI windows stay readable in dark mode', () => {
       assert(contrast(name, back) >= 4.5, name + ' on ' + back)
     for (const name of ['--field', '--ui-border-accented']) assert(contrast(name, back) >= 3, name + ' on ' + back)
   }
+  for (const back of ['--bg', '--code-line', '--code-pick', '--amber'])
+    for (const name of ['key', 'text', 'note', 'name', 'call', 'value']) for (const theme of [light, dark])
+      assert(contrast('--code-' + name, back, theme) >= 4.5, [theme === dark ? 'dark' : 'light', name, back, contrast('--code-' + name, back, theme)].join(' '))
   assert(contrast('--ui-text-inverted', '--ui-primary') >= 4.5)
 })

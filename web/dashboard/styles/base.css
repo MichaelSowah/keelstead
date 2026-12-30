@@ -2112,8 +2112,7 @@ button.siteRow:hover {
 .mono,
 .codebox,
 .syntax pre,
-.syntax textarea,
-.editor {
+.syntax textarea {
   font:
     12.5px/1.7 ui-monospace,
     SFMono-Regular,
@@ -2368,29 +2367,6 @@ button.siteRow:hover {
   width: 100%;
   border-radius: 10px;
   margin: 18px 0;
-}
-.editor {
-  width: 100%;
-  resize: vertical;
-  min-height: 260px;
-  padding: 15px;
-  background: var(--bg);
-  color: var(--ink);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-/* The field inside fills the frame. */
-.editor.editor {
-  align-items: stretch;
-  padding: 0;
-}
-.editor textarea {
-  padding: 15px;
-  font: inherit;
-  resize: vertical;
-}
-.editor:not(:read-only) {
-  border-color: var(--blue);
 }
 .routehead {
   margin-bottom: 16px;

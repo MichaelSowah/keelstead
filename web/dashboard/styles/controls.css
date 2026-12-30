@@ -667,15 +667,6 @@
 .ksModal:has(.applicationFlow) {
   max-width: min(600px, 94vw);
 }
-/* A file takes the window. Only its text scrolls. */
-.ksModal:has(.editor) {
-  max-width: min(1400px, 96vw);
-  max-height: 96dvh;
-}
-.ksModal .editor textarea {
-  height: calc(96dvh - 250px);
-  min-height: 260px;
-}
 .ksModal:has(.types) {
   max-width: min(704px, 94vw);
 }
@@ -759,4 +750,51 @@
   margin-top: 12px;
   border-top: 1px solid var(--line);
   flex: none;
+}
+
+/* The open file of the page Files. */
+.explorer {
+  scroll-margin-top: calc(var(--bar) + 12px);
+}
+.openName {
+  overflow-wrap: anywhere;
+}
+.notSaved {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--alert);
+}
+.fileText {
+  display: flex;
+  flex-direction: column;
+  height: max(420px, calc(100dvh - var(--bar) - 92px));
+}
+.fileText .banner {
+  margin: 0;
+  border-radius: 0;
+}
+.codeEditor {
+  flex: 1;
+  min-height: 0;
+}
+.fileFacts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--sub);
+  font-size: 12px;
+}
+.fileFacts :is(button, label) {
+  font-size: 12px;
+}
+.fileFacts label {
+  margin: 0;
+}
+.fileState {
+  margin-left: auto;
 }

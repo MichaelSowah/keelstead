@@ -19,7 +19,7 @@ import { databaseActions, databaseSnapshot, applySaved } from './databases.js'
 import { walkthrough } from './flow.js'
 
 export function reviewActions(ctx) {
-  const { act, active, add, centerActiveTab, choose, confirm, curr, dismiss, download, editing, exists, form, fsUI, health, host, inlineAt, jump, label, modal, note, open, s, serverNav, serverTabs, tab, tabs, validDomain } = ctx
+  const { act, active, add, centerActiveTab, choose, confirm, curr, dismiss, download, editing, exists, form, fsUI, health, host, inlineAt, jump, label, leaveFile, modal, note, open, openFile, s, unsaved, serverNav, serverTabs, tab, tabs, validDomain } = ctx
   const uuid = (id) => '718a6210-75da-426a-b1cb-' + String(id).padStart(12, '0')
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
@@ -33,6 +33,15 @@ export function reviewActions(ctx) {
   let previousHash = location.hash
   function route() {
     const destination = location.hash
+    if (unsaved() && previousHash !== destination && !s.login) {
+      leaveFile(() => {
+        history.pushState(null, '', destination)
+        route()
+      })
+      history.replaceState(null, '', previousHash)
+      return
+    }
+    openFile.value = null
     if (s.ci.page && previousHash !== destination && !s.login &&
         s.ci.beforeLeave?.(() => {
           history.pushState(null, '', destination)

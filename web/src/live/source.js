@@ -495,7 +495,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved, openFile, leaveFile }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -507,7 +507,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
-  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, dismiss, inlineAt, Icon })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
@@ -580,12 +580,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       // A text that was not saved when the session ended is there again.
-      if (!s.login && parked) { modal.value ??= parked; parked = null }
+      if (!s.login && parked) { openFile.value ??= parked; parked = null }
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
         document.title = 'Keelstead · Operator console'
-        if (unsaved()) parked = modal.value
+        if (unsaved()) parked = openFile.value
+        openFile.value = null
         dismiss()
         s.mobile = s.account = false
         s.settings.Hostname = 'Reading…'
@@ -1198,12 +1199,19 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
     document.title = s.login ? 'Keelstead · Operator console' : (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
-    if (!unsaved()) dismiss()
+    dismiss()
+    if (!unsaved()) openFile.value = null
     nextTick(centerActiveTab)
   }
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
-  watch(() => route.fullPath, () => { sync(); if (unsaved() && !modal.value.sending) modal.value.exit = true })
+  watch(() => route.fullPath, sync)
+  // A text that is not saved asks before another page opens.
+  router.beforeEach((to, from) => {
+    if (to.fullPath === from.fullPath || s.login || !unsaved()) return
+    leaveFile(() => router.push(to.fullPath))
+    return false
+  })
   // Replacing a site's details creates a fresh tab array. Only a real
   // navigation or changed tab set should dismiss the result dialog.
   watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
