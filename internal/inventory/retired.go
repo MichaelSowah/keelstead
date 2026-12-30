@@ -28,6 +28,7 @@ type RetirementPreview struct {
 	Database             site.Database
 	Further              []site.Database `json:",omitempty"`
 	Static               StaticIndexes
+	Removed              []string `json:"-"` // Files that a clean-up can have left, see static.Leftover.
 	Blockers             []string
 	Payload, History     []string
 	Candidates, Releases []string
@@ -377,6 +378,9 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 			if !slices.Contains(p.Releases, release) {
 				p.Releases = append(p.Releases, release)
 			}
+		}
+		if gone && !slices.Contains(p.Removed, c.Digest) {
+			p.Removed = append(p.Removed, c.Digest)
 		}
 		if spec := (site.Spec{Type: p.Type}); spec.Direct() && !gone {
 			if err = p.Static.Add(spec, c); err != nil {

@@ -37,6 +37,9 @@ func (l layout) coverageTarget(ctx context.Context, db *inventory.Store, env bac
 					t.Incomplete = true
 				}
 			}
+			if p.Removed, err = db.RemovedFiles(ctx, s); err != nil {
+				return backup.TargetV1{}, err
+			}
 			if p.inspectStatic(ctx, l.publicRoot()) != nil {
 				t.Incomplete = true
 			}

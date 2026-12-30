@@ -48,6 +48,28 @@ func (s *Store) OldFiles(ctx context.Context, item site.Site, next string) (old 
 	if err != nil {
 		return nil, err
 	}
+	stay := keptDigests(list, item, next)
+	return slices.DeleteFunc(list, func(r Release) bool { return r.Removed || slices.Contains(stay, r.Digest) }), nil
+}
+
+// OldDigests lists the files that nobody needs with the version online. That
+// includes those of versions that never were online.
+func (s *Store) OldDigests(ctx context.Context, item site.Site) ([]string, error) {
+	if ready, err := s.StaticFilesReady(); err != nil || !ready || item.Type != "static" {
+		return nil, err
+	}
+	list, err := s.Releases(ctx, item.ID, -1)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.texts(ctx, `SELECT DISTINCT a.digest FROM route_artifacts a JOIN candidates c ON c.job_id=a.job_id
+ WHERE c.site_id=?1 AND NOT EXISTS(SELECT 1 FROM removed_files g WHERE g.site_id=?1 AND g.digest=a.digest) ORDER BY 1`, item.ID)
+	stay := keptDigests(list, item, item.Active.Digest)
+	return slices.DeleteFunc(all, func(digest string) bool { return slices.Contains(stay, digest) }), err
+}
+
+// keptDigests are the files that stay once those of next are online.
+func keptDigests(list []Release, item site.Site, next string) []string {
 	stay := []string{next}
 	for _, r := range list {
 		if len(stay) < 2 && !slices.Contains(stay, r.Digest) {
@@ -57,7 +79,7 @@ func (s *Store) OldFiles(ctx context.Context, item site.Site, next string) (old 
 	if item.Candidate.Open() {
 		stay = append(stay, item.Candidate.Digest)
 	}
-	return slices.DeleteFunc(list, func(r Release) bool { return r.Removed || slices.Contains(stay, r.Digest) }), nil
+	return stay
 }
 
 // PublishedRelease looks up a single committed revision, including those older

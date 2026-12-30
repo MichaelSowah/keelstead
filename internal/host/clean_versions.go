@@ -42,6 +42,10 @@ func (n needed) has(dir string) bool {
 // Under the locks it only takes away the names. Removing thousands of files comes
 // afterwards, when other work can go on.
 func (m SiteManager) cleanVersions(ctx context.Context) error {
+	return errors.Join(m.cleanPublic(ctx), m.cleanTreesOfVersions(ctx))
+}
+
+func (m SiteManager) cleanTreesOfVersions(ctx context.Context) error {
 	l := m.host
 	root := l.treeRoot()
 	if _, err := os.Lstat(root); err != nil {

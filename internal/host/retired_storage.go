@@ -156,7 +156,7 @@ func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, file
 	for digest := range p.Static {
 		digests = append(digests, digest)
 	}
-	if err = onlyEntries(dir, digests...); err != nil {
+	if err = onlyBundles(dir, digests, p.Removed); err != nil {
 		return err
 	}
 	for _, digest := range digests {
@@ -165,6 +165,22 @@ func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, file
 			return fmt.Errorf("%s: %w", digest, e)
 		}
 		p.addSize(filepath.Join(dir.Name(), digest), size)
+	}
+	return nil
+}
+
+// onlyBundles accepts what an interrupted clean-up left, too. No version needs
+// it, and it goes before the final removal.
+func onlyBundles(dir *os.File, digests, removed []string) error {
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return static.Leftover(name, removed) })
+	slices.Sort(names)
+	slices.Sort(digests)
+	if !slices.Equal(names, digests) {
+		return errors.New("missing or untracked directory entries")
 	}
 	return nil
 }

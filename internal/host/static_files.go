@@ -64,6 +64,12 @@ func (m SiteManager) staticFiles(ctx context.Context, db *inventory.Store, s sit
 	}
 	chosen := ready || r.Sent != nil || r.Choice != StaticChoice{}
 	from.Rule = rule
+	if !preview {
+		// A stop can have left the same files, whose removal was recorded.
+		if err = m.takeRemoved(ctx, db, s); err != nil {
+			return static.Manifest{}, err
+		}
+	}
 	return static.Publish(ctx, m.host.publicRoot(), s.ID, src, rule, func(b static.Manifest) error {
 		if chosen {
 			c.Static = nextStatic(s, from, r.Choice, c.Folder, b)

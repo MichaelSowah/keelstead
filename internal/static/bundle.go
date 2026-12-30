@@ -380,7 +380,7 @@ func Publish(ctx context.Context, root, id, src, rule string, check func(Manifes
 	} else if !os.IsNotExist(err) {
 		return m, err
 	}
-	tmp, err := os.MkdirTemp(parent, ".publish-")
+	tmp, err := os.MkdirTemp(parent, draft)
 	if err != nil {
 		return m, err
 	}
