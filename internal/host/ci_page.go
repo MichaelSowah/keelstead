@@ -222,8 +222,9 @@ func (m SiteManager) nodeWorkflow(s site.Site, out *management.CIAccess) error {
 		return nil
 	}
 	image, err := m.image("node", m.release(s))
-	if err != nil {
-		return err
+	if err != nil || templates.NodeImages[image.Version+"/"+runtime.GOARCH] == "" {
+		out.WorkflowReason = management.CINodeVersion // The keys on this page still work.
+		return nil
 	}
 	b, _, done, err := m.openBuild(s.Active.Tree.Files)
 	if err != nil {

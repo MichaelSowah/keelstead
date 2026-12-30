@@ -6,11 +6,13 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/archive"
@@ -167,6 +169,35 @@ func (m SiteManager) startFits(files, start, dir string, folders []string) error
 		return errors.Join(agent.Refusal(refusal.Code), err)
 	}
 	return err
+}
+
+// variablesFit follows the links of the build that a variable names. The names
+// themselves were fine.
+func (m SiteManager) variablesFit(c site.Candidate, values, folders []string) error {
+	if c.Tree.Start == "" || len(folders) == 0 {
+		return nil
+	}
+	b, list, done, err := m.openBuild(c.Tree.Files)
+	if err != nil {
+		return err
+	}
+	defer done()
+	resolve := list.Resolver()
+	for _, v := range values {
+		name, value, _ := strings.Cut(v, "=")
+		for _, l := range c.LoadedByVariables(name, value) {
+			if l.Package != "" || path.IsAbs(l.Path) {
+				continue
+			}
+			for _, at := range b.Names(l) {
+				real, err := resolve(at, folders)
+				if err != nil || slices.ContainsFunc(folders, func(f string) bool { return real == f || strings.HasPrefix(real, f+"/") }) {
+					return fmt.Errorf("%w: %s", site.NodeSetting, name)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (m SiteManager) openBuild(files string) (*nodebuild.Build, tree.List, func() error, error) {

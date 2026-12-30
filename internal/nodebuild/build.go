@@ -246,6 +246,19 @@ func (b *Build) Find(l site.Loaded) string {
 	return ""
 }
 
+// Names are the paths that Node.js tries for a name, also those that are links
+// to a file that is not in the build.
+func (b *Build) Names(l site.Loaded) []string {
+	names := []string{l.Path}
+	if l.Module {
+		names = append(names, l.Path+".js", l.Path+".json", l.Path+".node")
+		if at, ok := b.Entry(l.Path); ok {
+			names = append(names, at)
+		}
+	}
+	return names
+}
+
 // Writes names files in writable folders that Node.js could load as code. Each
 // new version starts with them, and the site can change them.
 func (b *Build) Writes(folders []string) (names []string) {
