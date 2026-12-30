@@ -31,6 +31,7 @@ const (
 	Repeated   = "repeated"   // The name was set before. This value counts.
 	Cut        = "cut"        // An unquoted value ends at a # inside it.
 	Unresolved = "unresolved" // The value refers to a name that is not set above.
+	Large      = "large"      // References add too much text. It is left out.
 )
 
 // Note says what to look at. It holds a line and a name, never a value.
@@ -43,6 +44,10 @@ type Note struct {
 
 const blank = " \n\r\t\x00\x0b"
 
+// maxAdded is how many bytes all references of a file may add together. A few
+// short lines that refer to each other could otherwise fill the memory.
+const maxAdded = 256 << 10
+
 var (
 	lineEnd  = regexp.MustCompile(`\r\n|\n|\r`)
 	readable = regexp.MustCompile(`^(?:[a-zA-Z0-9_.]+|[\p{Ll}\p{Lu}\p{M}\p{N}_.]+)$`)
@@ -54,6 +59,7 @@ var (
 func Parse(text string) ([]Entry, []Note) {
 	lines := lineEnd.Split(strings.TrimPrefix(text, "\ufeff"), -1)
 	entries, notes, known := []Entry{}, []Note{}, map[string]string{}
+	added := 0
 	for i := 0; i < len(lines); i++ {
 		if ignored(lines[i]) {
 			continue
@@ -70,7 +76,7 @@ func Parse(text string) ([]Entry, []Note) {
 		note := func(name, kind string) {
 			notes = append(notes, Note{Line: i + 1, Last: last + 1, Name: name, Kind: kind})
 		}
-		name, value, cut, missing, kind := entry(strings.Join(lines[i:last+1], "\n"), known)
+		name, value, cut, missing, kind := entry(strings.Join(lines[i:last+1], "\n"), known, &added)
 		if kind != "" {
 			last = i
 			note("", kind)
@@ -124,7 +130,7 @@ func quotes(line string) int {
 	return n
 }
 
-func entry(text string, known map[string]string) (name, value string, cut, missing bool, kind string) {
+func entry(text string, known map[string]string, added *int) (name, value string, cut, missing bool, kind string) {
 	left, right, ok := strings.Cut(text, "=")
 	name = strings.Trim(left, blank)
 	if !ok || name == "" {
@@ -151,6 +157,9 @@ func entry(text string, known map[string]string) (name, value string, cut, missi
 			continue
 		}
 		if v, set := known[found[1]]; set {
+			if *added += len(v); *added > maxAdded {
+				return "", "", false, false, Large
+			}
 			value = value[:at] + v + value[at+len(found[0]):]
 		} else {
 			missing = true

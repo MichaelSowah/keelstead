@@ -869,7 +869,7 @@ keelstead site env unset orders.example.com LEGACY_FLAG
 
 Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads a `.env` file from protected input the way PHP applications read it: quotes, comments after a value, `export` and references such as `${APP_NAME}` to a name above. It saves every value as a secret, all in one step. Input is never run as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
 
-If a line cannot be saved, such as a value with a line break, import prints its line number and saves nothing. It also points out a name that is set twice, a value that ends at a `#`, a reference to a missing name, and values such as `localhost`, which inside a site mean its own container. It never prints a value.
+If a line cannot be saved, such as a value with a line break or one that references make too long, import prints its line number and saves nothing. It also points out a name that is set twice, a value that ends at a `#`, a reference to a missing name, and values such as `localhost`, which inside a site mean its own container. It never prints a value.
 
 Add `--literal` to take everything after the `=` of each line as it is, as earlier versions did. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 

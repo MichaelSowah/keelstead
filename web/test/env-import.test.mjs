@@ -36,6 +36,22 @@ test('an import shows what it replaces, leaves out and points to this computer',
   assert.deepEqual(importRequest(result.rows, false)[1], { name: 'DB_PGSQL_HOST', kind: 'secret', mode: 'add', value: 'localhost' })
 })
 
+test('an import keeps the type of a setting and never clears a saved value unasked', () => {
+  const saved = [{ name: 'APP_NAME', value: 'Shop' }, { name: 'MAIL_PASSWORD', secret: true }]
+  const result = importRows('APP_NAME=New\nMAIL_PASSWORD=\nOTHER=\n', { saved })
+  assert.deepEqual(importRequest(result.rows, true), [
+    { name: 'APP_NAME', kind: 'setting', mode: 'replace', value: 'New' }, { name: 'OTHER', kind: 'secret', mode: 'add', value: '' }
+  ])
+  assert.deepEqual(result.rows.filter((r) => needsAttention(r, true)).map((r) => r.name), ['MAIL_PASSWORD'])
+  assert.match(rowNotes(row(result, 'MAIL_PASSWORD'), true).join(), /Empty in this file/)
+})
+
+test('a form that asks for some names takes only those', () => {
+  const key = 'base64:' + 'A'.repeat(43) + '='
+  const result = importRows('APP_ENV=x\nMAIL_HOST=m\nAPP_KEY=' + key, { asked: ['APP_ENV', 'APP_KEY'], laravel: true, adding: true })
+  assert.deepEqual(result.rows.map((r) => [r.name, r.use, r.key]), [['APP_ENV', true, false], ['APP_KEY', true, true]])
+})
+
 test('Laravel’s own variables stay with Keelstead, and its key has its own field', () => {
   const key = 'base64:' + 'A'.repeat(43) + '='
   const text = 'APP_ENV=local\nAPP_KEY=' + key + '\n'
@@ -44,6 +60,7 @@ test('Laravel’s own variables stay with Keelstead, and its key has its own fie
   assert.equal(row(adding, 'APP_KEY').key, true)
   assert.equal(row(importRows('APP_KEY=short', { laravel: true, adding: true }), 'APP_KEY').blocked, 'Not a valid Laravel key.')
   assert.equal(row(importRows(text, { laravel: true }), 'APP_KEY').use, false)
+  assert.equal(row(importRows('APP_KEY=short', { laravel: true }), 'APP_KEY').blocked, 'Not a valid Laravel key.')
   assert.equal(row(importRows(text), 'APP_KEY').use, true)
 })
 

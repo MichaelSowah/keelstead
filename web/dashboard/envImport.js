@@ -29,6 +29,7 @@ export function linkFor(name, engine) {
 const left = {
   unreadable: () => 'This is not a line of a .env file.',
   name: () => 'A name needs letters, numbers and underscores, and starts with a letter or an underscore.',
+  large: () => 'The names that this line refers to make its value too long.',
   multiline: (name) => name + ' has more than one line, which a variable cannot hold.'
 }
 const remarks = {
@@ -39,13 +40,14 @@ const remarks = {
 
 // saved are the variables that the site or the form has. supplied are the names
 // that Keelstead sets. engine is empty without a database. adding is the form
-// for a new site, where Laravel's key has a field of its own.
-export function importRows(text, { saved = [], supplied = [], managed = [], engine = '', laravel = false, adding = false } = {}) {
+// for a new site, where Laravel's key has a field of its own. asked are the only
+// names that a form can take.
+export function importRows(text, { saved = [], supplied = [], managed = [], engine = '', laravel = false, adding = false, asked } = {}) {
   const { entries, notes } = readEnv(text)
-  const rows = entries.map(({ name, value, line }) => {
+  const rows = entries.filter((e) => !asked || asked.includes(e.name)).map(({ name, value, line }) => {
     const old = saved.find((v) => v.name === name)
     const row = {
-      name, value, line, type: 'Secret', old: !!old, locked: !!old?.secret, link: linkFor(name, engine), key: false,
+      name, value, line, type: old && !old.secret && !adding ? 'Setting' : 'Secret', old: !!old, locked: !!old?.secret, link: linkFor(name, engine), key: false,
       own: ownComputer(value), blocked: '', use: true, notes: []
     }
     const problem = valueError(name, value)
@@ -53,22 +55,28 @@ export function importRows(text, { saved = [], supplied = [], managed = [], engi
     else if (problem) row.blocked = problem
     else if (laravel && name === 'APP_KEY') {
       row.locked = true
-      if (!adding) {
+      if (keyError(value)) row.blocked = 'Not a valid Laravel key.'
+      else if (!adding) {
         row.use = false
         row.notes.push('Another key can make encrypted data unreadable.')
-      } else if (keyError(value)) row.blocked = 'Not a valid Laravel key.'
+      }
       else {
         row.key = true
         row.notes.push('Goes to Application encryption key.')
       }
-    } else if (supplied.includes(name) || laravel && laravelNames.includes(name)) {
+    } else if (!asked && (supplied.includes(name) || laravel && laravelNames.includes(name))) {
       row.use = false
       row.notes.push('Keelstead sets this.')
     }
     if (row.blocked) row.use = false
-    if (old) row.notes.push(adding ? 'Replaces the value in this form.' : 'Replaces the saved value.')
+    // Nobody should lose a saved value to a blank line.
+    const clears = !!old && !adding && !value && !row.link && !row.blocked
+    if (clears) {
+      row.use = false
+      row.notes.push('Empty in this file. Tick it to clear the saved value.')
+    } else if (old) row.notes.push(adding ? 'Replaces the value in this form.' : 'Replaces the saved value.')
     for (const n of notes) if (n.name === name && remarks[n.kind]) row.notes.push(remarks[n.kind])
-    row.attention = row.own || notes.some((n) => n.name === name && remarks[n.kind]) || !!row.blocked
+    row.attention = clears || row.own || notes.some((n) => n.name === name && remarks[n.kind]) || !!row.blocked
     return row
   })
   return { rows, left: notes.filter((n) => left[n.kind]).map((n) => 'Line ' + n.line + ': ' + left[n.kind](n.name)) }

@@ -72,7 +72,7 @@ To serve or start from another folder of a release, such as `public`, see [relea
 
 **New in v0.4.8.** On the **Environment** page of a container site, or in **Add site**, choose **Import .env**. Paste the text or choose the file. The browser reads it the way PHP applications do, with quotes, comments and references such as `${APP_NAME}`, and shows a list of the names. Values stay hidden. Nothing is saved before you confirm the list.
 
-- **Choose what to import.** Untick what the server does not need. Every value becomes a secret unless you change its type to a setting. A name that the site already has gets the new value, and the list says so.
+- **Choose what to import.** Untick what the server does not need. Every value becomes a secret unless you change its type to a setting. A name that the site already has gets the new value and keeps its type, and the list says so. If the file has no value for it, the saved one stays unless you tick the name.
 - **Values from your own computer,** such as `localhost`, are pointed out. Inside a site they mean its own container.
 - **Connect to this site's database.** If Keelstead created the database and the file has names such as `DB_PGSQL_HOST` or `POSTGRES_PASSWORD`, Keelstead can fill them in. They then follow the database. The standard names, such as `DB_HOST`, are filled in without this and are not ticked.
 - **Left out** are lines that are not variables and values with a line break.

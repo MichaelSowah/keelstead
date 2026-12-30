@@ -7,6 +7,9 @@ const trim = (text) => text.replace(blank, '')
 const space = (c) => c === ' ' || (c >= '\t' && c <= '\r')
 const readable = /^(?:[a-zA-Z0-9_.]+|[\p{Ll}\p{Lu}\p{M}\p{N}_.]+)$/u
 const storable = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// All references of a file may add this many bytes together.
+const maxAdded = 256 * 1024
+const bytes = (text) => new TextEncoder().encode(text).length
 const escapes = { '"': '"', '\\': '\\', $: '$', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' }
 
 const quotes = (line) => (line.replaceAll('\\\\', '').match(/(?<!\\)"/g) || []).length
@@ -20,6 +23,7 @@ function opens(line) {
 export function readEnv(text) {
   const lines = text.replace(/^\ufeff/, '').split(/\r\n|\n|\r/)
   const known = new Map()
+  const added = { bytes: 0 }
   const notes = []
   let entries = []
   for (let i = 0; i < lines.length; i++) {
@@ -33,7 +37,7 @@ export function readEnv(text) {
     // A quote that is never closed spoils its own line only.
     if (last === lines.length) last = i
     const note = (name, kind) => notes.push({ line: i + 1, last: last + 1, name, kind })
-    const { name, value, cut, missing, kind } = entry(lines.slice(i, last + 1).join('\n'), known)
+    const { name, value, cut, missing, kind } = entry(lines.slice(i, last + 1).join('\n'), known, added)
     if (kind) {
       last = i
       note('', kind)
@@ -58,7 +62,7 @@ export function readEnv(text) {
   return { entries, notes }
 }
 
-function entry(text, known) {
+function entry(text, known, added) {
   const at = text.indexOf('=')
   let name = trim(at < 0 ? text : text.slice(0, at))
   if (at < 0 || !name) return { kind: 'unreadable' }
@@ -75,8 +79,14 @@ function entry(text, known) {
   for (const mark of read.marks.reverse()) {
     const found = /^\$\{([a-zA-Z0-9_.]+)\}/.exec(value.slice(mark))
     if (!found) continue
-    if (known.has(found[1])) value = value.slice(0, mark) + known.get(found[1]) + value.slice(mark + found[0].length)
-    else missing = true
+    if (!known.has(found[1])) {
+      missing = true
+      continue
+    }
+    const more = known.get(found[1])
+    added.bytes += bytes(more)
+    if (added.bytes > maxAdded) return { kind: 'large' }
+    value = value.slice(0, mark) + more + value.slice(mark + found[0].length)
   }
   return { name, value, cut, missing, kind: '' }
 }

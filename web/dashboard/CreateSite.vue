@@ -6,6 +6,7 @@ import {phpVersions,folderProblem,laravelFolders} from './project.js'
 import { computed, ref, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
+import { linkFor } from './envImport.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
 import CommandFields from './CommandFields.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -31,6 +32,15 @@ function addVariables(names){
 }
 // The variables of a .env file go into this form. Its values are saved with the site.
 const importing=ref(false)
+const importOpener=ref()
+function closeImport(){
+ importing.value=false
+ nextTick(()=>importOpener.value?.$el?.focus())
+}
+// A name of the other engine, such as DB_PGSQL_HOST with MySQL, needs its own value again.
+watch(()=>f.value.databaseEngine,engine=>{
+ for(const v of f.value.vars)if(v.link&&linkFor(v.name,engine)!==v.link)delete v.link
+})
 const importContext=computed(()=>({
  saved:f.value.vars.map(({name})=>({name})),
  supplied:suppliedNames({...f.value,vars:[]}),
@@ -47,7 +57,7 @@ function importVariables({rows,connect}){
   if(at<0)d.vars.push(next)
   else d.vars[at]=next
  }
- importing.value=false
+ closeImport()
 }
 function switchSource(value){
  if(value!==f.value.source&&flow.project)flow.project.reset()
@@ -361,7 +371,7 @@ async function submit(event) {
             <small v-if="f.database && !supplied.includes('DATABASE_URL')"
               >Your database settings replace the automatic connection variables.</small
             >
-            <EnvImport v-if="importing" :context="importContext" @pick="importVariables" @cancel="importing = false" />
+            <EnvImport v-if="importing" :context="importContext" @pick="importVariables" @cancel="closeImport" />
             <div class="flowVars">
             <div v-for="(v, i) in f.vars" :key="i" class="flowVar">
               <UInput
@@ -392,7 +402,7 @@ async function submit(event) {
               <UButton class="link" variant="link" @click="f.vars.push({ name: '', value: '' })"
                 ><Icon name="plus" /> Add variable</UButton
               >
-              <UButton v-if="!importing" class="link" variant="link" @click="importing = true">Import .env</UButton>
+              <UButton v-if="!importing" ref="importOpener" class="link" variant="link" @click="importing = true">Import .env</UButton>
             </div>
           </details>
         </section>

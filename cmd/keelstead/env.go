@@ -44,6 +44,8 @@ func importEnv(in io.Reader, errs io.Writer) (map[string]site.Setting, error) {
 			about = "this is not a line of a .env file."
 		case dotenv.BadName:
 			about = "a name needs letters, numbers and underscores, and starts with a letter or an underscore."
+		case dotenv.Large:
+			about = "the names that this line refers to make its value too long."
 		case dotenv.Multiline:
 			about = n.Name + " has more than one line, which a variable cannot hold."
 		case dotenv.Repeated:
@@ -53,7 +55,7 @@ func importEnv(in io.Reader, errs io.Writer) (map[string]site.Setting, error) {
 		case dotenv.Unresolved:
 			about = n.Name + " refers to a name that is not set above it."
 		}
-		incomplete = incomplete || n.Kind == dotenv.Unreadable || n.Kind == dotenv.BadName || n.Kind == dotenv.Multiline
+		incomplete = incomplete || n.Kind == dotenv.Unreadable || n.Kind == dotenv.BadName || n.Kind == dotenv.Large || n.Kind == dotenv.Multiline
 		fmt.Fprintf(errs, "Line %d: %s\n", n.Line, about)
 	}
 	if incomplete {

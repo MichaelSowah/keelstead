@@ -68,7 +68,7 @@ async function save(restart) {
     return
   }
   close()
-  flow.result(site, '', 'Settings')
+  flow.result(site, '', 'Environment')
   nextTick(() => document.querySelector('.reviewEnvironment')?.scrollIntoView({ block: 'nearest' }))
 }
 </script>

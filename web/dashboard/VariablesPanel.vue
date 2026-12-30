@@ -1,6 +1,6 @@
 <script setup>
 // The variables of a site, with a search, in pages, and the import of a .env file.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ListPager from '../src/ListPager.vue'
 import { useDashboard } from './context.js'
 import EnvImport from './EnvImport.vue'
@@ -53,7 +53,13 @@ function start() {
   leave()
   importing.value = true
 }
-const close = () => { if (!busy.value) leave() }
+const opener = ref()
+const back = () => nextTick(() => opener.value?.$el?.focus())
+function close() {
+  if (busy.value) return
+  leave()
+  back()
+}
 function leave() {
   importing.value = false
   problem.value = ''
@@ -62,23 +68,26 @@ function leave() {
 async function save(restart, form) {
   if (busy.value || !form.reportValidity()) return
   const site = curr.value
-  if (flow.value.changeWaiting(site)) {
-    problem.value = 'A variable change is already waiting for this deployment. Try again when it finishes.'
-    return
-  }
   const variables = picker.value.variables()
-  problem.value = importProblem(variables, site.vars.length)
-  if (problem.value) return
+  // A repeated request was checked before, and may be the one that waits.
+  if (!retry.value) {
+    problem.value = flow.value.changeWaiting(site) ? 'A variable change is already waiting for this deployment. Try again when it finishes.' : importProblem(variables, site.vars.length)
+    if (problem.value) return
+  }
   flow.value.password = submitted({ currentTarget: form }).password || ''
   busy.value = true
   const failed = await flow.value.saveVariables(site, variables, restart)
   busy.value = false
-  // Signed out or on another site: this form is gone.
-  if (curr.value?.id !== site.id || !importing.value) return
+  // Signed out, on another page or on another site: this form is gone.
+  if (curr.value?.id !== site.id || !importing.value) {
+    if (failed && flow.value.changes) flow.value.changes[site.id] = { kind: 'failed', text: 'The import was not confirmed. ' + failed.error }
+    return
+  }
   if (failed) problem.value = failed.error
   else {
     importing.value = false
-    flow.value.result(site, '', 'Settings')
+    flow.value.result(site, '', 'Environment')
+    back()
   }
 }
 // A lost answer repeats the same request, so the choice stays as it was.
@@ -92,7 +101,7 @@ function submit(restart, form) {
   <div class="variablesPanel">
     <div v-if="!importing" class="variablesTools">
       <UInput v-if="records.rows.length" v-model="search" class="siteSearch" variant="none" type="search" icon="i-lucide-search" aria-label="Search variables" placeholder="Search variables" />
-      <UButton variant="link" class="btn" v-bind="records.add.attrs" @click="!records.add.attrs?.disabled && start()">Import .env</UButton>
+      <UButton ref="opener" variant="link" class="btn" v-bind="records.add.attrs" @click="!records.add.attrs?.disabled && start()">Import .env</UButton>
       <UButton variant="link" class="btn" v-bind="records.add.attrs" @click="!records.add.attrs?.disabled && records.add.fn()"><Icon name="plus" :size="15" /> Add variable</UButton>
     </div>
     <form v-else class="variablesImport" autocomplete="off" @submit.prevent="submit(!idle, $event.currentTarget)">

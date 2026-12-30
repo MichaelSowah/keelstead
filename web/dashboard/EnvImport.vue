@@ -15,6 +15,7 @@ const props = defineProps({
 const emit = defineEmits(['pick', 'cancel', 'change'])
 const text = ref('')
 const read = ref(null)
+const asked = computed(() => props.context.asked)
 const connect = ref(true)
 const only = ref(false)
 const error = ref('')
@@ -34,6 +35,7 @@ const chosen = computed(() => rows.value.filter((r) => r.use && !r.blocked))
 const replacesDatabase = computed(() => chosen.value.some((r) => props.context.supplied?.includes(r.name)))
 const all = computed(() => shown.value.some((r) => !r.blocked) && shown.value.every((r) => r.use || r.blocked))
 watch([only, connect, size], () => { page.value = 1 })
+watch(() => attention.value.length, (n) => { if (!n) only.value = false })
 watch(pages, (n) => { if (page.value > n) page.value = n })
 watch([rows, connect], () => emit('change'), { deep: true })
 const linkNames = computed(() => {
@@ -44,7 +46,7 @@ const linkNames = computed(() => {
 function review() {
   const result = importRows(text.value, props.context)
   if (!result.rows.length) {
-    error.value = result.left[0] || 'There are no variables in this text.'
+    error.value = asked.value ? 'None of the names that are asked for is in this text.' : result.left[0] || 'There are no variables in this text.'
     return
   }
   error.value = ''
@@ -136,7 +138,7 @@ defineExpose({ variables: () => importRequest(rows.value, connect.value) })
                 <th class="envTick"><input type="checkbox" aria-label="Choose all" :checked="all" @change="toggleAll($event.target.checked)" /></th>
                 <th class="envName">Name</th>
                 <th>Value</th>
-                <th>Type</th>
+                <th v-if="!asked">Type</th>
                 <th>Note</th>
               </tr>
             </thead>
@@ -145,7 +147,7 @@ defineExpose({ variables: () => importRequest(rows.value, connect.value) })
                 <td class="envTick"><input v-model="r.use" type="checkbox" :aria-label="'Import ' + r.name" :disabled="!!r.blocked" /></td>
                 <td data-label="Name"><strong>{{ r.name }}</strong></td>
                 <td data-label="Value">{{ linked(r, connect) ? 'From the database' : r.value ? '••••••••' : 'Empty value' }}</td>
-                <td data-label="Type">
+                <td v-if="!asked" data-label="Type">
                   <span v-if="r.locked || r.blocked || linked(r, connect)">Secret</span>
                   <USelect v-else v-model="r.type" :items="['Secret', 'Setting']" class="ksSelect envType" :aria-label="'Type of ' + r.name" :disabled="busy || retry" :ui="{ content: 'ksChoices' }">
                     <template #trailing><Icon name="chevron-down" :size="15" /></template>
@@ -157,7 +159,7 @@ defineExpose({ variables: () => importRequest(rows.value, connect.value) })
           </table>
         </div>
         <ListPager v-if="shown.length > 25" kind="Variable" :number="page" :size="size" :total="shown.length" @go="page = $event" @resize="size = $event" />
-        <p class="taskHint taskGap">A secret is never shown again. A setting stays readable.</p>
+        <p v-if="!asked" class="taskHint taskGap">A secret is never shown again. A setting stays readable.</p>
         <p v-if="replacesDatabase" class="taskHint">Your database settings replace the automatic connection variables.</p>
       </fieldset>
       <slot name="password" />

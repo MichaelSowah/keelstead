@@ -144,6 +144,26 @@ test('a lost answer is repeated as the same request', async (t) => {
   assert.deepEqual(pendingSettings(shop), [])
 })
 
+test('an import goes on when its page is left', async (t) => {
+  const x = openConsole(t)
+  x.flow.password = 'right'
+  const saving = x.flow.saveVariables(x.site, [plain, { ...plain, name: 'MAIL_PORT', value: '25' }], true)
+  x.flow.closeVariable()
+  assert.equal(await saving, undefined)
+  assert.equal(x.server.sent.length, 1)
+  assert.deepEqual([x.server.sent[0].body.count, x.server.sent[0].body.draftId], [2, draft])
+  await until(() => x.c.refreshed, 'not followed')
+})
+
+test('a refused import whose page was left drops its values', async (t) => {
+  const x = openConsole(t)
+  x.flow.password = 'wrong'
+  const saving = x.flow.saveVariables(x.site, [plain], false)
+  x.flow.closeVariable()
+  assert.match((await saving).error, /Password incorrect/)
+  assert.deepEqual([x.server.sent, x.server.cancelled], [[], [draft]])
+})
+
 test('another value after a lost answer is a new request', async (t) => {
   const x = openConsole(t)
   x.server.lose = 1
