@@ -21,7 +21,7 @@ import (
 func TestProcessDefinitionImage(t *testing.T) {
 	for _, tc := range []struct{ fault, command, want string }{
 		{"", "php artisan", ""}, {"artisan", "php glueful", ""}, {"artisan", "php", ""}, {"", "/app/bin/worker", ""}, {"php", "php", "php_missing"}, {"artisan", "php artisan", "artisan_missing"},
-		{"worker", "/app/bin/worker", "definition_missing"}, {"not-executable", "php", unverified},
+		{"worker", "/app/bin/worker", "definition_missing"}, {"mounted", "node worker.js", ""}, {"node", "node worker.js", "definition_missing"}, {"not-executable", "php", unverified},
 		{"default", "php", ""}, {"multi", "php", ""}, {"loop", "php", unverified}, {"dangling", "php", unverified},
 		{"tmpfs", "php", unverified}, {"uploads", "php", unverified}, {"mounted-path", "php", unverified},
 		{"owner", "php", ""}, {"group", "php", ""}, {"root", "php", unverified}, {"earlier", "php", unverified},
@@ -80,7 +80,7 @@ func TestProcessDefinitionImage(t *testing.T) {
 					case "/etc/alternatives/php":
 						link = "../../bin/php8"
 					case "/bin/php8", "/usr/local/bin/php":
-					case "/app/bin/worker", "/bin/php", "/app/artisan":
+					case "/app/bin/worker", "/bin/php", "/app/artisan", "/bin/node":
 						if path == "/bin/php" {
 							switch tc.fault {
 							case "multi":

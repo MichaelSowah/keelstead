@@ -192,7 +192,7 @@ func TestNodeDocker(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	x.save(t, x.domain, site.CommandSet{Migration: &site.Command{Text: "node migrate.js", Limit: 1}, Files: []site.Command{{Text: "node prepare.js", Limit: 1}}})
-	must(t, x.SetProcess(t.Context(), x.domain, site.Process{Role: "worker", Enabled: true, GraceSeconds: 5, Args: []string{"node", "worker.js"}}))
+	applyDeployment(t, x.SiteManager, x.now(), management.SaveWorker, management.Selection{Group: "queue", Definition: management.OwnWorker, Command: "node worker.js", Replicas: 1, Drain: 5})
 	within(20*time.Second, "worker", func() bool { return page("one").Worker == "one" })
 
 	// Somebody is connected during the next deployment, which changes the version
