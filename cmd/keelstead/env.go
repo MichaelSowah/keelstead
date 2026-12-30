@@ -12,15 +12,67 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
+	"github.com/keelstead/keelstead/internal/dotenv"
 	"github.com/keelstead/keelstead/internal/host"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-func importEnv(in io.Reader) (map[string]site.Setting, error) {
-	r := &io.LimitedReader{R: in, N: 131073}
+// maxImport is as much as the variables of one site can hold.
+const maxImport = 128 << 10
+
+// importEnv reads a .env file the way PHP applications do. It saves nothing
+// when a line would be left out, and prints names and lines but no value.
+func importEnv(in io.Reader, errs io.Writer) (map[string]site.Setting, error) {
+	data, err := io.ReadAll(io.LimitReader(in, maxImport+1))
+	if err != nil || len(data) > maxImport || !utf8.Valid(data) {
+		return nil, errors.New("invalid input or import too large")
+	}
+	entries, notes := dotenv.Parse(string(data))
+	batch := map[string]site.Setting{}
+	for _, v := range entries {
+		batch[v.Name] = site.Setting{Value: v.Value, Secret: true}
+	}
+	incomplete := false
+	for _, n := range notes {
+		about := ""
+		switch n.Kind {
+		case dotenv.Unreadable:
+			about = "this is not a line of a .env file."
+		case dotenv.BadName:
+			about = "a name needs letters, numbers and underscores, and starts with a letter or an underscore."
+		case dotenv.Multiline:
+			about = n.Name + " has more than one line, which a variable cannot hold."
+		case dotenv.Repeated:
+			about = n.Name + " was set before. This value counts."
+		case dotenv.Cut:
+			about = "the value of " + n.Name + " ends at the #. Put it in quotes to keep the rest."
+		case dotenv.Unresolved:
+			about = n.Name + " refers to a name that is not set above it."
+		}
+		incomplete = incomplete || n.Kind == dotenv.Unreadable || n.Kind == dotenv.BadName || n.Kind == dotenv.Multiline
+		fmt.Fprintf(errs, "Line %d: %s\n", n.Line, about)
+	}
+	if incomplete {
+		fmt.Fprintln(errs, "Nothing was saved. Correct these lines, or use --literal to take every line as it is.")
+		return nil, errIncomplete
+	}
+	for _, v := range entries {
+		if dotenv.Own(v.Value) {
+			fmt.Fprintf(errs, "Line %d: %s names the computer itself. Inside a site that is its own container.\n", v.Line, v.Name)
+		}
+	}
+	return batch, site.ValidateChanges(batch)
+}
+
+var errIncomplete = errors.New("some lines cannot be saved")
+
+// importLiteral takes everything after the = as it is.
+func importLiteral(in io.Reader) (map[string]site.Setting, error) {
+	r := &io.LimitedReader{R: in, N: maxImport + 1}
 	scan := bufio.NewScanner(r)
 	batch := map[string]site.Setting{}
 	for scan.Scan() {
@@ -106,10 +158,16 @@ func envCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMan
 		}
 		batch[args[2]] = site.Setting{Unset: true}
 	case "import":
-		if len(args) != 3 || args[2] != "--stdin" {
+		if len(args) == 4 && args[2] == "--stdin" && args[3] == "--literal" {
+			batch, err = importLiteral(in)
+		} else if len(args) == 3 && args[2] == "--stdin" {
+			batch, err = importEnv(in, errs)
+		} else {
 			return invalid()
 		}
-		batch, err = importEnv(in)
+		if errors.Is(err, errIncomplete) {
+			return 2
+		}
 		if err != nil {
 			return invalid()
 		}
@@ -122,6 +180,12 @@ func envCommand(args []string, in io.Reader, out, errs io.Writer, m host.SiteMan
 	rev, err := m.ChangeSettings(domain, batch)
 	if err != nil {
 		return operationError(errs, err)
+	}
+	if args[0] == "import" {
+		fmt.Fprintf(out, "Saved %d variables.\n", len(batch))
+		if s, _, e := m.Settings(domain); e == nil && s.Database.ID != "" && s.ConnectionNames(s.Database.Engine, nil) != nil && s.ConnectionNames(s.Database.Engine, batch) == nil {
+			fmt.Fprintln(errs, "The imported database variables replace the connection that Keelstead supplies.")
+		}
 	}
 	fmt.Fprintf(out, "Pending configuration %d. Deploy or restart to apply.\n", rev)
 	return 0
