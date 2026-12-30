@@ -256,6 +256,19 @@ For replacement, pass the current `--expected-revision=N` to both private deploy
 
 **Browsers ask before they show a file again, from inventory 37.** Every file is sent with `Cache-Control: no-cache`, so a new version shows at once. An unchanged file is not sent again. For a build that puts a new name on every changed file, set a longer time under **Settings, Cache policy**. It then applies to images, styles, scripts and fonts. Add folders with fixed names, such as `/images/`, to **Excluded paths**, or visitors can see an old file until that time is over.
 
+#### A static site from finished files
+
+**New in v0.5.2.** Send the finished files as a ZIP on **Add site**, take them from a GitHub repository, or let [CI](CI-CD.md#a-static-site) build and send them. It needs [inventory schema 37](CLI.md#inventory-schema-37). It works for sites with many pages and for single-page applications.
+
+- **Your server builds nothing.** The check looks for folders with an `index.html` and asks which one to publish. Only the files in this folder go online. A project that still has to be built is refused with that reason.
+- **Refused as a whole:** programs such as `.php` files, because visitors could read their text, and links. Hidden files are left out, except the folder `.well-known`.
+- **It warns** about a file that looks like a secret, source maps, a script that is missing from the files, and links to `localhost` on the start page.
+- **Serve index.html for unknown paths** is for single-page applications. The check switches it on when the folder has one page that loads a script. You can always change it.
+- **Addresses and keys that the browser needs belong in the build.** A static site has no variables on the server. Set them in CI or on your computer, and nothing in them is secret.
+- **Settings, Runtime settings** has the start page, the fallback for single-page applications and the page for missing addresses. Saving makes a new version of the same files.
+- **Size:** up to 100 MiB sent, 500 MiB unpacked and 50,000 files.
+- **A static site has no database, variables, workers, cron jobs, restart or SFTP,** because nothing runs there.
+
 **Old files, from inventory 37.** Once a version from the dashboard or CI is online, only the two newest different sets of files stay. The review names the versions that lose theirs. CI has no review and follows the same rule. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
 
 ### Docker Image
