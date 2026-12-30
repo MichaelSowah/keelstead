@@ -108,18 +108,9 @@ func validStart(words []string) error {
 		return StartPackage
 	}
 	if isNode(words[0]) {
-		// It runs a script of package.json, in a shell. The word after an option
-		// can be its value, so only another one is surely the file.
-		value := false
-		for _, w := range words[1:] {
-			if w == "--run" || strings.HasPrefix(w, "--run=") {
-				return StartPackage
-			}
-			option := strings.HasPrefix(w, "-")
-			if !option && !value {
-				break
-			}
-			value = option && !strings.Contains(w, "=")
+		// It runs a script of package.json, in a shell.
+		if slices.ContainsFunc(readNode(words[1:]), func(w nodeWord) bool { return w.option == "--run" }) {
+			return StartPackage
 		}
 		if hasAddress(words) {
 			return StartAddress
@@ -166,23 +157,130 @@ func (c Candidate) WorkDir() string {
 	return path.Join(ProjectFolder, c.Folder)
 }
 
-// nodeFiles are the options of Node.js that read a file which decides about
-// code. An env file, for one, can set NODE_OPTIONS.
-var nodeFiles = []string{"-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists",
-	"--config-file", "--experimental-config-file", "--openssl-config", "--snapshot-blob"}
+// The options of Node.js in our images. testdata/node-options.txt has the lists
+// that Node.js gives. What is in none of these is unclear: another option, or
+// one that changes what the other words mean.
+var (
+	// nodeFiles read a file which decides about code. An env file, for one, can
+	// set NODE_OPTIONS.
+	nodeFiles = strings.Fields(`-r --require --import --loader --experimental-loader
+	--env-file --env-file-if-exists --config-file --experimental-config-file --openssl-config --snapshot-blob`)
+	// nodeModules are those that take a module. A name without ./ in front is a
+	// package there and no file of the project.
+	nodeModules = nodeFiles[:5]
+	// nodeLoads read code in a way of their own.
+	nodeLoads = strings.Fields(`--bench-reporter --build-sea --build-snapshot-config --experimental-package-map --experimental-sea-config --test-global-setup
+	--test-reporter --vfs-load`)
+	// nodeText have the program as text.
+	nodeText = strings.Fields("-e --eval -p --print -pe")
+	// nodeValues read no code and take the next word.
+	nodeValues = strings.Fields(`--allow-fs-read --allow-fs-write --bench-isolation --bench-name-pattern --bench-reporter-destination --bench-samples
+	--bench-warmup --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port --diagnostic-dir --disable-proto
+	--disable-warning --dns-result-order --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir
+	--heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --input-type
+	--inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size --max-old-space-size-percentage
+	--network-family-autoselection-attempt-timeout --process-timeout --redirect-warnings --report-dir --report-directory
+	--report-filename --report-signal --secure-heap --secure-heap-min --security-revert --security-reverts --stack-trace-limit
+	--test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions --test-coverage-include
+	--test-coverage-lines --test-isolation --test-name-pattern --test-random-seed --test-reporter-destination
+	--test-rerun-failures --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog
+	--trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages
+	--v8-pool-size --watch-kill-signal --watch-path -C`)
+	// nodeFlags take nothing, like all that begin with --no-.
+	nodeFlags = strings.Fields(`--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs --allow-inspector
+	--allow-net --allow-openssl-store --allow-wasi --allow-worker --async-context-frame --cpu-prof --debug
+	--debug-arraybuffer-allocations --debug-brk --deprecation --disable-sigusr1 --disable-wasm-trap-handler
+	--disallow-code-generation-from-strings --enable-etw-stack-walking --enable-fips --enable-fips-indicator-events
+	--enable-network-family-autoselection --enable-source-maps --es-module-specifier-resolution --experimental-abortcontroller
+	--experimental-addon-modules --experimental-bench --experimental-detect-module --experimental-dtls --experimental-eventsource
+	--experimental-fetch --experimental-ffi --experimental-global-customevent --experimental-global-navigator
+	--experimental-global-webcrypto --experimental-import-meta-resolve --experimental-import-text
+	--experimental-inspector-network-resource --experimental-json-modules --experimental-modules --experimental-network-inspection
+	--experimental-print-required-tla --experimental-quic --experimental-repl-await --experimental-report
+	--experimental-require-module --experimental-shadow-realm --experimental-specifier-resolution --experimental-sqlite
+	--experimental-storage-inspection --experimental-stream-iter --experimental-strip-private-modules --experimental-strip-types
+	--experimental-test-coverage --experimental-test-module-mocks --experimental-test-snapshots --experimental-top-level-await
+	--experimental-transform-types --experimental-vfs --experimental-vm-modules --experimental-wasi-unstable-preview1
+	--experimental-wasm-modules --experimental-web-worker --experimental-websocket --experimental-webstorage --experimental-worker
+	--experimental-worker-inspection --expose-gc --expose-internals --extra-info-on-fatal-exception --force-async-hooks-checks
+	--force-context-aware --force-fips --force-node-api-uncaught-exceptions-policy --frozen-intrinsics --global-search-paths
+	--harmony-shadow-realm --heap-prof --http-parser --insecure-http-parser --inspect --inspect-brk --inspect-brk-node
+	--inspect-wait --interpreted-frames-native-stack --jitless --max-heap-size --max-old-space-size --max-semi-space-size
+	--napi-modules --network-family-autoselection --node-memory-debug --node-snapshot --openssl-legacy-provider
+	--openssl-shared-config --pending-deprecation --perf-basic-prof --perf-basic-prof-only-functions --perf-prof
+	--perf-prof-unwinding-info --permission --permission-audit --preserve-symlinks --preserve-symlinks-main --prof
+	--report-compact --report-exclude-env --report-exclude-network --report-on-fatalerror --report-on-process-timeout
+	--report-on-signal --report-uncaught-exception --require-module --strip-types --test-coverage-include-all --test-forbid-only
+	--test-force-exit --test-only --test-randomize --test-udp-no-try-send --test-update-snapshots --throw-deprecation
+	--tls-max-v1.2 --tls-max-v1.3 --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2 --tls-min-v1.3 --trace-deprecation --trace-env
+	--trace-env-js-stack --trace-env-native-stack --trace-events-enabled --trace-exit --trace-promises --trace-sigint
+	--trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects --use-bundled-ca --use-env-proxy
+	--use-openssl-ca --use-system-ca --verify-base-objects --warnings --watch --watch-preserve-output --webstorage
+	--worker-snapshot --zero-fill-buffers`)
+)
 
-// nodeFlags are the usual ones without a value, beside all that begin with --no-.
-var nodeFlags = []string{"--enable-source-maps", "--expose-gc", "--insecure-http-parser", "--pending-deprecation", "--preserve-symlinks",
-	"--preserve-symlinks-main", "--throw-deprecation", "--trace-deprecation", "--trace-uncaught", "--trace-warnings", "--use-bundled-ca",
-	"--use-env-proxy", "--use-openssl-ca", "--use-system-ca", "--inspect", "--inspect-brk", "--inspect-wait", "--watch", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules"}
+type nodeKind int
 
-// nodeValues are the usual ones that read no code and take the next word.
-var nodeValues = []string{"--diagnostic-dir", "--report-dir", "--report-directory", "--redirect-warnings", "--title", "--dns-result-order",
-	"--conditions", "-C", "--localstorage-file", "--disable-warning", "--unhandled-rejections"}
+const (
+	nodeUnknown nodeKind = iota
+	nodeFlag
+	nodeValue
+	nodeFile
+	nodeLoad
+	nodeProgram // The value is the file, and nothing comes after it.
+	nodeMaybe   // The value of an unknown option, or the file.
+)
 
-// nodeModules are the options of nodeFiles that take a module. A name without
-// ./ in front is a package there and no file of the project.
-var nodeModules = []string{"-r", "--require", "--import", "--loader", "--experimental-loader"}
+type nodeWord struct {
+	kind          nodeKind
+	option, value string
+}
+
+// readNode reads the words after node the way Node.js does, up to the program.
+func readNode(words []string) (list []nodeWord) {
+	for i := 0; i < len(words); i++ {
+		if !strings.HasPrefix(words[i], "-") {
+			return append(list, nodeWord{kind: nodeProgram, value: words[i]})
+		}
+		if words[i] == "--" {
+			if i++; i < len(words) {
+				list = append(list, nodeWord{kind: nodeProgram, value: words[i]})
+			}
+			return list
+		}
+		option, value, joined := nodeOption(words[i])
+		w := nodeWord{option: option, value: value}
+		switch {
+		case slices.Contains(nodeFiles, option):
+			w.kind = nodeFile
+		case slices.Contains(nodeLoads, option):
+			w.kind = nodeLoad
+		case slices.Contains(nodeText, option):
+		case slices.Contains(nodeValues, option):
+			w.kind = nodeValue
+		case joined && strings.HasPrefix(option, "--"), strings.HasPrefix(option, "--no-"), slices.Contains(nodeFlags, option):
+			w.kind = nodeFlag
+			list = append(list, w)
+			continue
+		default:
+			list = append(list, w)
+			if i+1 < len(words) && !joined && !strings.HasPrefix(words[i+1], "-") {
+				i++
+				list = append(list, nodeWord{kind: nodeMaybe, value: words[i]})
+				if isCode(words[i]) {
+					return list
+				}
+			}
+			continue
+		}
+		if !joined && i+1 < len(words) {
+			i++
+			w.value = words[i]
+		}
+		list = append(list, w)
+	}
+	return list
+}
 
 // Loaded is something that a start command loads by its name.
 type Loaded struct {
@@ -226,33 +324,22 @@ func StartFiles(words []string, dir string) (list []Loaded, err error) {
 	if !isNode(words[0]) {
 		return nil, FoldersUnclear
 	}
-	for i := 1; i < len(words); i++ {
-		option, value, joined := nodeOption(words[i])
-		switch {
-		case !strings.HasPrefix(words[i], "-"):
-			return list, add(Loaded{Name: words[i], Module: true})
-		case slices.Contains(nodeFiles, option):
-			if !joined {
-				if i++; i == len(words) {
-					return list, FoldersUnclear
-				}
-				value = words[i]
-			}
-			if value == "" || strings.HasPrefix(value, "node:") {
+	for _, w := range readNode(words[1:]) {
+		switch w.kind {
+		case nodeProgram:
+			return list, add(Loaded{Name: w.value, Module: true})
+		case nodeFile:
+			if w.value == "" || strings.HasPrefix(w.value, "node:") {
 				return list, FoldersUnclear
 			}
-			l := Loaded{Name: value, Module: slices.Contains(nodeModules, option), Optional: option == "--env-file-if-exists"}
-			if l.Module && !path.IsAbs(value) && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") {
-				l.Package = PackageName(value)
+			l := Loaded{Name: w.value, Module: slices.Contains(nodeModules, w.option), Optional: w.option == "--env-file-if-exists"}
+			if l.Module && !path.IsAbs(w.value) && !strings.HasPrefix(w.value, "./") && !strings.HasPrefix(w.value, "../") {
+				l.Package = PackageName(w.value)
 			}
 			if err = add(l); err != nil {
 				return list, err
 			}
-		case !joined && slices.Contains(nodeValues, option):
-			i++
-		case option == "--eval" || option == "--print" || option == "--build-snapshot-config":
-			return list, FoldersUnclear
-		case !(joined && strings.HasPrefix(option, "--")) && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option):
+		case nodeUnknown, nodeLoad:
 			return list, FoldersUnclear
 		}
 	}
@@ -313,7 +400,7 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 // Every site can write in /uploads and /tmp, also without a folder of its own,
 // and /proc has other names for all of them.
 func elsewhere(at string) bool {
-	return path.IsAbs(at) && at != ProjectFolder && !slices.ContainsFunc([]string{ProjectFolder, "/usr", "/bin", "/lib", "/etc"}, func(top string) bool { return inside(at, top) })
+	return path.IsAbs(at) && at != ProjectFolder && at != "/dev/null" && !slices.ContainsFunc([]string{ProjectFolder, "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/home", "/root", "/opt"}, func(top string) bool { return inside(at, top) })
 }
 
 // isCode reports a word that is surely the file and no value of an option. What
@@ -325,69 +412,26 @@ func isCode(word string) bool {
 // hasAddress reports an option of Node.js whose module is no plain path or
 // package. Node.js reads it as an address, where %61 is an a and a tab nothing.
 func hasAddress(words []string) bool {
-	value := false
-	for i := 1; i < len(words); i++ {
-		option, module, joined := nodeOption(words[i])
-		switch {
-		case !strings.HasPrefix(words[i], "-"):
-			if !value || isCode(words[i]) {
-				return false
-			}
-			value = false
-		case option == "--entry-url":
-			return true
-		case slices.Contains(nodeModules, option):
-			if value = false; !joined {
-				if i++; i == len(words) {
-					return false
-				}
-				module = words[i]
-			}
-			if strings.ContainsFunc(strings.TrimPrefix(module, "node:"), func(r rune) bool { return r < ' ' || strings.ContainsRune(`:%?#\`, r) }) {
-				return true
-			}
-		default:
-			value = !joined && option != "--" && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option)
-		}
-	}
-	return false
+	return slices.ContainsFunc(readNode(words[1:]), func(w nodeWord) bool {
+		return w.option == "--entry-url" || slices.Contains(nodeModules, w.option) && strings.ContainsFunc(strings.TrimPrefix(w.value, "node:"), func(r rune) bool { return r < ' ' || strings.ContainsRune(`:%?#\`, r) })
+	})
 }
 
 // unclearPlaces are the files that a command of Node.js can load, although
-// StartFiles does not know all its options. The word after an unknown option
-// is its value or the file, so it counts, and so does one after that.
+// StartFiles does not know all its options.
 func unclearPlaces(words []string, dir string) (places []string) {
 	if len(words) == 0 || !isNode(words[0]) {
 		return nil
 	}
-	add := func(at string) {
+	for _, w := range readNode(words[1:]) {
+		if !slices.Contains([]nodeKind{nodeFile, nodeLoad, nodeMaybe, nodeProgram}, w.kind) {
+			continue
+		}
+		at := w.value
 		if !path.IsAbs(at) {
 			at = path.Join(dir, at)
 		}
 		places = append(places, path.Clean(at))
-	}
-	value := false
-	for i := 1; i < len(words); i++ {
-		option, file, joined := nodeOption(words[i])
-		switch {
-		case !strings.HasPrefix(words[i], "-"):
-			if add(words[i]); !value || isCode(words[i]) {
-				return places
-			}
-			value = false
-		case slices.Contains(nodeFiles, option):
-			if value = false; !joined {
-				if i++; i == len(words) {
-					return places
-				}
-				file = words[i]
-			}
-			add(file)
-		case !joined && slices.Contains(nodeValues, option):
-			i++
-		default:
-			value = !joined && option != "--" && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option)
-		}
 	}
 	return places
 }
@@ -468,6 +512,11 @@ func (c Candidate) LoadedByVariables(name, value string) (list []Loaded) {
 		}
 	case "PATH", "NODE_PATH", "GCONV_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
 		add(strings.FieldsFunc(value, func(r rune) bool { return r == ':' || r == ' ' && strings.HasPrefix(name, "LD_") })...)
+	case "HOME":
+		// Node.js looks here for a package that it finds nowhere else.
+		if value != "" {
+			add(path.Join(value, ".node_modules"), path.Join(value, ".node_libraries"))
+		}
 	case "NODE_COMPILE_CACHE", "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES":
 		add(value)
 	}
@@ -505,8 +554,8 @@ func (c Candidate) TakesVariables(values []string) error {
 			continue
 		}
 		for _, l := range c.LoadedByVariables(name, value) {
-			// What Node.js compiled in /tmp is gone with the container.
-			if elsewhere(l.Path) && !(name == "NODE_COMPILE_CACHE" && inside(l.Path, "/tmp")) ||
+			// What is in /tmp is gone with the container.
+			if elsewhere(l.Path) && !((name == "NODE_COMPILE_CACHE" || name == "HOME") && inside(l.Path, "/tmp")) ||
 				slices.ContainsFunc(folders, func(f Folder) bool { return inside(strings.ToLower(l.Path), strings.ToLower(f.Path)) }) {
 				return fmt.Errorf("%w: %s", NodeSetting, name)
 			}
