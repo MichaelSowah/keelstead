@@ -197,7 +197,9 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
       if (!s.login && m.site !== site && here(m.site)) void follow()
     }
   }
-  const own = (t) => jobs.some((j) => j.task === t.id)
+  // The editor says itself what became of a save.
+  const edits = new Set()
+  const own = (t) => edits.has(t.id) || jobs.some((j) => j.task === t.id)
   const started = {}
   let begun = 0
   // The page shows a finished copy if nobody does something else meanwhile.
@@ -607,7 +609,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
           const signal = AbortSignal.any([session.signal, AbortSignal.timeout(180000)])
           try {
             const end = await upload(site, asCopy ? { to: file.parent, name: file.name, how: 'both' }
-              : { to: file.parent, name: file.name, how: 'edit', id: file.id, version: file.version }, blob, signal)
+              : { to: file.parent, name: file.name, how: 'edit', id: file.id, version: file.version }, blob, signal, (id) => edits.add(id))
             if (end.state !== 'done') throw new Failure(409, 'stopped')
             if (m.site === site) void done(asCopy ? 'Saved as a new file' : 'Saved ' + file.name)
             if (!asCopy) await kept(content)

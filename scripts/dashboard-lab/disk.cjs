@@ -122,7 +122,12 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   // By click: Back from a typed address can leave the page as a whole.
   await p.getByRole('tab',{name:'Logs',exact:true}).click()
   await p.waitForFunction(url=>location.href===url,base+site+'#logs')
+  const jobs = p.waitForResponse(r=>r.url().endsWith('/disk/tasks'))
   await p.getByRole('tab',{name:'Files & SSH',exact:true}).click()
+  // The editor said that it was saved. No line above the list repeats it.
+  await (await jobs).finished()
+  await p.waitForTimeout(200)
+  assert.equal(await box.getByText(/^notes\.txt\s*·/).count(),0)
   await act('notes.txt','Edit')
   await write('not lost\n')
   const here = p.url()

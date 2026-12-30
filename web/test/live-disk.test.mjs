@@ -184,6 +184,15 @@ test('the editor keeps the ends of lines, and a change of somebody else is a con
   assert.deepEqual(await m.save({ content: 'mine\n' }), { saved: true })
   assert.deepEqual(await m.save({ content: 'copy', asCopy: true }), { saved: true })
   assert.equal(p.files.files.get('uploads/a (1).txt'), 'copy')
+  // The editor says that it saved. Who comes back to the page does not read it again above the list.
+  const reads = p.files.count('tasks')
+  p.s.page = 'Logs'
+  await nextTick()
+  p.s.page = 'Files & SSH'
+  await until(() => p.files.count('tasks') > reads)
+  await wait(50)
+  assert(p.files.tasks.length > 3)
+  assert.deepEqual(p.fm.transfers, [])
   assert.deepEqual(await m.save({ content: 'x'.repeat(201) }), { error: 'Edit up to 1 MB of text.' })
 })
 const opened = async (p, text) => {
