@@ -167,8 +167,8 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Release | Reused from PHP | Particular to the type |
 |---|---|---|
-| **v0.5.1 · Node.js** | Add site, databases, variables, domains, routing, cron jobs, workers, files, protection, logs, cache and **Set up CI** | Node.js versions and start command. The build happens in CI or on your computer. |
-| **v0.5.2 · Static** | Add site, ZIP upload of the finished build, **Set up CI**, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
+| **v0.5.1 · Node.js** · [Plan proposed](milestones/v0.5.1-plan.md) | Add site, databases, variables, domains, routing, cron jobs, workers, files, protection, logs, cache and **Set up CI** | Node.js versions and start command. The build happens in CI or on your computer. |
+| **v0.5.2 · Static** · [Plan proposed](milestones/v0.5.2-plan.md) | Add site, ZIP upload of the finished build, **Set up CI**, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
 | **v0.6.1 · Python** | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
 | **v0.6.2 · Go** | Everything in Node.js | A finished program or image from CI or your computer, with its start command. |
 | **v0.7.1 · WordPress** | All of PHP, including MySQL | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
