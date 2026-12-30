@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { codeMessage, waitMessage, validCode } from './access.js'
 import CopyCommand from './CopyCommand.vue'
 
@@ -15,6 +15,8 @@ const problem = computed(() => error.value ||
     : codeMessage(props.failure, props.retryAfter)))
 
 const first = () => pin.value?.inputsRef[0]?.$el.focus()
+// Its own autofocus comes a moment later, and then takes a digit that was already typed.
+onMounted(first)
 watch(code, () => { error.value = '' })
 function submit() {
   if (props.busy || props.retryAfter) return
@@ -39,7 +41,7 @@ watch(() => props.busy || !!props.retryAfter, (waiting) => {
     <p id="auth-code-help" class="authContext">Type the six digits from your authenticator app.</p>
     <div role="group" aria-label="Authentication code" aria-describedby="auth-code-help auth-error">
       <UPinInput
-        ref="pin" v-model="code" class="pin" type="number" otp autofocus :length="6"
+        ref="pin" v-model="code" class="pin" type="number" otp :length="6"
         :highlight="!!problem" :color="problem ? 'error' : 'primary'"
         @complete="$nextTick(submit)"
       />
