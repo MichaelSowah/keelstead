@@ -288,7 +288,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "stop", "start", "restart":
-		if !s.Container() {
+		if !s.Container() && (s.Type != "static" || op == "restart") {
 			return p, invalid
 		}
 		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {

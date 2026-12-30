@@ -150,7 +150,7 @@ func (m SiteManager) Lifecycle(ctx context.Context, domain, action string, expec
 		return errors.New("invalid lifecycle operation")
 	}
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		if s.Direct() {
+		if s.Direct() && s.Type != "static" {
 			return errContainerOnly
 		}
 		if s.Revision == 0 {
@@ -238,6 +238,9 @@ func (m SiteManager) readyAgain(ctx context.Context, db *inventory.Store, d cand
 // Stop removes routing before releasing the port. Start does the reverse.
 // Reconciliation can repeat either operation using the last committed site.
 func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site.Site, p inventory.Power, recovering bool) error {
+	if s.Type == "static" {
+		return m.staticPower(ctx, db, s, p, recovering)
+	}
 	stop := p.Operation == "site.stop"
 	limit := graceTime(s.Active, 165*time.Second)
 	unready := !stop && s.Active.FromFiles() && s.Active.Tree.Contents == ""
