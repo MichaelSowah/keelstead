@@ -280,7 +280,7 @@
   background: var(--light);
 }
 .ks-choices [role='menuitem'][data-disabled] {
-  opacity: 0.5;
+  opacity: var(--off, 0.5);
   cursor: default;
 }
 .ks-choices [role='menuitem'] svg {
