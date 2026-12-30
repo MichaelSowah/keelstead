@@ -20,6 +20,17 @@ export const followRows = (draft, before, now) =>
         Object.entries(draft).map(([k, v]) => [k, before[k] && now[k] && String(v) === String(savedValue(before[k])) ? savedValue(now[k]) : v])
       )
     : draft
+// Before the first version nothing is in use, only saved.
+export const neverOnline = (rows) => {
+  const all = Object.values(rows || {}).filter((r) => r.active != null || r.saved != null)
+  return all.length > 0 && all.every((r) => r.active == null)
+}
+// What a health page did instead of answering well. An older server, and one
+// that got no answer, names no status.
+export const noAnswer = (f) => {
+  const where = (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
+  return f.status ? 'The application answered HTTP ' + f.status + where + ' It must answer HTTP 200.' : 'The application did not answer HTTP 200' + where
+}
 export function runtimeProblem(k, v, php) {
   if (k === 'healthPath')
     return !/^\/[^\s]*$/.test(v) ? 'Start the health path with / and leave out spaces.'
@@ -65,6 +76,6 @@ export function runtimeError(e) {
       ' MiB are free. The site is unchanged.'
     )
   if (e.code === 'checks_failed')
-    return 'No answer on port ' + e.port + ' at ' + e.healthPath + '. The site is unchanged.'
+    return noAnswer(e) + ' The site is unchanged.'
   return e.message || e
 }

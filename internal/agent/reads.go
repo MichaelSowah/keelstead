@@ -419,7 +419,9 @@ func safetyBackup(ctx context.Context, reader managementReader, id string) strin
 func runtimeAction(op string) bool { return management.StageVerb(op) == "runtime" }
 
 // startsVersion reports a request that may name another port or health path.
-func startsVersion(op string) bool { return op == "update" || management.StageVerb(op) == "launch" }
+func startsVersion(op string) bool {
+	return op == "update" || op == "setup" || op == "setup-continue" || management.StageVerb(op) == "launch"
+}
 
 // managementJob reads any queue job for the main administrator. A dashboard
 // backup whose queue row is gone falls back to its own attribution record.

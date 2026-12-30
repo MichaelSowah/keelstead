@@ -43,7 +43,7 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
   await alert('Check the health path.')
   await field('Health path').fill('/missing')
   await button('Save and restart',panel).click()
-  await alert('No answer on port 3000 at /missing. The site is unchanged.')
+  await alert('The application did not answer HTTP 200 on port 3000 at /missing. The site is unchanged.')
   await check('runtime-no-answer')
   await field('Health path').fill('/up')
   await field('Memory limit').fill('65536')

@@ -172,6 +172,26 @@ test('a stopped setup says what is kept and how to go on', () => {
   assert.deepEqual(at(7, 'start_failed', { next: '' }).actions, ['overview'])
 })
 
+test('a health page that failed can be corrected where the setup continues', () => {
+  const at = (stage, more, code = 'readiness_failed') => setupView(setup('failed', code,
+    names.map((id, n) => ({ id, state: n < names.indexOf(stage) ? 'done' : id === stage ? 'failed' : 'skipped' })), { next: 'continue', filesFrom: 'zip', ...more }), 'shop.test')
+  const failure = { port: 8080, healthPath: '/status', status: 500 }
+  for (const stage of ['check', 'migrate', 'online']) {
+    const v = at(stage, { failure })
+    assert.match(v.text, /answered HTTP 500 on port 8080 at \/status/)
+    // The port of Keelstead's own image is no choice.
+    assert.deepEqual(v.correct, { healthPath: '/status' })
+    assert.deepEqual(v.hints, ['The application reported an error. Check its variables and its writable folders.'])
+  }
+  assert.deepEqual(at('check', { failure, filesFrom: '' }).correct, { healthPath: '/status', port: 8080 })
+  assert.match(at('check', { failure: { ...failure, status: 404 } }).hints[0], /no page at this health path/)
+  assert.match(at('check', { failure: { ...failure, status: 302 } }).hints[0], /without a sign-in or a redirect/)
+  assert.equal(at('check', { failure: { ...failure, status: undefined } }).hints.length, 3)
+  assert.equal(at('check', { failure, next: '' }).correct, undefined)
+  assert.equal(at('check', {}).correct, undefined)
+  assert.equal(at('migrate', { failure }, 'migration_failed').correct, undefined)
+})
+
 test('a setup that never registered its site can be changed and sent again', () => {
   const v = setupView(setup('failed', 'domain_taken', undefined, { siteActive: false, domain: '' }), 'shop.test')
   assert.match(v.text, /Nothing was created/)

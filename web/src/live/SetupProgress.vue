@@ -36,6 +36,16 @@ async function proceed() {
         <h2>{{ v.check }}</h2>
         <ul class="setupHints"><li v-for="hint in v.hints" :key="hint">{{ hint }}</li></ul>
       </section>
+      <section v-if="flow.correct" class="card" @input="flow.problem = ''">
+        <h2>Health check</h2>
+        <p>Correct it here if it was wrong, then continue.</p>
+        <label v-if="flow.correct.port !== undefined">Container port
+          <UInput v-model="flow.correct.port" class="controlField" variant="none" inputmode="numeric" :disabled="flow.busy || flow.retry" />
+        </label>
+        <label>Health path
+          <UInput v-model="flow.correct.healthPath" class="controlField" variant="none" autocomplete="off" :disabled="flow.busy || flow.retry" @keydown.enter.prevent="flow.needs || flow.choose('continue')" />
+        </label>
+      </section>
       <form v-if="flow.needs" class="card" autocomplete="off" @submit.prevent="proceed" @input="flow.problem = ''">
         <h2>{{ flow.needs.variables.length || flow.needs.key ? 'Enter these values again' : 'Confirm your password' }}</h2>
         <p v-if="flow.needs.variables.length || flow.needs.key">Setup stopped before they were saved.</p>

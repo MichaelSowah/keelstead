@@ -79,6 +79,9 @@ func (s Setup) Spec() site.Spec {
 	return site.Spec{Type: s.Type, Domain: s.Domain, Port: s.Port, Health: s.Health}
 }
 
+// Serving is where the application answers.
+func (s Setup) Serving() site.Serving { return site.Serving{Port: s.Port, Health: s.Health} }
+
 // NewDatabase is the database of the new site.
 func (s Setup) NewDatabase() site.DatabaseChoice {
 	return site.DatabaseChoice{Name: s.DatabaseName, Engine: s.DatabaseEngine}
@@ -186,13 +189,20 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 		return backup.ValidID(s.Environment) && s.Domain == domain && v.Valid().Code == ""
 	}
 	rest := v
-	rest.Key, rest.Variables, rest.Prepared, rest.Writable = nil, nil, "", nil
+	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health = nil, nil, "", nil, 0, ""
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 
-// again checks what Continue may send: values that were asked for, and another
-// check if the first files were wrong.
+// again checks what Continue may send: values that were asked for, another
+// check if the first files were wrong, and where the application answers. The
+// host knows the rest of the site and checks these two against it.
 func (s Setup) again() SetupError {
+	if s.Port < 0 || s.Port > 65535 {
+		return SetupError{Code: "invalid", Field: "port"}
+	}
+	if len(s.Health) > maxHealthPath {
+		return SetupError{Code: "invalid", Field: "healthPath"}
+	}
 	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
 		return badSetup
 	}
@@ -333,10 +343,10 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		}
 	}
 	if action == "setup-continue_preview" {
-		if len(f) != 0 {
+		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil {
+		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()

@@ -13,17 +13,46 @@ import (
 	"time"
 )
 
+// ReadyTime is how long a version may take until its health page answers well.
+var ReadyTime = 30 * time.Second
+
+// NotReady is a health page that did not answer HTTP 200. Status is what it
+// answered last, or 0 without any answer.
+type NotReady struct {
+	Status int
+	Err    error
+}
+
+func (e *NotReady) Error() string {
+	last := "no answer"
+	if e.Status != 0 {
+		last = "HTTP " + strconv.Itoa(e.Status)
+	}
+	if e.Err == nil {
+		return last
+	}
+	return fmt.Sprintf("candidate readiness (%s): %v", last, e.Err)
+}
+func (e *NotReady) Unwrap() error { return e.Err }
+
 // WaitReady probes the candidate's allocated loopback port before a route
 // switch. The public Host header supports applications that check their domain.
 func (s Site) WaitReady(ctx context.Context, backendPort uint16) error {
-	return s.probe(ctx, backendPort, true)
+	return s.probe(ctx, backendPort, true, false)
+}
+
+// WaitAnswer is the check before the commands of a first version. Until they
+// ran, an application without its tables may only be able to report an error.
+// A page that does not exist or sends visitors elsewhere is wrong already.
+func (s Site) WaitAnswer(ctx context.Context, backendPort uint16) error {
+	return s.probe(ctx, backendPort, true, true)
 }
 
 func (s Site) CheckHTTP(ctx context.Context, port uint16) error {
-	return s.probe(ctx, port, false)
+	return s.probe(ctx, port, false, false)
 }
 
-func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
+func (s Site) probe(ctx context.Context, backendPort uint16, retry, failing bool) error {
 	// A waiting version answers where it was told to, not where the one that
 	// is online does.
 	s = s.As(s.Candidate)
@@ -33,7 +62,7 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
 	if backendPort == 0 {
 		return errors.New("missing candidate port")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ReadyTime)
 	defer cancel()
 	target := url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(int(backendPort)), Path: s.Health}
 	client := http.Client{
@@ -42,10 +71,10 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
-	last := "no response"
+	last := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("candidate readiness (%s): %w", last, err)
+			return &NotReady{last, err}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 		if err != nil {
@@ -56,19 +85,19 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry bool) error {
 		resp, err := client.Do(req)
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if resp.StatusCode == http.StatusOK || failing && resp.StatusCode >= 500 {
 				return nil
 			}
-			last = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		} else {
-			last = "request failed"
+			last = resp.StatusCode
+		} else if ctx.Err() == nil {
+			last = 0
 		}
 		if !retry {
-			return errors.New(last)
+			return &NotReady{last, nil}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("candidate readiness (%s): %w", last, ctx.Err())
+			return &NotReady{last, ctx.Err()}
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

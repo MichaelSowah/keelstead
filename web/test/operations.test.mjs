@@ -131,7 +131,7 @@ test('a promotion that stopped after its migration says what stays and why', () 
   assert.equal(said(), main + backup)
   assert.equal(said({ cause: 'readiness_failed' }), main + 'The new version did not pass its health check. ' + backup)
   assert.equal(said({ cause: 'checks_failed', failure: {} }), main + 'The new version did not pass its health check. ' + backup)
-  assert.equal(said({ cause: 'readiness_failed', failure: { port: 3000, healthPath: '/up' } }), main + 'No answer on port 3000 at /up. ' + backup)
+  assert.equal(said({ cause: 'readiness_failed', failure: { port: 3000, healthPath: '/up' } }), main + 'The application did not answer HTTP 200 on port 3000 at /up. ' + backup)
   assert.match(said({ cause: 'image_pull_failed' }), /Could not pull or verify/)
   // The word covers memory and network addresses.
   assert.match(said({ cause: 'capacity' }), /not enough memory or network addresses/)

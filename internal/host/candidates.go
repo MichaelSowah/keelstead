@@ -244,8 +244,8 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 		if err = checkCandidateBridge(ctx, db, docker, s); err != nil {
 			return site.Candidate{}, err
 		}
-		if err = checkReady(ctx, docker, s); err != nil {
-			return site.Candidate{}, err
+		if err = firstCheck(ctx, db, docker, s); err != nil {
+			return site.Candidate{}, errors.Join(agent.Refusal("readiness_failed"), err)
 		}
 		return c, nil
 	}
@@ -264,12 +264,62 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	return m.launch(ctx, db, docker, s, tested)
 }
 
+// firstCheck is the check of a private version. The first version of a site
+// or a staging copy may fail as long as its commands still have to run, because
+// they make its tables. The full check follows them, before it goes online.
+func firstCheck(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) error {
+	early, err := commandsAhead(db, s)
+	if err != nil {
+		return err
+	}
+	if early {
+		return checkAnswer(ctx, docker, s, s.WaitAnswer)
+	}
+	return checkReady(ctx, docker, s)
+}
+
+// commandsAhead reports a first version whose commands or migration did not
+// run yet.
+func commandsAhead(db *inventory.Store, s site.Site) (bool, error) {
+	if s.Revision > 0 {
+		return false, nil
+	}
+	c, err := db.OpenChange(s.ID)
+	if err != nil || c.ID != "" {
+		return stageOpen(c, "migrate"), err
+	}
+	set, err := db.Commands(s.ID)
+	if err != nil || set.Empty() || !set.Approved {
+		return false, err
+	}
+	_, known, err := db.VersionDone(s.Candidate.ID)
+	return !known, err
+}
+
+// notReady refuses a version that will be removed, and keeps what it answered
+// for the page of the job.
+func notReady(db *inventory.Store, s site.Site, err error) error {
+	return errors.Join(agent.Refusal("readiness_failed"), err, db.SaveFailure(s.Candidate, readinessFailed(err)))
+}
+
+func readinessFailed(err error) string {
+	var last *site.NotReady
+	if errors.As(err, &last) {
+		return inventory.ReadinessFailure(last.Status)
+	}
+	return inventory.ReadinessFailure(0)
+}
+
 func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error {
+	return checkAnswer(ctx, docker, s, s.WaitReady)
+}
+
+func checkAnswer(ctx context.Context, docker candidateEngine, s site.Site, wait func(context.Context, uint16) error) error {
 	port, err := docker.Binding(ctx, s)
 	if err != nil || port != s.Candidate.Port {
 		return errors.Join(errors.New("candidate binding changed"), err)
 	}
-	if err = s.WaitReady(ctx, port); err != nil {
+	if err = wait(ctx, port); err != nil {
 		return err
 	}
 	if current, err := docker.Binding(ctx, s); err != nil || current != port {
@@ -343,8 +393,8 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	if err = db.AdvanceCandidate(c, "probing", "", ""); err != nil {
 		return failed("port recording failed", err)
 	}
-	if err = checkReady(ctx, docker, s); err != nil {
-		return failed("readiness failed", errors.Join(agent.Refusal("readiness_failed"), err))
+	if err = firstCheck(ctx, db, docker, s); err != nil {
+		return failed(readinessFailed(err), errors.Join(agent.Refusal("readiness_failed"), err))
 	}
 	if s.Type != "docker" {
 		c.Runtime, err = docker.Runtime(ctx, s)

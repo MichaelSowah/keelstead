@@ -1,6 +1,8 @@
 import { dataMessages } from './dataMessages.ts'
 import { fileMessages } from './fileMessages.ts'
 import { sharedMessages, siteMessages } from './siteMessages.ts'
+// @ts-ignore The dashboard's own words, in plain JavaScript.
+import { noAnswer } from '../dashboard/runtime.js'
 import { deploymentActions, type JobFailure, type Release } from './api.ts'
 import { folderRefusals } from './folders.ts'
 import { sectionIcons, siteIcons, stateIcons } from './icons.ts'
@@ -36,7 +38,6 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
-const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
 // Why a promotion stopped after its migration. The sentences of other screens
 // can say that nothing was changed, so only these are used here.
 const stops: Record<string, string> = {

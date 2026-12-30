@@ -93,7 +93,7 @@ export function siteRuntime({ s, c, curr }) {
       delete open[site.id]
       const job = await followJob(jobId, flight.signal, (x) => x.environmentId === site.id && x.operation === action, (x) => x, () => {})
       if (flight.signal.aborted || !job) return
-      if (job.state === 'succeeded') states[site.id] = { done: restart ? 'Runtime settings applied.' : 'Saved · applies at the next restart' }
+      if (job.state === 'succeeded') states[site.id] = { done: restart ? 'Runtime settings applied.' : site.rev ? 'Saved · applies at the next restart' : 'Saved · used by the first version' }
       else if (job.state === 'failed') states[site.id] = { error: failure(job) }
       else if (job.state === 'cancelled') states[site.id] = { error: 'Cancelled. Nothing was changed.' }
       else states[site.id] = { error: job.state === 'switched' ? 'The new settings are online. Check workers, the scheduler and cleanup before acknowledging this job.'

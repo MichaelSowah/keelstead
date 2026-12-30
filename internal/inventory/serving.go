@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -171,8 +172,11 @@ func saveLimits(tx *sql.Tx, id string, memory, grace int64) error {
 }
 
 // SaveLimits keeps memory and grace period for the next start of the site.
+// Before its first version is online, the port and health path can wait too:
+// nobody uses the old ones.
 func (s *Store) SaveLimits(item site.Site, v site.Serving) error {
-	if v.Port != 0 || v.Health != "" || v == (site.Serving{}) || !item.Container() {
+	answers := v.Port != 0 || v.Health != ""
+	if answers && item.Revision > 0 || v == (site.Serving{}) || !item.Container() {
 		return errors.New("only memory and grace period can wait for the next restart")
 	}
 	if item.Candidate.Open() {
@@ -196,6 +200,11 @@ func (s *Store) SaveLimits(item site.Site, v site.Serving) error {
 	if err = saveLimits(tx, item.ID, v.MemoryMiB, int64(v.GraceSeconds)); err != nil {
 		return err
 	}
+	if answers {
+		if err = moveFirst(tx, item, v); err != nil {
+			return err
+		}
+	}
 	job := uuid.NewString()
 	if _, err = tx.Exec("INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)", job, RuntimeOp+".save", item.ID); err != nil {
 		return err
@@ -204,6 +213,27 @@ func (s *Store) SaveLimits(item site.Site, v site.Serving) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// MoveFirst corrects where the first version of a site will answer.
+func (s *Store) MoveFirst(item site.Site, v site.Serving) error {
+	if err := item.ValidateServing(v); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = moveFirst(tx, item, v); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func moveFirst(tx *sql.Tx, item site.Site, v site.Serving) error {
+	next := item.Serve(v)
+	return change(tx, `UPDATE sites SET port=?,health=? WHERE id=? AND EXISTS(SELECT 1 FROM site_policies WHERE site_id=sites.id AND active_revision=0)`, next.Port, next.Health, item.ID)
 }
 
 // BeginRuntime repeats the running version with other values. Nothing is
@@ -256,6 +286,42 @@ func (s *Store) RuntimeOutcome(id string) (state, result string, err error) {
 		return "succeeded", "complete", nil
 	}
 	return s.switchOutcome(id, jobs, RuntimeOp, RestartFailed)
+}
+
+const readinessFailure = "readiness failed"
+
+// ReadinessFailure is the record of a health page that did not answer HTTP
+// 200. The status is 0 without any answer.
+func ReadinessFailure(status int) string {
+	if status == 0 {
+		return readinessFailure
+	}
+	return fmt.Sprintf(readinessFailure+": HTTP %d", status)
+}
+
+// SaveFailure notes why a version that waits is about to be removed.
+func (s *Store) SaveFailure(c site.Candidate, text string) error {
+	res, err := s.db.Exec("UPDATE candidates SET failure=? WHERE job_id=?", text, c.ID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(errors.New("missing candidate"), err)
+	}
+	return nil
+}
+
+// Answered is what the health page of the last version of a request said, or 0.
+func (s *Store) Answered(id string) (status int, err error) {
+	var text string
+	err = s.db.QueryRow(`SELECT COALESCE(c.failure,'') FROM candidates c JOIN jobs j ON j.id=c.job_id WHERE j.request_id=? ORDER BY j.rowid DESC LIMIT 1`, id).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if _, e := fmt.Sscanf(text, readinessFailure+": HTTP %d", &status); e != nil || ReadinessFailure(status) != text || status < 100 || status > 999 {
+		status = 0
+	}
+	return status, err
 }
 
 // Tried returns what the last private version of a request was given. It is

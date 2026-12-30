@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { followRows, runtimeProblem, servingChanges } from '../dashboard/runtime.js'
+import { followRows, neverOnline, noAnswer, runtimeError, runtimeProblem, servingChanges } from '../dashboard/runtime.js'
 import { validCode, waitMessage } from '../dashboard/access.js'
 import { sampleAccess } from '../review/access.js'
 
@@ -52,4 +52,18 @@ test('runtime fields that nobody changed follow the site while the form is open'
   assert.deepEqual(followRows(draft, before, now), { port: 3000, healthPath: '/up', memory: '512', grace: 20 })
   assert.deepEqual(followRows(draft, before, undefined), draft)
   assert.equal(followRows(null, before, now), null)
+})
+test('a health page that failed names what it answered, and nothing else', () => {
+  assert.equal(noAnswer({ port: 8080, healthPath: '/status', status: 500 }), 'The application answered HTTP 500 on port 8080 at /status. It must answer HTTP 200.')
+  assert.equal(noAnswer({ healthPath: '/up' }), 'The application did not answer HTTP 200 at /up.')
+  assert.equal(runtimeError({ code: 'checks_failed', port: 3000, healthPath: '/up', status: 404 }),
+    'The application answered HTTP 404 on port 3000 at /up. It must answer HTTP 200. The site is unchanged.')
+})
+test('a site that was never online has settings for its first version', () => {
+  const row = (active, saved) => ({ active, saved, editable: true })
+  assert.equal(neverOnline({ port: row(null, 8080), healthPath: row(null, '/up') }), true)
+  assert.equal(neverOnline({ port: row(8080, 8080), healthPath: row('/up', '/up') }), false)
+  // Static files have none of them.
+  assert.equal(neverOnline({ port: row(null, null) }), false)
+  assert.equal(neverOnline(undefined), false)
 })

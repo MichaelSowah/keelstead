@@ -143,6 +143,8 @@ type Selection struct {
 	Certificate *certificate.Input `json:"-"`
 }
 
+const maxHealthPath = 2048
+
 // Serving are the chosen values. Those of the site fill the rest.
 func (s Selection) Serving() site.Serving {
 	return site.Serving{Port: s.Port, Health: s.Health, MemoryMiB: s.Memory, GraceSeconds: s.Grace}
@@ -640,7 +642,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	}
 	answers := func() bool {
 		port, health := take("port"), take("healthPath")
-		return (!port || in.Port >= 1 && in.Port <= 65535) && (!health || in.Health != "" && len(in.Health) <= 2048)
+		return (!port || in.Port >= 1 && in.Port <= 65535) && (!health || in.Health != "" && len(in.Health) <= maxHealthPath)
 	}
 	stage := StageVerb(op) != op
 	op = StageVerb(op)
@@ -781,8 +783,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if take("graceSeconds") {
 			ok = ok && in.Grace >= 1 && in.Grace <= 60
 		}
-		// A new port has to pass its check at once. It cannot wait.
-		ok = ok && in.Serving() != (site.Serving{}) && (!take("restart") || in.Restart) && (in.Restart || in.Answers() == (site.Serving{}))
+		// The host refuses a new port of a running site that is not checked at once.
+		ok = ok && in.Serving() != (site.Serving{}) && (!take("restart") || in.Restart)
 	case "approve-origin":
 		_, err := site.OriginURL(in.Origin)
 		ok = take("origin") && err == nil

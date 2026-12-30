@@ -76,7 +76,7 @@ function jobView(job: UpdateJob, name: string) {
       wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
   }
   if (op === 'runtime' && job.state === 'succeeded')
-    return view('done', 'Ready ' + name, job.committedRevision ? 'Runtime settings applied. ' + online : 'Runtime settings saved. They apply at the next restart.')
+    return view('done', 'Ready ' + name, job.committedRevision ? 'Runtime settings applied. ' + online : job.revision === 0 ? 'Runtime settings saved. The first version uses them.' : 'Runtime settings saved. They apply at the next restart.')
   if (job.state === 'succeeded')
     return view('done', 'Ready ' + name, putting ? site + ' is online over HTTPS.' : op === 'discard' ? 'Update cancelled. Revision r' + job.revision + ' is unchanged.'
       : op === 'start' ? own ? 'Your private preview is running again.' : name + ' is online again.' : online)

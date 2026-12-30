@@ -214,7 +214,7 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 		return o, agent.Refusal("candidate_pending")
 	}
 	if !in.Restart {
-		if in.Answers() != (site.Serving{}) || !s.Container() {
+		if in.Answers() != (site.Serving{}) && s.Revision > 0 || !s.Container() {
 			return o, agent.Refusal("invalid")
 		}
 	} else {
@@ -343,6 +343,9 @@ func (m SiteManager) ManagementRuntime(ctx context.Context, id string) (revision
 			return e
 		}
 		tried.Port, tried.Health = v.Port, v.Health
+		if tried.Status, e = db.Answered(id); e != nil {
+			return e
+		}
 		revision, e = db.RequestRevision(id)
 		return e
 	})

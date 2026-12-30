@@ -399,7 +399,7 @@ func (m SiteManager) deployCommands(ctx context.Context, db *inventory.Store, s 
 	// A cancelled request must not throw away a version whose commands all
 	// ended well.
 	if err = checkReady(context.WithoutCancel(ctx), d, s); err != nil {
-		return errors.Join(agent.Refusal("readiness_failed"), err)
+		return notReady(db, s, err)
 	}
 	return nil
 }
@@ -551,7 +551,7 @@ func (x *versionRun) promoted(ctx context.Context, d candidateEngine, s site.Sit
 		if err = checkReady(context.WithoutCancel(ctx), d, s); err == nil {
 			return nil
 		}
-		err = errors.Join(agent.Refusal("readiness_failed"), err)
+		err = notReady(x.db, s, err)
 	}
 	return errors.Join(err, x.db.SkipRest(x.version), x.m.removeCandidate(x.db, d, s, "discarded"))
 }

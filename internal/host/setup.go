@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -437,6 +438,17 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	if s.Stopped {
 		return p, agent.Refusal("site_stopped")
 	}
+	// Settings can have corrected them since the form, and so can this request.
+	if in.Setup != nil && in.Setup.Serving() != (site.Serving{}) {
+		if s.Revision > 0 {
+			return p, agent.Refusal("stale_plan")
+		}
+		if e = checkServingChoice(db, s, in.Setup.Serving()); e != nil {
+			return p, e
+		}
+		s.Port, s.Health = cmp.Or(in.Setup.Port, s.Port), cmp.Or(in.Setup.Health, s.Health)
+	}
+	f.Port, f.Health = s.Port, s.Health
 	if registrationReady(db) != nil {
 		return p, agent.Refusal("unavailable")
 	}
@@ -462,6 +474,7 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	p = setupPlan("setup-continue", f.Setup, s.ID)
 	p.TargetCode = m.codeOf(f.candidate(c.Image))
 	p.Revision, p.Config, p.Continuing, p.Stages = s.Revision, s.Config, true, nil
+	p.Next = &management.Serving{Port: s.Port, Health: s.Health}
 	for _, v := range c.Stages {
 		if v.State != "done" {
 			p.Stages = append(p.Stages, v.Name)
@@ -657,6 +670,9 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		if e == nil && replaced {
 			e = db.ReplaceImage(next)
+		}
+		if given := r.Selection.Setup; e == nil && given != nil && given.Serving() != (site.Serving{}) {
+			e = db.MoveFirst(s, given.Serving())
 		}
 		if e == nil {
 			e = db.ResumeChange(c.ID)
@@ -961,7 +977,21 @@ func (x setupRun) migrate(ctx context.Context, s site.Site) error {
 		}
 		return x.m.deployCommands(ctx, x.db, s, set, nil, x.m.turn(ctx, x.db, s))
 	}
-	return x.m.migrateLaravel(ctx, x.db, s, c, "setup-"+x.request, x.approved)
+	if e = x.m.migrateLaravel(ctx, x.db, s, c, "setup-"+x.request, x.approved); e != nil || s.Revision > 0 {
+		return e
+	}
+	if s, e = x.db.Site(s.Domain); e != nil {
+		return e
+	}
+	d, e := x.m.connect()
+	if e != nil {
+		return e
+	}
+	defer d.Close()
+	if e = checkReady(ctx, d, s); e != nil {
+		return notReady(x.db, s, e)
+	}
+	return nil
 }
 
 func (x setupRun) workers(ctx context.Context, s site.Site) error {

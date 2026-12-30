@@ -512,7 +512,7 @@ export interface JobSummary {
   failure?: JobFailure
 }
 // Where a new version did not answer, or how much memory in MiB was missing.
-export interface JobFailure { port?: number; healthPath?: string; needed?: number; free?: number }
+export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number }
 export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]
