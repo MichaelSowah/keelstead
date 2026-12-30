@@ -138,6 +138,32 @@ func TestChoiceMarkerConflicts(t *testing.T) {
 	}
 }
 
+// A failed first deployment leaves its choices behind. A rollback then takes
+// the same number without any. The next version still goes online.
+func TestChoicesAfterFailedSwitchAndRollback(t *testing.T) {
+	ctx := t.Context()
+	l := newFolderLab(t)
+	old, failed := filesSite(2, "b", ""), chosenSite(3, "c", site.Static{Index: "index.html", Clean: true})
+	failed.Chosen = false
+	before, after := l.config(old), l.config(failed)
+	require(t, l.Install(ctx, l.config(), before, false))
+	require(t, l.Install(ctx, before, after, false))
+	require(t, l.Restore(ctx, after, before, old))
+	if l.choice("3") != "001-index.html.choice" {
+		t.Fatal("the failed switch left", l.choice("3"))
+	}
+	back, next := filesSite(3, "a", ""), chosenSite(4, "d", site.Static{Index: "index.html", Clean: true})
+	next.Chosen = false
+	rolled, final := l.config(back), l.config(next)
+	require(t, l.Install(ctx, before, rolled, false))
+	require(t, l.Check(ctx, rolled, back))
+	require(t, l.Install(ctx, rolled, final, false))
+	require(t, l.Check(ctx, final, next))
+	if l.choice("3") != "100-index.html.choice" || l.choice("4") != "001-index.html.choice" {
+		t.Fatal(l.choice("3"), l.choice("4"))
+	}
+}
+
 func TestChoiceRecovery(t *testing.T) {
 	ctx := t.Context()
 	for _, phase := range []string{"rules loaded", "marker moved"} {

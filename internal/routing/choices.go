@@ -25,6 +25,7 @@ type choiceMarker struct {
 	name         string
 	// before is the name for a release without choices of its own.
 	before string
+	unread bool // The loaded rules do not look for it yet.
 }
 
 var choiceName = regexp.MustCompile(`^[01]{3}-[A-Za-z0-9_][A-Za-z0-9._-]*[.]choice$`)
@@ -42,7 +43,7 @@ func newChoices(s site.Site) choiceMarker {
 	now := s.Active.Static
 	return choiceMarker{s.ID, s.Domain, s.Revision,
 		name(s.SinglePage(s.Active), now.Missing == site.MissingPage, now.Clean, site.IndexFile(s.Active)),
-		name(s.SPA, false, false, site.StaticIndexFile)}
+		name(s.SPA, false, false, site.StaticIndexFile), false}
 }
 
 // choiceBlock answers from the choices of the release that the live marker
@@ -69,6 +70,7 @@ func choiceBlock(root, id, files string) string {
 %s                    @clean {
                         method GET HEAD
                         vars {vars.ks_clean} 1
+                        not path /404
                         not file {path} {path}/{vars.ks_index} {path}/index.html
                         file {path}.html
                     }
@@ -109,7 +111,8 @@ var errChoiceMarker = errors.New("unexpected marker for the choices of a static 
 
 // checkChoices verifies or prepares the marker of one revision. An aborted
 // switch can leave another one under a revision number that is used again.
-// Replace that only while the revision is not live.
+// Replace that only while the revision is not live, or while the site's rules
+// know no choices: such a version went online after the aborted switch.
 func (c Caddy) checkChoices(m choiceMarker, create bool) error {
 	if !choiceName.MatchString(m.name) {
 		return errChoiceMarker
@@ -134,7 +137,7 @@ func (c Caddy) checkChoices(m choiceMarker, create bool) error {
 		if e.Name() == m.name {
 			continue
 		}
-		if live, err := c.liveRevision(m.domain); err != nil || !create || live == revision {
+		if live, err := c.liveRevision(m.domain); err != nil || !create || live == revision && !m.unread {
 			return errors.Join(errChoiceMarker, err)
 		}
 		if err := os.Remove(path); err != nil {

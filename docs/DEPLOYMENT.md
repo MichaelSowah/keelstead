@@ -287,6 +287,8 @@ Later releases keep the files until you replace them or pass `--no-files`. Promo
 
 **From v0.4.4** a site with routing settings needs the Caddy that the Keelstead installer provides. It is tested with 2.11.9. Ubuntu's own 2.6.2 refuses access logs, which every new site has. A site from before v0.4.4 without settings keeps working there. Check `caddy version` before the upgrade.
 
+**From v0.5.2**, on [inventory schema 37](milestones/v0.5.2-plan.md), the next version of every static site needs it too, also with `site deploy --dir`.
+
 ## Private preview
 
 **New in v0.4.1.** Choose **Only me for now** on **Add site** to try a site before it has a domain. Keelstead gives it a temporary address such as `site-3f9a1c20.localhost` and never adds it to the public web server configuration. It needs [inventory schema 29](CLI.md#inventory-schema-29) and the dashboard.

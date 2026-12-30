@@ -113,7 +113,7 @@ func TestCaddyChoices(t *testing.T) {
 		"/": {200, "start 2"}, "/index.html": {200, "start 2"}, "/about": {200, "about"}, "/about?a=b": {200, "about"}, "/about.html": {200, "about"},
 		"/about/": own, "/nothing": own, "/nothing/deep.js": own, "/both/": {200, "folder both"}, "/blog": {200, "blog"}, "/blog/": own, "/blog/first": {200, "first post"},
 		"/docs/": {200, "docs"}, "/Team": {200, "team"}, "/team": own, "/with%20space": {200, "space"}, "/a%25b": {200, "percent"}, "/what%3F": {200, "question"},
-		"/list%5B1%5D": {200, "brackets"}, "/list1": own, "/*": own, "/a*": own, "/404": {200, "own missing page"}, "/404.html": {200, "own missing page"},
+		"/list%5B1%5D": {200, "brackets"}, "/list1": own, "/*": own, "/a*": own, "/404": own, "/404.html": {200, "own missing page"},
 		"/%2e%2e/manifest": own, "/..%2fmanifest.json": own, "/%7Bvars.ks_index%7D": own, "/app": own, "/data.json": {200, "{}"},
 	})
 	for path, want := range map[string]string{"/both": "both/", "/docs": "docs/"} {
@@ -288,6 +288,20 @@ func TestCaddyPrivateFiles(t *testing.T) {
 			if resp, body := ask(management.PreviewCookie+"=good", path); fmt.Sprint(resp.StatusCode, " ", body) != want || resp.Header.Get("Cache-Control") != "no-store" {
 				t.Fatal(path, resp.StatusCode, body, resp.Header)
 			}
+		}
+	}
+	// Without a page of its own a missing address is still missing, not a fault.
+	s := l.published(3, site.Static{Index: "index.html", Clean: true}, map[string]string{"index.html": "three", "about.html": "about"})
+	s.Domain, s.Private = privateName, true
+	l.install(from, []site.Site{s})
+	l.until(func() error { return l.Verify(t.Context(), s) })
+	for path, want := range map[string]int{"/": 200, "/about": 200, "/nothing": 404} {
+		resp, _ := ask(management.PreviewCookie+"=good", path)
+		if resp.StatusCode != want || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("X-Keelstead-Access") != "private" {
+			t.Fatal(path, resp.StatusCode, resp.Header)
+		}
+		if resp, body := ask("", path); resp.StatusCode != 401 || body != "closed" {
+			t.Fatal("opens for everyone:", path, resp.StatusCode)
 		}
 	}
 	if l.loads != loads {

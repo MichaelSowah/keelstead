@@ -126,14 +126,14 @@ func (s *Store) RecordRemoved(item site.Site, digest string) error {
 	if item.Type != "static" || !sha.MatchString(digest) {
 		return errors.New("only the files of a static version can be removed")
 	}
-	var needed bool
-	if err = s.db.QueryRow(neededFiles, item.ID, digest).Scan(&needed); err != nil {
+	// One statement: nothing can start to need the files in between.
+	if _, err = s.db.Exec("INSERT INTO removed_files(site_id,digest,removed_at) SELECT ?1,?2,CURRENT_TIMESTAMP WHERE NOT ("+neededFiles+") ON CONFLICT DO NOTHING", item.ID, digest); err != nil {
 		return err
 	}
-	if needed {
-		return errors.New("these files belong to the version online or to one that waits")
+	var recorded bool
+	if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM removed_files WHERE site_id=? AND digest=?)", item.ID, digest).Scan(&recorded); err == nil && !recorded {
+		err = errors.New("these files belong to the version online or to one that waits")
 	}
-	_, err = s.db.Exec("INSERT INTO removed_files(site_id,digest,removed_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT DO NOTHING", item.ID, digest)
 	return err
 }
 

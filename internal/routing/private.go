@@ -57,9 +57,15 @@ func (m Management) withPrivate(c Config) Config {
 // page may keep its link to the dashboard tab that opened it. The browser cuts
 // the link for every other page, however the operator got there.
 func privateBlock(s privateSite) string {
-	policy := ""
+	policy, missing := "", ""
 	if s.copied {
 		policy = previewOptions
+	}
+	// Caddy's file server reports a missing file as an error. That is no fault.
+	if s.static {
+		missing = `        @file expression {err.status_code} in [404, 405, 416]
+        respond @file "" {err.status_code}
+`
 	}
 	return fmt.Sprintf(`
 https://%[1]s:9443 {
@@ -81,7 +87,7 @@ https://%[1]s:9443 {
     handle_errors {
         header X-Keelstead-Access private
         header Cache-Control no-store
-        respond 503
+%[8]s        respond 503
     }
     handle @site {
         route {
@@ -99,7 +105,7 @@ https://%[1]s:9443 {
     }
     respond 421
 }
-`, s.name, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id, policy, indent(indent(s.application)))
+`, s.name, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id, policy, indent(indent(s.application)), missing)
 }
 
 // verifyPrivate checks the application and its guard on their own. There is

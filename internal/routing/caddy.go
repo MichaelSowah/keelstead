@@ -122,6 +122,7 @@ func (c Config) Keeping(from Config, name string) Config {
 type privateSite struct {
 	name, id, application string
 	copied                bool
+	static                bool // Caddy itself serves its files.
 }
 
 func Render(sites []site.Site) (Config, error) {
@@ -256,7 +257,7 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 // guard adds the address where only a signed-in operator opens a site.
 func (cfg *Config) guard(s site.Site, root string) error {
 	application, err := cfg.application(s, root, "stream_timeout 60s")
-	cfg.private = append(cfg.private, privateSite{name: s.GuardedHost(), id: s.ID, application: application, copied: !s.Private})
+	cfg.private = append(cfg.private, privateSite{name: s.GuardedHost(), id: s.ID, application: application, copied: !s.Private, static: s.Type == "static"})
 	return err
 }
 
