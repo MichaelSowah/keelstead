@@ -103,7 +103,8 @@ https://%[1]s:9443 {
 }
 
 // verifyPrivate checks the application and its guard on their own. There is
-// no way around the guard, not even for Keelstead.
+// no way around the guard, not even for Keelstead. A static site has no port of
+// its own, so whoever calls this compares its files with their list instead.
 func (c Caddy) verifyPrivate(ctx context.Context, s site.Site) error {
 	client := func(dial func(context.Context, string, string) (net.Conn, error)) *http.Client {
 		return &http.Client{Timeout: 3 * time.Second,
@@ -121,7 +122,7 @@ func (c Caddy) verifyPrivate(ctx context.Context, s site.Site) error {
 		}
 		return resp, err
 	}
-	if !s.Stopped {
+	if !s.Stopped && !s.Direct() {
 		resp, err := get(client(func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", s.Active.Port))
 		}), "http")

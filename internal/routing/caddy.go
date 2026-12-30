@@ -89,6 +89,7 @@ type Config struct {
 	previous *Config // literal static and proxy routes before marker support
 	pins     map[string]pin
 	roots    map[string]folderRoot
+	choices  map[string]choiceMarker
 	legacy   []byte // exact previous render for the first switch after an upgrade
 	File     []byte
 	Targets  map[string]string
@@ -159,7 +160,7 @@ func render(sites []site.Site, root string, returning ...string) (Config, error)
 }
 
 func renderVersion(sites []site.Site, root string, literal bool, returning ...string) (Config, error) {
-	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}}
+	cfg := Config{File: []byte(Bootstrap), Targets: map[string]string{}, pins: map[string]pin{}, roots: map[string]folderRoot{}, choices: map[string]choiceMarker{}}
 	blocks := make([]string, 0, len(sites))
 	var redirects, asking []string
 	// The list is in the order of the names, and a site can get another name.
@@ -176,7 +177,7 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 		if err := CheckMode(s.Domain, s.Mode); err != nil {
 			return Config{}, err
 		}
-		if s.Private != site.PreviewHost(s.Domain) || s.Private && s.Direct() {
+		if s.Private != site.PreviewHost(s.Domain) || s.Private && s.Type == "proxy" {
 			return Config{}, errors.New("a private site needs a preview address, and only a private site may have one")
 		}
 		if (!s.Direct() && s.Active.Port == 0) || s.Revision < 1 {
@@ -401,13 +402,13 @@ func replace(path string, content []byte, mode os.FileMode, validate func(string
 // Install accepts only the expected startup file and target. Recovery can
 // also resume a change between the marker update, file swap and reload.
 func (c Caddy) Install(ctx context.Context, from, to Config, recovering bool) error {
-	if step, needed := folderStep(from, to); needed && !recovering {
+	if step, needed := markerStep(from, to); needed && !recovering {
 		if err := c.install(ctx, from, step, false, false); err != nil {
 			return err
 		}
 		if err := c.install(ctx, step, to, false, false); err != nil {
 			// The rules already changed. Never report an untouched file.
-			return fmt.Errorf("folder switch incomplete: %v", err)
+			return fmt.Errorf("switch incomplete: %v", err)
 		}
 		return nil
 	}
@@ -459,6 +460,13 @@ func (c Caddy) install(ctx context.Context, from, to Config, recovering, deferRe
 		for domain, r := range to.roots {
 			if upgrading || recovering || from.Targets[domain] != to.Targets[domain] || !bytes.Equal(from.File, to.File) {
 				if err := c.checkRoot(r, true); err != nil {
+					return errors.Join(ErrUntouched, err)
+				}
+			}
+		}
+		for domain, m := range to.choices {
+			if upgrading || recovering || from.Targets[domain] != to.Targets[domain] || !bytes.Equal(from.File, to.File) {
+				if err := c.checkChoices(m, true); err != nil {
 					return errors.Join(ErrUntouched, err)
 				}
 			}
@@ -601,6 +609,11 @@ func (c Caddy) Check(ctx context.Context, expected Config, s site.Site) error {
 		}
 		if r, ok := expected.roots[s.Domain]; ok {
 			if err := c.checkRoot(r, false); err != nil {
+				return err
+			}
+		}
+		if m, ok := expected.choices[s.Domain]; ok {
+			if err := c.checkChoices(m, false); err != nil {
 				return err
 			}
 		}

@@ -43,7 +43,7 @@ func ValidFolder(value string) error {
 // SameRelease compares everything a visitor can receive. The deployment
 // identity, settings and container may differ.
 func (c Candidate) SameRelease(o Candidate) bool {
-	return c.Image == o.Image && c.Digest == o.Digest && c.Folder == o.Folder && c.Files == o.Files && c.Tree.same(o.Tree)
+	return c.Image == o.Image && c.Digest == o.Digest && c.Folder == o.Folder && c.Files == o.Files && c.Tree.same(o.Tree) && c.Static.served() == o.Static.served()
 }
 
 // Bundle is the digest of the published files a release of a direct site
@@ -138,10 +138,10 @@ func (e FolderError) Error() string {
 	return string(e)
 }
 
-// FolderCode reports whether a refusal code is one of FolderError, FoldersError
-// or FilesError. Every known code has its own message.
+// FolderCode reports whether a refusal code is one of FolderError, FoldersError,
+// FilesError or StaticError. Every known code has its own message.
 func FolderCode(code string) bool {
-	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code || startCode(code)
+	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code || StaticError(code).Error() != code || startCode(code)
 }
 
 // FolderVariable tells the standard FrankenPHP configuration what to serve.
