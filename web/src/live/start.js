@@ -14,21 +14,28 @@ export function siteStart({ s, c, change, use }) {
   }, { flush: 'sync' })
   function create(site) {
     if (site.type !== 5) return
+    // The check of a request whose answer was lost. The same request takes it again.
+    let unsure
     const m = reactive({
       busy: false, error: '', done: '',
       reset() { if (!m.busy) use(m); m.error = m.done = '' },
       async save({ startCommand, password }) {
         if (m.busy) return
-        const check = preparation(c, reactive({ source: 'online' }), { id: site.id, input: () => ({ source: 'online', startCommand }) })
-        open.add(check)
         Object.assign(m, { busy: true, error: '', done: '' })
-        await check.check()
-        const { result, error } = check
-        open.delete(check)
-        if (s.login) return
-        if (!result) return Object.assign(m, { busy: false, error: fileRefusal(error || {}) })
+        let result = unsure?.command === startCommand && unsure.result
+        unsure = undefined
+        if (!result) {
+          const check = preparation(c, reactive({ source: 'online' }), { id: site.id, input: () => ({ source: 'online', startCommand }) })
+          open.add(check)
+          await check.check()
+          open.delete(check)
+          if (s.login) return
+          if (!check.result) return Object.assign(m, { busy: false, error: fileRefusal(check.error || {}) })
+          result = check.result
+        }
         await deployAgain({ c, change }, { id: site.id, ...m.site }, m, {
-          prepared: result.id, label: 'Changed start command', password, done: 'The new version is online.',
+          prepared: result.id, label: 'Changed start command', password, done: 'The new version is online.', again: 'This site or its files changed. Nothing was done. Try again.',
+          unsure() { unsure = { command: startCommand, result } },
           accept: (plan) => !plan.startChange || plan.startChange.next === result.startCommand
         })
       }

@@ -53,6 +53,7 @@ async function openConsole(t, { files = {}, area = 'site' } = {}) {
       if (x.refuse[action]) throw x.refuse[action]
       if (action === 'reauth') return
       if (!key) return { action, domain: 'api.test', revision: 7, publish: false, requires: [], planDigest: 'd'.repeat(64), project: { id: body.preparedId }, ...x.plan }
+      if (x.lose) throw new TypeError('no connection')
       if (x.plan.startChange) x.start = x.plan.startChange.next
       return { jobId: job }
     }
@@ -141,4 +142,26 @@ test('a review names both start commands', () => {
   assert.deepEqual(startRow({ startChange: { current: '', next: 'node b.js' } }), [['Start command', 'node b.js']])
   assert.deepEqual(startRow({ currentCode: { startCommand: 'node a.js' }, targetCode: { startCommand: 'node b.js' } }), [['Start command', 'node a.js → node b.js']])
   for (const none of [{}, { currentCode: { startCommand: 'node a.js' }, targetCode: { startCommand: 'node a.js' } }, { currentCode: {}, targetCode: {} }]) assert.deepEqual(startRow(none), [])
+})
+test('the window for the start command names only what it has', async (t) => {
+  const x = await openConsole(t)
+  x.refuse.update = new Failure(409, 'stale_plan')
+  const { start } = x.curr.value.ops
+  await start.save({ startCommand: 'node worker.js', password: 'typed' })
+  assert.match(start.error, /Nothing was done/)
+  assert.doesNotMatch(start.error, /Check the files/)
+})
+test('a lost answer sends the same request again, with the same check', async (t) => {
+  const x = await openConsole(t)
+  x.plan = { requires: ['password'], startChange: { current: 'node server.js', next: 'node worker.js' } }
+  x.lose = true
+  const { start } = x.curr.value.ops
+  await start.save({ startCommand: 'node worker.js', password: 'typed' })
+  assert.match(start.error, /same request/)
+  x.lose = false
+  await start.save({ startCommand: 'node worker.js', password: 'typed' })
+  assert.equal(start.error, '')
+  const submitted = x.sent.filter(([action]) => action === 'update!')
+  assert.deepEqual([x.asked.length, submitted.length], [1, 2])
+  assert.deepEqual(submitted[0], submitted[1])
 })

@@ -199,7 +199,11 @@ export function selectType(f, name, version) {
       database: type === 0,
       root: type === 0 ? 'public' : '.'
     })
-    if(type===5) Object.assign(f,{startCommand:'',memory:512,customStart:false,customVersion:false,customFolders:false})
+    // What was chosen or found for one type says nothing about another one.
+    Object.assign(f,{customPreset:false,customRoot:false,customHealth:false,customCommands:false,customVersion:false,customFolders:false})
+    delete f.commandSet
+    delete f.savedFileCommands
+    if(type===5) Object.assign(f,{startCommand:'',memory:512,customStart:false})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
   }

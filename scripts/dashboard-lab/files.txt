@@ -108,9 +108,12 @@ func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in manageme
 	v.StartedAt, v.ExpiresAt = labTime(0), labTime(-24*time.Hour)
 	if own := fileSites.m[id]; in.Type == "node" || own != nil && own.node != "" {
 		if in.Node == "" && own != nil {
-			in.Node, in.Start = own.node, cmp.Or(in.Start, own.start)
+			in.Node = own.node
 		}
 		v.Node, v.Command, c.in = cmp.Or(in.Node, "26"), in.Start, in
+		if own != nil {
+			v.Command = cmp.Or(in.Start, own.start)
+		}
 	}
 	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, in.Writable
 	if v.Writable == nil {
@@ -180,7 +183,7 @@ func (c *labCheck) now() management.FileCheck {
 		v.Refusal = &management.CheckRefusal{Code: "start_missing", Entry: "gone.js"}
 	case v.Node != "":
 		// A build of Node.js. Its package.json starts it through npm.
-		v.State, v.Files, v.Bytes, v.Command = "ready", 3021, 48250000, cmp.Or(c.in.Start, "node server.js")
+		v.State, v.Files, v.Bytes, v.Command = "ready", 3021, 48250000, cmp.Or(c.in.Start, v.Command, "node server.js")
 		v.Directories = []string{".", "public"}
 		v.Notices = []management.CheckNotice{{Code: "left_out", Items: []string{".env"}, Total: 1}, {Code: "writable_code", Items: []string{"data/<b>seed</b>.js"}, Total: 1}}
 		v.Detected = &management.Detected{Root: ".", Health: "/", Commands: []management.CommandLine{}, Node: "26", Start: "node server.js", Writable: []management.WritableFolder{management.NewFolder(site.Folder{Path: "data", Kept: true}, nil)}}
@@ -327,7 +330,9 @@ func labVersion(check string) string {
 // those of two versions.
 func (s *labSite) add(c *labCheck, label string) {
 	code := c.code()
-	s.php, s.node, s.start, s.commit = c.PHP, c.Node, c.Command, code.Revision
+	// Files that were checked without a command start with the one of the site.
+	code.Start = cmp.Or(c.in.Start, s.start, c.Command)
+	s.php, s.node, s.start, s.commit = c.PHP, c.Node, code.Start, code.Revision
 	for i := range s.releases {
 		s.releases[i].Live, s.releases[i].Kept = false, new(i == len(s.releases)-1)
 	}
@@ -417,7 +422,7 @@ func labFilesPlan(id, op string, in management.Selection, p *management.Deployme
 		return Refusal("prepared_changed")
 	}
 	v := c.now()
-	p.StartChange = management.NewStart(s.start, v.Command)
+	p.StartChange = management.NewStart(s.start, cmp.Or(c.in.Start, s.start))
 	p.CurrentNode = s.node
 	p.Project, p.CurrentPHP, p.Release, p.Repository, p.Writable = &v, s.php, "sha256:"+strings.Repeat("8", 64), "docker.io/keelstead/php", []management.WritableFolder{}
 	if copied != nil {
