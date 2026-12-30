@@ -108,8 +108,8 @@ func (m SiteManager) newerImage(s site.Site) *management.NewerImage {
 	return nil
 }
 
-// ManagementFiles is the page of a site: where files come from, which PHP
-// versions there are, and its checks.
+// ManagementFiles is the page of a site: where files come from, which versions
+// of PHP or Node.js there are, and its checks.
 func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out management.SiteFiles, err error) {
 	out.PHP, out.Checks = []string{}, []management.FileCheck{}
 	checks, err := m.host.checks()
@@ -119,7 +119,7 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
 		versions := &out.PHP
 		if s.Type == "node" {
-			versions, out.NodeVersion = &out.Node, m.release(s)
+			versions, out.NodeVersion, out.Start = &out.Node, m.release(s), s.Active.Tree.StartLine()
 		} else {
 			out.Version = m.release(s)
 		}

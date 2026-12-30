@@ -255,6 +255,32 @@ func TestNodeStagingCopy(t *testing.T) {
 	if limit := st.MemoryLimit(); limit != 512 {
 		t.Fatal(limit)
 	}
+
+	// Production gets what the copy proved, with its command. The first question
+	// before saved commands is for the image of this type of site.
+	st = applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	x.save(t, x.domain, site.CommandSet{Commands: []site.Command{{Text: "node warm.js", Limit: 1}}})
+	x.docker.checked = nil
+	p, _, err = x.ManagementDeployment(t.Context(), prod.ID, "stage-promote", management.Selection{})
+	must(t, err)
+	if p.StartChange == nil || p.StartChange.Current != "node server.js" || p.StartChange.Next != "node dist/main.js" || slices.Contains(management.Requires(p), "password") {
+		t.Fatalf("%+v", p)
+	}
+	now := applyDeployment(t, x.SiteManager, x.now(), "stage-promote", management.Selection{})
+	if now.Active.Tree.StartLine() != "node dist/main.js" || now.Active.Tree.Files != st.Active.Tree.Files || now.Revision != 2 {
+		t.Fatalf("%+v", now.Active)
+	}
+	if len(x.docker.checked) == 0 {
+		t.Fatal("no check of the image")
+	}
+	a, err := x.artifact(now, now.Active)
+	if must(t, err); a.PHP != nil || !strings.HasPrefix(a.Runtime, "Node.js v26.") {
+		t.Fatalf("%+v", a)
+	}
+	// Mounts of the copy and of production are never the same.
+	if x.mount(now.Active, "/app/.data") != x.mount(prod.Active, "/app/.data") || x.mount(now.Active, "/app/.data") == x.mount(st.Active, "/app/.data") {
+		t.Fatal("folders of the copy went to production")
+	}
 }
 
 // Settings change the command or Node.js for the files that are online. Nobody
@@ -280,6 +306,10 @@ func TestNodeSettingsKeepTheFiles(t *testing.T) {
 	}
 	if v := x.now().Active; v.Tree.Files != files || v.Tree.StartLine() != "node worker.js" {
 		t.Fatalf("%+v", v)
+	}
+	page, err := x.ManagementFiles(t.Context(), x.now().ID)
+	if must(t, err); page.Start != "node worker.js" || page.NodeVersion != "26" || !slices.Equal(page.Node, []string{"26", "24"}) || page.Newer != nil {
+		t.Fatalf("%+v", page)
 	}
 	c = online(management.CheckInput{Node: "24"})
 	p = x.review(t, management.Selection{Prepared: c.ID})

@@ -154,3 +154,21 @@ func TestNodeVariables(t *testing.T) {
 		t.Error("took npm start")
 	}
 }
+
+// The same question as for PHP, before commands of a version run. Each type of
+// site takes only the images with its own program.
+func TestCheckFolderNode(t *testing.T) {
+	saved := nodeImages
+	t.Cleanup(func() { nodeImages = saved })
+	other := "ghcr.io/keelstead/node@sha256:" + strings.Repeat("a", 64)
+	nodeImages = []OwnImage{{Node: "26", Image: ownImage}}
+	publishImages(t, OwnImage{PHP: "8.5", Image: other})
+	for image, want := range map[string]error{ownImage: nil, other: site.FolderUnsupported, "ghcr.io/keelstead/node:26": site.FolderUnsupported} {
+		f, d := newFolderDocker(t)
+		s := nodeSite()
+		s.Candidate.Image = image
+		if _, err := d.CheckFolder(t.Context(), s); !errors.Is(err, want) || len(f.live) != 0 {
+			t.Error(image, err, len(f.live))
+		}
+	}
+}

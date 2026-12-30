@@ -819,7 +819,7 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 | `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
-- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too.
+- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too. `keelstead node list` and `keelstead node install 26` do the same for Node.js.
 - `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.

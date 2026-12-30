@@ -100,8 +100,13 @@ func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {
 // For a version from files it checks the image alone. The folder is in the
 // saved files, where the caller looks for it.
 func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, err error) {
-	if err = site.ValidFolder(s.Candidate.Folder); err != nil {
-		return "", err
+	// A Node.js build has no root folder to choose. Its start command says what
+	// is served.
+	node := s.Type == "node" && s.Candidate.FromFiles()
+	if !node || s.Candidate.Folder != "" {
+		if err = site.ValidFolder(s.Candidate.Folder); err != nil {
+			return "", err
+		}
 	}
 	image, err := d.imageFolder(ctx, s)
 	if err != nil {
@@ -110,7 +115,11 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 	if s.Type == "php" && !image.standardPHP() {
 		return "", site.FolderUnsupported
 	}
-	if s.Candidate.FromFiles() && (!ownPHP(s.Candidate.Image) || image.base != site.ProjectFolder) {
+	own := ownPHP
+	if node {
+		own = ownNode
+	}
+	if s.Candidate.FromFiles() && (!own(s.Candidate.Image) || image.base != site.ProjectFolder) {
 		return "", site.FolderUnsupported
 	}
 	name := "keelstead-check-" + s.ID

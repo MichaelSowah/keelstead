@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +60,7 @@ func TestPHPImages(t *testing.T) {
 	x.connect = func() (candidateEngine, error) { return d, nil }
 	rows := func() []management.PHPImage {
 		t.Helper()
-		list, err := x.PHPImages(t.Context())
+		list, err := x.Images(t.Context(), "php")
 		must(t, err)
 		if len(list) != 2 || list[0].PHP != "8.4" || list[1].PHP != "8.5" {
 			t.Fatalf("%+v", list)
@@ -139,5 +140,43 @@ func TestPHPImages(t *testing.T) {
 	}
 	if _, err := begin("8.4"); planCode(err) != "unavailable" {
 		t.Fatal(err)
+	}
+}
+
+// The same page and button for Node.js. The two never mix.
+func TestNodeImages(t *testing.T) {
+	x := newNodeDeployLab(t)
+	d := &imageDocker{there: map[string]bool{labNodeImages()[1].Image: true}, wait: make(chan error, 1), pulls: make(chan string, 9)}
+	x.connect = func() (candidateEngine, error) { return d, nil }
+	list, err := x.Images(t.Context(), "node")
+	must(t, err)
+	if len(list) != 2 || list[0].Node != "26" || list[0].PHP != "" || list[0].State != "available" || len(list[0].Sites) != 1 || list[0].Sites[0].Domain != "api.test" || list[0].Sites[0].Newer || list[1].Node != "24" || list[1].State != "installed" || len(list[1].Sites) != 0 {
+		t.Fatalf("%+v", list)
+	}
+	if list, err = x.Images(t.Context(), "php"); err != nil || slices.ContainsFunc(list, func(p management.PHPImage) bool { return p.Node != "" || len(p.Sites) != 0 }) {
+		t.Fatalf("%+v %v", list, err)
+	}
+	d.wait <- nil
+	if got, err := x.ManagementPHPInstall(t.Context(), "26"); err != nil || got.Node != "26" || got.PHP != "" || got.State != "installing" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	x.work().pending.Wait()
+	if image := <-d.pulls; image != labNodeImages()[0].Image {
+		t.Fatal(image)
+	}
+	if _, err = x.ManagementPHPInstall(t.Context(), "22"); planCode(err) != "no_node_image" {
+		t.Fatal(err)
+	}
+
+	// A newer image of the same version, on the server and on the site's page.
+	newer := engine.OwnImage{Node: "26", Version: "26.16.0", ABI: "147", Image: "ghcr.io/keelstead/node@sha256:" + strings.Repeat("7", 64)}
+	x.tools.nodeImages = func() []engine.OwnImage { return append([]engine.OwnImage{newer}, labNodeImages()...) }
+	list, err = x.Images(t.Context(), "node")
+	if must(t, err); len(list) != 2 || list[0].Version != "26.16.0" || !list[0].Sites[0].Newer {
+		t.Fatalf("%+v", list)
+	}
+	f, err := x.ManagementFiles(t.Context(), x.now().ID)
+	if must(t, err); f.NodeVersion != "26" || f.Newer == nil || f.Newer.From != "26.15.1" || f.Newer.To != "26.16.0" || len(f.PHP) != 0 || f.Version != "" {
+		t.Fatalf("%+v %+v", f, f.Newer)
 	}
 }

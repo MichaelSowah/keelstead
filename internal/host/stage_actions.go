@@ -273,6 +273,8 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if e = plan.Files.review(&p); e != nil {
 			return p, e
 		}
+		// Whoever tried the command in staging gave the password for it.
+		p.StartChange = management.NewStart(prod.Active.Tree.StartLine(), plan.Target.Tree.StartLine())
 	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()

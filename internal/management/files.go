@@ -280,7 +280,9 @@ type SiteFiles struct {
 	// a site has none of PHP.
 	Node        []string `json:"nodeVersions,omitempty"`
 	NodeVersion string   `json:"nodeVersion,omitempty"`
-	// Newer is there when this release has a newer image of the same PHP version.
+	// Start is the command of the version online.
+	Start string `json:"startCommand,omitempty"`
+	// Newer is there when this release has a newer image of the same version.
 	Newer  *NewerImage `json:"newerImage,omitempty"`
 	Checks []FileCheck `json:"checks"`
 }
@@ -292,12 +294,14 @@ type NewerImage struct {
 	To   string `json:"to"`
 }
 
-// PHPImage is a PHP version of this release. State is "available", "installing"
+// PHPImage is a version of PHP or Node.js in this release, and has one of the
+// two. State is "available", "installing"
 // or "installed" for its newest image, or "unknown" if Docker does not answer.
 // Reason is "install_failed" if the last attempt since the start of the agent
 // did not work.
 type PHPImage struct {
-	PHP          string    `json:"phpVersion"`
+	PHP          string    `json:"phpVersion,omitempty"`
+	Node         string    `json:"nodeVersion,omitempty"`
 	Version      string    `json:"version,omitempty"`
 	SupportUntil string    `json:"supportUntil,omitempty"`
 	ImageDate    string    `json:"imageDate,omitempty"`
@@ -307,7 +311,7 @@ type PHPImage struct {
 }
 
 // PHPSite is a site or staging copy whose version from files runs on one of the
-// images. Newer says that there is a newer one of the same PHP version.
+// images. Newer says that there is a newer one of the same version.
 type PHPSite struct {
 	ID     string `json:"id"`
 	Domain string `json:"domain"`
@@ -321,6 +325,9 @@ var (
 
 // PHPVersion reports a version such as 8.5.
 func PHPVersion(v string) bool { return phpVersion.MatchString(v) }
+
+// NodeVersion reports a version such as 26.
+func NodeVersion(v string) bool { return nodeVersion.MatchString(v) }
 
 // ParseUpload reads the body of upload_begin and upload_finish.
 func ParseUpload(action string, raw []byte) (in UploadInput, ok bool) {
@@ -409,13 +416,15 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 	return in, "", true
 }
 
-// ParsePHPInstall reads which PHP version to bring to the server.
+// ParsePHPInstall reads which version of PHP or Node.js to bring to the server.
+// Only one of PHP has a dot.
 func ParsePHPInstall(raw []byte) (version string, ok bool) {
 	var in struct {
-		PHP string `json:"phpVersion"`
+		PHP  string `json:"phpVersion"`
+		Node string `json:"nodeVersion"`
 	}
 	f := exactObject(raw, &in)
-	return in.PHP, len(f) == 1 && phpVersion.MatchString(in.PHP)
+	return in.PHP + in.Node, len(f) == 1 && (phpVersion.MatchString(in.PHP) || nodeVersion.MatchString(in.Node))
 }
 
 func validProject(folder string) bool { return folder != "." && site.ValidFolder(folder) == nil }

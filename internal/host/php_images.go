@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 )
@@ -35,17 +37,18 @@ func (m SiteManager) imageStore() (imageStore, error) {
 	return s, nil
 }
 
-// PHPImages lists the PHP versions of this release, the sites that run them, and
-// whether the newest image of each is on the server.
-func (m SiteManager) PHPImages(ctx context.Context) ([]management.PHPImage, error) {
+// Images lists the versions of this release for one type of site, php or node,
+// the sites that run them, and whether the newest image of each is on the
+// server.
+func (m SiteManager) Images(ctx context.Context, kind string) ([]management.PHPImage, error) {
 	out, newest := []management.PHPImage{}, []string{}
-	all := m.phpImages()
+	all := m.images(kind)
 	rows := map[string]int{} // By image.
 	for _, p := range all {
-		at := slices.IndexFunc(out, func(o management.PHPImage) bool { return o.PHP == p.PHP })
+		at := slices.IndexFunc(out, func(o management.PHPImage) bool { return o.PHP+o.Node == p.Release() })
 		if at < 0 {
 			at = len(out)
-			out = append(out, management.PHPImage{PHP: p.PHP, Version: p.Version, SupportUntil: p.Support, ImageDate: p.Built, State: "unknown", Sites: []management.PHPSite{}})
+			out = append(out, imageView(p, "unknown"))
 			newest = append(newest, p.Image)
 		}
 		rows[p.Image] = at
@@ -80,11 +83,23 @@ func (m SiteManager) PHPImages(ctx context.Context) ([]management.PHPImage, erro
 	return out, ctx.Err()
 }
 
+func imageView(p engine.OwnImage, state string) management.PHPImage {
+	return management.PHPImage{PHP: p.PHP, Node: p.Node, Version: p.Version, SupportUntil: p.Support, ImageDate: p.Built, State: state, Sites: []management.PHPSite{}}
+}
+
+// chosen is the newest image of a version. Only one of PHP has a dot.
+func (m SiteManager) chosen(version string) (engine.OwnImage, error) {
+	if strings.Contains(version, ".") {
+		return m.image("php", version)
+	}
+	return m.image("node", version)
+}
+
 // installing adds what the agent does at the moment, or could not do.
 func (w *fileWork) installing(p *management.PHPImage) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch now := w.php[p.PHP]; {
+	switch now := w.php[p.PHP+p.Node]; {
 	case now == "installing":
 		p.State = now
 	case p.State == "available":
@@ -92,10 +107,10 @@ func (w *fileWork) installing(p *management.PHPImage) {
 	}
 }
 
-// ManagementPHPInstall brings the newest image of a PHP version to the server
+// ManagementPHPInstall brings the newest image of a version to the server
 // ahead of time. It goes on when the page is closed. No site changes.
 func (m SiteManager) ManagementPHPInstall(ctx context.Context, version string) (out management.PHPImage, err error) {
-	image, err := m.phpImage(version)
+	image, err := m.chosen(version)
 	if err != nil {
 		return out, err
 	}
@@ -132,16 +147,16 @@ func (m SiteManager) ManagementPHPInstall(ctx context.Context, version string) (
 	} else {
 		err = d.Close()
 	}
-	out = management.PHPImage{PHP: version, Version: image.Version, SupportUntil: image.Support, ImageDate: image.Built, State: "installing", Sites: []management.PHPSite{}}
+	out = imageView(image, "installing")
 	if there {
 		out.State = "installed"
 	}
 	return out, err
 }
 
-// InstallPHP does the same in a terminal and waits.
-func (m SiteManager) InstallPHP(ctx context.Context, version string) error {
-	image, err := m.phpImage(version)
+// InstallImage does the same in a terminal and waits.
+func (m SiteManager) InstallImage(ctx context.Context, version string) error {
+	image, err := m.chosen(version)
 	if err != nil {
 		return err
 	}

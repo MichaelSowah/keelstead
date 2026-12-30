@@ -19,18 +19,25 @@ type fakePHP struct {
 	fail      error
 }
 
-func (f *fakePHP) PHPImages(context.Context) ([]management.PHPImage, error) { return f.list, f.fail }
-func (f *fakePHP) InstallPHP(_ context.Context, version string) error {
+func (f *fakePHP) Images(_ context.Context, kind string) (out []management.PHPImage, _ error) {
+	for _, p := range f.list {
+		if (kind == "node") == (p.Node != "") {
+			out = append(out, p)
+		}
+	}
+	return out, f.fail
+}
+func (f *fakePHP) InstallImage(_ context.Context, version string) error {
 	f.installed = version
 	return f.fail
 }
 
 func TestPHPCommand(t *testing.T) {
-	f := &fakePHP{}
+	f, kind := &fakePHP{}, "php"
 	run := func(want int, part string, args ...string) {
 		t.Helper()
 		var out, errs bytes.Buffer
-		if got := phpCommand(args, &out, &errs, f); got != want || !strings.Contains(out.String()+errs.String(), part) {
+		if got := imageCommand(kind, args, &out, &errs, f); got != want || !strings.Contains(out.String()+errs.String(), part) {
 			t.Fatal(args, got, out.String(), errs.String())
 		}
 	}
@@ -41,6 +48,13 @@ func TestPHPCommand(t *testing.T) {
 	if f.installed != "8.6" {
 		t.Fatal(f.installed)
 	}
+	kind = "node"
+	run(0, "no Node.js images", "list")
+	f.list = append(f.list, management.PHPImage{Node: "26", State: "available", SupportUntil: "2029-04-30"})
+	run(0, "26       available  2029-04-30", "list")
+	run(0, "Node.js 26 is on this server", "install", "26")
+	run(2, "keelstead node install VERSION", "install", "8.6")
+	kind = "php"
 	f.fail = errors.New("no connection")
 	run(1, "no connection", "install", "8.6")
 	run(1, "no connection", "list")

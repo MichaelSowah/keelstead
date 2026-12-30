@@ -53,5 +53,12 @@ func published(all []OwnImage) []OwnImage {
 // ownPHP reports one of these exact images. Their server file has a rule that
 // the official one lacks: it runs no file that a visitor uploaded.
 func ownPHP(image string) bool {
-	return image != "" && slices.ContainsFunc(PHPImages(), func(p OwnImage) bool { return p.Image == image })
+	return oneOf(PHPImages(), image)
+}
+
+// ownNode is the same for Node.js. A tag or another digest is another image.
+func ownNode(image string) bool { return oneOf(NodeImages(), image) }
+
+func oneOf(list []OwnImage, image string) bool {
+	return image != "" && slices.ContainsFunc(list, func(p OwnImage) bool { return p.Image == image })
 }
