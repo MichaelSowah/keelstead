@@ -1129,7 +1129,7 @@ The upgrade restarts no site and reloads nothing. Node.js sites that exist alrea
 
 ## Inventory schema 37
 
-**New in v0.5.2.** Installing v0.5.2 changes no data. A server on schema 36 keeps every feature of v0.5.1. Schema 37 adds how each version of a static site answers, where its files came from, and which old files Keelstead has removed. The queue stays at schema 7. Until then the dashboard shows this command instead.
+**New in v0.5.2.** Installing v0.5.2 changes no data. Keelstead then also removes folders of published files that no version of a static or proxy site records, which only an interrupted deployment leaves. A server on schema 36 keeps every feature of v0.5.1. Schema 37 adds how each version of a static site answers, where its files came from, and which old files Keelstead has removed. The queue stays at schema 7. Until then the dashboard shows this command instead.
 
 **This upgrade is one-way. v0.5.1 cannot open schema 37.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
 

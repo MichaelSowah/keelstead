@@ -160,6 +160,13 @@ func scan(ctx context.Context, src, dest, rule string) (Manifest, error) {
 		root = child
 	}
 	defer root.Close()
+	err = m.walk(ctx, root, verdict, func(f *os.File, name string) error { return m.copyFile(f, name, dest) })
+	return m, err
+}
+
+// walk calls file for each accepted entry of an open folder. A refusal names
+// the entry.
+func (m *Manifest) walk(ctx context.Context, root *os.File, verdict verdict, file func(f *os.File, name string) error) error {
 	count := 0
 	var walk func(*os.File, string, int) error
 	walk = func(dir *os.File, rel string, depth int) error {
@@ -184,7 +191,7 @@ func scan(ctx context.Context, src, dest, rule string) (Manifest, error) {
 			child := filepath.Join(rel, name)
 			keep, err := verdict(name, entry.Type())
 			if err != nil {
-				return fmt.Errorf("%w: %q", err, child)
+				return &Refused{Path: child, Err: err}
 			}
 			if !keep {
 				m.left = append(m.left, child)
@@ -197,7 +204,7 @@ func scan(ctx context.Context, src, dest, rule string) (Manifest, error) {
 			if entry.IsDir() {
 				err = walk(f, child, depth+1)
 			} else {
-				err = m.copyFile(f, child, dest)
+				err = file(f, child)
 			}
 			f.Close()
 			if err != nil {
@@ -206,7 +213,7 @@ func scan(ctx context.Context, src, dest, rule string) (Manifest, error) {
 		}
 		return nil
 	}
-	return m, walk(root, "", 0)
+	return walk(root, "", 0)
 }
 
 func open(parent *os.File, name string, flags int) (*os.File, error) {

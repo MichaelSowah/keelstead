@@ -114,7 +114,7 @@ func TestUploadRule(t *testing.T) {
 }
 
 func TestUploadRefusals(t *testing.T) {
-	for _, name := range []string{"a.php", "a/B.PHP", "x.php8", "x.phtml", "x.phar", "x.inc", "wp-config.php", "a.php.bak", "a.php~", "a.php.old", "x.aspx", "x.jsp", "x.cgi"} {
+	for _, name := range []string{"a.php", "a.phps", "a/B.PHP", "x.php8", "x.phtml", "x.phar", "x.inc", "wp-config.php", "a.php.bak", "a.php~", "a.php.old", "x.aspx", "x.jsp", "x.cgi"} {
 		l := newRulesLab(t)
 		l.put(name, "x")
 		if _, err := l.publish(site.UploadRule); !errors.Is(err, site.StaticProgram) || !strings.Contains(err.Error(), name) {

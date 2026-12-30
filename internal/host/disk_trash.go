@@ -397,6 +397,9 @@ func (d siteDisk) trashPage(in management.DiskInput) (out management.TrashPage, 
 		p := diskPlace{kind: placeKept, path: t.Place}
 		if t.Place == "" {
 			p.kind = placeUploads
+			if d.site.Direct() {
+				p.kind = placeWorking
+			}
 		}
 		out.Items = append(out.Items, management.TrashItem{
 			ID: t.ID, Name: name, Kind: diskKind(sitefiles.Entry{Name: []byte(name), Kind: kind}), Size: t.Size, OldPath: shownPath(p, t.Path), Reason: t.Reason,

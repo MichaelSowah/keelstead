@@ -60,8 +60,12 @@ var indexName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}[.]html?$`)
 // name that Caddy reads, so it has no spaces, braces or slashes.
 func ValidIndex(name string) bool { return indexName.MatchString(name) }
 
+// EditedOrigin is a version whose files were changed on the server, on the page
+// Files or with SFTP, and then published.
+const EditedOrigin = "edited"
+
 func (s Static) Validate() error {
-	uploads := []string{"zip", "github", "ci"}
+	uploads := []string{"zip", "github", "ci", EditedOrigin}
 	switch {
 	case s.Rule == TerminalRule && s.Origin != "terminal", s.Rule == UploadRule && !slices.Contains(uploads, s.Origin),
 		s.Rule != TerminalRule && s.Rule != UploadRule,
@@ -129,7 +133,7 @@ func (e StaticError) Error() string {
 	case StaticPage:
 		return "the public folder has no 404.html, or the site is a single-page application, which shows its start page instead"
 	case StaticUpgrade:
-		return "these choices of a static site need inventory schema 37"
+		return "this change of a static site needs inventory schema 37"
 	case StaticFolder:
 		return "Keelstead kept only the public folder of these files; choose another one when you send files again"
 	case StaticProject:

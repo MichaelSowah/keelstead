@@ -36,6 +36,9 @@ func (m SiteManager) publicOf(s site.Site, p inventory.Prepared, folder *string,
 	if err = json.Unmarshal([]byte(p.Report), &f.report); err != nil {
 		return f, err
 	}
+	if f.report.Working {
+		f.prepared.Origin, f.prepared.Name = site.EditedOrigin, ""
+	}
 	if folder == nil {
 		return f, agent.Refusal("invalid")
 	}

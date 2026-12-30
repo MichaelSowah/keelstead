@@ -28,7 +28,7 @@ func (r *checkRun) findPublic(ctx context.Context, files fs.FS, list tree.List) 
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
 	var only []string
-	if r.rec.Origin == "ci" {
+	if r.rec.Origin == "ci" || r.rec.Working {
 		only = []string{"."}
 	}
 	found, err := static.Find(limit, files, list, only...)

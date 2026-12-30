@@ -76,6 +76,9 @@ type checkRecord struct {
 	// they get the one of the site.
 	Start string `json:",omitempty"`
 	Name  string `json:",omitempty"`
+	// Working says that these are the edited files of a static site. The inventory
+	// calls them a ZIP until they are a version.
+	Working bool `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
@@ -326,6 +329,9 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if in.Source == "online" {
 		return m.sameFiles(o)
 	}
+	if in.Source == management.SourceWorking {
+		return o, o.useWorking()
+	}
 	if in.Source == "git" {
 		if rules, _ := o.site.FileRules(); !rules.From("github") {
 			return o, folderRefusal(site.FilesType)
@@ -346,6 +352,15 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
 	o.zip, o.upload, o.rec.Upload = filepath.Join(u.dir, sentFile), u.ID, u.ID
 	return o, nil
+}
+
+// useWorking is an order for the edited files of a static site.
+func (o *checkOrder) useWorking() error {
+	if !canWork(o.site) {
+		return agent.Refusal("invalid")
+	}
+	o.rec.Working, o.rec.Origin, o.rec.View.File = true, "zip", editedName
+	return nil
 }
 
 // sameFiles is an order for the files that are online, with all that is known
@@ -591,6 +606,10 @@ func (r *checkRun) run(ctx context.Context) error {
 }
 
 func (r *checkRun) steps(ctx context.Context) error {
+	if r.rec.Working {
+		r.skip("get")
+		return r.takeWorking(ctx)
+	}
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()
 	if r.rec.Again != "" {

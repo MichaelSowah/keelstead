@@ -39,7 +39,7 @@ func terminalRule(name string, kind fs.FileMode) (bool, error) {
 
 // serverProgram matches the text of a program that a server should run, also as
 // the copy of an editor. A name such as index.php.html is a page.
-var serverProgram = regexp.MustCompile(`(?i)[.](php[0-9]?|pht|phtml|phar|inc|aspx?|jspx?|cfm|cgi)(~|[.](bak|old|orig|save|tmp))*$`)
+var serverProgram = regexp.MustCompile(`(?i)[.](php[0-9]?|phps|pht|phtml|phar|inc|aspx?|jspx?|cfm|cgi)(~|[.](bak|old|orig|save|tmp))*$`)
 
 func uploadRule(name string, kind fs.FileMode) (bool, error) {
 	plain := utf8.ValidString(name) && !strings.ContainsFunc(name, func(r rune) bool { return r == '\\' || unicode.IsControl(r) })

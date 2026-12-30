@@ -32,6 +32,7 @@ var folderStores = map[string]string{
 	temporaries:   "the temporary files of its versions",
 	keptDownloads: "what Composer downloaded for it",
 	trashFolder:   "its trash, which no backup has",
+	workingFolder: "its working copy, which no backup has",
 }
 
 // purgeSlice is how long one step removes until others can use the server. Only

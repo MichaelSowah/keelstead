@@ -190,7 +190,7 @@ On every push to the branch it does this:
 
 **The archive is the finished site itself,** with `index.html` at its top. Keelstead refuses one without it as `static_project`, and one with a program or a link as `static_program` or `static_link`. CI hears `archive_refused`, and the page shows the exact reason with the file.
 
-The index file, the single-page choice and the page for missing addresses stay as they are online. If the new files have no page with the chosen name, `index.html` is used. Only the two newest different versions keep their files, see **Old files** in [Deployment](DEPLOYMENT.md). CI runs no commands for a static site, so there is no switch for them.
+The index file and the single-page choice stay as they are online. If the new files have no page with the chosen name, `index.html` is used. A `404.html` in the new files becomes the page for missing addresses, unless you turned that off or the site is a single-page application. Only the two newest different versions keep their files, see **Old files** in [Deployment](DEPLOYMENT.md). CI runs no commands for a static site, so there is no switch for them.
 
 ### Commands that change data
 

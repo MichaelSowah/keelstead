@@ -76,6 +76,7 @@ type UploadInput struct {
 // CheckInput asks for a check. A site that exists has its source saved, so only
 // the form for a new site names one here.
 type CheckInput struct {
+	// Source is git, files, online or SourceWorking.
 	Source     string           `json:"source"`
 	Repository string           `json:"repository"`
 	Branch     string           `json:"branch"`
@@ -382,8 +383,11 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 	if in.Type == "static" && (f["phpVersion"] || f["writableFolders"]) {
 		return in, "", false
 	}
-	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" {
+	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" && in.Source != SourceWorking {
 		return in, "", false
+	}
+	if in.Source == SourceWorking {
+		return in, "", saved && len(f) == 0
 	}
 	if in.Source == "online" {
 		// The files of the version that is online, for another PHP image.

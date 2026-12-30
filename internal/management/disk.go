@@ -49,6 +49,9 @@ const (
 	DiskFinish   = "finish"
 	DiskCancel   = "cancel"
 	DiskClear    = "clear"
+	DiskWorking  = "working"
+	DiskEdit     = "edit"
+	DiskReset    = "reset"
 )
 
 const (
@@ -68,6 +71,7 @@ const (
 // missing.
 var diskFields = map[string][]string{
 	DiskPlaces: {}, DiskFolders: {}, DiskTasks: {}, DiskTargets: {}, DiskEmpty: {}, DiskClear: {},
+	DiskWorking: {}, DiskEdit: {}, DiskReset: {},
 	DiskList:     {"id", "query?", "sort?", "descending?", "from?", "folders?"},
 	DiskOpen:     {"id"},
 	DiskRead:     {"id", "version", "at"},
@@ -91,7 +95,7 @@ var diskFields = map[string][]string{
 
 // DiskReads reports a request that changes nothing.
 func DiskReads(verb string) bool {
-	return slices.Contains([]string{DiskPlaces, DiskList, DiskFolders, DiskOpen, DiskRead, DiskTasks, DiskTrashed, DiskTargets, DiskLook, DiskOld}, verb)
+	return slices.Contains([]string{DiskPlaces, DiskList, DiskFolders, DiskOpen, DiskRead, DiskTasks, DiskTrashed, DiskTargets, DiskLook, DiskOld, DiskWorking}, verb)
 }
 
 // How an upload treats a name that exists.
@@ -210,6 +214,29 @@ type DiskState struct {
 	PieceSize      int         `json:"pieceSize"`
 	ReadSize       int         `json:"readSize"`
 	UpgradeCommand string      `json:"upgradeCommand,omitempty"`
+	// Editable is a static site that can have a working copy.
+	Editable bool `json:"editable,omitempty"`
+}
+
+// SourceWorking checks the working copy of a static site.
+const SourceWorking = "working"
+
+// States of a working copy.
+const (
+	WorkingNone     = "none"
+	WorkingSame     = "same"     // As the version online.
+	WorkingBehind   = "behind"   // Unchanged, and a newer version is online.
+	WorkingChanged  = "changed"  // Somebody changed files.
+	WorkingOutdated = "outdated" // The same, and a newer version is online.
+)
+
+// WorkingCopy says how the copy compares with the version online. Revision is
+// the version it began with. Entry is a file that cannot be published.
+type WorkingCopy struct {
+	State    string `json:"state"`
+	Revision int64  `json:"revision,omitempty"`
+	Online   int64  `json:"online"`
+	Entry    string `json:"entry,omitempty"`
 }
 
 // DiskPage is a part of a folder, a search or the trash. Next is where the next
