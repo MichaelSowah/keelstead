@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"net/netip"
 	"os"
@@ -496,9 +495,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		p.Supplied, p.LeftAlone = nil, nil
 	}
 	if files.prepared.ID != "" {
-		saved, e := db.Settings(s, s.Config, nil)
+		names, e := givenNames(db, s)
 		if e == nil {
-			e = m.reviewFiles(s, append(f.names(p), slices.Collect(maps.Keys(saved))...), files, &p)
+			e = m.reviewFiles(s, append(f.names(p), names...), files, &p)
 		}
 		if e != nil {
 			return p, e

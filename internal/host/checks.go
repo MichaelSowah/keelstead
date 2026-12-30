@@ -12,7 +12,6 @@ import (
 	"hash"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -196,11 +195,9 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 		if e = takesFiles(db, o.site); e != nil {
 			return e
 		}
-		names, e := db.Settings(o.site, o.site.Config, nil)
-		if e != nil {
+		if o.names, e = givenNames(db, o.site); e != nil {
 			return e
 		}
-		o.names = slices.Collect(maps.Keys(names))
 		if o.rec.From, e = db.FileSource(o.site.ID); e != nil {
 			return e
 		}

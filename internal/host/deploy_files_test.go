@@ -88,6 +88,39 @@ func (x *deployLab) refused(t *testing.T, in management.Selection, code string) 
 	}
 }
 
+// What Keelstead supplies with a database is not missing, on every screen that
+// says so. One value of the operator's own turns it off.
+func TestSuppliedNamesAreNotMissing(t *testing.T) {
+	x := newDeployLab(t)
+	pg := &setupPostgres{}
+	x.tools.database = pg
+	must(t, x.writeSite(x.domain, func(db *inventory.Store, s site.Site) error {
+		d, e := x.reserve(db, s, site.DatabaseChoice{Name: "shop", Engine: site.MySQL})
+		if e == nil {
+			_, e = x.provision(t.Context(), db, s, d)
+		}
+		return e
+	}))
+	files := page("two", map[string]string{".env.example": "APP_NAME=\nDB_CONNECTION=\nDB_HOST=\nDB_PASSWORD=\n"})
+	missing := func() []string {
+		t.Helper()
+		c := x.zipped(t, files)
+		p := x.review(t, management.Selection{Prepared: c.ID, Backup: true})
+		check := noticeOf(c, "variables_missing")
+		if review := noticeOf(*p.Project, "variables_missing"); !slices.Equal(check, review) {
+			t.Fatal("two answers", check, review)
+		}
+		return check
+	}
+	if got := missing(); !slices.Equal(got, []string{"APP_NAME"}) {
+		t.Fatal(got)
+	}
+	must(t, x.set("DB_HOST"))
+	if got := missing(); !slices.Equal(got, []string{"APP_NAME", "DB_CONNECTION", "DB_PASSWORD"}) {
+		t.Fatal(got)
+	}
+}
+
 func TestDeployFiles(t *testing.T) {
 	x := newDeployLab(t)
 	migrations := map[string]string{"database/migrations/2.php": "x", ".env.example": "APP_NAME=\nMAIL_HOST=\n", ".env": "X=1"}

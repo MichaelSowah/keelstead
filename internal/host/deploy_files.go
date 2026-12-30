@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -238,6 +239,38 @@ func (f newFiles) verified(ctx context.Context, m SiteManager) error {
 		return errors.Join(agent.Refusal("prepared_changed"), err)
 	}
 	return nil
+}
+
+// givenNames are the variables that a site has: the saved ones, and those that
+// Keelstead supplies with its databases.
+func givenNames(db *inventory.Store, s site.Site) ([]string, error) {
+	saved, err := db.Settings(s, s.Config, nil)
+	if err != nil {
+		return nil, err
+	}
+	uses, err := db.UsesNames(s)
+	if err != nil {
+		return nil, err
+	}
+	names := slices.Collect(maps.Keys(saved))
+	for _, d := range s.Databases() {
+		if d.State == "complete" {
+			names = append(names, suppliedBy(s, d, saved, uses)...)
+		}
+	}
+	return names, nil
+}
+
+// suppliedBy names what an application gets with one database of its site.
+func suppliedBy(s site.Site, d site.Database, saved map[string]site.Setting, uses bool) (names []string) {
+	main := d.ID == s.Database.ID
+	if main && !d.MySQL() {
+		names = append(names, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
+	}
+	if !main || supplied(d, uses) {
+		names = append(names, s.DatabaseVariables(d, saved)...)
+	}
+	return names
 }
 
 // reviewFiles adds to a review what the check found, compared with the site as it

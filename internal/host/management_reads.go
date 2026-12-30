@@ -381,12 +381,7 @@ func (m SiteManager) ManagementDatabases(ctx context.Context, id string) ([]mana
 	for _, d := range s.Databases() {
 		main := d.ID == s.Database.ID
 		v := management.Database{Name: d.Name, ConnectionDatabase: d.Physical(), Engine: shownEngine(d), Status: "incomplete", Main: main, Owner: d.Role(true), Variables: []string{}, Users: logins[d.ID], Removing: d.State == site.DatabaseRemoving}
-		if main && !d.MySQL() {
-			v.Variables = append(v.Variables, "PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE")
-		}
-		if !main || supplied(d, uses) {
-			v.Variables = append(v.Variables, s.DatabaseVariables(d, vars)...)
-		}
+		v.Variables = append(v.Variables, suppliedBy(s, d, vars, uses)...)
 		if d.State == "complete" {
 			v.Status, v.Access = "ready", "unknown"
 			v.Applied = s.Active.ID != "" && !s.Stopped && s.Active.Config >= d.Config
