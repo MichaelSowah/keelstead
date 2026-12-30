@@ -70,8 +70,10 @@ func upgradeForNode(t *testing.T, m SiteManager, key age.Identity) {
 	t.Helper()
 	must(t, m.UpgradeWorkers(t.Context()))
 	r, _, _ := openBackup(t, m, key, "")
-	_, err := m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
-	must(t, err)
+	must(t, whenFree(func() error {
+		_, err := m.UpgradeInventory(t.Context(), r.ID, nil, acceptUpgrade)
+		return err
+	}))
 }
 
 func registerNode(t *testing.T, m SiteManager, domain string) {
