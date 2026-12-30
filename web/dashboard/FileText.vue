@@ -24,6 +24,9 @@ watch(() => !!file.value?.exit, async (asks) => {
   await nextTick()
   page.value?.querySelector('.banner')?.scrollIntoView({ block: 'nearest' })
 })
+function restore(text) {
+  file.value.values.content = file.value.fit?.(text) ?? text
+}
 function stay() {
   file.value.exit = null
   editor.value.focus()
@@ -62,11 +65,11 @@ defineExpose({ find: () => editor.value?.find() })
       </UButton>
       <span>{{ languageOf(file.file.name)?.label || 'Text' }}</span>
       <UCheckbox v-model="wrap" label="Wrap lines" />
-      <UButton v-if="!file.sending && file.draft != null" variant="link" class="link" @click="file.values.content = file.draft">
+      <UButton v-if="!file.sending && file.draft != null" variant="link" class="link" @click="restore(file.draft)">
         Restore my edits
       </UButton>
       <UButton v-if="before !== undefined && before !== false && !file.sending" variant="link" color="neutral" class="link"
-        @click="file.values.content = before">Load previous version</UButton>
+        @click="restore(before)">Load previous version</UButton>
       <span class="fileState" role="status">{{ state }}</span>
     </div>
   </div>

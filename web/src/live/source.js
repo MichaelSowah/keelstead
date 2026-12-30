@@ -567,6 +567,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   // The text is on the screen, so a question about it is seen.
   const fileShown = () => route.name === 'site' && route.params.id === openFile.value?.site && s.area === 'site' && s.page === 'Files & SSH' && !fsUI.picking
   let parked = null
+  window.addEventListener('beforeunload', (e) => { if (parked) e.preventDefault() })
 
   watch(
     () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],

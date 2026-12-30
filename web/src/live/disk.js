@@ -591,6 +591,8 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
       }
       open({
         kind: file.kind === 'text' ? 'text' : 'inspect', site, of: curr.value.name, title: f.name, file, locked, original: file.body, editing: !locked, values: { content: file.body },
+        // An earlier text can come from a file with other line ends.
+        fit: (text) => wide ? text.replace(/\r\n/g, '\n') : text,
         reload(form) {
           Object.assign(file, newer.item)
           wide = newer.wide

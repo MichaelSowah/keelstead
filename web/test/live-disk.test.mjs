@@ -201,6 +201,16 @@ test('an edit keeps every other line end and special character of a file', async
     assert.equal(p.files.files.get('uploads/a.txt'), text + 'X')
   }
 })
+test('a restored draft takes the line ends that the file has now', async (t) => {
+  const p = await page(t)
+  const m = await opened(p, 'one\r\ntwo\n')
+  m.values.content += 'mine\n'
+  p.files.write('uploads/a.txt', 'one\r\ntwo\r\n')
+  assert((await m.save({ content: m.values.content })).conflict)
+  m.reload(m)
+  assert.deepEqual(await m.save({ content: m.fit(m.draft) }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'one\r\ntwo\r\nmine\r\n')
+})
 test('line ends that somebody else changed stay as they are now', async (t) => {
   const p = await page(t)
   const m = await opened(p)

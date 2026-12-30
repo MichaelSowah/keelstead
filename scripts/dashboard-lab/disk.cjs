@@ -139,6 +139,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await save()
   await editor().waitFor({state:'detached'})
   assert(cookies.length)
+  assert(await p.evaluate(()=>{ const e=new Event('beforeunload',{cancelable:true}); dispatchEvent(e); return e.defaultPrevented }))
   await signIn()
   await editor().waitFor()
   assert.equal(await text(),'not lost\n')
