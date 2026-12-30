@@ -925,7 +925,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			}
 			ok = answers() && ok
 		} else if stage && take("preparedId") {
-			ok = backup.ValidID(in.Prepared) && answers()
+			ok = backup.ValidID(in.Prepared)
+			if f["folder"] || f["spa"] {
+				ok = ok && folder() && *in.Folder != "" && take("spa")
+			}
+			ok = answers() && ok
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil && answers() && in.Port == 0

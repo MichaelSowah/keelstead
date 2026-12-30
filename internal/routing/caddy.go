@@ -231,7 +231,7 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 		if err != nil {
 			return Config{}, err
 		}
-		blocks = append(blocks, "\nhttps://"+address+" {\n"+options+application+"}\n")
+		blocks = append(blocks, "\nhttps://"+address+" {\n"+options+atDepth(1, askLines(s))+application+"}\n")
 	}
 	sort.Slice(cfg.private, func(i, j int) bool { return cfg.private[i].name < cfg.private[j].name })
 	if len(blocks) > 0 {

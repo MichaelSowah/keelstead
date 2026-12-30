@@ -268,6 +268,7 @@ func (v *view) chain(r site.Routing) {
 		v.add(1, "}")
 	}
 	if v.site.Route == nil {
+		v.all(1, askLines(v.site))
 		v.application(1, false)
 		return
 	}
@@ -309,7 +310,7 @@ func (v *view) chain(r site.Routing) {
 		v.all(2, access)
 		v.toApplication(r)
 	}
-	v.all(2, cacheLines(v.site))
+	v.all(2, append(askLines(v.site), cacheLines(v.site)...))
 	for _, x := range r.Redirects {
 		v.add(2, "redir %s %s %d", x.From, x.To, x.Code)
 	}

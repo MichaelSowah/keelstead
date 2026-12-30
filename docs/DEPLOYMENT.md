@@ -254,6 +254,8 @@ SPA mode sends missing extensionless GET and HEAD routes to `index.html`. Paths 
 
 For replacement, pass the current `--expected-revision=N` to both private deployment and activation. [Rollback](CLI.md#routing-and-rollback) verifies the retained files before switching.
 
+**Browsers ask before they show a file again, from inventory 37.** Every file is sent with `Cache-Control: no-cache`, so a new version shows at once. An unchanged file is not sent again. For a build that puts a new name on every changed file, set a longer time under **Settings, Cache policy**. It then applies to images, styles, scripts and fonts. Add folders with fixed names, such as `/images/`, to **Excluded paths**, or visitors can see an old file until that time is over.
+
 **Old files, from inventory 37.** Once a version from the dashboard or CI is online, only the two newest different sets of files stay. The review names the versions that lose theirs. CI has no review and follows the same rule. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
 
 ### Docker Image

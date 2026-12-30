@@ -26,7 +26,6 @@ type publicFiles struct {
 	prepared inventory.Prepared
 	report   checkRecord
 	folder   string
-	choice   StaticChoice
 	next     site.Candidate
 }
 
@@ -40,7 +39,8 @@ func (m SiteManager) publicOf(s site.Site, p inventory.Prepared, folder *string,
 	if folder == nil {
 		return f, agent.Refusal("invalid")
 	}
-	f.folder, f.choice.SPA = *folder, spa
+	f.folder = *folder
+	choice := StaticChoice{SPA: spa}
 	if !slices.ContainsFunc(f.report.View.Public, func(v management.PublicFolder) bool { return v.Path == f.folder }) {
 		return f, folderRefusal(site.FolderMissing)
 	}
@@ -55,10 +55,10 @@ func (m SiteManager) publicOf(s site.Site, p inventory.Prepared, folder *string,
 	if files.FileAt("", site.IndexFile(s.Active)) == "" {
 		// The new files have none with the name that was chosen before.
 		index := site.StaticIndexFile
-		f.choice.Index = &index
+		choice.Index = &index
 	}
 	sent := f.sent()
-	f.next = site.Candidate{Digest: files.Digest(), Static: nextStatic(s, sent.record(), f.choice, "", files)}
+	f.next = site.Candidate{Digest: files.Digest(), Static: nextStatic(s, sent.record(), choice, "", files)}
 	f.next.IndexHash = files.IndexOf(f.next)
 	return f, folderRefusal(files.CheckChoice("", f.next.Static))
 }
@@ -68,10 +68,14 @@ func (f publicFiles) sent() SentFiles {
 	return SentFiles{Tree: p.Files, Folder: f.folder, Origin: p.Origin, Revision: p.Revision, Name: p.Name, Digest: f.next.Digest}
 }
 
-// release publishes these files with the choices of the review.
+// release publishes these files with exactly the choices of the review.
 func (f publicFiles) release(expected int64) DirectRelease {
-	sent := f.sent()
-	return DirectRelease{Kind: "static", Expected: expected, Sent: &sent, Choice: f.choice}
+	sent, next := f.sent(), f.next.Static
+	choice := StaticChoice{Index: &next.Index, SPA: &next.SPA}
+	if next.Missing == site.NoMissingPage {
+		choice.Missing = new(bool)
+	}
+	return DirectRelease{Kind: "static", Expected: expected, Sent: &sent, Choice: choice}
 }
 
 // review shows the version beside the one online.
@@ -127,12 +131,17 @@ func (m SiteManager) publicFor(ctx context.Context, db *inventory.Store, s site.
 	return m.publicOf(s, p, folder, spa)
 }
 
-// staticUpdate reviews the next version of a static site from checked files.
-func (m SiteManager) staticUpdate(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection, p *management.DeploymentPlan) error {
-	// It has no image, port, commands or database.
+// onlyPublic reports a request for checked files of a static site. It has no
+// image, port, commands or database.
+func onlyPublic(in management.Selection) bool {
 	other := in
 	other.Prepared, other.Folder, other.SPA, other.Backup, other.Pushed, other.ReviewedPlan = "", nil, nil, false, false, ""
-	if in.Prepared == "" || in.Folder == nil || in.SPA == nil || string(other.Body()) != "{}" || routing.CheckMode(s.Domain, s.Mode) != nil {
+	return in.Prepared != "" && in.Folder != nil && in.SPA != nil && string(other.Body()) == "{}"
+}
+
+// staticUpdate reviews the next version of a static site from checked files.
+func (m SiteManager) staticUpdate(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection, p *management.DeploymentPlan) error {
+	if !onlyPublic(in) || routing.CheckMode(s.Domain, s.Mode) != nil {
 		return agent.Refusal("invalid")
 	}
 	if err := changesStatic(s); err != nil {
@@ -200,7 +209,7 @@ func (f plannedForm) publish(n publicFiles) plannedForm {
 
 // planned are the files of a setup that goes on, without its check.
 func (f plannedForm) planned() publicFiles {
-	return publicFiles{folder: *f.Folder, choice: StaticChoice{SPA: f.SPA}, next: f.candidate(""),
+	return publicFiles{folder: *f.Folder, next: f.candidate(""),
 		prepared: inventory.Prepared{ID: f.Prepared, Files: f.Tree.Files, Origin: f.Tree.Origin, Revision: f.Tree.Revision, Name: f.Tree.Name}}
 }
 
@@ -221,4 +230,90 @@ func (m SiteManager) otherPublic(ctx context.Context, db *inventory.Store, s sit
 	f = f.publish(n)
 	c, err = replan(c, f, "")
 	return c, f, n, err
+}
+
+// stagePublic finds files that were checked on the production site, for its
+// staging copy. The first version of a copy answers as production does.
+func (m SiteManager) stagePublic(ctx context.Context, db *inventory.Store, prod, stage site.Site, in management.Selection) (f publicFiles, err error) {
+	if err = takesFiles(db, stage); err != nil {
+		return f, err
+	}
+	if stage.Stopped {
+		return f, agent.Refusal("site_stopped")
+	}
+	if stage.Candidate.Open() && !copyWaits(prod, stage) {
+		return f, agent.Refusal("candidate_pending")
+	}
+	p, err := m.preparedFor(ctx, db, prod, in.Prepared, engine.OwnImage{}, nil)
+	if err != nil {
+		return f, err
+	}
+	if stage.Revision == 0 {
+		stage.Active = prod.Active
+	}
+	return m.publicOf(stage, p, in.Folder, in.SPA)
+}
+
+// copyWaits reports a new copy that only has the version of production, which
+// Keelstead put there itself. Another version can take its place.
+func copyWaits(prod, stage site.Site) bool {
+	return stage.Revision == 0 && stage.Candidate.Open() && stage.Candidate.SameRelease(prod.Active)
+}
+
+// staticStaging reviews checked files for a staging copy.
+func (m SiteManager) staticStaging(ctx context.Context, db *inventory.Store, prod, stage site.Site, in management.Selection, p *management.DeploymentPlan) error {
+	if !onlyPublic(in) || in.Backup || in.Pushed {
+		return agent.Refusal("invalid")
+	}
+	f, err := m.stagePublic(ctx, db, prod, stage, in)
+	if err != nil {
+		return err
+	}
+	owner := stage
+	if stage.Revision == 0 {
+		owner = prod
+	}
+	if err = m.reviewFolder(p, db, stage, owner, f.next); err != nil {
+		return err
+	}
+	m.reviewPublic(stage, f, p)
+	p.Folder = &f.folder
+	return nil
+}
+
+// launchStatic makes the version of that review.
+func (m SiteManager) launchStatic(ctx context.Context, domain string, in management.Selection, expected int64) (c site.Candidate, err error) {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, stage site.Site) error {
+		prod, e := db.StagingSource(stage)
+		if e != nil {
+			return e
+		}
+		f, e := m.stagePublic(ctx, db, prod, stage, in)
+		if e == nil {
+			e = m.verifiedTree(ctx, f.prepared.Files)
+		}
+		if e != nil {
+			return e
+		}
+		waits := copyWaits(prod, stage)
+		if waits {
+			// Only one version can wait. A stop from here on leaves a copy without
+			// one, and the same request then works again.
+			if e = db.DiscardArtifact(stage); e != nil {
+				return e
+			}
+		}
+		out, e := m.PrepareRelease(ctx, stage.Domain, f.release(expected))
+		if e != nil && waits {
+			if now, err := db.Site(stage.Domain); err != nil {
+				e = errors.Join(e, err)
+			} else if !now.Candidate.Open() {
+				_, err = db.StageArtifact(now, stage.Candidate)
+				e = errors.Join(e, err)
+			}
+		}
+		c = out.Candidate
+		return e
+	})
+	return
 }

@@ -540,3 +540,47 @@ func TestCaddyRealBuilds(t *testing.T) {
 		t.Log(v.name, len(files), "files,", links, "links")
 	}
 }
+
+// Without a rule a browser guesses from the age of a page how long it may keep
+// it, so after a new version it would show the old one for days. It has to ask,
+// unless the operator says something else.
+func TestCaddyAsksAgain(t *testing.T) {
+	l := newCaddyLab(t)
+	files := map[string]string{"index.html": "start", "about.html": "about", "site.css": "css", "kept/site.css": "css", "data.json": "{}"}
+	now := []site.Site(nil)
+	revision := int64(0)
+	check := func(name string, route *site.Route, choices site.Static, want map[string]string) {
+		t.Helper()
+		revision++
+		s := l.published(revision, choices, files)
+		s.Chosen, s.Route = choices != (site.Static{}), route
+		l.install(now, []site.Site{s})
+		now = []site.Site{s}
+		l.until(func() error { return l.Verify(t.Context(), s) })
+		for path, value := range want {
+			resp, _ := l.ask("GET", filesURL+path, nil)
+			if got := strings.Join(resp.Header.Values("Cache-Control"), "|"); got != value {
+				t.Errorf("%s %s: %d %q, want %q", name, path, resp.StatusCode, got, value)
+			}
+			if tag := resp.Header.Get("Etag"); resp.StatusCode == 200 {
+				again, _ := l.ask("GET", filesURL+path, nil, "If-None-Match", tag)
+				if again.StatusCode != 304 || again.Header.Get("Cache-Control") == "no-cache" && value != "no-cache" {
+					t.Errorf("%s %s again: %d %v", name, path, again.StatusCode, again.Header)
+				}
+			}
+		}
+	}
+	chosen := site.Static{Index: "index.html", Clean: true}
+	all := func(value string) map[string]string {
+		return map[string]string{"/": value, "/about": value, "/site.css": value, "/data.json": value, "/nothing": ""}
+	}
+	check("from before", nil, site.Static{}, map[string]string{"/": "", "/site.css": ""})
+	check("no settings", nil, chosen, all("no-cache"))
+	rules := func(r site.Routing) *site.Route { r.Format = 2; return &site.Route{Rules: &r} }
+	check("settings", rules(site.Routing{Compression: "gzip", Redirects: []site.Redirect{{From: "/old", To: "/about", Code: 301}}}), chosen,
+		map[string]string{"/": "no-cache", "/site.css": "no-cache", "/old": ""})
+	kept := &site.AssetCache{Lifetime: "week", Except: []string{"/kept/"}}
+	check("lifetime", rules(site.Routing{Assets: kept}), chosen,
+		map[string]string{"/": "no-cache", "/site.css": "max-age=604800", "/kept/site.css": "no-cache", "/data.json": "no-cache"})
+	check("policy", rules(site.Routing{Assets: kept, CachePolicy: "no-store"}), chosen, map[string]string{"/": "no-store", "/site.css": "max-age=604800"})
+}

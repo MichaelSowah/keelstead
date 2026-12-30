@@ -1127,6 +1127,23 @@ keelstead doctor
 
 The upgrade restarts no site and reloads nothing. Node.js sites that exist already keep the address and the names of their database. An interrupted upgrade leaves 35 or 36 complete. Repeat the command to see which.
 
+## Inventory schema 37
+
+**New in v0.5.2.** Installing v0.5.2 changes no data. A server on schema 36 keeps every feature of v0.5.1. Schema 37 adds how each version of a static site answers, where its files came from, and which old files Keelstead has removed. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.5.1 cannot open schema 37.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 36 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.5.2 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=37 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site and reloads nothing. Versions that are online answer as before. The next version of a static site loads its rules once. An interrupted upgrade leaves 36 or 37 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -1137,7 +1154,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.5.1 accepts the inventory layouts 26 to 36 and queue layouts 6 and 7. v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.5.2 accepts the inventory layouts 26 to 37 and queue layouts 6 and 7. v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

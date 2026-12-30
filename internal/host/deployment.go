@@ -340,6 +340,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		p.Repository = in.Repository
 	case "launch":
+		if s.Type == "static" {
+			if !stage {
+				return p, invalid
+			}
+			if e := m.staticStaging(ctx, db, source, s, in, &p); e != nil {
+				return p, e
+			}
+			break
+		}
+		if in.SPA != nil || in.Prepared != "" && in.Folder != nil {
+			return p, invalid
+		}
 		if s.Stopped || s.Candidate.Open() {
 			return p, stale
 		}

@@ -27,7 +27,15 @@ func TestStaticUpdateForm(t *testing.T) {
 			t.Error("took", body)
 		}
 	}
-	for _, op := range []string{"runtime", "activate", "root"} {
+	// So does a try in the staging copy. Production has no such step.
+	for body, want := range map[string]bool{
+		`{` + id + `,"folder":"dist","spa":false}`: true, `{` + id + `}`: true, `{` + id + `,"folder":"dist"}`: false, `{` + id + `,"spa":true}`: false,
+	} {
+		if in, ok := ParseDeployment("stage-launch_preview", []byte(body)); ok != want || ok && len(body) > 70 && (*in.Folder != "dist" || in.SPA == nil) {
+			t.Error(body, ok)
+		}
+	}
+	for _, op := range []string{"runtime", "activate", "root", "launch"} {
 		if _, ok := ParseDeployment(op+"_preview", []byte(`{"folder":"dist","spa":true}`)); ok {
 			t.Error("took it for", op)
 		}

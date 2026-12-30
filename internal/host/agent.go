@@ -676,6 +676,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				var out Prepared
 				out, err = m.PrepareRelease(ctx, r.Domain, DirectRelease{Kind: s.Type, Input: r.Selection.Origin, Health: r.Selection.Health, Expected: r.ExpectedRevision})
 				c = out.Candidate
+			} else if s.Type == "static" {
+				c, err = m.launchStatic(ctx, r.Domain, *r.Selection, r.ExpectedRevision)
 			} else if r.Selection.Prepared != "" {
 				c, err = m.launchStaged(ctx, r.Domain, *r.Selection, r.ExpectedRevision)
 			} else if r.Operation == "stage-launch" && s.Revision == 0 {
