@@ -377,3 +377,27 @@ test('a Node.js setup that stopped names what can be wrong with a build', async 
   assert.match(x.setup.view.hints.join(' '), /PORT and HOST/)
   assert.doesNotMatch(x.setup.view.hints.join(' '), /index\.php/)
 })
+
+test('a static site is created from one folder of its files, without variables', async (t) => {
+  const x = await openConsole(t, { schema: 37 })
+  assert.deepEqual([x.setup.staticReady, x.setup.staticNote], [true, ''])
+  const prepared = uuid(6), { release, repository, supplied, ...plan } = x.server.plan
+  selectType(x.f, 'Static')
+  Object.assign(x.f, { source: 'files', file: 'docs.zip', root: 'dist', spa: true })
+  const mine = { ...plan, project: { id: prepared }, targetCode: { publicFolder: 'dist' }, static: { indexFile: 'index.html', spa: true, notFound: '' } }
+  for (const other of [{ targetCode: { publicFolder: 'docs' } }, { static: { spa: false } }, { project: { id: uuid(7) } }]) {
+    x.server.plan = { ...mine, ...other }
+    await x.setup.create(x.f, '', prepared)
+    assert.match(x.setup.problem, /something else/, JSON.stringify(other))
+  }
+  x.server.plan = mine
+  x.server.sent.length = 0
+  await x.setup.create(x.f, '', prepared)
+  assert.equal(x.setup.problem, '')
+  assert.deepEqual(x.server.sent[0].body, { type: 'static', preparedId: prepared, access: 'public', domain: 'shop.test', folder: 'dist', spa: true, dailyBackup: '02:00' })
+  assert.equal(x.server.lookups, 0)
+})
+test('static sites wait for their inventory', async (t) => {
+  const x = await openConsole(t, { schema: 36 })
+  assert.deepEqual([x.setup.nodeReady, x.setup.staticReady, x.setup.staticNote], [true, false, 'Run keelstead inventory upgrade --to=37 on the server to use this here.'])
+})

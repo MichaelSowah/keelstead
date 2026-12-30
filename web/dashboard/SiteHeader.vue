@@ -3,6 +3,7 @@ import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { backupsNeedAttention, iconTabs, siteSwitch, tabTarget } from './sitePages.js'
 import SectionTabs from './SectionTabs.vue'
+import { staticShort } from './staticSite.js'
 export default {
   components: { SectionTabs },
   setup: useDashboard,
@@ -25,7 +26,7 @@ export default {
       return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
     }
   },
-  methods: { tabTarget }
+  methods: { tabTarget, staticShort }
 }
 </script>
 <template>
@@ -66,9 +67,9 @@ export default {
     <slot v-if="!unread" name="actions">
       <div class="row">
         <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
-        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" :title="s.live && curr.type===2 && !curr.project?'Not connected yet':off('deploy').title" @click="deploy(curr)">
+        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')"  @click="deploy(curr)">
           <Icon name="rocket" />
-          Deploy{{s.live && curr.type===2 && !curr.project?' · Not connected yet':''}}
+          Deploy{{s.live ? staticShort(curr) : ''}}
         </UButton>
       </div>
     </slot>

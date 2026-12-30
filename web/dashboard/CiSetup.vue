@@ -42,7 +42,7 @@ const packing=ref('')
 watch(()=>props.model.outputFolder, path=>{if(path!=null) packing.value=path},{immediate:true})
 watch(()=>props.model.pack, paths=>{if(paths)packing.value=paths.join('\n')},{immediate:true})
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
-const pathError=computed(()=>(props.model.pack || staticFiles.value) && (!paths.value.length ||
+const pathError=computed(()=>staticFiles.value ? packing.value==='.' || packPath(packing.value) ? '' : 'Enter a folder inside the project, such as dist.' : props.model.pack && (!paths.value.length ||
   !paths.value.every(packPath))
   ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
 const form = computed(() => {

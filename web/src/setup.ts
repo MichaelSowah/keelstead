@@ -14,10 +14,11 @@ export const commandsReady = (inventorySchema: number) => inventorySchema >= 32
 export const filesReady = (inventorySchema: number) => inventorySchema >= 33
 
 export const nodeReady = (inventorySchema: number) => inventorySchema >= 36
+export const staticReady = (inventorySchema: number) => inventorySchema >= 37
 
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
-  f.type === 5 ? ['image', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
+  f.type === 5 ? ['image', 'files'].includes(f.source) : f.type === 2 ? ['git', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
@@ -93,7 +94,8 @@ const imageHints = [
 
 // For a site from files. The image is Keelstead's own, so none of the others
 // can be the cause. Only the form for a repository has a Project folder.
-const fileHints = (from: string, node: boolean | undefined) => node ? [
+type Kind = boolean | 'static' | undefined
+const fileHints = (from: string, node: Kind) => node === 'static' ? ['To change the files or the public folder, retire this site and create it again.'] : node ? [
   'The application must listen on the port and the address in PORT and HOST.',
   'The health path must answer without a sign-in or a redirect.',
   'To change the build or the start command, retire this site and create it again.'
@@ -110,8 +112,9 @@ const answered = (status: number) => status >= 500 ? 'The application reported a
     : 'The health path must answer without a sign-in or a redirect.'
 
 export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string; filesFrom?: string }
-// Node says whether it is a Node.js site. Unknown until the sites are read.
-export function setupView(job: SetupJob, name: string, node: boolean | undefined = false) {
+// Node says whether it is a Node.js site, or a static one. Unknown until the
+// sites are read.
+export function setupView(job: SetupJob, name: string, node: Kind = false) {
   const own = privateName(name)
   const all = validSetupStages(job.stages) ? job.stages : []
   const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))

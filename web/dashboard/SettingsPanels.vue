@@ -21,6 +21,7 @@ import AccessSecrets from './AccessSecrets.vue'
 import WritableFolders from './WritableFolders.vue'
 import CiAccess from './CiAccess.vue'
 import {startFile} from './nodeBuild.js'
+import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
 import StaticSettings from './StaticSettings.vue'
@@ -34,6 +35,8 @@ export default {
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
     startFile,
+    staticClosed,
+    staticShort,
     liveRuntime(p) {
       return this.s.live && !this.curr?.privateRecovery && p === 'Workers'
     }
@@ -94,7 +97,7 @@ export default {
     <PhpRuntimes runtime="Node.js" :model="s.projects.nodeRuntimes" @install="s.projects.nodeRuntimes.install" @use="s.projects.nodeRuntimes.use"/>
     </template>
     <div v-else-if="title==='Build settings' && curr.type===2 && !curr.project" class="pad">
-      <UButton class="btn" variant="link" disabled>Edit release source</UButton> Not connected yet
+      <UButton class="btn" variant="link" disabled>Edit release source</UButton> {{ staticClosed(curr) }}
     </div>
     <div v-else-if="title==='Build settings' && curr.type===5" class="pad">{{curr.project?'Upload files · ZIP':'Docker image'}}</div>
     <ReleaseSource v-else-if="title==='Build settings'&&(curr.type===0||curr.type===2&&curr.project)&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
@@ -273,8 +276,8 @@ export default {
             :disabled="!curr.rev || curr.privateRecovery || s.update.results[curr.id]?.kind === 'working'" @click="restartSite(curr)">Restart</UButton>
           <UButton v-if="!s.live && s.flow && curr.container && !curr.stopped" variant="link" color="neutral" class="btn"
             :disabled="s.flow.deploying(curr)" @click="s.flow.restart(curr)">Restart</UButton>
-          <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" :disabled="off('stopSite').disabled || s.live && curr.type===2 && !curr.ops?.staticSettings" @click="stopSite(curr)">
-            {{ curr.stopped ? 'Start site' : 'Stop site' }}{{s.live && curr.type===2 && !curr.ops?.staticSettings?' · Not connected yet':''}}
+          <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" :disabled="off('stopSite').disabled || s.live && !!staticClosed(curr)" @click="stopSite(curr)">
+            {{ curr.stopped ? 'Start site' : 'Stop site' }}{{s.live ? staticShort(curr) : ''}}
           </UButton>
           <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>

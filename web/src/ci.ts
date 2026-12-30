@@ -16,7 +16,7 @@ export interface CiPush {
 }
 export interface CiAccess extends CiForm {
   kind: 'image' | 'files'; host: string; port: number; keys: CiKey[]; workflowReason?: string; environment?: string; repository?: CiForm
-  branch: string; pack?: string[]; files?: { path: string; text: string }[]; runCommands: boolean; noBackup?: string; last?: CiPush; lastUse?: string
+  branch: string; pack?: string[]; outputFolder?: string; files?: { path: string; text: string }[]; runCommands: boolean; noBackup?: string; last?: CiPush; lastUse?: string
   reason?: string; upgradeCommand?: string; ssh?: string
 }
 export interface CiKeyList { items: (CiKey & { environmentId: string; domain: string })[]; upgradeCommand?: string; ssh?: string }
@@ -65,6 +65,7 @@ export const validCiAccess = (x: CiAccess) => !!x && ['image', 'files'].includes
   validForm(x) && code(x.workflowReason) && maybe(x.environment, 253) &&
   (x.repository === undefined || !!x.repository && validForm(x.repository)) && typeof x.branch === 'string' &&
   (x.pack === undefined || list(x.pack, 200, (name) => text(name))) &&
+  maybe(x.outputFolder, 255) &&
   (x.files === undefined || list(x.files, 20, (f) => text(f.path, 255) && file(f.text))) && typeof x.runCommands === 'boolean' &&
   maybe(x.noBackup) && (x.last === undefined || validPush(x.last)) && time(x.lastUse) && code(x.reason) && code(x.ssh) && command(x.upgradeCommand, upgrade)
 export const validCiKeys = (x: CiKeyList) => !!x && command(x.upgradeCommand, upgrade) && code(x.ssh) &&

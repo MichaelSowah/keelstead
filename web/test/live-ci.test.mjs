@@ -419,3 +419,18 @@ test('without a list there is none to change', async (t) => {
     s.login = true
   }
 })
+
+test('a static site shows its output folder in every form of the workflow', async (t) => {
+  const workflow = "env:\n  APP_DIR: '.'\n  OUTPUT_DIR: 'dist'\n  BUILD: 'npm run build'\n"
+  const { m } = await openConsole(t, { more: { type: 2, container: false }, page: access({ outputFolder: 'dist', workflow, repository: { ...form, workflow } }) })
+  assert.deepEqual([m.reason, m.outputFolder], ['', 'dist'])
+  for (const shown of [m, m.repository]) {
+    assert.equal(shown.previewWorkflow(['web/out']), workflow.replace("'dist'", "'web/out'"))
+    assert.match(shown.previewWorkflow(['.']), /OUTPUT_DIR: '\.'/)
+    // A folder is text, never a pattern for the replacement.
+    assert.match(shown.previewWorkflow(['$1']), /OUTPUT_DIR: '\$1'/)
+  }
+})
+test('only a proxy has no CI', async (t) => {
+  assert.equal((await openConsole(t, { more: { type: 4, container: false } })).m.reason, 'proxy')
+})

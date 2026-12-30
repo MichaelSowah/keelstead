@@ -79,3 +79,9 @@ test('the review of a kept folder names its size and what is in the way', () => 
   assert.deepEqual([odd.refusal, odd.facts[1][1], odd.facts[2][1]], ['This folder cannot be copied. Nothing was copied.', 'Unknown', 'Unknown'])
   assert.deepEqual(folderCopy(undefined, 'storage').facts, [['Folder', 'storage']])
 })
+
+test('the files of a static site keep their folder and choice', async () => {
+  const { tryIt } = open()
+  await tryIt({ id: shop, name: 'docs.test' }, { prepared: check, file: 'docs.zip', type: 2, folder: 'dist', spa: true })
+  assert.deepEqual(chosenFiles(shop), { id: check, name: 'docs.zip', folder: 'dist', spa: true })
+})

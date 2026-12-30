@@ -205,7 +205,7 @@ async function submit(event) {
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ unavailableType(type) ? type===5 && flow.nodeNote || "Not connected yet" : description }}</small></span
+          ><small>{{ unavailableType(type) ? (type===5 ? flow.nodeNote : flow.staticNote) || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>

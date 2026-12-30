@@ -76,6 +76,11 @@ func TestTryStaticInStaging(t *testing.T) {
 	if st.Revision != 3 || !st.Active.Static.SPA || x.published(t, st, "index.html") != "three" {
 		t.Fatalf("%+v", st)
 	}
+	p, _, err = x.ManagementDeployment(ctx, prod.ID, "stage-promote", management.Selection{})
+	must(t, err)
+	if p.CurrentStatic == nil || p.CurrentStatic.Index != "home.html" || p.Static == nil || *p.Static != (management.StaticAnswers{Index: "index.html", SPA: true}) {
+		t.Fatalf("%+v %+v", p.CurrentStatic, p.Static)
+	}
 	j, r := reviewDeployment(t, x.SiteManager, prod, "stage-promote", management.Selection{})
 	if out := x.Execute(ctx, j, r, func() bool { return true }); out.State != agent.Success || x.Recover(j) != out {
 		t.Fatal(out)

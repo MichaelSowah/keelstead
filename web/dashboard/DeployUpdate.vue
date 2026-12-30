@@ -24,7 +24,8 @@ const locked = computed(() => s.live && !flow.full)
 const a = plan.a
 const isStatic = a.type === 2
 const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.project.form,plan.project.result,a.staticConfig))
-const removing = computed(()=>removingVersions(a.releases,nextStatic.value?.digest))
+// The server's own list, once a review gave one for these files.
+const removing = computed(()=>plan.removes?.digest===nextStatic.value?.digest && plan.removes?.rows || removingVersions(a.releases,nextStatic.value?.digest))
 const fileBlocked = computed(()=>!!plan.project && (plan.project.locked || (isStatic ? !nextStatic.value : !a.ops?.folders)))
 const nodeFiles = computed(()=>a.type===5 && plan.project)
 const startChanged = computed(()=>nodeFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
@@ -57,9 +58,10 @@ function include(i,checked){
   if(plan.migrate)plan.backup=true
 }
 function stage(event) {
+  // It also passes the folder of a static site on.
   // The console checks another command first. The review of the staging copy
   // then asks for the password.
-  if(s.live && nodeFiles.value)return flow.stage()
+  if(s.live && (nodeFiles.value || isStatic))return flow.stage()
   if(startChanged.value){
     const field=event.currentTarget.form.elements.password
     if(!field?.reportValidity())return

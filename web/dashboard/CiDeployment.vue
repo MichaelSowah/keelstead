@@ -37,7 +37,7 @@ async function submit(payload, failed, manual = false) {
     <div class="taskRow">
       <strong>Deploy on push</strong>
       <small v-if="!curr.ci">Not connected yet</small>
-      <small v-else-if="curr.ci.reason && !curr.ci.locked">{{ curr.ci.reason==='static'?'Not connected yet':ciReasons[curr.ci.reason] }}</small>
+      <small v-else-if="curr.ci.reason && !curr.ci.locked">{{ ciReasons[curr.ci.reason] }}</small>
       <UButton
         class="btn"
         variant="link"

@@ -849,3 +849,84 @@ test('trying again with another command asks for the ZIP that the server no long
   await x.update.deploy()
   assert.deepEqual([checks().length, x.server.sent.length], [1, 2])
 })
+
+// A static site: one folder of the files, and no commands or writable folders.
+const sum = (c) => c.repeat(64)
+async function staticConsole(t) {
+  const live = { rev: 7, title: 'Now', staticConfig: { digest: sum('a'), root: 'dist' } }, old = { rev: 6, title: 'Before', staticConfig: { digest: sum('b'), root: 'dist' } }
+  const x = await filesConsole(t, { source: 'files', type: 2, container: false, releases: [live, old], staticConfig: live.staticConfig,
+    project: { source: 'files', repository: '', branch: '', projectFolder: '', version: '' }, stored: { runtime: { static: { htmlFiles: ['index.html'], indexFile: 'index.html', spa: true, notFound: '' } } },
+    ops: { source: { loading: false, unread: false } } })
+  x.folder = (path, c, more) => ({ path, htmlFiles: ['index.html'], spa: false, digest: sum(c), ...more })
+  x.check = checked({ source: 'files', commit: undefined, fileName: 'docs.zip', phpVersion: '', publicFolders: [x.folder('dist', 'c'), x.folder('docs', 'd')] })
+  x.gone = [{ revision: 6, publishedAt: '', files: sum('b') }]
+  x.server.plan = (action, body) => ({ project: { id: body.preparedId }, targetCode: { publicFolder: body.folder }, static: { indexFile: 'index.html', spa: body.spa, notFound: '' }, removesFiles: x.gone, ...x.review })
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => { (x.read ||= []).push(url); return given(url) }
+  x.ready = async () => {
+    const plan = await x.open()
+    plan.project.form.file = 'docs.zip'
+    plan.project.upload = { id: zipID, size: 30, sent: 30, state: 'done', error: '' }
+    await plan.project.check()
+    await until(() => plan.project.result, 'no result')
+    return plan
+  }
+  return x
+}
+test('a static site deploys its folder with the choice that it has', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  assert.deepEqual(x.asked.filter(([a]) => a === 'check').map(([, body]) => body), [{ source: 'files', uploadId: zipID }])
+  assert.deepEqual([plan.project.form.root, plan.project.form.spa], ['dist', true])
+  await x.update.deploy()
+  assert.equal(plan.error, '')
+  assert.deepEqual(x.server.updates[0], { preparedId: checkID, folder: 'dist', spa: true, label: 'docs.zip' })
+  assert.deepEqual(x.server.sent.map(([a]) => a), ['update'])
+  assert(!x.read.some((url) => /\/(commands|folders)$/.test(url)), x.read.join(' '))
+})
+test('nothing is sent without a folder, or for another folder or choice than the page shows', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  plan.project.form.root = 'gone'
+  await x.update.deploy()
+  assert.equal(plan.error, 'Choose a public folder.')
+  plan.project.form.root = 'docs'
+  for (const review of [{ project: { id: zipID } }, { targetCode: { publicFolder: 'dist' } }, { static: { spa: false } }]) {
+    Object.assign(x, { review })
+    plan.error = ''
+    await x.update.deploy()
+    assert.match(plan.error, /Nothing was done/, JSON.stringify(review))
+  }
+  assert.deepEqual(x.server.sent, [])
+})
+test('versions that only the server knows of are listed before their files go', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  x.gone = [{ revision: 2, publishedAt: '', label: 'First', files: sum('e') }, ...x.gone]
+  await x.update.deploy()
+  assert.match(plan.error, /are listed now/)
+  assert.deepEqual([x.server.sent.length, plan.removes.rows.map((r) => r.rev), plan.removes.rows[0].title], [0, [2, 6], 'First'])
+  plan.error = ''
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.sent.length], ['', 1])
+})
+test('Try in staging takes the folder and choice of a static site along', async (t) => {
+  const x = await staticConsole(t), tried = []
+  x.s.projects.tryInStaging = async (site, files) => tried.push([site.id, files])
+  const plan = await x.ready()
+  Object.assign(plan.project.form, { root: 'docs', spa: false })
+  await x.update.stage()
+  assert.deepEqual(tried.map(([id, f]) => [id, f.prepared, f.type, f.folder, f.spa]), [[shop, checkID, 2, 'docs', false]])
+  assert.deepEqual(x.server.sent, [])
+})
+test('a static update that was left comes back with its folder and choice', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  Object.assign(plan.project.form, { root: 'docs', spa: false })
+  await x.visit('site')
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => url.includes('/files/uploads/') ? Response.json({ id: zipID, name: 'docs.zip', size: 30, sent: 30, state: 'done', pieceSize: 30, next: 1, expiresAt: '2026-12-29T10:00:00Z' }) : given(url)
+  const again = await x.open()
+  await until(() => again.project.result, 'not found again')
+  assert.deepEqual([again.project.form.root, again.project.form.spa], ['docs', false])
+})

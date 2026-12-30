@@ -76,7 +76,8 @@ const folderLock = computed(() => !saved.value ? 'Could not read the folder. Thi
     : !stage && site.rev ? 'Production keeps this folder. Change it on staging, then promote it.' : '')
 const folderError = computed(() => places && !folderLock.value ? folderProblem(folder.value) : '')
 // The same goes for the port and health path. A proxy has only the path.
-const serves = action === 'launch'
+const still = site.type === 2
+const serves = action === 'launch' && !still
 // The first staging release has no choice here. It repeats production.
 const serving = ref(stage && !site.rev ? {} : { ...model.serving })
 const servingError = computed(() => servingChoice(serving.value).error)
@@ -152,12 +153,12 @@ const advice = {
   'stage-seed': 'Copy production database rows using the approved mask. Review the copy for sensitive data before deploying. Uploads stay empty.',
   'approve-repository': 'This repository is permanent for this site. To correct a mistake, delete the site using the CLI and register it again.',
   'approve-origin': 'Approve only this destination and pinned address. A changed pin can prevent rollback to an older release. The live route stays unchanged.',
-  launch: site.container ? 'The private container can use this site’s database, uploads and credentials. Traffic stays on the current release.' : 'Keelstead will check the pinned upstream without moving traffic.',
+  launch: still ? 'Keelstead checks these files in private. The staging copy keeps its current version.' : site.container ? 'The private container can use this site’s database, uploads and credentials. Traffic stays on the current release.' : 'Keelstead will check the pinned upstream without moving traffic.',
   discard: 'Remove this private candidate. Traffic and release history stay unchanged.',
   activate: site.rev ? 'Traffic will move to this release. Keelstead drains workers and the scheduler before switching.' : 'The first activation adds this hostname and reloads Caddy. Connections may briefly drop.',
   memory: 'Save the desired limit. Restart or deploy separately to apply it.',
-  stop: 'Visitors will receive HTTP 503. Workers and the scheduler will stop.',
-  start: 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
+  stop: 'Visitors will receive HTTP 503.' + (still ? '' : ' Workers and the scheduler will stop.'),
+  start: still ? 'Visitors get the site again.' : 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
   restart: 'The site stays online. Keelstead starts a new copy from the server’s own image, applies saved settings and switches after its health check.'
 }
 const input = computed(() => {
@@ -176,7 +177,7 @@ const input = computed(() => {
     case 'discard': return { candidateId: candidate.id }
     case 'root': return { folder: model.folder || null }
     case 'copy-uploads': return model.path ? { path: model.path } : {}
-    case 'launch': return given ? { preparedId: given.id, ...servingChoice(serving.value).values } : site.container ? { digest: value.value.trim(),
+    case 'launch': return given && still ? { preparedId: given.id, folder: given.folder, spa: given.spa } : given ? { preparedId: given.id, ...servingChoice(serving.value).values } : site.container ? { digest: value.value.trim(),
       ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }), ...servingChoice(serving.value).values }
       : { origin: value.value, ...servingChoice(serving.value).values }
     case 'approve-origin': return { origin: value.value.trim() }
@@ -359,6 +360,7 @@ onMounted(async () => {
   if (model.promoting && chooseOrigin) { value.value = site.stage.upstream; return submit() }
   if (!editable) return submit()
   if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
+  if (still && given) return (sourcesReady.value = true)
   busy.value = true
   try {
     const [sources, settings] = await Promise.all([readSources(site.id, signal),
@@ -421,7 +423,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <small v-if="places" id="folderNote" :class="{ red: folderError }" aria-live="polite">{{ busy ? 'Reading the current folder…' : folderError || folderLock ||
           (type === 'php' ? 'Where files are served from, such as public.' : 'Where the application starts, such as web.') + ' Leave it empty for the image’s own folder.' }}</small>
       <small v-else-if="action === 'launch' && site.container && (!stage || !site.rev)">The first staging release repeats production, including its folder.</small>
-      <label v-if="chooseOrigin || action === 'launch' && !site.container">Approved origin
+      <label v-if="chooseOrigin || action === 'launch' && !site.container && !still">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>

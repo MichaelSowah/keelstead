@@ -345,7 +345,10 @@ export interface RuntimeSettings {
   free: number | null
   // Only a PHP site has it.
   php?: PhpModel
+  // Only a static site with a version online.
+  static?: { htmlFiles: string[]; indexFile: string; spa: boolean; notFound: string }
 }
+const validStatic = (x: any) => !!x && Array.isArray(x.htmlFiles) && x.htmlFiles.every((s: unknown) => typeof s === 'string') && typeof x.indexFile === 'string' && typeof x.spa === 'boolean' && ['', '404.html'].includes(x.notFound)
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
 const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
 const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) => l === undefined || !!l &&
@@ -353,7 +356,7 @@ const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) =
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
 const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
   validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
-  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php))
+  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static))
 // Where a version answers and its limits. A missing value is unknown, or the
 // type of site has none.
 export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }

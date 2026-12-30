@@ -16,12 +16,15 @@ const fromHistory = ({ commit, title, rev, publishedAt }) => ({ id: commit.id, s
 // current is the start command that the site has now.
 export function updateFiles(c, site, { release, left, kept, secret, current = () => site.project.startCommand }) {
   const { source, repository, branch, projectFolder, version, startCommand = '' } = site.project
-  const node = site.type === 5
-  const form = reactive({ source, repository, branch, projectFolder: insideProject(projectFolder), version: version || (node ? '' : '8.5'), file: '', commit: '', ...(node && { type: 5, startCommand }) })
+  const node = site.type === 5, still = site.type === 2
+  const form = reactive({ source, repository, branch, projectFolder: insideProject(projectFolder), version: version || (node || still ? '' : '8.5'), file: '', commit: '', ...(node && { type: 5, startCommand }),
+    // The folder and the choice of the version online, if these files fit them.
+    ...(still && { type: 2, root: site.staticConfig?.root || '', customRoot: true, spa: !!site.stored?.runtime?.static?.spa, customSpa: true }) })
   // named is the command that the last check was asked for. Without one the
   // files start with the command that the site has when they are deployed.
   let pinned = null, reading, named = ''
   const build = (f, upload) => ({ source: 'files', uploadId: upload.id, ...(f.version && { nodeVersion: f.version }), ...(named && { startCommand: named }) })
+  const bundle = (f, upload) => { const { phpVersion, ...rest } = input(f, upload); return rest }
   if (release?.file) form.source = 'files'
   else if (release?.commit) Object.assign(form, { source: 'git', commit: release.commit.id }) && (pinned = fromHistory(release))
   else if (left && ['git', 'files'].includes(left.form.source)) {
@@ -31,9 +34,10 @@ export function updateFiles(c, site, { release, left, kept, secret, current = ()
       Object.assign(form, { version: left.form.version, startCommand: left.form.startCommand })
       named = left.form.named
     }
+    if (still && typeof left.form.root === 'string') Object.assign(form, { root: left.form.root, spa: left.form.spa === true })
   }
-  const m = preparation(c, form, { id: site.id, slot: site.id, input: node ? build : input, secret,
-    kept: () => ({ ...kept(), source: form.source, file: form.file, ...(node && { version: form.version, startCommand: form.startCommand, named }), commit: m.commits.find((x) => x.id === form.commit) }) })
+  const m = preparation(c, form, { id: site.id, slot: site.id, input: node ? build : still ? bundle : input, secret,
+    kept: () => ({ ...kept(), source: form.source, file: form.file, ...(node && { version: form.version, startCommand: form.startCommand, named }), ...(still && { root: form.root, spa: form.spa }), commit: m.commits.find((x) => x.id === form.commit) }) })
   const show = (list) => { m.commits = [...(pinned ? [pinned] : []), ...list.filter((x) => x.id !== pinned?.id)] }
   // Looks for new commits. now does not take the answer of a minute ago.
   async function commits(now) {

@@ -60,7 +60,12 @@ func TestStaticChoices(t *testing.T) {
 	if x.routes.reloads != reloads {
 		t.Fatal("reloaded")
 	}
-	// A rollback returns the choices from before.
+	// A rollback returns the choices from before, and its review says so.
+	back, _, err := x.ManagementRollback(t.Context(), s.ID)
+	must(t, err)
+	if back.CurrentCode.Files != back.TargetCode.Files || *back.CurrentStatic != current().StaticAnswers || *back.Static != (management.StaticAnswers{Index: "index.html", NotFound: "404.html"}) {
+		t.Fatalf("%+v %+v", back.CurrentStatic, back.Static)
+	}
 	must(t, x.Rollback(t.Context(), "one.test", s.Revision))
 	if m := current(); m.StaticAnswers != (management.StaticAnswers{Index: "index.html", NotFound: "404.html"}) {
 		t.Fatalf("%+v", m)

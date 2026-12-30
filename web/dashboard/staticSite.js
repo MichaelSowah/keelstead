@@ -22,6 +22,18 @@ export function staticVersion(form, result, current = {}) {
   }
 }
 
+// Why a static site in the console takes no files now. Empty while its page
+// still reads that, and for every other site.
+export function staticClosed(site) {
+  const source = site?.ops?.source
+  if (site?.type !== 2 || site.project || !source || source.loading || source.unread) return ''
+  return source.note || 'Not available for this site.'
+}
+export const staticShort = (site) => {
+  const why = staticClosed(site)
+  return why && ' · ' + (/upgrade/i.test(why) ? 'Upgrade needed' : 'Not available')
+}
+
 // Keep the two newest distinct sets of files, plus anything in use.
 export function removingVersions(releases, nextDigest) {
   if (!nextDigest) return []

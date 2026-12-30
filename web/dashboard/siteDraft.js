@@ -44,6 +44,7 @@ export function databaseNameProblem(f) {
 export const programNames = ['NODE_ENV', 'PORT', 'HOST', 'HOSTNAME']
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
+  if (f.type === 2) return []
   const names = new Set(f.vars.map((v) => v.name))
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
@@ -72,7 +73,7 @@ export function valueError(name, value) {
 }
 
 // A site whose files Keelstead checks and runs on its own image.
-export const fromFiles = (f) => (f.type === 0 && ['git', 'files'].includes(f.source)) || (f.type === 5 && f.source === 'files')
+export const fromFiles = (f) => ([0, 2].includes(f.type) && ['git', 'files'].includes(f.source)) || (f.type === 5 && f.source === 'files')
 
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.

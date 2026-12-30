@@ -3,11 +3,11 @@ import { useDashboard } from './context.js'
 export default { setup: useDashboard }
 </script>
 <template>
-  <section v-if="s.page==='Settings' && curr.type===2 && curr.project" class="card pad bottom">
+  <section v-if="s.page==='Settings' && curr.type===2 && curr.staticConfig?.root" class="card pad bottom">
     <h2>Domain settings</h2>
     <dl>
       <div><dt>Domain name</dt><dd>{{curr.name}}</dd></div>
-      <div><dt>Public folder</dt><dd>{{curr.settings['Root directory']}}</dd></div>
+      <div><dt>Public folder</dt><dd>{{curr.staticConfig.root}}</dd></div>
     </dl>
     <p class="taskHint">Choose a different public folder with the next deployment.</p>
   </section>
