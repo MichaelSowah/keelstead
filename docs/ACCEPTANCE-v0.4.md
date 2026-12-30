@@ -1,6 +1,6 @@
 # v0.4 closing test
 
-**Written on 30 December 2026. Tried once on a local server, not yet on the real one.** The trial ran every step in a
+**Written on 30 December 2026. Tried twice on a local server, not yet on the real one.** The first trial ran every step in a
 browser that a script controlled, and found [ten faults](#findings-of-the-local-trial). v0.4.8 corrects all ten. The choices below
 need the owner's answer first.
 
@@ -248,6 +248,31 @@ Chrome. v0.4.8 corrects all ten.
 
 **Not covered by the trial:** a repository on GitHub, a public name with a real certificate, Firefox, two-factor login,
 PostgreSQL, a change of BookStack's first password, and how a person finds the way through the pages.
+
+### Local repeat with v0.4.8
+
+30 December 2026, on the same local server, in Chrome, with test builds of v0.4.8 in place of v0.4.7.
+
+| Step | Worked | Note |
+| --- | --- | --- |
+| A1 | Yes | A wrong health path was entered on purpose, named with its answer (HTTP 404) and corrected on the page |
+| A2, A3 | Yes | The update ran 5 migrations |
+| A4, A5 | Yes | The bad update did not go online. Rollback and forward again. |
+| A6 | Yes, at once | **Open preview** and the sign-in stayed in the copy. The promotion kept the book, its picture and the sign-in. |
+| A7 | Yes | Variable, cron job, logs, a file of 4,498 lines edited and saved, every tab opened in dark mode |
+| A8 | Yes, without the terminal correction | The deleted book was in the restored copy, opened with **Open preview** |
+| Part B | Yes | The missing folder `data` was named in the form and added by a second check. PHP 8.5 to 8.4 and back. The note stayed readable throughout. |
+| Close | Yes | The last host backup was complete only after a private version had been discarded. It came from [a downgrade in the wrong order](UPGRADE-v0.4.8.md#return-to-v047), tried on purpose. |
+
+A site that v0.4.7 had left unfinished because of finding 1 was finished by v0.4.8 with **Continue**. Signing in with
+two-factor login was tried too, with a wrong password, a wrong code and the right code.
+
+The repeat found three small faults, corrected in v0.4.8: the message *Revision r2 is online.* stayed after a rollback,
+the first review of a site from files said *Set by the image*, and the account menu closed when a site finished loading.
+
+**Still not covered:** a repository on GitHub, a public name with a real certificate, Firefox with these applications,
+PostgreSQL, a change of BookStack's first password, visitor requests counted during the updates, and how a person finds
+the way through the pages.
 
 ### Real server
 

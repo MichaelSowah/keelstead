@@ -29,6 +29,6 @@ Keelstead's agent restarts. Sites, Docker, databases and SSH keep running.
 
 ## Return to v0.4.7
 
-**Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them. A restart of a site, for example, stops with *unrecognized Caddyfile changes; refusing to overwrite*. The sites stay online. If that happened, install the programs of v0.4.8 again, turn management off and start over.
+**Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them. A restart of a site, for example, stops with *unrecognized Caddyfile changes; refusing to overwrite*. The sites stay online. If that happened, install the programs of v0.4.8 again, turn management off and start over. The refused restart leaves a private version behind. `keelstead site status DOMAIN` names it as *Candidate*. Remove it with `keelstead site discard DOMAIN --candidate=ID`: until then the site cannot be restarted and a host backup stays incomplete.
 
 Settle every private release, let running jobs finish, pause dispatch and run `keelstead api disable`. Take a full backup, then install the programs of v0.4.7 in the same way and put both back as they were. A copy that runs keeps its preview address as `APP_URL` until its next version. Copies have no **Open preview** there. They still answer on `127.0.0.1:8443` of the server.
