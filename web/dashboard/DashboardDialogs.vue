@@ -137,7 +137,12 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             color="neutral"
             v-for="issue in issues"
             class="guideLink"
-            @click="go(issue.page, issue.a)"
+            @click="
+              () => {
+                dismiss()
+                go(issue.page, issue.a)
+              }
+            "
           >
             <Icon :name="issue.icon" />
             <span>

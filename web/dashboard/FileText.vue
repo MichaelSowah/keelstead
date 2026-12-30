@@ -1,6 +1,6 @@
 <script setup>
 // The open file of the page Files, in the place of the list.
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import CodeEditor from './CodeEditor.vue'
 import { languageOf } from './codeEditor.js'
 import { useDashboard } from './context.js'
@@ -18,35 +18,40 @@ function discard() {
   file.value = null
   then()
 }
-const unloading = (e) => { if (changed.value) e.preventDefault() }
+// The question comes into view.
+watch(() => !!file.value?.exit, async (asks) => {
+  if (!asks) return
+  await nextTick()
+  page.value?.querySelector('.banner')?.scrollIntoView({ block: 'nearest' })
+})
+function stay() {
+  file.value.exit = null
+  editor.value.focus()
+}
 onMounted(() => {
-  window.addEventListener('beforeunload', unloading)
   // The file gets the whole window below the header.
   page.value.closest('.explorer')?.scrollIntoView({ block: 'start' })
 })
-onBeforeUnmount(() => window.removeEventListener('beforeunload', unloading))
 defineExpose({ find: () => editor.value?.find() })
 </script>
 <template>
   <div ref="page" class="fileText">
     <div v-if="file.exit" class="banner" role="alert">
       Discard unsaved edits?
-      <UButton variant="link" color="neutral" class="link" @click="file.exit = null">Keep editing</UButton>
+      <UButton variant="link" color="neutral" class="link" @click="stay">Keep editing</UButton>
       <UButton variant="link" color="neutral" class="red" :disabled="file.sending" @click="discard">Discard</UButton>
     </div>
     <div v-if="file.error" class="banner" role="alert">
       {{ file.error }}
-      <template v-if="file.conflict">
-        <UButton variant="link" class="link" @click="file.reload(file)">Load the new one</UButton>
-        <UButton variant="link" class="btn" @click="saveFile(file, true)">Save as a new file</UButton>
-      </template>
+      <UButton v-if="file.conflict" variant="link" class="link" @click="file.reload(file)">Load the new one</UButton>
+      <UButton v-if="file.conflict || file.gone" variant="link" class="btn" @click="saveFile(file, true)">Save as a new file</UButton>
     </div>
     <CodeEditor
       ref="editor"
       v-model="file.values.content"
       label="File content"
       :name="file.file.name"
-      :readonly="!file.editing || !!file.sending"
+      :readonly="!file.editing || !!(file.sending && file.copying)"
       :wrap="wrap"
       @save="saveFile(file)"
       @place="at = $event"

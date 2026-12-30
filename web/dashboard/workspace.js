@@ -224,7 +224,8 @@ export function workspace({
   }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && s.mobile) closeServer()
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !s.login) {
+    // In a text on a Mac, Ctrl+K is a key of the editor.
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !s.login && !e.defaultPrevented) {
       e.preventDefault()
       if (!modal.value && !document.querySelector('[role=dialog]')) utility('palette')
     }

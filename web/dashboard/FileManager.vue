@@ -30,6 +30,9 @@ export default {
   },
   methods: {
     amount,
+    close() {
+      this.leaveFile(() => this.$nextTick(() => this.$refs.path?.querySelector('button:not(.treeToggle)')?.focus()))
+    },
     visit(id) {
       this.leaveFile(() => this.fm.visit(id))
     },
@@ -100,7 +103,7 @@ export default {
         </div>
       </div>
       <div class="between bar wrap">
-        <div class="row path">
+        <div ref="path" class="row path">
           <UButton
             variant="link"
             color="neutral"
@@ -135,7 +138,7 @@ export default {
             <Icon name="download" />
             Download
           </UButton>
-          <UButton variant="link" color="neutral" class="btn" :disabled="!!shownFile.sending" @click="leaveFile()">Close</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="!!shownFile.sending" @click="close">Close</UButton>
           <UButton
             v-if="shownFile.editing"
             variant="link"

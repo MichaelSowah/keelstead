@@ -186,6 +186,54 @@ test('the editor keeps the ends of lines, and a change of somebody else is a con
   assert.equal(p.files.files.get('uploads/a (1).txt'), 'copy')
   assert.deepEqual(await m.save({ content: 'x'.repeat(201) }), { error: 'Edit up to 1 MB of text.' })
 })
+const opened = async (p, text) => {
+  if (text !== undefined) p.files.write('uploads/a.txt', text)
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  return p.openFile.value
+}
+test('an edit keeps every other line end and special character of a file', async (t) => {
+  for (const text of ['one\r\ntwo\r\nthree\n', 'a\rb\nc\u2028d\te\nno final', 'a\rb\r\nc\r\n', 'one\r\r\ntwo\n']) {
+    const p = await page(t)
+    const m = await opened(p, text)
+    const wide = text === 'a\rb\r\nc\r\n'
+    assert.equal(m.values.content, wide ? 'a\rb\nc\n' : text)
+    assert.deepEqual(await m.save({ content: m.values.content + 'X' }), { saved: true })
+    assert.equal(p.files.files.get('uploads/a.txt'), text + 'X')
+  }
+})
+test('line ends that somebody else changed stay as they are now', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.write('uploads/a.txt', 'one\ntwo\n')
+  const answer = await m.save({ content: 'one\ntwo\nmine\n' })
+  assert.deepEqual(answer, { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'one\ntwo\nmine\n')
+})
+test('a file that is gone can be saved as a new one', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.files.delete('uploads/a.txt')
+  assert.deepEqual(await m.save({ content: 'mine\n' }), { error: 'This is not there any more. Your edits are still here.', gone: true })
+  assert.deepEqual(await m.save({ content: 'mine\n', asCopy: true }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'mine\r\n')
+})
+test('the opened text does not count as saved while the server has another one', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.write('uploads/a.txt', 'theirs\r\n')
+  assert((await m.save({ content: 'mine\n' })).conflict)
+  assert((await m.save({ content: 'one\ntwo\n' })).conflict)
+  assert.equal(p.files.files.get('uploads/a.txt'), 'theirs\r\n')
+})
+test('a text that waits on another site is given up only after a question', async (t) => {
+  const p = await page(t)
+  p.openFile.value = { site: blog, title: 'b.txt', of: 'blog.test', values: {} }
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  assert.equal(p.openFile.value.title, 'b.txt')
+  assert.equal(p.modal.value.title, 'Discard unsaved edits?')
+  await p.send()
+  await until(() => p.openFile.value?.title === 'a.txt')
+})
 test('a lost answer to a save does not end as a conflict', async (t) => {
   const p = await page(t)
   await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)

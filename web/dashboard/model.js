@@ -130,6 +130,7 @@ export function createModel(source) {
     const m = openFile.value
     return !!m?.editing && (!!m.sending || m.file.body !== m.values.content || m.draft != null)
   }
+  window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault() })
   // Closes the open file and then goes on, or asks first.
   function leaveFile(then = () => {}) {
     const m = openFile.value
@@ -162,20 +163,26 @@ export function createModel(source) {
   }
   async function saveFile(m, asCopy) {
     if (m.sending || !m.editing || m.locked) return
+    const content = m.values.content
     m.sending = true
+    m.copying = !!asCopy
     m.error = ''
     m.exit = null
     try {
-      const result = await m.save({content: m.values.content, original:m.original, asCopy})
+      const result = await m.save({content, original:m.original, asCopy})
       if (result?.error) {
         m.error=result.error
         m.conflict=!!result.conflict
+        m.gone=!!result.gone
       } else if (result?.saved) {
-        const then = m.exit
-        Object.assign(m, { original: m.values.content, conflict: false, draft: null, saved: true, exit: null })
-        // Whoever wanted to leave meanwhile can go now.
+        Object.assign(m, { original: content, conflict: false, gone: false, draft: null, saved: true })
+        // Whoever wanted to leave meanwhile can go now, unless more was typed.
+        const then = m.values.content === content && m.exit
         if ((asCopy || then) && openFile.value === m) openFile.value = null
-        then?.()
+        if (then) {
+          m.exit = null
+          then()
+        }
       } else m.error='Could not confirm the save. Your edits are still here.'
     } catch {
       m.error='Could not save the file. Your edits are still here.'

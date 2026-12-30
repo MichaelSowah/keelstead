@@ -38,7 +38,7 @@ onMounted(() => {
         // Only \n ends a line, so a file is saved with what it had.
         EditorState.lineSeparator.of('\n'),
         EditorView.clipboardInputFilter.of((pasted) => pasted.replace(/\r\n?/g, '\n')),
-        EditorView.contentAttributes.of({ 'aria-label': props.label }),
+        EditorView.contentAttributes.of({ 'aria-label': props.label, 'aria-description': 'Press Escape, then Tab, to leave the text.' }),
         EditorView.domEventHandlers({
           // A dropped file is not text to insert here.
           drop: (e) => !!e.dataTransfer?.files.length && (e.preventDefault(), true)
@@ -52,7 +52,6 @@ onMounted(() => {
         search({ top: true }), highlightSelectionMatches(), syntaxHighlighting(colours), look,
         EditorState.phrases.of(words), languageOf(props.name)?.support() ?? [],
         keymap.of([
-          { key: 'Mod-s', preventDefault: true, run: () => (emit('save'), true) },
           indentWithTab, ...searchKeymap, ...historyKeymap, ...defaultKeymap
         ]),
         wraps.of(wrapping()), locks.of(locking())
@@ -68,8 +67,14 @@ watch(text, (now) => {
 watch(() => props.wrap, () => view.dispatch({ effects: wraps.reconfigure(wrapping()) }))
 watch(() => props.readonly, () => view.dispatch({ effects: locks.reconfigure(locking()) }))
 onBeforeUnmount(() => view?.destroy())
-defineExpose({ find: () => openSearchPanel(view), goTo: () => gotoLine(view) })
+// Also in the fields of the search. The browser would save the page.
+function keys(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
+  e.preventDefault()
+  emit('save')
+}
+defineExpose({ focus: () => view.focus(), find: () => openSearchPanel(view), goTo: () => gotoLine(view) })
 </script>
 <template>
-  <div ref="box" class="codeEditor"></div>
+  <div ref="box" class="codeEditor" @keydown="keys"></div>
 </template>

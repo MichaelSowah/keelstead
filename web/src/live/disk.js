@@ -335,9 +335,10 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
       if (typeof text === 'string') file.versions = [lines(text)]
     } catch { /* Only the button is missing then. */ }
   }
-  // A text field has only \n. A file with \r\n in every line keeps it.
-  const lines = (text) => text.replace(/\r\n/g, '\n')
+  // The editor ends a line with \n. A file with \r\n in every line keeps it, and
+  // in a mixed file each \r stays where it is.
   const windows = (text) => /\r\n/.test(text) && !/(^|[^\r])\n/.test(text)
+  const lines = (text) => windows(text) ? text.replace(/\r\n/g, '\n') : text
 
   const fm = reactive({
     get items() { return m.items },
@@ -568,7 +569,16 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
         if (!/^image\/(png|jpeg|gif|webp)$/.test(x.picture) || item.size > m.maxFile) return fm.download(item)
         blob = new Blob(await bytesOf(item, session.signal), { type: x.picture })
       }
-      if (!here(site) || modal.value || openFile.value) return
+      if (!here(site) || modal.value) return
+      if (openFile.value) {
+        // One that is not saved can wait on another site.
+        const { title, of, site: other } = openFile.value
+        if (other !== site) confirm('Discard unsaved edits?', 'Your text in ' + title + ' of ' + of + ' is not saved.', 'Discard', () => {
+          openFile.value = null
+          void fm.inspect(f, edit)
+        })
+        return
+      }
       const file = reactive({ ...item, kind: text === null ? 'image' : 'text', body: text === null ? '' : lines(text), versions: [], blob })
       const locked = !!fm.busy || fm.locked(f)
       let wide = text !== null && windows(text), newer
@@ -580,15 +590,16 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
         Object.assign(file, same && now.item, { body: content, versions: [old] })
       }
       open({
-        kind: file.kind === 'text' ? 'text' : 'inspect', site, title: f.name, file, locked, original: file.body, editing: !locked, values: { content: file.body },
+        kind: file.kind === 'text' ? 'text' : 'inspect', site, of: curr.value.name, title: f.name, file, locked, original: file.body, editing: !locked, values: { content: file.body },
         reload(form) {
           Object.assign(file, newer.item)
           wide = newer.wide
+          newer = undefined
           Object.assign(form, { draft: form.values.content, original: file.body, conflict: false, error: '' })
           form.values.content = file.body
         },
         async save({ content, asCopy, again }) {
-          if (content === file.body && !asCopy) return { saved: true }
+          if (content === file.body && !asCopy && !newer) return { saved: true }
           const blob = new Blob([wide ? content.replace(/\n/g, '\r\n') : content])
           if (blob.size > m.maxText) return { error: 'Edit up to 1 MB of text.' }
           const signal = AbortSignal.any([session.signal, AbortSignal.timeout(180000)])
@@ -600,18 +611,22 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
             if (!asCopy) await kept(content)
             return { saved: true }
           } catch (e) {
-            if (e.code !== 'file_changed') return { error: diskProblem(e) + ' Your edits are still here.' }
+            if (e.code !== 'file_changed') return { error: diskProblem(e) + ' Your edits are still here.', gone: e.code === 'not_found' && !asCopy }
             const now = await c.diskRequest('open', site, signal, { id: file.id })
             if (!validItem(now.item) || typeof now.text !== 'string') return { error: 'This file was replaced by one that cannot be edited here. Your edits are still here.' }
             // The answer to an earlier save can be lost.
             if (lines(now.text) === content) {
               void done('Saved ' + file.name)
+              wide = windows(now.text)
+              newer = undefined
               kept(content, now)
               return { saved: true }
             }
             // The text is the one that this page knows, so nobody's work is lost.
             if (lines(now.text) === file.body && !again) {
               file.version = now.item.version
+              wide = windows(now.text)
+              newer = undefined
               return this.save({ content, again: true })
             }
             newer = { item: { ...now.item, body: lines(now.text) }, wide: windows(now.text) }

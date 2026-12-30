@@ -564,6 +564,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }
   }
   const shown = (id) => s.sites.find((a) => a.id === id)
+  // The text is on the screen, so a question about it is seen.
+  const fileShown = () => route.name === 'site' && route.params.id === openFile.value?.site && s.area === 'site' && s.page === 'Files & SSH' && !fsUI.picking
   let parked = null
 
   watch(
@@ -581,7 +583,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       // A text that was not saved when the session ended is there again.
-      if (!s.login && parked) { openFile.value ??= parked; parked = null }
+      if (!s.login && parked) {
+        openFile.value ??= parked
+        parked = null
+        if (!fileShown()) note('Your text in ' + openFile.value.title + ' is not saved. It is still open in Files of ' + openFile.value.of + '.')
+      }
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
@@ -1207,9 +1213,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
   watch(() => route.fullPath, sync)
-  // A text that is not saved asks before another page opens.
+  // A text that is not saved asks before another page opens. The question needs
+  // the text on the screen. Anywhere else it only waits.
   router.beforeEach((to, from) => {
-    if (to.fullPath === from.fullPath || s.login || !unsaved()) return
+    if (to.fullPath === from.fullPath || s.login || !unsaved() || !fileShown()) return
     leaveFile(() => router.push(to.fullPath))
     return false
   })
@@ -1306,7 +1313,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     rollback: site => application('rollback', site),
     go,
     login,
-    logout: () => c.logout(),
+    logout: () => fileShown() ? leaveFile(() => c.logout()) : c.logout(),
     loadMoreSites: c.moreSites,
     pageMigrations(a, n, size) {
       c.pageMigrations(a.id, n, size, page => {
