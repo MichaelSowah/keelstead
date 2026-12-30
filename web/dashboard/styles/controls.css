@@ -667,6 +667,15 @@
 .ksModal:has(.applicationFlow) {
   max-width: min(600px, 94vw);
 }
+/* A file takes the window. Only its text scrolls. */
+.ksModal:has(.editor) {
+  max-width: min(1400px, 96vw);
+  max-height: 96dvh;
+}
+.ksModal .editor textarea {
+  height: calc(96dvh - 250px);
+  min-height: 260px;
+}
 .ksModal:has(.types) {
   max-width: min(704px, 94vw);
 }
