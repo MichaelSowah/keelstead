@@ -125,7 +125,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-launch", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-launch", "stage-root", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -137,7 +137,7 @@ func TestApprovedRequirements(t *testing.T) {
 		}
 	}
 	// v0.5.1, row 88: another start command is an own command.
-	for _, op := range []string{"update", "stage-launch"} {
+	for _, op := range []string{"update", "stage-launch", "stage-root"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, StartChange: NewStart("node a.js", "node b.js")}), " "); got != "password" {
 			t.Errorf("another start command with %s asks for %q", op, got)
 		}

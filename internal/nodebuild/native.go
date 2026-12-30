@@ -80,6 +80,7 @@ func (b *Build) Foreign(ctx context.Context, server Server) ([]Foreign, error) {
 		fits    bool
 	}
 	groups := map[string]*group{}
+	elsewhere := map[string]bool{} // By the folder of a package.
 	for _, e := range b.list.Entries {
 		if e.Kind != "" || path.Ext(e.Path) != ".node" {
 			continue
@@ -91,8 +92,15 @@ func (b *Build) Foreign(ctx context.Context, server Server) ([]Foreign, error) {
 		name, split := family(pkg)
 		if pkg == "" {
 			name = path.Dir(e.Path) // The project's own compiled part.
-		} else if !split && b.elsewhere(dir) {
-			continue
+		} else if !split {
+			skip, known := elsewhere[dir]
+			if !known {
+				skip = b.elsewhere(dir)
+				elsewhere[dir] = skip
+			}
+			if skip {
+				continue
+			}
 		}
 		systems, err := b.system(e.Path, server)
 		if errors.Is(err, errNoProgram) {

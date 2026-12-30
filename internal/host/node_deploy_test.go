@@ -422,3 +422,28 @@ func TestNodeSettingsKeepTheFiles(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// The command is the same, but it starts another file.
+func TestNodeStagingFolderNeedsThePassword(t *testing.T) {
+	x := newNodeDeployLab(t)
+	c := x.nodeZip(t, build("two", map[string]string{"api/server.js": ""}), management.CheckInput{})
+	if out := x.update(t, management.Selection{Prepared: c.ID}); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	st := x.staged(t)
+	_, digest, _ := strings.Cut(x.now().Active.Image, "@")
+	st = applyDeployment(t, x.SiteManager, st, "stage-launch", management.Selection{Digest: digest})
+	st = applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	p, _, err := x.ManagementDeployment(t.Context(), st.ID, "stage-root", management.Selection{Folder: choose("api")})
+	must(t, err)
+	if want := (management.StartChange{Current: "node server.js in /app", Next: "node server.js in /app/api"}); p.StartChange == nil || *p.StartChange != want || !slices.Equal(management.Requires(p), []string{"password"}) {
+		t.Fatalf("%+v %+v", p.StartChange, p)
+	}
+	st = applyDeployment(t, x.SiteManager, st, "stage-root", management.Selection{Folder: choose("api")})
+	applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	p, _, err = x.ManagementDeployment(t.Context(), x.now().ID, "stage-promote", management.Selection{})
+	must(t, err)
+	if p.StartChange == nil || p.StartChange.Next != "node server.js in /app/api" {
+		t.Fatalf("%+v", p.StartChange)
+	}
+}
