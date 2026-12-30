@@ -187,3 +187,26 @@ func TestStaticUpdateStopped(t *testing.T) {
 		t.Fatalf("%+v %v", s, err)
 	}
 }
+
+// Another repository or folder for a static site needs only the password, and
+// the site itself stays as it is.
+func TestStaticSource(t *testing.T) {
+	x := newStaticCheckLab(t)
+	s := x.setUp(t, "one.test", viteProject)
+	for _, source := range []site.Source{{Repository: "acme/site", Branch: "gh-pages"}, {Repository: "acme/site", Branch: "main", Folder: "docs"}} {
+		in := management.Selection{Source: &source}
+		p, _, err := x.ManagementDeployment(t.Context(), s.ID, management.SaveSource, in)
+		must(t, err)
+		if len(p.Requires) != 0 || *p.Source != source {
+			t.Fatalf("%+v", p)
+		}
+		if now := applyDeployment(t, x.SiteManager, s, management.SaveSource, in); now.Active != s.Active || now.Revision != s.Revision {
+			t.Fatalf("%+v", now)
+		}
+		page, err := x.ManagementFiles(t.Context(), s.ID)
+		must(t, err)
+		if page.Source.Repository != source.Repository || page.Source.Branch != source.Branch || page.Source.Folder != source.Folder {
+			t.Fatalf("%+v", page.Source)
+		}
+	}
+}

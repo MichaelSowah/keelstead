@@ -4,6 +4,7 @@
 package routing
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -11,8 +12,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -222,10 +225,11 @@ func TestCaddyChangedFiles(t *testing.T) {
 	}
 }
 
-// The guard works without a container behind it: nobody reaches a
-// file, or learns whether it exists, without access.
-func TestCaddyPrivateFiles(t *testing.T) {
-	l := newCaddyLab(t)
+// guarded starts the dashboard's listener with an agent that knows one good
+// cookie. ask sends a request to a listener of Caddy with any name.
+func (l *caddyLab) guarded() (ask func(address, host, cookie, path string) (*http.Response, string, error)) {
+	t := l.T
+	t.Helper()
 	l.policy = filepath.Join(t.TempDir(), "api.state")
 	require(t, os.WriteFile(l.policy, []byte(apiID), 0600))
 	base, err := Render(nil)
@@ -246,21 +250,37 @@ func TestCaddyPrivateFiles(t *testing.T) {
 	})}
 	go api.Serve(socket)
 	t.Cleanup(func() { api.Close() })
-	ask := func(cookie, path string) (*http.Response, string) {
+	return func(address, host, cookie, path string) (*http.Response, string, error) {
 		t.Helper()
-		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, "tcp", managementAddress)
+				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 			}}}
-		req, err := http.NewRequest("GET", "https://"+privateName+":9443"+path, nil)
+		req, err := http.NewRequest("GET", host+path, nil)
 		require(t, err)
 		req.Header.Set("Cookie", cookie)
-		var resp *http.Response
-		l.until(func() error { resp, err = client.Do(req); return err })
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
 		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
-		require(t, err)
-		return resp, string(body)
+		return resp, string(body), err
+	}
+}
+
+// The guard works without a container behind it: nobody reaches a
+// file, or learns whether it exists, without access.
+func TestCaddyPrivateFiles(t *testing.T) {
+	l := newCaddyLab(t)
+	send := l.guarded()
+	ask := func(cookie, path string) (resp *http.Response, body string) {
+		t.Helper()
+		l.until(func() (err error) {
+			resp, body, err = send(managementAddress, "https://"+privateName+":9443", cookie, path)
+			return err
+		})
+		return resp, body
 	}
 	version := func(revision int64, text string) site.Site {
 		s := l.published(revision, site.Static{Index: "index.html", Missing: site.MissingPage, Clean: true}, map[string]string{"index.html": text, "about.html": "about", "404.html": "own page"})
@@ -304,7 +324,219 @@ func TestCaddyPrivateFiles(t *testing.T) {
 			t.Fatal("opens for everyone:", path, resp.StatusCode)
 		}
 	}
+	// Nobody reaches the files under another name or on another port, not even
+	// with the cookie, and not under the name with another spelling.
+	good := management.PreviewCookie + "=good"
+	for _, v := range [][2]string{
+		{"127.0.0.1:443", "https://" + privateName}, {"127.0.0.1:443", "https://" + privateName + ":9443"}, {"127.0.0.1:80", "http://" + privateName}, {"127.0.0.1:80", "http://127.0.0.1"},
+		{"127.0.0.1:8080", "http://" + privateName}, {"127.0.0.1:8443", "https://" + privateName}, {"127.0.0.1:443", "https://files.test"},
+		{managementAddress, "https://127.0.0.1:9443"}, {managementAddress, "https://localhost:9443"}, {managementAddress, "https://files.test:9443"},
+		{managementAddress, "https://x." + privateName + ":9443"}, {managementAddress, "http://" + privateName + ":9443"},
+	} {
+		for _, cookie := range []string{"", good} {
+			for _, path := range []string{"/", "/about", "/about.html", "/index.html"} {
+				resp, body, err := send(v[0], v[1], cookie, path)
+				if err == nil && (body == "three" || body == "about" || resp.Header.Get("X-Keelstead-Revision") != "") {
+					t.Error("reached the files:", v, path, resp.StatusCode, body)
+				}
+			}
+		}
+	}
+	for _, host := range []string{strings.ToUpper(privateName), privateName + "."} {
+		if resp, body, err := send(managementAddress, "https://"+host+":9443", "", "/"); err == nil && (body == "three" || resp.Header.Get("X-Keelstead-Revision") != "") {
+			t.Error("reached the files:", host, resp.StatusCode, body)
+		}
+	}
+	// A stopped site answers nobody, and the guard still asks strangers.
+	stopped := s
+	stopped.Stopped = true
+	l.install([]site.Site{s}, []site.Site{stopped})
+	require(t, l.Verify(t.Context(), stopped))
+	for _, path := range []string{"/", "/about", "/nothing"} {
+		if resp, body := ask(good, path); resp.StatusCode != 503 || body != "" {
+			t.Fatal("stopped:", path, resp.StatusCode, body)
+		}
+		if resp, body := ask("", path); resp.StatusCode != 401 || body != "closed" {
+			t.Fatal("stopped, a stranger:", path, resp.StatusCode, body)
+		}
+	}
+	l.install([]site.Site{stopped}, []site.Site{s})
+	if resp, body := ask(good, "/"); resp.StatusCode != 200 || body != "three" {
+		t.Fatal("started again:", resp.StatusCode, body)
+	}
 	if l.loads != loads {
 		t.Fatal("a switch loaded the rules again")
+	}
+}
+
+// Stop answers 503 at every address, and Start brings the same version back.
+func TestCaddyStoppedFiles(t *testing.T) {
+	l := newCaddyLab(t)
+	s := l.published(1, site.Static{Index: "index.html", Missing: site.MissingPage, Clean: true}, map[string]string{"index.html": "start", "about.html": "about", "404.html": "own"})
+	l.install(nil, []site.Site{s})
+	l.until(func() error { return l.Verify(t.Context(), s) })
+	loads := l.loads
+	stopped := s
+	stopped.Stopped = true
+	for range 2 {
+		l.install([]site.Site{s}, []site.Site{stopped})
+		require(t, l.Verify(t.Context(), stopped))
+		for _, path := range []string{"/", "/about", "/about.html", "/nothing"} {
+			if resp, body := l.ask("GET", filesURL+path, nil); resp.StatusCode != 503 || body != "" {
+				t.Fatal("stopped:", path, resp.StatusCode, body)
+			}
+		}
+		l.install([]site.Site{stopped}, []site.Site{s})
+		require(t, l.Verify(t.Context(), s))
+		for path, want := range map[string]string{"/": "200 start", "/about": "200 about", "/nothing": "404 own"} {
+			if resp, body := l.ask("GET", filesURL+path, nil); fmt.Sprint(resp.StatusCode, " ", body) != want {
+				t.Fatal("started:", path, resp.StatusCode, body)
+			}
+		}
+	}
+	if l.loads != loads {
+		t.Fatal("reloads:", l.loads-loads)
+	}
+}
+
+// Addresses that somebody types wrongly or on purpose, for each choice.
+func TestCaddyMissingAddresses(t *testing.T) {
+	l := newCaddyLab(t)
+	files := map[string]string{"index.html": "start", "about.html": "about", "404.html": "own", "assets/app.js": "script", "docs/index.html": "docs"}
+	outside := []string{"/../manifest.json", "/%2e%2e/manifest.json", "/..%2f..%2fmanifest.json", "/assets/../../manifest.json", "/..%5cmanifest.json", "/%252e%252e/manifest.json", "/../../../../../etc/passwd"}
+	// The path stays as it is written, unlike with a browser.
+	raw := func(path string) (int, string) {
+		t.Helper()
+		conn, err := tls.Dial("tcp", "127.0.0.1:8443", &tls.Config{InsecureSkipVerify: true, ServerName: "files.test"})
+		require(t, err)
+		defer conn.Close()
+		fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: files.test:8443\r\nConnection: close\r\n\r\n", path)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require(t, err)
+		return resp.StatusCode, string(body)
+	}
+	var from []site.Site
+	for i, v := range []struct {
+		name          string
+		choices       site.Static
+		page, missing string // For what looks like a page, and like a file.
+	}{
+		{"own page", site.Static{Index: "index.html", Missing: site.MissingPage, Clean: true}, "404 own", "404 own"},
+		{"no page", site.Static{Index: "index.html", Clean: true}, "404 ", "404 "},
+		{"single page", site.Static{Index: "index.html", SPA: true, Clean: true}, "200 start", "404 "},
+	} {
+		s := l.published(int64(i+1), v.choices, files)
+		l.install(from, []site.Site{s})
+		from = []site.Site{s}
+		l.until(func() error { return l.Verify(t.Context(), s) })
+		get := func(path string) string {
+			status, body := raw(path)
+			return fmt.Sprint(status, " ", body)
+		}
+		for path, want := range map[string]string{
+			"/About": v.page, "/ABOUT": v.page, "/about/": v.page, "/nothing": v.page, "/nothing/": v.page, "/Docs/": v.page, "/orders/12/": v.page,
+			"/About.html": v.missing, "/ASSETS/APP.JS": v.missing, "/assets/App.js": v.missing, "/index.HTML": v.missing, "/assets/gone": v.missing,
+			"/about": "200 about", "/docs/": "200 docs", "/assets/app.js": "200 script", "/docs/../about": "200 about",
+		} {
+			if got := get(path); got != want {
+				t.Errorf("%s %s: %q, want %q", v.name, path, got, want)
+			}
+		}
+		// Caddy itself leads to a file whose address got one character too many.
+		if got := get("/assets/app.js/"); !strings.HasPrefix(got, "308") || !strings.Contains(got, `href="/assets/app.js"`) {
+			t.Errorf("%s: %q", v.name, got)
+		}
+		for _, path := range outside {
+			if got := get(path); got != v.page && got != v.missing && !strings.HasPrefix(got, "400") {
+				t.Errorf("%s %s: %q", v.name, path, got)
+			}
+		}
+	}
+}
+
+var linked = regexp.MustCompile(`(?:src|href)="(/[^"#?]*)`)
+
+// What real tools build, from the folder in KEELSTEAD_STATIC_BUILDS: every file
+// answers at its own address, every page without its ending, and everything that
+// a page asks for is there.
+func TestCaddyRealBuilds(t *testing.T) {
+	root := os.Getenv("KEELSTEAD_STATIC_BUILDS")
+	if root == "" {
+		t.Skip("needs the output of real tools")
+	}
+	l := newCaddyLab(t)
+	var from []site.Site
+	for i, v := range []struct {
+		name    string
+		choices site.Static
+		pages   []string
+		deep    string // What an address without a file answers.
+	}{
+		{"vite", site.Static{Index: "index.html", SPA: true, Clean: true}, []string{"/", "/orders/12"}, "200 index.html"},
+		{"next", site.Static{Index: "index.html", Missing: site.MissingPage, Clean: true}, []string{"/", "/about", "/blog/first", "/blog/second"}, "404 404.html"},
+		{"nuxt", site.Static{Index: "index.html", Missing: site.MissingPage, Clean: true}, []string{"/", "/about/"}, "404 404.html"},
+	} {
+		files := map[string]string{}
+		dir := filepath.Join(root, v.name)
+		require(t, filepath.WalkDir(dir, func(path string, e os.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				return err
+			}
+			rel, _ := filepath.Rel(dir, path)
+			data, err := os.ReadFile(path)
+			files[rel] = string(data)
+			return err
+		}))
+		s := l.published(int64(i+1), v.choices, files)
+		l.install(from, []site.Site{s})
+		from = []site.Site{s}
+		l.until(func() error { return l.Verify(t.Context(), s) })
+		for name, text := range files {
+			if resp, body := l.ask("GET", filesURL+"/"+(&url.URL{Path: name}).EscapedPath(), nil); resp.StatusCode != 200 || body != text {
+				t.Error(v.name, name, resp.StatusCode)
+			}
+			if page, ok := strings.CutSuffix(name, ".html"); ok && page != "index" && page != "404" && !strings.HasSuffix(page, "/index") {
+				if resp, body := l.ask("GET", filesURL+"/"+page, nil); resp.StatusCode != 200 || body != text {
+					t.Error(v.name, page, resp.StatusCode)
+				}
+			}
+		}
+		links := 0
+		for _, page := range v.pages {
+			resp, body := l.ask("GET", filesURL+page, nil)
+			if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+				t.Error(v.name, page, resp.StatusCode, resp.Header)
+			}
+			for _, link := range linked.FindAllStringSubmatch(body, -1) {
+				links++
+				resp, _ := l.ask("GET", filesURL+link[1], nil)
+				if next := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && next != "" {
+					base, err := url.Parse(filesURL + link[1])
+					require(t, err)
+					to, err := base.Parse(next)
+					require(t, err)
+					resp, _ = l.ask("GET", to.String(), nil)
+				}
+				if resp.StatusCode != 200 {
+					t.Error(v.name, page, "asks for", link[1], resp.StatusCode)
+				}
+			}
+		}
+		if links == 0 {
+			t.Error(v.name, "has no links")
+		}
+		var status int
+		var file string
+		fmt.Sscan(v.deep, &status, &file)
+		if resp, body := l.ask("GET", filesURL+"/nothing/here", nil); resp.StatusCode != status || body != files[file] {
+			t.Error(v.name, resp.StatusCode)
+		}
+		if resp, _ := l.ask("GET", filesURL+"/assets/gone.js", nil); resp.StatusCode != 404 {
+			t.Error(v.name, "a missing script:", resp.StatusCode)
+		}
+		t.Log(v.name, len(files), "files,", links, "links")
 	}
 }
