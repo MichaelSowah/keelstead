@@ -20,7 +20,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
       return m?.kind === 'deployment' && (m.runtime || m.action.startsWith('stage-') ||
         ['launch', 'activate', 'approve-repository', 'approve-origin'].includes(m.action))
     },
-    overlayComponent() { return this.longReview ? Slideover : Modal }
+    overlayComponent() { return this.longReview || this.modal?.kind === 'alerts' ? Slideover : Modal }
   }
 }
 </script>
@@ -40,7 +40,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
     :ui="{
       overlay: 'ksShade',
       content: [
-        'ksModal', longReview ? 'reviewSide' : '',
+        'ksModal', longReview ? 'reviewSide' : '', modal?.kind === 'alerts' ? 'sidePanel' : '',
         ['metric', 'inspect', 'code', 'diff'].includes(modal?.kind) ? 'wide' : ''
       ]
     }"
