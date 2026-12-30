@@ -29,6 +29,9 @@ func TestStaticStopAndStart(t *testing.T) {
 		if !stopped.Stopped || stopped.Revision != 1 || stopped.Active != s.Active || x.published(t, stopped, "assets/a.js") != "x" || online.Targets[domain] == "" || x.routes.file.Targets[domain] != "" {
 			t.Fatalf("%+v\n%s", stopped, x.routes.file.File)
 		}
+		if e, err := x.ManagementEnvironment(t.Context(), s.ID); err != nil || e.State != "stopped" {
+			t.Fatal(e.State, err)
+		}
 		must(t, x.Lifecycle(t.Context(), domain, "stop", 1)) // Again changes nothing.
 		// Nothing goes online on a stopped site.
 		in := chosen(x.zipped(t, s.ID, map[string]string{"index.html": "two"}))
