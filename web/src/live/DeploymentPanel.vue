@@ -108,7 +108,7 @@ function toggle(section) {
         </template>
         <template v-else>
           <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" :disabled="!!elsewhere" :title="elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
-          <small v-if="site.type === 2">Prepare static files on the server, then refresh to review the candidate.</small>
+          <UButton v-if="site.type === 2" variant="link" class="btn" disabled>Deploy update · Not connected yet</UButton>
           <UButton v-else variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
         </template>
       </div>

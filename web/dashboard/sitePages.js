@@ -10,7 +10,7 @@ export function siteTabs(site) {
     'Deployments',
     'Domains',
     ...(site?.container ? ['Database', 'Environment', 'Workers & Cron'] : []),
-    ...(site?.type === 4 ? [] : ['Files & SSH']),
+    ...(site?.type === 4 ? [] : [site?.type===2?'Files':'Files & SSH']),
     ...Object.keys(iconTabs)
   ]
 }
@@ -24,6 +24,8 @@ const moved = new Map([
 export const pageNamed = (name) => moved.get(name) || { page: name, part: '' }
 export const addressOf = (name) => addressPart(pageNamed(name).part || pageNamed(name).page)
 export function pageOf(address, site) {
+  // The existing file reader uses the same internal page and URL for both tabs.
+  if (site?.type===2 && ['files','files-ssh'].includes(address)) return {page:'Files & SSH',part:''}
   const old = [...moved.keys()].find((name) => addressPart(name) === address)
   if (old) return moved.get(old)
   return { page: sitePages(site).find((name) => addressPart(name) === address) || 'Overview', part: '' }

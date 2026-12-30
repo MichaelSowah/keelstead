@@ -8,6 +8,9 @@ export default {
   setup: useDashboard,
   data: () => ({ iconTabs }),
   computed: {
+    currentTab() {
+      return this.curr.type===2 && this.s.page==='Files & SSH'?'Files':this.s.page
+    },
     sides() {
       return siteSwitch(this.curr, this.s.page)
     },
@@ -63,18 +66,19 @@ export default {
     <slot v-if="!unread" name="actions">
       <div class="row">
         <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
-        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
+        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" :title="s.live && curr.type===2 && !curr.project?'Not connected yet':off('deploy').title" @click="deploy(curr)">
           <Icon name="rocket" />
-          Deploy
+          Deploy{{s.live && curr.type===2 && !curr.project?' · Not connected yet':''}}
         </UButton>
       </div>
     </slot>
   </div>
-  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
+  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="currentTab" @change="go($event==='Files'?'Files & SSH':$event, tabTarget(curr, s.page))" />
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>
-      <h2>{{ s.page }}</h2>
-      <p v-if="description">{{ description }}</p>
+      <h2>{{ currentTab }}</h2>
+      <p v-if="currentTab==='Files'">Browse the published files.</p>
+      <p v-else-if="description">{{ description }}</p>
     </div>
     <UButton
       v-if="s.page === 'Backups' && !unread" variant="link" color="neutral" class="primary"

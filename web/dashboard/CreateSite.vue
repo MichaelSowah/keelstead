@@ -1,5 +1,7 @@
 <script setup>
 import { newNodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
+import StaticFolder from './StaticFolder.vue'
+import { publicFolder } from './staticSite.js'
 import NodeStart from './NodeStart.vue'
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
@@ -27,8 +29,20 @@ watch(()=>f.value.type,type=>{
 },{immediate:true,flush:'post'})
 const node = computed(() => f.value.type === 5)
 const entry = computed(() => node.value ? startFile(f.value.startCommand) : undefined)
-const project=computed(()=>[0,5].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
-const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root,project.value.result.folders,entry.value)) || (node.value && (nodeCommandError(f.value.startCommand,project.value.result) || f.value.vars.some(v=>reservedNodeName(v.name))))))
+const project=computed(()=>[0,2,5].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
+const unavailableType = type => s.live && ((type===5 && !flow.nodeReady) || (type===2 && !flow.staticReady))
+const checkNote = computed(() => {
+  const p = project.value
+  if (!p || p.locked) return ''
+  if (!p.result) return 'Check files before creating the site.'
+  if (f.value.type === 2) return publicFolder(f.value, p.result) ? '' : 'Choose a public folder.'
+  if (f.value.folders.some(r => folderProblem(r,f.value.folders,f.value.root,p.result.folders,entry.value)))
+    return 'Check writable folders in Advanced settings.'
+  if (node.value && f.value.vars.some(v => reservedNodeName(v.name))) return newNodeHint
+  return ''
+})
+const needCheck = computed(() => !!(checkNote.value || project.value?.locked ||
+  (node.value && project.value && nodeCommandError(f.value.startCommand,project.value.result))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
@@ -66,7 +80,7 @@ function importVariables({rows,connect}){
 }
 function switchSource(value){
  if(value!==f.value.source&&flow.project){
-   if(node.value)flow.project.cancelUpload()
+   if(node.value||f.value.type===2)flow.project.cancelUpload()
    else flow.project.reset()
  }
  if(node.value && value!==f.value.source) f.value.memory=value==='image'?256:512
@@ -186,12 +200,12 @@ async function submit(event) {
         :key="name"
         variant="link"
         color="neutral"
-        :disabled="s.live && type===5 && !flow.nodeReady" @click="flow.choose(name)"
+        :disabled="unavailableType(type)" @click="flow.choose(name)"
       >
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ s.live && type===5 && !flow.nodeReady ? flow.nodeNote || "Not connected yet" : description }}</small></span
+          ><small>{{ unavailableType(type) ? type===5 && flow.nodeNote || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>
@@ -225,6 +239,7 @@ async function submit(event) {
               {{ sources[key] }}{{s.live&&!flow.project&&f.type===0&&key!=='image'?' · Not connected yet':''}}
             </UButton>
           </div>
+          <p v-if="f.type===2 && f.source==='git'" class="taskHint">For finished files, such as a gh-pages branch. A project that must be built needs CI.</p>
           <p v-if="node" class="taskHint">Send the finished build. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
           <template v-if="project">
@@ -233,6 +248,7 @@ async function submit(event) {
               <code>zip -qr ../release.zip . -x ".git/*" ".env*" ".npmrc"</code>
             </details>
             <ProjectFiles :form="f" :model="project" @check="project.check" @stop="project.stop" @reset="project.reset" @upload="project.send" @cancel-upload="project.cancelUpload" @add-token="s.projects?.open" @add-variables="addVariables"/>
+            <StaticFolder v-if="f.type===2" :form="f" :result="project.result"/>
             <slot v-if="f.source==='git'" name="repositories"/>
           </template>
           <template v-else-if="f.source === 'git'">
@@ -305,8 +321,8 @@ async function submit(event) {
             <span>Temporary address</span>
             <strong>{{ f.previewAddress || 'Getting an address…' }}</strong>
             <small
-              >Add your domain when you choose <b>Put online</b>. A private site can still send mail and
-              contact external services.<template v-if="!flow.connected"> This preview uses local data only.</template></small
+              >Add your domain when you choose <b>Put online</b>.<template v-if="f.type!==2"> A private site can still send mail and
+              contact external services.</template><template v-if="!flow.connected"> This preview uses local data only.</template></small
             >
           </div>
           <template v-else>
@@ -428,7 +444,7 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders v-if="project && container" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -466,7 +482,7 @@ async function submit(event) {
               <small v-if="!flow.connected">Use a test key in this preview.</small>
             </label>
           </template>
-          <div v-if="f.type !== 4" class="formgrid">
+          <div v-if="container" class="formgrid">
             <label
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
               <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
@@ -513,7 +529,6 @@ async function submit(event) {
             </template>
           </div>
           <UCheckbox v-if="laravel" v-model="f.scheduler" label="Run the Laravel scheduler" />
-          <UCheckbox v-if="f.type === 2" v-model="f.spa" label="Serve index.html for unknown paths" />
           <UCheckbox v-model="f.daily" label="Back up daily at 02:00 UTC" />
         </details>
       </div>
@@ -532,6 +547,7 @@ async function submit(event) {
             <dt>Runtime</dt>
             <dd>{{ kind }} {{ !project&&(flow.connected||[0,5].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
+          <div v-if="f.type===2"><dt>Public folder</dt><dd>{{f.root || "Choose a folder"}}</dd></div>
           <div v-if="node && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>
           <div v-if="f.type === 0">
             <dt>Build preset</dt>
@@ -562,7 +578,7 @@ async function submit(event) {
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
-        <p v-if="needCheck&&!project.locked&&(!node||!project.result||(!nodeCommandError(f.startCommand,project.result)&&!f.vars.some(v=>reservedNodeName(v.name))))" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
+        <p v-if="checkNote" role="status">{{checkNote}}</p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>

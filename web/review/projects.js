@@ -1,4 +1,4 @@
-import { nodeBuild } from './builds.js'
+import { nodeBuild, staticBuild } from './builds.js'
 import { versions as engines } from '../dashboard/data.js'
 import {directories} from './directory.js'
 import { reactive } from 'vue'
@@ -54,8 +54,8 @@ function refusal(code, owner) {
   }
 }
 export const discover = () => line('php artisan package:discover')
-export const commits = (repo) =>
-  ['Add gift cards', 'Fix the total in the cart'].map((message, i) => {
+export const commits = (repo, type) =>
+  (type===2?['Publish new gallery','Update navigation']:['Add gift cards', 'Fix the total in the cart']).map((message, i) => {
     const shortId = i ? 'a07b1ac' : 'ca41feb',
       id = shortId.padEnd(40, '0')
     return {
@@ -77,7 +77,7 @@ export function preparation(s, form, site, same = false) {
     addVariables(names) {
       s.projects.addVariables(site, names)
     },
-    commits: site ? commits(form.repository) : [],
+    commits: site ? commits(form.repository,form.type) : [],
     checked: new Date(Date.now() - 240000).toISOString(),
     get privateMissing() {
       return (
@@ -132,7 +132,7 @@ export function preparation(s, form, site, same = false) {
       m.refreshing = true
       m.reset()
       setTimeout(() => {
-        m.commits = s.projects.noChanges ? [] : commits(form.repository)
+        m.commits = s.projects.noChanges ? [] : commits(form.repository,form.type)
         form.commit = m.commits[0]?.id || ''
         m.checked = new Date().toISOString()
         m.refreshing = false
@@ -162,8 +162,12 @@ export function preparation(s, form, site, same = false) {
         const commit = same
           ? site.releases[0].commit
           : form.source === 'git'
-            ? m.commits.find((c) => c.id === form.commit) || commits(form.repository)[0]
+            ? m.commits.find((c) => c.id === form.commit) || commits(form.repository,form.type)[0]
             : null
+        if ((site?.type ?? form.type) === 2) {
+          Object.assign(m,staticBuild(form,commit,s.projects.warnings))
+          return
+        }
         const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
@@ -248,8 +252,9 @@ function folders(a) {
   return state
 }
 export function initProject(a, s) {
-  if ((!a.php && a.type!==5) || a.project || !['files', 'git'].includes(a.sourceKind)) return
+  if ((!a.php && ![2,5].includes(a.type)) || a.project || !['files', 'git'].includes(a.sourceKind)) return
   const form = a.initialSource || {
+    type:a.type,
     source: a.sourceKind,
     repository: repositoryName(a.repo.Repository),
     branch: a.repo.Branch,
@@ -258,7 +263,7 @@ export function initProject(a, s) {
   const rows = a.initialFolders || (a.php ? laravelFolders() : [])
   if (!a.initialFolders && rows.length) rows[0].bytes = 178 * 1048576
   a.project = { ...form, folders: rows }
-  const history = commits(form.repository)
+  const history = commits(form.repository,form.type)
   a.releases.forEach((r, i) =>
     Object.assign(r, {
       commit: i ? history[1] : a.initialCommit || { ...history[1], shortId: '34da00a' },
@@ -272,6 +277,26 @@ export function initProject(a, s) {
     edit() {
       this.done = this.error = ''
     }
+  }
+  if (a.type===2) {
+    a.ops.staticSettings = {
+      get current(){return a.staticConfig},
+      reset(){this.done=this.error=''},
+      save(data) {
+        const rev=a.rev
+        pending(this,()=>{
+          if (a.rev!==rev || s.flow.deploying(a)) return this.error='This site changed. Review your settings again.'
+          a.staticConfig={...a.staticConfig,...data}
+          s.projects.activateStatic(a)
+          this.done='Runtime settings saved in r'+a.rev+'.'
+        })
+      }
+    }
+    a.releases.forEach((r,i)=>{
+      r.kept=true
+      r.staticConfig = i ? {...a.staticConfig,digest:'old-'+r.rev} : a.staticConfig
+    })
+    return
   }
   a.ops.folders = folders(a)
   if (a.id === 101) a.newerImage = { from: '8.4.9', to: '8.4.10' }
@@ -296,6 +321,7 @@ export function initProject(a, s) {
 export function projects(s, { go, clone, activate, job }) {
   const versions = new Map()
   const p = reactive({
+    activateStatic(a){activate(a,'Changed static settings')},
     activateStart(a){activate(a,'Changed start command')},
     github: [],
     composer: [],
