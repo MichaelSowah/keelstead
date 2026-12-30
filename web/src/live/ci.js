@@ -22,6 +22,11 @@ const unknown = {
 }
 const lostAnswer = 'Could not confirm this change. Refresh to see what is saved.'
 const stale = 'Could not read the CI settings again. What you see can be old.'
+// The same workflow with another list of what the site gets. Only its own lines
+// change. Without such a list there is nothing to change.
+const packLines = /(\n  PACK: \|\n)(?: {4}.*\n)+/
+const preview = ({ workflow }) => packLines.test(workflow)
+  ? { previewWorkflow: (paths) => workflow.replace(packLines, (_, head) => head + paths.map((name) => '    ' + name + '\n').join('')) } : {}
 // A key from before the list has no name.
 const rows = (keys, site, manual) => keys.map((k) => ({ ...k, siteId: site.id, siteName: site.name, name: k.name || 'Key ' + k.fingerprint.slice(7, 15), manual: !!manual?.has(k.id) }))
 const lockOf = async (needs, signal) => {
@@ -68,9 +73,12 @@ export function siteCi({ s, c, curr, change, read }) {
     const lock = await lockOf(x.reason === 'upgrade_needed', signal)
     if (!open || models.get(id) !== open) return
     const { m, manual, site } = open
+    // The same list stays the same object. The page would forget what was typed.
+    const pack = JSON.stringify(m.pack) === JSON.stringify(x.pack) ? m.pack : x.pack
     Object.assign(m, {
+      previewWorkflow: undefined, ...(pack && preview(x)), pack,
       kind: x.kind, host: x.host, port: x.port, values: x.values, workflow: x.workflow, workflowPath: x.workflowPath, workflowReason: x.workflowReason || '',
-      environment: x.environment || '', repository: x.repository, branch: asText(x.branch), files: x.files || [], runCommands: x.runCommands, noBackup: x.noBackup || '',
+      environment: x.environment || '', repository: x.repository && { ...x.repository, ...(pack && preview(x.repository)) }, branch: asText(x.branch), files: x.files || [], runCommands: x.runCommands, noBackup: x.noBackup || '',
       last: x.last ? pushView(x.last) : null, lastUse: x.lastUse || '', reason: x.reason || '', ssh: x.ssh || '',
       keys: rows(x.keys, site, manual), loading: false, unread: false, stale: '', ...lock
     })

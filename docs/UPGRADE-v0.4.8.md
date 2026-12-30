@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.7 to v0.4.8
 
-> v0.4.8 is in work and not released. The upgrade and the way back were tried on 30 December 2026 on a local ARM64 server with a test build. The upgrade then ran on a public AMD64 server with v0.4.8-rc.3 the same day. The way back has not run on a public server.
+> [v0.4.8](milestones/v0.4.8.md#package-identity) was released on 30 December 2026. The upgrade and the way back were tried on 30 December 2026 on a local ARM64 server with a test build. The upgrade then ran on a public AMD64 server with v0.4.8-rc.3 the same day. The way back has not run on a public server. Keelstead has no stable public release yet.
 
 **Only the programs change.** The inventory stays at schema 35 and the queue at schema 7, so you can return to v0.4.7. A server on inventory 34 or older can run v0.4.8 too, and upgrades its inventory with the [v0.4.7 guide](UPGRADE-v0.4.7.md) when you are ready.
 

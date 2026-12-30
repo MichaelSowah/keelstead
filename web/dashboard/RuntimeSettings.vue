@@ -1,12 +1,13 @@
 <script setup>
 import LockNotice from './LockNotice.vue'
+import NodeRuntime from './NodeRuntime.vue'
 import PhpSettings from './PhpSettings.vue'
 import {phpLabels, memoryLine, phpValues} from './php.js'
 import { ref, computed, watch } from 'vue'
 import { followRows, neverOnline, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
   rows: Object,project:Object,version:String,
-  php: Boolean, phpModel:Object,
+  node: Boolean, start: Object, sample:Boolean, php: Boolean, phpModel:Object,
   workers: Array,
   scheduler: Boolean,
   variables: Boolean,
@@ -18,7 +19,7 @@ const props = defineProps({
   blocked: String,
   extra: Array
 })
-const emit = defineEmits(['save', 'edit','version','savePhp','editPhp','routing'])
+const emit = defineEmits(['saveStart','resetStart','save', 'edit','version','savePhp','editPhp','routing'])
 const editingPhp=ref(false)
 const estimate=computed(()=>props.phpModel?.rows&&draft.value&&changed.value.includes('memory')?memoryLine(props.phpModel,phpValues(props.phpModel.rows),Number(draft.value.memory)):null)
 const draft = ref(null)
@@ -92,6 +93,8 @@ function save(restart) {
           <dt>Engine</dt>
           <dd>FrankenPHP</dd>
         </div>
+        <NodeRuntime v-if="node" :project="project" :version="version" :state="start" :blocked="!!(draft||blocked||busy)"
+          :sample="sample" @version="emit('version')" @reset="emit('resetStart')" @save="emit('saveStart',$event)" />
         <div v-for="(row, k) in rows" :key="k">
           <dt>
             {{ runtimeLabels[k]

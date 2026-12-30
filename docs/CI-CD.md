@@ -116,6 +116,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | The workflow | `branch_name` in `workflowReason` | The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys. | None |
 | The workflow | `pack_names` in `workflowReason` | The version online has too many files at its top, or names that a workflow cannot use safely. Put them in folders and deploy it once from the dashboard. | None |
+| The workflow | `node_version` in `workflowReason` | This release of Keelstead has no build image for the Node.js version of the site. Choose a newer Node.js in Settings. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
 
 **The last push.** The page shows when CI deployed last, the name of the key, the commit that CI reported, and how it ended. A key keeps its name here after it is removed, and one that was installed by hand has none. If a push stopped, it gives the sentence that CI got and the exact reason, for example which file of the archive cannot be used. **Deployments** shows the same: a push that became a job stands there with its stages and commands, like every other job, and also in **Activity** with the source **CI**. A push that was refused before stands beside **Set up CI**.
@@ -153,7 +154,7 @@ The commit is what the workflow says. The dashboard shows it as *reported by CI*
 
 On every push to the branch it does this:
 
-1. **Installs the packages** with the program of your lock file: npm for `package-lock.json`, pnpm for `pnpm-lock.yaml` and Yarn for `yarn.lock`. Without a lock file, or with those of two programs, it stops. pnpm and Yarn come in the version that `packageManager` in `package.json` names, otherwise in one that Corepack knows. A pnpm or Yarn project should name it.
+1. **Installs the packages** with the program of your lock file: npm for `package-lock.json`, pnpm for `pnpm-lock.yaml` and Yarn for `yarn.lock`. Without a lock file, or with those of two programs, it stops. pnpm and Yarn come in the version that `packageManager` in `package.json` names, otherwise in one that Corepack knows. A pnpm or Yarn project should name it. A site that needs `node_modules` must get that folder from Yarn: if your project has none, add the line `nodeLinker: node-modules` to `.yarnrc.yml`, run `yarn install` and commit both files.
 2. **Runs `build`,** then `test` in a copy. A missing script is named and left out, and so is the `test` that `npm init` writes.
 3. **Removes the packages for development,** if `node_modules` is sent.
 4. **Packs what the list `PACK` names** and sends it.

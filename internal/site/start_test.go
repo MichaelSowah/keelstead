@@ -5,6 +5,7 @@ package site
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +29,12 @@ func TestParseStart(t *testing.T) {
 		"/bin/bash start.sh":                  StartShell,
 		"/usr/bin/env node server.js":         StartShell,
 		"node --title x --run start":          StartPackage, "node -C x --run start": StartPackage, "node -r ./a.js --run start": StartPackage,
-		"node --run start":                              StartPackage,
+		"node --run start":                        StartPackage,
+		"node --import file:///app/a.mjs main.js": StartAddress, "node --import=./d%61ta/x.mjs main.js": StartAddress, "node --title x --loader ./a.mjs?b main.js": StartAddress,
+		"node --import data:text/javascript,1 main.js": StartAddress, "node -r 'a\\b' main.js": StartAddress, "node --experimental_loader=./a#b main.js": StartAddress,
+		"node --entry-url ./a.mjs": StartAddress, "node --inspect --entry_url ./a.mjs": StartAddress,
+		"node --import node:test --import tsx main.js": nil, "node main.js --import file:///uploads/a.mjs": nil, "node --unknown main.js --import data:x": nil, "node --title a:b%20 main.js": nil,
+		"node --title a.js --import data:x main.js": StartAddress, "node --env-file a.js --import data:x main.js": StartAddress, "node --title a.js --run start": StartPackage,
 		"nodejs --no-warnings --run=start":              StartPackage,
 		"node server.js --run":                          nil,          // An option of the program.
 		"node -e \"" + strings.Repeat("'", 2000) + "\"": StartInvalid, // Too long once it is written out.
@@ -98,9 +104,17 @@ func TestStartFolders(t *testing.T) {
 		{"/app/../tmp/server", "", "data", FoldersStart},
 		{"node -r /tmp/a.js main.js", "", "data", FoldersStart},
 		{"node .", "api", "api/build", FoldersUnclear},
-		{"node --title app dist/main.js", "", "dist", FoldersUnclear},
-		{"node -C production dist/main.js", "", "dist", FoldersUnclear},
-		{"node --import file:///app/hooks/a.mjs main.js", "", "hooks", FoldersUnclear},
+		{"node --title app dist/main.js", "", "dist", FoldersStart},
+		{"node -C production dist/main.js", "", "data", nil},
+		{"node --inspect --watch dist/main.js", "", "dist", FoldersStart},
+		{"node -r /proc/self/cwd/data/a.js main.js", "", "data", FoldersStart},
+		{"node -r /dev/shm/a.js main.js", "", "data", FoldersStart},
+		{"node --cpu-prof-name app dist/main.js", "", "dist", FoldersStart},
+		{"node --experimental-sqlite --cpu-prof-name app dist/main.js", "", "data", nil},
+		{"node -- dist/main.js", "", "dist", FoldersStart},
+		{"node --not-an-option dist/main.js", "", "data", FoldersUnclear},
+		{"node --test-reporter ./a.js main.js", "", "data", FoldersUnclear},
+		{"node --import node:test main.js", "", "hooks", FoldersUnclear},
 		{"node --experimental-default-config-file main.js", "", "data", FoldersUnclear},
 		{"node .", "", "build", FoldersUnclear},
 		{"node /app", "api", "build", FoldersUnclear},
@@ -226,15 +240,30 @@ func TestUnclearStartNamesUploads(t *testing.T) {
 		"node --title app /uploads/a.js":                       FoldersStart,
 		"node --title app main.js -r /uploads/a.js":            nil,
 		"node -C dev --experimental_loader ../uploads/a.mjs .": FoldersStart,
-		"node --import file:///uploads/a.mjs main.js":          FoldersStart,
-		"node --import file:///uplo%61ds/a.mjs main.js":        FoldersStart,
-		"node --diagnostic-dir /uploads/reports main.js":       nil,
-		"node --title app -- /uploads/a.js x":                  FoldersStart,
-		"node --title app -r /tmp/a.js main.js":                FoldersStart,
-		"node --title app main.js --data /uploads":             nil,
-		"node . /uploads": nil,
-		"node -r":         nil,
-		"node":            nil,
+		"node --inspect /uploads/a.js x":                       FoldersStart,
+		"node --watch /uploads/a.js x":                         FoldersStart,
+		"node --unknown /uploads/a.js x":                       FoldersStart,
+		"node --unknown main.js /uploads/a.js":                 nil,
+		// A value can look like the program.
+		"node --trace-event-categories a.js /uploads/a.js":         FoldersStart,
+		"node --trace-event-categories a.js -r /uploads/a.js b.js": FoldersStart,
+		"node --title a.js main.js /uploads/a.js":                  nil,
+		"node --test-global-setup /uploads/a.js main.js":           FoldersStart,
+		"node -e a.js -r /uploads/a.js":                            FoldersStart,
+		"node --unknown main /uploads/a":                           FoldersStart, // Which one is the file?
+		"node --unknown v --other /uploads/a.js":                   FoldersStart,
+		"node --unknown main.js --data /uploads/a.js":              nil,
+		"node -r /proc/self/root/uploads/a.js main.js":             FoldersStart,
+		"node --title app -r /proc/1/cwd/a.js main.js":             FoldersStart,
+		"node --redirect-warnings /uploads/log main.js":            nil,
+		"/usr/bin/tini node main.js":                               nil,
+		"node --diagnostic-dir /uploads/reports main.js":           nil,
+		"node --title app -- /uploads/a.js x":                      FoldersStart,
+		"node --title app -r /tmp/a.js main.js":                    FoldersStart,
+		"node --title app main.js --data /uploads":                 nil,
+		"node . /uploads":                                          nil,
+		"node -r":                                                  nil,
+		"node":                                                     nil,
 	} {
 		words, err := ParseStart(line)
 		if err != nil {
@@ -243,6 +272,52 @@ func TestUnclearStartNamesUploads(t *testing.T) {
 		if err := ValidStartFolders(nil, words, "/app"); err != want {
 			t.Errorf("%s: %v, want %v", line, err, want)
 		}
+	}
+}
+
+// Node.js in our images names its options itself. Only a word that is no value
+// is the program.
+func TestStartKnowsEveryOption(t *testing.T) {
+	raw, err := os.ReadFile("testdata/node-options.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bases, err := os.ReadFile("../../packaging/node/bases.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := 0
+	// They change what the other words mean, or read more than a file by name.
+	special := strings.Fields("--run --eval -e --print -p -pe --entry-url --build-snapshot --check -c --test --bench --interactive -i --prof-process --completion-bash " +
+		"--help -h --version -v --v8-options --experimental-default-config-file")
+	for _, line := range strings.Split(string(raw), "\n") {
+		words := strings.Fields(line)
+		if len(words) < 2 {
+			continue
+		}
+		if version, ok := strings.CutPrefix(words[1], "v"); words[0] == "#" && ok && strings.Count(version, ".") == 2 {
+			if versions++; !strings.Contains(string(bases), version) {
+				t.Error("the list is of another Node.js than our image:", version)
+			}
+		}
+		for _, option := range words[1:] {
+			if slices.Contains(special, option) {
+				continue
+			}
+			switch words[0] {
+			case "value":
+				if err := ValidStartFolders(nil, []string{"node", option, "a.js", "/uploads/a.js"}, "/app"); err != FoldersStart {
+					t.Errorf("%s takes a value: %v", option, err)
+				}
+			case "flag":
+				if err := ValidStartFolders([]Folder{{Path: "data"}}, []string{"node", option, "a.js", "/uploads/a.js"}, "/app"); err != nil {
+					t.Errorf("%s takes no value: %v", option, err)
+				}
+			}
+		}
+	}
+	if versions != 2 {
+		t.Error(versions, "versions")
 	}
 }
 
@@ -256,23 +331,48 @@ func TestTakesVariables(t *testing.T) {
 		"NODE_OPTIONS=--require ./data/a.js":                  NodeSetting,
 		"NODE_OPTIONS=--import=/uploads/a.mjs":                NodeSetting,
 		"NODE_OPTIONS=--require=/app/.next/cache/a.js":        NodeSetting,
-		"NODE_OPTIONS='--require=./data/a.js'":                NodeSetting,
-		"NODE_OPTIONS=--title app":                            NodeUnclear,
-		"NODE_OPTIONS=--require ./a.js \"":                    NodeUnclear,
-		"NODE_PATH=/app/lib":                                  nil,
-		"NODE_PATH=/app/lib:/app/api/data":                    NodeSetting,
-		"NODE_PATH=data/modules":                              NodeSetting,
-		"NODE_PATH=/app/API/Data/modules":                     NodeSetting,
-		"NODE_COMPILE_CACHE=/tmp/cache":                       nil,
-		"NODE_COMPILE_CACHE=/app/.next/cache/code":            NodeSetting,
-		"NODE_COMPILE_CACHE=/uploads":                         NodeSetting,
-		"PATH=/usr/local/bin:/usr/bin":                        nil,
-		"PATH=/uploads/bin:/usr/bin":                          NodeSetting,
-		"LD_PRELOAD=/usr/lib/libjemalloc.so.2":                nil,
-		"LD_PRELOAD=/usr/lib/a.so /app/api/data/b.so":         NodeSetting,
-		"LD_LIBRARY_PATH=/app/api/../api/data":                NodeSetting,
-		"DATA_DIR=/app/api/data":                              nil,
-		"UPLOADS=/uploads":                                    nil,
+		"NODE_OPTIONS=\"--require=./data/a.js\"":              NodeSetting,
+		"NODE_OPTIONS=--title app":                            nil,
+		"NODE_OPTIONS=--unknown app":                          NodeUnclear,
+		// Node.js knows double quotes only.
+		"NODE_OPTIONS=--title='x -r ./data/a.js'":                           NodeSetting,
+		"NODE_OPTIONS=-r ./da\"ta/a.js\"":                                   NodeSetting,
+		"NODE_OPTIONS=--title=\"x -r ./data/a.js\"":                         nil,
+		"NODE_OPTIONS=--title=\"x\\\" -r ./data/a.js\"":                     nil,
+		"NODE_OPTIONS=-r ./data/a.js --title=x\\":                           NodeSetting,
+		"NODE_OPTIONS=--title=\"x\\":                                        NodeUnclear,
+		"NODE_OPTIONS=--import ./d%61ta/x.mjs":                              NodeUnclear,
+		"NODE_OPTIONS=--import fi\tle:///uploads/x.mjs":                     NodeUnclear,
+		"NODE_OPTIONS=--import data:text/javascript,import'file:///a.mjs'":  NodeUnclear,
+		"NODE_PATH=/proc/self/cwd/data":                                     NodeSetting,
+		"OPENSSL_CONF=/app/api/data/o.cnf":                                  NodeSetting,
+		"OPENSSL_CONF=/etc/ssl/openssl.cnf":                                 nil,
+		"OPENSSL_MODULES=/uploads":                                          NodeSetting,
+		"GCONV_PATH=/app/api/data":                                          NodeSetting,
+		"NODE_OPTIONS=--require ./a.js \"":                                  NodeUnclear,
+		"NODE_PATH=/app/lib":                                                nil,
+		"NODE_PATH=/app/lib:/app/api/data":                                  NodeSetting,
+		"NODE_PATH=data/modules":                                            NodeSetting,
+		"NODE_PATH=/app/API/Data/modules":                                   NodeSetting,
+		"NODE_COMPILE_CACHE=/tmp/cache":                                     nil,
+		"NODE_COMPILE_CACHE=/app/.next/cache/code":                          NodeSetting,
+		"NODE_COMPILE_CACHE=/uploads":                                       NodeSetting,
+		"PATH=/usr/local/bin:/usr/bin":                                      nil,
+		"PATH=/uploads/bin:/usr/bin":                                        NodeSetting,
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin": nil,
+		"LD_LIBRARY_PATH=/lib64:/usr/lib":                                   nil,
+		"OPENSSL_CONF=/dev/null":                                            nil,
+		"OPENSSL_CONF=/dev/shm/o.cnf":                                       NodeSetting,
+		// Node.js looks for packages in $HOME/.node_modules last.
+		"HOME=/uploads":                        NodeSetting,
+		"HOME=/app/api/data":                   NodeSetting,
+		"HOME=/tmp":                            nil,
+		"HOME=/app":                            nil,
+		"LD_PRELOAD=/usr/lib/libjemalloc.so.2": nil,
+		"LD_PRELOAD=/usr/lib/a.so /app/api/data/b.so": NodeSetting,
+		"LD_LIBRARY_PATH=/app/api/../api/data":        NodeSetting,
+		"DATA_DIR=/app/api/data":                      nil,
+		"UPLOADS=/uploads":                            nil,
 	} {
 		name, _, _ := strings.Cut(value, "=")
 		if err := v.TakesVariables([]string{"A=b", value}); !errors.Is(err, want) || want != nil && !strings.Contains(err.Error(), name) {
@@ -281,9 +381,9 @@ func TestTakesVariables(t *testing.T) {
 	}
 	// Without a writable folder only the uploads are left.
 	v.Tree.Folders = "[]"
-	for value, want := range map[string]error{"NODE_OPTIONS=--title app": nil, "NODE_OPTIONS=-r /uploads/a.js": NodeSetting,
-		"NODE_OPTIONS=--title app -r /uploads/a.js": NodeSetting, "NODE_OPTIONS=-C dev --import=/uploads/a.mjs": NodeSetting, "NODE_OPTIONS=--import file:///uploads/a.mjs": NodeSetting,
-		"NODE_OPTIONS=--diagnostic-dir /uploads/reports": nil, "NODE_OPTIONS=--redirect-warnings=/uploads/log": nil, "NODE_OPTIONS=--import data:text/javascript,1": nil,
+	for value, want := range map[string]error{"HOME=/uploads": NodeSetting, "NODE_OPTIONS=--trace-event-categories a.js -r /uploads/a.js": NodeSetting, "NODE_OPTIONS=--title app": nil, "NODE_OPTIONS=-r /uploads/a.js": NodeSetting,
+		"NODE_OPTIONS=--title app -r /uploads/a.js": NodeSetting, "NODE_OPTIONS=-C dev --import=/uploads/a.mjs": NodeSetting, "NODE_OPTIONS=--import file:///uploads/a.mjs": NodeUnclear, "NODE_OPTIONS=-r /uploads/it's.js": NodeSetting, "NODE_OPTIONS=-r /uploads/a.js --title=\"x": NodeUnclear,
+		"NODE_OPTIONS=--diagnostic-dir /uploads/reports": nil, "NODE_OPTIONS=--redirect-warnings=/uploads/log": nil, "NODE_OPTIONS=--import data:text/javascript,1": NodeUnclear, "NODE_OPTIONS=--import /uplo%61ds/a.mjs": NodeUnclear,
 		"NODE_PATH=/uploads": NodeSetting, "NODE_PATH=data": nil} {
 		if err := v.TakesVariables([]string{value}); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", value, err, want)

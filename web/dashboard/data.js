@@ -71,14 +71,14 @@ export const types = [
   ['Static', 'file-code-2', 'HTML or SPA bundle', 'Caddy'],
   ['Docker', 'container', 'Digest-pinned image', 'OCI'],
   ['Reverse proxy', 'network', 'Approved HTTP upstream', 'Caddy'],
-  ['Node.js', 'hexagon', 'Server-rendered app', '24'],
+  ['Node.js', 'hexagon', 'Server-rendered app', '26'],
   ['Python', 'binary', 'ASGI or WSGI', '3.14']
 ]
 export const marks = ['layers', 'braces', 'triangle', 'box', 'feather', 'orbit', 'hexagon', 'binary']
 export const versions = {
   PHP: ['8.5', '8.4', '8.3', '8.2'],
   Go: ['1.26', '1.25'],
-  'Node.js': ['24', '22'],
+  'Node.js': ['26', '24'],
   Python: ['3.14', '3.13']
 }
 export const rows = [

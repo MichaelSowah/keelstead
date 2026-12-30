@@ -19,6 +19,32 @@ import (
 
 var nodeShop = Node{Domain: "shop.example", Version: "26.15.1", Processor: "arm64", Pack: []string{".next/standalone/", ".next/static", "public"}}
 
+// packaging/node/bases.txt names the small images that sites run on, and in its
+// first lines their versions. Each one needs the complete image of that version.
+func TestNodeImagesFitTheBases(t *testing.T) {
+	raw, err := os.ReadFile("../packaging/node/bases.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		base := strings.Fields(line)
+		if len(base) != 3 || base[0] == "#" {
+			continue
+		}
+		found++
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(NodeImages)), func(key string) bool {
+			version, processor, _ := strings.Cut(key, "/")
+			return strings.HasPrefix(version, base[0]+".") && processor == base[1] && strings.Contains(string(raw), version)
+		}) {
+			t.Error("no complete image for", line)
+		}
+	}
+	if found != 4 {
+		t.Error(found, "bases")
+	}
+}
+
 func TestNodeWorkflow(t *testing.T) {
 	read := func(v Node) (w workflow, text string) {
 		t.Helper()
@@ -95,7 +121,8 @@ echo "$(basename "$at") $line" >> "$RAN"
 if [[ $line == *"$FAIL"* ]]; then exit 1; fi
 cd "$at/$in"
 case $line in
-  "npm ci"*|*" install --frozen"*|*" install --immutable") mkdir -p node_modules/dev node_modules/a; echo x > node_modules/a/x; echo x > node_modules/dev/x;;
+  *" install --immutable") test -f .pnp.cjs || { mkdir -p node_modules/dev node_modules/a; echo x > node_modules/a/x; echo x > node_modules/dev/x; };;
+  "npm ci"*|*" install --frozen"*) mkdir -p node_modules/dev node_modules/a; echo x > node_modules/a/x; echo x > node_modules/dev/x;;
   *"run build") mkdir -p dist .next/standalone/.next .next/static .next/cache node_modules/a/.next/cache; echo x > dist/main.js; echo x > .next/standalone/server.js; echo x > .next/standalone/.next/BUILD_ID; echo x > .next/static/a.css; echo x > .next/cache/x; echo x > node_modules/a/.next/cache/x;;
   *"run test") test -f dist/main.js && echo x > dist/written-by-a-test;;
   *prune*|*focus*|*--production*) rm -r node_modules/dev;;
@@ -168,6 +195,8 @@ esac`)
 		{"the whole .next", ".next", project(map[string]string{"package.json": `{"scripts":{"build":"x","test":"echo \"Error: no test specified\" && exit 1"}}`}),
 			[]string{"release npm ci --no-audit --no-fund", "release npm run build"},
 			[]string{".next/standalone/.next/BUILD_ID", ".next/standalone/server.js", ".next/static/a.css"}},
+		{"a bundle with Plug'n'Play", "dist", project(map[string]string{"package-lock.json": "", "yarn.lock": "__metadata:\n", ".pnp.cjs": "x"}),
+			[]string{"release yarn install --immutable", "release yarn run build", "tests yarn run test"}, []string{"dist/main.js"}},
 		{"nothing to build", "src\nnode_modules", project(map[string]string{"package.json": "{}"}),
 			[]string{"release npm ci --no-audit --no-fund", "release npm prune --omit=dev --ignore-scripts --no-audit --no-fund"},
 			[]string{"node_modules/a/x", "src/main.ts"}},
@@ -190,6 +219,7 @@ esac`)
 		{"the build fails", api, "run build", project(nil), "", 2},
 		{"a test fails", api, "run test", project(nil), "", 3},
 		{"a missing folder", "dist\nbuild", "", project(nil), "::error::The build has no build.", 3},
+		{"Yarn without node_modules", "src\nnode_modules", "", project(map[string]string{"package.json": "{}", "package-lock.json": "", "yarn.lock": "__metadata:\n", ".pnp.cjs": "x"}), "nodeLinker: node-modules", 1},
 		{"a folder outside", "dist\n../x", "", project(nil), "::error::PACK names ../x.", 3},
 		{"no list", "\n", "", project(nil), "::error::PACK is empty.", 3},
 	} {

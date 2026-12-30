@@ -98,3 +98,11 @@ test('a version can say how its PHP was set', () => {
   assert(!validDetail({ ...release, phpSettings: { ...php, threads: 'x' } }, site, 3))
   assert(validCandidate({ environmentId: site, candidate: { id: candidate, step: 'ready', ...artifact } }, site))
 })
+
+test('the list of a Node.js workflow holds only what the server would write', async () => {
+  const { packPath } = await import('../src/ci.ts')
+  for (const name of ['dist', '.output/', 'node_modules', '.next/standalone/', '@scope/a b', 'pages/[id].js', 'a#1(2)+~=,:x']) assert(packPath(name), name)
+  for (const name of ['', '/', '/dist', 'a//b', '.', 'a/..', '../a', './a', '-r', 'a/-r', 'a ', "a'b", 'a"b', 'a$b', 'a\\b', 'a\nb', '${{ x }}', 'dist//', '.env', '.git/config', 'a/.npmrc']) assert(!packPath(name), name)
+  assert(validCiAccess({ ...access, pack: ['dist', 'node_modules/'] }))
+  for (const pack of [null, 'dist', [1], ['a\nb'], Array(201).fill('a')]) assert(!validCiAccess({ ...access, pack }))
+})

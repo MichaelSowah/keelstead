@@ -15,7 +15,7 @@ import { typeIndex } from '../../dashboard/data.js'
 import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
-import { codeLabel, validCode } from '../files'
+import { codeLabel, startRow, validCode } from '../files'
 import { retireText } from '../keptFiles'
 import { folderCopy } from './folderCopy.js'
 import { refusedAccess } from './image.js'
@@ -199,7 +199,7 @@ const invalidRuntime=computed(()=>{
 const copied = computed(() => copying && model.path ? folderCopy(review.value?.copy, model.path) : null)
 const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
 // Versions from files have the same image, so its digest cannot tell them apart.
-const versions = (p, image) => validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)]] : [[image, p.release]]
+const versions = (p, image) => validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)], ...startRow(p)] : [[image, p.release]]
 // A promotion always says what PHP needs. Other changes only if there is news.
 const php = computed(() => {
   const x = phpPlan(review.value?.php, site.ops?.php)

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { lineError, words } from './commands.js'
-const props = defineProps({
+const props = defineProps({ node: Boolean,
   modelValue: Object,
   label: String,
   optional: Boolean,
@@ -33,7 +33,7 @@ const missing = computed(() =>
           :value="modelValue.text"
           autocapitalize="none"
           spellcheck="false"
-          placeholder="php glueful migrate:run --force"
+          :placeholder="node?'node dist/migrate.js':'php glueful migrate:run --force'"
           @input="update({ text: $event.target.value })"
         />
       </label>

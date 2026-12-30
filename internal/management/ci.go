@@ -71,6 +71,10 @@ const CIBranchName = "branch_name"
 // of its version has a name that a workflow cannot hold, or is far too much.
 const CIPackNames = "pack_names"
 
+// CINodeVersion is why a Node.js site has no workflow file: this release does not
+// know the complete image that builds for its version of Node.js.
+const CINodeVersion = "node_version"
+
 // CINoLine is why an old key that deployed before cannot do it now: its line is
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"

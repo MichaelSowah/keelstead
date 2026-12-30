@@ -6,7 +6,6 @@ package site
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -58,6 +57,7 @@ const (
 	// not in the build.
 	StartRequired StartError = "start_required"
 	StartMissing  StartError = "start_missing"
+	StartAddress  StartError = "start_address"
 )
 
 func (e StartError) Error() string {
@@ -66,6 +66,8 @@ func (e StartError) Error() string {
 		return "write the program itself, for example node dist/main.js; Keelstead starts it without a shell"
 	case StartPackage:
 		return "npm, npx, yarn and pnpm are not on the server; write the command behind the script, for example node dist/main.js"
+	case StartAddress:
+		return "write a file that Node.js loads first as a plain path, for example --import=./instrument.mjs; addresses such as file: or data: are not possible"
 	case StartMissing:
 		return "the start command names a file that is not in the build"
 	case StartRequired:
@@ -75,7 +77,7 @@ func (e StartError) Error() string {
 }
 
 func startCode(code string) bool {
-	return slices.Contains([]StartError{StartInvalid, StartShell, StartPackage, StartRequired, StartMissing}, StartError(code))
+	return slices.Contains([]StartError{StartInvalid, StartShell, StartPackage, StartRequired, StartMissing, StartAddress}, StartError(code))
 }
 
 // ParseStart reads a start command: one program with its arguments.
@@ -106,18 +108,12 @@ func validStart(words []string) error {
 		return StartPackage
 	}
 	if isNode(words[0]) {
-		// It runs a script of package.json, in a shell. The word after an option
-		// can be its value, so only another one is surely the file.
-		value := false
-		for _, w := range words[1:] {
-			if w == "--run" || strings.HasPrefix(w, "--run=") {
-				return StartPackage
-			}
-			option := strings.HasPrefix(w, "-")
-			if !option && !value {
-				break
-			}
-			value = option && !strings.Contains(w, "=")
+		// It runs a script of package.json, in a shell.
+		if slices.ContainsFunc(readNode(words[1:]), func(w nodeWord) bool { return w.option == "--run" }) {
+			return StartPackage
+		}
+		if hasAddress(words) {
+			return StartAddress
 		}
 	}
 	return nil
@@ -161,19 +157,130 @@ func (c Candidate) WorkDir() string {
 	return path.Join(ProjectFolder, c.Folder)
 }
 
-// nodeFiles are the options of Node.js that read a file which decides about
-// code. An env file, for one, can set NODE_OPTIONS.
-var nodeFiles = []string{"-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists",
-	"--config-file", "--experimental-config-file", "--openssl-config", "--snapshot-blob"}
+// The options of Node.js in our images. testdata/node-options.txt has the lists
+// that Node.js gives. What is in none of these is unclear: another option, or
+// one that changes what the other words mean.
+var (
+	// nodeFiles read a file which decides about code. An env file, for one, can
+	// set NODE_OPTIONS.
+	nodeFiles = strings.Fields(`-r --require --import --loader --experimental-loader
+	--env-file --env-file-if-exists --config-file --experimental-config-file --openssl-config --snapshot-blob`)
+	// nodeModules are those that take a module. A name without ./ in front is a
+	// package there and no file of the project.
+	nodeModules = nodeFiles[:5]
+	// nodeLoads read code in a way of their own.
+	nodeLoads = strings.Fields(`--bench-reporter --build-sea --build-snapshot-config --experimental-package-map --experimental-sea-config --test-global-setup
+	--test-reporter --vfs-load`)
+	// nodeText have the program as text.
+	nodeText = strings.Fields("-e --eval -p --print -pe")
+	// nodeValues read no code and take the next word.
+	nodeValues = strings.Fields(`--allow-fs-read --allow-fs-write --bench-isolation --bench-name-pattern --bench-reporter-destination --bench-samples
+	--bench-warmup --conditions --cpu-prof-dir --cpu-prof-interval --cpu-prof-name --debug-port --diagnostic-dir --disable-proto
+	--disable-warning --dns-result-order --experimental-test-isolation --experimental-test-tag-filter --heap-prof-dir
+	--heap-prof-interval --heap-prof-name --heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --input-type
+	--inspect-port --inspect-publish-uid --localstorage-file --max-http-header-size --max-old-space-size-percentage
+	--network-family-autoselection-attempt-timeout --process-timeout --redirect-warnings --report-dir --report-directory
+	--report-filename --report-signal --secure-heap --secure-heap-min --security-revert --security-reverts --stack-trace-limit
+	--test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions --test-coverage-include
+	--test-coverage-lines --test-isolation --test-name-pattern --test-random-seed --test-reporter-destination
+	--test-rerun-failures --test-shard --test-skip-pattern --test-timeout --title --tls-cipher-list --tls-keylog
+	--trace-event-categories --trace-event-file-pattern --trace-require-module --unhandled-rejections --use-largepages
+	--v8-pool-size --watch-kill-signal --watch-path -C`)
+	// nodeFlags take nothing, like all that begin with --no-.
+	nodeFlags = strings.Fields(`--abort-on-uncaught-exception --addons --allow-addons --allow-child-process --allow-ffi --allow-fs-vfs --allow-inspector
+	--allow-net --allow-openssl-store --allow-wasi --allow-worker --async-context-frame --cpu-prof --debug
+	--debug-arraybuffer-allocations --debug-brk --deprecation --disable-sigusr1 --disable-wasm-trap-handler
+	--disallow-code-generation-from-strings --enable-etw-stack-walking --enable-fips --enable-fips-indicator-events
+	--enable-network-family-autoselection --enable-source-maps --es-module-specifier-resolution --experimental-abortcontroller
+	--experimental-addon-modules --experimental-bench --experimental-detect-module --experimental-dtls --experimental-eventsource
+	--experimental-fetch --experimental-ffi --experimental-global-customevent --experimental-global-navigator
+	--experimental-global-webcrypto --experimental-import-meta-resolve --experimental-import-text
+	--experimental-inspector-network-resource --experimental-json-modules --experimental-modules --experimental-network-inspection
+	--experimental-print-required-tla --experimental-quic --experimental-repl-await --experimental-report
+	--experimental-require-module --experimental-shadow-realm --experimental-specifier-resolution --experimental-sqlite
+	--experimental-storage-inspection --experimental-stream-iter --experimental-strip-private-modules --experimental-strip-types
+	--experimental-test-coverage --experimental-test-module-mocks --experimental-test-snapshots --experimental-top-level-await
+	--experimental-transform-types --experimental-vfs --experimental-vm-modules --experimental-wasi-unstable-preview1
+	--experimental-wasm-modules --experimental-web-worker --experimental-websocket --experimental-webstorage --experimental-worker
+	--experimental-worker-inspection --expose-gc --expose-internals --extra-info-on-fatal-exception --force-async-hooks-checks
+	--force-context-aware --force-fips --force-node-api-uncaught-exceptions-policy --frozen-intrinsics --global-search-paths
+	--harmony-shadow-realm --heap-prof --http-parser --insecure-http-parser --inspect --inspect-brk --inspect-brk-node
+	--inspect-wait --interpreted-frames-native-stack --jitless --max-heap-size --max-old-space-size --max-semi-space-size
+	--napi-modules --network-family-autoselection --node-memory-debug --node-snapshot --openssl-legacy-provider
+	--openssl-shared-config --pending-deprecation --perf-basic-prof --perf-basic-prof-only-functions --perf-prof
+	--perf-prof-unwinding-info --permission --permission-audit --preserve-symlinks --preserve-symlinks-main --prof
+	--report-compact --report-exclude-env --report-exclude-network --report-on-fatalerror --report-on-process-timeout
+	--report-on-signal --report-uncaught-exception --require-module --strip-types --test-coverage-include-all --test-forbid-only
+	--test-force-exit --test-only --test-randomize --test-udp-no-try-send --test-update-snapshots --throw-deprecation
+	--tls-max-v1.2 --tls-max-v1.3 --tls-min-v1.0 --tls-min-v1.1 --tls-min-v1.2 --tls-min-v1.3 --trace-deprecation --trace-env
+	--trace-env-js-stack --trace-env-native-stack --trace-events-enabled --trace-exit --trace-promises --trace-sigint
+	--trace-sync-io --trace-tls --trace-uncaught --trace-warnings --track-heap-objects --use-bundled-ca --use-env-proxy
+	--use-openssl-ca --use-system-ca --verify-base-objects --warnings --watch --watch-preserve-output --webstorage
+	--worker-snapshot --zero-fill-buffers`)
+)
 
-// nodeFlags are the usual ones without a value, beside all that begin with --no-.
-var nodeFlags = []string{"--enable-source-maps", "--expose-gc", "--insecure-http-parser", "--pending-deprecation", "--preserve-symlinks",
-	"--preserve-symlinks-main", "--throw-deprecation", "--trace-deprecation", "--trace-uncaught", "--trace-warnings", "--use-bundled-ca",
-	"--use-env-proxy", "--use-openssl-ca", "--use-system-ca", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules"}
+type nodeKind int
 
-// nodeModules are the options of nodeFiles that take a module. A name without
-// ./ in front is a package there and no file of the project.
-var nodeModules = []string{"-r", "--require", "--import", "--loader", "--experimental-loader"}
+const (
+	nodeUnknown nodeKind = iota
+	nodeFlag
+	nodeValue
+	nodeFile
+	nodeLoad
+	nodeProgram // The value is the file, and nothing comes after it.
+	nodeMaybe   // The value of an unknown option, or the file.
+)
+
+type nodeWord struct {
+	kind          nodeKind
+	option, value string
+}
+
+// readNode reads the words after node the way Node.js does, up to the program.
+func readNode(words []string) (list []nodeWord) {
+	for i := 0; i < len(words); i++ {
+		if !strings.HasPrefix(words[i], "-") {
+			return append(list, nodeWord{kind: nodeProgram, value: words[i]})
+		}
+		if words[i] == "--" {
+			if i++; i < len(words) {
+				list = append(list, nodeWord{kind: nodeProgram, value: words[i]})
+			}
+			return list
+		}
+		option, value, joined := nodeOption(words[i])
+		w := nodeWord{option: option, value: value}
+		switch {
+		case slices.Contains(nodeFiles, option):
+			w.kind = nodeFile
+		case slices.Contains(nodeLoads, option):
+			w.kind = nodeLoad
+		case slices.Contains(nodeText, option):
+		case slices.Contains(nodeValues, option):
+			w.kind = nodeValue
+		case joined && strings.HasPrefix(option, "--"), strings.HasPrefix(option, "--no-"), slices.Contains(nodeFlags, option):
+			w.kind = nodeFlag
+			list = append(list, w)
+			continue
+		default:
+			list = append(list, w)
+			if i+1 < len(words) && !joined && !strings.HasPrefix(words[i+1], "-") {
+				i++
+				list = append(list, nodeWord{kind: nodeMaybe, value: words[i]})
+				if isCode(words[i]) {
+					return list
+				}
+			}
+			continue
+		}
+		if !joined && i+1 < len(words) {
+			i++
+			w.value = words[i]
+		}
+		list = append(list, w)
+	}
+	return list
+}
 
 // Loaded is something that a start command loads by its name.
 type Loaded struct {
@@ -217,31 +324,22 @@ func StartFiles(words []string, dir string) (list []Loaded, err error) {
 	if !isNode(words[0]) {
 		return nil, FoldersUnclear
 	}
-	for i := 1; i < len(words); i++ {
-		option, value, joined := nodeOption(words[i])
-		switch {
-		case !strings.HasPrefix(words[i], "-"):
-			return list, add(Loaded{Name: words[i], Module: true})
-		case slices.Contains(nodeFiles, option):
-			if !joined {
-				if i++; i == len(words) {
-					return list, FoldersUnclear
-				}
-				value = words[i]
+	for _, w := range readNode(words[1:]) {
+		switch w.kind {
+		case nodeProgram:
+			return list, add(Loaded{Name: w.value, Module: true})
+		case nodeFile:
+			if w.value == "" || strings.HasPrefix(w.value, "node:") {
+				return list, FoldersUnclear
 			}
-			if value == "" || strings.Contains(value, ":") {
-				return list, FoldersUnclear // An address such as file: or data:
-			}
-			l := Loaded{Name: value, Module: slices.Contains(nodeModules, option), Optional: option == "--env-file-if-exists"}
-			if l.Module && !path.IsAbs(value) && !strings.HasPrefix(value, "./") && !strings.HasPrefix(value, "../") {
-				l.Package = PackageName(value)
+			l := Loaded{Name: w.value, Module: slices.Contains(nodeModules, w.option), Optional: w.option == "--env-file-if-exists"}
+			if l.Module && !path.IsAbs(w.value) && !strings.HasPrefix(w.value, "./") && !strings.HasPrefix(w.value, "../") {
+				l.Package = PackageName(w.value)
 			}
 			if err = add(l); err != nil {
 				return list, err
 			}
-		case option == "--eval" || option == "--print" || option == "--build-snapshot-config":
-			return list, FoldersUnclear
-		case !(joined && strings.HasPrefix(option, "--")) && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option):
+		case nodeUnknown, nodeLoad:
 			return list, FoldersUnclear
 		}
 	}
@@ -271,12 +369,11 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 		places = append(slices.Clone(files), Loaded{Path: path.Clean(at)})
 	}
 	for _, file := range places {
-		// Every site can write there, also without a folder of its own.
-		if inside(file.Path, "/uploads") || inside(file.Path, "/tmp") {
+		if elsewhere(file.Path) {
 			return FoldersStart
 		}
 	}
-	if err != nil && slices.ContainsFunc(unclearPlaces(words, dir), func(at string) bool { return inside(at, "/uploads") || inside(at, "/tmp") }) {
+	if err != nil && slices.ContainsFunc(unclearPlaces(words, dir), elsewhere) {
 		return FoldersStart
 	}
 	if len(list) == 0 {
@@ -299,46 +396,42 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 	return nil
 }
 
-// unclearPlaces are the files that a command of Node.js surely loads, although
-// StartFiles does not know all its options. The word after an unknown option
-// is its value if another one follows.
+// elsewhere reports a path outside the project and the programs of the image.
+// Every site can write in /uploads and /tmp, also without a folder of its own,
+// and /proc has other names for all of them.
+func elsewhere(at string) bool {
+	return path.IsAbs(at) && at != ProjectFolder && at != "/dev/null" && !slices.ContainsFunc([]string{ProjectFolder, "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/home", "/root", "/opt"}, func(top string) bool { return inside(at, top) })
+}
+
+// isCode reports a word that is surely the file and no value of an option. What
+// follows is for the program.
+func isCode(word string) bool {
+	return slices.Contains([]string{".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}, path.Ext(word))
+}
+
+// hasAddress reports an option of Node.js whose module is no plain path or
+// package. Node.js reads it as an address, where %61 is an a and a tab nothing.
+func hasAddress(words []string) bool {
+	return slices.ContainsFunc(readNode(words[1:]), func(w nodeWord) bool {
+		return w.option == "--entry-url" || slices.Contains(nodeModules, w.option) && strings.ContainsFunc(strings.TrimPrefix(w.value, "node:"), func(r rune) bool { return r < ' ' || strings.ContainsRune(`:%?#\`, r) })
+	})
+}
+
+// unclearPlaces are the files that a command of Node.js can load, although
+// StartFiles does not know all its options.
 func unclearPlaces(words []string, dir string) (places []string) {
 	if len(words) == 0 || !isNode(words[0]) {
 		return nil
 	}
-	add := func(at string) {
-		if scheme, rest, ok := strings.Cut(at, ":"); ok && strings.EqualFold(scheme, "file") {
-			if text, err := url.PathUnescape(rest); err == nil {
-				rest = text
-			}
-			at = "/" + strings.TrimLeft(strings.TrimPrefix(rest, "//localhost"), "/")
+	for _, w := range readNode(words[1:]) {
+		if !slices.Contains([]nodeKind{nodeFile, nodeLoad, nodeMaybe, nodeProgram}, w.kind) {
+			continue
 		}
+		at := w.value
 		if !path.IsAbs(at) {
 			at = path.Join(dir, at)
 		}
 		places = append(places, path.Clean(at))
-	}
-	value := false
-	for i := 1; i < len(words); i++ {
-		option, file, joined := nodeOption(words[i])
-		switch {
-		case !strings.HasPrefix(words[i], "-"):
-			if !value || i == len(words)-1 {
-				add(words[i])
-				return places
-			}
-			value = false
-		case slices.Contains(nodeFiles, option):
-			if value = false; !joined {
-				if i++; i == len(words) {
-					return places
-				}
-				file = words[i]
-			}
-			add(file)
-		default:
-			value = !joined && option != "--" && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option)
-		}
 	}
 	return places
 }
@@ -370,6 +463,66 @@ func NodeAddition(port int) Addition {
 	return Addition{Values: []string{fmt.Sprintf("PORT=%d", port), "HOST=0.0.0.0", "HOSTNAME=0.0.0.0"}}
 }
 
+// optionWords splits NODE_OPTIONS as Node.js does: at spaces, with double quotes
+// only, and with a backslash only between them.
+func optionWords(value string) (words []string, err error) {
+	quoted, fresh := false, true
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; {
+		case c == ' ' && !quoted:
+			fresh = true
+			continue
+		case c == '"':
+			quoted = !quoted
+			continue
+		case c == '\\' && quoted:
+			if i++; i == len(value) {
+				return nil, NodeUnclear
+			}
+		}
+		if fresh {
+			words, fresh = append(words, ""), false
+		}
+		words[len(words)-1] += value[i : i+1]
+	}
+	if quoted {
+		return nil, NodeUnclear
+	}
+	return words, nil
+}
+
+// LoadedByVariables lists what these variables make Node.js load by name.
+func (c Candidate) LoadedByVariables(name, value string) (list []Loaded) {
+	add := func(places ...string) {
+		for _, at := range places {
+			if at == "" {
+				continue
+			}
+			if !path.IsAbs(at) {
+				at = path.Join(c.WorkDir(), at)
+			}
+			list = append(list, Loaded{Name: at, Path: strings.TrimPrefix(path.Clean(at), ProjectFolder+"/")})
+		}
+	}
+	switch name {
+	case "NODE_OPTIONS":
+		// Any program that no folder has.
+		if words, err := optionWords(value); err == nil {
+			list, _ = StartFiles(append(append([]string{"node"}, words...), "/usr/local/bin/node"), c.WorkDir())
+		}
+	case "PATH", "NODE_PATH", "GCONV_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
+		add(strings.FieldsFunc(value, func(r rune) bool { return r == ':' || r == ' ' && strings.HasPrefix(name, "LD_") })...)
+	case "HOME":
+		// Node.js looks here for a package that it finds nowhere else.
+		if value != "" {
+			add(path.Join(value, ".node_modules"), path.Join(value, ".node_libraries"))
+		}
+	case "NODE_COMPILE_CACHE", "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES":
+		add(value)
+	}
+	return list
+}
+
 // TakesVariables refuses a variable that makes the next start load code from a
 // place that the site can write. The start command has the same rule.
 func (c Candidate) TakesVariables(values []string) error {
@@ -380,45 +533,30 @@ func (c Candidate) TakesVariables(values []string) error {
 	if err != nil {
 		return err
 	}
-	writable := func(name string) bool {
-		if !path.IsAbs(name) {
-			name = path.Join(c.WorkDir(), name)
-		}
-		name = path.Clean(name)
-		rel, project := strings.CutPrefix(name, ProjectFolder+"/")
-		return inside(name, "/uploads") || project && slices.ContainsFunc(folders, func(f Folder) bool {
-			return inside(strings.ToLower(rel), strings.ToLower(f.Path))
-		})
-	}
 	for _, v := range values {
 		name, value, _ := strings.Cut(v, "=")
-		var places []string
-		switch name {
-		case "NODE_OPTIONS":
-			words, err := CommandWords(value)
-			if strings.TrimSpace(value) == "" {
-				continue
-			}
+		if name == "NODE_OPTIONS" {
+			words, err := optionWords(value)
 			if err != nil {
-				err = FoldersUnclear
-			} else {
-				// Any program that no folder has.
-				err = ValidStartFolders(folders, append(append([]string{"node"}, words...), "/usr/local/bin/node"), c.WorkDir())
+				return fmt.Errorf("%w: %s", NodeUnclear, name)
 			}
-			switch {
-			case err == nil, err == FoldersUnclear && len(folders) == 0:
-			case err == FoldersUnclear:
+			words = append(append([]string{"node"}, words...), "/usr/local/bin/node")
+			if hasAddress(words) {
+				return fmt.Errorf("%w: %s", NodeUnclear, name)
+			}
+			switch err = ValidStartFolders(folders, words, c.WorkDir()); err {
+			case nil:
+			case FoldersUnclear:
 				return fmt.Errorf("%w: %s", NodeUnclear, name)
 			default:
 				return fmt.Errorf("%w: %s", NodeSetting, name)
 			}
-		case "PATH", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
-			places = strings.FieldsFunc(value, func(r rune) bool { return r == ':' || r == ' ' && strings.HasPrefix(name, "LD_") })
-		case "NODE_COMPILE_CACHE":
-			places = []string{value}
+			continue
 		}
-		for _, at := range places {
-			if at != "" && writable(at) {
+		for _, l := range c.LoadedByVariables(name, value) {
+			// What is in /tmp is gone with the container.
+			if elsewhere(l.Path) && !((name == "NODE_COMPILE_CACHE" || name == "HOME") && inside(l.Path, "/tmp")) ||
+				slices.ContainsFunc(folders, func(f Folder) bool { return inside(strings.ToLower(l.Path), strings.ToLower(f.Path)) }) {
 				return fmt.Errorf("%w: %s", NodeSetting, name)
 			}
 		}

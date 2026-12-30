@@ -526,7 +526,7 @@ export function reviewActions(ctx) {
       'Staging release',
       [
         ...(versions[a.kind] ? [['Runtime version', versions[a.kind]]] : []),
-        ...(a.container && a.sourceKind!=='git'?['Release image']:[]),
+        ...(a.container && !a.project && a.sourceKind!=='git'?['Release image']:[]),
         'Release label',
         ['Migration', ['No migration', 'Additive migration', 'Incompatible migration']],
         ['Outbound traffic', ['Blocked', 'Test services only']]
@@ -553,7 +553,7 @@ export function reviewActions(ctx) {
       'Update staging',
       'Settings apply only to the private environment. Rerun checks after changing the release.'
     )
-    stageFields(a,st.serving||current(a),{},a.container && a.sourceKind!=='git')
+    stageFields(a,st.serving||current(a),{},a.container && !a.project && a.sourceKind!=='git')
   }
   function makeBackup(a) {
     const copy = {
@@ -585,7 +585,7 @@ export function reviewActions(ctx) {
     a.rev++
     a.version = version
     a.stopped = false
-    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true}:{}),rev: a.rev, title, age: 0, version, by: source })
+    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true,...(a.type===5?{startCommand:a.project.startCommand,pack:a.project.pack}:{})}:{}),rev: a.rev, title, age: 0, version, by: source })
     if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
@@ -604,6 +604,7 @@ export function reviewActions(ctx) {
         makeBackup(a)
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
+        if(a.type===5 && a.project && st.prepared?.startCommand)Object.assign(a.project,{startCommand:st.prepared.startCommand,pack:st.prepared.pack})
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
@@ -636,6 +637,7 @@ export function reviewActions(ctx) {
     function restore(){
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      if(a.type===5 && a.project)Object.assign(a.project,{startCommand:r.startCommand,pack:r.pack})
       applyPhp(a,r.phpSettings)
       applyRuntime(a,r)
       activate(a, 'Rollback to r' + r.rev, r.version, undefined, undefined, false)

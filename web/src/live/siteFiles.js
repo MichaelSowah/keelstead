@@ -4,13 +4,15 @@ import { reactive } from 'vue'
 import { folderList, siteFiles } from '../files'
 import { insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
 
+// Sites with PHP and with Node.js.
+const takesFiles = (site) => [0, 5].includes(site.type)
 const here = (area) => ['site', 'update'].includes(area)
 
 // Its project is what the screens ask to tell a site from files from one that
 // runs a finished image.
 export function siteSource({ change, use, read }) {
   function create(site) {
-    if (site.type !== 0) return
+    if (!takesFiles(site)) return
     const m = reactive({
       loading: true, unread: false, project: undefined, newerImage: null, versions: [], pushed: [], locked: '', busy: false, error: '', done: '',
       edit() { if (!m.busy) use(m); m.error = m.done = '' },
@@ -43,7 +45,7 @@ const follow = (site, m) => { m.site = { name: site.name, rev: site.rev } }
 
 export function siteFolders({ change, use, read }) {
   function create(site) {
-    if (site.type !== 0) return
+    if (!takesFiles(site)) return
     const send = async (what) => {
       if (m.locked) return
       const ok = await change({ id: site.id, ...m.site }, m, what)

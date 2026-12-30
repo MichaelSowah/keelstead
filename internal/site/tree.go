@@ -474,7 +474,7 @@ func (e FilesError) Error() string {
 	case NodeSetting:
 		return "this variable makes Node.js load code from a folder that the site can write; choose another place or remove it"
 	case NodeUnclear:
-		return "with writable folders, write options for Node.js as --name=value, for example --max-old-space-size=300"
+		return "write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs"
 	case PHPImage:
 		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
 	case FilesSetting:

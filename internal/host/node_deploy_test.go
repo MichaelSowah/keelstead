@@ -183,6 +183,33 @@ func TestNodeVariablesOfTheSite(t *testing.T) {
 	}
 }
 
+// A name can be fine when it is saved, and lead through a link of the build into
+// a folder of the site.
+func TestNodeVariablesThroughLinks(t *testing.T) {
+	x := newNodeDeployLab(t)
+	files := build("two", map[string]string{"lib/hook.js": "-> ../.data/hook.js", "lib/good.js": "", "more": "-> .data"})
+	for name, c := range map[string]struct {
+		value string
+		want  error
+	}{
+		"NODE_OPTIONS": {"--require ./lib/hook", site.NodeSetting},
+		"NODE_PATH":    {"/app/more/modules", site.NodeSetting},
+		"NODE_DEBUG":   {"./lib/hook", nil},
+	} {
+		_, err := x.ChangeSettings(x.domain, map[string]site.Setting{name: {Value: c.value}})
+		must(t, err)
+		v, err := x.LaunchPrepared(t.Context(), x.domain, x.nodeZip(t, files, management.CheckInput{}).ID, nil, 1)
+		if !errors.Is(err, c.want) || err != nil && !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err == nil {
+			must(t, x.Discard(x.domain, v.ID))
+		}
+		_, err = x.ChangeSettings(x.domain, map[string]site.Setting{name: {Unset: true}})
+		must(t, err)
+	}
+}
+
 // Another folder is another program for the same command. Nothing in it is
 // public, because only the program answers.
 func TestNodeFolder(t *testing.T) {

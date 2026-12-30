@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/templates"
 )
@@ -32,6 +33,15 @@ func TestNodeCI(t *testing.T) {
 		len(p.Files) != 0 || len(p.Values) != 4 || p.Repository.Workflow == "" || p.Repository.Workflow == p.Workflow {
 		t.Fatalf("%+v", p)
 	}
+	for _, images := range [][]engine.OwnImage{nil, {{Node: "26", Version: "26.99.0", Image: labNodeImages()[0].Image}}} {
+		x.tools.nodeImages = func() []engine.OwnImage { return images }
+		c.SiteManager = x.SiteManager
+		if p = c.page(t, s); p.WorkflowReason != management.CINodeVersion || p.Workflow != "" || p.WorkflowPath != "" || len(p.Values) != 4 {
+			t.Fatalf("%+v", p)
+		}
+	}
+	x.tools.nodeImages = labNodeImages
+	c.SiteManager = x.SiteManager
 	push := &pushLab{x.sourceLab, c, c.grant(t, s)}
 	for _, step := range []struct {
 		files map[string]string
