@@ -177,7 +177,7 @@ func saveLimits(tx *sql.Tx, id string, memory, grace int64) error {
 func (s *Store) SaveLimits(item site.Site, v site.Serving) error {
 	answers := v.Port != 0 || v.Health != ""
 	if answers && item.Revision > 0 || v == (site.Serving{}) || !item.Container() {
-		return errors.New("only memory and grace period can wait for the next restart")
+		return errors.New("on a running site only memory and grace period can wait for the next restart, a port or health path needs --restart")
 	}
 	if item.Candidate.Open() {
 		return errors.New("resolve pending candidate first")

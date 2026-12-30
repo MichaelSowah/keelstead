@@ -586,7 +586,7 @@ Uploads are opt-in. Configure the application to write to `/uploads` and [back u
 
 ### Port, health path and grace period
 
-**New in v0.4.3.** This needs [schema 31](#inventory-schema-31). From v0.4.8 it also works before the first version is online, so you can correct a wrong port or health path and then continue the setup.
+**New in v0.4.3.** This needs [schema 31](#inventory-schema-31). From v0.4.8 you can also correct a wrong port or health path before the first version is online, without `--restart`, and then continue the setup.
 
 ```bash
 # Save for the next restart or deployment
@@ -602,7 +602,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 | `--memory` | 128 to 65536 MiB, at least 256 for PHP |
 | `--grace` | 1 to 60 seconds to finish requests when a container is replaced or stopped. The default is 15. |
 
-- **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
+- **A new port or health path of a running site needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
 - **A restart also applies what was saved earlier**, such as memory, grace period and variables.
 - **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
 - **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.

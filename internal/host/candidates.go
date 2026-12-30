@@ -245,7 +245,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 			return site.Candidate{}, err
 		}
 		if err = firstCheck(ctx, db, docker, s); err != nil {
-			return site.Candidate{}, errors.Join(agent.Refusal("readiness_failed"), err)
+			return site.Candidate{}, notReady(db, s, err)
 		}
 		return c, nil
 	}
@@ -261,7 +261,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err != nil {
 		return site.Candidate{}, savedRefusal(err)
 	}
-	return m.launch(ctx, db, docker, s, tested)
+	return m.start(ctx, db, docker, s, tested, firstCheck)
 }
 
 // firstCheck is the check of a private version. The first version of a site
@@ -339,7 +339,14 @@ func checkAnswer(ctx context.Context, docker candidateEngine, s site.Site, wait 
 	return nil
 }
 
+// launch starts a version that goes online at once, so it must be well.
 func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site, tested string) (site.Candidate, error) {
+	return m.start(ctx, db, docker, s, tested, func(ctx context.Context, _ *inventory.Store, docker candidateEngine, s site.Site) error {
+		return checkReady(ctx, docker, s)
+	})
+}
+
+func (m SiteManager) start(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site, tested string, check func(context.Context, *inventory.Store, candidateEngine, site.Site) error) (site.Candidate, error) {
 	c := &s.Candidate
 	failed := func(reason string, cause error) (site.Candidate, error) {
 		c.Failure = reason
@@ -393,7 +400,7 @@ func (m SiteManager) launch(ctx context.Context, db *inventory.Store, docker can
 	if err = db.AdvanceCandidate(c, "probing", "", ""); err != nil {
 		return failed("port recording failed", err)
 	}
-	if err = firstCheck(ctx, db, docker, s); err != nil {
+	if err = check(ctx, db, docker, s); err != nil {
 		return failed(readinessFailed(err), errors.Join(agent.Refusal("readiness_failed"), err))
 	}
 	if s.Type != "docker" {

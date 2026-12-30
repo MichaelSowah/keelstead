@@ -171,3 +171,52 @@ func TestStagingChecksHealthAfterMigration(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// firstCopy is a staging copy without a version, and its baseline.
+func firstCopy(t *testing.T) (*setupHost, site.Site, string) {
+	h, prod := commandsLab(t)
+	in := management.Selection{StageDomain: stageTarget}
+	prod = applyDeployment(t, h.SiteManager, prod, "stage-prepare", in)
+	facts, e := h.ManagementStaging(t.Context(), prod.ID)
+	must(t, e)
+	in.Baseline = facts.BaselineID
+	prod = applyDeployment(t, h.SiteManager, prod, "stage-create", in)
+	st, e := h.recorded(stageTarget)
+	must(t, e)
+	applyDeployment(t, h.SiteManager, st, "stage-approve-repository", management.Selection{Repository: prod.Repository})
+	return h, prod, facts.BaselineID
+}
+
+// A push that goes online at once has no migration in between, so nothing may
+// reach the route before its health page answers 200.
+func TestCIFirstVersionMustBeWell(t *testing.T) {
+	h, prod, _ := firstCopy(t)
+	h.answering(t).Store(500)
+	old := site.ReadyTime
+	site.ReadyTime = 600 * time.Millisecond
+	defer func() { site.ReadyTime = old }()
+	st, e := h.recorded(stageTarget)
+	must(t, e)
+	r := h.router.(*testRoutes)
+	before := r.reloads
+	_, e = h.DeployCI(t.Context(), Grant{Domain: st.Domain, SiteID: st.ID, Mode: "local", Actor: "SHA256:test"}, prod.Repository+"@"+updateDigest, 0)
+	if e == nil || !strings.Contains(e.Error(), "HTTP 500") || r.reloads != before {
+		t.Fatal(e, r.reloads-before)
+	}
+	if st, e = h.recorded(stageTarget); e != nil || st.Revision != 0 || st.Candidate.Open() {
+		t.Fatal(st, e)
+	}
+}
+
+func TestCopyStartsWithItsOwnHealthPath(t *testing.T) {
+	h, prod, baseline := firstCopy(t)
+	h.answering(t)
+	must(t, h.ChangeRuntime(t.Context(), stageTarget, site.Serving{Health: "/up"}, false, 0))
+	_, e := h.LaunchStaging(t.Context(), prod.Domain, stageTarget, baseline)
+	must(t, e)
+	st, e := h.recorded(stageTarget)
+	must(t, e)
+	if got := st.Serve(st.Candidate.Serving); got.Health != "/up" || got.Port != prod.Port {
+		t.Fatal(got.Port, got.Health)
+	}
+}

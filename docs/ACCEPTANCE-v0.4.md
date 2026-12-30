@@ -227,7 +227,7 @@ Chrome. v0.4.8 corrects all ten.
 | 6 | After a rollback the page still named the earlier revision, and after a change of the PHP version the old version. | Both follow the version that is online. |
 | 7 | *No answer on port 8080* also appeared when the application answered with an error. | The page names the error, such as *HTTP 500*. |
 | 8 | A kept folder that the checked files do not have was refused only after the last button. | The message stands beside the folder. Checking the files again adds it. |
-| 9 | A local `.test` site got an `APP_URL` without the port `8443`, and **Visit site** left it out too. | Both have the port. A public site has none. |
+| 9 | A local `.test` site got an `APP_URL` without the port `8443`, and **Visit site** left it out too. | Both have the port. A public site has none. An `APP_URL` saved by an older version stays as it is. |
 | 10 | BookStack's 103 migrations were one block of text. **Settings** said *Set by the image* for a site made from files. | A list that opens. *Set by Keelstead*. |
 
 ## Results

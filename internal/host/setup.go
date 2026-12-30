@@ -987,7 +987,7 @@ func (x setupRun) migrate(ctx context.Context, s site.Site) error {
 		return e
 	}
 	defer d.Close()
-	if e = checkReady(ctx, d, s); e != nil {
+	if e = checkReady(context.WithoutCancel(ctx), d, s); e != nil {
 		return notReady(x.db, s, e)
 	}
 	return nil

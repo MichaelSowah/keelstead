@@ -24,9 +24,11 @@ Keelstead's agent restarts. Sites, Docker, databases and SSH keep running.
 
 ## What changes for existing sites
 
-- **`APP_URL` of a local `.test` site** ends with `:8443` from its next deployment. A value you entered yourself stays.
-- **A staging copy** gets its own preview address as `APP_URL` with its next version.
+- **Saved values stay.** A local `.test` site from an older version keeps an `APP_URL` without the port. Add `:8443` to it yourself, such as `https://shop.test:8443`, and restart the site. New sites get the port.
+- **A staging copy** starts its next version with its own preview address as `APP_URL`, if the live site has one saved and the copy has none. A restored copy does the same with a saved address of another name. See [private preview](DEPLOYMENT.md#private-preview).
 
 ## Return to v0.4.7
 
-Settle every private release, let running jobs finish, pause dispatch and turn management off. Take a full backup, then install the programs of v0.4.7 in the same way and put both back as they were. Copies have no **Open preview** there. They still answer on `127.0.0.1:8443` of the server.
+**Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them.
+
+Settle every private release, let running jobs finish, pause dispatch and run `keelstead api disable`. Take a full backup, then install the programs of v0.4.7 in the same way and put both back as they were. A copy that runs keeps its preview address as `APP_URL` until its next version. Copies have no **Open preview** there. They still answer on `127.0.0.1:8443` of the server.
