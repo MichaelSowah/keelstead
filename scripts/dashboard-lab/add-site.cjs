@@ -42,7 +42,8 @@ module.exports = async function addSiteDraft(page, check) {
           PHP: ['Check files', 'Browse directory', 'Create site and put it online'],
           // Without a database there is no migration command.
           'Node.js': ['Check files', 'Migration command Limit (minutes)', '', '', 'Browse directory', 'Create site and put it online'],
-          Static: ['Browse directory'],
+          // The list of public folders is empty until the check.
+          Static: ['Check files', 'Check files first', 'Check files first', 'Create site and put it online'],
           'Reverse proxy': [],
         }[name] ?? ['Commands · Not connected yet', 'Browse directory'], name)
         if (name !== 'PHP') await click('Change type')
