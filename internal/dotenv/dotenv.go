@@ -5,8 +5,8 @@
 // rules of vlucas/phpdotenv 5. Unlike that library it goes on after a line it
 // cannot read, and says which line that was. A quote that is never closed ends
 // with its line here, where PHP would take the rest of the file with it.
-// web/dashboard/dotenv.js follows the same rules. testdata/cases.json is read by
-// the tests of both.
+// web/dashboard/dotenv.js follows the same rules. The tests of both read
+// web/test/fixtures/dotenv.json.
 package dotenv
 
 import (

@@ -11,7 +11,7 @@ import (
 )
 
 func TestCases(t *testing.T) {
-	raw, err := os.ReadFile("testdata/cases.json")
+	raw, err := os.ReadFile("../../web/test/fixtures/dotenv.json")
 	if err != nil {
 		t.Fatal(err)
 	}
