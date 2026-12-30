@@ -30,7 +30,8 @@ func summary(s site.Site) management.Summary {
 	return management.Summary{ID: s.ID, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Private: s.Private}
 }
 
-// ManagementPreview returns the address of a private site that can answer.
+// ManagementPreview returns the address of a private site or a copy that can
+// answer.
 func (m SiteManager) ManagementPreview(ctx context.Context, id string) (string, error) {
 	var s site.Site
 	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) (e error) {
@@ -42,14 +43,14 @@ func (m SiteManager) ManagementPreview(ctx context.Context, id string) (string, 
 	switch {
 	case err != nil:
 		return "", err
-	case !s.Private:
+	case s.GuardedHost() == "":
 		return "", agent.Refusal("invalid")
 	case s.Revision == 0:
 		return "", agent.Refusal("deployment_required")
 	case s.Stopped:
 		return "", agent.Refusal("site_stopped")
 	}
-	return s.Domain, nil
+	return s.GuardedHost(), nil
 }
 
 func (m SiteManager) ManagementList(ctx context.Context, after string, limit int) (items []management.SiteItem, err error) {
@@ -96,7 +97,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	failing := m.failingCron(ctx)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Workers: health[s.ID], CronFailing: failing[s.ID], CertificateExpiresAt: ends[s.ID]}
+		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Restored: s.Recovery, Workers: health[s.ID], CronFailing: failing[s.ID], CertificateExpiresAt: ends[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp

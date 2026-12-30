@@ -111,6 +111,20 @@ func TestPreviewOpens(t *testing.T) {
 	}
 }
 
+// A staging copy opens like a private site, at a name of its own.
+func TestPreviewOpensACopy(t *testing.T) {
+	const name = "copy-" + previewID + ".localhost"
+	l, h, r := previewLab(t)
+	h.preview = name
+	access := token()
+	if got := l.check(previewOpen(r, access), "preview_open").Address; got != name {
+		t.Fatal(got)
+	}
+	l.check(visit(name, access), "preview_ok")
+	l.check(visit(previewSite, access), "session")
+	l.check(visit("copy-x.localhost", access), "origin")
+}
+
 // Access belongs to one site, not to whatever answers at its address. A site
 // that takes over the address closes it for good.
 func TestPreviewFollowsTheSite(t *testing.T) {

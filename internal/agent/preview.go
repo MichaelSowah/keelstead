@@ -83,7 +83,7 @@ func (a *authenticator) closePreviewsLocked(session [32]byte) {
 // it is about to serve, so access to an earlier site at that address ends.
 func (a *authenticator) previewVisit(ctx context.Context, r management.Request) (management.Response, error) {
 	name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
-	if !ok || !site.PreviewHost(name) || a.authority() == "" {
+	if !ok || !site.GuardedHost(name) || a.authority() == "" {
 		return a.deny(ctx, "origin"), nil
 	}
 	p, ok := a.findPass(&a.previews.access, digest(r.Session))
@@ -104,7 +104,7 @@ func (a *authenticator) previewVisit(ctx context.Context, r management.Request) 
 }
 
 type previewHost interface {
-	// ManagementPreview returns the address of a running private site.
+	// ManagementPreview returns the address of a running private site or copy.
 	ManagementPreview(context.Context, string) (string, error)
 }
 
@@ -147,7 +147,7 @@ func (a *authenticator) previewRequest(ctx context.Context, r management.Request
 	if err != nil {
 		return a.deny(ctx, planError(err)), nil
 	}
-	if !site.PreviewHost(name) {
+	if !site.GuardedHost(name) {
 		return empty, errors.New("unexpected preview address")
 	}
 	if _, err = a.s.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,'preview.open',?,?,'success')", actor, r.Target, id); err != nil {

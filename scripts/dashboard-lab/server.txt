@@ -1346,6 +1346,9 @@ const privateSite = "site-3f9a1c20.localhost"
 
 func (h demoHost) ManagementPreview(ctx context.Context, id string) (string, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
+	if err == nil && e.Domain == stageDomain {
+		return "copy-" + id + ".localhost", nil
+	}
 	if err == nil && !e.Private {
 		err = Refusal("invalid")
 	}

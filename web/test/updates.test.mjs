@@ -135,6 +135,21 @@ test('a job that ended while the site was closed frees its buttons', async (t) =
   assert(x.c.refreshed)
 })
 
+test('a result goes once a later version is online', async (t) => {
+  const x = await openConsole(t)
+  void x.flow.act(x.site, 'restart')
+  await until(() => x.update.results[shop]?.job === restart, 'not followed')
+  finished(x)
+  await until(() => x.update.results[shop]?.kind === 'done', 'not finished')
+  x.site.rev = 8
+  await nextTick()
+  assert.equal(x.update.results[shop].text, 'Restarted. Revision r8 is online.')
+  // A rollback has a dialog of its own and says nothing here.
+  x.site.rev = 9
+  await nextTick()
+  assert.equal(x.update.results[shop], undefined)
+})
+
 test('a job older than the four latest is still found', async (t) => {
   const x = await openConsole(t)
   void x.flow.act(x.site, 'restart')

@@ -227,6 +227,8 @@ type FileCheck struct {
 	Detected   *Detected        `json:"detected,omitempty"`
 	// Start is only there for a new site, whose form has the folder to serve.
 	Start *StartFolders `json:"startFolders,omitempty"`
+	// Folders are those that a new site can write in: all but vendor.
+	Folders *StartFolders `json:"projectFolders,omitempty"`
 	// Directories are the folders that it can serve, "." first.
 	Directories []string      `json:"directories,omitempty"`
 	Refusal     *CheckRefusal `json:"refusal,omitempty"`

@@ -40,6 +40,10 @@ test('Writable paths cannot overlap or include the public root, project or vendo
     ['public/uploads', '']
   ])
     assert.equal(folderProblem({ path }, rows, 'public'), error)
+  // After the check the form knows the folders of the files.
+  const known = { folders: ['data', 'a/b'], levels: 2 }
+  for (const [path, error] of [['data', ''], ['Data', 'missing'], ['cache', 'missing'], ['a/b', ''], ['a/c', 'missing'], ['a/b/c', '']])
+    assert.equal(folderProblem({ path }, [], 'public', known), error, path)
 })
 test('File commands keep their order before a migration, including after editing and refresh', () => {
   const saved = {

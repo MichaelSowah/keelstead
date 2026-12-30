@@ -98,7 +98,7 @@ function save(restart) {
             }}<small>{{
               !row.editable
                 ? row.reason === 'set_by_image'
-                  ? 'Set by the image'
+                  ? project ? 'Set by Keelstead' : 'Set by the image'
                   : row.hint || 'Fixed'
                 : runtimeHelp[k]
             }}</small>
@@ -126,7 +126,7 @@ function save(restart) {
         </div>
         <div v-if="php"><dt>PHP version<small v-if="!project">Set by the image</small></dt><dd>{{ version||extra.find(([k])=>k==='PHP version')?.[1] }} <UButton class="link" variant="link" :disabled="!project||!!project.locked||!!draft||editingPhp" @click="emit('version')">Change PHP version</UButton></dd></div>
         <div v-for="[label, value] in extra.filter(([k])=>!php||k!=='PHP version'&&!Object.values(phpLabels).includes(k))" :key="label">
-          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
+          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">{{ project ? 'Set by Keelstead' : 'Set by the image' }}</small></dt>
           <dd>{{ value || '—' }}</dd>
         </div>
       </dl>

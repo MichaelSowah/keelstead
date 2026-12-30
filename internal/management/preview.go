@@ -99,7 +99,7 @@ func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
-		if !ok || !site.PreviewHost(name) {
+		if !ok || !site.GuardedHost(name) {
 			next.ServeHTTP(w, r)
 			return
 		}

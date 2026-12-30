@@ -29,7 +29,7 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
         <Icon name="globe" /> Put online
       </UButton>
       <UButton v-else-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">
-        <Icon name="arrow-up-right" /> Visit site
+        <Icon name="arrow-up-right" /> {{ curr.staging || curr.privateRecovery ? 'Open preview' : 'Visit site' }}
       </UButton>
     </template>
   </div>

@@ -177,7 +177,7 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 		add("APP_KEY", site.Setting{Value: key, Secret: true})
 		add("APP_ENV", site.Setting{Value: "production", Visible: true})
-		address := "https://" + f.Domain
+		address := site.URL(f.Domain)
 		if f.Access == "private" {
 			address = site.PreviewURL(f.Domain)
 		}

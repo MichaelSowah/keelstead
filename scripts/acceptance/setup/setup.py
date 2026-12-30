@@ -923,7 +923,7 @@ def settled(domain, env):
     web = [x.strip() for x in listed if ' ' not in x.strip()]
     assert len(web) == 1, (domain, web)
     values = json.loads(run('docker', 'inspect', web[0]).stdout)[0]['Config']['Env']
-    assert 'APP_URL=https://' + domain + (':9443' if private(domain) else '') in values, [v for v in values if v.startswith('APP_URL')]
+    assert 'APP_URL=https://' + domain + (':9443' if private(domain) else ':8443' if domain.endswith('.test') else '') in values, [v for v in values if v.startswith('APP_URL')]
 
 
 def online(name, domain, env, cookie=''):

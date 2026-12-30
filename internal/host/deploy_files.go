@@ -252,6 +252,13 @@ func givenNames(db *inventory.Store, s site.Site) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	own, err := copyAddress(db, s)
+	if err != nil {
+		return nil, err
+	}
+	if own != "" {
+		saved[site.AddressVariable] = site.Setting{}
+	}
 	names := slices.Collect(maps.Keys(saved))
 	for _, d := range s.Databases() {
 		if d.State == "complete" {

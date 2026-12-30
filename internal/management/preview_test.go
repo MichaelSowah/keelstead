@@ -60,6 +60,9 @@ func TestPreviewHosts(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
+	if w := previewCall(h, "GET", "copy-22222222-2222-4222-8222-000000000019.localhost:9443", "/x", ""); w.Code != http.StatusNotFound {
+		t.Fatal(w.Code)
+	}
 	if len(*calls) != 0 || *dashboard != 18 {
 		t.Fatal("answered for the dashboard")
 	}

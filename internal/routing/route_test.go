@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,13 +49,19 @@ func everySite() []site.Site {
 }
 
 // A site without new settings keeps the file that v0.4.2 wrote, for every type
-// of site. Then the upgrade needs no reload, and a deployment needs none.
+// of site. Then the upgrade needs no reload, and a deployment needs none. Only
+// the guarded address of a copy is new. The file without it still counts.
 func TestRouteBytes(t *testing.T) {
 	cfg, err := Render(everySite())
 	require(t, err)
 	enabled := Management{ID: "5b236508-44c4-4abe-bb3a-7abed22cee92"}
+	older := cfg
+	older.private = slices.DeleteFunc(slices.Clone(cfg.private), func(p privateSite) bool { return p.copied })
+	if before := enabled.render(older); !enabled.render(cfg).matches(before.File) || len(older.private) != 1 || len(cfg.private) != 2 {
+		t.Fatal("the older file is not recognized")
+	}
 	for name, got := range map[string][]byte{
-		"routes": cfg.File, "legacy": cfg.legacy, "previous": cfg.previous.File, "management": enabled.render(cfg).File,
+		"routes": cfg.File, "legacy": cfg.legacy, "previous": cfg.previous.File, "management": enabled.render(older).File,
 	} {
 		want, err := os.ReadFile("testdata/v0.4.2-" + name + ".caddy")
 		require(t, err)

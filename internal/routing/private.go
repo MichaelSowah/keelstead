@@ -57,6 +57,10 @@ func (m Management) withPrivate(c Config) Config {
 // page may keep its link to the dashboard tab that opened it. The browser cuts
 // the link for every other page, however the operator got there.
 func privateBlock(s privateSite) string {
+	policy := ""
+	if s.copied {
+		policy = previewOptions
+	}
 	return fmt.Sprintf(`
 https://%[1]s:9443 {
     bind 127.0.0.1
@@ -73,7 +77,7 @@ https://%[1]s:9443 {
         Cross-Origin-Opener-Policy same-origin-allow-popups
         defer
     }
-    @site expression `+"\x60"+`{http.request.hostport} == "%[1]s:9443" && {http.request.tls.server_name} == "%[1]s"`+"\x60"+`
+%[6]s    @site expression `+"\x60"+`{http.request.hostport} == "%[1]s:9443" && {http.request.tls.server_name} == "%[1]s"`+"\x60"+`
     handle_errors {
         header X-Keelstead-Access private
         header Cache-Control no-store
@@ -91,25 +95,11 @@ https://%[1]s:9443 {
             }
             request_header Cookie "(^|;\s*)%[4]s=[^;]*" ""
             request_header Cookie "^;\s*" ""
-            @live file {
-                root "/etc/caddy/keelstead/%[1]s"
-                try_files *.live *.live
-            }
-            handle @live {
-                map {file_match.relative} {backend} {revision} {
-                    ~^/?([0-9]+)-([0-9]+)[.]live$ ${1} ${2}
-                }
-                reverse_proxy 127.0.0.1:{backend} {
-                    header_down X-Keelstead-Revision {revision}
-                    stream_timeout 60s
-                }
-            }
-            respond 503
-        }
+%[7]s        }
     }
     respond 421
 }
-`, s.name, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id)
+`, s.name, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id, policy, indent(indent(s.application)))
 }
 
 // verifyPrivate checks the application and its guard on their own. There is

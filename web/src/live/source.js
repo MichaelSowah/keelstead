@@ -9,7 +9,7 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { keptFolders, keptLines } from '../keptFiles'
-import { openPreview } from '../preview'
+import { openSite } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
@@ -358,6 +358,7 @@ function siteFrom(x) {
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
     registered: x.state === 'registered',
     privatePreview: x.private === true,
+    privateRecovery: x.restored === true,
     age: minutesSince(x.lastBackupAt),
     php: false,
     container: !['static', 'proxy'].includes(x.type),
@@ -1441,10 +1442,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }),
     fm: disk.fm,
     fileActions: disk.fileActions,
-    // The site itself, outside the console, without the console's address.
     openSite: async (a) => {
-      if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
-      const problem = await openPreview(c.applicationRequest, a)
+      const problem = await openSite(c.applicationRequest, a)
       if (problem && !s.login) note(problem)
     },
     uuid: (id) => id

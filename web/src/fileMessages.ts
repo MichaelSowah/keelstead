@@ -21,7 +21,7 @@ export const fileMessages: Record<string, string> = {
   writable_nested: 'A writable folder cannot be inside another one.',
   writable_used: 'A version that can still start needs this folder.',
   writable_many: 'A site can have up to 8 writable folders.',
-  writable_missing: 'A writable folder is not in the checked files. Check the files again.',
+  writable_missing: 'A writable folder is not in the checked files. Check the files again, and Keelstead adds it.',
   writable_address: 'Visitors would reach a writable folder at an address that Keelstead cannot protect. Change or remove that link in the project.',
   writable_unsafe: 'This folder could not be copied safely.',
   writable_conflict: 'A kept folder of this version does not fit the writable folders of the site. Change that list first.',

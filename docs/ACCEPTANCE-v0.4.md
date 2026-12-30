@@ -1,8 +1,8 @@
 # v0.4 closing test
 
 **Written on 30 December 2026. Tried once on a local server, not yet on the real one.** The trial ran every step in a
-browser that a script controlled, and found [ten things to decide](#findings-of-the-local-trial). The choices below need
-the owner's answer first.
+browser that a script controlled, and found [ten faults](#findings-of-the-local-trial). v0.4.8 corrects all ten. The choices below
+need the owner's answer first.
 
 **Question.** Can a developer take a real Laravel application and a real plain PHP application from nothing to daily use
 in the dashboard, without a terminal? This is the [test for v0.4](ROADMAP.md#v04--php-end-to-end). It must pass before
@@ -20,25 +20,14 @@ connection, switching the dashboard on and off, and the restore.
 | 2 | Which plain PHP application | [PrivateBin](https://github.com/PrivateBin/PrivateBin), which saves notes as files. The update is from 2.1.0 to 2.1.1. |
 | 3 | Where the files come from | BookStack from a small public test repository on GitHub, PrivateBin as a ZIP. The trial used ZIP files for both. A finished image was already proven in [v0.4.1](milestones/v0.4.1.md). |
 | 4 | Which database | MySQL, because BookStack needs it. PrivateBin has none. **PostgreSQL is then not tested with a real application.** |
-| 5 | Which server | The existing test server. It runs v0.4.7-rc.1. The program code of the release is the same, only the version number differs. |
+| 5 | Which server | The existing test server, after an upgrade to v0.4.8. |
 | 6 | Two public names | `test-laravel.keelstead.dev` and `test-php.keelstead.dev` |
-| 7 | How to look at a staging copy | Through the operator's connection, see [the known gap](#known-gap-a-staging-copy-has-no-open-button) |
+| 7 | How to look at a copy | **Open preview** in the dashboard, new in v0.4.8 |
 | 8 | What happens afterwards | Retire both sites. Their data and backups stay on the server. |
-| 9 | Findings 1 to 5 | Fix them before the run on the real server |
+| 9 | The ten faults of the first trial | Corrected in v0.4.8 |
 
 **Never use real customer data, real payment keys or a real mail account.** A private site and a public site can both
 send mail and call other services.
-
-### Known gap: a staging copy has no open button
-
-Found while writing this guide. A staging copy answers only on the server itself, under a `.test` name. The dashboard
-can create, check and promote it, but not show it. **Visit site** on a copy opens an address that no browser can reach.
-**Open preview** exists only for a private site.
-
-For this test the operator's connection also carries the staging address, and one setting in the separate Firefox
-profile makes the name work. The local trial opened a staging copy through such a connection, but in Chrome. The Firefox
-setting was tried only with a page on the Mac. A developer without a terminal cannot do any of this, so the test cannot
-pass this point without a fix. It is [finding 4](#findings-of-the-local-trial).
 
 ## What the applications need
 
@@ -49,7 +38,7 @@ theirs. **A ZIP or repository may have up to 100 MiB**, and 500 MiB unpacked.
 
 | Version | BookStack | PrivateBin |
 | --- | --- | --- |
-| 1 | Release 26.09.3 | Release 2.1.0, with an empty folder `data` added |
+| 1 | Release 26.09.3 | Release 2.1.0 |
 | 2 | Release 26.12.1. It brings five new migrations. | Release 2.1.1 |
 | 3 | Broken on purpose: 26.12.1 with a syntax error in `public/index.php` | Broken on purpose: 2.1.1 with a syntax error in `index.php` |
 | 4 | 26.12.1 that calls itself `v26.12.1 - closing test` | Not needed |
@@ -73,16 +62,13 @@ That is the main result of this test. If something fails, stop and tell the oper
 **Operator**, after the owner approved access to the server:
 
 1. Check the version, `keelstead doctor`, free memory and free disk space. Take a full backup of the server.
-2. Switch the dashboard on. Open one connection for the dashboard, port 9443, and for local names, port 8443. Prove the
-   certificate as in [step 10 of the last rehearsal](REHEARSAL-v0.4.7.md#10-mac--operator-opens-the-tunnel-and-checks-its-certificate).
+2. Switch the dashboard on. Open a connection for it, port 9443. Prove the certificate as in [step 10 of the last rehearsal](REHEARSAL-v0.4.7.md#10-mac--operator-opens-the-tunnel-and-checks-its-certificate).
 3. Send the owner the address.
 
 **Owner:**
 
 1. At Cloudflare add an **A** record for both names with the address of the server, **DNS only**, the grey cloud.
-2. In the separate Firefox profile open `about:config`, search `network.dns.localDomains` and set it to
-   `stage-laravel.test,restored-laravel.test`.
-3. Open the address and sign in with **Password** and **Authentication code**. Leave **Email address** empty. If Firefox
+2. Open the address and sign in with **Password** and **Authentication code**. Leave **Email address** empty. If Firefox
    warns about the certificate, stop.
 
 ### Part A. Laravel
@@ -97,8 +83,8 @@ That is the main result of this test. If something fails, stop and tell the oper
 3. **Who can open this site?** → **Only me for now**.
 4. **Database engine** → *MySQL 8.0*. Keep the ticks for the database and for **Run database migrations**.
 5. **Environment variables**: add `APP_PROXIES` with the value `*`. BookStack makes secure links only with it.
-6. **Advanced settings** → **Add folder** `public/uploads`, *Kept*. Set **Health path** to `/icon.png`. BookStack has no
-   `/up`, and all its other pages fail while the database is empty, see [finding 1](#findings-of-the-local-trial).
+6. **Advanced settings** → **Add folder** `public/uploads`, *Kept*. Set **Health path** to `/status`, because
+   BookStack has no `/up`.
 7. Enter your **Operator password** and press **Create private preview**.
 
 **Expected:** *Your private preview is ready.*
@@ -112,18 +98,13 @@ That is the main result of this test. If something fails, stop and tell the oper
 
 **Expected:** the site is online over HTTPS. **Visit site** opens it, and the book and its picture are still there.
 
-2. **Settings** → **Runtime settings** → **Edit** → **Health path** `/status` → **Save and restart**. **Expected:**
-   *Runtime settings applied.* A picture as health path would not notice a broken version.
-
 **Deploy**, **Roll back** and **Visit site** are on the tab **Overview** only.
 
 #### A3. Update it, with a database change
 
 1. Push version 2. On the site press **Deploy** → **Check for changes**, choose the commit and press **Check files**.
    With a ZIP choose the file instead.
-2. **Do not press Add variables** in the note about `DB_HOST` and the others, see
-   [finding 3](#findings-of-the-local-trial). The new migrations are in the list, and **Back up first** is ticked and
-   cannot be removed. Press **Deploy**.
+2. The new migrations are in the list, and **Back up first** is ticked and cannot be removed. Press **Deploy**.
 
 **Expected:** *Revision r… is online.* The book and its picture are still there.
 
@@ -145,30 +126,27 @@ still answers.
 
 #### A6. Try it in staging, then promote
 
-1. **Settings** → **Runtime settings** → **Edit** → **Health path** `/icon.png` → **Save and restart**. The copy starts
-   with an empty database, so finding 1 applies to it too.
-2. Push version 4. **Deploy** → **Check for changes** → choose the commit → **Check files** → **Try in staging**.
-3. **Staging domain** `stage-laravel.test` → **Review** → **Prepare staging** → **Done**.
-4. On the tab **Staging** leave **Database** at *Start empty* and press **Create private copy**. Confirm with
+1. Push version 4. **Deploy** → **Check for changes** → choose the commit → **Check files** → **Try in staging**.
+2. **Staging domain** `stage-laravel.test` → **Review** → **Prepare staging** → **Done**.
+3. On the tab **Staging** leave **Database** at *Start empty* and press **Create private copy**. Confirm with
    **Create private copy** → **Done**.
-5. The copy has none of your variables. Press **Edit release**. That opens the copy. In its tab **Settings** click the
+4. The copy has none of your variables. Press **Edit release**. That opens the copy. In its tab **Settings** click the
    heading **Environment**, then **Add variable** for each of these:
 
    | Name | Value |
    | --- | --- |
    | `APP_KEY` | The key from the operator |
-   | `APP_URL` | `https://stage-laravel.test:8443` |
    | `APP_PROXIES` | `*` |
 
-6. Go back to `test-laravel.keelstead.dev` → **Deploy**, choose the same commit → **Try in staging** → **Review** →
+5. Go back to `test-laravel.keelstead.dev` → **Deploy**, choose the same commit → **Try in staging** → **Review** →
    **Staging · Deploy privately** → **Done**.
-7. Tab **Staging** → **Edit release** → **Test in staging** → **Review** → **Staging · Activate locally** → **Done**.
+6. Tab **Staging** → **Edit release** → **Test in staging** → **Review** → **Staging · Activate locally** → **Done**.
    The review lists the migration, because the copy has its own empty database.
-8. Open `https://stage-laravel.test:8443/`. **Expected:** BookStack without your book. Its **Settings** page shows
+7. Back on the site, tab **Staging** → **Open preview**. **Expected:** BookStack without your book. Its **Settings** page shows
    `v26.12.1 - closing test`.
-9. Back on the site, tab **Staging** → **Run checks**. **Expected:** *Ready to promote*. It is valid for two minutes.
-10. In the same window **Review promotion** → tick the confirmation → type the domain → **Operator password**, if asked →
-    **Promote release**.
+8. In the dashboard, on the same tab, press **Run checks**. **Expected:** *Ready to promote*. It is valid for two minutes.
+9. In the same window **Review promotion** → tick the confirmation → type the domain → **Operator password**, if asked →
+   **Promote release**.
 
 **Expected:** version 4 is online on `test-laravel.keelstead.dev`, and the book is still there.
 
@@ -188,17 +166,15 @@ still answers.
    [the restore guide](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production). The site online is not touched.
 3. In the terminal window that the operator names, type the path of your recovery key. This is your only step in a
    terminal.
-4. **Operator:** the copy still has the address of the live site as `APP_URL` and would send the browser there. Set it
-   with `keelstead site env set restored-laravel.test APP_URL=https://restored-laravel.test:8443`, then run
-   `keelstead site restart restored-laravel.test`. See [finding 5](#findings-of-the-local-trial).
-5. Open `https://restored-laravel.test:8443/` and **check the address after signing in**. **Expected:** the book and its
-   picture are there. On `test-laravel.keelstead.dev` the book is still deleted.
+4. Open the site `restored-laravel.test` in the dashboard and press **Open preview**. **Check the address after signing
+   in:** it must still begin with `copy-`. **Expected:** the book and its picture are there. On `test-laravel.keelstead.dev` the book is still deleted.
 
 ### Part B. Plain PHP
 
 1. **Add site** → **PHP** → **Upload files** → **Choose ZIP archive**, version 1 → **Check files**.
 2. **Everyone**, **Domain** `test-php.keelstead.dev`. Remove the tick for the database.
-3. **Advanced settings** → **Add folder** `data`, *Kept*. Leave **Public folder** and **Health path** as they are.
+3. **Advanced settings** → **Add folder** `data`, *Kept*. The page says that this folder is not in the checked files.
+   Press **Check files** again, and the message goes. Leave **Public folder** and **Health path** as they are.
 4. **Create site and put it online**. **Expected:** *Your site is online.* Create a note in PrivateBin and keep its link.
 5. **Deploy** version 2. **Expected:** *Revision r2 is online.* The link still opens the note.
 6. **Deploy** version 3. **Expected:** *The private health check failed*, after about 45 seconds, and version 2 still
@@ -215,7 +191,7 @@ still answers.
 1. On both sites **Backups** → the heading **Schedules** → **Remove**, with your password.
 2. On the tab **Staging** of the Laravel site press **Remove staging**.
 3. **Settings** → **Retire site** on both sites. It is refused as long as a schedule or a staging copy is left. Sign out.
-4. Delete both DNS records. Empty `network.dns.localDomains` in Firefox.
+4. Delete both DNS records.
 
 **Operator:** retire the restored copy, compare the other sites with the start, run `keelstead doctor`, take the last
 backup, switch the dashboard off and close the connection.
@@ -239,24 +215,24 @@ not name. The operator reads first and changes nothing without the owner's yes.
 ## Findings of the local trial
 
 30 December 2026, 02:42 to 03:10 UTC. The released v0.4.7 package for ARM64 on a new Ubuntu 24.04 machine on the Mac, in
-Chrome. **Nothing is fixed yet.**
+Chrome. v0.4.8 corrects all ten.
 
-| # | Finding | Effect | Recommendation |
-| --- | --- | --- | --- |
-| 1 | The first setup and the first staging deployment ask the health page before the migrations have made the tables. | An application whose health page needs its database cannot start. BookStack answered every page with an error 500. | Fix first |
-| 2 | After such a failed first setup the health path cannot be corrected. **Settings** wants an active release first. | The only way on is to retire the site and create it again. | Fix together with 1 |
-| 3 | On an update the note *Named in .env.example, but not set for this site* also names `DB_HOST`, `DB_DATABASE`, `DB_USERNAME` and `DB_PASSWORD`, which Keelstead supplies. | Whoever follows the note and adds one of them [turns off all supplied database settings](CLI.md#connection-settings). | Fix |
-| 4 | A staging copy cannot be opened from the dashboard. | [The known gap](#known-gap-a-staging-copy-has-no-open-button) | Fix |
-| 5 | A restored copy keeps the `APP_URL` of the live site, and the dashboard cannot change it. | BookStack sent the browser from the copy to the live site. A tester could change live data by mistake. | Fix |
-| 6 | After a rollback the page still says that the earlier revision is online. After a change of the PHP version it shows the old one until the site is opened again. | Confusing. The server itself was right. | Fix, small |
-| 7 | *No answer on port 8080* also appears when the application answers with an error. | Points to the wrong cause. | Fix, small |
-| 8 | A kept folder that is missing in the files is refused only after the last button, and the text does not say that the folder must be in the files. | PrivateBin does not bring its `data` folder. | Fix, small |
-| 9 | A local `.test` site gets an `APP_URL` without the port `8443`. | Only for local names, not for a public site. | Later |
-| 10 | In **Add site**, BookStack's 103 migrations are one block of text. **Settings** says *Set by the image* for a site made from files. | Hard to read. | Fix, small |
+| # | What v0.4.7 did wrong | From v0.4.8 |
+| --- | --- | --- |
+| 1 | The first setup and the first staging deployment asked the health page before the migrations had made the tables. BookStack answered every page with an error 500 and could not start. | Before the first migration an answer is enough. The full check follows the migration, before anything goes online. |
+| 2 | After such a failed setup the health path could not be corrected. The only way on was to retire the site. | The stopped setup has fields for the port and the health path, and **Continue** uses them. |
+| 3 | On an update the note about missing variables also named `DB_HOST` and others that Keelstead supplies. Adding one of them [turns off all supplied database settings](CLI.md#connection-settings). | It names only what is really missing. |
+| 4 | A staging copy could not be opened from the dashboard. | **Open preview**, with the same protection as a private site |
+| 5 | A restored copy kept the `APP_URL` of the live site and sent the browser there. | The copy runs with its own address. The saved value is not changed. |
+| 6 | After a rollback the page still named the earlier revision, and after a change of the PHP version the old version. | Both follow the version that is online. |
+| 7 | *No answer on port 8080* also appeared when the application answered with an error. | The page names the error, such as *HTTP 500*. |
+| 8 | A kept folder that the checked files do not have was refused only after the last button. | The message stands beside the folder. Checking the files again adds it. |
+| 9 | A local `.test` site got an `APP_URL` without the port `8443`, and **Visit site** left it out too. | Both have the port. A public site has none. |
+| 10 | BookStack's 103 migrations were one block of text. **Settings** said *Set by the image* for a site made from files. | A list that opens. *Set by Keelstead*. |
 
 ## Results
 
-### Local trial
+### Local trial of v0.4.7
 
 | Step | Worked | Note |
 | --- | --- | --- |

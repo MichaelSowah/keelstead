@@ -94,6 +94,11 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     cleanup(() => flight.abort())
     await recent(site, flight.signal)
   }, { immediate: true })
+  // A later version makes what was said about this one wrong.
+  watch([() => curr.value?.id, () => curr.value?.rev], ([id, rev]) => {
+    const result = flow.results[id]
+    if (result?.kind === 'done' && rev > result.revision) delete flow.results[id]
+  })
   async function recent(site, signal) {
     try {
       const page = await request('environments/' + site.id + '/activity', signal)
@@ -127,7 +132,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     try {
       end = await follow(id, site, signal, (view, job) => {
         const setup = job.operation.startsWith('setup')
-        flow.results[site.id] = { kind: view.kind, operation: job.operation, text: progress(view), job: id, update: setup || job.operation === 'update', setup }
+        flow.results[site.id] = { kind: view.kind, operation: job.operation, text: progress(view), job: id, update: setup || job.operation === 'update', setup, revision: job.committedRevision }
       })
     } catch (e) {
       // Never keep the buttons disabled for a change this page cannot see.

@@ -546,6 +546,21 @@ async function run(engine) {
       assert(stageText.includes(fact), fact+' in '+stageText)
     for (const button of ['Edit release','Remove staging']) assert(await stage.getByRole('button',{name:button}).isEnabled())
     assert(await stage.getByRole('button',{name:'Review promotion'}).isDisabled())
+    // The copy opens through the real proxy, entry page, approval and check.
+    const copy = 'https://copy-11111111-1111-4111-8111-000000000006.localhost:9443/'
+    const copyOpens = async (button) => {
+      const opened = ctx.waitForEvent('page')
+      await button.click()
+      const tab = await opened
+      await tab.getByText('Private application').waitFor()
+      assert.equal(tab.url(),copy)
+      await tab.close()
+      // The entry page has no icon.
+      report.violations = report.violations.filter(([,from]) => from !== copy+'favicon.ico')
+      assert(report.external.every(origin => origin+'/' === copy),report.external.join())
+      report.external.length = 0
+    }
+    await copyOpens(stage.getByRole('button',{name:'Open preview',exact:true}))
     await stage.getByRole('button',{name:'Run checks'}).click()
     await dialog().getByText('Ready to promote').waitFor()
     await check('staging-checks')
@@ -567,7 +582,11 @@ async function run(engine) {
     // The copy's own Staging tab points back to production.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000006#staging')
     await p.getByText('This is the private staging copy of northline.app.').waitFor()
+    await copyOpens(p.getByRole('button',{name:'Open preview',exact:true}))
     await check('staging-copy')
+    await click('Overview','tab')
+    await copyOpens(p.getByRole('button',{name:'Open preview',exact:true}))
+    await click('Staging','tab')
     const stageRetire=base+'/api/v1'+site.slice(0,-1)+'6/stage-retire'
     const ownPreview=p.waitForResponse(stageRetire+'/preview')
     await click('Remove staging')

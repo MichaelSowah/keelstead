@@ -137,6 +137,14 @@ func (h *setupHost) stillPrivate(t *testing.T, before site.Site, routes *hookRou
 	}
 }
 
+// A name for this computer answers on the port of local sites.
+func siteURL(name string) string {
+	if strings.HasSuffix(name, ".test") {
+		return "https://" + name + ":8443"
+	}
+	return "https://" + name
+}
+
 func (h *setupHost) nowPublic(t *testing.T, before site.Site, routes *hookRoutes, name, mode string) site.Site {
 	t.Helper()
 	s, e := h.recorded(name)
@@ -147,7 +155,7 @@ func (h *setupHost) nowPublic(t *testing.T, before site.Site, routes *hookRoutes
 	if s.Config != before.Config+1 || s.Active.Config != s.Config {
 		t.Fatal("settings left behind", s.Config, s.Active.Config)
 	}
-	if v := h.saved(t, s)["APP_URL"].Value; v != "https://"+name || envValue(t, h.docker.env, "APP_URL") != v {
+	if v := h.saved(t, s)["APP_URL"].Value; v != siteURL(name) || envValue(t, h.docker.env, "APP_URL") != v {
 		t.Fatal("application address", v)
 	}
 	if file := routes.served(t); strings.Contains(file, privateName) || !strings.Contains(file, name) {
@@ -227,7 +235,7 @@ func TestPutOnline(t *testing.T) {
 			// Later changes and repairs treat it as any other site.
 			must(t, h.Reconcile(t.Context()))
 			must(t, h.Lifecycle(t.Context(), name, "restart", 2))
-			if envValue(t, h.docker.env, "APP_URL") != "https://"+name {
+			if envValue(t, h.docker.env, "APP_URL") != siteURL(name) {
 				t.Fatal("restarted with the old address")
 			}
 			s, e = h.recorded(name)
@@ -642,7 +650,7 @@ func TestPutCopiedSiteOnline(t *testing.T) {
 			if own != "" {
 				saved, after = own, own
 			}
-			if !s.Private || !s.Recovery || copied.saved(t, s)["APP_URL"].Value != saved || envValue(t, h.docker.env, "APP_URL") != saved {
+			if !s.Private || !s.Recovery || copied.saved(t, s)["APP_URL"].Value != saved || envValue(t, h.docker.env, "APP_URL") != "https://"+address+":9443" {
 				t.Fatal(s, copied.saved(t, s)["APP_URL"])
 			}
 			if _, out := copied.publish(t, s, publicName); out.State != agent.Success {

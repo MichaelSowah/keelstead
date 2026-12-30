@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -81,7 +82,14 @@ func (m Management) render(c Config) Config {
 		return c
 	}
 	if len(c.private) > 0 {
-		return m.withPrivate(c)
+		with := m.withPrivate(c)
+		// v0.4.7 wrote no address for a copy.
+		if old := c; slices.ContainsFunc(c.private, func(p privateSite) bool { return p.copied }) {
+			old.private = slices.DeleteFunc(slices.Clone(c.private), func(p privateSite) bool { return p.copied })
+			prior := m.render(old)
+			with.priorAPI = &prior
+		}
+		return with
 	}
 	old := m.overlay(c, "")
 	fallback := `

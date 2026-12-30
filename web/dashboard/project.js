@@ -24,6 +24,8 @@ export const safePath = (value) =>
   value.split('/').every((p) => p && p !== '.' && p !== '..' && !/[\x00-\x1f]/.test(p))
 export const projectProblem = (value) =>
   !value || safePath(value.replace(/^\//, '')) ? '' : 'Choose a folder inside the project.'
+// Where a site that is online opens. A local name has a port of its own.
+export const siteURL = (name) => 'https://' + name + (name.endsWith('.test') ? ':8443' : '')
 export const fileSize = (n) =>
   n == null
     ? '—'
@@ -65,7 +67,8 @@ export const folderErrors = {
   overlaps: 'A writable folder cannot be inside another one.',
   in_use: 'A version that can still start needs this folder.',
   too_many: 'A site can have up to 8 writable folders.',
-  not_checked: 'A writable folder is not in the checked files. Check the files again.',
+  missing: 'This folder is not in the checked files. Check the files again, and Keelstead adds it.',
+  not_checked: 'A writable folder is not in the checked files. Check the files again, and Keelstead adds it.',
   bad_link: 'Visitors would reach this folder at an address that Keelstead cannot protect. Change or remove that link in the project.',
   unsafe: 'This folder could not be copied safely.',
   waiting_folder:
@@ -88,14 +91,15 @@ const folderCodes = {
   writable_conflict: 'other_folders'
 }
 export const folderRefusal = (code) => (Object.hasOwn(folderCodes, code) ? folderErrors[folderCodes[code]] : '')
-export function folderProblem(r, rows, root) {
+// Known are the folders of the checked files, down to so many levels.
+export function folderProblem(r, rows, root, known) {
   const p = r.path
   if (!safePath(p) || p.split('/')[0] === 'vendor') return 'not_in_project'
   if (p === root || root?.startsWith(p + '/')) return 'web_root'
   if (rows.some((v) => v !== r && (v.path === p || v.path.startsWith(p + '/') || p.startsWith(v.path + '/'))))
     return 'overlaps'
   if (r.kind === 'kept' && r.leaveOut?.some((v) => !safePath(v))) return 'not_in_project'
-  return ''
+  return known && p.split('/').length <= known.levels && !known.folders.includes(p) ? 'missing' : ''
 }
 export const checkSteps = ['Get the files', 'Unpack and check', 'Install packages']
 export function utcTime(value) {

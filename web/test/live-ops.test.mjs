@@ -659,6 +659,18 @@ test('a site from files says so, and keeps that while it is read again', async (
   await wait(20)
   assert.deepEqual([curr.value.project.repository, ops.source.unread], ['team/shop', false])
 })
+test('another PHP version shows once it is online, without opening the site again', async (t) => {
+  const { c, curr, api, ops } = await openConsole(t, 'Settings', { files: project() })
+  await settled(() => curr.value.version === '8.4')
+  api.answers.files = project({ phpVersion: '8.5' })
+  await c.refresh()
+  await wait(20)
+  assert.equal(curr.value.version, '8.4')
+  curr.value = { ...curr.value, rev: 8, detailLoaded: true }
+  curr.value = keepOps(curr.value)
+  await settled(() => ops.source.project.version === '8.5')
+  assert.equal(curr.value.version, '8.5')
+})
 test('a site from an image has no project, and an unread one is unknown', async (t) => {
   const image = await openConsole(t, 'Deployments', { files: project({ reason: 'files_image' }) })
   await settled(() => !image.ops.source.loading)

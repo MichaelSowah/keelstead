@@ -22,7 +22,7 @@ watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
 const project=computed(()=>f.value.type===0&&['git','files'].includes(f.value.source)?flow.project:null)
-const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root))))
+const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root,project.value.result.folders))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
@@ -370,7 +370,7 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>

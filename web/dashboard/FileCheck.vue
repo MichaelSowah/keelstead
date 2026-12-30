@@ -66,7 +66,11 @@ const e = computed(() => props.model.error)
           PHP packages ·
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
         </p>
-        <p v-if="r.migrations?.length">New migration files · {{ r.migrations.join(', ') }}</p>
+        <details v-if="r.migrations?.length > 3">
+          <summary>New migration files · {{ r.migrations.length }}{{ r.migrations.length >= 100 ? ' or more' : '' }}</summary>
+          <ul><li v-for="name in r.migrations" :key="name">{{ name }}</li></ul>
+        </details>
+        <p v-else-if="r.migrations?.length">New migration files · {{ r.migrations.join(', ') }}</p>
         <p v-if="warning" class="banner">{{ warning }}</p>
         <p v-if="notices.assets_missing" class="banner">
           package.json has a build script, but no built files were found. npm does not run on this server.

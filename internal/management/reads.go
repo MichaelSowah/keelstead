@@ -33,7 +33,9 @@ type SiteItem struct {
 	Environment  string  `json:"environment"`
 	State        string  `json:"state"`
 	LastBackupAt *string `json:"lastBackupAt"`
-	Workers      string  `json:"workers"`
+	// Restored is a copy from a backup that is still private.
+	Restored bool   `json:"restored,omitempty"`
+	Workers  string `json:"workers"`
 	// Cron jobs that are on and whose last three runs failed, by name.
 	CronFailing []string `json:"cronFailing,omitempty"`
 	// When the first of the site's own certificates in use ends. Automatic

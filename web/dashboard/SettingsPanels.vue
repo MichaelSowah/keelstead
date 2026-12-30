@@ -246,7 +246,7 @@ export default {
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
-              <small v-if="k==='Engine' && curr?.php">Set by the image</small>
+              <small v-if="k==='Engine' && curr?.php">{{ curr.project ? 'Set by Keelstead' : 'Set by the image' }}</small>
               <small v-else-if="recs.locked?.includes(k)">Not connected yet</small>
               <small v-else-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
             </dt>

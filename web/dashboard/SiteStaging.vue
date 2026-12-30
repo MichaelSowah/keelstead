@@ -102,6 +102,11 @@ export default { components: { StagingPolicies }, setup: useDashboard, methods: 
       </div>
       <div class="between wrap gap">
         <div class="row wrap">
+          <UButton v-if="openSite" variant="link" color="neutral" class="btn" :disabled="!a.stage.revision"
+            :title="a.stage.revision ? undefined : 'Nothing is active in this copy yet. Choose Edit release first.'"
+            @click="openSite({ id: a.stage.id, name: a.stage.name, staging: true })">
+            <Icon name="arrow-up-right" /> Open preview
+          </UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
           <UButton variant="link" color="neutral" class="btn" :disabled="!!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
           <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
@@ -132,7 +137,11 @@ export default { components: { StagingPolicies }, setup: useDashboard, methods: 
       <h2>Staging copy</h2>
       <p>This is the private staging copy of {{ curr.stagingOf.name }}.</p>
       <div class="row wrap gap stageCopyActions">
-        <UButton variant="link" color="neutral" class="primary gap" @click="go('Staging', curr.stagingOf)">
+        <UButton v-if="openSite && curr.rev && !curr.stopped" variant="link" color="neutral" class="primary gap" @click="openSite(curr)">
+          <Icon name="arrow-up-right" />
+          Open preview
+        </UButton>
+        <UButton variant="link" color="neutral" class="btn gap" @click="go('Staging', curr.stagingOf)">
           <Icon name="globe" />
           Open {{ curr.stagingOf.name }}
         </UButton>

@@ -234,6 +234,7 @@ So give each token read access to only what this server needs, choose a long pas
 - **Access belongs to one browser and one site.** The browser holds a random secret and the signed-in dashboard approves only its digest. The agent keeps the approvals in memory and checks every request. Signing out, an expired session, an agent restart, `keelstead api disable` and retiring the site all end access.
 - **The address is not a secret.** It only names the site. The audit records who opened which site, never the secret.
 - **Applications are kept apart from the dashboard.** Each private site has its own address and cookies. Keelstead refuses service workers there and cuts the link to the dashboard tab.
+- **Staging and restored copies use the same guard** from v0.4.8, at an address of their own. Their content policy and the `noindex` header apply there too.
 - **Open connections end within 60 seconds** of signing out. This does not stop the site, its workers or work already started. Pages the browser already saved stay in that browser.
 - **A preview is not staging.** It has none of the [integration controls](#application-integration-isolation) of a staging copy, so it can send real mail and take real payments.
 

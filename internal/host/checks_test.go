@@ -188,6 +188,11 @@ func TestCheckNamesStartFolders(t *testing.T) {
 			t.Error(folder, got)
 		}
 	}
+	// A folder that is added after the check has to be checked. The form names it.
+	folders := x.checked(t, "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"index.php": "x", "data/.gitkeep": "", "vendor/acme/x.php": "x", "my shop/x": "x", "a/b/x": "x"}))}).Folders
+	if folders == nil || strings.Join(folders.Folders, " ") != "a data a/b" || folders.Levels != 8 {
+		t.Fatal("folders", folders)
+	}
 	// Composer is done by then. Nothing else adds a program before the start.
 	x.tools.packages.install = func(_ context.Context, d *tree.Draft, _ packageRequest, _ func(string)) (packageReport, error) {
 		return packageReport{Count: 1}, d.File("vendor/acme/app/web/index.php", false, 1, strings.NewReader("x"))
@@ -196,7 +201,7 @@ func TestCheckNamesStartFolders(t *testing.T) {
 		t.Error("with packages", got)
 	}
 	// The page of a site that exists has no field for its folders.
-	if c := x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, project))}); c.State != "ready" || c.Start != nil {
+	if c := x.checked(t, x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, project))}); c.State != "ready" || c.Start != nil || c.Folders != nil {
 		t.Fatalf("%+v", c)
 	}
 	raw, err := json.Marshal(management.FileCheck{Start: &management.StartFolders{Folders: []string{}, Levels: 8}})

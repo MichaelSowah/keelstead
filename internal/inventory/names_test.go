@@ -167,6 +167,13 @@ func TestMovedAddress(t *testing.T) {
 			t.Error(value, got)
 		}
 	}
+	// Only a local name has the port of local sites.
+	for _, c := range [][3]string{{"https://a.test:8443/", "b.example.org", "https://b.example.org/"}, {"https://a.example.org", "b.test", "https://b.test:8443"}, {"https://a.example.org:8443", "b.example.org", "https://b.example.org:8443"}} {
+		from := strings.Split(strings.TrimPrefix(c[0], "https://"), ":")[0]
+		if got, _ := movedAddress(c[0], from, c[1]); got != c[2] {
+			t.Error(c, got)
+		}
+	}
 	s, item, key := runningShop(t)
 	next, err := MainNameTarget(item, "new.example.org")
 	workerCheck(t, err)

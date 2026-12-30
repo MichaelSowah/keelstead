@@ -22,6 +22,8 @@ export interface SiteItem extends Summary {
   state: string
   lastBackupAt: string | null
   workers: WorkerHealth
+  // A copy from a backup that is still private.
+  restored?: boolean
   // Cron jobs that are on and whose last three runs failed.
   cronFailing?: string[]
   // The end of the first own certificate in use. A wrong value counts as none.
