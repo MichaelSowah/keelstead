@@ -27,6 +27,8 @@ type labCheck struct {
 	management.FileCheck
 	in    management.CheckInput
 	begun time.Time
+	// For a static site, which runs no program.
+	static bool
 }
 
 var sent = struct {
@@ -106,7 +108,9 @@ func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in manageme
 	v := &c.FileCheck
 	v.ID, v.Site, v.Source, v.State, v.PHP = uuid.NewString(), id, in.Source, "running", in.PHP
 	v.StartedAt, v.ExpiresAt = labTime(0), labTime(-24*time.Hour)
-	if own := fileSites.m[id]; in.Type == "node" || own != nil && own.node != "" {
+	if own := fileSites.m[id]; in.Type == "static" || own != nil && own.still != nil {
+		v.PHP, c.static = "", true
+	} else if in.Type == "node" || own != nil && own.node != "" {
 		if in.Node == "" && own != nil {
 			in.Node = own.node
 		}
@@ -177,6 +181,13 @@ func (c *labCheck) now() management.FileCheck {
 		v.Refusal = &management.CheckRefusal{Code: "helper_missing", Command: "systemctl enable --now keelstead-archive.socket"}
 	case strings.Contains(name, "platform"):
 		v.Refusal = &management.CheckRefusal{Code: "wrong_platform", Found: 1, Packages: []management.BuildPackage{{Name: "@next/<b>swc</b>", Systems: []string{"macos"}}}}
+	case c.static && strings.Contains(name, "project"):
+		v.Refusal = &management.CheckRefusal{Code: string(site.StaticProject)}
+	case c.static && strings.Contains(name, "program"):
+		v.Refusal = &management.CheckRefusal{Code: string(site.StaticProgram), Entry: "<b>old</b>/index.php"}
+	case c.static:
+		v.State, v.Files, v.Bytes, v.Public = "ready", 214, 5<<20, labPublic(v.File+v.Repository)
+		v.Notices = []management.CheckNotice{{Code: "source_maps", Items: []string{"dist/app.js.map"}, Total: 3}, {Code: "possible_secret", Items: []string{"dist/<b>keys</b>.json"}, Total: 1}}
 	case strings.Contains(name, "strange"):
 		v.Refusal = &management.CheckRefusal{Code: "some_new_code"}
 	case v.Node != "" && strings.Contains(cmp.Or(c.in.Start, "node server.js"), "gone"):
@@ -265,6 +276,15 @@ func labSetup(f management.Setup, p *management.DeploymentPlan) error {
 		}
 	}
 	v := c.now()
+	if c.static {
+		s := &labSite{still: labStill{}, unused: []management.UnusedFolder{}, source: site.Source{Repository: c.Repository, Branch: c.Branch, Folder: c.Folder}}
+		if err := labStillPlan(s, c, "setup", management.Selection{Prepared: f.Prepared, Folder: f.Folder, SPA: f.SPA}, p); err != nil {
+			return err
+		}
+		s.addStill("deploy", p.TargetCode, *p.Static, "")
+		fileSites.m[f.Environment] = s
+		return nil
+	}
 	fileSites.m[f.Environment] = newLabSite(c, f)
 	p.Project, p.Writable, p.Release, p.Repository = &v, f.Writable, "sha256:"+strings.Repeat("8", 64), "docker.io/keelstead/php"
 	return nil
@@ -277,6 +297,7 @@ type labSite struct {
 	php      string
 	node     string // Its version and command, for a build of Node.js.
 	start    string
+	still    labStill // Not nil for a static site.
 	head     int
 	commit   string
 	tried    bool
@@ -356,6 +377,9 @@ func labRollback(id string, p *management.RollbackPlan) {
 	if s == nil {
 		return
 	}
+	if n := len(s.still); n > 1 {
+		p.CurrentStatic, p.Static = &s.still[n-1], &s.still[n-2]
+	}
 	p.Workers, p.Scheduler, p.EmptyFolders = []management.RollbackGroup{}, false, s.unmade
 	if len(s.releases) < 2 {
 		p.Eligible, p.Refusal, p.Digest = false, "no_previous", ""
@@ -368,6 +392,10 @@ func labRolledBack(id string) ([]management.CommandResult, Result) {
 	defer sent.Unlock()
 	s := fileSites.m[id]
 	if s == nil {
+		return nil, Result{State: Success}
+	}
+	if n := len(s.still); s.still != nil {
+		s.addStill("rollback", s.releases[n-2].Code, s.still[n-2], "")
 		return nil, Result{State: Success}
 	}
 	if s.unmade {
@@ -415,11 +443,17 @@ func labFilesPlan(id, op string, in management.Selection, p *management.Deployme
 		}
 		p.Unused = slices.Clone(s.unused)
 	}
-	if in.Prepared == "" {
+	if in.Prepared == "" && in.Static == nil {
 		return nil
+	}
+	if s != nil && in.Static != nil {
+		return labStillPlan(s, nil, op, in, p)
 	}
 	if s == nil || c == nil || c.Site != owner || c.now().State != "ready" || c.Changed != "" {
 		return Refusal("prepared_changed")
+	}
+	if c.static {
+		return labStillPlan(s, c, op, in, p)
 	}
 	v := c.now()
 	p.StartChange = management.NewStart(s.start, cmp.Or(c.in.Start, s.start))
@@ -451,8 +485,17 @@ func labFilesDone(job, id, op string, in management.Selection) {
 		if in.PHP != nil {
 			s.restarted()
 		}
+		if in.Static != nil {
+			code, _ := s.now()
+			s.addStill("runtime", code, *in.Static, "")
+		}
 	case "update":
-		if c != nil {
+		if c != nil && c.static {
+			_, was := s.now()
+			if code, a, err := c.still(*in.Folder, in.SPA, was); err == nil {
+				s.addStill("deploy", code, a, in.Label)
+			}
+		} else if c != nil {
 			s.add(c, in.Label)
 		}
 	case management.SaveSource:
@@ -478,6 +521,8 @@ func labFilesDone(job, id, op string, in management.Selection) {
 type labCopy struct {
 	id, domain, baseline string
 	candidate            *management.PrivateCandidate
+	still                *management.Code // The same for a static site.
+	answers              management.StaticAnswers
 	check                *labCheck // What the candidate and the version online there came from.
 	looks                int
 }
@@ -499,7 +544,7 @@ func (h demoHost) labStaging(id string) *management.Staging {
 	sent.Lock()
 	defer sent.Unlock()
 	summary := func(id string) management.Summary {
-		return management.Summary{ID: id, Domain: created[id].Domain, Type: "php", Revision: int64(len(fileSites.m[id].releases))}
+		return management.Summary{ID: id, Domain: created[id].Domain, Type: created[id].Type, Revision: int64(len(fileSites.m[id].releases))}
 	}
 	prod, c := copyOf(id)
 	out := &management.Staging{Environment: "staging"}
@@ -516,7 +561,14 @@ func (h demoHost) labStaging(id string) *management.Staging {
 		out.Production = new(summary(prod))
 	}
 	out.Facts = &management.StageFacts{Revision: summary(c.id).Revision, Config: 1, Memory: 256, Ledger: "aligned", Egress: "blocked", Candidate: c.candidate}
-	if c.check != nil && out.Facts.Revision > 0 {
+	if c.still != nil {
+		if out.Facts.Egress = "no-container"; out.Copy != nil {
+			out.Copy.Database = "none"
+		}
+		if out.Facts.Memory = 0; out.Facts.Revision > 0 {
+			out.Facts.Release = &management.Artifact{Kind: "static", Digest: "sha256:" + strings.Repeat("6", 64)}
+		}
+	} else if c.check != nil && out.Facts.Revision > 0 {
 		out.Facts.Release = &management.Artifact{Kind: "image", Digest: "sha256:" + strings.Repeat("8", 64), Folder: "public"}
 	}
 	return out
@@ -545,7 +597,14 @@ func labCopyPlan(id, op string, in management.Selection, p *management.Deploymen
 	pair.StageRevision, p.StageRevision, p.Visibility = int64(len(from.releases)), live, "local"
 	switch op {
 	case "stage-promote":
-		p.StageDomain, p.StageRevision, p.CurrentCode, p.TargetCode = c.domain, pair.StageRevision, s.releases[live-1].Code, c.check.code()
+		p.StageDomain, p.StageRevision, p.CurrentCode, p.TargetCode = c.domain, pair.StageRevision, s.releases[live-1].Code, c.still
+		if s.still != nil {
+			_, a := s.now()
+			p.CurrentStatic, p.Static, p.CurrentFolder, p.Folder = &a, &c.answers, new(""), new("")
+			p.RemovesFiles = s.removes(c.still.Files)
+			return nil
+		}
+		p.TargetCode = c.check.code()
 		p.CurrentFolder, p.Folder = new("public"), new("public")
 	case "stage-copy-uploads":
 		b.Pair, b.Source = nil, &UploadSource{Version: 1, Production: prod, ProductionRevision: live, Baseline: c.baseline}
@@ -571,19 +630,35 @@ func labCopyDone(id, op string, in management.Selection) {
 	case "stage-create":
 		c, s := copies[id], fileSites.m[id]
 		c.id = uuid.NewString()
-		created[c.id] = management.Setup{Domain: c.domain, Type: "php"}
+		created[c.id] = management.Setup{Domain: c.domain, Type: cmp.Or(created[id].Type, "php")}
 		made := &labSite{source: s.source, folders: slices.Clone(s.folders), unused: []management.UnusedFolder{}}
 		for i := range made.folders {
 			made.folders[i].Bytes, made.folders[i].Used = new(int64), false
 		}
 		fileSites.m[c.id] = made
+		if s.still != nil {
+			// It begins with the version of production, which waits there.
+			made.still, c.candidate = labStill{}, labCandidate("static")
+			c.still, c.answers = s.now()
+		}
 	case "stage-launch":
-		c.check = sent.checks[in.Prepared]
-		c.candidate = &management.PrivateCandidate{ID: uuid.NewString(), Step: "ready", Artifact: management.Artifact{Kind: "image", Digest: "sha256:" + strings.Repeat("8", 64), Folder: "public"}}
+		if c.check = sent.checks[in.Prepared]; c.check != nil && c.check.static {
+			c.still, c.answers, _ = c.check.still(*in.Folder, in.SPA, c.answers)
+			c.candidate = labCandidate("static")
+			return
+		}
+		c.candidate = labCandidate("image")
 	case "stage-activate":
-		c.candidate, finished[id] = nil, true
+		if c.candidate, finished[id] = nil, true; c.still != nil {
+			fileSites.m[id].addStill("deploy", c.still, c.answers, "")
+			return
+		}
 		fileSites.m[id].add(c.check, "")
 	case "stage-promote":
+		if c := copies[id]; c.still != nil {
+			fileSites.m[id].addStill("promote", c.still, c.answers, "")
+			return
+		}
 		fileSites.m[id].add(copies[id].check, "")
 	}
 }
@@ -692,7 +767,11 @@ func (h demoHost) ManagementFiles(_ context.Context, id string) (management.Site
 	sent.Lock()
 	defer sent.Unlock()
 	out := management.SiteFiles{PHP: []string{"8.4", "8.5", "8.6"}, Checks: []management.FileCheck{}}
-	if s := fileSites.m[id]; s != nil {
+	if s := fileSites.m[id]; s != nil && s.still != nil {
+		out.PHP, out.Source = []string{}, s.source
+	} else if kindOf(id) == "static" {
+		out.PHP, out.Reason, out.Upgrade = []string{}, string(site.StaticUpgrade), "keelstead inventory upgrade --to=37"
+	} else if s != nil {
 		out.Source, out.Version = s.source, s.php
 		if s.node != "" {
 			out.PHP, out.Node, out.NodeVersion, out.Start = []string{}, []string{"24", "26"}, s.node, s.start

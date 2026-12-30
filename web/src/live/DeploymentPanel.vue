@@ -99,7 +99,7 @@ function toggle(section) {
       <div v-else class="deploymentTools">
         <UButton v-if="candidate" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'candidate'" @click="toggle('candidate')">Candidate details</UButton>
-        <UButton v-if="site.container" variant="link" color="neutral" class="btn smallbtn"
+        <UButton v-if="site.container || still" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'ci'" @click="toggle('ci')"><Icon name="history" /> CI history</UButton>
         <UButton v-if="site.type !== 2" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>

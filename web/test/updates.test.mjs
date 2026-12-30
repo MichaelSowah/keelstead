@@ -905,7 +905,7 @@ test('versions that only the server knows of are listed before their files go', 
   x.gone = [{ revision: 2, publishedAt: '', label: 'First', files: sum('e') }, ...x.gone]
   await x.update.deploy()
   assert.match(plan.error, /are listed now/)
-  assert.deepEqual([x.server.sent.length, plan.removes.rows.map((r) => r.rev), plan.removes.rows[0].title], [0, [2, 6], 'First'])
+  assert.deepEqual([x.server.sent.length, plan.removes.rows.map((r) => r.rev), plan.removes.rows.map((r) => r.title)], [0, [2, 6], ['First', 'Before']])
   plan.error = ''
   await x.update.deploy()
   assert.deepEqual([plan.error, x.server.sent.length], ['', 1])

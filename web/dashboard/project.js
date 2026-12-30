@@ -162,7 +162,7 @@ function packageNames({ packages = [], total = 0 }) {
 export function fileRefusal(e = {}) {
   if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')
   if(e.code==='static_project') return 'This looks like a project, not a finished build. Choose the folder with the built files.'
-  if(e.code==='static_program') return 'Programs such as .php files cannot run on a static site.'
+  if(e.code==='static_program') return ['Programs such as .php files cannot run on a static site.', e.entry].filter(Boolean).join(' · ')
   if(e.code==='static_link') return ['A static site cannot have links in its files.', e.entry].filter(Boolean).join(' · ')
   if(e.code==='static_folder') return 'There is no finished site in these files. One folder needs an index.html.'
   if(e.code==='wrong_platform') return 'These packages were built for another system:'

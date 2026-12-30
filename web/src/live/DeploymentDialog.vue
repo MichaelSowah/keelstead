@@ -220,8 +220,8 @@ const facts = computed(() => {
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
     ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ...codeRows(p, 'Release'),
-    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',migrating.value?'The saved migration runs':'No pending migrations'],
-    ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',site.container && (migrating.value?'The saved migration runs':'No pending migrations')],
+    ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings',site.container && 'r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],...(model.path ? copied.value.facts : [['Maximum','1 GiB · 10,000 entries · 30 minutes']])] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
   if (retiring) return [['Environment ID',site.id],

@@ -514,7 +514,7 @@ function download() {
         <h2>3. Workflow file</h2>
         <p v-if="form.workflowPath">{{ form.workflowPath }}</p>
         <template v-if="staticFiles">
-          <p>A static site has no variables on the server. Addresses that the browser needs belong into the build.</p>
+          <p>A static site has no variables on the server. Addresses that the browser needs belong in the build.</p>
           <label class="taskField">Output folder
             <input class="taskInput" v-model.trim="packing" :disabled="!ciForm(m,place).previewWorkflow" />
           </label>

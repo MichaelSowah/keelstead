@@ -1,0 +1,134 @@
+package agent
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// A static site of the lab: how each of its versions answers, beside its
+// releases. The name of the ZIP chooses its folders.
+type labStill []management.StaticAnswers
+
+func labPublic(name string) []management.PublicFolder {
+	folder := func(path string, spa bool, html ...string) management.PublicFolder {
+		return management.PublicFolder{Path: path, SPA: spa, HTML: html, Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(name+path)))}
+	}
+	if strings.Contains(name, "app") {
+		return []management.PublicFolder{folder("dist", true, "index.html")}
+	}
+	return []management.PublicFolder{folder("dist", false, "404.html", "home.html", "index.html"), folder("docs", false, "index.html")}
+}
+
+// still is the version that one folder of these files makes.
+func (c *labCheck) still(folder string, spa *bool, was management.StaticAnswers) (*management.Code, management.StaticAnswers, error) {
+	all := c.now().Public
+	at := slices.IndexFunc(all, func(f management.PublicFolder) bool { return f.Path == folder })
+	if at < 0 || spa == nil {
+		return nil, was, Refusal(site.FolderMissing)
+	}
+	code := c.code()
+	code.PHP, code.Files, code.Folder = "", all[at].Digest, folder
+	a := management.StaticAnswers{Index: was.Index, SPA: *spa}
+	if !slices.Contains(all[at].HTML, a.Index) {
+		a.Index = "index.html"
+	}
+	if !a.SPA && slices.Contains(all[at].HTML, "404.html") {
+		a.NotFound = "404.html"
+	}
+	return code, a, nil
+}
+
+// now is the version that is online, if there is one.
+func (s *labSite) now() (*management.Code, management.StaticAnswers) {
+	if n := len(s.releases); n > 0 && s.still != nil {
+		return s.releases[n-1].Code, s.still[n-1]
+	}
+	return nil, management.StaticAnswers{}
+}
+
+// removes are the versions that lose their files with the next one. Two sets of
+// files stay.
+func (s *labSite) removes(next string) (out []management.RemovedVersion) {
+	keep := []string{next}
+	for _, r := range slices.Backward(s.releases) {
+		if *r.Kept && !slices.Contains(keep, r.Code.Files) && len(keep) < 2 {
+			keep = append(keep, r.Code.Files)
+		}
+		if *r.Kept && !slices.Contains(keep, r.Code.Files) {
+			out = append(out, management.RemovedVersion{Revision: r.Revision, PublishedAt: r.PublishedAt, Label: r.Label, Files: r.Code.Files})
+		}
+	}
+	return out
+}
+
+func (s *labSite) addStill(action string, code *management.Code, a management.StaticAnswers, label string) {
+	gone := s.removes(code.Files)
+	for i := range s.releases {
+		r := &s.releases[i]
+		if r.Live = false; slices.ContainsFunc(gone, func(g management.RemovedVersion) bool { return g.Revision == r.Revision }) {
+			r.Kept = new(false)
+		}
+	}
+	s.releases = append(s.releases, management.Release{Revision: int64(len(s.releases)) + 1, PublishedAt: labTime(0), Action: action, Visibility: "public", Source: "operator", Live: true, Label: label, Code: code, Kept: new(true)})
+	s.still = append(s.still, a)
+}
+
+// labStillPlan is the review of files or of other answers.
+func labStillPlan(s *labSite, c *labCheck, op string, in management.Selection, p *management.DeploymentPlan) (err error) {
+	code, a := s.now()
+	if code != nil {
+		p.CurrentCode, p.CurrentStatic = code, &a
+	}
+	next := a
+	if in.Static != nil {
+		next = *in.Static
+	} else if c != nil {
+		var folder string
+		if in.Folder != nil {
+			folder = *in.Folder
+		}
+		if code, next, err = c.still(folder, in.SPA, a); err != nil {
+			return err
+		}
+		v := c.now()
+		p.Project, p.Folder = &v, &folder
+	} else {
+		return nil
+	}
+	p.TargetCode, p.Static = code, &next
+	if op == "update" || op == "runtime" {
+		p.RemovesFiles = s.removes(code.Files)
+	}
+	return nil
+}
+
+// labCandidate is the version that waits in a staging copy.
+func labCandidate(kind string) *management.PrivateCandidate {
+	if kind == "static" {
+		return &management.PrivateCandidate{ID: uuid.NewString(), Step: "ready", Artifact: management.Artifact{Kind: "static", Digest: "sha256:" + strings.Repeat("6", 64)}}
+	}
+	return &management.PrivateCandidate{ID: uuid.NewString(), Step: "ready", Artifact: management.Artifact{Kind: "image", Digest: "sha256:" + strings.Repeat("8", 64), Folder: "public"}}
+}
+
+func labStillModel(id string) *management.StaticModel {
+	sent.Lock()
+	defer sent.Unlock()
+	s := fileSites.m[id]
+	if s == nil || len(s.still) == 0 {
+		return nil
+	}
+	code, a := s.now()
+	html := []string{"index.html"}
+	for _, f := range labPublic(code.Name) {
+		if f.Path == code.Folder {
+			html = f.HTML
+		}
+	}
+	return &management.StaticModel{HTML: html, StaticAnswers: a}
+}

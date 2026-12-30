@@ -340,7 +340,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const rows = removedVersions(x), { digest } = publicFolder(plan.project.form, plan.project.result)
     const shown = plan.removes?.digest === digest ? plan.removes.rows : removingVersions(plan.a.releases, digest)
     if (rows.every((r) => shown.some((v) => v.rev === r.rev))) return false
-    plan.removes = { digest, rows }
+    plan.removes = { digest, rows: rows.map((r) => plan.a.releases.find((v) => v.rev === r.rev) || r) }
     return true
   }
   // Try in staging, for an image or a build of Node.js. It sends nothing: the

@@ -259,6 +259,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'node passed')
     }
+    if (process.env.KS_ONLY === 'static') {
+      await require('./static.cjs')({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'static passed')
+    }
     if (process.env.KS_ONLY === 'schedules') {
       await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -1393,6 +1398,7 @@ async function run(engine) {
     await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./node.cjs')({p,base,report,check,sizes})
+    await require('./static.cjs')({p,base,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
