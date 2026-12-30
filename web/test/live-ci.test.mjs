@@ -42,7 +42,7 @@ async function openConsole(t, { page = access(), more = {}, s: state = {} } = {}
   const curr = ref(record())
   const s = reactive({ login: false, sid: shop, area: 'site', page: 'Deployments', tab: '', projects: {}, sites: [], ...state })
   const c = {
-    used: ref(0), domains: ref([]), site: ref({ id: shop }), refreshed: 0, idle: () => false, lookupFailure() {},
+    used: ref(0), backupList: ref(), serverBackups: ref(), domains: ref([]), site: ref({ id: shop }), refreshed: 0, idle: () => false, lookupFailure() {},
     async refresh() { this.refreshed++; curr.value = record() },
     async ciRequest(action, id, signal, body) {
       api.asked.push([action, JSON.parse(JSON.stringify(body)), id])

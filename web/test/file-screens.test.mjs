@@ -15,7 +15,7 @@ const button = { props: ['disabled'], render() { return h('button', { disabled: 
 async function page(path, props) {
   const { default: screen } = await vite.ssrLoadModule(path)
   const app = createSSRApp({ render: () => h(screen, props) })
-  app.component('UButton', button).component('Icon', { render: () => null })
+  app.component('UCheckbox', {render:()=>null}).component('UButton', button).component('Icon', { render: () => null })
   return renderToString(app)
 }
 
@@ -35,4 +35,20 @@ test('a PHP version can only be used once there is a site from files', async () 
   assert.match(some, /<button[^>]*>Use version</)
   assert.doesNotMatch(some, /disabled[^>]*>Use version|Create a PHP site/)
   assert.doesNotMatch(await page('/dashboard/PhpRuntimes.vue', { model: { loading: true, rows: [], sites: [] } }), /Create a PHP site/)
+})
+
+test('loading and failed reads show no stale traffic or SFTP controls or empty placeholders', async () => {
+  for (const component of ['TrafficRestrictions', 'TrafficRules', 'SftpAccounts']) {
+    for (const state of [{ loading: true }, { readError: 'Cannot read this site.' }]) {
+      const html = await page('/dashboard/' + component + '.vue', { model: { ...state, rows: [], homes: [] } })
+      assert.match(html, state.loading ? /Reading/ : /Cannot read this site\./)
+      assert.doesNotMatch(html, /<form|No rules yet|Turn on Force HTTPS|No SFTP accounts|no folder to share/)
+    }
+  }
+})
+
+test('a failed read of the Cloudflare networks says why and offers nothing', async () => {
+  const html = await page('/dashboard/CloudflareReview.vue', { model: { readError: 'Cannot read the list.', added: [], removed: [] } })
+  assert.match(html, /Cannot read the list\./)
+  assert.doesNotMatch(html, /<button(?! disabled)[^>]*>Review and use/)
 })

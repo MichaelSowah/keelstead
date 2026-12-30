@@ -56,7 +56,9 @@ func importCertificate(t *testing.T, id string, covers ...string) site.Certifica
 type caddyLab struct {
 	*testing.T
 	Caddy
-	loads int
+	loads  int
+	server *exec.Cmd
+	output string // The file with what Caddy writes to the journal.
 }
 
 func newCaddyLab(t *testing.T) *caddyLab {
@@ -71,6 +73,8 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	for _, name := range []string{"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
 		t.Setenv(name, home)
 	}
+	// Without the logs of the test before.
+	require(t, os.RemoveAll("/var/log/caddy"))
 	require(t, os.MkdirAll("/var/log/caddy", 0755))
 	require(t, os.MkdirAll("/etc/caddy", 0755))
 	l := &caddyLab{T: t}
@@ -91,14 +95,19 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	require(t, os.WriteFile(path, []byte(Bootstrap), 0644))
 	require(t, os.Chmod(path, 0644))
 	cmd := exec.Command("caddy", "run", "--config", path)
-	var log bytes.Buffer
-	cmd.Stderr = &log
+	l.output = filepath.Join(home, "output")
+	log, err := os.Create(l.output)
+	require(t, err)
+	defer log.Close()
+	cmd.Stderr = log
 	require(t, cmd.Start())
+	l.server = cmd
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()
 		if t.Failed() {
-			t.Log(log.String())
+			data, _ := os.ReadFile(l.output)
+			t.Log(string(data))
 		}
 	})
 	l.until(func() error {

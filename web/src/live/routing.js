@@ -21,7 +21,7 @@ export function siteRouting({ s, c, change, read }) {
     const flight = new AbortController()
     const r = reactive({
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
-      savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '',
+      savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '', errorLogs: true, cachePolicy: true, settingsNote: '', loosens: [],
       lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
       save, load, reload: () => reload(), apply, version
     })
@@ -42,6 +42,7 @@ export function siteRouting({ s, c, change, read }) {
         savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
         locked: upgradeNote(x.upgrade) || (site.privateRecovery ? 'Not available for this copy.' : ''),
         history: versions.map((v, i) => ({ id: v.number, when: when(v.appliedAt), label: v.label, ...(!i && { data: x.document }) })),
+        errorLogs: !x.settingsUpgrade, cachePolicy: !x.settingsUpgrade, settingsNote: upgradeNote(x.settingsUpgrade, 35),
         refresh: r.refresh + (same ? 0 : 1)
       })
     }
@@ -84,7 +85,7 @@ export function siteRouting({ s, c, change, read }) {
     function save(doc) {
       if (r.locked || r.error?.code === 'draft_changed') return
       wanted = JSON.stringify(doc)
-      if (wanted !== known) { turn++; r.done = '' }
+      if (wanted !== known) { turn++; r.done = ''; r.loosens = [] }
       if (wanted !== blocked) r.error = null
       clearTimeout(timer)
       r.saving = sending || wanted !== known
@@ -123,16 +124,21 @@ export function siteRouting({ s, c, change, read }) {
       if (wanted !== blocked && !['draft_changed', 'unsaved'].includes(failure.code)) { r.saving = true; return push() }
       r.error = failure
     }
-    async function apply(number) {
+    // A draft that opens the site to more visitors needs the password. Only the
+    // review knows that, so the form asks for it then.
+    async function apply(number, password = '') {
       if (r.busy || r.saving || r.locked) return
       const lines = JSON.stringify(r.savedLines)
       const target = { id: site.id, name: r.site?.name ?? site.name, rev: r.site?.rev ?? site.rev }
       const ok = await change(target, r, {
-        action: 'routing-apply', selection: { draft: number }, done: 'Routing changes applied.',
+        action: 'routing-apply', selection: { draft: number }, password, done: 'Routing changes applied.',
         accept: (plan) => plan.draft === number && JSON.stringify(plan.lines || []) === lines,
-        failed: (code, text) => ({ code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text })
+        failed: (code, text, e) => {
+          if (code === 'review_required' && e.plan?.loosens?.length) { r.loosens = e.plan.loosens; return { code: 'other', message: 'This opens the site to more visitors. Enter the operator password.' } }
+          return { code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text }
+        }
       })
-      if (ok) return reload()
+      if (ok) { r.loosens = []; return reload() }
       if (r.error?.code !== 'stale_plan') return
       // The next review needs what the server has now.
       const said = r.error

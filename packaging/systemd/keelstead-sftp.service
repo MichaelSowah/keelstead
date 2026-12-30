@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The second SSH service: only files, only for the SFTP accounts of the sites.
+# Not enabled: the agent starts it with the first account, also after a restart
+# of the server, because it has to show the folders first. It stops it with the last.
+[Unit]
+Description=Keelstead SFTP for the files of the sites
+After=network.target
+[Service]
+Type=notify
+ExecStartPre=/usr/sbin/sshd -t -f /etc/keelstead-sftp/sshd_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/keelstead-sftp/sshd_config
+Restart=on-failure
+RestartSec=5s
+# sshd needs /run/sshd. The normal SSH takes that folder away when it stops, and
+# would lose it if this service did the same. So this one has a /run of its own.
+TemporaryFileSystem=/run:mode=0755 /run/sshd:mode=0755
+BindPaths=/run/keelstead-sftp
+BindReadOnlyPaths=/run/systemd/notify
+# The sites, their variables and the keys of Keelstead are not there at all.
+InaccessiblePaths=-/srv/keelstead -/var/lib/keelstead -/etc/keelstead -/etc/ssh -/var/lib/docker
+ProtectSystem=strict
+ReadWritePaths=/run/keelstead-sftp
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SYS_CHROOT CAP_KILL CAP_AUDIT_WRITE
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service chroot
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+LimitCORE=0
+MemoryMax=512M
+# Two processes for each connection.
+TasksMax=256
+TimeoutStopSec=5s

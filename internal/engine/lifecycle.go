@@ -222,14 +222,22 @@ type logPage struct {
 	dropped       time.Time
 }
 
+// logLine reads one line with its time in front, or reports that it has none.
+func logLine(raw []byte, stderr, overflow bool, mask []string) (LogLine, bool) {
+	stamp, rest, ok := bytes.Cut(raw, []byte{' '})
+	t, err := time.Parse(time.RFC3339Nano, string(stamp))
+	if !ok && len(raw) > 0 || err != nil {
+		return LogLine{}, false
+	}
+	return LogLine{Time: t.UTC(), Stderr: stderr, Text: redact(rest, overflow, mask)}, true
+}
+
 func (p *logPage) add(stderr bool) func([]byte, bool) error {
 	return func(raw []byte, overflow bool) error {
-		stamp, rest, ok := bytes.Cut(raw, []byte{' '})
-		t, err := time.Parse(time.RFC3339Nano, string(stamp))
-		if !ok && len(raw) > 0 || err != nil || t.Before(p.since) || !t.Before(p.until) {
+		line, ok := logLine(raw, stderr, overflow, p.mask)
+		if !ok || line.Time.Before(p.since) || !line.Time.Before(p.until) {
 			return nil
 		}
-		line := LogLine{Time: t.UTC(), Stderr: stderr, Text: redact(rest, overflow, p.mask)}
 		p.kept = append(p.kept, line)
 		p.bytes += encodedLen(line.Text)
 		for len(p.kept)-p.head > p.limit || p.bytes > p.budget {
@@ -245,6 +253,52 @@ func (p *logPage) add(stderr bool) func([]byte, bool) error {
 		}
 		return nil
 	}
+}
+
+// LogRows gives each line of the container of a site, or of one of its workers,
+// from since up to, not including, until. The error of each ends it. It fails
+// when the container is gone at the end, because its last lines may be missing.
+func (d *Docker) LogRows(ctx context.Context, s site.Site, p *site.Process, since, until time.Time, mask []string, each func(LogLine) error) error {
+	id := s.Candidate.ContainerID
+	if p != nil {
+		var state string
+		var err error
+		if id, state, err = d.process(ctx, s, *p); err != nil && !errors.Is(err, errPausedProcess) {
+			return err
+		} else if state == "missing" {
+			return nil
+		}
+	}
+	opts := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true, Until: unixArg(until)}
+	if !since.IsZero() {
+		opts.Since = unixArg(since)
+	}
+	stream, err := d.api.ContainerLogs(ctx, id, opts)
+	if err != nil {
+		return errors.New("cannot open container logs")
+	}
+	defer stream.Close()
+	var ended error
+	add := func(stderr bool) *logLines {
+		return &logLines{each: func(raw []byte, overflow bool) error {
+			line, ok := logLine(raw, stderr, overflow, mask)
+			if !ok || line.Time.Before(since) || !line.Time.Before(until) {
+				return nil
+			}
+			ended = each(line)
+			return ended
+		}}
+	}
+	if err = demux(stream, add(false), add(true)); ended != nil {
+		return ended
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = d.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err != nil {
+		return errors.New("the container went away while its log was read")
+	}
+	return nil
 }
 
 // encodedLen is the size of s inside a JSON string. Escaping can make it up

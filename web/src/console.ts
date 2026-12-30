@@ -2,9 +2,10 @@ import { forgetSetting } from './live/runtime'
 import { forgetChecks } from './live/leftChecks'
 import { actionPath, filePath } from './api'
 import { ciPath } from './ci'
+import { diskPath } from './disk'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validLogPage, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, validCredential, validWarning, registryUse, type CodeWarning, type Credential, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings, type LogPage, type LogLine } from './api'
+import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, validCredential, validWarning, registryUse, type CodeWarning, type Credential, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings } from './api'
 import { pending } from './presentation'
 
 import { environment, useBackup } from './useBackup'
@@ -100,15 +101,6 @@ export async function readStorage(signal: AbortSignal) {
   const result = await request<DiskUsage>('server/storage', signal)
   signal.throwIfAborted()
   if (!validDiskUsage(result)) throw new Failure()
-  return result
-}
-
-// One page of a site's logs for today or yesterday (UTC).
-export async function readLogs(id: string, day: 'today' | 'yesterday', lines: number, cursor: string, signal: AbortSignal, source = '') {
-  if (!validID(id)) throw new Failure(404)
-  const result = await request<LogPage>('environments/' + id + '/logs?day=' + day + '&lines=' + lines + (source ? '&source=' + source : '') + (cursor ? '&cursor=' + cursor : ''), signal)
-  signal.throwIfAborted()
-  if (!validLogPage(result, lines)) throw new Failure()
   return result
 }
 
@@ -215,29 +207,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   const storage = shallowRef<DiskUsage>()
   const audit = shallowRef<AuditList>()
   const serverSettings = shallowRef<ServerSettings>()
-  // The site's log lines read so far for one site, day and line count.
-  interface LogView { key: string; status?: LogPage['status']; lines: LogLine[]; cursor: string; truncated: boolean; loading: boolean; error: string }
-  const logs = shallowRef<LogView>()
-  let logRead: AbortController | undefined
-  // Read the newest page, or with older the page before the lines shown.
-  function loadLogs(id: string, day: 'today' | 'yesterday', lines: number, older = false, source = '') {
-    const key = id + '/' + day + '/' + lines + '/' + source
-    const current = logs.value?.key === key ? logs.value : undefined
-    if (older && (!current?.cursor || current.loading)) return
-    logRead?.abort()
-    const controller = logRead = new AbortController()
-    const base: LogView = older && current ? current : { key, lines: [], cursor: '', truncated: false, loading: false, error: '' }
-    logs.value = { ...base, loading: true, error: '' }
-    readLogs(id, day, lines, older ? base.cursor : '', controller.signal, source).then((page) => {
-      if (logRead !== controller) return
-      logs.value = { key, status: page.status, lines: [...page.lines, ...(older ? base.lines : [])], cursor: page.nextCursor,
-        truncated: page.truncated, loading: false, error: '' }
-    }, (error) => {
-      if (logRead !== controller || controller.signal.aborted) return
-      lookupFailure(error)
-      logs.value = { ...base, loading: false, error: error instanceof Failure ? error.message : new Failure().message }
-    })
-  }
   const range = ref<HistoryRange>('6h')
   const job = shallowRef<Job>()
   const jobs = shallowRef<JobPage>()
@@ -287,8 +256,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     site.value = releases.value = recent.value = domains.value = databases.value = backupList.value = settings.value = staging.value = job.value = page.value = jobs.value = undefined
     cursors.value = ['']
     jobCursors.value = ['']
-    logRead?.abort()
-    logs.value = undefined
   }
   function lock(message: string, end = true) {
     if (end) {
@@ -695,6 +662,19 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
+  // The files of a site. The page that asked says what is wrong.
+  async function diskRequest(verb: string, id: string, signal: AbortSignal, body: object | Blob, piece?: { task: string; number: number }) {
+    const path = diskPath(verb, id, piece)
+    if (!session.value || !proof || !path) throw new Failure(401)
+    try {
+      const result = await request<any>(path, signal, body instanceof Blob ? { proof, piece: body } : { proof, action: { body }, ...(verb === 'read' && { bytes: true as const }) })
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!signal.aborted && error instanceof Failure && [401, 403].includes(error.status)) lookupFailure(error)
+      throw error
+    }
+  }
   // The keys for CI. Only the end of the session closes the page here, too.
   async function ciRequest(action: string, id: string, signal: AbortSignal, body: object) {
     const path = ciPath(action, id)
@@ -734,6 +714,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
-    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, logs, loadLogs, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
+  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+    page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

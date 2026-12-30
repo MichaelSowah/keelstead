@@ -88,7 +88,7 @@ def login():
     assert status == 204, (status, body)
     assert web.call('GET', 'session')[1] == {**web.call('GET', 'session')[1], 'authenticated': True, 'twoFactor': True}
     assert other.call('GET', 'session')[1]['authenticated'] is False
-    assert query('pragma user_version')[0][0] == 34
+    assert query('pragma user_version')[0][0] == 35
     ok('two-factor login is on after the first right code, and the other session ended')
 
     status, body = other.enter()
@@ -160,14 +160,11 @@ def images():
     for n in (1, 2, 3, 4, 5):
         image(n)
     find = lambda tag='v1': web.call('POST', 'images/lookup', {'image': IMAGES + ':' + tag})
-    status, body = web.credential('add', account['token'], registry=HOME, owner='team', username=account['name'])
-    assert (status, body['code']) == (409, 'two_factor_required'), (status, body)
-    web.protect()
     status, body = find()
     assert (status, body['code'], body['registry']) == (409, 'image_private', HOME), (status, body)
     _, job = web.credential('add', 'Lab-Token-that-nobody-knows', registry=HOME, owner='team', username=account['name'])
     assert (job['state'], job['resultCode']) == ('failed', 'credential_refused') and web.credentials() == [], job
-    ok('no credential without two-factor login, a private image is named, and a refused token is not saved')
+    ok('without two-factor login a private image is named, and a refused token is not saved')
 
     # The queue keeps the job with the token sealed until the job has ended.
     found = []
@@ -178,6 +175,10 @@ def images():
     assert (row['registry'], row['owner'], row['username'], row['lastCheck'], row['sites']) == (HOME, 'team', account['name'], 'ok', []), row
     status, body = find()
     assert status == 200 and body['digest'] == tags['v1'] and body['credential']['id'] == saved, (status, body)
+    ok('a token is saved with the password alone, and an image is found with it')
+    web.protect()
+    status, body = find()
+    assert status == 200 and body['credential']['id'] == saved, (status, body)
     env, job = add_site(web, 'shop.test', 'v1')
     assert job['state'] == 'succeeded', job
     site = Site('shop.test', 1)
@@ -222,20 +223,22 @@ def images():
     shows(4)
     ok('an expired token: the update says so and names the registry, restart and rollback work, a new token goes on')
 
-    # Two-factor login is removed while the credential is stored.
-    ks('operator', 'two-factor', '--remove')
+    # Two-factor login is turned off while the credential is stored.
+    status, body = web.call('POST', 'two-factor/off', {'password': web.password, 'code': web.code()})
+    assert status == 204, (status, body)
     assert web.enter()[0] == 200
     status, body = find()
-    assert (status, body['code']) == (409, 'two_factor_required'), (status, body)
-    status, body = web.call('POST', 'environments/%s/update/preview' % env, {'digest': tags['v1'], 'backup': False})
-    assert (status, body['code']) == (409, 'two_factor_required'), (status, body)
+    assert status == 200 and body['credential']['id'] == saved, (status, body)
     web.act('restart', env)
     web.act('rollback', env, None)
     shows(3)
-    web.protect()
-    status, body = web.call('POST', 'two-factor/off', {'password': web.password, 'code': web.code()})
-    assert (status, body['code'], body['credentials']) == (409, 'credentials_stored', [HOME + '/team']), (status, body)
-    ok('without two-factor login the credential is locked, and restart and rollback still work')
+    web.act('update', env, {'digest': tags['v4'], 'backup': False})
+    shows(4)
+    web.act('rollback', env, None)
+    shows(3)
+    _, job = web.credential('replace', account['token'], credentialId=saved, username=account['name'])
+    assert job['state'] == 'succeeded', job
+    ok('with two-factor login off again the credential is used and replaced as before')
 
     plan, job = web.credential('remove', credentialId=saved)
     assert sorted(plan['sites']) == [site.domain, stage.domain], plan

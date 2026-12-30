@@ -31,6 +31,9 @@ func CertificateFiles(id string) (chain, key string) {
 // this folder only.
 func AccessLog(id string) string { return "/var/log/caddy/keelstead-" + id + ".log" }
 
+// ErrorLog returns the log of the requests that Caddy could not answer.
+func ErrorLog(id string) string { return "/var/log/caddy/keelstead-errors-" + id + ".log" }
+
 // A reload keeps open WebSocket connections of a site with settings for this
 // long, in place of closing them all at once.
 const streamDelay = "stream_close_delay 5m"
@@ -141,11 +144,18 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	rules := site.Routing{}
 	if s.Route.Rules != nil {
 		rules = *s.Route.Rules
+		if err := connected(rules); err != nil {
+			return "", nil, err
+		}
 		if rules.Covers(s.Health) {
 			return "", nil, errors.New("a redirect or rewrite covers the health path of the site")
 		}
 	}
-	application, err := cfg.application(s, root, streamDelay)
+	more := streamDelay
+	if rules.CloudflareOnly {
+		more += "\nheader_up X-Forwarded-For {client_ip}"
+	}
+	application, err := cfg.application(s, root, more)
 	if err != nil {
 		return "", nil, err
 	}
@@ -153,6 +163,15 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	log := ""
 	if rules.Logs != nil {
 		log = logBlock(s.ID, *rules.Logs)
+	}
+	if rules.Errors != nil {
+		// The name leads the errors of this site into their own file.
+		if named := strings.Replace(log, "    log {", "    log "+logName(s.ID)+" {", 1); log != "" {
+			log = named
+		} else {
+			log = "    log " + logName(s.ID) + " {\n        output discard\n    }\n"
+		}
+		cfg.errorLogs += errorBlock(logName(s.ID), ErrorLog(s.ID), rules.Errors.Days)
 	}
 
 	var out strings.Builder
@@ -183,7 +202,7 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 			return nil
 		}
 		for _, name := range names {
-			plain = append(plain, redirectTo(name, cmp.Or(target, name)))
+			plain = append(plain, guardedRedirect(s, name, cmp.Or(target, name)))
 		}
 		return nil
 	}
@@ -192,10 +211,20 @@ func (cfg *Config) routeBlocks(s site.Site, root string, loaded certificates) (s
 	}
 	if names := s.Route.Redirecting(); len(names) > 0 {
 		err = write(names, s.Domain, func(scheme string) string {
-			return log + "    route {\n" + accessBlock(s) + fmt.Sprintf("        redir %s://%s{uri} %d\n    }\n", scheme, siteAddress(s, s.Domain), s.Route.Code)
+			who, access := accessBlocks(s, false)
+			return log + "    route {\n" + who + access + fmt.Sprintf("        redir %s://%s{uri} %d\n    }\n", scheme, siteAddress(s, s.Domain), s.Route.Code)
 		})
 	}
 	return out.String(), plain, err
+}
+
+// connected refuses settings that chainBlock and the view do not write yet. A
+// site must not look protected without being it.
+func connected(r site.Routing) error {
+	if waiting := r.Unconnected(); len(waiting) > 0 {
+		return fmt.Errorf("not_connected: this version cannot put these settings into use: %s", strings.Join(waiting, ", "))
+	}
+	return nil
 }
 
 // chainBlock writes the order of a request itself, because Caddy's own order
@@ -209,14 +238,26 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 		b.WriteString(previewOptions)
 	}
 	b.WriteString("    route {\n")
+	who, access := accessBlocks(s, true)
+	b.WriteString(who)
 	if r.MaxBody > 0 {
 		line("request_body {\n            max_size %dMB\n        }", r.MaxBody)
 	}
+	// The rules look at what a visitor sent, and not at a header that these
+	// settings put in its place.
+	toApplication := func() {
+		for _, h := range r.Headers {
+			if h.On == "request" {
+				line("request_header %s \"%s\"", h.Name, h.Value)
+			}
+		}
+	}
+	if access == "" {
+		toApplication()
+	}
 	var response []string
 	for _, h := range r.Headers {
-		if h.On == "request" {
-			line("request_header %s \"%s\"", h.Name, h.Value)
-		} else {
+		if h.On != "request" {
 			response = append(response, fmt.Sprintf("            %s \"%s\"\n", h.Name, h.Value))
 		}
 	}
@@ -236,7 +277,11 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 	case "zstd":
 		line("encode zstd gzip")
 	}
-	b.WriteString(accessBlock(s))
+	if access != "" {
+		b.WriteString(access)
+		toApplication()
+	}
+	b.WriteString(atDepth(2, cacheLines(s)))
 	for _, x := range r.Redirects {
 		line("redir %s %s %d", x.From, x.To, x.Code)
 	}
@@ -249,10 +294,55 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 	return b.String()
 }
 
-// accessBlock is the place for a login, and for rules on addresses and bots. It
-// comes first for every name of the site, also before a redirect. The checks of
-// Keelstead itself and of a certificate must pass it. Empty until v0.4.7.
-func accessBlock(site.Site) string { return "" }
+// accessBlocks are the rules on addresses and bots, and a login. The first part
+// says who asks and stands before everything else. The second one decides. It
+// comes before every redirect, for each name of the site. The checks of
+// Keelstead itself and of a certificate pass it. Both are empty for a site
+// without such rules, so its file stays as it was.
+func accessBlocks(s site.Site, login bool) (who, access string) {
+	if !s.Route.Guarded() {
+		return "", ""
+	}
+	first, second := guardLines(newGuard(s), login)
+	return atDepth(2, first), atDepth(2, second)
+}
+
+// guardedRedirect leads one name from plain HTTP to HTTPS. Whoever a rule keeps
+// out does not even get that. A password is never asked for over plain HTTP.
+func guardedRedirect(s site.Site, name, target string) string {
+	if s.Route.Rules == nil || !refusesAnyone(*s.Route.Rules) {
+		return redirectTo(name, target)
+	}
+	who, access := accessBlocks(s, false)
+	return fmt.Sprintf("\nhttp://%s {\n    route {\n%s%s        redir https://%s{uri} 308\n    }\n}\n", name, who, access, target)
+}
+
+// logName is how Caddy calls the logs of a site.
+func logName(id string) string { return "keelstead-" + id }
+
+// errorBlock stands in the options of the whole server, because Caddy takes the
+// filter for one kind of line only there. These lines then leave the server's
+// common log. A site keeps at most 30 MiB of them.
+func errorBlock(name, file string, days int) string {
+	return fmt.Sprintf(`    log %[1]s-errors {
+        output file %[2]s {
+            mode 0640
+            roll_size 10MiB
+            roll_keep 2
+            roll_keep_for %[3]dd
+        }
+        format filter {
+            wrap json
+            fields {
+                request>uri regexp "[?].*" "?"
+                request>headers delete
+                request>tls delete
+            }
+        }
+        include http.log.error.%[1]s
+    }
+`, name, file, days)
+}
 
 // logBlock keeps at most 100 MiB for a site. Everything a visitor sent besides
 // the path stays out: query strings and headers can carry passwords and keys.

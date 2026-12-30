@@ -16,12 +16,13 @@ import { engines as engineLabels } from '../../dashboard/database.js'
 import { asText, codeLabel, codeView } from '../files'
 import { typeIndex, types } from '../../dashboard/data.js'
 import { certificateEnd } from '../../dashboard/domainReview.js'
-import { calendarDay, sl } from '../../dashboard/model.js'
+import { calendarDay, Icon, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteData } from './data.js'
+import { siteDisk } from './disk.js'
 import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
@@ -29,7 +30,7 @@ import { updateView } from '../update'
 import { ciPage } from './ci.js'
 import { keepOps, siteOps } from './ops.js'
 import { sitePhp } from './php.js'
-import { chosenFiles, forgetFiles, stagingFiles } from './staging.js'
+import { chosenFiles, chosenImage, forgetFiles, stagingFiles } from './staging.js'
 import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
@@ -117,15 +118,6 @@ const recoveryFrom = (b, site) => ({
   ],
   note: 'Encrypted archive. Check it with keelstead backup verify ' + b.id + '. The checksum stays on the server.'
 })
-const scheduleFrom = (x, site) => ({
-  Scope: site.name,
-  Status: (x.inconsistent ? 'Needs attention' : x.active ? 'Active' : 'Disabled') + (x.lastFailed ? ' · Last run failed' : ''),
-  details: x,
-  Frequency: 'Daily',
-  Time: x.daily + ' UTC',
-  Destination: x.offsite ? 'Local + off-site' : 'Local',
-  Retention: 'Manual'
-})
 // Settings: only what Keelstead stores. The value of a secret, images and
 // proxy addresses stay on the server.
 function settingsInto(site, x) {
@@ -150,12 +142,6 @@ function settingsInto(site, x) {
     ]
   site.vars = variablesFrom(x)
 }
-const logNotes = {
-  container_only: 'Logs are available for container sites only.',
-  not_deployed: 'This site has not been deployed yet.',
-  missing: 'The site container is missing. Run keelstead site status on the server.'
-}
-
 // Audit trail: fixed codes become words; the operator's ID never arrives.
 const auditActors = { ci: 'CI', operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
 const auditTime = (t) => {
@@ -174,6 +160,8 @@ function auditFrom(e, domains) {
   ]
   if (e.revision) facts.push(['Revision', 'r' + e.revision])
   if (e.fingerprint) facts.push(['Key', e.fingerprint])
+  if (e.backup) facts.push(['Backup', e.backup])
+  if (e.account) facts.push(['SFTP account', e.account])
   if (e.job) facts.push(['Job ID', e.job])
   return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
 }
@@ -439,9 +427,7 @@ const s = reactive({
   search: '',
   tab: '',
   filter: 'All',
-  // Only the application's own output is connected; see the logs contract.
   log: 'Application',
-  logSources: ['All', 'Application'],
   logNote: '',
   logOlder: false,
   limit: '100',
@@ -509,7 +495,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -521,6 +507,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, dismiss, inlineAt, Icon })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
@@ -532,8 +519,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const action = site.staging ? 'stage-' + verb : verb
     const production = site.staging ? site.stagingOf?.id || curr.value?.id : ''
     const files = verb === 'launch' && production ? chosenFiles(production) : null
+    const image = verb === 'launch' && production ? chosenImage(production) : ''
     open({
-    kind: 'deployment', action, site, candidate, production, files, path, serving, title: jobName({ operation: action }),
+    kind: 'deployment', action, site, candidate, production, files, image, path, serving, title: jobName({ operation: action }),
     send: c.applicationRequest, failure: c.lookupFailure, access: s.access, dropFiles: () => forgetFiles(production), source: () => curr.value?.ops?.source,
     accepted: trackAction
     })
@@ -575,6 +563,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }
   }
   const shown = (id) => s.sites.find((a) => a.id === id)
+  let parked = null
 
   watch(
     () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],
@@ -590,15 +579,17 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
       s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
+      // A text that was not saved when the session ended is there again.
+      if (!s.login && parked) { modal.value ??= parked; parked = null }
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
         document.title = 'Keelstead · Operator console'
+        if (unsaved()) parked = modal.value
         dismiss()
         s.mobile = s.account = false
         s.settings.Hostname = 'Reading…'
         s.backups = []
-        s.schedules = []
         s.destinations = []
         s.retired = []
         s.activity = []
@@ -873,26 +864,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     Object.assign(s, serverFrom(facts || null))
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
   })
-  // Logs: read when the tab opens and whenever the site, day or line count changes.
-  const logSource = () => (s.log === 'Cron jobs' && curr.value?.ops?.cron ? 'cron' : '')
-  watch(() => s.sid, () => { if (s.log === 'Cron jobs') s.log = 'Application' })
-  const logDay = () => (s.day === 'Yesterday' ? 'yesterday' : 'today')
-  watch(
-    () => [s.login, s.area, s.page, s.sid, s.day, s.limit, logSource()],
-    () => {
-      if (!s.login && s.area === 'site' && s.page === 'Logs' && s.sid) c.loadLogs(s.sid, logDay(), +s.limit, false, logSource())
-    },
-    { immediate: true }
-  )
-  watch(c.logs, (v) => {
-    s.logOlder = !!(v?.cursor && !v.loading && !v.error)
-    s.logNote = !v
-      ? ''
-      : v.error ||
-        (v.loading && !v.lines.length
-          ? 'Reading logs…'
-          : logNotes[v.status] || (v.truncated ? 'This page reached the 1 MiB limit. Show older lines to continue.' : ''))
-  })
+  // Each site has its own sources, so a source of one is not kept for another.
+  watch(() => s.sid, () => { s.log = 'Application'; s.day = 'Today' })
   watch(c.serverSettings, (x) => {
     if (!x) return
     s.recovery = {
@@ -911,7 +884,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(c.serverBackups, (x) => {
     if (!x) return
     s.backups = [...s.backups.filter((b) => b.site), ...x.items.map((b) => recoveryFrom(b, fullServer))]
-    s.schedules = [...s.schedules.filter((v) => v.Scope !== fullServer.name), ...(x.schedule ? [scheduleFrom(x.schedule, fullServer)] : [])]
     s.destinations = [{ Name: 'Off-site collection', Provider: 'HTTPS', Region: '—', Status: offsiteStatus[x.offsite] }]
     s.retired = x.retired.map((r) => ({
       id: r.id,
@@ -962,7 +934,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const kept = c.backupList.value
     // Whole-server entries stay: the server read owns them.
     s.backups = [...(kept?.items || []).map((b) => recoveryFrom(b, site)), ...s.backups.filter((b) => !b.site)]
-    s.schedules = [...(kept?.schedule ? [scheduleFrom(kept.schedule, site)] : []), ...s.schedules.filter((x) => x.Scope === fullServer.name)]
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
     site.privateRecovery = !!detail.recovery?.private
@@ -1227,12 +1198,12 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
     document.title = s.login ? 'Keelstead · Operator console' : (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
-    dismiss()
+    if (!unsaved()) dismiss()
     nextTick(centerActiveTab)
   }
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
-  watch(() => route.fullPath, sync)
+  watch(() => route.fullPath, () => { sync(); if (unsaved() && !modal.value.sending) modal.value.exit = true })
   // Replacing a site's details creates a fresh tab array. Only a real
   // navigation or changed tab set should dismiss the result dialog.
   watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
@@ -1339,26 +1310,11 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     },
     switchAuth() {},
     backup, archiveAction,
-    scheduleBackup(a, row, remove=false) {
-      if (a && (curr.value?.id!==a.id || a.privateRecovery)) return
-      const action=(a?'site-':'host-')+(remove?'unschedule':'schedule')
-      open({kind:'deployment', action, site:a || { name:'SERVER', id:'', rev:0 },
-        title:jobName({operation:action}), timer:{server:!a,remove,old:row?.details},
-        send:c.applicationRequest,failure:c.lookupFailure,accepted:trackAction})
-    },
     exportAudit() {
       open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
     },
-    // Rows for the approved log view, filtered by the search box.
-    logs() {
-      const term = s.search.toLowerCase()
-      return (c.logs.value?.lines || [])
-        .map((l) => [l.time.slice(11, 19), l.stream === 'cron' ? 'Cron jobs' : 'Application', l.stream === 'cron' ? '' : l.stream, l.text])
-        .filter((row) => !term || row.join(' ').toLowerCase().includes(term))
-    },
-    olderLogs() {
-      if (s.sid) c.loadLogs(s.sid, logDay(), +s.limit, true, logSource())
-    },
+    logs: () => [],
+    olderLogs: () => ops.olderLogs(),
     manageOperator,
     ...data,
     setupDestination() {
@@ -1431,7 +1387,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       pending: false,
       portError: '',
       portLocked: true,
-      browseAttrs: { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' },
+      get browseReason() { return this.locked ? '' : disk.picker.reason },
+      get browseAttrs() { return disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
+      get selected() { return this.at(disk.picker.folder, true) },
       get service() { return serviceSite(curr.value) },
       // Live sites leave php unset (no version to show); PHP is type 0.
       get label() {
@@ -1461,8 +1419,16 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       get port() { return curr.value.settings['HTTP port'] || '' },
       set port(_) {},
       reset() { delete this.drafts[curr.value.id] },
-      browse() {},
-      finish() {},
+      async browse() {
+        await go('Files & SSH', curr.value)
+        await disk.picker.open(this.draft || '.')
+      },
+      async finish(select) {
+        if (select) this.draft = disk.picker.folder
+        await go('Settings', curr.value)
+        await nextTick()
+        document.getElementById('siteRoot')?.focus()
+      },
       save() {
         const a = curr.value
         if (!this.changed || this.error) return
@@ -1473,6 +1439,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
           accepted: id => trackAction(id, a, undefined, () => { if (curr.value?.id === a.id && a.id && curr.value.stageFacts?.candidate) delete this.drafts[a.id] }) })
       }
     }),
+    fm: disk.fm,
+    fileActions: disk.fileActions,
     // The site itself, outside the console, without the console's address.
     openSite: async (a) => {
       if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
@@ -1486,7 +1454,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
@@ -1496,7 +1464,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment', 'SSH & SFTP']
 }
 
 export default { s, host, actions: liveActions, connected }

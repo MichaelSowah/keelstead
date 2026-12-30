@@ -11,7 +11,7 @@ import (
 
 // Only these signed actions represent a whole server. In particular,
 // registration has no environment and is not a server action.
-const serverVerbs = wholeVerbs + ",'credential-add','credential-replace','credential-remove','access-add','access-replace','access-remove'"
+const serverVerbs = wholeVerbs + ",'credential-add','credential-replace','credential-remove','access-add','access-replace','access-remove','cloudflare-accept'"
 
 // These also hold everything on the server. A saved login or token belongs to the
 // server, but its change waits for no site and no site waits for it.
@@ -22,7 +22,7 @@ func serverAction(op string) bool {
 }
 
 func wholeAction(op string) bool {
-	return serverAction(op) && !management.SecretAction(op)
+	return serverAction(op) && !management.SecretAction(op) && op != management.AcceptCloudflare
 }
 
 func serverBinding(server, inventory string) Binding {

@@ -236,12 +236,11 @@ func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
 			return nil
 		})
 	}
-	store := func(name string) bool { return name == keptFolders || name == madeFolders || name == temporaries }
+	store := func(name string) bool {
+		return name == keptFolders || name == madeFolders || name == temporaries || name == trashFolder
+	}
 	if err = gone(sites); err != nil { // See dropImport.
 		return errors.Join(err, failed)
-	}
-	if _, none := os.Lstat(l.treeRoot()); none != nil {
-		return failed // This server has no files.
 	}
 	if _, err = sites.Seek(0, io.SeekStart); err != nil {
 		return errors.Join(err, failed)

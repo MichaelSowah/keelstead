@@ -615,3 +615,58 @@ test('trying a ZIP again needs no archive, and commands that nobody approved sta
   assert.deepEqual(x.asked, [['cancel', {}]])
   assert.equal(x.update.sent.left.upload, undefined)
 })
+
+const image = 'sha256:' + 'e'.repeat(64)
+async function form(t) {
+  const x = await openConsole(t), tried = []
+  x.s.projects = { tryInStaging: (site, chosen, serving) => tried.push([site.id, chosen, serving]) }
+  await x.router.push({ hash: '#deploy-update' })
+  await x.visit('update')
+  await until(() => x.update.plan?.repository && !x.update.plan.reading, 'no form')
+  return { ...x, plan: x.update.plan, tried }
+}
+test('Try in staging takes the image that its tag means now, and deploys nothing', async (t) => {
+  const x = await form(t)
+  x.plan.source = 'ghcr.io/team/shop:2.0'
+  x.plan.serving = { port: '9000' }
+  await x.update.stage()
+  assert.deepEqual(x.server.lookups, ['ghcr.io/team/shop:2.0'])
+  assert.deepEqual(x.tried, [[shop, { image }, { port: '9000' }]])
+  assert.deepEqual([x.server.sent, x.server.updates, x.plan.error, x.update.busy], [[], [], '', false])
+  // A digest needs no question.
+  x.plan.source = 'ghcr.io/team/shop@' + image
+  await x.update.stage()
+  assert.deepEqual([x.server.lookups.length, x.tried.length], [1, 2])
+})
+test('Try in staging refuses what Deploy update would refuse', async (t) => {
+  const x = await form(t)
+  for (const [source, why] of [['', /Enter the release image/], ['ghcr.io/other/shop:1', /only runs images from ghcr\.io\/team\/shop/]]) {
+    x.plan.source = source
+    await x.update.stage()
+    assert.match(x.plan.error, why)
+  }
+  x.plan.source = 'ghcr.io/team/shop:2.0'
+  x.server.found = 'ghcr.io/team/moved'
+  await x.update.stage()
+  assert.match(x.plan.error, /only runs images from/)
+  assert.deepEqual([x.tried, x.update.busy], [[], false])
+})
+test('Try in staging goes nowhere after the page was left', async (t) => {
+  const x = await form(t)
+  x.plan.source = 'ghcr.io/team/shop:2.0'
+  const asked = x.update.stage()
+  await x.visit('site')
+  await asked
+  assert.deepEqual([x.tried, x.update.busy], [[], false])
+})
+test('an update without an answer goes out again with the same image', async (t) => {
+  const x = await form(t)
+  x.plan.source = 'ghcr.io/team/shop:2.0'
+  x.server.hold = Promise.reject(new TypeError('no connection'))
+  await x.update.deploy()
+  assert.equal(x.plan.retry, true)
+  x.server.hold = null
+  await x.update.deploy()
+  assert.deepEqual([x.server.sent.length, x.server.lookups.length], [2, 1])
+  assert(x.server.updates.every((body) => body.digest === image))
+})

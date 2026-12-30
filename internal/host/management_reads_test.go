@@ -469,7 +469,7 @@ func TestManagementBackups(t *testing.T) {
 	must(t, timers.install(s.ID, s.ServerID, s.ID, "03:30"))
 	list, err = m.ManagementBackups(ctx, s.ID)
 	must(t, err)
-	if list.Schedule == nil || *list.Schedule != (management.BackupSchedule{Daily: "03:30", Offsite: true}) {
+	if list.Schedule == nil || *list.Schedule != (management.BackupSchedule{Daily: "03:30", Offsite: true, Settings: management.ScheduleSettings{Frequency: management.Daily, Time: "03:30"}, Health: management.ScheduleDisabled}) {
 		t.Fatal(list.Schedule)
 	}
 	name := "keelstead-backup-" + s.ID + ".timer"

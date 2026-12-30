@@ -54,7 +54,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 	if r.Domain == "" {
 		return b, nil
 	}
-	if management.SecretAction(r.Operation) {
+	if management.SecretAction(r.Operation) || r.Operation == management.AcceptCloudflare {
 		b.Environment = h.ID
 		return b, nil
 	}
@@ -337,6 +337,12 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 				result = deploymentRefusal(e)
 				return nil
 			}
+		} else if r.Operation == management.AcceptCloudflare {
+			p, _, e := m.cloudflareReview(db, h, h.ID)
+			if e != nil || p.Plan != r.PlanDigest {
+				result = deploymentRefusal(e)
+				return nil
+			}
 		} else if r.Operation == "setup" {
 			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
 			if e != nil || p.Plan != r.PlanDigest {
@@ -438,6 +444,10 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 		}
 		if management.AccessAction(r.Operation) {
 			result = m.accessRequest(ctx, db, r)
+			return nil
+		}
+		if r.Operation == management.AcceptCloudflare {
+			result = m.cloudflareRequest(ctx, db, r)
 			return nil
 		}
 		if r.Operation == copyAction {
@@ -544,8 +554,9 @@ func deploymentRefusal(err error) agent.Result {
 		case "insufficient_storage":
 			return agent.Result{State: agent.Failed, Info: agent.BackupStorageFailure}
 		case "upgrade_required", "capacity", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "domain_taken", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "user_incomplete", "not_found", "name_taken", "name_reserved", "candidate_pending", "removal_pending", "site_stopped", "deployment_required", "migration_target", "database_incomplete", "setup_pending", "settings_pending", "dns_unavailable", "unavailable",
-			"draft_changed", "route_failed", "rule_health", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed",
-			"upgrade_needed", "key_missing", "too_many_waiting", "too_many_keys", "address_changed":
+			"draft_changed", "route_failed", "names_required", "password_missing", "cloudflare_current", "command_missing", "rule_health", "needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed",
+			"upgrade_needed", "key_missing", "too_many_waiting", "too_many_keys", "address_changed", "files_busy",
+			"username_taken", "too_many_accounts", "account_missing", "no_folder", "sftp_failed", "sftp_missing", "sftp_port_taken":
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 	}
@@ -553,6 +564,7 @@ func deploymentRefusal(err error) agent.Result {
 }
 
 func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
+	defer m.wakeSFTP() // It may have made or changed a folder that accounts see.
 	var err error
 	if management.ProcessAction(r.Operation) {
 		return m.processRequest(ctx, db, r)
@@ -575,10 +587,16 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.changeCron(ctx, r)
 	case management.AllowCI, management.CICommandsOn:
 		err = m.changeCI(ctx, r)
+	case management.AddSFTP, management.ChangeSFTP, management.StartSFTP:
+		err = m.changeSFTP(ctx, r)
 	case management.ApplicationPassword:
 		return m.applicationRequest(ctx, db, r)
 	case management.RoutingApply:
 		return m.routingRequest(ctx, db, r)
+	case management.SaveProtection:
+		return routingResult(db, r, m.saveProtection(ctx, r.Domain, *r.Selection))
+	case management.SaveCache:
+		return routingResult(db, r, m.saveCache(ctx, r.Domain, *r.Selection))
 	case "retire", "stage-retire":
 		s, e := db.Site(r.Domain)
 		if e != nil {
@@ -1034,7 +1052,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		state, info, e := db.RestartOutcome(id)
 		return agent.Result{State: state, Info: info}, e
 	}
-	if op == management.RoutingApply {
+	if op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache {
 		state, info, e := db.RoutingOutcome(id)
 		return agent.Result{State: state, Info: info}, e
 	}
@@ -1087,7 +1105,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
@@ -1127,7 +1145,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		out := m.recoverUpdate(j, 30*time.Second)
 		if j.Operation == "update" {
 			m.endPush(j.ID, out, "", true)
@@ -1241,6 +1259,24 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.keepRemoving(removing, tick.C)
 	}()
 	defer func() { stopRemoving(); <-removed }()
+	keeping, stopKeeping := context.WithCancel(ctx)
+	kept := make(chan struct{})
+	go func() {
+		defer close(kept)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		m.serveDisks(keeping, tick.C)
+	}()
+	defer func() { stopKeeping(); <-kept }()
+	sharing, stopSharing := context.WithCancel(ctx)
+	shared := make(chan struct{})
+	go func() {
+		defer close(shared)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		m.serveSFTP(sharing, tick.C)
+	}()
+	defer func() { stopSharing(); <-shared }()
 	clearing, stopClearing := context.WithCancel(ctx)
 	cleared := make(chan struct{})
 	go func() {
@@ -1290,6 +1326,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepAccessLogsShort(cleaning, tick.C)
 		}()
 		defer func() { stopCleaning(); <-cleaned }()
+		// Cloudflare publishes the networks for Cloudflare only.
+		comparing, stopComparing := context.WithCancel(ctx)
+		compared := make(chan struct{})
+		go func() {
+			defer close(compared)
+			tick := time.NewTicker(time.Hour)
+			defer tick.Stop()
+			m.keepCloudflare(comparing, tick.C)
+		}()
+		defer func() { stopComparing(); <-compared }()
 		// So does what uploads left.
 		sweeping, stopSweeping := context.WithCancel(ctx)
 		swept := make(chan struct{})

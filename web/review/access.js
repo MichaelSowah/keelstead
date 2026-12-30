@@ -10,7 +10,6 @@ export function sampleAccess(s) {
     retryAfter: 0,
     open(kind, row) {
       a.dialog = { kind, row, error: '', busy: false, done: '' }
-      if (['replace', 'add'].includes(kind) && !a.enabled) a.dialog.error = 'two_factor_required'
       if (a.upgrade)
         Object.assign(a.dialog, {
           error: 'upgrade_required',
@@ -54,11 +53,6 @@ export function sampleAccess(s) {
           delete d.otpauth
           d.done = 'Two-factor login is on. Other sessions were signed out.'
         } else if (kind === 'disable') {
-          if (a.rows.length) {
-            d.error = 'credentials_stored'
-            d.names = a.rows.map((r) => [r.registry, r.owner].filter(Boolean).join('/'))
-            return
-          }
           a.enabled = false
           a.since = null
           d.done = 'Two-factor login is off.'
@@ -97,13 +91,7 @@ export function sampleAccess(s) {
         .filter((r) => r.registry === registry && (!r.owner || path.join('/').startsWith(r.owner + '/')))
         .sort((x, y) => y.owner.length - x.owner.length)[0]
       if (!row && (registry !== 'ghcr.io' || path[0] === 'demo') && !value?.includes('/private/')) return null
-      const status = !a.enabled
-        ? 'two_factor_required'
-        : !row
-          ? 'image_private'
-          : row.lastCheck === 'refused'
-            ? 'credential_refused'
-            : 'ok'
+      const status = !row ? 'image_private' : row.lastCheck === 'refused' ? 'credential_refused' : 'ok'
       return {
         status,
         registry,

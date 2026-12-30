@@ -1,11 +1,12 @@
 <script setup>
 import { computed, ref } from 'vue'
+import TokenWarning from './TokenWarning.vue'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 import CopyCommand from './CopyCommand.vue'
 import RegistryPanel from './RegistryPanel.vue'
 import { codeMessage, submitted, validCode } from './access.js'
-const props = defineProps({ model: Object, sample: Boolean })
+const props = defineProps({ model: Object, savedTokens: Boolean, sample: Boolean })
 const emit = defineEmits(['action', 'submit', 'close'])
 const d = computed(() => props.model.dialog)
 const titles = {
@@ -28,17 +29,17 @@ const buttons = {
   remove: 'Remove',
   password: 'Change password'
 }
-const blocked = computed(() =>
-  ['credentials_stored', 'upgrade_required', 'two_factor_required'].includes(d.value.error)
-)
+const blocked = computed(() => d.value.error === 'upgrade_required')
 const reg = computed(() => ['add', 'replace'].includes(d.value.kind))
-const code = computed(() => reg.value || ['verify', 'disable'].includes(d.value.kind))
+const code = computed(
+  () => (reg.value && props.model.enabled) || ['verify', 'disable'].includes(d.value.kind)
+)
 const registry = ref(d.value.row?.registry || '')
 const owner = ref(d.value.row?.owner || '')
 const username = ref(d.value.row?.username || '')
 const bad = ref('')
 function submit(e) {
-  const data = submitted(e)
+  const data = Object.fromEntries(new FormData(e.currentTarget))
   if (code.value && !validCode(data.code)) {
     bad.value = 'Enter the six digits from your authenticator.'
     return
@@ -54,7 +55,7 @@ function submit(e) {
     }
   }
   bad.value = ''
-  emit('submit', d.value.kind, { ...data, id: d.value.row?.id })
+  emit('submit', d.value.kind, { ...submitted(e), id: d.value.row?.id })
 }
 </script>
 <template>
@@ -67,16 +68,7 @@ function submit(e) {
     @submit="submit"
     @close="emit('close')"
   >
-    <template v-if="d.error === 'credentials_stored'">
-      <p>Remove these registry credentials and access secrets first</p>
-      <p v-for="name in d.names">{{ name }}</p>
-      <UButton class="link" variant="link" @click="emit('action', 'registry')">Registry credentials</UButton>
-    </template>
-    <CopyCommand v-else-if="d.error === 'upgrade_required'" :command="d.command" />
-    <p v-else-if="d.error === 'two_factor_required'">
-      Private images need two-factor login.
-      <UButton class="link" variant="link" @click="emit('action', 'enable')">Turn on</UButton>
-    </p>
+    <CopyCommand v-if="d.error === 'upgrade_required'" :command="d.command" />
     <RegistryPanel
       v-else-if="d.kind === 'registry'"
       v-bind="model"
@@ -101,8 +93,12 @@ function submit(e) {
         <p>Server time: {{ d.serverTime }} UTC. If your phone shows another time, codes will not work.</p>
       </template>
       <p v-if="d.kind === 'enable'">Confirm your password, then connect an authenticator app.</p>
-      <p v-if="d.kind === 'disable'">After this change, signing in will only require your password.</p>
+      <p v-if="d.kind === 'disable'">
+        After this change, signing in will only require your password.
+        <span v-if="savedTokens || model.rows?.length">Your saved tokens keep working.</span>
+      </p>
       <template v-if="reg">
+        <TokenWarning v-if="!model.enabled" image @enable="emit('action', 'enable')" />
         <div class="taskGrid">
           <label
             >Registry<input

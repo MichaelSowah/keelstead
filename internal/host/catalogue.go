@@ -188,7 +188,7 @@ func catalogueAttempt(a Attempt, archives map[string]*management.CatalogueRow) (
 		row.Job = a.RequestID
 	}
 	switch a.State {
-	case "failed", "cancelled", "partial", "complete", "unfinished":
+	case "failed", "cancelled", "partial", "complete", "unfinished", skippedState:
 	default:
 		return row, errCatalogue
 	}
@@ -262,6 +262,9 @@ func (m SiteManager) ManagementCatalogue(ctx context.Context, id string, keep in
 		if e != nil {
 			return nil, "", "", e
 		}
+		if _, e = os.Lstat(filepath.Join(m.host.backups(), name)); os.IsNotExist(e) {
+			continue // Its schedule deleted it just now.
+		}
 		if keep != 0 && row.State != "present" {
 			return nil, "", "", errCatalogue
 		}
@@ -302,12 +305,18 @@ func (m SiteManager) ManagementCatalogue(ctx context.Context, id string, keep in
 				continue
 			}
 			data, e := budget.read(filepath.Join(m.host.attempts(), name))
+			if os.IsNotExist(e) {
+				continue // A schedule forgets its oldest runs.
+			}
 			if e != nil {
 				return nil, "", "", e
 			}
 			var a Attempt
 			if json.Unmarshal(data, &a) != nil || !backup.ValidID(a.ID) || a.ID+".json" != name {
 				return nil, "", "", errCatalogue
+			}
+			if a.Kind == retentionKind {
+				continue // The schedule itself shows it.
 			}
 			row, e := catalogueAttempt(a, archives)
 			if e != nil {

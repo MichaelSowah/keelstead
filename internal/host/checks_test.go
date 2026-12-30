@@ -90,7 +90,7 @@ func (x *sourceLab) upload(t *testing.T, data []byte) string {
 // checked starts a check and waits for it as the page does.
 func (x *sourceLab) checked(t *testing.T, id string, in management.CheckInput) management.FileCheck {
 	t.Helper()
-	c, err := x.ManagementCheckBegin(t.Context(), id, in, true)
+	c, err := x.ManagementCheckBegin(t.Context(), id, in)
 	must(t, err)
 	return x.wait(t, c.ID)
 }
@@ -149,6 +149,9 @@ func TestCheckNamesStartFolders(t *testing.T) {
 		t.Helper()
 		if c.State != "ready" || c.Start == nil {
 			t.Fatalf("%+v %+v", c, c.Refusal)
+		}
+		if !slices.Contains(c.Directories, ".") {
+			t.Fatal("nothing to browse", c.Directories)
 		}
 		return strings.Join(c.Start.Folders, " ") + fmt.Sprint(" to ", c.Start.Levels)
 	}
@@ -341,7 +344,7 @@ func TestCommitOfAFork(t *testing.T) {
 	check(env, fork.ID, 1, "github_unreachable")
 	x.hub.Answer = nil
 	// The page has just listed these commits.
-	if _, err := x.ManagementCommits(t.Context(), env, true, true); err != nil {
+	if _, err := x.ManagementCommits(t.Context(), env, true); err != nil {
 		t.Fatal(err)
 	}
 	check(env, first, 0, "")
@@ -413,7 +416,7 @@ func TestCheckOfAZip(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	x.clear(t)
-	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); !errors.Is(err, site.ErrMissing) {
+	if _, err = x.ManagementCheckBegin(t.Context(), env, in); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
 	}
 	// After a day nothing of them is left.
@@ -538,7 +541,7 @@ func TestCheckRefusals(t *testing.T) {
 	x.hub.Repo("acme/shop", true)
 	x.hub.Push("acme/shop", "one", map[string]string{"index.php": "x"})
 	env := x.now().ID
-	if _, err := x.ManagementCheckBegin(t.Context(), env, management.CheckInput{Source: "git"}, true); err != agent.Refusal("no_repository") {
+	if _, err := x.ManagementCheckBegin(t.Context(), env, management.CheckInput{Source: "git"}); err != agent.Refusal("no_repository") {
 		t.Fatal(err)
 	}
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
@@ -556,11 +559,6 @@ func TestCheckRefusals(t *testing.T) {
 	}
 	refused("no token", "not_found", git)
 	x.change(t, "access-add", gitHubSecret("acme", registryToken))
-	c, err := x.ManagementCheckBegin(t.Context(), env, git, false)
-	must(t, err)
-	if c = x.wait(t, c.ID); c.Refusal == nil || c.Refusal.Code != "two_factor_required" {
-		t.Fatalf("%+v", c)
-	}
 	refused("no such commit", "not_found", management.CheckInput{Source: "git", Commit: strings.Repeat("a", 40)})
 	x.hub.Revoke(registryToken)
 	refused("revoked token", "token_refused", git)
@@ -598,7 +596,7 @@ func TestCheckRefusals(t *testing.T) {
 		t.Fatal(r)
 	}
 	in.Upload, in.PHP = x.upload(t, zipFiles(t, map[string]string{"a.php": "x"})), "8.6"
-	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); planCode(err) != "no_php_image" {
+	if _, err := x.ManagementCheckBegin(t.Context(), env, in); planCode(err) != "no_php_image" {
 		t.Fatal(err)
 	}
 	// The helper is not there.
@@ -677,7 +675,7 @@ func TestCheckOfAChangedSite(t *testing.T) {
 	x := newSourceLab(t)
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
 	entered, release := x.slowArchives()
-	c, err := x.ManagementCheckBegin(t.Context(), x.now().ID, in, true)
+	c, err := x.ManagementCheckBegin(t.Context(), x.now().ID, in)
 	must(t, err)
 	<-entered
 	x.deploy(site.Release{Image: sourceImage})
@@ -693,22 +691,22 @@ func TestCheckStops(t *testing.T) {
 	entered, release := x.slowArchives()
 	env := x.now().ID
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
-	c, err := x.ManagementCheckBegin(t.Context(), env, in, true)
+	c, err := x.ManagementCheckBegin(t.Context(), env, in)
 	must(t, err)
 	<-entered
 	if now, err := x.ManagementCheck(t.Context(), c.ID); err != nil || now.State != "running" || states(now) != "get:done unpack:running packages:waiting" {
 		t.Fatalf("%+v %v", now, err)
 	}
-	if _, err = x.ManagementCheckBegin(t.Context(), env, in, true); err != agent.Refusal("check_running") {
+	if _, err = x.ManagementCheckBegin(t.Context(), env, in); err != agent.Refusal("check_running") {
 		t.Fatal(err)
 	}
 	// Meanwhile the server can be changed.
 	_, err = x.Create(site.Spec{Domain: "other.test", Type: "php", Health: "/", Port: 8080})
 	must(t, err)
-	second, err := x.ManagementCheckBegin(t.Context(), "", in, true)
+	second, err := x.ManagementCheckBegin(t.Context(), "", in)
 	must(t, err)
 	<-entered
-	if _, err = x.ManagementCheckBegin(t.Context(), "", in, true); err != agent.Refusal("check_limit") {
+	if _, err = x.ManagementCheckBegin(t.Context(), "", in); err != agent.Refusal("check_limit") {
 		t.Fatal(err)
 	}
 	must(t, x.cleanFiles(t.Context())) // It leaves work in progress alone.
@@ -745,7 +743,7 @@ func TestCheckEndsWithTheAgent(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	c, err := x.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}, true)
+	c, err := x.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))})
 	must(t, err)
 	<-entered
 	stop()
@@ -853,7 +851,7 @@ func TestCheckWaitsForTheServer(t *testing.T) {
 	in := management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{"a.php": "x"}))}
 	waiting := func() management.FileCheck {
 		t.Helper()
-		c, err := x.ManagementCheckBegin(t.Context(), env, in, true)
+		c, err := x.ManagementCheckBegin(t.Context(), env, in)
 		must(t, err)
 		for range 500 {
 			if f, err := readCheck(filepath.Join(x.host.incoming(), checkPrefix+c.ID)); err == nil && f.rec.Files != "" {
@@ -890,7 +888,7 @@ func TestCheckWaitsForTheServer(t *testing.T) {
 	in.Upload = x.upload(t, zipFiles(t, map[string]string{"b.php": "x"}))
 	must(t, x.inventoryContext(t.Context(), true, func(*inventory.Store, inventory.Server) error {
 		// Its last step is too short to look at.
-		if c, err = x.ManagementCheckBegin(t.Context(), env, in, true); err != nil {
+		if c, err = x.ManagementCheckBegin(t.Context(), env, in); err != nil {
 			return err
 		}
 		if c = x.wait(t, c.ID); c.State != "failed" || c.Refusal.Code != "time_limit" {
@@ -927,7 +925,7 @@ func TestDeploymentKeepsItsFiles(t *testing.T) {
 		if used, err = x.preparedFor(t.Context(), db, s, first.ID, image, nil); err != nil {
 			return err
 		}
-		if third, err = x.ManagementCheckBegin(t.Context(), env, check("three"), true); err != nil {
+		if third, err = x.ManagementCheckBegin(t.Context(), env, check("three")); err != nil {
 			return err
 		}
 		made := false // The third check has its files and waits for this lock.
@@ -1084,7 +1082,7 @@ func TestSourceOfASite(t *testing.T) {
 	if err != nil || page.Reason != string(site.FilesImage) || page.Upgrade != "" {
 		t.Fatalf("%+v %v", page, err)
 	}
-	if _, err = x.ManagementCheckBegin(t.Context(), before.ID, management.CheckInput{Source: "git"}, true); planCode(err) != string(site.FilesImage) {
+	if _, err = x.ManagementCheckBegin(t.Context(), before.ID, management.CheckInput{Source: "git"}); planCode(err) != string(site.FilesImage) {
 		t.Fatal(err)
 	}
 }
@@ -1100,7 +1098,7 @@ func TestFilesBeforeTheUpgrade(t *testing.T) {
 	if _, err = h.UploadBegin(t.Context(), management.UploadInput{Name: "a.zip", Size: 1}); planCode(err) != string(site.FilesUpgrade) {
 		t.Fatal(err)
 	}
-	if _, err = h.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "git", Repository: "acme/shop"}, true); planCode(err) != string(site.FilesUpgrade) {
+	if _, err = h.ManagementCheckBegin(t.Context(), "", management.CheckInput{Source: "git", Repository: "acme/shop"}); planCode(err) != string(site.FilesUpgrade) {
 		t.Fatal(err)
 	}
 	must(t, h.cleanFiles(t.Context()))
@@ -1109,17 +1107,14 @@ func TestFilesBeforeTheUpgrade(t *testing.T) {
 func TestCommits(t *testing.T) {
 	x := newSourceLab(t)
 	env := x.now().ID
-	if _, err := x.ManagementCommits(t.Context(), env, true, true); err != agent.Refusal("no_repository") {
+	if _, err := x.ManagementCommits(t.Context(), env, true); err != agent.Refusal("no_repository") {
 		t.Fatal(err)
 	}
 	x.hub.Repo("acme/shop", true)
 	first := x.hub.Push("acme/shop", "one", map[string]string{"index.php": "1"})
 	x.change(t, "access-add", gitHubSecret("acme", registryToken))
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
-	if _, err := x.ManagementCommits(t.Context(), env, false, false); err != agent.Refusal("two_factor_required") {
-		t.Fatal(err)
-	}
-	list, err := x.ManagementCommits(t.Context(), env, false, true)
+	list, err := x.ManagementCommits(t.Context(), env, false)
 	if err != nil || len(list.Items) != 1 || list.Items[0].ID != first || list.Online != nil || list.More || list.CheckedAt == "" {
 		t.Fatalf("%+v %v", list, err)
 	}
@@ -1129,7 +1124,7 @@ func TestCommits(t *testing.T) {
 	x.deploy(release)
 	second := x.hub.Push("acme/shop", "two", nil)
 	asked := len(x.hub.Asked())
-	list, err = x.ManagementCommits(t.Context(), env, true, true) // The button, seconds later.
+	list, err = x.ManagementCommits(t.Context(), env, true) // The button, seconds later.
 	if err != nil || len(x.hub.Asked()) != asked || len(list.Items) != 0 || list.Online == nil || list.Online.ID != first || !list.Online.Online {
 		t.Fatalf("%+v %v", list, err)
 	}
@@ -1142,20 +1137,20 @@ func TestCommits(t *testing.T) {
 		c.lists[env] = a
 	}
 	older(commitsPause)
-	if list, err = x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) != asked {
+	if list, err = x.ManagementCommits(t.Context(), env, false); err != nil || len(x.hub.Asked()) != asked {
 		t.Fatal("asked again before five minutes", err)
 	}
-	if list, err = x.ManagementCommits(t.Context(), env, true, true); err != nil || len(list.Items) != 1 || list.Items[0].ID != second || list.Online == nil {
+	if list, err = x.ManagementCommits(t.Context(), env, true); err != nil || len(list.Items) != 1 || list.Items[0].ID != second || list.Online == nil {
 		t.Fatalf("%+v %v", list, err)
 	}
 	older(commitsAge)
 	asked = len(x.hub.Asked())
-	if again, err := x.ManagementCommits(t.Context(), env, false, true); err != nil || len(x.hub.Asked()) != asked+1 || !reflect.DeepEqual(again.Items, list.Items) || again.CheckedAt == "" {
+	if again, err := x.ManagementCommits(t.Context(), env, false); err != nil || len(x.hub.Asked()) != asked+1 || !reflect.DeepEqual(again.Items, list.Items) || again.CheckedAt == "" {
 		t.Fatal("not one request for a branch that did not move", x.hub.Asked()[asked:], err)
 	}
 	// Another source has another list at once.
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "gone"})
-	if _, err = x.ManagementCommits(t.Context(), env, false, true); planCode(err) != github.NotFound {
+	if _, err = x.ManagementCommits(t.Context(), env, false); planCode(err) != github.NotFound {
 		t.Fatal(err)
 	}
 	for i := range github.Commits + 5 {
@@ -1163,7 +1158,7 @@ func TestCommits(t *testing.T) {
 	}
 	x.source(t, site.Source{Repository: "acme/shop", Branch: "main"})
 	older(commitsPause)
-	if list, err = x.ManagementCommits(t.Context(), env, true, true); err != nil || len(list.Items) != github.Commits || !list.More {
+	if list, err = x.ManagementCommits(t.Context(), env, true); err != nil || len(list.Items) != github.Commits || !list.More {
 		t.Fatal(len(list.Items), list.More, err)
 	}
 }
@@ -1271,18 +1266,6 @@ func TestPackagesOfAProject(t *testing.T) {
 	if _, err := os.Stat(asked.Project); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the copy for Composer stays", err)
 	}
-	// Without two-factor login the secret stays locked.
-	in.PHP, in.Upload = "8.4", x.upload(t, project)
-	x.tools.packages.install = func(ctx context.Context, _ *tree.Draft, p packageRequest, _ func(string)) (packageReport, error) {
-		_, _, err := p.Hosts(ctx, "repo.example.com")
-		return packageReport{}, err
-	}
-	c, err := x.ManagementCheckBegin(t.Context(), env, in, false)
-	must(t, err)
-	if c = x.wait(t, c.ID); c.Refusal == nil || c.Refusal.Code != "two_factor_required" {
-		t.Fatalf("%+v", c.Refusal)
-	}
-	noToken(t, labRoot(x.SiteManager), c)
 	uses := func(want int) {
 		t.Helper()
 		for _, a := range x.saved(t) {
@@ -1440,7 +1423,7 @@ func TestFolderCodesAreTheSame(t *testing.T) {
 			t.Error("settings", rows, err, want)
 		}
 		for _, id := range []string{"", s.ID} {
-			c, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: upload, Writable: rows}, true)
+			c, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: upload, Writable: rows})
 			if err == nil {
 				c = x.wait(t, c.ID)
 			}

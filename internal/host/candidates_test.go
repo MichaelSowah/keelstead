@@ -36,6 +36,8 @@ type testDocker struct {
 	logLines                []engine.LogLine
 	logMore                 bool
 	logCall                 []any
+	logErr                  error
+	workerLines             map[int][]engine.LogLine
 	folderErr               error
 	checked, swept          []string
 	command                 site.Site
@@ -60,6 +62,22 @@ func (d *testDocker) SweepFolderChecks(_ context.Context, server string, _ func(
 func (d *testDocker) LogPage(_ context.Context, s site.Site, since, until time.Time, limit, budget int, mask []string) ([]engine.LogLine, bool, error) {
 	d.logCall = []any{s.Candidate.ID, since, until, limit, budget}
 	return d.logLines, d.logMore, nil
+}
+
+func (d *testDocker) LogRows(_ context.Context, _ site.Site, p *site.Process, since, until time.Time, _ []string, each func(engine.LogLine) error) error {
+	lines := d.logLines
+	if p != nil {
+		lines = d.workerLines[p.Slot]
+	}
+	for _, l := range lines {
+		if l.Time.Before(since) || !l.Time.Before(until) {
+			continue
+		}
+		if err := each(l); err != nil {
+			return err
+		}
+	}
+	return d.logErr
 }
 
 func (*testDocker) CheckNewBridges(context.Context, int) error                        { return nil }

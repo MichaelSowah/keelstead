@@ -68,6 +68,40 @@ func TestAdmissionFIFO(t *testing.T) {
 	ticketsAt(t, dir, 0)
 }
 
+// Two that wait must not look again at the same moment each time, or the one
+// behind can hold the gate whenever the first one asks. A fixed pause never
+// ends early, so one shorter than the usual pause proves that they differ.
+func TestAdmissionPausesDiffer(t *testing.T) {
+	dir := t.TempDir()
+	guard, err := lock(dir)
+	must(t, err)
+	defer guard.Close()
+	limits := budgets(t.Context())
+	ctx, stop := context.WithCancel(context.WithValue(asCaller(t.Context(), agentWriter), limitsKey{}, limits))
+	defer stop()
+	var last time.Time
+	var shorter, looks int
+	ctx = WithWaitReporter(ctx, func(string) error {
+		now := time.Now()
+		if pause := now.Sub(last); !last.IsZero() && pause < limits.poll/2 {
+			t.Errorf("looked again after %s", pause)
+		} else if !last.IsZero() && pause < limits.poll {
+			shorter++
+		}
+		last = now
+		if looks++; shorter == 3 || looks == 200 {
+			stop()
+		}
+		return nil
+	})
+	if _, err = waitLock(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if shorter < 3 {
+		t.Errorf("%d of %d pauses were shorter than %s", shorter, looks, limits.poll)
+	}
+}
+
 func TestThreeTimersSeparateBudgets(t *testing.T) {
 	m, _ := backupFixture(t)
 	s, err := m.Create(site.Spec{Domain: "timer.test", Type: "static", Health: "/"})

@@ -115,7 +115,8 @@ const (
 func pieceHTTP(next http.Handler, limit time.Duration) http.Handler {
 	slots := make(chan struct{}, openPieces)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/") || !strings.Contains(r.URL.Path, "/pieces/") {
+		upload := strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/") && strings.Contains(r.URL.Path, "/pieces/")
+		if r.Method != "POST" || !upload && !slowDisk(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

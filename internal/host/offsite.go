@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 )
@@ -32,7 +34,8 @@ func (m SiteManager) PushBackup(ctx context.Context, id string) error {
 	if !backup.ValidID(id) {
 		return errors.New("invalid backup ID")
 	}
-	_, err := m.track("offsite", id, func() (Receipt, error) { return Receipt{ID: id}, m.pushBackup(ctx, id) })
+	made, _ := m.readReceipt(id)
+	_, err := m.trackAttempt(Attempt{ID: uuid.NewString(), Kind: "offsite", Scope: id, Schedule: made.Schedule}, func() (Receipt, error) { return Receipt{ID: id}, m.pushBackup(ctx, id) })
 	return err
 }
 func (m SiteManager) pushBackup(ctx context.Context, id string) error {

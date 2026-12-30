@@ -17,9 +17,9 @@ out = pathlib.Path(sys.argv[1])
 host = pathlib.Path.cwd() / 'internal/host'
 files = {str(host/'stalled_test.go'):str(pathlib.Path.cwd()/'scripts/acceptance/data/helpers.txt')}
 for path, needle, event in [
- ('data_database.go','err := m.tools.postgres().Provision','provision'),
+ ('data_database.go','return m.tools.on(d.Engine).Provision','provision'),
  ('data_timer.go','observed, e := t.read(ctx)','systemd'),
- ('upload_copy.go','first, e := treePass','copy'),
+ ('upload_copy.go','uploadCheckpoint("copy")','copy'),
  ('data_archive.go','if e = checkArchive(ctx, filepath.Join(x.host.host.backups()', 'verify'),
  ('data_database_linux_test.go','m, _ := deploymentLab(t)',''),
  ('data_timer_test.go','m, _ := backupFixture(t)',''),

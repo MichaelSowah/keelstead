@@ -93,11 +93,11 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.6.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.7.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.4.6-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.4.7-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
@@ -174,10 +174,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 34. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33) and [CI set up in the dashboard](CLI.md#inventory-schema-34) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 35. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33) and [CI set up in the dashboard](CLI.md#inventory-schema-34) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.4.6.** Older programs refuse inventory 34. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md) and then [to v0.4.6](UPGRADE-v0.4.6.md).
+- **A new server cannot run a release older than v0.4.7.** Older programs refuse inventory 35. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md) and then [to v0.4.7](UPGRADE-v0.4.7.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
@@ -228,8 +228,10 @@ systemd-tmpfiles --create /etc/tmpfiles.d/keelstead-api.conf
 install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
 install -m 0644 keelstead-password.socket keelstead-password@.service /etc/systemd/system/
 install -m 0644 keelstead-archive.socket keelstead-archive@.service /etc/systemd/system/
+install -m 0644 keelstead-files.socket keelstead-files@.service /etc/systemd/system/
+install -m 0644 keelstead-sftp.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now keelstead-password.socket keelstead-archive.socket
+systemctl enable --now keelstead-password.socket keelstead-archive.socket keelstead-files.socket
 keelstead agent status
 keelstead doctor
 # First setup only, from an interactive root terminal
@@ -237,7 +239,7 @@ keelstead operator create
 keelstead api enable
 ```
 
-Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. The file socket, from v0.4.7, starts a helper for each work with the files of a site. Its user `keelstead-files` comes from the same sysusers file as the user of the API service, so install that file again when you upgrade. Without the helper only the page **Files** does not open. Do not enable `keelstead-sftp.service`: the agent starts it with the first [SFTP account](SECURITY.md#sftp-accounts) and after each restart of the server, once the folders are in place. It uses the OpenSSH server that Ubuntu already has, at port 2222. If your provider has a firewall, or you use UFW, open that port yourself. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
 
 ### Reach the probe from a workstation
 

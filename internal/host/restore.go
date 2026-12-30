@@ -366,7 +366,7 @@ func (l layout) restoreUploads(ctx context.Context, tmp string, s site.Site, ent
 func (l layout) importUploads(ctx context.Context, tmp string, s site.Site, source string, entries []backup.Entry) error {
 	// The new leaf has no running writers yet. Never honor arbitrary archive
 	// owners or special permission bits. Apply directory modes last.
-	root, err := l.uploadDir(s, true, 65532)
+	root, err := l.uploadDir(s, true, siteUser)
 	if err != nil {
 		return err
 	}
@@ -568,6 +568,9 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 	}
 	after, err := routing.Render(sites)
 	if err != nil {
+		return stopped, err
+	}
+	if _, err = m.repairProtection(db); err != nil {
 		return stopped, err
 	}
 	if err = db.CheckSnapshot(); err != nil {

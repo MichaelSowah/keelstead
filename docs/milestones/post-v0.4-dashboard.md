@@ -517,7 +517,7 @@ The tables reproduce each feature name from the [audit](v0.3.8-audit.md#inventor
 | Add alert / Edit, Metric, Threshold, Destination, Status | v0.8.2 |  |
 | Remove alert | v0.8.2 |  |
 | Services, System services | v0.8.2 |  |
-| Redis and Varnish rows | v0.4.7 |  |
+| Redis and Varnish rows | Later than v0.4 | Decision 2 of the [v0.4.7 plan](v0.4.7-plan.md). |
 | Start / Stop / Restart service | v0.8.2 | Keelstead-owned restart only. Core service controls excluded. |
 | Reboot server | Part C |  |
 | Runtimes | v0.4.5 | PHP first. Each later type adds its own versions. |

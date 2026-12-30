@@ -138,6 +138,7 @@ export default {
             <Routing
               v-else-if="s.page === 'Routing' && curr.ops?.routing"
               :model="curr.ops.routing"
+              :sample="!s.live"
               @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply" @version="curr.ops.routing.version"
               :key="curr.id"
               :site="curr"
@@ -172,7 +173,7 @@ export default {
       </div>
       <DashboardDialogs v-if="!s.live || !s.login" />
       <ProjectDialogs v-if="!s.login && s.projects"/>
-      <AccessDialog v-if="!s.login && s.access?.dialog" :key="s.access.dialog.kind" :model="s.access" :sample="!s.live"
+      <AccessDialog v-if="!s.login && s.access?.dialog" :key="s.access.dialog.kind" :saved-tokens="!!(s.projects?.github?.length || s.projects?.composer?.some(row=>!row.onlyHost))" :model="s.access" :sample="!s.live"
         @action="s.access.open" @submit="s.access.submit" @close="s.access.close">
         <template v-if="$slots.qr" #qr="info"><slot name="qr" v-bind="info"/></template>
       </AccessDialog>

@@ -208,7 +208,7 @@ func (x purgeRunner) batch(ctx context.Context, db *inventory.Store, p *purgePla
 // An interrupted rename may already be observable on explicit resume.
 // The first verification for each tree pins both holding directories.
 func (p *purgePlan) verify(ctx context.Context, db *inventory.Store, a purgeAction) error {
-	if !a.file && (a.step.Kind == "uploads" || a.step.Kind == "static") {
+	if !a.file {
 		for i, b := range p.actions {
 			if b.step.Kind != a.step.Kind || b.bindHolding == nil {
 				continue

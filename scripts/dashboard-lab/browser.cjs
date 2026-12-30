@@ -253,6 +253,21 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'files passed')
     }
+    if (process.env.KS_ONLY === 'schedules') {
+      await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'schedules passed')
+    }
+    if (process.env.KS_ONLY === 'disk') {
+      await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'disk passed')
+    }
+    if (process.env.KS_ONLY === 'protection') {
+      await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'protection passed')
+    }
     if (process.env.KS_ONLY === 'ci') {
       await require('./ci.cjs')({p,base,site,report,check,sizes})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -353,30 +368,12 @@ async function run(engine) {
     await p.goBack()
     const schedules = p.locator('#schedules')
     await schedules.locator('.panel-toggle').click()
-    await schedules.locator('tbody tr').first().waitFor()
-    assert.deepEqual((await schedules.locator('tbody tr').allInnerTexts()).map(squash),['northline.app Active Daily · 03:30 UTC Local + off-site Manual Edit Remove'])
-    await schedules.getByRole('button',{name:'Edit'}).click()
-    assert.equal(await dialog().locator('input[type=time]').inputValue(),'03:30')
-    assert(await dialog().getByRole('checkbox').isChecked())
-    await dialog().getByText('Saved time 03:30 UTC',{exact:true}).waitFor()
-    await choiceGaps('daily-edit')
-    await check('daily-edit')
-    // One form: the next run is shown while typing, and nothing more is asked.
-    await dialog().getByText(/^Next daily run \d{4}-\d\d-\d\d 03:30 UTC · in \d/).waitFor()
-    await asks('',false)
-    await dialog().getByRole('button',{name:'Save site schedule',exact:true}).waitFor()
-    await dialog().getByText('Installed yes · Enabled yes · Active yes').waitFor()
-    await dialog().getByText(/Saving may start a missed backup immediately, even while dispatch is paused/).waitFor()
-    await check('daily-edit-keeps-offsite')
-    // Ending off-site copies is the one schedule change that needs the password.
-    await dialog().getByRole('checkbox').click()
-    await click('Save site schedule')
-    await dialog().getByText('03:30 UTC · Local',{exact:true}).waitFor()
-    await asks('',true)
-    assert(!report.writes.some(path=>path.endsWith('/site-schedule')))
-    await check('daily-edit-ends-offsite')
-    await p.keyboard.press('Escape')
-    await dialog().waitFor({state:'detached'})
+    // One form without a dialog. See schedules.cjs for the rest.
+    await schedules.getByText('Daily · 03:30 UTC · Local + off-site · Manual · Enabled').waitFor()
+    await schedules.getByRole('button',{name:'Edit',exact:true}).click()
+    await schedules.locator('form').getByText(/^Next run \d{4}-\d\d-\d\d 03:30 UTC · in \d/).waitFor()
+    await check('schedule-edit')
+    await schedules.getByRole('button',{name:'Cancel',exact:true}).click()
     const restore = p.locator('#restore')
     await restore.locator('.panel-toggle').click()
     await restore.locator('tbody tr').first().waitFor()
@@ -397,7 +394,7 @@ async function run(engine) {
     assert.equal(await p.locator('#sitePort').inputValue(),'8080')
     assert.equal(await p.locator('#sitePort').getAttribute('readonly'),'')
     assert.match(await p.locator('.domainSettings').innerText(),/Root directory[\s\S]*Serves files from \/app\/public[\s\S]*Production changes when you promote a tested release[\s\S]*Change on staging/)
-    assert.equal(await p.locator('.domainSettings').getByRole('button',{name:'Browse directory'}).getAttribute('aria-disabled'),'true')
+    assert.equal(await p.locator('.domainSettings').getByRole('button',{name:'Browse directory'}).isDisabled(),true)
     assert(await p.locator('.domainSettings').getByRole('button',{name:'Save changes'}).isDisabled())
     const runtime = p.locator('#runtime')
     await runtime.locator('dl').first().waitFor()
@@ -431,9 +428,10 @@ async function run(engine) {
     assert.deepEqual((await env.locator('tbody tr').allInnerTexts()).map(squash),['APP_ENV production Setting In use Edit Remove','APP_KEY •••••••• Secret In use Edit Remove'])
     for (const name of ['Edit','Remove','Add variable'])
       assert(await env.getByRole('button',{name}).first().isEnabled())
-    for (const panel of ['#cache','#security','#ip-and-bot-rules']) {
+    // See protection.cjs for the rest of these.
+    for (const [panel,text] of [['#cache','Lifetime'],['#security','Visitors need a name and a password before they see this site.'],['#ip-and-bot-rules','No rules yet.']]) {
       await p.locator(panel+' .panel-toggle').click()
-      await p.locator(panel).getByText('Not connected yet').waitFor()
+      await p.locator(panel).getByText(text,{exact:true}).waitFor()
     }
     await check('settings')
     // Logs: the application's redacted output, paged back through yesterday.
@@ -456,15 +454,17 @@ async function run(engine) {
     }
     await checkLogArrows()
     await p.locator('main [role=combobox]').first().click()
-    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['All','Application','Cron jobs'])
+    assert.deepEqual(await p.getByRole('option').allInnerTexts(),['All','Application','Access','Caddy','Worker','Cron jobs','Error logs'])
     await p.keyboard.press('Escape')
     await choose(1,'Yesterday')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===100)
+    // The server answers in parts, and the page goes on until it has enough.
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===120)
     const firstPage = (await logRows.allInnerTexts()).map(squash)
-    assert.match(firstPage[0],/^15:40:00 UTC Application (out|err) \S/)
-    assert.match(firstPage.at(-1),/^23:55:00 UTC Application (out|err) \S/)
+    // Six lines of the application come in an hour.
+    assert.match(firstPage[0],/^\d{4}-\d\d-\d\d 04:00:00 UTC Application out \S/)
+    assert.match(firstPage.at(-1),/ 23:55:00 UTC Application out \[redacted\]$/)
     assert.ok(firstPage.some(r=>/ \[redacted\]$/.test(r)))
-    assert.equal(await p.getByRole('button',{name:'Export logs'}).getAttribute('aria-disabled'),'true')
+    assert.equal(await p.getByRole('button',{name:'Export logs'}).isEnabled(),true)
     await check('logs')
     const logSearch = p.getByRole('searchbox',{name:'Search logs'})
     await logSearch.focus()
@@ -478,14 +478,12 @@ async function run(engine) {
     }), ['solid','none','none',true])
     await check('logs-focus')
     await click('Show older lines')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===200)
-    await click('Show older lines')
-    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===288)
-    assert.match(squash(await logRows.first().innerText()),/^00:00:00 UTC /)
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===144)
+    assert.match(squash(await logRows.first().innerText()),/ 00:00:00 UTC /)
     assert.equal(await p.getByRole('button',{name:'Show older lines'}).count(),0)
-    // Search filters only the lines already read.
+    // The server searches the whole day.
     await p.getByPlaceholder('Search logs').fill('slow query')
-    assert.equal(await logRows.count(),48)
+    await p.waitForFunction(()=>document.querySelectorAll('.logs > div').length===48)
     await p.getByPlaceholder('Search logs').fill('no-such-line')
     await wait('text=No matching logs.')
     await p.getByPlaceholder('Search logs').fill('')
@@ -496,7 +494,8 @@ async function run(engine) {
     await choose(2,'100 lines')
     // A static site has no container output.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
-    await wait('text=Logs are available for container sites only.')
+    await choose(0,'Application')
+    await wait('text=This source is available for container sites only.')
     await check('logs-static')
     // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
     const recovered = '/environments/11111111-1111-4111-8111-000000000009'
@@ -1145,27 +1144,9 @@ async function run(engine) {
     await p.getByText('Page 1 · 26 records').waitFor()
     await check('server-points')
     await click('Schedules', 'tab')
-    await p.locator('.records').getByText('02:15 UTC').waitFor()
-    assert.deepEqual(await tableRows(), ['Full server Active · Last run failed Daily · 02:15 UTC Local + off-site Manual Edit Remove'])
-    await click('Remove')
-    await dialog().getByText('Disabled',{exact:true}).waitFor()
-    await dialog().getByText('02:15 UTC · Local + off-site',{exact:true}).waitFor()
-    await dialog().getByText('Installed yes · Enabled yes · Active yes').waitFor()
-    await dialog().getByText(/Last run failed/).waitFor()
-    await check('disable-server-timer')
-    await click('Cancel')
-    await dialog().waitFor({state:'detached'})
-    // A new schedule has no suggested time to accept by mistake.
-    await click('New schedule')
-    assert.equal(await dialog().locator('input[type=time]').inputValue(),'')
-    const unsent=report.writes.length
-    await click('Save server schedule')
-    await p.waitForTimeout(200)
-    assert(await dialog().locator('input[type=time]').isVisible())
-    assert.equal(report.writes.length,unsent)
-    await check('new-schedule')
-    await click('Cancel')
-    await dialog().waitFor({state:'detached'})
+    await p.getByText('Daily · 02:15 UTC · Local + off-site · Manual · Enabled').waitFor()
+    await p.getByText('The last run ended with an error.').waitFor()
+    await check('server-schedules')
     await click('Destinations', 'tab')
     await p.locator('.records').getByText('Off-site collection').waitFor()
     assert.deepEqual(await tableRows(), ['Off-site collection HTTPS — Configured Edit'])
@@ -1225,7 +1206,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+34\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+35\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1364,6 +1345,9 @@ async function run(engine) {
     await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
     await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
     await require('./files.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
+    await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
@@ -1873,7 +1857,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/ci\/(add|discard|stop|address|commands-off)$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-(un)?schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|protection-save|cache-save|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|sftp-(add|key|on)|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/(ci\/(add|discard|stop|address|commands-off)|cache\/purge|sftp\/(edit|off|remove)|disk\/([a-z-]+|pieces\/[a-f0-9-]{36}\/\d+)|logs\/(search|export(\/(page|stop))?))$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-schedule','/api/v1/server/host-schedule/preview','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|server\/cloudflare-accept(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))

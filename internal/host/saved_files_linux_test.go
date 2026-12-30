@@ -94,7 +94,7 @@ echo class_exists('App\Kernel') ? 'kernel ' : 'none ', file_exists('/app/vendor/
 	for _, name := range []string{"composer.json", "composer.lock", "app/Kernel.php"} {
 		files[name] = string(read(t, filepath.Join(dir, name)))
 	}
-	c, err := x.ManagementCheckBegin(t.Context(), x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files)), PHP: "8.5"}, true)
+	c, err := x.ManagementCheckBegin(t.Context(), x.now().ID, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, files)), PHP: "8.5"})
 	must(t, err)
 	if c = x.wait(t, c.ID); c.State != "ready" {
 		t.Fatalf("%+v", c.Refusal)

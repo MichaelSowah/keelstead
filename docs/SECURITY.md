@@ -111,7 +111,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
-- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit.
+- **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
 - **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
@@ -124,11 +124,20 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **Each code works once,** for signing in and for confirming an action together. The step of the last code is stored in the same transaction as the session. A code from an earlier step no longer works either.
 - **A wrong password and a wrong code give the same answer.** A missing code is refused before the password is checked.
 - **Wrong codes have their own wait,** which counts only when the password was right. The fifth wrong code in a row means 15 minutes, the sixth 30, and each one after that an hour. Restarting the agent, waiting or resetting the password does not end the count. A right code does. The next sign-in warns that someone used the password with a wrong code. **Reset the password if that was not you.**
-- **Turning it off** needs the password and a code. Keelstead refuses it while a credential for private images is stored.
+- **Turning it off** needs the password and a code. From v0.4.7 it is possible at any time, and saved tokens keep working. Up to v0.4.6 Keelstead refused it while one was stored.
 - **The phone is lost:** run `keelstead operator two-factor --remove` as root on the server. If you are locked out by a wait and did not enter wrong codes yourself, run `keelstead operator reset` first. The removal ends every session and is written to the audit. If wrong codes were entered with the right password, it says how many and when the last one was. The next sign-in cannot warn any more. **If that was not you, run `keelstead operator reset` before you sign in again:** until then the password alone is enough. `keelstead operator reset` changes the password only and keeps the second factor.
 - **The key** is stored in `queue.db`, encrypted with a key derived from the host key. It is never in a job, the audit, a log or a host backup. Set it up again after a restore on a new server.
 
-**While two-factor login is off, the dashboard cannot save or use a [credential for private images](#private-images).** The server decides this. Rollback, restart, backup and CI never wait for it, so a site stays repairable. This also holds after the terminal command. The credentials stay stored.
+**From v0.4.7 two-factor login is a free choice.** Every feature of the dashboard works without it. Tokens for [private images](#private-images), GitHub and Composer can be saved, replaced and used while it is off. Saving or replacing one needs the password, and also a code while two-factor login is on. Up to v0.4.6 the dashboard refused all of this while it was off.
+
+**What someone with only the panel password can reach while it is off.** They also need a way to the dashboard, which is an SSH tunnel to this server. Then they have everything that you have:
+
+- **Your sites:** deploy, change, stop and retire them, read their logs, and run a command of their own in a site. Such a command can read the variables and the data of that site.
+- **Your saved tokens, by using them:** see the commits and check the files of every repository, load every Composer package and deploy every private image that a token opens. A repository or an image that they deploy can be read by the site that runs it, and so by them. The token itself is never shown, not even to them.
+- **The token's place:** replace a saved token with their own. Afterwards your server downloads with it.
+- **Two-factor login itself:** turn it on with their own phone. You get back in through the terminal: first `keelstead operator reset`, then `keelstead operator two-factor --remove`.
+
+So give each token read access to only what this server needs, choose a long password that you use nowhere else, and turn two-factor login on if you can. While it is on, the password alone opens none of this.
 
 **What it does not protect against:**
 
@@ -140,16 +149,16 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 ### Private images
 
-**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31) and two-factor login.
+**New in v0.4.3.** A credential lets the server download images that are not public. It has a registry such as `ghcr.io`, an optional owner or path, a user name and a token. It needs [inventory schema 31](CLI.md#inventory-schema-31). Up to v0.4.6 it also needs two-factor login.
 
 - **Use a token that can only read.** For GitHub that is a classic token with `read:packages`. Whoever controls the registry account decides which code your sites run.
 - **Give an owner or path** on a registry that many people share, such as Docker Hub. A credential for all of `docker.io` covers every public image there too. If its token expires, new deployments of those images fail as well.
 - **Which one is used:** the one with the longest path that matches whole parts of the image name. `ghcr.io/team` covers `ghcr.io/team/shop`, and never `ghcr.io/team-other/shop`. The registry must match exactly, with its port.
-- **Saving** needs the password and a code, and checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
+- **Saving** needs the password, and also a code [while two-factor login is on](#two-factor-login). It checks the login with the registry. If the registry refuses it or does not answer, nothing is saved. Whether the token may read one image shows at the first lookup of that image.
 - **Storage.** The token is encrypted in the inventory with the host key and is never shown again. It is in no job, audit, log, error or process argument, and in no Docker configuration file.
 - **Where it goes.** Keelstead passes it to the local Docker service with each request, only for images of its own registry. Docker sends it to that registry and to the login service the registry names. It does not follow a redirect to another host name. A registry that redirects to another port of its own name can receive it there.
 - **What uses it:** Add site, Deploy update, staging, CI, migrations and [saved commands](DEPLOYMENT.md#saved-commands). A command in a site that is online also works after the credential is gone, because its image is already on the server.
-- **While two-factor login is off,** the dashboard refuses every lookup or deployment of an image that a saved credential covers, also when that image is public. The list and **Remove** keep working. Restart, rollback and the repair of a site that already exists also keep working. They can use the credential to download the image that the site already runs.
+- **Using it** asks for nothing. From v0.4.7 this does not depend on two-factor login. Up to v0.4.6 the dashboard refused every lookup or deployment of an image that a saved credential covers while two-factor login was off.
 - **Removing it** needs one confirmation. The sites keep running and can be restarted. A version that is no longer on the server cannot be downloaded again.
 - **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
 - **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
@@ -176,16 +185,46 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **What CI may do with data is decided on the server.** A deployment of CI is a job of the agent. The request that it gets over the local socket names only the site, the key and the checked files or the image, never a command, an option or a choice. The job makes the review itself, reads the [switch for commands](CI-CD.md#commands-that-change-data) when it starts, and asks the key and that switch again in the same transaction that starts each command that can change data, and the key once more before the switch of the visitors. The same transaction asks for the finished backup of this deployment. Only a staging copy goes without one, once its owner turned its own switch on with the password. What the site is comes from its record at that moment, never from the request, and a copy that is being promoted or deleted, or that belongs to a restored site, does not count. Whatever needs a second look of a person is refused before the backup. CI never hears the text or the output of a command, only a code, a number and a fixed sentence.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
 
+### Files of a site
+
+**New in v0.4.7.** The page **Files** shows and changes what a site has written. The site can put anything there, also on purpose, so nothing trusts it.
+
+- **A helper does everything that reads or writes a file.** systemd starts [one for each work](../packaging/systemd/keelstead-files@.service). It has no rights, no network and an empty file system, and gets one or two open folders of one site. The kernel translates the user number of the site for these folders only. So it can do there what the site can do, and nothing anywhere else. It sees no other site, no variables, no process and no other helper. At most 16 run at once, each with 256 MiB of memory at most, and one ends when the agent hangs up.
+- **The agent is root and never opens such a file.** It opens folders step by step without following a link, renames entries between two of them, and gives a file a second name in the trash before it is replaced.
+- **No link is followed or created.** A link, a pipe or a device is only shown and can be renamed, moved and deleted. A copy or a ZIP leaves them out and says how many.
+- **A new file grows out of sight** and appears complete. An upload that is cut off, a full disk or a stop at any point leaves the old file as it was. After a stop every file is in its folder or in the trash, never in neither.
+- **Limits:** 100 MB for each upload and download, 1 MB for an edit, 1 GB, 10,000 files and 32 levels for a copy or a ZIP. The reserve for backups stays free. A ZIP with a path that leads out, a link, or more data than declared is refused as a whole.
+- **Nothing runs in the dashboard.** The content of a file always arrives as plain data for a download. Only a real PNG, JPEG, GIF or WebP is shown as a picture, whatever its name says. SVG and HTML are downloads.
+- **Two people at once:** saving names the version that was opened. If the file changed since then, nothing is written.
+- **Who may:** the operator, with the session and its proof as for every change. Daily work asks for no password, because the trash undoes it. Emptying the trash asks once. The audit log has every change, every text that was opened and every download when its first part is read, without names of files.
+- **The release is read-only.** It can contain secrets that somebody sent with it. The page shows it only to the operator.
+
+### SFTP accounts
+
+**New in v0.4.7.** An account lets a person move files into and out of one site. It is off until you add the first one.
+
+- **What an account can do:** read and write the uploads and the kept folders of its site, and nothing else. **Whoever has an account can put files where your site may run them,** so give it only to people who may change that site.
+- **A service of its own at port 2222.** It has its own settings, its own identity and only file transfer: no shell, no command, no tunnel, no new links. Keelstead never changes a setting of the normal SSH service, so a mistake here cannot lock you out. The service starts with the first account and stops with the last.
+- **Each account is a user of its own** with a number from 70000 to 79999, a locked password, no shell and an empty home that belongs to root. The kernel translates the number for the shown folders only. Outside of them nothing belongs to it. The normal SSH service refuses it, also only for a tunnel, and also if somebody uploads an `.ssh` folder. If you add these users to `AllowUsers` or a key file yourself, that protection is gone.
+- **Links** in the folders stay visible and can be deleted. They never lead out, because the account sees only its own folders.
+- **Only with a key,** Ed25519 or RSA from 2048 bits. Options in front of a key are refused. The private key never reaches the server.
+- **Letting somebody in needs the password:** adding an account, another key, and turning an account on again. **Off** and **Remove** need one confirmation and end open connections before they answer.
+- **When Keelstead replaces a folder,** it ends the connections to it first. A retired site, a staging copy and a restored site have no active account.
+- **Limits:** 20 seconds and 6 attempts to sign in, 60 connections that have not signed in yet and 10 of them from one address, 4 sessions for each connection, and 30 minutes without activity. The service has at most 256 processes, which all accounts share. So somebody with an account can keep others away from SFTP. The sites do not notice.
+- **There is no quota.** An account can fill the disk, as the site itself can.
+- **The system log** has the IP address and the name of every attempt to sign in, as for the normal SSH service. Keelstead reads from it only when an account came last. It never logs the names of files.
+- **The numbers stay the same,** but a restored site gets new ones on the new server.
+
 ### Access secrets
 
 **New in v0.4.5.** A GitHub token for one owner, or a user name and token for one host of Composer packages. They follow the rules of [credentials for private images](#private-images), with these differences:
 
-- **Add and replace** need the password and a code. **Remove** needs the password, and also a code while two-factor login is on. While it is off the password is enough, so you can always take a token away. A removal that you prepared before you turned it on asks for the code too.
+- **Add, replace and remove** need the password, and also a code while two-factor login is on. What you prepared before you turned it on asks for the code too. Up to v0.4.6, add and replace were refused while it was off.
 - **The user name is encrypted together with the token.** The inventory shows only the owner or host, the dates and the last answer about the token.
 - **The GitHub token goes only to `api.github.com`,** never to the address of the archive, a log, a job, an answer or a container. GitHub is asked before the token is saved, so a wrong one never replaces one that works. Create a fine-grained token with **Contents: read-only**.
 - **A Composer secret** goes only to the container that installs the packages of a site, and only if the project needs its host. Keelstead cannot test it before that, so its last check shows **none** at first. A host without a token is only allowed for downloads.
 - **Whoever is signed in can read what a saved token can read.** Listing commits and checking files need no password, also for a site that does not exist yet. So a signed-in session can look into every repository of the owner that the GitHub token opens, and load every package that the Composer secret opens. Give each token only the repositories and packages that this server needs.
-- **While two-factor login is off,** the dashboard refuses to look up or check files with a saved token.
+- **Looking up and checking files** with a saved token does not depend on two-factor login from v0.4.7. Up to v0.4.6 the dashboard refused it while two-factor login was off.
 - **Backups:** a backup of the whole server contains them, encrypted. A backup of one site does not.
 
 ### Private previews
@@ -217,10 +256,45 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 
 - **Every field has a short list of allowed characters.** Quotes, braces, line breaks and placeholders are refused. Headers for logins, cookies and the visitor's address cannot be set. The checks run when a draft is saved, again at the review and again right before the change.
 - **Caddy checks the complete file** before it is used. If the reload or a check after it fails, the old file returns.
+- **Settings that let somebody in need the password,** from v0.4.7 and also when they are an earlier version: a protection that is switched off, a new or wider exception, path without a password or **Allow**, and a **Deny** that is removed or narrower. Root in a terminal gets a warning instead.
 - **No rule can cover the health path of the site,** because Keelstead asks for it after every switch.
 - **An access log holds personal data:** the address of each visitor, the path, the time and the browser. Query strings, cookies and all other headers are left out. Files are at most 100 MiB for each site, readable by root and Caddy.
 - **Old lines go every hour.** In the file in use Keelstead overwrites them with spaces, because Caddy keeps the file open. A full file goes when its newest line is too old. On a site that fills files slowly, a line can therefore stay up to twice the chosen days.
 - **A log that was turned off, or of a retired site,** goes when its last line is older than the days chosen before. Removing a retired site for good deletes its logs at once.
+
+### Site protection
+
+**New in v0.4.7.** Rules on who may open a site, for every site type and every name of a site. They run in Caddy before redirects and everything else. A private site needs none, because it is behind the sign-in of the dashboard. The dashboard and SSH are never behind these rules.
+
+- **The order is fixed.** IP and bot rules first, then **Cloudflare only**, **Bot filtering** and **Basic authentication**. An IP exception skips the last three and never a **Deny**. **Allow** for an address wins over a **Deny** for a wider network. **Allow** for a bot only skips bot filtering.
+- **Exceptions and Allow look only at the address that really connected.** With **Cloudflare only**, the address that Cloudflare reports in `CF-Connecting-IP` goes to the application and into the access log, and a **Deny** uses it too. It can keep somebody out and never lets anybody in. On every other site such a header changes nothing.
+- **Cloudflare only does not prove which account a visitor came through.** Anybody can send requests to your server through an own Cloudflare account. Cloudflare can also answer from its own cache without asking your server. Then no rule here runs.
+- **The networks of Cloudflare** come with Keelstead. While a site uses them, Keelstead reads `https://www.cloudflare.com/ips-v4` and `ips-v6` once a day. Nothing about the server is sent except its address. A new list is only used after you accept it, with the password when it adds networks.
+- **Bot filtering is polite, not strong.** It keeps out bots that give their real name.
+- **Passwords of visitors** have 12 characters or more. Keelstead keeps only a bcrypt hash, encrypted in the inventory and in a file that only root and Caddy can read. Between the review and the submission the hash is in the memory of the agent, and an accepted job carries it encrypted. The names stand in that file too, not in the Caddyfile that everybody on the server can read. Answers, jobs, the audit and logs hold no password and no hash.
+- **Wrong passwords.** A site compares one password at a time, so an attack slows down the sign-in of that site and no other site. An unknown name is refused without a comparison. Somebody who measures the time can find out which names exist. Nobody is locked out.
+- **The application never sees the password.** Caddy removes `Authorization` after the sign-in.
+- **Keelstead's own checks** pass with a secret that is new after each change of the rules and counts only from the server itself. Caddy removes it before the application and writes `REDACTED` instead of it into its logs. After each change Keelstead also asks without the secret. If the first rule that applies does not refuse, the change is taken back.
+- **If the protected files are lost,** Caddy keeps what it has read. It refuses to start or reload without them, so a site never opens by accident. `keelstead site reconcile` writes them again.
+- **An earlier version of the settings** brings back rules, never names or passwords. If it needs a password and nobody has one, it is refused.
+- **A staging copy** takes over names, passwords and bot filtering. Rules on addresses and **Cloudflare only** stay behind, because a copy answers only on the server.
+
+### Reading and exporting logs
+
+**New in v0.4.7.** The page **Logs** of a site has its container, its workers, its cron jobs, its access and error logs, and the lines of Caddy about it.
+
+- **Another site's line does not appear.** Access and error logs are own files for each site. From the common log of Caddy a line is shown only when it names this site and no other one. A line that names two sites, or none, is only in the terminal: `journalctl -u caddy`. Lines from before the site was made are left out, but a name that moved between two existing sites can show older lines about its certificate.
+- **An error log holds personal data,** like an access log: the address of the visitor, the path and the time. It has no query, no cookie and no other header. It is on for new sites, for 14 days, and has at most 30 MiB. Old lines go as in the access log.
+- **Secret variables are hidden** in every source, also in a path. The page shows `[redacted]`, and a search does not find what is hidden. The output of an application and of a worker also loses every line with a word like `password`. Caddy's lines appear without their addresses, headers and other fields.
+- **An export needs no password,** because the same lines can be read on the page. The audit trail records who exported which source and day. The server writes it into a file without a name, which is gone after the download, after two minutes without a request or when the agent stops. If one file cannot be read to its end, there is no export.
+- **These logs are in no backup.**
+
+### Cache rules and the clear command
+
+**New in v0.4.7.** Browsers and other caches may keep images, styles, scripts and fonts for the time you choose. The rule is off until you turn it on.
+
+- **What is private is not kept for others.** The rule only touches a complete answer with the ending and the type of such a file, without a cookie and without an own rule of the application. On a site with **Basic authentication** only the browser of the visitor may keep it. A staging copy always says *do not store*.
+- **Purge cache runs a saved command** in the container of the site, with the [rules for saved commands](#saved-commands). A new or changed text or time limit needs the password. After a restore the command waits until somebody saves it again. Nothing can empty the browsers of visitors or Cloudflare.
 
 ### Saved commands
 

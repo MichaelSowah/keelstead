@@ -37,8 +37,11 @@ type PurgeState struct {
 // Shown names a kind of step for the owner. The journal has no kind of its own
 // for the folders of a site from files.
 func (p PurgeState) Shown(kind string) string {
-	if kind == "uploads" && p.FromFiles {
+	switch {
+	case kind == "uploads" && p.FromFiles:
 		return "site folders"
+	case kind == "sftp_user":
+		return "SFTP user"
 	}
 	return kind
 }
@@ -47,7 +50,8 @@ func (s *Store) PurgeStatus(ctx context.Context, target string) (p PurgeState, e
 	if !canonicalID(target) {
 		return p, errors.New("invalid retired UUID")
 	}
-	if v, e := s.schemaVersion(); e != nil || v < PurgeSchemaVersion {
+	version, e := s.schemaVersion()
+	if e != nil || version < PurgeSchemaVersion {
 		return p, errors.New("requires keelstead inventory upgrade --to=27")
 	}
 	p.Target = target
@@ -86,7 +90,7 @@ func (s *Store) PurgeStatus(ctx context.Context, target string) (p PurgeState, e
 	if err != nil {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT ordinal,kind,identity_sha256,state FROM purge_resources WHERE operation_id=? ORDER BY ordinal", p.ID)
+	rows, err := s.db.QueryContext(ctx, "SELECT ordinal,kind,identity_sha256,state FROM "+purgeSteps(version)+" WHERE operation_id=? ORDER BY ordinal", p.ID)
 	if err != nil {
 		return
 	}
@@ -366,7 +370,7 @@ func (s *Store) PurgeProgress(ctx context.Context, p *PurgeState, phase string) 
 // Seal the cleanup resource with the newly created holding directory's
 // identity in the same transaction as the successful move.
 func (s *Store) VerifyPurgeMove(ctx context.Context, p *PurgeState, ordinal int, sealed PurgeStep) error {
-	if ordinal <= p.Next || ordinal >= len(p.Steps) || !sha.MatchString(sealed.Digest) || (sealed.Kind != "uploads" && sealed.Kind != "static") || p.Steps[p.Next].Kind != sealed.Kind {
+	if ordinal <= p.Next || ordinal >= len(p.Steps) || !sha.MatchString(sealed.Digest) || !slices.Contains([]string{"uploads", "static", "trash"}, sealed.Kind) || p.Steps[p.Next].Kind != sealed.Kind {
 		return errors.New("invalid holding directory checkpoint")
 	}
 	if e := s.progressPurge(ctx, p, "verified", ordinal, sealed); e != nil {
@@ -406,11 +410,11 @@ func (s *Store) progressPurge(ctx context.Context, p *PurgeState, phase string, 
 			return err
 		}
 	}
-	if err = change(tx, "UPDATE purge_resources SET state=state WHERE operation_id=? AND ordinal=? AND kind=? AND identity_sha256=?", p.ID, p.Next, step.Kind, step.Digest); err != nil {
+	if err = change(tx, "UPDATE "+purgeTable(step.Kind)+" SET state=state WHERE operation_id=? AND ordinal=? AND kind=? AND identity_sha256=?", p.ID, p.Next, step.Kind, step.Digest); err != nil {
 		return err
 	}
 	if ordinal != 0 {
-		if err = change(tx, "UPDATE purge_resources SET identity_sha256=? WHERE operation_id=? AND ordinal=? AND kind=? AND identity_sha256=? AND state='planned'", sealed.Digest, p.ID, ordinal, sealed.Kind, p.Steps[ordinal].Digest); err != nil {
+		if err = change(tx, "UPDATE "+purgeTable(sealed.Kind)+" SET identity_sha256=? WHERE operation_id=? AND ordinal=? AND kind=? AND identity_sha256=? AND state='planned'", sealed.Digest, p.ID, ordinal, sealed.Kind, p.Steps[ordinal].Digest); err != nil {
 			return err
 		}
 	}
@@ -421,14 +425,14 @@ func (s *Store) progressPurge(ctx context.Context, p *PurgeState, phase string, 
 		if err = r.completion(tx); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM purge_resources WHERE operation_id=?", p.ID); err != nil {
+		v, err := purgeVersion(ctx, inspect.Queries(tx))
+		if err != nil {
+			return err
+		}
+		if err = dropPurgeSteps(tx, v, p.ID); err != nil {
 			return err
 		}
 		if _, err = tx.Exec("DELETE FROM purge_intents WHERE id=?", p.ID); err != nil {
-			return err
-		}
-		v, err := purgeVersion(ctx, inspect.Queries(tx))
-		if err != nil {
 			return err
 		}
 		if err = validateUpgrade(ctx, inspect.Queries(tx), v); err != nil {
@@ -465,7 +469,7 @@ func retirePayload(ctx context.Context, tx *sql.Tx, id string) error {
 		return err
 	}
 	rules := retirementRules(version)
-	order := []string{"ci_files", "release_php", "ci_commands", "ci_keys", "access_uses", "file_command_runs", "file_command_sets", "site_folders", "prepared_files", "migration_files", "release_files", "file_sources", "shown_commands", "cron_pauses", "cron_jobs", "command_steps", "release_commands", "command_sets", "site_routing", "routing_versions", "certificate_names", "certificates", "route_edits", "site_names", "release_serving", "site_limits", "visible_settings", "database_accounts", "database_names", "further_databases", "planned_stages", "planned_changes", "address_changes", "private_sites", "release_details", "worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
+	order := []string{"visitor_names", "sftp_accounts", "backup_schedules", "trash", "ci_files", "release_php", "ci_commands", "ci_keys", "access_uses", "file_command_runs", "file_command_sets", "site_folders", "prepared_files", "migration_files", "release_files", "file_sources", "shown_commands", "cron_pauses", "cron_jobs", "command_steps", "release_commands", "command_sets", "site_routing", "routing_versions", "certificate_names", "certificates", "route_edits", "site_names", "release_serving", "site_limits", "visible_settings", "database_accounts", "database_names", "further_databases", "planned_stages", "planned_changes", "address_changes", "private_sites", "release_details", "worker_replicas", "worker_groups", "schedulers", "suspended_processes", "migration_folders", "migrations", "databases", "promotions", "ci_requests", "release_folders", "route_artifacts", "local_images", "route_changes", "site_policies", "secrets", "settings", "origins", "restored_sites", "environments", "clone_baselines", "candidates", "releases", "archived_sites", "sites"}
 	for name, rule := range rules {
 		if rule.action == "delete" && !slices.Contains(order, name) {
 			return fmt.Errorf("unhandled payload table %s", name)
@@ -548,17 +552,17 @@ func (s *Store) AbandonPurge(ctx context.Context, p PurgeState, cleanup func() e
 	if err = p.current(tx); err != nil {
 		return err
 	}
-	var count, untouched int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE state='planned') FROM purge_resources WHERE operation_id=?", p.ID).Scan(&count, &untouched); err != nil {
-		return err
-	}
-	if count == 0 || count != p.Count || untouched != count {
-		return errors.New("cannot abandon after any step has started")
-	}
 	q := inspect.Queries(tx)
 	version, err := purgeVersion(ctx, q)
 	if err != nil {
 		return err
+	}
+	var count, untouched int
+	if err = tx.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER (WHERE state='planned') FROM "+purgeSteps(version)+" WHERE operation_id=?", p.ID).Scan(&count, &untouched); err != nil {
+		return err
+	}
+	if count == 0 || count != p.Count || untouched != count {
+		return errors.New("cannot abandon after any step has started")
 	}
 	if err = checkPurgeLayout(ctx, q, version); err != nil {
 		return err
@@ -566,7 +570,7 @@ func (s *Store) AbandonPurge(ctx context.Context, p PurgeState, cleanup func() e
 	if err = p.record().event(tx, "abandoned", "recorded", nil); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM purge_resources WHERE operation_id=?", p.ID); err != nil {
+	if err = dropPurgeSteps(tx, version, p.ID); err != nil {
 		return err
 	}
 	if err = change(tx, "DELETE FROM purge_intents WHERE id=?", p.ID); err != nil {

@@ -139,7 +139,7 @@ A deployment with commands does this:
 
 **Each command runs once for each version.** Restarting, changing variables, another port, health path or root folder for the same image, a rollback and **Put online** run no commands. A private site has run them before its preview opened. You can leave out single commands of one deployment.
 
-**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. Each command may use as much memory as the version it belongs to.
+**Private images and limits.** The commands use the same [credentials](SECURITY.md#private-images) as the deployment. From v0.4.7 a saved token works [with and without two-factor login](SECURITY.md#two-factor-login). Each command may use as much memory as the version it belongs to.
 
 **Staging and production.** A staging copy starts with the commands of production. A promotion runs the commands of production after its safety backup. It refuses if staging did not finish the same migration with exactly this image. If the new version does not get online after its migration, the old version keeps serving with the changed database. The job says so and names the backup, and no other command of that version runs.
 
@@ -310,7 +310,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 - **Certificates that reach other sites.** Keelstead refuses one that lists the exact name of another site or of the dashboard. A wildcard is fine: every other site it fits keeps its own certificate. A name that stands in an imported certificate cannot be given to another site.
 - **Renewal.** Automatic certificates renew by themselves. An imported one shows `renew_by_hand` from 30 days before its end. Import the new one in the same way.
 - **Return to automatic HTTPS.** Caddy gets the automatic certificate first. **Visitors have the imported one until then,** and then a second reload switches. If Caddy still has a valid automatic one, one reload is enough. If one is missing after 90 seconds, nothing changes and the job fails with `https_failed`. Names in the same imported certificate must return together. The review names them.
-- **Lost certificate files.** If files in `/etc/caddy/keelstead/.certificates/` are missing or damaged, for example after a restored disk snapshot, run `keelstead site reconcile`. It writes them again from the inventory. If Caddy could not start without them, start it afterwards.
+- **Lost certificate or protection files.** If files in `/etc/caddy/keelstead/.certificates/` or `.protection/` are missing or damaged, for example after a restored disk snapshot, run `keelstead site reconcile`. It writes them again from the inventory. If Caddy could not start without them, start it afterwards.
 
 Every change here reloads Caddy once, and a return to automatic HTTPS mostly twice, which can [end open connections of any site](#switching-traffic). Changing several names together needs one reload.
 

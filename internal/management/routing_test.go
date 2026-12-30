@@ -24,7 +24,7 @@ func fullRouting() *site.Routing {
 // What the tab shows leads back to the same settings.
 func TestRoutingDocument(t *testing.T) {
 	for _, kind := range []string{"php", "proxy"} {
-		for _, r := range []*site.Routing{fullRouting(), site.NewRouting(), {Format: 1}, {Format: 1, Compression: "gzip"}} {
+		for _, r := range []*site.Routing{fullRouting(), site.NewRouting(false), {Format: 1}, {Format: 1, Compression: "gzip"}} {
 			raw, err := RoutingOf(r, 302, kind).Text()
 			if err != nil {
 				t.Fatal(err)
@@ -147,10 +147,9 @@ func TestRoutingRefusals(t *testing.T) {
 		"compression":      {func(d *RoutingDocument) { d.Compression = "br" }, "invalid  - compression"},
 		"log format":       {func(d *RoutingDocument) { d.Format = "json" }, "invalid  - format"},
 		"log days":         {func(d *RoutingDocument) { d.Keep = 366 }, "invalid  - keep"},
-		"later":            {func(d *RoutingDocument) { d.Cache = "No storage" }, "not_connected  - cache"},
+		"cache":            {func(d *RoutingDocument) { d.Cache = "Public" }, "invalid  - cache"},
 		"later timeout":    {func(d *RoutingDocument) { d.Read = 5 }, "not_connected  - read"},
 		"later host":       {func(d *RoutingDocument) { d.Preserve = false }, "not_connected  - preserve"},
-		"later errors":     {func(d *RoutingDocument) { d.Errors = true }, "not_connected  - errors"},
 	} {
 		d := RoutingOf(nil, 0, "php")
 		test.change(&d)
@@ -191,6 +190,13 @@ func TestHostileRouting(t *testing.T) {
 			"stream":      func(d *RoutingDocument, v string) { d.Stream = v },
 			"buffer":      func(d *RoutingDocument, v string) { d.Buffer = v },
 			"cache":       func(d *RoutingDocument, v string) { d.Cache = v },
+			"open path":   func(d *RoutingDocument, v string) { d.OpenPaths = []string{v} },
+			"exception":   func(d *RoutingDocument, v string) { d.IPExceptions = []string{v} },
+			"no cache":    func(d *RoutingDocument, v string) { d.AssetExcept = []string{v} },
+			"lifetime":    func(d *RoutingDocument, v string) { d.AssetCache = v },
+			"access type": func(d *RoutingDocument, v string) { d.AccessRules = []AccessRule{{v, "203.0.113.7", "Deny"}} },
+			"match":       func(d *RoutingDocument, v string) { d.AccessRules = []AccessRule{{"IP address", v, "Deny"}} },
+			"action":      func(d *RoutingDocument, v string) { d.AccessRules = []AccessRule{{"IP address", "203.0.113.7", v}} },
 		} {
 			for _, usual := range []string{"", "/a", "301", "X-A"} {
 				d := RoutingOf(nil, 0, "php")
@@ -225,11 +231,12 @@ func TestRoutingChanges(t *testing.T) {
 	}
 	// Every field that this release connects must be part of the comparison.
 	kind := reflect.TypeFor[RoutingDocument]()
-	later := []string{"Index", "Version", "Connect", "Read", "Write", "Wait", "Stream", "Buffer", "Preserve", "Cache", "Errors"}
+	later := []string{"Index", "Version", "Connect", "Read", "Write", "Wait", "Stream", "Buffer", "Preserve"}
+	elsewhere := []string{"Cache", "Errors", "RoutingAccess"} // See TestAccessChanges.
 	for i := range kind.NumField() {
 		d := RoutingOf(fullRouting(), 302, "php")
 		reflect.ValueOf(&d).Elem().Field(i).Set(reflect.ValueOf(before).Field(i))
-		if name := kind.Field(i).Name; !slices.Contains(later, name) && d.Same(after) {
+		if name := kind.Field(i).Name; !slices.Contains(later, name) && !slices.Contains(elsewhere, name) && d.Same(after) {
 			t.Error("a changed", name, "is not seen")
 		}
 	}

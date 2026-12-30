@@ -60,21 +60,18 @@ func TestCheckWithComposer(t *testing.T) {
 		return management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, map[string]string{
 			"index.php": page, "composer.json": `{"scripts":{"post-install-cmd":"x"}}`, "composer.lock": lockOf("https://files.example.com/x.zip", "")}))}
 	}
-	check := func(id string, in management.CheckInput, secrets bool) management.FileCheck {
+	check := func(id string, in management.CheckInput) management.FileCheck {
 		t.Helper()
-		got, err := x.ManagementCheckBegin(t.Context(), id, in, secrets)
+		got, err := x.ManagementCheckBegin(t.Context(), id, in)
 		must(t, err)
 		return x.wait(t, got.ID)
 	}
 	// The package host refuses whoever has no secret.
 	in := files("first")
-	if got := check(env, in, true); got.Refusal == nil || got.Refusal.Code != composer.PackageAccess || got.Refusal.Output != "HTTP 401" || got.Refusal.Host != "files.example.com" || got.Files != 3 || got.State != "failed" {
+	if got := check(env, in); got.Refusal == nil || got.Refusal.Code != composer.PackageAccess || got.Refusal.Output != "HTTP 401" || got.Refusal.Host != "files.example.com" || got.Files != 3 || got.State != "failed" {
 		t.Fatalf("%+v %+v", got, got.Refusal)
 	}
 	x.change(t, "access-add", composerSecret("files.example.com", "ada", registryToken))
-	if got := check(env, in, false); got.Refusal == nil || got.Refusal.Code != "two_factor_required" {
-		t.Fatalf("%+v", got.Refusal)
-	}
 	if left := x.trees(t); len(left) != 0 {
 		t.Fatal(left)
 	}
@@ -91,7 +88,7 @@ func TestCheckWithComposer(t *testing.T) {
 	count := 0
 	ready := func(id string, in management.CheckInput) {
 		t.Helper()
-		got := check(id, in, true)
+		got := check(id, in)
 		if got.State != "ready" || *got.Packages != (management.Packages{State: "installed", Count: 1}) || states(got) != "get:done unpack:done packages:done" || !slices.Equal(noticeOf(got, "plugins_skipped"), []string{"post-install-cmd"}) {
 			t.Fatalf("%+v %+v", got, got.Refusal)
 		}

@@ -170,6 +170,35 @@ func TestRouteRefusals(t *testing.T) {
 	}
 }
 
+// Settings that were saved as format 2 without a new one give the same bytes.
+func TestRouteFormats(t *testing.T) {
+	want, err := Render([]site.Site{settings(everySite()[0])})
+	require(t, err)
+	s := settings(everySite()[0])
+	s.Route.Rules.Format = 2
+	got, err := Render([]site.Site{s})
+	require(t, err)
+	if !bytes.Equal(got.File, want.File) {
+		t.Errorf("changed:\n%s", got.File)
+	}
+}
+
+// The complete rules on visitors, for a container, a static site and a proxy.
+func TestProtectedFile(t *testing.T) {
+	all := everySite()
+	sites := []site.Site{protected(settings(all[0])), protected(settings(all[4])), protected(settings(all[7])), all[2]}
+	for i := range sites[:3] {
+		sites[i].Route.Certificates = nil
+	}
+	sites[1].Route.Rules.HTTP, sites[1].Route.Rules.Login = true, nil
+	cfg, err := Render(sites)
+	require(t, err)
+	want, err := os.ReadFile("testdata/protected.caddy")
+	if err != nil || !bytes.Equal(cfg.File, want) {
+		t.Fatalf("changed:\n%s", cfg.File)
+	}
+}
+
 // While a site moves to another name, the old configuration keeps its marker
 // until the reload.
 func TestKeeping(t *testing.T) {

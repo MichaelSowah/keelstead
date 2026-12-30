@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -62,7 +63,11 @@ func TestRoutingAccess(t *testing.T) {
 	if p := l.check(r, "rule_overlap").Problem; p == nil || p.Area != "rules" || p.Row == nil || *p.Row != 0 || p.Field != "path" {
 		t.Fatalf("%+v", p)
 	}
-	for _, code := range []string{"draft_changed", "needs_32", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "routing_too_large"} {
+	f.fail = &management.RoutingError{Code: "upgrade_required", Field: "basicAuth", Command: "run this"}
+	if p := l.check(r, "upgrade_required").Problem; p == nil || p.Field != "basicAuth" || p.Command != "run this" {
+		t.Fatalf("%+v", p)
+	}
+	for _, code := range []string{"draft_changed", "needs_32", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "upgrade_required", "page_outdated", "routing_too_large"} {
 		f.fail = Refusal(code)
 		l.check(r, code)
 		if denialReason(code) != code {
@@ -121,4 +126,21 @@ func TestRoutingApply(t *testing.T) {
 			t.Fatalf("%+v", status)
 		}
 	}
+}
+
+// A draft that lets somebody in needs the password, also when it is an earlier
+// version, and never a code. The review and the submission agree on that.
+func TestLooserRoutingNeedsPassword(t *testing.T) {
+	l, h, r := actionLab(t)
+	h.loosens = []string{"Basic authentication off"}
+	r.Action, r.Key, r.Body = "routing-apply_preview", "", []byte(`{"draft":7}`)
+	if p := l.check(r, "deployment_preview").Deployment; !slices.Equal(p.Requires, []string{"password"}) || !slices.Equal(p.Loosens, h.loosens) {
+		t.Fatalf("%+v", p)
+	}
+	r.Action, r.Key = "routing-apply", uuid.NewString()
+	r.Body = []byte(`{"draft":7,"expectedRevision":3,"planDigest":"` + testDigest + `"}`)
+	l.check(r, "reauth_required")
+	assertCount(t, l.s.db, 0, "requests")
+	l.confirm(r, r.Target, "routing-apply", testDigest)
+	l.check(r, "accepted")
 }

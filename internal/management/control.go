@@ -179,6 +179,8 @@ type Response struct {
 	Audit          *AuditList        `json:",omitempty"`
 	ServerSettings *ServerSettings   `json:",omitempty"`
 	Logs           *LogPage          `json:",omitempty"`
+	LogRows        *LogRows          `json:",omitempty"`
+	LogExport      *LogExportState   `json:",omitempty"`
 	Job            *JobStatus        `json:",omitempty"`
 	Commands       *CommandState     `json:",omitempty"`
 	Folders        *FolderState      `json:",omitempty"`
@@ -187,11 +189,15 @@ type Response struct {
 	CronRun        *CronRun          `json:",omitempty"`
 	CIAccess       *CIAccess         `json:",omitempty"`
 	CIKeys         *CIKeyList        `json:",omitempty"`
+	SFTP           *SFTPAccess       `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`
 	RoutingDraft   *RoutingDraft         `json:",omitempty"`
 	RoutingVersion *RoutingVersionDetail `json:",omitempty"`
+	Protection     *ProtectionState      `json:",omitempty"`
+	Cloudflare     *CloudflareState      `json:",omitempty"`
+	Cache          *CacheState           `json:",omitempty"`
 	// Problem is the row or field of a routing draft that a refusal is about.
 	Problem *RoutingProblem `json:",omitempty"`
 
@@ -218,7 +224,10 @@ type Response struct {
 	Check      *FileCheck      `json:",omitempty"`
 	Files      *SiteFiles      `json:",omitempty"`
 	Commits    *CommitList     `json:",omitempty"`
-	PHP        *PHPImage       `json:",omitempty"`
+	// Disk is an answer about the files of a site, and DiskData a piece of one.
+	Disk     json.RawMessage `json:",omitempty"`
+	DiskData *[]byte         `json:",omitempty"`
+	PHP      *PHPImage       `json:",omitempty"`
 	// Refusal has the limits, names and times of a refusal about files.
 	Refusal *CheckRefusal `json:",omitempty"`
 	// Command is what root has to run on the server first.
@@ -246,9 +255,9 @@ func respond(c *net.UnixConn, version string, handle Handler) {
 	result := Response{Code: "incompatible"}
 	err = dec.Decode(&h)
 	limit := MaxFrame
-	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || h.Action == RoutingSaveAction) {
+	if h.Request != nil && (setupAction(h.Action) || commandsAction(h.Action) || protectionAction(h.Action) || h.Action == RoutingSaveAction) {
 		limit = MaxSetupFrame
-	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece) {
+	} else if h.Request != nil && (settingAction(h.Action) || certificateAction(h.Action) || h.Action == UploadPiece || h.Action == Disk) {
 		limit = MaxSettingFrame
 	} else if h.Request != nil && tokenAction(h.Action) {
 		limit = maxTokenFrame

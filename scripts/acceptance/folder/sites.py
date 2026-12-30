@@ -667,6 +667,10 @@ def upgrade():
         saved_data(34)
         expect('before.test', (200, 'before web'))
         ok('schema 34 keeps the sites')
+    if (LAB / 'schema-35').exists():
+        saved_data(35)
+        expect('before.test', (200, 'before web'))
+        ok('schema 35 keeps the sites')
     return site
 
 
@@ -685,12 +689,21 @@ def archives():
     """What unpacks PHP projects, as the instructions for v0.4.5 say."""
     for unit in ['keelstead-archive.socket', 'keelstead-archive@.service']:
         run('install', '-m', '0644', str(LAB / 'packaging/systemd' / unit), '/etc/systemd/system/' + unit)
+    # The helper of the page Files, as from v0.4.7.
+    sockets = ['keelstead-archive.socket']
+    if (LAB / 'packaging/systemd/keelstead-files.socket').exists():
+        for unit in ['keelstead-files.socket', 'keelstead-files@.service']:
+            run('install', '-m', '0644', str(LAB / 'packaging/systemd' / unit), '/etc/systemd/system/' + unit)
+        run('systemd-sysusers', str(LAB / 'packaging/sysusers.d/keelstead-api.conf'))
+        sockets.append('keelstead-files.socket')
+        # The agent starts this one with the first SFTP account.
+        run('install', '-m', '0644', str(LAB / 'packaging/systemd/keelstead-sftp.service'), '/etc/systemd/system/')
     run('systemctl', 'daemon-reload')
-    run('systemctl', 'enable', '--now', 'keelstead-archive.socket')
+    run('systemctl', 'enable', '--now', *sockets)
 
 
 # A new installation starts with it.
-NEWEST = 34
+NEWEST = 35
 
 
 def first_inventory(recipient):

@@ -4,10 +4,12 @@
 package inventory
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/vault"
 )
@@ -80,6 +82,13 @@ func (s *Store) CheckSnapshot() error {
 	if err := s.db.QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&n); err != nil || n != 0 {
 		return errors.New("invalid inventory references")
 	}
+	v, err := s.schemaVersion()
+	if err != nil {
+		return err
+	}
+	if err = CheckVisitors(context.Background(), inspect.Queries(s.db), v); err != nil {
+		return err
+	}
 	if err := s.db.QueryRow("SELECT count(*) FROM jobs WHERE finished_at IS NULL").Scan(&n); err != nil || n != 0 {
 		return errors.New("incomplete jobs in snapshot")
 	}
@@ -143,6 +152,9 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendCI(tx, v); err != nil {
 		return err
 	}
+	if err = suspendProtection(tx, v); err != nil {
+		return err
+	}
 	// A private site keeps its address. Nobody else can reach it there, and
 	// only the tunnel decides which server a browser asks.
 	private := "0"
@@ -178,7 +190,8 @@ func suspendRouting(tx *sql.Tx, version int) error {
 	}
 	_, err = tx.Exec(`UPDATE site_names SET enabled=0; UPDATE certificates SET state='new' WHERE state='active';
  UPDATE command_sets SET approved=0;
- UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;`)
+ UPDATE cron_jobs SET enabled=0,approved=0; DELETE FROM cron_pauses;
+ UPDATE routing_versions SET document=json_remove(document,'$.clear.approved') WHERE json_extract(document,'$.clear.approved') IS NOT NULL;`)
 	return err
 }
 

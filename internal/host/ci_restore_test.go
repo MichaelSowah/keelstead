@@ -163,7 +163,7 @@ func TestRestoreEndsEarlierCILines(t *testing.T) {
 			later, elsewhere := n.online(t, "later.example.com", "public"), ciTestKey(t)
 			_, err = n.DeployCI(ctx, oldGrant(later, "public", elsewhere), ciImage("b"), 1)
 			must(t, err)
-			for v := schema + 1; v <= 34; v++ {
+			for v := schema + 1; v <= inventory.NewestVersion; v++ {
 				b, _, _ := openBackup(t, n.SiteManager, newID, "")
 				must(t, upgradeInventory(t, ctx, n.SiteManager, v, b.ID))
 			}

@@ -1,24 +1,31 @@
-// Checked files that a site tries in its staging copy first. Creating the copy
-// takes several changes, so this tab remembers which files are meant until the
-// copy has them.
+// Checked files or an image that a site tries in its staging copy first.
+// Creating the copy takes several changes, so this tab remembers what is meant
+// until the copy has it.
 import { asText } from '../files'
 import { keepCheck, leftCheck } from './leftChecks'
 
 const slot = (id) => 'staging-' + id
 export const chosenFiles = (id) => {
   const x = leftCheck(slot(id))
-  return x && { id: x.check, name: asText(x.form.name, 512) }
+  return x && !('image' in x.form) ? { id: x.check, name: asText(x.form.name, 512) } : null
+}
+export function chosenImage(id) {
+  const image = leftCheck(slot(id))?.form.image
+  return /^sha256:[a-f0-9]{64}$/.test(image) ? image : ''
 }
 export const chooseFiles = (id, { prepared, commit, file, version }) =>
   keepCheck(slot(id), { check: prepared, form: { name: [commit?.shortId || file, 'PHP ' + version].filter(Boolean).join(' · ') } })
+const chooseImage = (id, image) => keepCheck(slot(id), { check: id, form: { image } })
 export const forgetFiles = (id) => keepCheck(slot(id), null)
 
 export function stagingFiles({ s, go, deployment }) {
   const copyOf = (site) => ({ id: site.stage.id, name: site.stage.name, rev: site.stage.revision, type: site.type, container: site.container, staging: true, stagingOf: { id: site.id, name: site.name } })
   // With a copy its review opens at once. Without one the Staging tab comes
-  // first, and the new copy then gets these files.
-  s.projects.tryInStaging = async (site, files, serving) => {
-    chooseFiles(site.id, files)
+  // first, and the new copy then gets these files. An image follows the first
+  // staging release, which always repeats production.
+  s.projects.tryInStaging = async (site, chosen, serving) => {
+    if (chosen.image) chooseImage(site.id, chosen.image)
+    else chooseFiles(site.id, chosen)
     if (site.stage) return deployment(copyOf(site), 'launch', null, '', serving)
     await go('Staging', site)
     if (!site.prepared) deployment(site, 'stage-prepare')

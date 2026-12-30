@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -26,7 +27,9 @@ import (
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/sftp"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/sitefiles"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 	"github.com/keelstead/keelstead/internal/tree"
 )
@@ -37,14 +40,21 @@ type siteTools struct {
 	database databaseServer
 	timers   func() scheduler
 	points   func(ctx context.Context, name string) (string, error)
-	ssh      func() sshkeys.Service
-	address  func() string
+	// lookup asks DNS, and cloudflare answers in place of Cloudflare.
+	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
+	cloudflare http.RoundTripper
+	ssh        func() sshkeys.Service
+	address    func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
 	github   http.RoundTripper
 	archives func(context.Context) (io.ReadWriteCloser, error)
+	// files works in place of the helper for the files of a site.
+	files func(...sitefiles.Place) (*sitefiles.Session, error)
+	// sftp works in place of the second SSH service.
+	sftp sftp.Service
 	// images are the PHP images of this release. Only tests set them.
 	images   func() []engine.PHPImage
 	packages packageTools
@@ -1016,7 +1026,13 @@ func (x setupRun) schedule(s site.Site) error {
 		// The operator already chose another schedule for this site.
 		return nil
 	}
-	return t.install(s.ID, x.server, s.ID, x.form.Daily)
+	if e = t.install(s.ID, x.server, s.ID, x.form.Daily); e != nil {
+		return e
+	}
+	if row, e := x.db.BackupSchedule(s.ID); e != nil || row.ID != "" {
+		return e
+	}
+	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily})
 }
 
 // resumeStageCommand settles the command of a killed agent. One that is

@@ -483,7 +483,7 @@ func TestPackageLabCheck(t *testing.T) {
 	private := labPackage{name: "acme/x", url: "https://private.example.com/x.zip"}
 	check := func(id string, data []byte) management.FileCheck {
 		t.Helper()
-		c, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: x.upload(t, data), PHP: "8.5"}, true)
+		c, err := x.ManagementCheckBegin(t.Context(), id, management.CheckInput{Source: "files", Upload: x.upload(t, data), PHP: "8.5"})
 		must(t, err)
 		c = x.wait(t, c.ID)
 		l.nothingLeft()

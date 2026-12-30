@@ -144,6 +144,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 	}
 	p := recoveryProof{version: version, layout: layout}
 	if version >= inventory.PurgeSchemaVersion {
+		if err = inventory.CheckVisitors(ctx, q, version); err != nil {
+			return zero, err
+		}
 		h := sha256.New()
 		orders := []string{
 			"purge_intents ORDER BY id",
@@ -181,6 +184,10 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 		}
 		if version >= inventory.CISchemaVersion {
 			orders = append(orders, "ci_keys ORDER BY site_id,fingerprint", "ci_commands ORDER BY site_id", "ci_address ORDER BY singleton", "release_php ORDER BY job_id", "ci_files ORDER BY id")
+		}
+		if version >= inventory.ProtectionSchemaVersion {
+			orders = append(orders, "visitor_names ORDER BY site_id,name", "sftp_accounts ORDER BY name", "backup_schedules ORDER BY id", "trash ORDER BY id",
+				"cloudflare_networks ORDER BY singleton", "purge_extras ORDER BY operation_id,ordinal")
 		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {

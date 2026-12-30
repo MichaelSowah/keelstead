@@ -1,4 +1,10 @@
 // These simulations only change the in-memory review. Drop secrets before any delay.
+import {schedules} from './schedules.js'
+import {cache} from './cache.js'
+import {siteLogs} from './logs.js'
+import {sftp} from './sftp.js'
+import {trafficRules} from './trafficRules.js'
+import {traffic,networks} from './traffic.js'
 import {initProject} from './projects.js'
 import { savedCommands } from './commands.js'
 import { cronJobs, workerGroups } from './processes.js'
@@ -141,5 +147,13 @@ export function setupOperations(a, s, exists) {
     ...(a.container ? { commands: savedCommands(a), cron: cronJobs(a), worker: workerGroups(a) } : {})
   }
   a.ops.domains ??= domains(a, s, exists)
+  s.cloudflare ??= networks()
+  a.ops.traffic ??= traffic(a)
+  s.schedule ??= schedules(s)
+  a.ops.schedule ??= schedules(s,a)
+  a.ops.cache ??= cache(a)
+  a.ops.logs ??= siteLogs(a)
+  a.ops.sftp ??= sftp(a,s)
+  a.ops.trafficRules ??= trafficRules(a)
   initProject(a,s)
 }

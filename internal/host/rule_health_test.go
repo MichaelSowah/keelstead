@@ -33,7 +33,7 @@ func newRuleLab(t *testing.T) (*ruleLab, site.Site) {
 // redirects gives a site one rule in use, or none.
 func (x *ruleLab) redirects(t *testing.T, domain, path string) {
 	t.Helper()
-	rules := site.NewRouting()
+	rules := site.NewRouting(false)
 	if path != "" {
 		rules.Redirects = []site.Redirect{{From: path, To: "/other", Code: 302}}
 	}

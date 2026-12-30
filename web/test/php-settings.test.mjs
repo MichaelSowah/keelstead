@@ -40,7 +40,7 @@ async function openConsole(t, { php = model(), site = {}, schema = 34 } = {}) {
   const curr = ref(record())
   const s = reactive({ login: false, sid: shop, area: 'site', page: 'Settings', tab: '', projects: {}, sites: [] })
   const c = {
-    used: ref(0), domains: ref([]), site: ref({ id: shop }), idle: () => false, lookupFailure() {},
+    used: ref(0), backupList: ref(), serverBackups: ref(), domains: ref([]), site: ref({ id: shop }), idle: () => false, lookupFailure() {},
     async refresh() { curr.value = record(); await nextTick() },
     async applicationRequest(action, id, signal, body, sent) {
       api.sent.push([action + (sent ? '!' : ''), JSON.parse(JSON.stringify(body)), sent])

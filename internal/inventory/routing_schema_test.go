@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -470,6 +471,31 @@ func TestRestoreSuspendsRouting(t *testing.T) {
 	workerCheck(t, rows{t, s}.add(addName, other.ID, "shop.example.com"))
 	if name, taken, err := s.RestoredName(shop.ID); err != nil || name != "shop.example.com" || !taken {
 		t.Fatal(name, taken, err)
+	}
+}
+
+// The clear command stands in the routing settings and not in a table of
+// commands. It waits for a password all the same, in every version of them.
+func TestRestoreSuspendsClearCommand(t *testing.T) {
+	s, _, old := setupFixture(t, ProtectionSchemaVersion)
+	key := hostKey(t, s)
+	shop := earlierSite(t, s, old.ServerID, "shop.example.com")
+	tx, err := s.db.Begin()
+	workerCheck(t, err)
+	workerCheck(t, startRouting(tx, shop.ID, &site.Routing{Format: 2, Compression: "zstd", Clear: &site.ClearCommand{Command: site.Command{Text: "php artisan cache:clear", Limit: 5}, Approved: true}}, 301))
+	workerCheck(t, tx.Commit())
+	target, err := s.Server()
+	workerCheck(t, err)
+	target.ID, target.Job = uuid.NewString(), uuid.NewString()
+	workerCheck(t, s.Rebind(target, 1, key, vault.Generate(), uuid.NewString()))
+	items, err := s.Sites()
+	workerCheck(t, err)
+	i := slices.IndexFunc(items, func(x site.Site) bool { return x.ID == shop.ID })
+	if i < 0 || items[i].Route == nil || items[i].Route.Rules == nil {
+		t.Fatal("the restore lost the settings")
+	}
+	if r := items[i].Route.Rules; r.Compression != "zstd" || r.Clear == nil || r.Clear.Text != "php artisan cache:clear" || r.Clear.Limit != 5 || r.Clear.Approved {
+		t.Fatalf("%+v %+v", r, r.Clear)
 	}
 }
 

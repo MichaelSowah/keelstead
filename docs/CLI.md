@@ -12,7 +12,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 |---|---|
 | `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
 | `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
-| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Stored credentials for private images stay, and stay locked until two-factor login is on again. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
 | `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
@@ -561,12 +561,14 @@ One of the files can be `-` for standard input, so the key need not be written t
 | `keelstead site routing history DOMAIN` | List the last 50 applied versions with what changed. |
 | `keelstead site routing revert DOMAIN --version=N` | Show what going back to that version changes, and print the command with `--confirm=TOKEN`. Nothing changes yet. |
 
+- **The preview warns** when that version lets in visitors who are kept out now, and says how. The dashboard asks for the password then. Root in a terminal needs none.
+- **Site protection belongs to a version, the names do not.** A version that asks for a password is refused while nobody has one. Add a name in the dashboard under **Settings → Security**, or choose another version. To let everybody in again without the dashboard, go back to a version without **Basic authentication**.
 - **A revert becomes the newest version.** Domains, certificates and the redirect code of further domains stay as they are. A draft in the dashboard stays too.
 - **Caddy reloads once.** Keelstead then checks the site, its further domains and one redirect. If a check fails, the previous settings return.
 - **A deployment or a rollback of a release never changes these settings.** A staging copy starts with those of production. A site restored on its own brings the settings that were in use, without the history.
 - **After an interruption** run `keelstead site reconcile`. It leaves the old settings, or the new ones if they were saved.
 
-**New sites** start with compression and with access logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
+**New sites** start with compression and with access logs for 14 days. From [schema 35](#inventory-schema-35) they also have error logs for 14 days. A site from before v0.4.4 keeps its behavior until you press **Apply**.
 
 ## Persistent uploads and memory
 
@@ -678,7 +680,7 @@ These commands work with all three container types. Status and list observe the 
 
 Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
 
-Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command.
+Log filtering masks common sensitive fields and oversized lines. Treat application output as sensitive even after filtering. Historical container logs and Caddy logs are outside this command. The page **Logs** of a site has them from v0.4.7, with search and export. All lines of Caddy, for every site, are in `journalctl -u caddy`.
 
 ## Database commands
 
@@ -825,7 +827,7 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 - **If the first deployment of a site from files stops,** the page lists what to check. You can change variables, saved commands and writable folders on the site and choose **Continue**. Before a version is online the dashboard takes no other files and no other folders for the project. For those, retire the site and create it again. The terminal needs no new site: check the corrected files with `site files prepare`, start them with `site deploy DOMAIN --prepared=ID --root=PUBLIC_FOLDER --private --expected-revision=0`, and choose **Continue** on the site.
 - The same commit with the same PHP image is not prepared twice.
 - One check at a time can run for a site, and two on the server. A deployment of any site can go on meanwhile.
-- The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. The dashboard cannot.
+- The terminal can use a saved GitHub token or Composer secret also while two-factor login is off, as CI can. From v0.4.7 the dashboard can too.
 
 ## Cron jobs
 
@@ -917,6 +919,8 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Local or public route, containers and bridges | Remove or stop after confirmation |
 | Managed database, uploads, kept folders and the files of the online version | Retain under the original site ID with application access disabled |
 | Files of earlier versions, and files that were checked but never deployed | Remove with the next clean-up, unless something else still uses them |
+| SFTP accounts, from v0.4.7 | Turn off at once and end their connections. Their system users go when the site is deleted for good |
+| Trash of the page **Files**, from v0.4.7 | Retain until the site is deleted for good. No backup has it |
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
@@ -1084,9 +1088,28 @@ Every key that has deployed before gets into the list as `old`. The upgrade rest
 
 After a restore from a backup, every key is removed for good, and the address and the switch for commands are gone. They belonged to the old server. That also ends keys the backup does not know, and it stays so if the backup is on schema 32 or 33 and you upgrade later. Add new keys, or below schema 34 run `ci key` again.
 
+## Inventory schema 35
+
+**New in v0.4.7.** Installing v0.4.7 changes no data. A server on schema 34 keeps every feature of v0.4.6, and its routing settings stay readable for v0.4.6. Schema 35 adds the names of visitors for basic authentication, SFTP accounts, how often each backup schedule runs and how long it keeps its backups, the trash of each site, and the list of Cloudflare's networks that you accepted last. The new routing settings need it too. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.6 cannot open schema 35.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 34 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.4.7 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=35 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site, reloads nothing and changes no routing settings. Each backup schedule stays daily and deletes nothing. An interrupted upgrade leaves 34 or 35 complete. Repeat the command to see which.
+
+After a restore from a backup, visitors keep their names and passwords. SFTP accounts are off and have no user on the new server. A site that is restored alone does not get an account whose name is taken there, and the command names it. Every schedule deletes nothing again, and the trash is empty. The accepted list of Cloudflare's networks comes back with a server, not with a single site.
+
 ### Recover an interrupted SQLite write
 
-Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 34 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
+Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
 
 A running agent rolls back an unfinished inventory write itself before its next read. To preserve such a journal as evidence, stop the agent first.
 
@@ -1094,7 +1117,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.6 accepts the inventory layouts 26 to 34 and queue layouts 6 and 7. v0.4.5 stops at inventory 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.4.7 accepts the inventory layouts 26 to 35 and queue layouts 6 and 7. v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -1151,11 +1174,19 @@ Type that exact **operation UUID** at the controlling terminal. The command remo
 
 Run `keelstead site backup DOMAIN` for one environment or `keelstead backup create` for the host. Use `keelstead backup verify ID` on the host and `keelstead backup verify ID --stdin` with a decrypted tar on the operator computer. Follow the [capture and verification procedure](BACKUP-RECOVERY.md#encrypted-backups) before relying on either command.
 
-Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
+Use `keelstead backup schedule [DOMAIN] --daily=HH:MM` in UTC. Omit the domain for a host backup. From v0.4.7 with [schema 35](#inventory-schema-35) a schedule can also run hourly or weekly, and it can delete its own old backups:
+
+```bash
+keelstead backup schedule orders.example.com --hourly=05 --keep=7
+keelstead backup schedule orders.example.com --daily=03:30 --keep=30
+keelstead backup schedule --weekly=Sun@02:00 --keep=90 --offsite
+```
+
+`--hourly` takes the minute. `--keep` takes 7, 14, 30 or 90 days, or `manual`, which deletes nothing. A weekly schedule starts at 14 days. Without `--keep` the present choice stays, and a new schedule is manual. The command prints it. It refuses a schedule whose backups would not fit, as the dashboard does. The terminal asks for no password here, so read [what a schedule deletes](BACKUP-RECOVERY.md#what-a-schedule-deletes) first. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
 
-Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
+Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. It counts all kinds together: backups by hand, before an update or promotion, and from every schedule. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
 
 ## Private host restore
 

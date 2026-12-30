@@ -82,8 +82,8 @@ def replacement():
     [row] = web.credentials()
     assert row['sites'] == ['copy.test', 'shop.test'], row
     status, body = web.call('POST', 'images/lookup', {'image': IMAGES + ':v1'})
-    assert (status, body['code']) == (409, 'two_factor_required'), (status, body)
-    ok('the restored server: the site on its port and with its limits, the credential present and locked')
+    assert status == 200 and body['credential']['id'] == row['id'], (status, body)
+    ok('the restored server: the site on its port and with its limits, the credential present and in use')
     web.act('rollback', env, None)
     one_story(web, 'shop.test', EARLIER)
     assert port('shop.test') == (8080, 1)
@@ -98,7 +98,7 @@ def replacement():
     nowhere(passwords)
     ks('site', 'reconcile')
     ks('doctor')
-    ok('there: a rollback to the version on the other port and forward again, and a new site with the restored credential once two-factor login is on')
+    ok('there: a rollback to the version on the other port and forward again, and a new site with the restored credential, also with two-factor login on')
 
 
 if __name__ == '__main__':

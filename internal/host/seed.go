@@ -82,18 +82,18 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				return e
 			}
 		}
-		stage, e := db.AllocateStaging(prod, target, baseline)
+		key, e := os.ReadFile(l.key())
+		if e != nil {
+			return e
+		}
+		defer clear(key)
+		stage, e := db.AllocateStaging(prod, target, baseline, key...)
 		if e == nil {
 			e = m.approveOwnImage(db, prod, &stage)
 		}
 		if e != nil {
 			return e
 		}
-		key, e := os.ReadFile(l.key())
-		if e != nil {
-			return e
-		}
-		defer clear(key)
 		var names []string
 		for _, d := range prod.Databases() {
 			names = append(names, d.Name)

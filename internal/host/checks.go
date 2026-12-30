@@ -103,8 +103,6 @@ type checkOrder struct {
 	commit string
 	// names are the variables that the site has.
 	names []string
-	// secrets says that saved tokens may be used now.
-	secrets bool
 	// body brings the archive. Without it, GitHub does.
 	body io.Reader
 	// zip is an archive that is on the server already, and upload its ID.
@@ -263,11 +261,10 @@ func withDomain(domain string) func(*inventory.Store) (site.Site, error) {
 }
 
 // asked makes an order from the form.
-func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (site.Site, error), in management.CheckInput, secrets bool) (o checkOrder, err error) {
+func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (site.Site, error), in management.CheckInput) (o checkOrder, err error) {
 	if o, err = m.order(ctx, find, in.PHP); err != nil {
 		return o, err
 	}
-	o.secrets = secrets
 	if find == nil {
 		o.rec.From = site.Source{Repository: in.Repository, Branch: in.Branch, Folder: in.Folder}
 	}
@@ -315,12 +312,12 @@ func (m SiteManager) sameFiles(o checkOrder) (checkOrder, error) {
 }
 
 // ManagementCheckBegin starts a check that goes on when the page is closed.
-func (m SiteManager) ManagementCheckBegin(ctx context.Context, id string, in management.CheckInput, secrets bool) (out management.FileCheck, err error) {
+func (m SiteManager) ManagementCheckBegin(ctx context.Context, id string, in management.CheckInput) (out management.FileCheck, err error) {
 	find := withID(id)
 	if id == "" {
 		find = nil
 	}
-	o, err := m.asked(ctx, find, in, secrets)
+	o, err := m.asked(ctx, find, in)
 	if err != nil {
 		return out, err
 	}
@@ -355,7 +352,7 @@ func (m SiteManager) ManagementCheckBegin(ctx context.Context, id string, in man
 
 // CheckFiles does the same in a terminal and waits for the result.
 func (m SiteManager) CheckFiles(ctx context.Context, domain string, in management.CheckInput, report func(management.FileCheck)) (out management.FileCheck, err error) {
-	o, err := m.asked(ctx, withDomain(domain), in, true)
+	o, err := m.asked(ctx, withDomain(domain), in)
 	if err != nil {
 		return out, err
 	}
@@ -592,7 +589,7 @@ func (r *checkRun) get(ctx context.Context) error {
 		return err
 	}
 	from := &r.rec.From
-	return r.m.ask(ctx, from.Repository, r.secrets, func(c github.Client, token string) (err error) {
+	return r.m.ask(ctx, from.Repository, func(c github.Client, token string) (err error) {
 		if from.Branch == "" {
 			if from.Branch, err = c.DefaultBranch(ctx, from.Repository, token); err != nil {
 				return err
@@ -782,6 +779,15 @@ func (r *checkRun) store(ctx context.Context, publish func(context.Context) (str
 	defer done()
 	if r.rec.Files, err = publish(ctx); err != nil {
 		return err
+	}
+	if r.site.ID == "" {
+		app, err := tree.Dir(r.m.host.treeRoot(), r.rec.Files)
+		if err != nil {
+			return err
+		}
+		if r.rec.View.Directories, _, err = releaseFolders(ctx, app); err != nil {
+			return err
+		}
 	}
 	return r.save()
 }

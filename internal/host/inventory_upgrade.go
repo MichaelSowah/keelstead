@@ -264,6 +264,8 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 					upgrade = db.UpgradeFilesSchema
 				case inventory.CISchemaVersion:
 					upgrade = db.UpgradeCISchema
+				case inventory.ProtectionSchemaVersion:
+					upgrade = db.UpgradeProtectionSchema
 				}
 				if e := upgrade(ctx, id); e != nil {
 					return e

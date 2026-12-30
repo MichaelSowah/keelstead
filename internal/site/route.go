@@ -56,7 +56,7 @@ const (
 	DefaultRedirect = 301
 
 	// RoutingFormat is the latest format of Routing that this version knows.
-	RoutingFormat  = 1
+	RoutingFormat  = 2
 	MaxRules       = 100
 	MaxHeaders     = 50
 	MaxHeaderValue = 1024
@@ -82,6 +82,28 @@ type Routing struct {
 	// MaxBody is the largest request in MB. Zero sets no limit.
 	MaxBody int        `json:"max_body,omitempty"`
 	Logs    *AccessLog `json:"logs,omitempty"`
+
+	// Everything below came with format 2. See Current.
+
+	// Access are the rules for addresses, networks and bots.
+	Access []AccessRule `json:"access,omitempty"`
+	// Exceptions are addresses and networks that need no Cloudflare and no
+	// login, and that no bot filter stops.
+	Exceptions []string `json:"exceptions,omitempty"`
+	// CloudflareOnly refuses visitors who do not come through Cloudflare.
+	CloudflareOnly bool `json:"cloudflare_only,omitempty"`
+	BotFilter      bool `json:"bot_filter,omitempty"`
+	// Login turns basic authentication on.
+	Login  *Login    `json:"login,omitempty"`
+	Errors *ErrorLog `json:"errors,omitempty"`
+	// Assets is for images, styles, scripts and fonts. CachePolicy is for every
+	// other answer: empty for what the application says, "no-store",
+	// "revalidate" or "private".
+	Assets      *AssetCache `json:"assets,omitempty"`
+	CachePolicy string      `json:"cache_policy,omitempty"`
+	// Clear is the command that empties the application's own cache, when an
+	// operator asks for it. It belongs to the page Cache, not to the Routing tab.
+	Clear *ClearCommand `json:"clear,omitempty"`
 }
 
 // From is an exact path or ends in /*. To is one path on the same site.
@@ -115,7 +137,11 @@ func (r *Route) Clean() *Route {
 	if r == nil || len(r.Names)+len(r.Certificates) == 0 && r.Rules == nil {
 		return nil
 	}
-	out := Route{Names: slices.Clone(r.Names), Code: r.Code, Rules: r.Rules}
+	out := Route{Names: slices.Clone(r.Names), Code: r.Code}
+	if r.Rules != nil {
+		rules := r.Rules.Current()
+		out.Rules = &rules
+	}
 	slices.SortFunc(out.Names, func(a, b Name) int { return strings.Compare(a.Name, b.Name) })
 	if len(out.Names) == 0 {
 		out.Names, out.Code = nil, 0
@@ -243,11 +269,24 @@ func ParseRouting(data []byte) (*Routing, error) {
 	if len(r.Headers) == 0 {
 		r.Headers = nil
 	}
+	if len(r.Access) == 0 {
+		r.Access = nil
+	}
+	if len(r.Exceptions) == 0 {
+		r.Exceptions = nil
+	}
+	if r.Login != nil && len(r.Login.OpenPaths) == 0 {
+		r.Login.OpenPaths = nil
+	}
+	if r.Assets != nil && len(r.Assets.Except) == 0 {
+		r.Assets.Except = nil
+	}
 	return &r, r.Validate()
 }
 
 // Document returns the settings as they are saved.
 func (r Routing) Document() ([]byte, error) {
+	r = r.Current()
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
@@ -313,7 +352,7 @@ func (r Routing) Validate() error {
 	if l := r.Logs; l != nil && (l.Format != "json" && l.Format != "console" || l.Days < 1 || l.Days > 365) {
 		return errors.New("choose JSON or Console and 1 to 365 days for the access log")
 	}
-	return nil
+	return r.validateNew()
 }
 
 func (r Routing) rules() []Rewrite {
@@ -359,8 +398,12 @@ func pathMatches(rule, path string) bool {
 }
 
 func validRulePath(path string) bool {
+	return harmlessPath(path) && !strings.HasPrefix(strings.ToLower(path), "/.well-known")
+}
+
+func harmlessPath(path string) bool {
 	return rulePath.MatchString(path) && len(path) <= 1024 && !strings.Contains(path, "..") && !strings.Contains(path, "//") &&
-		!strings.Contains(path+"/", "/./") && !strings.HasPrefix(strings.ToLower(path), "/.well-known")
+		!strings.Contains(path+"/", "/./")
 }
 
 func checkRules(rules []Rewrite) error {

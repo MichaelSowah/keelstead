@@ -32,14 +32,18 @@ type Receipt struct {
 	Size                        int64
 	Completed                   time.Time
 	InventorySHA256             string `json:",omitempty"`
-	// Kept has the kept folders in which a file could not be saved, or only as
+	// Kept has the kept folders, and without a path the uploads, in which a file could not be saved, or only as
 	// it was while it changed.
 	Kept []KeptWarning `json:",omitempty"`
 	// KeptMore is the number of such folders that are not in Kept.
 	KeptMore int `json:",omitempty"`
+	// Schedule is the ID of the schedule that made it. Without one, nothing
+	// deletes it by itself.
+	Schedule string `json:",omitempty"`
 }
 
-// KeptWarning is a kept folder with entries that need a look.
+// KeptWarning is a kept folder with entries that need a look. Without a path it
+// is about the uploads.
 type KeptWarning struct {
 	Site string
 	backup.KeptFolder
@@ -47,6 +51,9 @@ type KeptWarning struct {
 
 func keptWarnings(sites []backup.Environment) (out []KeptWarning) {
 	for _, env := range sites {
+		if env.Named != nil {
+			out = append(out, KeptWarning{env.Site.Domain, *env.Named})
+		}
 		for _, f := range env.Kept {
 			if f.Count > 0 {
 				f.LeaveOut = nil
@@ -96,6 +103,9 @@ func firstKept(all []KeptWarning) (out []KeptWarning, more int) {
 func PrintKept(out io.Writer, list []KeptWarning, more int) {
 	for _, w := range list {
 		folder := fmt.Sprintf("the kept folder %s of %s", w.Path, w.Site)
+		if w.Path == "" {
+			folder = "the uploads of " + w.Site
+		}
 		for _, v := range []struct {
 			saved bool
 			count int
@@ -120,7 +130,7 @@ func PrintKept(out io.Writer, list []KeptWarning, more int) {
 		}
 	}
 	if more > 0 {
-		fmt.Fprintf(out, "Warning: the same in %d more kept folders\n", more)
+		fmt.Fprintf(out, "Warning: the same in %d more folders\n", more)
 	}
 }
 
@@ -193,6 +203,9 @@ func (m SiteManager) backup(ctx context.Context, domain, version, server, scope 
 				if e != nil {
 					return e
 				}
+			}
+			if e := m.markScheduled(ctx, db, h, scope); e != nil {
+				return e
 			}
 		}
 		if domain != "" {
@@ -481,11 +494,18 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 	if !s.Uploads {
 		return nil
 	}
-	path, err := l.uploadDir(s, false, 65532)
+	path, err := l.uploadDir(s, false, siteUser)
 	if err != nil {
 		return err
 	}
-	return w.Uploads(prefix+"uploads", path, tmp)
+	var named backup.KeptFolder
+	if err = w.Uploads(prefix+"uploads", &named, path, tmp); err != nil {
+		return fmt.Errorf("the uploads: %w", err)
+	}
+	if named.Count > 0 {
+		env.Named = &named
+	}
+	return nil
 }
 
 // Only publish a whole, synced set after rereading the encrypted bytes.
@@ -544,6 +564,7 @@ func (l layout) capture(ctx context.Context, m *backup.Manifest, fn func(string,
 		r.InventorySHA256 = p.inventorySHA256
 	}
 	r.Kept, r.KeptMore = firstKept(keptWarnings(m.Environments))
+	r.Schedule = scheduleOf(ctx)
 	if err = checkArchive(ctx, path, r); err != nil {
 		return Receipt{}, err
 	}
@@ -642,7 +663,8 @@ func (m SiteManager) CheckBackup(id string) (Receipt, error) {
 	if !backup.ValidID(id) {
 		return Receipt{}, errors.New("invalid backup ID")
 	}
-	return m.track("verify", id, func() (Receipt, error) { return m.VerifyBackup(id) })
+	made, _ := m.readReceipt(id)
+	return m.trackAttempt(Attempt{ID: uuid.NewString(), Kind: "verify", Scope: id, Schedule: made.Schedule}, func() (Receipt, error) { return m.VerifyBackup(id) })
 }
 
 func (m SiteManager) VerifyBackup(id string) (Receipt, error) {
@@ -660,9 +682,13 @@ func (m SiteManager) readReceipt(id string) (Receipt, error) {
 	if err := m.supported(); err != nil {
 		return r, err
 	}
-	root := m.host.backups()
-	dir := filepath.Join(root, id)
-	for _, d := range []string{m.host.data, root, dir} {
+	return m.receiptAt(filepath.Join(m.host.backups(), id), id)
+}
+
+// receiptAt reads the receipt of a backup in a folder with another name.
+func (m SiteManager) receiptAt(dir, id string) (Receipt, error) {
+	var r Receipt
+	for _, d := range []string{m.host.data, m.host.backups(), dir} {
 		if err := private(d, true); err != nil {
 			return r, err
 		}

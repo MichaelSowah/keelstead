@@ -123,6 +123,9 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 			return bad
 		}
 		t.Files, t.Kept = e.Files, keptDigest(e.Kept)
+		if e.Named != nil {
+			t.Incomplete = true
+		}
 		for _, f := range e.Kept {
 			if !index[KeptMember(s.ID, f.Path)].Directory {
 				return bad

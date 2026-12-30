@@ -188,24 +188,22 @@ func TestBackupContainerHistory(t *testing.T) {
 		})
 	}
 }
-func TestBackupRejectsLinkedUploads(t *testing.T) {
+
+// A link never leads a backup out of the uploads, and neither it nor a second
+// name of a file stops the backup.
+func TestBackupNamesLinkedUploads(t *testing.T) {
 	m, id := backupFixture(t)
 	dir := t.TempDir()
 	must(t, os.WriteFile(dir+"/example", []byte("a"), 0600))
-	for _, test := range []string{"link", "hardlink"} {
-		err := backup.Encrypt(t.Context(), io.Discard, id.(*age.HybridIdentity).Recipient(), &backup.Manifest{}, func(w *backup.Writer) error {
-			if test == "link" {
-				must(t, os.Symlink(m.host.key(), dir+"/link"))
-				defer os.Remove(dir + "/link")
-			}
-			if test == "hardlink" {
-				must(t, os.Link(dir+"/example", dir+"/second"))
-			}
-			return w.Uploads("uploads", dir, t.TempDir())
-		})
-		if err == nil {
-			t.Fatal(test)
-		}
+	must(t, os.WriteFile(dir+"/fine", []byte("b"), 0600))
+	must(t, os.Link(dir+"/example", dir+"/second"))
+	must(t, os.Symlink(m.host.key(), dir+"/link"))
+	manifest, named := backup.Manifest{}, backup.KeptFolder{}
+	must(t, backup.Encrypt(t.Context(), io.Discard, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error {
+		return w.Uploads("uploads", &named, dir, t.TempDir())
+	}))
+	if named.Count != 3 || len(manifest.Entries) != 2 || manifest.Entries[1].Name != "uploads/fine" {
+		t.Fatal(named, manifest.Entries)
 	}
 }
 
@@ -290,7 +288,7 @@ func TestBackupLiteralUnixBackslash(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, name), []byte("ok"), 0600))
 	var buffer bytes.Buffer
 	manifest := backup.Manifest{}
-	must(t, backup.Encrypt(t.Context(), &buffer, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error { return w.Uploads("uploads", dir, t.TempDir()) }))
+	must(t, backup.Encrypt(t.Context(), &buffer, id.(*age.HybridIdentity).Recipient(), &manifest, func(w *backup.Writer) error { return w.Uploads("uploads", new(backup.KeptFolder), dir, t.TempDir()) }))
 	if len(manifest.Entries) != 2 || !strings.HasSuffix(manifest.Entries[1].Name, name) {
 		t.Fatal("changed upload name")
 	}

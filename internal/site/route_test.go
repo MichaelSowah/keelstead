@@ -35,7 +35,7 @@ func TestRoutingDocument(t *testing.T) {
 		t.Fatal("an empty list is another setting", err)
 	}
 	for name, doc := range map[string]string{
-		"later format": `{"format":2}`, "no format": `{}`, "unknown setting": `{"format":1,"basic_auth":true}`,
+		"later format": `{"format":3}`, "no format": `{}`, "unknown setting": `{"format":1,"basic_auth":true}`,
 		"two documents": `{"format":1}{"format":1}`, "cut off": `{"format":1`, "large": `{"format":1` + strings.Repeat(" ", MaxRouting) + `}`,
 	} {
 		if _, err := ParseRouting([]byte(doc)); err == nil {

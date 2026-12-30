@@ -1,0 +1,275 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// Who may open a site, its cache and its logs. The rules are the routing
+// settings of the lab site, so both pages show the same.
+var _ interface {
+	protectionHost
+	logHost
+} = demoHost{}
+
+var protected = struct {
+	sync.Mutex
+	names   map[string][]string
+	clear   map[string]*site.Command
+	purged  map[string]*management.CronRun
+	seen    map[string]int
+	added   []string
+	removed []string
+}{names: map[string][]string{}, clear: map[string]*site.Command{}, purged: map[string]*management.CronRun{}, seen: map[string]int{},
+	added: []string{"198.51.100.0/24"}, removed: []string{"192.0.2.0/24"}}
+
+func labMark(x any) string {
+	raw, _ := json.Marshal(x)
+	return fmt.Sprintf("%x", digest(string(raw)))
+}
+
+func (h demoHost) labDocument(id string) (management.RoutingDocument, management.Environment) {
+	ops.Lock()
+	defer ops.Unlock()
+	r, e := h.labRouting(id)
+	return r.document, e
+}
+
+func labTraffic(id string, d management.RoutingDocument) management.Traffic {
+	list := func(x []string) []string { return append([]string{}, x...) }
+	return management.Traffic{Basic: d.BasicAuth, Names: list(protected.names[id]), Paths: list(d.OpenPaths), Cloudflare: d.CloudflareOnly, Filter: d.BotFilter, Exceptions: list(d.IPExceptions)}
+}
+
+func (h demoHost) ManagementProtection(_ context.Context, id string) (management.ProtectionState, error) {
+	d, e := h.labDocument(id)
+	protected.Lock()
+	defer protected.Unlock()
+	out := management.ProtectionState{Saved: labTraffic(id, d), Changed: map[string]string{}, Rules: append([]management.AccessRule{}, d.AccessRules...), HTTPS: d.HTTPS, Private: e.Private,
+		Staging: e.Environment == "staging", Domains: []management.ProxiedName{{Name: e.Domain}, {Name: "www." + e.Domain, Unknown: true}}, Bots: site.FilteredBots()}
+	if labOlder(id) {
+		out.Upgrade = "keelstead inventory upgrade --to=35"
+	}
+	out.State = labMark(out.Saved)
+	return out, nil
+}
+
+func (h demoHost) ManagementCloudflare(context.Context) (management.CloudflareState, error) {
+	protected.Lock()
+	defer protected.Unlock()
+	return management.CloudflareState{Changed: len(protected.added)+len(protected.removed) > 0, Added: append([]string{}, protected.added...), Removed: append([]string{}, protected.removed...), Networks: []string{}, Sites: []string{}}, nil
+}
+
+func labNetworksPlan(p *management.DeploymentPlan) error {
+	protected.Lock()
+	defer protected.Unlock()
+	if len(protected.added)+len(protected.removed) == 0 {
+		return Refusal("cloudflare_current")
+	}
+	p.AddedNetworks, p.RemovedNetworks = protected.added, protected.removed
+	return nil
+}
+
+func (h demoHost) ManagementCache(_ context.Context, id string) (management.CacheState, error) {
+	d, e := h.labDocument(id)
+	protected.Lock()
+	defer protected.Unlock()
+	out := management.CacheState{Saved: management.CacheSetting{Engine: management.NoCacheEngine, Lifetime: d.AssetCache, Excluded: append([]string{}, d.AssetExcept...)}, Container: e.Type != "static" && e.Type != "proxy",
+		Staging: e.Environment == "staging", Approved: true, JobID: management.PurgeJob(id), Suggested: "php artisan cache:clear"}
+	if c := protected.clear[id]; c != nil {
+		line := labCommand(c.Text, c.Limit)
+		out.Saved.Engine, out.Saved.Command = management.AppCacheEngine, &line
+	}
+	out.State = labMark(out.Saved)
+	if run := protected.purged[id]; run != nil {
+		if run.State == "running" {
+			if protected.seen[id]++; protected.seen[id] > 2 {
+				run.State, run.ExitCode, run.Duration, run.Output = "ok", new(int), new(int64(1)), "<b>Application cache cleared</b>"
+				if c := protected.clear[id]; strings.HasPrefix(c.Text, "false") {
+					run.State, run.ExitCode, run.Output = "failed", new(1), "no cache table"
+				}
+			}
+		}
+		last := *run
+		out.Run = &last
+	}
+	return out, nil
+}
+
+func labPurge(id, run string) (management.CronRun, error) {
+	protected.Lock()
+	defer protected.Unlock()
+	if old := protected.purged[id]; old != nil && old.ID == run {
+		return *old, nil
+	}
+	if protected.clear[id] == nil {
+		return management.CronRun{}, Refusal("command_missing")
+	}
+	protected.purged[id], protected.seen[id] = &management.CronRun{ID: run, Start: labTime(0), Manual: true, State: "running"}, 0
+	return *protected.purged[id], nil
+}
+
+// next is the document after a change of one of these two screens.
+func (h demoHost) labNextDocument(id, op string, in management.Selection) (before, after management.RoutingDocument, kind string) {
+	d, e := h.labDocument(id)
+	after = d
+	if op == management.SaveCache {
+		in.Cache.Change(&after)
+		return d, after, e.Type
+	}
+	if t := in.Protection.Traffic; t != nil {
+		after.BasicAuth, after.OpenPaths, after.CloudflareOnly, after.BotFilter, after.IPExceptions = t.Basic, slices.Clone(t.Paths), t.Cloudflare, t.Filter, slices.Clone(t.Exceptions)
+	}
+	if r := in.Protection.Rules; r != nil {
+		after.AccessRules = slices.Clone(*r)
+	}
+	return d, after, e.Type
+}
+
+func (h demoHost) protectionPlan(p *management.DeploymentPlan, id, op string, in management.Selection) error {
+	if op != management.SaveProtection && op != management.SaveCache {
+		return nil
+	}
+	before, after, kind := h.labNextDocument(id, op, in)
+	next, _, err := after.Settings(kind, "/health")
+	if err != nil {
+		return err
+	}
+	old, _, _ := before.Settings(kind, "/health")
+	p.Changes, p.Loosens = management.RoutingChanges(before, after), site.Loosens(*old, *next)
+	protected.Lock()
+	defer protected.Unlock()
+	if op == management.SaveCache {
+		if c, was := in.Cache.Command, protected.clear[id]; c != nil {
+			if _, err := site.CommandWords(c.Text); err != nil {
+				return site.InField(management.FieldCommand, Refusal("invalid"))
+			}
+			if was == nil || *was != *c {
+				line := labCommand(c.Text, c.Limit)
+				p.Commands = []management.PlannedCommand{{Position: 1, Text: line.Text, Words: line.Words, Limit: line.Limit, Include: true}}
+			}
+		}
+		return nil
+	}
+	if t := in.Protection.Traffic; t != nil {
+		for _, name := range t.Names {
+			if !slices.Contains(protected.names[id], name) {
+				if !slices.ContainsFunc(in.Logins, func(v management.VisitorLogin) bool { return v.Name == name }) {
+					return Refusal("password_missing")
+				}
+				p.Changes = append(p.Changes, "Name added: "+name)
+			}
+		}
+		if after.BasicAuth && len(t.Names) == 0 {
+			return Refusal("names_required")
+		}
+	}
+	return nil
+}
+
+func (h demoHost) protectionDone(id, op string, in management.Selection) {
+	if op == management.AcceptCloudflare {
+		protected.Lock()
+		defer protected.Unlock()
+		protected.added, protected.removed = nil, nil
+		return
+	}
+	if op != management.SaveProtection && op != management.SaveCache {
+		return
+	}
+	_, after, _ := h.labNextDocument(id, op, in)
+	ops.Lock()
+	r, _ := h.labRouting(id)
+	r.document = after
+	ops.Unlock()
+	protected.Lock()
+	defer protected.Unlock()
+	if op == management.SaveCache {
+		protected.clear[id] = in.Cache.Command
+	} else if t := in.Protection.Traffic; t != nil {
+		protected.names[id] = slices.Clone(t.Names)
+	}
+}
+
+// labLogRows has a line every five minutes, by the source of the turn.
+func (h demoHost) labLogRows(id string, q management.LogQuery, until time.Time) (rows []management.LogRow) {
+	d, _ := h.labDocument(id)
+	kinds := []struct{ source, status, text string }{
+		{management.ApplicationLogs, "out", "queue imports: 12 jobs done"}, {management.AccessLogs, "200", "GET /orders 18ms"},
+		{management.ApplicationLogs, "err", "slow query 812ms on orders"}, {management.CronSource, "err", "[Report] <i>No recipients</i>"},
+		{management.CaddyLogs, "info", "certificate is current"}, {management.ApplicationLogs, "out", "[redacted]"},
+	}
+	for t := q.Start(); t.Before(until); t = t.Add(5 * time.Minute) {
+		k := kinds[int(t.Unix()/300)%len(kinds)]
+		if q.Source != management.AllLogs && q.Source != k.source || k.source == management.AccessLogs && !d.Access || !strings.Contains(strings.ToLower(k.text), strings.ToLower(q.Search)) {
+			continue
+		}
+		rows = append(rows, management.LogRow{Time: t.Format(time.RFC3339Nano), Source: k.source, Status: k.status, Text: k.text})
+	}
+	return rows
+}
+
+func (h demoHost) ManagementLogSearch(_ context.Context, id string, q management.LogQuery, until, _ time.Time) (out management.LogRows, before time.Time, err error) {
+	if code := once("/tmp/refuse-logs"); code != "" {
+		return out, before, Refusal(code)
+	}
+	d, e := h.labDocument(id)
+	out.Status, out.Rows = "ok", []management.LogRow{}
+	out.Sources = map[string]int{management.ApplicationLogs: 7, management.AccessLogs: 0, management.ErrorLogs: 0, management.CaddyLogs: 7, management.WorkerLogs: 7, management.CronSource: 7}
+	if d.Access {
+		out.Sources[management.AccessLogs] = d.Keep
+	}
+	if d.Errors {
+		out.Sources[management.ErrorLogs] = d.ErrorKeep
+	}
+	container := e.Type != "static" && e.Type != "proxy"
+	switch {
+	case q.Source == management.AccessLogs && !d.Access || q.Source == management.ErrorLogs && !d.Errors:
+		out.Status = "off"
+		return out, before, nil
+	case !container && slices.Contains([]string{management.ApplicationLogs, management.WorkerLogs, management.CronSource}, q.Source):
+		out.Status = "container_only"
+		return out, before, nil
+	}
+	rows := h.labLogRows(id, q, until)
+	// A slow search answers in parts. The page goes on by itself.
+	size := min(q.Lines, 60)
+	if len(rows) > size {
+		rows = rows[len(rows)-size:]
+		before, _ = time.Parse(time.RFC3339Nano, rows[0].Time)
+	}
+	out.Rows = append(out.Rows, rows...)
+	return out, before, nil
+}
+
+func (h demoHost) ManagementLogExport(_ context.Context, id string, q management.LogQuery, now time.Time) (*os.File, int64, error) {
+	if code := once("/tmp/refuse-logs-export"); code != "" {
+		return nil, 0, Refusal(code)
+	}
+	f, err := os.CreateTemp("", "logs")
+	if err != nil {
+		return nil, 0, err
+	}
+	os.Remove(f.Name())
+	n := int64(0)
+	for _, r := range h.labLogRows(id, q, q.Start().Add(24*time.Hour)) {
+		// More than one piece of 2 MiB.
+		k, err := fmt.Fprintf(f, "%s %s %s %s %s\n", r.Time, r.Source, r.Status, r.Text, strings.Repeat(".", 1<<16))
+		if err != nil {
+			return nil, 0, err
+		}
+		n += int64(k)
+	}
+	return f, n, nil
+}

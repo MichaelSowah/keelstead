@@ -34,6 +34,14 @@ async function run(browser, width) {
     await narrow()
   }
   try {
+    await nav('server/settings/integrations')
+    await click('Add credential')
+    await see(/download your private images/)
+    assert.equal(await dialog.locator('[name=code]').count(),0)
+    for (const [k,v] of Object.entries({registry:'registry.example.com',username:'reader',password:'test',token:'demo'})) await input(k,v)
+    await click('Check and save',dialog)
+    await see('Credential saved.')
+    await click('Done',dialog)
     await nav('server/security/panel-access')
     await click('Turn on')
     await input('password', 'test')

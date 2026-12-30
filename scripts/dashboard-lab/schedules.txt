@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+// The schedule of each site, and of the server under an empty ID. Saving one
+// changes it, so that the page can be read again.
+var labSchedules = struct {
+	sync.Mutex
+	m map[string]*management.BackupSchedule
+}{m: map[string]*management.BackupSchedule{
+	"": labSchedule(management.ScheduleSettings{Frequency: management.Daily, Time: "02:15", Enabled: true}, true, management.ScheduleFailed, "The last run ended with an error."),
+}}
+
+func labSchedule(set management.ScheduleSettings, offsite bool, health, text string) *management.BackupSchedule {
+	s := &management.BackupSchedule{Installed: true, Enabled: set.Enabled, Active: set.Enabled, Offsite: offsite, Settings: set, Health: health, HealthText: text,
+		LastFailed: health == management.ScheduleFailed, Last: "2026-12-19T02:15:04Z"}
+	if set.Frequency == management.Daily {
+		s.Daily = set.Time
+	}
+	if set.Enabled {
+		s.Next = "Sat 2026-12-20 02:15:00 UTC"
+	}
+	return s
+}
+
+// labScheduleOf needs the lock. A PHP site begins with a daily schedule.
+func labScheduleOf(id string, php bool) *management.BackupSchedule {
+	if _, ok := labSchedules.m[id]; !ok && php {
+		labSchedules.m[id] = labSchedule(management.ScheduleSettings{Frequency: management.Daily, Time: "03:30", Enabled: true}, true, management.ScheduleActive, "")
+	}
+	return labSchedules.m[id]
+}
+
+func labScheduleFacts() management.ScheduleFacts {
+	if _, err := os.Stat("/tmp/no-space-facts"); err == nil {
+		return management.ScheduleFacts{}
+	}
+	last := int64(300 << 20)
+	return management.ScheduleFacts{Stats: &management.ScheduleStats{LastBytes: &last, FreeBytes: 20 << 30, Count: 41, Scheduled: 5, Capacity: management.BackupSlots}}
+}
+
+func labScheduleRead(id string, php bool) (*management.BackupSchedule, management.ScheduleFacts) {
+	labSchedules.Lock()
+	defer labSchedules.Unlock()
+	s := labScheduleOf(id, php)
+	if s != nil {
+		clone := *s
+		s = &clone
+	}
+	return s, labScheduleFacts()
+}
+
+// labSchedulePlan reviews with the rules of the server itself.
+func labSchedulePlan(id, op string, in management.Selection, p *management.DeploymentPlan) error {
+	old, facts := labScheduleRead(id, id != "")
+	p.Timer = &management.TimerIntent{}
+	review := management.ScheduleReview{}
+	if old != nil {
+		review.Prior, p.PriorDaily, p.PriorOffsite = &old.Settings, old.Daily, old.Offsite
+	}
+	p.EndsOffsite = old != nil && old.Offsite && in.Mode != "offsite"
+	if strings.HasSuffix(op, "unschedule") {
+		if old == nil {
+			return Refusal("not_found")
+		}
+		p.StopsBackups = true
+	} else {
+		next := in.Settings()
+		if facts.Stats == nil {
+			return Refusal("unavailable")
+		}
+		if code := once("/tmp/refuse-" + op); code != "" {
+			return Refusal(code)
+		}
+		estimate := next.Estimate(*facts.Stats)
+		if estimate.NoSpace && next.Enabled {
+			return Refusal("insufficient_storage")
+		}
+		review.Next, review.Stats, review.Estimate = &next, facts.Stats, &estimate
+		p.DeletesSooner = next.Retention != 0
+		if old != nil {
+			p.DeletesSooner = next.DeletesSooner(old.Settings)
+			p.StopsBackups = old.Enabled && !next.Enabled
+		}
+	}
+	p.Backups = &review
+	return nil
+}
+
+func labScheduleDone(id, op string, in management.Selection) {
+	if !management.ScheduleAction(op) {
+		return
+	}
+	labSchedules.Lock()
+	defer labSchedules.Unlock()
+	if strings.HasSuffix(op, "unschedule") {
+		labSchedules.m[id] = nil
+		return
+	}
+	health := management.ScheduleActive
+	if !in.Settings().Enabled {
+		health = management.ScheduleDisabled
+	}
+	labSchedules.m[id] = labSchedule(in.Settings(), in.Mode == "offsite", health, "")
+}

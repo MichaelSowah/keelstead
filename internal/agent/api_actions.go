@@ -92,6 +92,12 @@ func validSealed(r Request, actor string) bool {
 				sel.Token = &token
 			}
 		}
+		if r.Operation == management.SaveProtection {
+			if !backup.ValidID(sel.Draft) || !management.ValidLogins(sel.Logins) {
+				return false
+			}
+			sel.Draft, sel.Logins = "", nil
+		}
 		if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
@@ -264,7 +270,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			continue
 		}
 		defer q.mu.Unlock()
-		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal, false)
+		return a.acceptAction(ctx, r, d, stamp, input, b, nil, requires, refusal)
 	}
 }
 
@@ -352,9 +358,8 @@ SELECT count(*) FILTER(WHERE data=?3 AND NOT ci)>=2 AND ?7 OR count(*) FILTER(WH
 }
 
 // Called under the same admission mutex as terminal rollback. Only signal
-// preemption after durable acceptance, never for a replay or a refusal. A
-// request with "private" set saves or uses the login of a private image.
-func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string, private bool) (management.Response, error) {
+// preemption after durable acceptance, never for a replay or a refusal.
+func (a *authenticator) acceptAction(ctx context.Context, r management.Request, d [32]byte, v actionRow, input Request, b Binding, open map[string]bool, requires []string, refusal string) (management.Response, error) {
 	var empty management.Response
 	q := a.queue
 	if q.stopping {
@@ -394,11 +399,6 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 			a.mu.Unlock()
 		}
 		return a.deny(ctx, refusal), nil
-	}
-	if private {
-		if res, e := a.credentialRefusal(ctx, tx); e != nil || res.Code != "" {
-			return res, e
-		}
 	}
 	if q.paused {
 		return a.deny(ctx, "dispatch_paused"), nil
@@ -523,8 +523,14 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if err = a.s.insert(ctx, tx, v.Actor, input, b, data); err != nil {
 		return empty, err
 	}
+	about := ""
 	if input.Operation == management.AllowCI {
-		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event='ci-allow.accepted'", input.Selection.CIKey, v.Job); err != nil {
+		about = input.Selection.CIKey
+	} else if management.SFTPAction(input.Operation) {
+		about = sftpEntry + input.Selection.SFTP.Username
+	}
+	if about != "" {
+		if _, err = tx.ExecContext(ctx, "UPDATE audit SET request=? WHERE job=? AND event=?", about, v.Job, input.Operation+".accepted"); err != nil {
 			return empty, err
 		}
 	}

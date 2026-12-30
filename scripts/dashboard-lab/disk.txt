@@ -1,0 +1,596 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+	"golang.org/x/crypto/ssh"
+)
+
+// The files and the SFTP accounts of the lab site. The files are real ones in a
+// folder of the lab. Only what a page can see of the rules is here.
+var _ interface {
+	diskHost
+	sftpHost
+} = demoHost{}
+
+const labDiskRoot = "/tmp/site-files"
+
+type labTask struct {
+	management.DiskTask
+	in   management.DiskInput
+	data []byte
+	end  func() error // What a poll of the page completes.
+}
+
+var labDisk = struct {
+	sync.Mutex
+	once  sync.Once
+	n     int
+	tasks []*labTask
+	trash []management.TrashItem
+	from  map[string]string
+}{from: map[string]string{}}
+
+func labDiskSetup() {
+	for name, text := range map[string]string{
+		"uploads/2026/december/report.txt": "december\n", "uploads/notes.txt": "first line\r\nsecond line\r\n", "uploads/<b>odd<b>.html": "<script>document.title='broken'</script>",
+		"release/index.php": "<?php echo 'home';\n", "release/public/index.php": "<?php\n", "release/public/build/app.js": "1\n",
+	} {
+		name = filepath.Join(labDiskRoot, name)
+		_ = os.MkdirAll(filepath.Dir(name), 0o750)
+		_ = os.WriteFile(name, []byte(text), 0o640)
+	}
+	// The smallest PNG.
+	raw, _ := hex.DecodeString("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c635048f8ff1f0004a2027f35971c170000000049454e44ae426082")
+	_ = os.WriteFile(filepath.Join(labDiskRoot, "uploads/logo.png"), raw, 0o640)
+}
+
+// labDiskSite reports the lab site and the staging copy that can choose its
+// root folder. Both show the same files.
+func labDiskSite(id string) bool { return id == sample(0).ID || id == sample(13).ID }
+
+func labDiskID(path string) string { return hex.EncodeToString([]byte(path)) }
+
+func labDiskPath(id string) (string, error) {
+	raw, err := hex.DecodeString(id)
+	path := string(raw)
+	if err != nil || path != filepath.Clean(path) || !strings.HasPrefix(path+"/", "uploads/") && !strings.HasPrefix(path+"/", "release/") {
+		return "", Refusal("not_found")
+	}
+	if _, err = os.Lstat(filepath.Join(labDiskRoot, path)); err != nil {
+		return "", Refusal("not_found")
+	}
+	return path, nil
+}
+
+func labDiskItem(path string, search bool) management.DiskItem {
+	info, err := os.Stat(filepath.Join(labDiskRoot, path))
+	if err != nil {
+		return management.DiskItem{}
+	}
+	x := management.DiskItem{ID: labDiskID(path), Parent: labDiskID(filepath.Dir(path)), Name: info.Name(), Kind: "text", Mode: fmt.Sprintf("%04o", info.Mode().Perm()), Size: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339), Version: fmt.Sprintf("%d-%d", info.ModTime().UnixNano(), info.Size())}
+	switch {
+	case info.IsDir():
+		list, _ := os.ReadDir(filepath.Join(labDiskRoot, path))
+		n := len(list)
+		x.Kind, x.Size, x.Items = "folder", 0, &n
+	case strings.HasSuffix(path, ".png"):
+		x.Kind = "image"
+	case strings.HasSuffix(path, ".zip"):
+		x.Kind = "archive"
+	}
+	if strings.HasPrefix(path, "release") {
+		x.Owner = "root"
+	}
+	if search {
+		x.Path = "/" + filepath.Dir(path)
+	}
+	return x
+}
+
+// labDiskNew is a new name in a folder. How is as for an upload.
+func labDiskNew(folder, name, how string) (string, error) {
+	path := filepath.Join(folder, name)
+	if _, err := os.Lstat(filepath.Join(labDiskRoot, path)); err != nil {
+		return path, nil
+	}
+	switch how {
+	case management.HowBoth:
+		ext := filepath.Ext(name)
+		return labDiskNew(folder, strings.TrimSuffix(name, ext)+" (1)"+ext, how)
+	case management.HowReplace, management.HowEdit:
+		return path, labDiskDrop(path, map[string]string{management.HowReplace: "replaced", management.HowEdit: "edited"}[how])
+	}
+	return "", Refusal("name_taken")
+}
+
+func labDiskDrop(path, reason string) error {
+	x := labDiskItem(path, false)
+	labDisk.n++
+	id := fmt.Sprintf("trash-%d", labDisk.n)
+	_ = os.MkdirAll(labDiskRoot+"/trash", 0o700)
+	now := time.Now().UTC()
+	labDisk.from[id] = path
+	labDisk.trash = append([]management.TrashItem{{ID: id, Name: x.Name, Kind: x.Kind, Size: x.Size, OldPath: "/" + path, Reason: reason, DeletedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(30 * 24 * time.Hour).Format(time.RFC3339)}}, labDisk.trash...)
+	return os.Rename(filepath.Join(labDiskRoot, path), filepath.Join(labDiskRoot, "trash", id))
+}
+
+func labDiskTask(kind, name, folder string, size int64, end func() error) *labTask {
+	labDisk.n++
+	t := &labTask{DiskTask: management.DiskTask{ID: fmt.Sprintf("77777777-7777-4777-8777-%012d", labDisk.n), Kind: kind, Name: name, State: "running", Bytes: size, Folder: folder}, end: end}
+	labDisk.tasks = append([]*labTask{t}, labDisk.tasks...)
+	return t
+}
+
+func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in management.DiskInput) (out management.DiskAnswer, err error) {
+	if code := once("/tmp/refuse-disk-" + verb); code != "" {
+		return out, Refusal(code)
+	}
+	labDisk.Lock()
+	defer labDisk.Unlock()
+	labDisk.once.Do(labDiskSetup)
+	if !management.DiskReads(verb) {
+		out.Event = "disk." + verb
+	}
+	full := func(path string) string { return filepath.Join(labDiskRoot, path) }
+	if verb == management.DiskPlaces {
+		v := management.DiskState{Places: []management.DiskPlace{}, TrashDays: management.TrashDays, Trash: len(labDisk.trash), MaxFile: management.MaxDiskFile, MaxText: management.MaxDiskText, PieceSize: 64 << 10, ReadSize: management.DiskReadSize}
+		if labDiskSite(id) {
+			v.Places = append(v.Places, management.DiskPlace{ID: labDiskID("uploads"), Kind: "uploads", Writable: true}, management.DiskPlace{ID: labDiskID("release"), Kind: "release"})
+		} else {
+			v.Image, v.UploadsOff = true, true
+		}
+		out.Value = v
+		return out, nil
+	}
+	if !labDiskSite(id) {
+		return out, Refusal("not_found")
+	}
+	paths := []string{}
+	if verb != management.DiskLook && verb != management.DiskRestore && verb != management.DiskDelete && verb != management.DiskOld {
+		ids := in.IDs
+		for _, x := range []string{in.ID, in.To} {
+			if x != "" {
+				ids = append([]string{x}, ids...) // To is the first.
+			}
+		}
+		for _, x := range ids {
+			path, err := labDiskPath(x)
+			if err != nil {
+				return out, err
+			}
+			if !management.DiskReads(verb) && strings.HasPrefix(path, "release") && (x == in.To || verb != management.DiskCopy && verb != management.DiskCompress) {
+				return out, Refusal("read_only")
+			}
+			paths = append(paths, path)
+		}
+	}
+	if in.Name != "" && !management.DiskName(in.Name) {
+		return out, Refusal("invalid")
+	}
+	changed := management.DiskChange{Items: []management.DiskItem{}, Refused: []management.DiskRefused{}}
+	switch verb {
+	case management.DiskList:
+		page := management.DiskPage{Items: []management.DiskItem{}, Path: []management.DiskCrumb{}}
+		err = filepath.WalkDir(full(paths[0]), func(p string, e os.DirEntry, err error) error {
+			path, _ := filepath.Rel(labDiskRoot, p)
+			if err != nil || path == paths[0] {
+				return err
+			}
+			if in.Query == "" || strings.Contains(strings.ToLower(e.Name()), strings.ToLower(in.Query)) {
+				if !in.Folders || e.IsDir() {
+					page.Items = append(page.Items, labDiskItem(path, in.Query != ""))
+				}
+			}
+			if in.Query == "" && e.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		})
+		slices.SortStableFunc(page.Items, func(a, b management.DiskItem) int {
+			if (a.Kind == "folder") != (b.Kind == "folder") {
+				if a.Kind == "folder" {
+					return -1
+				}
+				return 1
+			}
+			n := strings.Compare(a.Name, b.Name)
+			if in.Sort == "size" {
+				n = int(a.Size - b.Size)
+			} else if in.Sort == "modified" {
+				n = strings.Compare(a.Modified, b.Modified)
+			}
+			if in.Descending {
+				n = -n
+			}
+			return n
+		})
+		page.Total = len(page.Items)
+		page.Items = page.Items[min(int(in.From), page.Total):]
+		if len(page.Items) > 200 {
+			next := in.From + 200
+			page.Items, page.Next = page.Items[:200], &next
+		}
+		parts := strings.Split(paths[0], "/")
+		for i, name := range parts {
+			if i == 0 {
+				name = map[string]string{"uploads": "Uploads", "release": "Release"}[name]
+			}
+			page.Path = append(page.Path, management.DiskCrumb{ID: labDiskID(strings.Join(parts[:i+1], "/")), Name: name})
+		}
+		out.Value = page
+		return out, err
+	case management.DiskOpen:
+		v := management.DiskFile{Item: labDiskItem(paths[0], false)}
+		if v.Item.Kind == "image" {
+			v.Picture = "image/png"
+		} else if v.Item.Kind == "text" {
+			raw, _ := os.ReadFile(full(paths[0]))
+			text := string(raw)
+			v.Text = &text
+		}
+		out.Value = v
+		return out, nil
+	case management.DiskRead:
+		if labDiskItem(paths[0], false).Version != in.Version {
+			return out, Refusal("file_changed")
+		}
+		raw, err := os.ReadFile(full(paths[0]))
+		raw = raw[min(int(in.At), len(raw)):]
+		out.Data = raw[:min(len(raw), management.DiskReadSize)]
+		return out, err
+	case management.DiskTargets:
+		v := management.DiskTargetList{Folders: []management.DiskTarget{}}
+		err = filepath.WalkDir(full("uploads"), func(p string, e os.DirEntry, err error) error {
+			if path, _ := filepath.Rel(labDiskRoot, p); err == nil && e.IsDir() {
+				v.Folders = append(v.Folders, management.DiskTarget{ID: labDiskID(path), Path: "/" + path})
+			}
+			return err
+		})
+		out.Value = v
+		return out, err
+	case management.DiskLook:
+		v := management.DiskFound{Items: []management.DiskItem{}}
+		for _, x := range in.IDs {
+			if path, err := labDiskPath(x); err == nil {
+				v.Items = append(v.Items, labDiskItem(path, true))
+			}
+		}
+		out.Value = v
+		return out, nil
+	case management.DiskTrashed:
+		v := management.TrashPage{Items: []management.TrashItem{}}
+		for _, x := range labDisk.trash {
+			if strings.Contains(strings.ToLower(x.Name), strings.ToLower(in.Query)) {
+				v.Items = append(v.Items, x)
+			}
+		}
+		v.Total = len(v.Items)
+		out.Value = v
+		return out, nil
+	case management.DiskOld:
+		raw, err := os.ReadFile(full("trash/" + in.ID))
+		text := string(raw)
+		out.Value = management.DiskOldText{Text: &text}
+		return out, err
+	case management.DiskTasks, management.DiskClear:
+		v := management.DiskTaskList{Items: []management.DiskTask{}}
+		for _, t := range labDisk.tasks {
+			if t.State == "running" && t.end != nil {
+				if t.Done == 0 {
+					t.Done = t.Bytes / 2
+				} else if t.State, t.Done = "done", t.Bytes; t.end() != nil {
+					t.State, t.Refusal = "failed", &management.CheckRefusal{Code: "bad_archive", Reason: "damaged"}
+				}
+			}
+		}
+		if verb == management.DiskClear {
+			out.Event = ""
+			labDisk.tasks = slices.DeleteFunc(labDisk.tasks, func(t *labTask) bool { return t.State != "running" })
+		}
+		for _, t := range labDisk.tasks {
+			v.Items = append(v.Items, t.DiskTask)
+		}
+		out.Value = v
+		return out, nil
+	case management.DiskCreate:
+		path, err := labDiskNew(paths[0], in.Name, management.HowNew)
+		if err != nil {
+			return out, err
+		}
+		if in.Kind == "folder" {
+			err = os.Mkdir(full(path), 0o750)
+		} else {
+			err = os.WriteFile(full(path), nil, 0o640)
+		}
+		out.Value = labDiskItem(path, false)
+		return out, err
+	case management.DiskRename:
+		path, err := labDiskNew(filepath.Dir(paths[0]), in.Name, management.HowNew)
+		if err != nil {
+			return out, err
+		}
+		err = os.Rename(full(paths[0]), full(path))
+		out.Value = labDiskItem(path, false)
+		return out, err
+	case management.DiskMode, management.DiskMove, management.DiskTrash:
+		if verb == management.DiskMove {
+			paths = append(paths[1:], paths[0])
+		}
+		for _, path := range paths[:len(in.IDs)] {
+			switch verb {
+			case management.DiskMode:
+				mode, ok := management.ParseDiskMode(in.Mode)
+				if !ok {
+					return out, Refusal("invalid")
+				}
+				err = os.Chmod(full(path), os.FileMode(mode))
+			case management.DiskMove:
+				next := filepath.Join(paths[len(paths)-1], filepath.Base(path))
+				err = os.Rename(full(path), full(next))
+				path = next
+			default:
+				err = labDiskDrop(path, "deleted")
+			}
+			if err != nil {
+				return out, err
+			}
+			changed.Changed++
+			if verb != management.DiskTrash {
+				changed.Items = append(changed.Items, labDiskItem(path, false))
+			}
+		}
+		out.Value = changed
+		return out, nil
+	case management.DiskRestore, management.DiskDelete, management.DiskEmpty:
+		if verb == management.DiskEmpty {
+			for _, x := range labDisk.trash {
+				in.IDs = append(in.IDs, x.ID)
+			}
+		}
+		for _, x := range in.IDs {
+			path, known := labDisk.from[x]
+			if !known {
+				return out, Refusal("not_found")
+			}
+			if verb == management.DiskRestore {
+				if path, err = labDiskNew(filepath.Dir(path), filepath.Base(path), management.HowBoth); err == nil {
+					err = os.Rename(full("trash/"+x), full(path))
+				}
+				changed.Items = append(changed.Items, labDiskItem(path, false))
+			} else {
+				err = os.RemoveAll(full("trash/" + x))
+			}
+			if err != nil {
+				return out, err
+			}
+			delete(labDisk.from, x)
+			labDisk.trash = slices.DeleteFunc(labDisk.trash, func(t management.TrashItem) bool { return t.ID == x })
+			changed.Changed++
+		}
+		out.Value = changed
+		return out, nil
+	case management.DiskCopy:
+		t := labDiskTask("copy", filepath.Base(paths[1]), in.To, 1000, func() error {
+			for _, path := range paths[1:] {
+				next, err := labDiskNew(paths[0], filepath.Base(path), management.HowBoth)
+				if err == nil {
+					raw, _ := os.ReadFile(full(path))
+					err = os.WriteFile(full(next), raw, 0o640)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		out.Value = t.DiskTask
+		return out, nil
+	case management.DiskCompress:
+		to, err := labDiskNew(paths[0], in.Name, management.HowNew)
+		if err != nil {
+			return out, err
+		}
+		out.Value = labDiskTask("compress", in.Name, in.To, 1000, func() error {
+			f, err := os.Create(full(to))
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			z := zip.NewWriter(f)
+			for _, path := range paths[1:] {
+				raw, _ := os.ReadFile(full(path))
+				w, err := z.Create(filepath.Base(path))
+				if err != nil {
+					return err
+				}
+				_, _ = w.Write(raw)
+			}
+			return z.Close()
+		}).DiskTask
+		return out, nil
+	case management.DiskExtract:
+		dir := filepath.Dir(paths[0])
+		out.Value = labDiskTask("extract", filepath.Base(paths[0]), labDiskID(dir), 1000, func() error {
+			z, err := zip.OpenReader(full(paths[0]))
+			if err != nil {
+				return err
+			}
+			defer z.Close()
+			to, _ := labDiskNew(dir, strings.TrimSuffix(filepath.Base(paths[0]), ".zip"), management.HowBoth)
+			_ = os.Mkdir(full(to), 0o750)
+			for _, f := range z.File {
+				r, err := f.Open()
+				if err != nil {
+					return err
+				}
+				raw, _ := io.ReadAll(r)
+				_ = os.WriteFile(full(filepath.Join(to, filepath.Base(f.Name))), raw, 0o640)
+			}
+			return nil
+		}).DiskTask
+		return out, nil
+	case management.DiskUpload:
+		if in.How == management.HowEdit {
+			if labDiskItem(paths[1], false).Version != in.Version {
+				return out, Refusal("file_changed")
+			}
+		} else if in.How == management.HowNew {
+			if _, err = labDiskNew(paths[0], in.Name, in.How); err != nil {
+				return out, err
+			}
+		}
+		t := labDiskTask("upload", in.Name, in.To, in.Size, nil)
+		t.in = in
+		out.Value = t.DiskTask
+		return out, nil
+	case management.DiskFinish, management.DiskCancel:
+		out.Event = ""
+		i := slices.IndexFunc(labDisk.tasks, func(t *labTask) bool { return t.ID == in.Task })
+		if i < 0 {
+			return out, Refusal("not_found")
+		}
+		t := labDisk.tasks[i]
+		if verb == management.DiskCancel {
+			if t.State == "running" {
+				t.State = "cancelled"
+			}
+		} else if t.State == "running" {
+			folder, err := labDiskPath(t.in.To)
+			if err != nil {
+				return out, err
+			}
+			path, err := labDiskNew(folder, t.in.Name, t.in.How)
+			if err != nil {
+				return out, err
+			}
+			if err = os.WriteFile(full(path), t.data, 0o640); err != nil {
+				return out, err
+			}
+			x := labDiskItem(path, false)
+			t.State, t.Item = "done", &x
+		}
+		out.Value = t.DiskTask
+		return out, nil
+	}
+	return out, Refusal("invalid")
+}
+
+func (h demoHost) ManagementDiskPiece(_ context.Context, id, task string, number int64, data []byte) (out management.DiskAnswer, err error) {
+	labDisk.Lock()
+	defer labDisk.Unlock()
+	i := slices.IndexFunc(labDisk.tasks, func(t *labTask) bool { return t.ID == task })
+	if i < 0 || id != sample(0).ID {
+		return out, Refusal("not_found")
+	}
+	t := labDisk.tasks[i]
+	if t.State != "running" {
+		return out, Refusal("stopped")
+	}
+	if number == t.Next {
+		t.data = append(t.data, data...)
+		t.Next, t.Done = t.Next+1, int64(len(t.data))
+	} else if number > t.Next {
+		return out, Refusal("piece_order")
+	}
+	out.Value = t.DiskTask
+	return out, nil
+}
+
+var labAccounts = struct {
+	sync.Mutex
+	rows []management.SFTPAccount
+}{rows: []management.SFTPAccount{}}
+
+func (h demoHost) ManagementSFTP(_ context.Context, id string) (management.SFTPAccess, error) {
+	labAccounts.Lock()
+	defer labAccounts.Unlock()
+	out := management.SFTPAccess{Host: "203.0.113.10", Port: 2222, Suggested: "northline-files", First: len(labAccounts.rows) == 0, Homes: []string{}, Rows: []management.SFTPAccount{}}
+	if id == sample(0).ID {
+		out.Homes, out.Rows = []string{"/uploads"}, slices.Clone(labAccounts.rows)
+		if !out.First {
+			out.Fingerprint = "SHA256:" + strings.Repeat("h", 43)
+		}
+	}
+	return out, nil
+}
+
+func (h demoHost) ManagementSFTPChange(_ context.Context, id, action string, in management.SFTPInput) error {
+	if code := once("/tmp/refuse-" + action); code != "" {
+		return Refusal(code)
+	}
+	labAccounts.Lock()
+	defer labAccounts.Unlock()
+	i := slices.IndexFunc(labAccounts.rows, func(r management.SFTPAccount) bool { return r.Username == in.Username })
+	if i < 0 || id != sample(0).ID {
+		return Refusal("account_missing")
+	}
+	switch action {
+	case management.EditSFTP:
+		labAccounts.rows[i].Label, labAccounts.rows[i].Home = in.Label, in.Home
+	case management.StopSFTP:
+		labAccounts.rows[i].On = false
+	case management.RemoveSFTP:
+		labAccounts.rows = slices.Delete(labAccounts.rows, i, i+1)
+	}
+	return nil
+}
+
+func labSFTPPlan(id, op string, in management.Selection, p *management.DeploymentPlan) error {
+	if !management.SFTPAction(op) {
+		return nil
+	}
+	if in.SFTP == nil || id != sample(0).ID {
+		return Refusal("invalid")
+	}
+	x := *in.SFTP
+	if op == management.AddSFTP && x.Username == "root" {
+		return site.InField(management.FieldUsername, Refusal("username_taken"))
+	}
+	p.SFTP = &management.SFTPReview{Username: x.Username, Label: x.Label, Home: x.Home, Fingerprint: "SHA256:" + strings.Repeat("k", 43)}
+	if x.PublicKey != "" {
+		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(x.PublicKey))
+		if err != nil {
+			return site.InField(management.FieldKey, Refusal("invalid"))
+		}
+		p.SFTP.Fingerprint = ssh.FingerprintSHA256(key)
+	}
+	labAccounts.Lock()
+	defer labAccounts.Unlock()
+	p.SFTP.Opens = len(labAccounts.rows) == 0
+	return nil
+}
+
+func labSFTPDone(id, op string, in management.Selection) {
+	var p management.DeploymentPlan
+	if !management.SFTPAction(op) || labSFTPPlan(id, op, in, &p) != nil {
+		return
+	}
+	labAccounts.Lock()
+	defer labAccounts.Unlock()
+	row := management.SFTPAccount{Username: p.SFTP.Username, Label: p.SFTP.Label, Home: p.SFTP.Home, Fingerprint: p.SFTP.Fingerprint, On: true}
+	i := slices.IndexFunc(labAccounts.rows, func(r management.SFTPAccount) bool { return r.Username == row.Username })
+	switch {
+	case i < 0:
+		labAccounts.rows = append(labAccounts.rows, row)
+	case op == management.StartSFTP:
+		labAccounts.rows[i].On = true
+	default:
+		labAccounts.rows[i] = row
+	}
+}

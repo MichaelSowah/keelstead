@@ -27,7 +27,7 @@ var approvedRequirements = map[string]string{
 	"setup": "", "setup-continue": "",
 	// v0.4.3: the login for a private image. Removing one takes no right away
 	// that a password would protect.
-	"credential-add": "password code", "credential-replace": "password code", "credential-remove": "",
+	"credential-add": "password", "credential-replace": "password", "credential-remove": "",
 	// v0.4.4: the password approves saved commands, also in a creation form.
 	"commands-save": "password",
 	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
@@ -36,12 +36,20 @@ var approvedRequirements = map[string]string{
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	// v0.4.6: both give a machine a right that it does not have now.
 	"ci-allow": "password", "ci-commands-on": "password",
+	// v0.4.7, row 77. Turning off and removing go without the queue, row 78.
+	"sftp-add": "password", "sftp-key": "password", "sftp-on": "password",
 	// v0.4.4: a new main name restarts the site, and an import brings a key.
 	"domain-add": "", "domain-edit": "", "domain-remove": "", "domain-main": "password",
-	"certificate-install": "password", "certificate-automatic": "", "routing-apply": "",
+	"certificate-install": "password", "certificate-automatic": "",
+	// v0.4.7, row 80: only settings that let somebody in need the password.
+	"routing-apply": "",
+	// Rows 79 and 80, and a list of Cloudflare that lets in more networks.
+	"protection-save": "", "cloudflare-accept": "",
+	// Row 82. A new or changed clear command is a saved command.
+	"cache-save": "",
 	// v0.4.5, docs/milestones/v0.4.5-plan.md: a GitHub token or a Composer
 	// secret. Removing one also asks for a code while two-factor login is on.
-	"access-add": "password code", "access-replace": "password code", "access-remove": "password",
+	"access-add": "password", "access-replace": "password", "access-remove": "password",
 	// The source decides whose code runs here.
 	"source-save": "password",
 	"env-set":     "password", "env-unset": "password",
@@ -117,7 +125,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save"}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -132,6 +140,21 @@ func TestApprovedRequirements(t *testing.T) {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {
 			t.Errorf("%s to local only asks for %q", op, got)
 		}
+		// Rows 83 and 84: how often is one confirmation, deleting is a password.
+		for name, p := range map[string]DeploymentPlan{"deleting": {DeletesSooner: true}, "turning off": {StopsBackups: true}} {
+			p.Action = op
+			if got := strings.Join(Requires(p), " "); got != "password" {
+				t.Errorf("%s with %s asks for %q", name, op, got)
+			}
+		}
+	}
+	for _, p := range []DeploymentPlan{{Action: SaveProtection, Loosens: []string{"Added visitor ann"}}, {Action: AcceptCloudflare, AddedNetworks: []string{"192.0.2.0/24"}}, {Action: SaveCache, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}} {
+		if got := strings.Join(Requires(p), " "); got != "password" {
+			t.Errorf("%s asks for %q", p.Action, got)
+		}
+	}
+	if got := strings.Join(Requires(DeploymentPlan{Action: RoutingApply, Loosens: []string{"Bot filtering off"}}), " "); got != "password" {
+		t.Errorf("loosening protection asks for %q", got)
 	}
 	// A migration on a database that already holds something.
 	for _, op := range []string{"update", "setup-continue", "stage-activate"} {

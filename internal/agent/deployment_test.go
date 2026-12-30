@@ -33,7 +33,8 @@ func (f *actionFixture) ManagementDeployment(ctx context.Context, id, op string,
 	if op == "setup-continue" {
 		return management.DeploymentPlan{Domain: "one.test", Action: op, Environment: id, Revision: 3, Migrate: f.migrate, Missing: f.missing, Plan: testDigest}, b, f.failure
 	}
-	return management.DeploymentPlan{Domain: "one.test", Action: op, NewDomain: in.Address, DNS: f.dns, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Migrate: in.Migrate, Definition: in.Definition, Plan: testDigest}, b, f.failure
+	shorter := in.Schedule != nil && in.Schedule.DeletesSooner(management.ScheduleSettings{Frequency: management.Weekly, Retention: 14})
+	return management.DeploymentPlan{DeletesSooner: shorter, Domain: "one.test", Action: op, NewDomain: in.Address, DNS: f.dns, Draft: in.Draft, Publish: in.Visibility == "public", EndsOffsite: in.Mode == "local" && management.ScheduleAction(op), Revision: 3, Migrate: in.Migrate, Definition: in.Definition, Loosens: f.loosens, Plan: testDigest}, b, f.failure
 }
 func TestDeploymentAdmission(t *testing.T) {
 	l, h, r := actionLab(t)

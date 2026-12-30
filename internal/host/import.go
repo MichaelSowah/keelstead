@@ -149,6 +149,9 @@ type ImportPlan struct {
 	Revision                            int64
 	// Users were added to the original. The copy does not get them.
 	Users []string
+	// Accounts for SFTP that the copy does not get, because another site of this
+	// server has their name.
+	Accounts []string
 	// Kept is what the backup lacks, see Receipt.
 	Kept []KeptWarning
 	// NoFiles is set for a stopped site from files: the copy starts nothing, so
@@ -336,6 +339,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			return e
 		}
 		if e = db.ImportNames(s, src, raw, old, key); e != nil {
+			return e
+		}
+		if plan.Accounts, e = db.ImportProtection(s, src, raw, old, key); e != nil {
 			return e
 		}
 		s, e = db.Site(domain)

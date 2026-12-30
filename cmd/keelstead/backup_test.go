@@ -5,11 +5,13 @@ package main
 
 import (
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/management"
 )
 
 func TestBackupUsage(t *testing.T) {
@@ -21,6 +23,14 @@ func TestBackupUsage(t *testing.T) {
 		{"backup", "create", "--offsite", "--offsite"},
 		{"backup", "schedule", "--offsite"},
 		{"backup", "schedule", "site.test", "--offsite", "--daily=01:30"},
+		{"backup", "schedule", "--daily=*:05"},
+		{"backup", "schedule", "--hourly=60"},
+		{"backup", "schedule", "--weekly=02:00"},
+		{"backup", "schedule", "--weekly=Someday@02:00"},
+		{"backup", "schedule", "--daily=01:30", "--keep=0"},
+		{"backup", "schedule", "--daily=01:30", "--keep=seven"},
+		{"backup", "schedule", "--keep=7", "--daily=01:30"},
+		{"backup", "schedule", "", "--daily=01:30"},
 		{"backup", "verify", "../", "--stdin"},
 		{"backup", "push", "not-an-id"},
 		{"backup", "restore", "invalid", "--archive=/root/archive.tar", "--check"},
@@ -60,5 +70,33 @@ Warning: 4 entries in the kept folder storage of a.test are not saved:
 `
 	if out.String() != want {
 		t.Fatal(out.String())
+	}
+}
+
+func TestScheduleArgs(t *testing.T) {
+	for _, c := range []struct{ args, domain, calendar, keep string }{
+		{"--daily=01:30", "", "01:30", "as before"},
+		{"site.test --hourly=05 --keep=7", "site.test", "*:05", "7"},
+		{"--weekly=sunday@02:00 --keep=manual", "", "Sun 02:00", "0"},
+		{"--weekly=Mon@02:00 --keep=90", "", "Mon 02:00", "90"},
+	} {
+		domain, calendar, keep, ok := scheduleArgs(strings.Fields(c.args))
+		got := "as before"
+		if keep != nil {
+			got = strconv.Itoa(*keep)
+		}
+		if !ok || domain != c.domain || calendar != c.calendar || got != c.keep {
+			t.Error(c, domain, calendar, got, ok)
+		}
+	}
+}
+
+func TestShowSchedule(t *testing.T) {
+	var out strings.Builder
+	showSchedule(&out, "id", management.ScheduleSettings{Frequency: management.Weekly, Weekday: "Sunday", Time: "02:00", Retention: 30}, true)
+	for _, want := range []string{"Schedule: id\nWeekly: Sun 02:00 UTC\n", "Keep: 30 days", "newest two", "Off-site copies are not deleted", "missed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Error("missing", want, "in", out.String())
+		}
 	}
 }

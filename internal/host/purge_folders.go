@@ -31,6 +31,7 @@ var folderStores = map[string]string{
 	addedFiles:    "the files that Keelstead added to its versions",
 	temporaries:   "the temporary files of its versions",
 	keptDownloads: "what Composer downloaded for it",
+	trashFolder:   "its trash, which no backup has",
 }
 
 // purgeSlice is how long one step removes until others can use the server. Only
@@ -74,6 +75,9 @@ func (z *purgeFiles) store(ctx context.Context, t purgeTree, f *os.File, name st
 			}
 		}
 	}
+	if name == trashFolder {
+		t.kind = "trash"
+	}
 	z.folder(t, name, ancestors, id, folderStores[name])
 	return nil
 }
@@ -91,9 +95,18 @@ func (z *purgeFiles) folder(t purgeTree, rel string, ancestors []resourceID, id 
 	if z.collect {
 		return
 	}
+	z.files = append(z.files, t.removal(rel, ancestors, id, shown))
+}
+
+func (t purgeTree) folderAction(f *os.File, rel string, ancestors []resourceID, shown string) (purgeAction, error) {
+	id, err := identify(f)
+	return t.removal(rel, ancestors, id, shown), err
+}
+
+func (t purgeTree) removal(rel string, ancestors []resourceID, id resourceID, shown string) purgeAction {
 	a := action(t.kind, "remove held folder", []any{t.root, t.id, rel, ancestors, id}, func(ctx context.Context) error { return t.removeHeld(ctx, rel, ancestors, id) })
 	a.file, a.shown = true, shown
-	z.files = append(z.files, a)
+	return a
 }
 
 func (z *purgeFiles) kept(ctx context.Context, t purgeTree, parent *os.File, name string, ancestors []resourceID) error {

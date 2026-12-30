@@ -13,7 +13,7 @@ import (
 func TestOffsiteSettings(t *testing.T) {
 	m, id := backupFixture(t)
 	timers := scheduler{dir: t.TempDir(), offsite: true, ctl: func(...string) error { return nil }}
-	schedule := func() error { _, err := m.schedule("", "03:45", timers); return err }
+	schedule := func() error { _, _, err := m.schedule("", "03:45", timers); return err }
 	if schedule() == nil {
 		t.Fatal("accepted missing destination")
 	}

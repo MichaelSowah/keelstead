@@ -226,9 +226,11 @@ type KeptWarnings struct {
 // KeptWarning is a kept folder in a backup that lacks some of its files, or has
 // them only as they were while they changed. NotSaved and Changed are the
 // numbers of all, and Count is their sum. Files has the first of both kinds.
+// With Uploads it is about the uploads of the site.
 type KeptWarning struct {
 	Site     string     `json:"site"`
 	Folder   string     `json:"folder"`
+	Uploads  bool       `json:"uploads,omitempty"`
 	Count    int        `json:"count"`
 	NotSaved int        `json:"notSaved"`
 	Changed  int        `json:"changed"`
@@ -246,17 +248,29 @@ type KeptFile struct {
 	Saved  bool   `json:"saved"`
 }
 
-// BackupSchedule is a site's daily backup timer: Daily is HH:MM in UTC.
+// The states of a schedule. HealthText says why it is not only active.
+const (
+	ScheduleActive    = "active"
+	ScheduleAttention = "attention"
+	ScheduleFailed    = "failed"
+	ScheduleDisabled  = "disabled"
+)
+
+// BackupSchedule is the timer of a site or the server, with all of its
+// settings. Daily is HH:MM in UTC, and empty if it runs hourly or weekly.
 type BackupSchedule struct {
-	LastFailed   bool   `json:"lastFailed,omitempty"`
-	Installed    bool   `json:"installed"`
-	Enabled      bool   `json:"enabled"`
-	Inconsistent bool   `json:"inconsistent"`
-	Next         string `json:"next,omitempty"`
-	Last         string `json:"last,omitempty"`
-	Daily        string `json:"daily"`
-	Offsite      bool   `json:"offsite"`
-	Active       bool   `json:"active"`
+	LastFailed   bool             `json:"lastFailed,omitempty"`
+	Installed    bool             `json:"installed"`
+	Enabled      bool             `json:"enabled"`
+	Inconsistent bool             `json:"inconsistent"`
+	Next         string           `json:"next,omitempty"`
+	Last         string           `json:"last,omitempty"`
+	Daily        string           `json:"daily"`
+	Offsite      bool             `json:"offsite"`
+	Active       bool             `json:"active"`
+	Settings     ScheduleSettings `json:"settings"`
+	Health       string           `json:"health"`
+	HealthText   string           `json:"healthText"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or
@@ -264,6 +278,14 @@ type BackupSchedule struct {
 type BackupList struct {
 	Items    []RecoveryPoint `json:"items"`
 	Schedule *BackupSchedule `json:"schedule"`
+	ScheduleFacts
+}
+
+// ScheduleFacts are for the form of a schedule. Stats is null if they cannot be
+// read. Upgrade is the command to run before anything but daily and Manual.
+type ScheduleFacts struct {
+	Stats   *ScheduleStats `json:"scheduleStats"`
+	Upgrade string         `json:"scheduleUpgrade,omitempty"`
 }
 
 // SiteSettings are the settings Keelstead stores for a site. Port and
@@ -416,10 +438,19 @@ type AuditEvent struct {
 	Count    int    `json:"count"`
 	// Fingerprint names the key of CI that the event is about.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Backup is the backup that a schedule deleted.
+	Backup string `json:"backup,omitempty"`
+	// Account names the SFTP account that the event is about.
+	Account string `json:"account,omitempty"`
 }
+
+// BackupDeleted is the event of a backup that its schedule deleted.
+const BackupDeleted = "backup.deleted"
 
 // AuditEvents are the event codes the audit read returns.
 var AuditEvents = map[string]bool{
+	"logs-export.all": true, "logs-export.application": true, "logs-export.access": true, "logs-export.errors": true,
+	"logs-export.caddy": true, "logs-export.worker": true, "logs-export.cron": true,
 	"host-backup.accepted": true, "host-backup.transition": true,
 	"site-backup-offsite.accepted": true, "site-backup-offsite.transition": true,
 	"host-verify.accepted": true, "host-verify.transition": true,
@@ -430,6 +461,7 @@ var AuditEvents = map[string]bool{
 	"host-schedule.accepted": true, "host-schedule.transition": true,
 	"site-unschedule.accepted": true, "site-unschedule.transition": true,
 	"host-unschedule.accepted": true, "host-unschedule.transition": true,
+	BackupDeleted: true,
 
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
@@ -451,6 +483,9 @@ var AuditEvents = map[string]bool{
 	"access-replace.accepted": true, "access-replace.transition": true,
 	"access-remove.accepted": true, "access-remove.transition": true,
 	"source-save.accepted": true, "source-save.transition": true,
+	"disk.create": true, "disk.rename": true, "disk.mode": true, "disk.move": true, "disk.copy": true, "disk.compress": true,
+	"disk.extract": true, "disk.trash": true, "disk.restore": true, "disk.delete": true, "disk.empty": true, "disk.upload": true,
+	"disk.open": true, "disk.download": true,
 	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true, "files.php": true,
 	"domain-add.accepted": true, "domain-add.transition": true,
 	"domain-edit.accepted": true, "domain-edit.transition": true,
@@ -463,13 +498,20 @@ var AuditEvents = map[string]bool{
 	"cron-remove.accepted": true, "cron-remove.transition": true,
 	"cron-pause.accepted": true, "cron-pause.transition": true,
 	"cron-resume.accepted": true, "cron-resume.transition": true,
-	"cron.run": true, "cron.stop": true,
+	"cron.run": true, "cron.stop": true, "cache.purge": true,
 	"ci-allow.accepted": true, "ci-allow.transition": true,
 	"ci-commands-on.accepted": true, "ci-commands-on.transition": true,
 	"ci.key_add": true, "ci.key_discard": true, "ci.key_stop": true, "ci.address": true, "ci.commands_off": true,
 	"ci.install": true, "ci.remove": true, "ci.key": true,
+	"sftp-add.accepted": true, "sftp-add.transition": true,
+	"sftp-key.accepted": true, "sftp-key.transition": true,
+	"sftp-on.accepted": true, "sftp-on.transition": true,
+	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
+	"protection-save.accepted": true, "protection-save.transition": true,
+	"cache-save.accepted": true, "cache-save.transition": true,
+	"cloudflare-accept.accepted": true, "cloudflare-accept.transition": true,
 	"stage-prepare.accepted": true, "stage-prepare.transition": true,
 	"stage-create.accepted": true, "stage-create.transition": true,
 	"stage-approve-repository.accepted": true, "stage-approve-repository.transition": true,
@@ -523,6 +565,7 @@ type ServerBackups struct {
 	Schedule *BackupSchedule `json:"schedule"`
 	Offsite  string          `json:"offsite"`
 	Retired  []RetiredSite   `json:"retired"`
+	ScheduleFacts
 }
 
 // RetiredSite is a retired environment kept for review. Environment is
@@ -838,6 +881,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "server_settings"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/cloudflare" {
+		req.Action = CloudflareRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/ci" {
 		req.Action = CIKeysRead
 		return
@@ -867,7 +914,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

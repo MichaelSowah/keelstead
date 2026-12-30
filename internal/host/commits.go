@@ -42,18 +42,15 @@ type commitAnswer struct {
 	commits []github.Commit
 }
 
-// ask runs one request to GitHub with the token of the owner, if one is saved
-// and may be used. While GitHub refuses requests, none is sent.
-func (m SiteManager) ask(ctx context.Context, repository string, secrets bool, run func(c github.Client, token string) error) error {
+// ask runs one request to GitHub with the token of the owner, if one is saved.
+// While GitHub refuses requests, none is sent.
+func (m SiteManager) ask(ctx context.Context, repository string, run func(c github.Client, token string) error) error {
 	owner, _, _ := strings.Cut(repository, "/")
 	a, _, token, err := m.savedAccess(ctx, inventory.AccessGitHub, owner)
 	if err != nil {
 		return err
 	}
 	defer clear(token)
-	if a.Token && !secrets {
-		return agent.Refusal("two_factor_required")
-	}
 	cache := &m.work().commits
 	cache.mu.Lock()
 	until := cache.limited[a.ID]
@@ -78,7 +75,7 @@ func (m SiteManager) ask(ctx context.Context, repository string, secrets bool, r
 }
 
 // ManagementCommits lists the new commits of the branch of a site.
-func (m SiteManager) ManagementCommits(ctx context.Context, id string, now, secrets bool) (out management.CommitList, err error) {
+func (m SiteManager) ManagementCommits(ctx context.Context, id string, now bool) (out management.CommitList, err error) {
 	var s site.Site
 	var source site.Source
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) (e error) {
@@ -108,7 +105,7 @@ func (m SiteManager) ManagementCommits(ctx context.Context, id string, now, secr
 		if last.source != source {
 			last = commitAnswer{source: source}
 		}
-		err = m.ask(ctx, source.Repository, secrets, func(c github.Client, token string) (e error) {
+		err = m.ask(ctx, source.Repository, func(c github.Client, token string) (e error) {
 			last.commits, e = c.Newest(ctx, source.Repository, source.Branch, token, last.commits)
 			return
 		})

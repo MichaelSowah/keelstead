@@ -465,7 +465,17 @@ func (h demoHost) ManagementSave(_ context.Context, id string, restart bool, sta
 }
 
 // The PHP site has three recovery points and an off-site daily schedule.
-func (h demoHost) ManagementBackups(_ context.Context, id string) (management.BackupList, error) {
+func (h demoHost) ManagementBackups(ctx context.Context, id string) (management.BackupList, error) {
+	list, err := h.backupsOf(ctx, id)
+	if err == nil {
+		id = known(id)
+		e, _ := h.ManagementEnvironment(ctx, id)
+		list.Schedule, list.ScheduleFacts = labScheduleRead(id, e.Type == "php" && labFiles(id) == nil)
+	}
+	return list, err
+}
+
+func (h demoHost) backupsOf(_ context.Context, id string) (management.BackupList, error) {
 	if labFiles(id) != nil {
 		return management.BackupList{Items: []management.RecoveryPoint{
 			{ID: "6d5c4b3a-2f1e-4d0c-9b8a-7f6e5d4c3b2a", CompletedAt: labTime(time.Hour), SizeBytes: 5 << 20, Check: "passed", KeptWarnings: labKept(created[id].Domain)},
@@ -483,7 +493,6 @@ func (h demoHost) ManagementBackups(_ context.Context, id string) (management.Ba
 					{ID: "8c1d2e3f-5a6b-4c7d-8e9f-1a2b3c4d5e62", CompletedAt: at(26), SizeBytes: 356515840, Check: "unchecked"},
 					{ID: "b5e4d3c2-1a0f-4e9d-8c7b-6a5f4e3d2c13", CompletedAt: at(50), SizeBytes: 352321536, Check: "failed"},
 				}
-				list.Schedule = &management.BackupSchedule{Daily: "03:30", Offsite: true, Active: true, Installed: true, Enabled: true}
 			}
 			return list, nil
 		}
@@ -516,13 +525,13 @@ func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBac
 			{ID: "5f0e2a0c-7d1e-4c2b-9a51-0d3c8e7b6a40", CompletedAt: "2026-12-19T02:15:09Z", SizeBytes: 3 << 30, Offsite: true, Check: "passed"},
 			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
 		},
-		Schedule: &management.BackupSchedule{Daily: "02:15", Offsite: true, Active: true, Installed: true, Enabled: true, LastFailed: true},
 		Offsite:  "configured",
 		Retired: []management.RetiredSite{
 			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
 			{ID: "2e3f4051-6b7c-4d8e-9f0a-1b2c3d4e5f60", Domain: "stage.old.test", Type: "php", Environment: "staging", RetiredAt: "2026-12-11T09:00:00Z", PurgePending: true},
 		},
 	}
+	out.Schedule, out.ScheduleFacts = labScheduleRead("", false)
 	// Once there are sites from files, a backup and a retired site have some of theirs.
 	sent.Lock()
 	defer sent.Unlock()
@@ -604,7 +613,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 34, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 35, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -777,19 +786,11 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 34, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 35, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
 	return management.CredentialList{Items: slices.Clone(logins.rows)}, nil
-}
-func (h demoHost) CredentialNames(context.Context) (out []string, err error) {
-	logins.Lock()
-	defer logins.Unlock()
-	for _, r := range logins.rows {
-		out = append(out, strings.TrimSuffix(r.Registry+"/"+r.Owner, "/"))
-	}
-	return
 }
 func (h demoHost) ImageCredential(_ context.Context, image string) (management.CredentialUse, error) {
 	logins.Lock()
@@ -1060,6 +1061,9 @@ func TestLocalDashboard(t *testing.T) {
 			}
 			if out.State == Success {
 				apply(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation)
+				labSFTPDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
+				host.protectionDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
+				labScheduleDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				host.labCIDone(result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 				labFilesDone(result.Job.ID, result.Job.EnvironmentID, result.Job.Operation, choice(result.Job.EnvironmentID+result.Job.Operation))
 			}
@@ -1076,7 +1080,15 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		b := serverBinding(h.binding.Server, h.binding.Inventory)
 		p := management.DeploymentPlan{Action: op, Domain: "SERVER", ServerID: b.Server, Plan: strings.Repeat("c", 64)}
 		if management.ScheduleAction(op) {
-			p.PriorDaily, p.PriorOffsite = "02:15", true
+			if in.ReviewedPlan != "" {
+				data.Lock()
+				data.chosen[op] = in
+				data.Unlock()
+			}
+			return p, b, labSchedulePlan("", op, in, &p)
+		}
+		if op == management.AcceptCloudflare {
+			return p, b, labNetworksPlan(&p)
 		}
 		if management.SecretAction(op) {
 			if in.ReviewedPlan != "" {
@@ -1172,7 +1184,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 		p.Address = "127.0.0.1:12000"
 	}
 	if management.ScheduleAction(op) {
-		p.PriorDaily, p.PriorOffsite, p.EndsOffsite = "03:30", true, in.Mode == "local"
+		if err := labSchedulePlan(id, op, in, &p); err != nil {
+			return p, b, err
+		}
 	}
 	if err := labFilesPlan(id, op, in, &p); err != nil {
 		return p, b, err
@@ -1260,6 +1274,12 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 	}
 	if err == nil {
 		err = h.opsPlan(&p, id, op, in)
+		if err == nil {
+			err = h.protectionPlan(&p, id, op, in)
+		}
+		if err == nil {
+			err = labSFTPPlan(id, op, in, &p)
+		}
 	}
 	if err == nil {
 		err = h.labCIPlan(id, op, in, &p)
@@ -1372,7 +1392,6 @@ func (h demoHost) ManagementSetup(_ context.Context, _, id string, _ *management
 var _ interface {
 	imageHost
 	loginHost
-	credentialHost
 	RuntimeReader
 	UpdateReader
 	SetupReader

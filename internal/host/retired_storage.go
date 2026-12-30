@@ -108,9 +108,14 @@ func (p *PurgePreview) inspectUploads(ctx context.Context, path string, uid int,
 	if err = ownedObject(uploads, uid, os.ModeDir|0700); err != nil {
 		return err
 	}
+	if !proof {
+		// No backup is compared, so it does not matter what is in there.
+		p.addFolder(ctx, "The uploads", uploads.Name())
+		return nil
+	}
 	tree := retiredTree{uid: uid}
 	if err = tree.walk(ctx, uploads, "", 0); err != nil {
-		return err
+		return fmt.Errorf("no backup has all of the uploads: %w. Save what you need yourself and use --waive-backup", err)
 	}
 	p.addSize(uploads.Name(), tree.manifest.Bytes)
 	return nil

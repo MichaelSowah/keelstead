@@ -53,7 +53,7 @@ func (a *authenticator) cronRead(ctx context.Context, r management.Request) (res
 	return res, err
 }
 
-// cronNow starts or stops a job. It does not wait in the queue behind a
+// cronNow starts or stops a job, or runs the clear command of the site. It does not wait in the queue behind a
 // deployment, which itself may wait for this job. The audit log gets the run
 // and never the command.
 func (a *authenticator) cronNow(ctx context.Context, r management.Request) (management.Response, error) {
@@ -69,7 +69,11 @@ func (a *authenticator) cronNow(ctx context.Context, r management.Request) (mana
 		return a.deny(ctx, "csrf"), nil
 	}
 	job, ok := management.CronTarget(r.Body)
-	start := r.Action == management.CronRunNow
+	purge := r.Action == management.CachePurge
+	start := r.Action == management.CronRunNow || purge
+	if purge && backup.ValidID(r.Target) {
+		job, ok = management.PurgeJob(r.Target), true
+	}
 	if !ok || !backup.ValidID(actor) || !backup.ValidID(r.Target) || start != backup.ValidID(r.Key) || !start && r.Key != "" || r.Cursor != "" || r.Revision != nil || len(r.Password) != 0 {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -82,6 +86,9 @@ func (a *authenticator) cronNow(ctx context.Context, r management.Request) (mana
 	if start {
 		// A repeated request finds the run of the first one.
 		event = "cron.run"
+		if purge {
+			event = "cache.purge"
+		}
 		run, err = host.ManagementCronRun(ctx, r.Target, job, uuid.NewSHA1(uuid.MustParse(job), []byte(actor+"/"+r.Key)).String())
 	} else {
 		run, err = host.ManagementCronStop(ctx, r.Target, job)

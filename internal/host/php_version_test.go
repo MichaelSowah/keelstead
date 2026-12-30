@@ -119,7 +119,7 @@ func TestSameFilesForAnotherImage(t *testing.T) {
 	// Without a version there is nothing to use again.
 	other, err := x.Create(site.Spec{Domain: "other.test", Type: "php", Health: "/", Port: 8080})
 	must(t, err)
-	if _, err = x.ManagementCheckBegin(t.Context(), other.ID, management.CheckInput{Source: "online"}, true); planCode(err) != string(site.FilesMissing) {
+	if _, err = x.ManagementCheckBegin(t.Context(), other.ID, management.CheckInput{Source: "online"}); planCode(err) != string(site.FilesMissing) {
 		t.Fatal(err)
 	}
 }

@@ -27,7 +27,7 @@ test('a backup without such files shows nothing', () => {
   assert.deepEqual([keptLines(point), keptLines({ kept: [] }), keptLines({ kept: [folder()] })], [[], [], []])
 })
 test('numbers and names of such files are checked like the rest of a backup', () => {
-  const list = (kept, more = {}) => validBackupList({ schedule: null, items: [{ ...point, kept, ...more }] })
+  const list = (kept, more = {}) => validBackupList({ schedule: null, scheduleStats: null, items: [{ ...point, kept, ...more }] })
   assert(validRecoveryPoint(point) && list([folder({ files: [file('x')] })], { keptMore: 3 }))
   for (const kept of [null, {}, [null], [folder({ notSaved: -1 })], [folder({ changed: '2' })], [folder({ files: null })], [folder({ files: [null] })],
     [folder({ files: [{ ...file('x'), saved: 'no' }] })], [folder({ files: [{ ...file('x'), path: 5 }] })], [folder({ folder: undefined })], [folder({ site: 1 })]]) assert(!list(kept))

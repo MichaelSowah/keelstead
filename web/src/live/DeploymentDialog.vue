@@ -12,7 +12,6 @@ import { readSources } from '../deployments'
 import { readSettings } from '../console'
 import { folderName, folderProblem, folderReview, upgradeCommand } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
-import { nextDaily } from '../presentation'
 import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
@@ -94,7 +93,6 @@ const runtime=model.runtime
 const row=runtime?.row
 const fields=ref({group:row?.group||'',replicas:row?.desired||1,drainSeconds:30,definitionId:'',queues:''})
 const runtimeEdit=runtime && ['worker-scale','worker-enable','scheduler-enable'].includes(verb)
-const timer = model.timer
 // Saved commands run before a new version goes online. The list stays on screen
 // while the server reviews another choice.
 const omit = ref([])
@@ -126,15 +124,11 @@ async function leaveOut() {
   }
   await again()
 }
-// A new schedule starts empty. A suggested time is easy to save by mistake
-// after changing only the minutes.
-const daily=ref(timer?.old?.daily || '')
-const remote=ref(!!timer?.old?.offsite)
 const archive = model.archive
 const verifyOnly = archive && verb.endsWith('-verify')
 // Only the server knows what a review asks for.
 const asks = computed(() => review.value ? needs(review.value.requires) : null)
-const editable = (timer && !timer.remove) || runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
+const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
@@ -168,7 +162,6 @@ const advice = {
 }
 const input = computed(() => {
   const f=fields.value
-  if (timer) return timer.remove ? {} : {daily:daily.value,mode:remote.value?'offsite':'local'}
   if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
   switch (action) {
     case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
@@ -214,8 +207,6 @@ const php = computed(() => {
 })
 const facts = computed(() => {
   const p = review.value
-  if (timer) return [['Scope',timer.server?'Entire server':site.name],['Current',p.priorDaily ? p.priorDaily+' UTC · '+(p.priorOffsite?'Local + off-site':'Local'):'No schedule'],['After confirmation', timer.remove?'Disabled':selection.daily+' UTC · '+(selection.mode==='local'?'Local':'Local + off-site')],
-    ...(timer.remove ? [] : [['Next daily run',nextDaily(selection.daily)]])]
   if (archive) return [['Scope',archive.server?'Entire server':site.name],['Archive',selection.archiveId],['Destination',verifyOnly || selection.mode==='local'?'Local':'Configured off-site collection']].filter(([,v])=>v)
   if (runtime) return [
     ['Environment',stage?'Staging':'Production'],
@@ -285,7 +276,7 @@ async function submit() {
     if (!p) {
       selection = input.value
       const result = await model.send(verb, site.id, signal, selection)
-      if ((timer?.server || archive?.server) && !validID(result?.serverId)) throw new Failure()
+      if (archive?.server && !validID(result?.serverId)) throw new Failure()
       if (result?.action !== verb || result.domain !== site.name || result.revision !== site.rev ||
           (clone && result.stageDomain !== selection.stageDomain) ||
           !/^[a-f0-9]{64}$/.test(result.planDigest) || !needs(result.requires) || typeof result.publish !== 'boolean' ||
@@ -335,7 +326,7 @@ async function submit() {
       ...(asks.value?.domain && { typedDomain: domain.value }),
       ...(p.publish && { publish: true }) }
     if (asks.value?.password && !uncertain.value) {
-      const target = (archive?.server || timer?.server) ? p.serverId : site.id
+      const target = archive?.server ? p.serverId : site.id
       const verify = model.send('reauth', target, signal, { environmentId: target, operation: verb, planDigest: p.planDigest, password: password.value }, key)
       password.value = ''
       await verify
@@ -349,7 +340,7 @@ async function submit() {
       ...(files.value==='Private copy' ? ['Uploads are still empty. Stop production before copying.'] : []),
       ...(lifetime.value!=='Manual' ? ['Retirement is still manual. Choose '+lifetime.value+' to enroll.'] : [])
     ].join(' ')
-    if (given) model.dropFiles()
+    if (given || model.image && selection.digest === model.image) model.dropFiles()
     model.accepted(result.jobId, undefined, processTarget)
   } catch (e) {
     if (signal.aborted) return
@@ -385,7 +376,7 @@ onMounted(async () => {
     origins.value = sources.origins.map(o => o.url)
     sourcesReady.value = true
     if (action === 'launch') {
-      if (stage && site.container && !site.rev) value.value = site.sourceDigest || ''
+      if (stage && site.container) value.value = site.rev ? model.image || '' : site.sourceDigest || ''
       if (site.container && !approved.value) problem.value = 'Approve a repository first.'
       if (!site.container && !origins.value.length) problem.value = 'Approve an origin first.'
     }
@@ -398,29 +389,11 @@ onUnmounted(() => { password.value = ''; controller.abort() })
 <template>
   <form class="applicationFlow deployFlow" @submit.prevent="submit" autocomplete="off">
     <div class="reviewBody">
-    <div class="registrationDomain">{{ (archive?.server || timer?.server) ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
+    <div class="registrationDomain">{{ archive?.server ? 'Whole server' : stage ? 'Staging' : 'Production' }}<strong>{{ site.name }}</strong></div>
     <p v-if="policy && !manual" class="caution">Turning the dashboard off, resetting your password or revoking access stops the timer. A failed or cancelled change stops the previous timer too. Deployments and promotion keep the same deadline.</p>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
     <p v-if="archive && !verifyOnly && (verb!=='host-backup' || model.offsite)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
-    <template v-if="timer">
-      <p v-if="timer.remove">Disable the timer and keep its files, archives and any backup already running.</p>
-      <template v-else>
-        <p>Daily in UTC. Saving may start a missed backup immediately, even while dispatch is paused. Missed runs can also start when the server comes back online.</p>
-        <template v-if="!review">
-          <label>Daily time (UTC)<UInput type="time" v-model="daily" required class="controlField" />
-            <small v-if="timer.old">Saved time {{ timer.old.daily }} UTC</small>
-            <small v-if="daily">Next daily run {{ nextDaily(daily) }}</small>
-          </label>
-          <UCheckbox class="choice" v-model="remote" label="Also send to the configured off-site collection" />
-        </template>
-        <p v-if="remote" class="caution">{{ transferNote }} Each run follows the destination configured at that time.</p>
-      </template>
-      <p v-if="timer.old">Installed {{ timer.old.installed?'yes':'no' }} · Enabled {{ timer.old.enabled?'yes':'no' }} · Active {{ timer.old.active?'yes':'no' }}</p>
-      <p v-if="timer.old?.lastFailed" class="caution">Last run failed. Check the backup service journal.</p>
-      <p v-if="timer.old?.next">Next run {{ timer.old.next }}</p>
-      <p v-if="timer.old?.last">Last attempt {{ timer.old.last }}</p>
-    </template>
     <template v-if="!review && !listed">
       <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>

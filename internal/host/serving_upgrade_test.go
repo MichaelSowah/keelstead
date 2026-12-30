@@ -57,7 +57,7 @@ func TestServingInventoryGoesOn(t *testing.T) {
 
 	routes := &routeLab{testRoutes: x.router.(*testRoutes)}
 	x.router = routes
-	rules := site.NewRouting()
+	rules := site.NewRouting(false)
 	rules.Redirects = []site.Redirect{{From: "/old", To: "/new", Code: 301}}
 	_, err := routes.apply(t, x.SiteManager, stageSource, routeEdit{operation: "site.routing", route: &site.Route{Rules: rules}})
 	must(t, err)

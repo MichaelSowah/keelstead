@@ -69,9 +69,9 @@ func TestRoutingRequests(t *testing.T) {
 // repeats what was typed.
 func TestRoutingReplies(t *testing.T) {
 	row := 0
-	for code, want := range map[string]int{"rule_health": 400, "rule_overlap": 400, "rule_loop": 400, "not_connected": 400, "invalid": 400,
+	for code, want := range map[string]int{"rule_health": 400, "rule_overlap": 400, "rule_loop": 400, "not_connected": 400, "https_required": 400, "upgrade_required": 409, "page_outdated": 409, "invalid": 400,
 		"routing_too_large": 413, "draft_changed": 409, "needs_32": 409, "route_failed": 409} {
-		answer := Response{Code: code, ID: "one", Problem: &RoutingProblem{Code: code, Area: "rules", Row: &row, Field: "path"}}
+		answer := Response{Code: code, ID: "one", Problem: &RoutingProblem{Code: code, Area: "rules", Row: &row, Field: "path", Command: "keelstead"}}
 		// As it comes over the socket.
 		raw, _ := json.Marshal(answer)
 		answer = Response{}
@@ -79,7 +79,7 @@ func TestRoutingReplies(t *testing.T) {
 		w := setupPost("environments/"+routingSite+"/routing/draft", "", []byte(`{"number":0,"document":{}}`), func(*Request) Response { return answer })
 		var got map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &got)
-		if w.Code != want || !reflect.DeepEqual(got, map[string]any{"code": code, "requestId": "one", "area": "rules", "row": 0.0, "field": "path"}) {
+		if w.Code != want || !reflect.DeepEqual(got, map[string]any{"code": code, "requestId": "one", "area": "rules", "row": 0.0, "field": "path", "command": "keelstead"}) {
 			t.Error(code, w.Code, got)
 		}
 	}

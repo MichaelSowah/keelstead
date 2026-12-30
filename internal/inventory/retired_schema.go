@@ -24,6 +24,12 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"visitor_names":       {35, "delete", "site_id=sites.id", site},
+		"sftp_accounts":       {35, "delete", "site_id=sites.id", site},
+		"backup_schedules":    {35, "delete", "site_id=sites.id", site},
+		"trash":               {35, "delete", "site_id=sites.id", site},
+		"cloudflare_networks": {35, "keep", "", ""},
+		"purge_extras":        {35, "block", "operation_id=purge_intents.id", ""},
 		"ci_keys":             {34, "delete", "site_id=sites.id", site},
 		"ci_commands":         {34, "delete", "site_id=sites.id", site},
 		"ci_files":            {34, "delete", "site_id=sites.id job_id=candidates.job_id", site},
@@ -143,6 +149,9 @@ func retirementSchema(ctx context.Context, r inspect.Reader, version int) ([]str
 	var broken bool
 	if err = r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil || broken {
 		return nil, errors.New("inventory foreign key check failed")
+	}
+	if err = CheckVisitors(ctx, r, version); err != nil {
+		return nil, err
 	}
 	return tables, nil
 }

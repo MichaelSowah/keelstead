@@ -36,16 +36,6 @@ export function schedulerDrainAdvice(operation: string, result: string) {
   if (result !== 'scheduler_drain_pending' && !(operation === 'scheduler-disable' && result === 'drain_pending')) return ''
   return 'Wait for tasks to finish, then run keelstead site reconcile. For a stuck Laravel task, use keelstead site scheduler DOMAIN --force --check only as a last resort. Forced removal can lose work.'
 }
-// The operator reviews an hour they may have mistyped, so say how far away it is.
-export function nextDaily(daily: string, now = Date.now()) {
-  const [hour, minute] = daily.split(':').map(Number)
-  const next = new Date(now)
-  next.setUTCHours(hour, minute, 0, 0)
-  if (next.getTime() <= now) next.setUTCDate(next.getUTCDate() + 1)
-  const mins = Math.ceil((next.getTime() - now) / 60000)
-  const wait = [Math.floor(mins / 60) && Math.floor(mins / 60) + ' h', mins % 60 && mins % 60 + ' min'].filter(Boolean).join(' ')
-  return next.toISOString().slice(0, 16).replace('T', ' ') + ' UTC · in ' + wait
-}
 const noAnswer = (f: JobFailure) => 'No answer' + (f.port ? ' on port ' + f.port : '') + ' at ' + (f.healthPath || '/') + '.'
 // Why a promotion stopped after its migration. The sentences of other screens
 // can say that nothing was changed, so only these are used here.
@@ -116,8 +106,8 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (result === 'credential_exists') return 'A credential for this registry and owner is already saved. Replace it instead.'
   if (result === 'image_private') return 'This image is private, or its name is wrong.' + (registry ? ' Add a credential for ' + registry + '.' : '')
   if (result === 'registry_unreachable') return 'The registry could not be reached. Nothing was saved. Try again.'
-  if (result === 'two_factor_required') return 'Private images need two-factor login. Turn it on, then try again.'
-  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=31'
+  if (result === 'two_factor_required') return 'This was refused by an earlier version because two-factor login was off. Try again.'
+  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=35'
   if (result === 'restart_failed') return 'The site could not restart with the new settings. Check the site before trying again.'
   if (result === 'readiness_failed') return failure?.healthPath ? noAnswer(failure) : 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
@@ -162,6 +152,9 @@ export function age(value: string | null, now: number) {
 }
 // Job names follow the Refined preview.
 const operations: Record<string, string> = {
+  'protection-save': 'Change site protection',
+  'cloudflare-accept': 'Use new Cloudflare networks',
+  'cache-save': 'Save cache policy',
   'ci-allow': 'Allow CI key',
   'ci-commands-on': 'Let CI run data commands',
   'credential-add': 'Add registry credential',
@@ -187,6 +180,9 @@ const operations: Record<string, string> = {
   'cron-remove': 'Remove cron job',
   'cron-pause': 'Turn off cron job',
   'cron-resume': 'Turn on cron job',
+  'sftp-add': 'Add SFTP account',
+  'sftp-key': 'Replace SFTP key',
+  'sftp-on': 'Turn on SFTP account',
   'worker-save': 'Save worker group',
   'worker-scale': 'Scale workers',
   'worker-disable': 'Disable worker group',
@@ -276,6 +272,26 @@ const auditActions: Record<string, string> = {
   'ci.install': 'CI key installed',
   'ci.remove': 'CI key removed from the server',
   'ci.key': 'CI key made on the server',
+  'backup.deleted': 'Old backup deleted by its schedule',
+  'cache.purge': 'Cache purged',
+  'sftp.edit': 'SFTP account changed',
+  'sftp.off': 'SFTP account turned off',
+  'sftp.remove': 'SFTP account removed',
+  'disk.create': 'File or folder created',
+  'disk.rename': 'File or folder renamed',
+  'disk.mode': 'File permissions changed',
+  'disk.move': 'Files moved',
+  'disk.copy': 'Files copied',
+  'disk.compress': 'Files compressed',
+  'disk.extract': 'ZIP extracted',
+  'disk.trash': 'Files moved to trash',
+  'disk.restore': 'Files restored from trash',
+  'disk.delete': 'Files deleted for good',
+  'disk.empty': 'Trash emptied',
+  'disk.upload': 'File upload started',
+  'disk.open': 'Text of a file opened',
+  'disk.download': 'File download started',
+  ...Object.fromEntries(Object.entries({ all: 'All logs', application: 'Application logs', access: 'Access logs', errors: 'Error logs', caddy: 'Caddy logs', worker: 'Worker logs', cron: 'Logs of cron jobs' }).map(([source, name]) => ['logs-export.' + source, name + ' exported'])),
   ...Object.fromEntries(deploymentActions.flatMap(op => [
     [op + '.accepted', jobName({ operation: op, scope: 'site' }) + ' requested'],
     [op + '.transition', jobName({ operation: op, scope: 'site' }) + ' status changed']

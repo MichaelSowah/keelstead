@@ -15,7 +15,12 @@ import { sitePhpSettings } from './phpSettings.js'
 import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
+import { cloudflareNetworks, siteProtection } from './protection.js'
 import { siteRouting } from './routing.js'
+import { siteSftp } from './sftp.js'
+import { serverSchedule, siteSchedule } from './schedules.js'
+import { siteCache } from './cache.js'
+import { siteLogs } from './logs.js'
 import { followJob, lost } from './updates.js'
 import { siteWorker } from './worker.js'
 
@@ -47,14 +52,18 @@ export function siteOps({ s, c, curr }) {
     uses.set(state, mine)
     return () => uses.get(state) === mine
   }
+  // A change of the whole server has no site.
+  const here = (site) => site.id ? s.sid === site.id : s.area === 'server'
   // One change of one part. It is reviewed, sent once and followed here. The
   // same form after a lost answer repeats that request, never a new one.
   async function change(site, state, { action, selection = {}, password = '', accept = () => true, body = () => ({}), done, failed, waits = done, send = c.applicationRequest }) {
     if (state.busy) return
     const name = site.id + '/' + action
-    const input = JSON.stringify(selection)
+    // Passwords of visitors are sent once and kept nowhere, so a change with
+    // some of them is never the same as the one before.
+    const input = selection.passwords ? crypto.randomUUID() : JSON.stringify(selection)
     if (!open[name]?.ask.uncertain || open[name].input !== input) {
-      const asked = { id: site.id, action, selection, password,
+      const asked = { id: site.id, action, selection, password, ...(site.confirmAt && { target: site.confirmAt }),
         accept: (plan) => plan.action === action && plan.domain === site.name && (site.rev === undefined || plan.revision === site.rev) && accept(plan),
         body: (plan) => ({ ...selection, ...body(plan), expectedRevision: plan.revision, planDigest: plan.planDigest }) }
       open[name] = { input, asked, ask: reviewed(send, asked) }
@@ -65,7 +74,7 @@ export function siteOps({ s, c, curr }) {
     Object.assign(state, { busy: true, error: '', done: '' })
     let accepted = false
     const mine = use(state)
-    const fail = (code, text) => { if (mine()) state.error = failed ? failed(code, text) : text }
+    const fail = (code, text, e) => { if (mine()) state.error = failed ? failed(code, text, e) : text }
     try {
       const { jobId } = await programs.of(site.id).hold(() => ask.run(flight.signal))
       accepted = true
@@ -81,7 +90,7 @@ export function siteOps({ s, c, curr }) {
       if (job.state === 'failed') fail(job.resultCode, jobResult('failed', job.resultCode, action, job))
       else if (job.state === 'cancelled') fail('cancelled', 'Cancelled. Nothing was changed.')
       else if (job.state !== 'succeeded') fail('review', 'Keelstead could not confirm the result. Check this change in Activity before trying again.')
-      if (s.sid === site.id) await c.refresh()
+      if (here(site)) await c.refresh()
       return job.state === 'succeeded'
     } catch (e) {
       if (flight.signal.aborted) return
@@ -89,12 +98,13 @@ export function siteOps({ s, c, curr }) {
       else if (ask.uncertain) fail('lost', lost)
       else {
         fail(e.code, e.code === 'review_required' ? 'This change needs the operator password. Try again.' : refusal(e, action), e)
-        if (e.code === 'stale_plan' && s.sid === site.id) await c.refresh()
+        if (e.code === 'stale_plan' && here(site)) await c.refresh()
       }
       return false
     } finally {
       // Only the password check needed it, and that has happened or never will.
       asked.password = ''
+      if (selection.passwords) { asked.selection = {}; delete open[name] }
       gone.delete(flight)
       if (!flight.signal.aborted && mine()) state.busy = false
     }
@@ -116,7 +126,10 @@ export function siteOps({ s, c, curr }) {
     } finally { gone.delete(flight) }
   }
   const tools = { s, c, curr, change, use, read, programs }
-  const parts = { ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools) }
+  const logs = siteLogs(tools)
+  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), ...siteProtection(tools) }
+  serverSchedule(tools)
+  cloudflareNetworks(tools)
 
   watch(() => s.login, (login) => {
     if (!login) return
@@ -164,5 +177,5 @@ export function siteOps({ s, c, curr }) {
       if (x && last.job === job.id) last.result = x.id === job.id ? commandResult(x) : null
     } catch { last.job = '' }
   }, { immediate: true })
-  return { change }
+  return { change, olderLogs: () => logs.older() }
 }

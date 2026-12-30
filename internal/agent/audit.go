@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -65,11 +66,17 @@ func record(ctx context.Context, db executor, actor, event, id string) error {
 	return err
 }
 
-// Event records a change that root made in the terminal. fingerprint names the
-// key of CI that it is about. See auditRow.name.
-func (a *Admin) Event(ctx context.Context, event, target, fingerprint string) error {
-	_, err := a.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,?,?,?,'success')", localActor, event, target, fingerprint)
+// Event records what root did in the terminal, or a scheduled backup. about names
+// the key of CI or the backup that it is about. See auditRow.name.
+func (a *Admin) Event(ctx context.Context, event, target, about string) error {
+	_, err := a.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,?,?,?,'success')", localActor, event, target, about)
 	return err
+}
+
+// HasEvent reports an entry of Event.
+func (a *Admin) HasEvent(ctx context.Context, event, about string) (found bool, err error) {
+	err = a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit WHERE actor=? AND event=? AND request=?)", localActor, event, about).Scan(&found)
+	return
 }
 
 func denialAt(ctx context.Context, db executor, reason string, now time.Time) error {
@@ -91,13 +98,26 @@ type auditRow struct {
 	Count    int    `json:"count,omitempty"`
 	// Fingerprint names a key of CI, as the page shows it.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Backup is the one that a schedule deleted.
+	Backup string `json:"backup,omitempty"`
+	// Account names an SFTP account.
+	Account string `json:"account,omitempty"`
 }
 
-// name takes the key out of the column for the request. Entries about a key of
-// CI keep its fingerprint there, which no ID of a request looks like.
+// sftpEntry stands before the name of an SFTP account in the column for the
+// request, so it cannot be taken for an ID.
+const sftpEntry = "sftp:"
+
+// name takes the key or the account out of the column for the request. Entries
+// about a key of CI keep its fingerprint there, which no ID of a request looks like.
 func (r *auditRow) name() {
 	if site.Fingerprint(r.Request) {
 		r.Fingerprint, r.Request = sshkeys.Display(r.Request), r.Job
+	} else if name, ok := strings.CutPrefix(r.Request, sftpEntry); ok {
+		r.Account, r.Request = name, r.Job
+	}
+	if r.Event == management.BackupDeleted {
+		r.Backup, r.Request = r.Request, r.Job
 	}
 }
 
@@ -185,8 +205,9 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 		if err = rows.Scan(&at, &seq, &actor, &e.Event, &e.Target, &e.Revision, &r.Request, &r.Job, &e.Outcome, &e.Count); err != nil {
 			return nil, err
 		}
+		r.Event = e.Event
 		r.name()
-		e.Job, e.Fingerprint = r.Request, r.Fingerprint
+		e.Job, e.Fingerprint, e.Backup, e.Account = r.Request, r.Fingerprint, r.Backup, r.Account
 		if !management.AuditEvents[e.Event] || len(out) == limit {
 			continue
 		}
@@ -204,6 +225,9 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 		}
 		if !backup.ValidID(e.Target) {
 			e.Target = ""
+		}
+		if e.Backup != "" && !backup.ValidID(e.Backup) {
+			continue
 		}
 		if !backup.ValidID(e.Job) {
 			e.Job = ""

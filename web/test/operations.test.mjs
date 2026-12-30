@@ -8,7 +8,7 @@ import { commandForm, databaseNote, finishedNote, lineError, line, words } from 
 import { failingJobs, nextRuns, reasonText, runLabel } from '../dashboard/cron.js'
 import { certificateEnd, certificateIssue, certificateIssues, domainErrors, certificateStatus } from '../dashboard/domainReview.js'
 import { routeMessage } from '../dashboard/rules.js'
-import { actionPath, auditEvents, refusalDetails, validDomain, validLogPage, validSiteItem } from '../src/api.ts'
+import { actionPath, auditEvents, refusalDetails, validDomain, validSiteItem } from '../src/api.ts'
 import { validCI } from '../src/deployments.ts'
 import { auditAction, jobName, jobResult, unnamed } from '../src/presentation.ts'
 
@@ -87,8 +87,6 @@ test('the reads accept what v0.4.4 adds and nothing malformed', () => {
   const site = { id, domain: 'a.test', state: 'public-active', lastBackupAt: null, workers: 'none', environment: 'production' }
   assert(validSiteItem({ ...site, cronFailing: ['Report'] }))
   assert(!validSiteItem({ ...site, cronFailing: 'Report' }))
-  const page = { status: 'ok', lines: [{ time: '2027-01-01T00:00:00Z', stream: 'cron', text: '[Report] done' }], nextCursor: '', truncated: false }
-  assert(validLogPage(page, 100))
   const ci = { startedAt: '2027-01-01T00:00:00Z', visibility: 'local', expectedRevision: 1, committedRevision: 2, candidateStep: 'ready', routeStep: 'complete', digest: 'sha256:' + 'a'.repeat(64) }
   assert(validCI({ environmentId: id, items: [{ ...ci, code: 'ci_skipped_commands' }, ci] }, id))
   assert(!validCI({ environmentId: id, items: [{ ...ci, code: 'x' }] }, id))

@@ -43,7 +43,7 @@ func (m Management) withPrivate(c Config) Config {
 		blocks.WriteString(privateBlock(s))
 	}
 	file := withOverlay(Config{File: c.File}, m.dashboardBlock()+blocks.String()).File
-	c.File = append([]byte(privateOptions), bytes.TrimPrefix(file, []byte(globalOptions))...)
+	c.File = append([]byte(c.globals(privateOptions)), bytes.TrimPrefix(file, []byte(c.globals(globalOptions)))...)
 	c.legacy, c.previous, c.priorAPI = nil, nil, nil
 	return c
 }

@@ -17,7 +17,7 @@ defineEmits(['action'])
       <UButton
         class="btn smallbtn"
         variant="link"
-        :disabled="!connected || !enabled || loading || busy"
+        :disabled="!connected || loading || busy"
         :title="!connected ? 'Not connected yet' : undefined"
         @click="$emit('action', 'add')"
         ><Icon name="plus" :size="15" /> Add credential</UButton
@@ -27,14 +27,6 @@ defineEmits(['action'])
     <p v-else-if="loading" role="status">Reading registry credentials…</p>
     <template v-else>
       <p v-if="error" class="red" role="alert">{{ error }}</p>
-      <div v-if="!enabled" class="banner taskGap">
-        {{
-          rows?.length
-            ? 'These credentials are locked until you turn on two-factor login.'
-            : 'Turn on two-factor login first.'
-        }}
-        <UButton variant="link" class="link" @click="$emit('action', 'enable')">Turn on</UButton>
-      </div>
       <p v-if="!rows?.length && !error" class="taskHint taskGap">No credentials. Public images need none.</p>
       <div v-if="rows?.length" class="taskTable taskGap">
         <table>
@@ -79,7 +71,7 @@ defineEmits(['action'])
                     v-for="op in ['Replace', 'Remove']"
                     class="link"
                     variant="link"
-                    :disabled="busy || (!enabled && op === 'Replace')"
+                    :disabled="busy"
                     @click="$emit('action', op.toLowerCase(), r)"
                     >{{ op }}</UButton
                   >

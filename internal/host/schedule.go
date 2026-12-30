@@ -12,33 +12,39 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
 type scheduler struct {
 	offsite bool
-	dir     string
-	ctl     func(...string) error
+	// keep is how many days its backups stay. Without it the present choice does.
+	keep *int
+	dir  string
+	ctl  func(...string) error
 }
 
 func systemTimers(out io.Writer) scheduler {
 	return scheduler{dir: "/etc/systemd/system", ctl: func(args ...string) error { return system(out, "/usr/bin/systemctl", args...) }}
 }
 
-func (m SiteManager) ScheduleBackup(domain, daily string, offsite bool, out io.Writer) (string, error) {
+// ScheduleBackup takes a calendar, see ScheduleSettings.Calendar. Without keep
+// the backups stay as long as before.
+func (m SiteManager) ScheduleBackup(domain, calendar string, keep *int, offsite bool, out io.Writer) (string, management.ScheduleSettings, error) {
 	t := systemTimers(out)
-	t.offsite = offsite
-	return m.schedule(domain, daily, t)
+	t.offsite, t.keep = offsite, keep
+	return m.schedule(domain, calendar, t)
 }
 func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 	if !backup.ValidID(id) {
 		return errors.New("invalid schedule ID")
 	}
-	return m.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+	return m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 		if e := m.checkTimerReservation(id); e != nil {
 			return e
 		}
@@ -49,18 +55,28 @@ func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
 		if id == target {
 			return errors.New("schedule reserved by interrupted purge")
 		}
-		return systemTimers(out).disable(id)
+		return m.unschedule(db, h, id, systemTimers(out))
 	})
 }
 
-var clockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-
-func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error) {
-	if !clockTime.MatchString(daily) {
-		return "", errors.New("use --daily=HH:MM in UTC")
+// unschedule turns the timer off before it forgets the schedule.
+func (m SiteManager) unschedule(db *inventory.Store, h inventory.Server, id string, t scheduler) error {
+	if e := t.disable(id); e != nil {
+		return e
 	}
-	var id string
-	err := m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
+	if id == h.ID {
+		id = ""
+	}
+	return db.RemoveBackupSchedule(id)
+}
+
+func (m SiteManager) schedule(domain, calendar string, t scheduler) (id string, set management.ScheduleSettings, err error) {
+	set, ok := management.ReadCalendar(calendar)
+	if !ok {
+		return "", set, errors.New("use --hourly=MM, --daily=HH:MM or --weekly=DAY@HH:MM in UTC")
+	}
+	set.Enabled = true
+	err = m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
 		if t.offsite {
 			if _, err := m.host.remote(); err != nil {
 				return err
@@ -86,24 +102,87 @@ func (m SiteManager) schedule(domain, daily string, t scheduler) (string, error)
 		if e := m.checkTimerReservation(id); e != nil {
 			return e
 		}
-		return t.install(id, h.ID, scope, daily)
+		return m.installSchedule(db, h, id, scope, &set, t)
 	})
-	return id, err
+	return id, set, err
 }
 
-func timerFile(daily string) []byte {
+func (m SiteManager) installSchedule(db *inventory.Store, h inventory.Server, id, scope string, set *management.ScheduleSettings, t scheduler) error {
+	key := rowSite(scope)
+	row, facts, err := m.scheduleFacts(context.Background(), db, h, key)
+	if err != nil {
+		return err
+	}
+	set.Retention = row.Keep
+	if t.keep != nil {
+		set.Retention = *t.keep
+	}
+	if !set.Valid() {
+		if set.Frequency == management.Weekly {
+			return errors.New("a weekly schedule keeps its backups for 14, 30 or 90 days, or use --keep=manual")
+		}
+		return errors.New("a schedule keeps its backups for 7, 14, 30 or 90 days, or use --keep=manual")
+	}
+	if _, err = checkSchedule(row, facts, *set); err != nil {
+		return err
+	}
+	disk, err := timerTarget{h.ID, id, scope, t.dir}.disk()
+	same := err == nil && disk.Enabled && disk.Daily == set.Calendar() && disk.Offsite == t.offsite
+	// Only another retention does not touch the timer, so no missed run starts.
+	if !same || set.Retention == row.Keep {
+		if err = t.install(id, h.ID, scope, set.Calendar()); err != nil {
+			return err
+		}
+	}
+	return saveScheduleRow(db, key, set.Calendar(), *set)
+}
+
+// systemTime is the calendar as systemd writes it. The text of a daily one is
+// the same as in every version before.
+func systemTime(calendar string) string {
+	if day, clock, weekly := strings.Cut(calendar, " "); weekly {
+		return day + " *-*-* " + clock + ":00 UTC"
+	}
+	return "*-*-* " + calendar + ":00 UTC"
+}
+
+// timerFile takes a calendar. See ScheduleSettings.Calendar.
+func timerFile(calendar string) []byte {
+	kind := management.Daily
+	if s, ok := management.ReadCalendar(calendar); ok {
+		kind = s.Frequency
+	}
 	return fmt.Appendf(nil, `[Unit]
-Description=Keelstead daily backup
+Description=Keelstead %s backup
 
 [Timer]
-OnCalendar=*-*-* %s:00 UTC
+OnCalendar=%s
 Persistent=true
 AccuracySec=1s
 
 [Install]
 WantedBy=timers.target
-`, daily)
+`, strings.ToLower(kind), systemTime(calendar))
 }
+
+// timerCalendar reads a timer that Keelstead wrote. It is empty for any other
+// file, also for one with a single different byte.
+func timerCalendar(file []byte) string {
+	found := calendarInUnit.FindSubmatch(file)
+	if found == nil {
+		return ""
+	}
+	calendar := string(found[2])
+	if len(found[1]) > 0 {
+		calendar = string(found[1]) + " " + calendar
+	}
+	if _, ok := management.ReadCalendar(calendar); !ok || !bytes.Equal(timerFile(calendar), file) {
+		return ""
+	}
+	return calendar
+}
+
+var calendarInUnit = regexp.MustCompile(`(?m)^OnCalendar=(?:([A-Z][a-z]{2}) )?\*-\*-\* ([0-9*]+:[0-9]{2}):00 UTC$`)
 
 func serviceFile(server, scope string, offsite bool) []byte {
 	if offsite {
@@ -140,14 +219,11 @@ func (t scheduler) existing(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	daily := clockTimeInUnit.Find(b)
-	if !clockTime.Match(daily) || !bytes.Equal(timerFile(string(daily)), b) {
+	if timerCalendar(b) == "" {
 		return nil, errors.New("unrecognized backup timer")
 	}
 	return b, managedFile(path, b)
 }
-
-var clockTimeInUnit = regexp.MustCompile(`[0-9]{2}:[0-9]{2}`)
 
 func (t scheduler) install(id, server, scope, daily string) error {
 	path := t.timer(id)
@@ -198,6 +274,7 @@ func (m SiteManager) ScheduledBackup(ctx context.Context, server, scope, version
 	}
 	ctx, cancel := context.WithTimeout(ctx, budgets(ctx).timerTotal)
 	defer cancel()
+	ctx = context.WithValue(ctx, scheduleKey{}, new(string))
 	run := func() (Receipt, error) {
 		return m.backup(standalone(ctx, nightlyCopy), "", version, server, scope)
 	}

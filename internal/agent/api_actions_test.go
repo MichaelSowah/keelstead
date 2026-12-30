@@ -27,6 +27,7 @@ type actionFixture struct {
 	open    map[string]bool
 	openErr error
 	empty   bool
+	loosens []string
 	image   func(context.Context, string) (management.ImageLookup, error)
 }
 

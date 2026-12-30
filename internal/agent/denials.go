@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -26,18 +27,21 @@ type denialBuffer struct {
 }
 
 func denialReason(reason string) string {
-	if site.FolderCode(reason) {
+	if site.FolderCode(reason) || management.DiskRefusal(reason) {
 		return reason
 	}
 	switch reason {
 	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "not_ready", "prepared_changed",
 		"upload_limit", "piece_order", "wrong_size", "wrong_sum", "too_large", "disk_full", "check_limit", "check_running", "lock_missing", "helper_missing", "commit_not_on_branch":
 		return reason
-	case "credential_refused", "credential_exists":
+	case "credential_refused", "credential_exists", "backup_list_full":
 		return reason
-	case "draft_changed", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "routing_too_large":
+	case "draft_changed", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "page_outdated", "routing_too_large", "names_required", "password_missing", "cloudflare_current", "command_missing", "logs_slow", "export_incomplete", "export_too_large":
 		return reason
-	case "two_factor_denied", "code_throttled", "two_factor_required", "two_factor_on", "two_factor_off", "code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "credentials_stored", "upgrade_required", "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "dns_missing", "dns_unavailable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
+	// Nothing sends these two since v0.4.7. The dashboard still has a text for them.
+	case "two_factor_required", "credentials_stored":
+		return reason
+	case "two_factor_denied", "code_throttled", "two_factor_on", "two_factor_off", "code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "upgrade_required", "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "dns_missing", "dns_unavailable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 		"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage",
 		"needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "not_online", "not_running", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 		return reason

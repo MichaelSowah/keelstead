@@ -124,17 +124,27 @@ export function createModel(source) {
     s.notice = message
     timer = setTimeout(() => (s.notice = ''), 3600)
   }
+  // A text of a site that is not saved. It outlives a change of the page.
+  const unsaved = () => {
+    const m = modal.value
+    return m?.kind === 'inspect' && m.editing && (m.sending || m.file.body !== m.values.content || m.draft != null)
+  }
   function closePanel() {
     const m = modal.value
-    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
-    if (m?.kind === 'inspect' && m.editing && m.file.body !== m.values.content) {
+    if (['application', 'deployment','inspect'].includes(m?.kind) && m.sending) return
+    if (m?.kind==='conflict') return m.choose('Skip',false)
+    if (unsaved()) {
       m.exit = true
       return
     }
     dismiss()
   }
+  // Leaving the page answers the question about a file that exists as well, or
+  // the files after it would never be sent.
   function dismiss() {
+    const m = modal.value
     modal.value = null
+    if (m?.kind === 'conflict') m.left?.()
   }
   function open(m) {
     modal.value = { values: {}, ...m }
@@ -145,9 +155,28 @@ export function createModel(source) {
   function form(title, fields, values, run, label = 'Save changes', text = '') {
     open({ title, fields: editorFields(...fields), values: snapshot(values), kind: 'form', run, label, text })
   }
-  function submit() {
+  async function saveFile(m, asCopy) {
+    if (m.sending || !m.editing || m.locked) return
+    m.sending = true
+    m.error = ''
+    m.exit = false
+    try {
+      const result = await m.save({content: m.values.content, original:m.original, asCopy})
+      if (result?.error) {
+        m.error=result.error
+        m.conflict=!!result.conflict
+      } else if (result?.saved && modal.value===m) dismiss()
+      else m.error='Could not confirm the save. Your edits are still here.'
+    } catch {
+      m.error='Could not save the file. Your edits are still here.'
+    } finally {
+      m.sending=false
+    }
+  }
+  function submit(action) {
     const m = modal.value
     if (!m) return
+    if (m.kind==='inspect') return saveFile(m,action==='copy')
     if (m.match && m.values.confirm !== m.match) {
       m.error = 'Enter ' + m.match + ' to confirm.'
       return
@@ -408,26 +437,17 @@ export function createModel(source) {
           ],
           { Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }
         )
-      if (t === 'Schedules')
-        return table(
-          'Scope|Schedule|Destination|Retention',
-          s.schedules
-            .filter((x) => (a ? a.name === x.Scope : x.Scope === 'Full server'))
-            .map((x) =>
-              row(
-                [label(x.Scope, x.Status), x.Frequency + ' · ' + x.Time, x.Destination, x.Retention],
-                act('Edit', () => scheduleBackup(a, x), '', 'scheduleBackup'),
-                s.live ? act('Remove', () => scheduleBackup(a,x,true), '', 'scheduleBackup') : del('schedule', s.schedules, x)
-              )
-            ),
-          act('New schedule', () => scheduleBackup(a), 'plus', 'scheduleBackup')
-        )
+      // BackupSchedules shows it. The number belongs to the panel.
+      if (t === 'Schedules') {
+        const m = a ? a.ops?.schedule : s.schedule
+        return table('Scope', m?.saved ? [row([m.scope])] : [])
+      }
       return table(
         'Recovery point|Created|Size|Status',
         bs.map((b) =>
           row(
             [
-              { ...label(b.name, (b.remote ? 'Off-site' : 'Local') + ' · #' + (b.short ?? b.id)), kept: t === 'Restore' ? undefined : b.kept },
+              { ...label(b.name, (b.schedule ? b.schedule+' · ' : '') + (b.remote ? 'Off-site' : 'Local') + ' · #' + (b.short ?? b.id)), kept: t === 'Restore' ? undefined : b.kept },
               when(b.age),
               b.size,
               pill(b.status ?? (b.verified ? 'Verified' : 'Pending'))
@@ -481,8 +501,8 @@ export function createModel(source) {
         s.services.filter(v=>!(v.name==='MySQL' && s.flow?.mysqlMissing)).map((v) =>
           row(
             [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
-            v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
-            act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
+            !['Redis','Varnish'].includes(v.name) && v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
+            ['Redis','Varnish'].includes(v.name)?act('Not connected yet',null,'','externalCache'):act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
           )
         ),
         act(
@@ -1020,6 +1040,7 @@ export function createModel(source) {
   }
   const fsUI = reactive({
     picking: false,
+    limit: 200,
     dir: 1,
     query: '',
     checked: [],
@@ -1137,10 +1158,10 @@ export function createModel(source) {
 
 
   function notConnected() {}
-  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
+  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, scheduleBackup, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
   const off = (name) => {
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
     return name in provided ? {} : { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' }

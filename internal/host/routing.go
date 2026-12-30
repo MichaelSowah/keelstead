@@ -53,6 +53,10 @@ type siteRouting struct {
 	code   int
 	active management.RoutingDocument
 	ready  bool
+	// upgrade is the command to run before the settings of v0.4.7 can be saved.
+	upgrade string
+	// names may enter with a password.
+	names []inventory.Visitor
 }
 
 func readRouting(db *inventory.Store, s site.Site) (r siteRouting, err error) {
@@ -60,10 +64,20 @@ func readRouting(db *inventory.Store, s site.Site) (r siteRouting, err error) {
 	if r.ready, err = db.RoutingReady(); err != nil {
 		return r, err
 	}
+	if newest, err := db.ProtectionReady(); err != nil {
+		return r, err
+	} else if !newest {
+		if r.upgrade, err = db.NextStep(); err != nil {
+			return r, err
+		}
+	}
 	if r.sites, err = db.Sites(); err != nil {
 		return r, err
 	}
 	if r.code, err = db.RedirectCode(s.ID); err != nil {
+		return r, err
+	}
+	if r.names, err = db.Visitors(s.ID); err != nil {
 		return r, err
 	}
 	r.active = management.RoutingOf(rulesOf(s.Route), r.code, s.Type)
@@ -83,9 +97,27 @@ func (r siteRouting) with(rules *site.Routing, code int) *site.Route {
 	next := site.Route{Rules: rules}
 	if now := r.site.Route; now != nil {
 		next.Names, next.Certificates = now.Names, now.Certificates
+		// The clear command belongs to the page Cache, and stays too.
+		var clear *site.ClearCommand
+		if now.Rules != nil {
+			clear = now.Rules.Clear
+		}
+		next.Rules = clearedBy(rules, clear)
 	}
 	next.Code = code
 	return next.Clean()
+}
+
+// loosened says how other settings let in visitors who are kept out now.
+func (r siteRouting) loosened(route *site.Route) []string {
+	var before, after site.Routing
+	if rules := rulesOf(r.site.Route); rules != nil {
+		before = *rules
+	}
+	if rules := rulesOf(route); rules != nil {
+		after = *rules
+	}
+	return site.Loosens(before, after)
 }
 
 // lines are the Caddyfile for reading, with other settings.
@@ -104,6 +136,16 @@ func (r siteRouting) checked(d management.RoutingDocument) (*site.Route, int, er
 	rules, code, err := d.Settings(r.site.Type, r.site.Health)
 	if err != nil {
 		return nil, 0, err
+	}
+	if err = management.Later(rules, r.upgrade); err == nil && r.upgrade != "" {
+		err = d.NeedsUpgrade(r.upgrade)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if rules.Login != nil && len(r.names) == 0 {
+		// Nobody could enter. An earlier version never brings a name back.
+		return nil, 0, &management.RoutingError{Code: "names_required", Field: "basicAuth"}
 	}
 	return r.with(rules, code), code, nil
 }
@@ -180,9 +222,10 @@ func (m SiteManager) ManagementRouting(ctx context.Context, id string) (out mana
 		}
 		if !r.ready {
 			out.Refusal = string(errNeeds32)
-			out.Upgrade, e = db.NextStep()
-			return e
+			out.Upgrade = r.upgrade
+			return nil
 		}
+		out.SettingsUpgrade = r.upgrade
 		versions, e := db.RoutingVersions(id)
 		if e != nil {
 			return e
@@ -258,6 +301,11 @@ func (m SiteManager) ManagementRoutingDraft(ctx context.Context, id string, in m
 		if e != nil {
 			return e
 		}
+		if r.upgrade == "" {
+			if e = management.CheckPage(in.Document); e != nil {
+				return e
+			}
+		}
 		if _, _, e = r.checked(d); e != nil {
 			return e
 		}
@@ -302,13 +350,14 @@ func (m SiteManager) routingPlan(ctx context.Context, db *inventory.Store, s sit
 	if err != nil {
 		return p, err
 	}
+	p.RoutingDraft, p.Changes, p.Loosens = in.RoutingDraft, change.changes, change.loosens
 	next := s
 	next.Route = change.route
 	before, after, err := renderChange(db, next)
 	if err != nil {
 		return p, err
 	}
-	p.RoutingDraft, p.Changes, p.Reload = in.RoutingDraft, change.changes, !bytes.Equal(before.File, after.File)
+	p.Reload = !bytes.Equal(before.File, after.File)
 	if p.CurrentLines, err = change.lines(s.Route); err != nil {
 		return p, err
 	}
@@ -317,7 +366,7 @@ func (m SiteManager) routingPlan(ctx context.Context, db *inventory.Store, s sit
 	}
 	if in.ReviewedPlan == "" && p.Reload {
 		// Later the file is checked again, right before it is used.
-		if err = m.tryRoute(ctx, after); err != nil {
+		if err = m.tryRoute(ctx, db, next, inventory.VisitorChange{All: true}, after); err != nil {
 			return p, err
 		}
 	}
@@ -326,26 +375,13 @@ func (m SiteManager) routingPlan(ctx context.Context, db *inventory.Store, s sit
 	return p, nil
 }
 
-func (m SiteManager) tryRoute(ctx context.Context, to routing.Config) error {
-	caddy, ok := m.router.(routeTrier)
-	if !ok {
-		return errors.New("this router cannot check a configuration")
-	}
-	ctx, cancel := context.WithTimeout(ctx, checkWait)
-	defer cancel()
-	err := caddy.Try(ctx, to)
-	if errors.Is(err, routing.ErrRejected) {
-		return routeFailed
-	}
-	return err
-}
-
 // draftedChange is a draft that can be applied.
 type draftedChange struct {
 	siteRouting
 	route   *site.Route
 	code    int
 	changes []string
+	loosens []string
 }
 
 func (m SiteManager) draftChange(db *inventory.Store, s site.Site, number int64) (c draftedChange, err error) {
@@ -369,7 +405,9 @@ func (m SiteManager) draftChange(db *inventory.Store, s site.Site, number int64)
 	if c.changes = management.RoutingChanges(c.active, d); len(c.changes) == 0 {
 		return c, draftChanged
 	}
-	c.route, c.code, err = c.checked(d)
+	if c.route, c.code, err = c.checked(d); err == nil {
+		c.loosens = c.loosened(c.route)
+	}
 	return c, err
 }
 
@@ -406,6 +444,10 @@ func (m SiteManager) applySettings(ctx context.Context, db *inventory.Store, s s
 // uncertain change took effect.
 func (m SiteManager) routingRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	err := m.applyDraft(ctx, r.Domain, r.Selection.RoutingDraft)
+	return routingResult(db, r, err)
+}
+
+func routingResult(db *inventory.Store, r agent.Request, err error) agent.Result {
 	if err == nil {
 		return agent.Result{State: agent.Success, Info: "complete"}
 	}

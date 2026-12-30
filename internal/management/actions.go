@@ -235,6 +235,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
+	if parseDisk(r, q) {
+		return SetupError{}
+	}
 	if mine, refused := parseFiles(r, q); mine {
 		return refused
 	}
@@ -272,10 +275,16 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = "preview_open"
 		} else if name == "routing/draft" {
 			verb = RoutingSaveAction
+		} else if logPaths[name] != "" {
+			verb = logPaths[name]
+		} else if name == "cache/purge" {
+			verb = CachePurge
 		} else if name == "cron/run" || name == "cron/stop" {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if ciPaths[name] != "" {
 			verb = ciPaths[name]
+		} else if sftpPaths[name] != "" {
+			verb = sftpPaths[name]
 		} else if !DeploymentAction(verb) && (verb != "rollback" || preview) {
 			return
 		}
@@ -299,7 +308,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || DirectCIAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -321,7 +330,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		limit = maxCertificateBody
 	} else if NameAction(op) || NameAction(strings.TrimSuffix(op, "_preview")) {
 		limit = 8192
-	} else if commandsAction(op) {
+	} else if commandsAction(op) || protectionAction(op) {
 		limit = MaxSetup
 	} else if tokenAction(op) {
 		limit = maxTokenBody
@@ -358,12 +367,27 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		if _, ok := LookupBody(data); !ok {
 			return
 		}
+	} else if LogAction(op) {
+		if _, field, ok := ParseLogs(op, data); !ok {
+			if field != "" {
+				refused = SetupError{Code: "invalid", Field: field}
+			}
+			return
+		}
+	} else if op == CachePurge {
+		if len(exactObject(data, &struct{}{})) != 0 || !json.Valid(data) || !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+			return
+		}
 	} else if DirectCronAction(op) {
 		if _, ok := CronTarget(data); !ok {
 			return
 		}
 	} else if DirectCIAction(op) {
 		if _, ok := ParseCI(op, data); !ok {
+			return
+		}
+	} else if DirectSFTPAction(op) {
+		if _, ok := ParseSFTP(op, data); !ok {
 			return
 		}
 	} else if op == RoutingSaveAction {
@@ -403,6 +427,16 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			}
 			if op == SaveSource+"_preview" {
 				if _, field, _ := parseSourceSave(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if op == SaveProtection+"_preview" {
+				if _, field, _ := parseProtection(true, data); field != "" {
+					refused = SetupError{Code: "invalid", Field: field}
+				}
+			}
+			if op == SaveCache+"_preview" {
+				if _, field, _ := parseCache(true, data); field != "" {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}

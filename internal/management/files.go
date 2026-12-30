@@ -226,9 +226,11 @@ type FileCheck struct {
 	Writable   []WritableFolder `json:"writableFolders"`
 	Detected   *Detected        `json:"detected,omitempty"`
 	// Start is only there for a new site, whose form has the folder to serve.
-	Start   *StartFolders `json:"startFolders,omitempty"`
-	Refusal *CheckRefusal `json:"refusal,omitempty"`
-	Changed string        `json:"changed,omitempty"`
+	Start *StartFolders `json:"startFolders,omitempty"`
+	// Directories are the folders that it can serve, "." first.
+	Directories []string      `json:"directories,omitempty"`
+	Refusal     *CheckRefusal `json:"refusal,omitempty"`
+	Changed     string        `json:"changed,omitempty"`
 }
 
 // ProjectReview is what the review of a deployment says about files. All of it

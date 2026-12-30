@@ -41,7 +41,7 @@ async function openConsole(t, { files = {}, commands = { commands: [], migration
   const curr = ref(area === 'site' ? record() : null)
   const s = reactive({ login: false, sid: area === 'site' ? shop : 0, area, page: area === 'site' ? 'Settings' : 'Services', projects: {}, sites: [{ id: shop, name: 'shop.test' }, { id: two, name: 'stage.shop.test', staging: true }] })
   const c = {
-    used: ref(0), site: ref({ id: shop }), domains: ref([]), services: ref(undefined), failures: 0, lookupFailure() { this.failures++ },
+    used: ref(0), backupList: ref(), serverBackups: ref(), site: ref({ id: shop }), domains: ref([]), services: ref(undefined), failures: 0, lookupFailure() { this.failures++ },
     async refresh() { curr.value = record(api.job.state === 'succeeded' ? 8 : 7) },
     async filesRequest(action, id, signal, body) {
       api.asked.push([action, structuredClone(JSON.parse(JSON.stringify(body)))])

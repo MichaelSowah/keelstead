@@ -87,10 +87,15 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	token := management.CarriesToken(op)
 	held := op == management.InstallCertificate || management.EntersToken(op)
-	drafts := op == "env-set" || setup || token || held
+	protection := op == management.SaveProtection
+	drafts := op == "env-set" || setup || token || held || protection
 	if drafts {
 		if preview {
 			in.Draft = uuid.NewString()
+			if in.Logins, err = hashPasswords(in.Passwords); err != nil {
+				return empty, err
+			}
+			in.Passwords = nil
 			if op == "setup" {
 				if in.Setup.Access == "private" && !a.offered(d, in.Setup.Domain) {
 					return a.deny(ctx, "address_expired"), nil
@@ -119,6 +124,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				return a.deny(ctx, "draft_expired"), nil
 			}
 			in.Value, in.Setup, in.Token = review.draft.value, review.draft.setup, review.draft.token
+			in.Logins = review.draft.logins
 			in.Certificate, in.Secret = draft.certificate, draft.secret
 		}
 	}
@@ -141,7 +147,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		in.Expected = p.Revision
 		p.Draft = in.Draft
 	}
-	if token || held {
+	if token || held || protection {
 		p.Draft = in.Draft
 	}
 	p.Requires = management.Requires(p)
@@ -154,8 +160,6 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			p.Requires = append(p.Requires, "code")
 		}
 	}
-	// The host names a login that this work would use. Removing one uses none.
-	private := token || management.EntersToken(op) || p.Credential != nil && !management.CredentialAction(op)
 	current, _, e := a.authenticated(ctx, d, false)
 	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
@@ -176,16 +180,11 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case !preview && management.Refused(p) != "":
 		refusal = management.Refused(p)
 	case preview:
-		if private {
-			if res, e := a.credentialRefusal(ctx, a.s.db); e != nil || res.Code != "" {
-				return res, e
-			}
-		}
 		if days := expiryDays[op]; days > 0 {
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
 		if drafts {
-			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token, draft.entered}) {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token, in.Logins, draft.entered}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
 			draft.entered = entered{} // It belongs to the review now.
@@ -200,7 +199,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	case in.Publish != p.Publish || in.Expected != p.Revision && !management.VariableAction(op) || in.Plan != p.Plan:
 		refusal = "stale_plan"
 	}
-	if refusal == "upgrade_required" {
+	if refusal == "upgrade_required" && management.ProblemOf(err) == nil {
 		res := a.upgradeRequired(ctx)
 		res.Field = field
 		return res, nil
@@ -227,7 +226,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		return empty, errors.New("dispatcher busy")
 	}
 	defer q.mu.Unlock()
-	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal, private)
+	res, err := a.acceptAction(ctx, r, d, stamp, input, b, open, p.Requires, refusal)
 	if err == nil && res.Code == "accepted" {
 		// This answer is the only one that ever has it.
 		res.Submission.Password = in.Selection.Password
@@ -273,6 +272,7 @@ type reviewDraft struct {
 	value     *string
 	setup     *management.Setup
 	token     *string
+	logins    []management.VisitorLogin
 	entered
 }
 

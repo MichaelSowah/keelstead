@@ -13,6 +13,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/sitefiles"
 )
 
 func main() {
@@ -25,6 +26,13 @@ func main() {
 
 	if len(os.Args) == 2 && os.Args[1] == "archive-helper" {
 		if archive.Serve(os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
+
+	if len(os.Args) == 2 && os.Args[1] == "files-helper" {
+		if sitefiles.Serve() != nil {
 			os.Exit(1)
 		}
 		return

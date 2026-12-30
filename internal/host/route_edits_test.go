@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"regexp"
@@ -45,7 +46,12 @@ type routeLab struct {
 	early  []string
 	// watch sees every file that Caddy runs, and shown replaces what it presents.
 	watch func(routing.Config)
-	shown map[string]routing.Certificate
+	// protected are the files of protected sites, and loaded what Caddy read of
+	// them. A login has its name and hash.
+	protected, loaded map[string]string
+	secrets           map[string]int
+	open              error
+	shown             map[string]routing.Certificate
 }
 
 type stopped struct{}
@@ -71,7 +77,11 @@ func (r *routeLab) Install(ctx context.Context, from, to routing.Config, recover
 			r.early = append(r.early, name)
 		}
 	}
+	loads := r.reloads
 	err := r.testRoutes.Install(ctx, from, to, recovering)
+	if r.reloads != loads {
+		r.loaded = maps.Clone(r.protected)
+	}
 	if r.watch != nil && err == nil {
 		r.watch(r.file)
 	}
@@ -85,6 +95,9 @@ func (r *routeLab) Restore(ctx context.Context, from, to routing.Config, s site.
 		return err
 	}
 	err := r.testRoutes.Restore(ctx, from, to, s)
+	if err == nil {
+		r.loaded = maps.Clone(r.protected)
+	}
 	r.at("after restore")
 	return err
 }
@@ -113,10 +126,65 @@ func (r *routeLab) readable(c routing.Config) error {
 			return errors.New("Caddy cannot read a certificate")
 		}
 	}
+	for _, m := range protectedLine.FindAllSubmatch(c.File, -1) {
+		if r.protected[string(m[1])] == "" {
+			return errors.New("Caddy cannot read who may enter")
+		}
+	}
 	return nil
 }
 
 var certificateLine = regexp.MustCompile(`tls "[^"]*/([0-9a-f-]+)[.]crt"`)
+
+var protectedLine = regexp.MustCompile(`import /etc/caddy/keelstead/[.]protection/([0-9a-f-]+[.]names|cloudflare)`)
+
+func (r *routeLab) WriteProtection(p routing.Protection, changed bool) (reload bool, err error) {
+	r.at("before protection")
+	if r.protected == nil {
+		r.protected, r.secrets = map[string]string{}, map[string]int{}
+	}
+	if changed || r.secrets[p.SiteID] == 0 {
+		r.secrets[p.SiteID]++
+	}
+	write := func(name, text string) {
+		reload = reload || r.protected[name] != text
+		r.protected[name] = text
+	}
+	if len(p.Networks) > 0 {
+		write("cloudflare", fmt.Sprint(p.Networks))
+	}
+	if len(p.Logins) > 0 {
+		var text string
+		for _, v := range p.Logins {
+			text += v.Name + "=" + string(v.Hash) + " "
+		}
+		write(p.SiteID+".names", text)
+	}
+	r.at("after protection")
+	return reload, nil
+}
+
+func (r *routeLab) SweepProtection(used map[string]bool) error {
+	maps.DeleteFunc(r.protected, func(name, _ string) bool {
+		id, _, _ := strings.Cut(name, ".")
+		return name != "cloudflare" && !used[id]
+	})
+	return nil
+}
+
+func (r *routeLab) TryProtected(ctx context.Context, to routing.Config, p routing.Protection) error {
+	return nil
+}
+
+func (r *routeLab) VerifyProtection(context.Context, site.Site) error { return r.open }
+
+func (r *routeLab) Reload(context.Context) error {
+	r.at("before reload")
+	r.reloads++
+	r.loaded = maps.Clone(r.protected)
+	r.at("after reload")
+	return nil
+}
 
 func (r *routeLab) RepairCertificate(id string, p *certificate.Pair) error {
 	r.at("before repair")
@@ -202,7 +270,12 @@ func liveSite(t *testing.T, m SiteManager, domain string) site.Site {
 
 func newRouteLab(t *testing.T) (SiteManager, *routeLab, site.Site) {
 	t.Helper()
-	m, d := deploymentLabAt(t, 32)
+	return newRouteLabAt(t, 32)
+}
+
+func newRouteLabAt(t *testing.T, schema int) (SiteManager, *routeLab, site.Site) {
+	t.Helper()
+	m, d := deploymentLabAt(t, schema)
 	process := &processDocker{stageDocker: &stageDocker{testDocker: d}, owners: map[string]string{}}
 	m.connect = func() (candidateEngine, error) { return process, nil }
 	long := nameWait

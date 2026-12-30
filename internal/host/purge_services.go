@@ -202,8 +202,7 @@ func (x purgeRunner) units(ctx context.Context, p *PurgePreview, state inventory
 		}
 		data := []byte(u.Body)
 		if ext == ".timer" {
-			daily := clockTimeInUnit.Find(data)
-			if !clockTime.Match(daily) || !bytes.Equal(data, timerFile(string(daily))) {
+			if timerCalendar(data) == "" {
 				return nil, errPurgeChanged
 			}
 			p.timer = u.Body

@@ -1,4 +1,10 @@
 <script>
+import CloudflareReview from './CloudflareReview.vue'
+import TrafficRestrictions from './TrafficRestrictions.vue'
+import TrafficRules from './TrafficRules.vue'
+import SftpAccounts from './SftpAccounts.vue'
+import CachePolicy from './CachePolicy.vue'
+import BackupSchedules from './BackupSchedules.vue'
 import { useDashboard } from './context.js'
 import DashboardPanel from './DashboardPanel.vue'
 import ListPager from '../src/ListPager.vue'
@@ -20,8 +26,9 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
   setup: useDashboard,
+  computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
     liveRuntime(p) {
       return this.s.live && !this.curr?.privateRecovery && p === 'Workers'
@@ -30,6 +37,7 @@ export default {
 }
 </script>
 <template>
+  <CloudflareReview v-if="s.area==='server'&&s.page==='Security'&&s.tab==='Firewall'" :model="s.cloudflare" :sample="!s.live" @apply="s.cloudflare.apply($event)"/>
   <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow bottom">
     <strong>Two-factor login</strong>
     <span v-if="s.access" class="badge">{{s.access.enabled?'On':'Off'}}</span>
@@ -49,7 +57,7 @@ export default {
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="title==='SSH & SFTP'?curr.ops?.sftp?.rows?.length:title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length:closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -59,7 +67,7 @@ export default {
       <UButton
         variant="link"
         color="neutral"
-        v-if="p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
+        v-if="title!=='IP and bot rules' && title!=='SSH & SFTP' && !(title==='Schedules' && scheduleModel) && p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
@@ -71,7 +79,12 @@ export default {
     <p v-if="p === 'Backups' && !curr && recs.add?.attrs?.disabled && recs.add.attrs.title" class="banner" role="status">
       {{ recs.add.attrs.title }}
     </p>
-    <CiAccess v-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
+    <TrafficRestrictions v-if="curr && title==='Security'" :model="curr.ops?.traffic" :sample="!s.live" @save="curr.ops.traffic.save($event)" @routing="go('Routing',curr)"/>
+    <TrafficRules v-else-if="curr && title==='IP and bot rules'" :model="curr.ops?.trafficRules" :sample="!s.live" @save="curr.ops.trafficRules.save($event)" @remove="curr.ops.trafficRules.remove($event)"/>
+    <SftpAccounts v-else-if="curr && title==='SSH & SFTP'" :model="curr.ops?.sftp" :sample="!s.live" :generate="curr.ops?.sftp?.generate" @save="curr.ops.sftp.save($event)" @reset="curr.ops.sftp.reset()"/>
+    <CachePolicy v-else-if="curr && title==='Cache'" :model="curr.ops?.cache" :sample="!s.live" @save="curr.ops.cache.save($event)" @purge="curr.ops.cache.purge($event)" @reset="curr.ops.cache.reset()"/>
+    <BackupSchedules v-else-if="title==='Schedules' && scheduleModel" :model="scheduleModel" :sample="!s.live" @save="scheduleModel.save($event)" @reset="scheduleModel.reset()"/>
+    <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
@@ -240,9 +253,6 @@ export default {
             <dd>{{ v }}</dd>
           </div>
         </dl>
-        <UButton variant="link" color="neutral" v-if="p === 'Cache'" class="btn" @click="purge(curr)">
-          Purge cache
-        </UButton>
         <div class="row wrap taskGap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
             :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>

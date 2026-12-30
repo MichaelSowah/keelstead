@@ -144,7 +144,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "routing-apply" {
+		if op == "routing-apply" || op == "protection-save" || op == "cache-save" {
 			st, info, e := s.RoutingOutcome(id)
 			if e != nil {
 				return e
@@ -159,7 +159,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if (strings.HasPrefix(op, "credential-") || strings.HasPrefix(op, "access-")) && state == "failed" && result == "refused before changes" {
+		if (strings.HasPrefix(op, "credential-") || strings.HasPrefix(op, "access-") || op == "cloudflare-accept") && state == "failed" && result == "refused before changes" {
 			return s.finishRequest(id, state, result)
 		}
 		if op == "setup" || op == "setup-continue" {
@@ -220,7 +220,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "source-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "source-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -256,6 +256,10 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					}
 				case "ci-allow", "ci-commands-on":
 					if j.Operation == CIOperation && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "sftp-add", "sftp-key", "sftp-on":
+					if j.Operation == SFTPOperation && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
 				case "memory":

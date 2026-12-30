@@ -55,6 +55,12 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 				fmt.Fprintln(out, " ", u)
 			}
 		}
+		if len(p.Accounts) > 0 {
+			fmt.Fprintln(out, "SFTP accounts that the copy does not get, because their name is taken on this server:")
+			for _, name := range p.Accounts {
+				fmt.Fprintln(out, " ", name)
+			}
+		}
 		host.PrintKept(out, p.Kept, 0)
 		if p.NoFiles != "" {
 			fmt.Fprintf(out, "Warning: the site was stopped, so the copy gets its data but no version and no files. Afterwards deploy %s. Until then only the archive has its files, so keep it.\n", p.NoFiles)

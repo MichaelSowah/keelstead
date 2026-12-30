@@ -56,7 +56,11 @@ func (v *view) write() ([]string, error) {
 	var r site.Routing
 	if s.Route != nil && s.Route.Rules != nil {
 		r = *s.Route.Rules
+		if err := connected(r); err != nil {
+			return nil, err
+		}
 	}
+	v.errorLog()
 	serving, redirecting := s.Route.Serving(s.Domain), s.Route.Redirecting()
 	https := func(name string) string { return "https://" + v.address(name) }
 	v.blocks(serving, https, func() {
@@ -77,7 +81,17 @@ func (v *view) write() ([]string, error) {
 			if slices.Contains(redirecting, name) {
 				target = s.Domain
 			}
-			v.block(http(name), func() { v.add(1, "redir https://%s{uri} 308", target) })
+			v.block(http(name), func() {
+				if !refusesAnyone(r) {
+					v.add(1, "redir https://%s{uri} 308", target)
+					return
+				}
+				who, access := v.guard(false)
+				v.add(1, "route {")
+				v.all(2, append(who, access...))
+				v.add(2, "redir https://%s{uri} 308", target)
+				v.add(1, "}")
+			})
 		}
 		return v.lines, nil
 	}
@@ -110,7 +124,9 @@ func (v *view) address(name string) string {
 
 // leadTo is the only answer of a name that redirects to the main one.
 func (v *view) leadTo(scheme string, depth int) {
+	who, access := v.guard(false)
 	v.add(depth, "route {")
+	v.all(depth+1, append(who, access...))
 	v.add(depth+1, "redir %s://%s{uri} %d", scheme, v.address(v.site.Domain), v.site.Route.Code)
 	v.add(depth, "}")
 }
@@ -119,7 +135,7 @@ func (v *view) block(address string, body func()) {
 	if len(v.lines) > 0 {
 		v.lines = append(v.lines, "")
 	}
-	v.add(0, "%s {", address)
+	v.add(0, "%s", strings.TrimLeft(address+" {", " "))
 	body()
 	v.add(0, "}")
 }
@@ -169,11 +185,20 @@ func (v *view) certificate(name string) []string {
 }
 
 func (v *view) log(r site.Routing) {
+	name := ""
+	if r.Errors != nil {
+		name = " (site)"
+	}
 	if r.Logs == nil {
+		if r.Errors != nil {
+			v.add(1, "log (site) {")
+			v.add(2, "output discard")
+			v.add(1, "}")
+		}
 		return
 	}
 	for _, line := range []string{
-		"log {",
+		"log" + name + " {",
 		"    output file (site log) {",
 		"        mode 0640",
 		"        roll_size 10MiB",
@@ -196,6 +221,41 @@ func (v *view) log(r site.Routing) {
 	}
 }
 
+// errorLog is the part of this site in the options of the whole server.
+func (v *view) errorLog() {
+	if v.site.Route == nil || v.site.Route.Rules == nil || v.site.Route.Rules.Errors == nil {
+		return
+	}
+	v.block("", func() {
+		for line := range strings.Lines(errorBlock("(site)", "(error log)", v.site.Route.Rules.Errors.Days)) {
+			v.lines = append(v.lines, strings.TrimSuffix(line, "\n"))
+		}
+	})
+}
+
+// guard writes the rules on visitors. What only this server may know has a name
+// in its place.
+func (v *view) guard(login bool) (who, access []string) {
+	if !v.site.Route.Guarded() {
+		return nil, nil
+	}
+	return guardLines(&guard{rules: *v.site.Route.Rules, check: "(secret of this server)", names: "(names)", socket: "(passwords)", id: "(site)", networks: "(networks of Cloudflare)"}, login)
+}
+
+func (v *view) all(depth int, lines []string) {
+	for _, line := range lines {
+		v.add(depth, "%s", line)
+	}
+}
+
+func (v *view) toApplication(r site.Routing) {
+	for _, h := range r.Headers {
+		if h.On == "request" {
+			v.add(2, `request_header %s "%s"`, h.Name, h.Value)
+		}
+	}
+}
+
 func (v *view) chain(r site.Routing) {
 	if v.site.Isolated() {
 		v.add(1, "request_header X-Keelstead-Environment staging")
@@ -212,18 +272,21 @@ func (v *view) chain(r site.Routing) {
 		return
 	}
 	v.add(1, "route {")
+	who, access := v.guard(true)
+	v.all(2, who)
 	if r.MaxBody != 0 {
 		v.add(2, "request_body {")
 		v.add(3, "max_size %dMB", r.MaxBody)
 		v.add(2, "}")
 	}
+	if access == nil {
+		v.toApplication(r)
+	}
 	var toVisitor []site.Header
 	for _, h := range r.Headers {
 		if h.On == "response" {
 			toVisitor = append(toVisitor, h)
-			continue
 		}
-		v.add(2, `request_header %s "%s"`, h.Name, h.Value)
 	}
 	if r.RealIP {
 		v.add(2, "request_header X-Real-IP {client_ip}")
@@ -242,6 +305,11 @@ func (v *view) chain(r site.Routing) {
 	if r.Compression != "" {
 		v.add(2, "encode %s", map[string]string{"gzip": "gzip", "zstd": "zstd gzip"}[r.Compression])
 	}
+	if access != nil {
+		v.all(2, access)
+		v.toApplication(r)
+	}
+	v.all(2, cacheLines(v.site))
 	for _, x := range r.Redirects {
 		v.add(2, "redir %s %s %d", x.From, x.To, x.Code)
 	}
@@ -272,5 +340,8 @@ func (v *view) application(depth int, settings bool) {
 	}
 	v.add(depth, "reverse_proxy %s {", target)
 	v.add(depth+1, streamDelay)
+	if v.site.Route.Rules != nil && v.site.Route.Rules.CloudflareOnly {
+		v.add(depth+1, "header_up X-Forwarded-For {client_ip}")
+	}
 	v.add(depth, "}")
 }

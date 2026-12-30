@@ -68,6 +68,11 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
 | Archive helper socket | `/run/keelstead-archive.sock` | Root only, activates `keelstead-archive@.service`. From v0.4.5 |
+| File helper socket | `/run/keelstead-files.sock` | Root only, activates `keelstead-files@.service`. From v0.4.7 |
+| Settings of the SFTP service | `/etc/keelstead-sftp/` | Its own identity `host_key`, one file for the key of each active account in `keys/`, and the empty home of their users. Keelstead writes it, for `keelstead-sftp.service`. In no backup. From v0.4.7 |
+| What SFTP accounts see | `/run/keelstead-sftp/USERNAME/` | The folders of the site, shown with the number of the account. Gone after a restart of the server, until the agent runs. From v0.4.7 |
+| Users of SFTP accounts | `/etc/passwd`, `/etc/group` | Numbers 70000 to 79999, with the comment `Keelstead SFTP of site ID`. From v0.4.7 |
+| Trash of a site | `/srv/keelstead/sites/APPLICATION_ID/ID/trash/` | Beside its uploads, only for root. In no backup. From v0.4.7 |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |
 | Logs | `/var/log/keelstead/` | Keelstead log files |
@@ -84,6 +89,11 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Proxy bindings | `/etc/caddy/keelstead/.pins/SITE_ID/DIGEST/` | Immutable scheme, dial address and Host for an approved release |
 | Served folders | `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/FOLDER/.folder` | Empty file naming the folder one static release serves. A proxy release with files adds its bundle: `REVISION/DIGEST/FOLDER/.folder`. Present only after a site's first release with a folder or files |
 | Imported certificates | `/etc/caddy/keelstead/.certificates/ID.crt` and `ID.key` | From v0.4.4. The folder is `root:caddy` with mode `0750`, a key `0640`. Every import has a new ID. Unused files are deleted |
+| Site protection | `/etc/caddy/keelstead/.protection/` | From v0.4.7. `root:caddy`, mode `0750`, files `0640`. For each protected site the names and password hashes of its visitors and the secret of Keelstead's own checks, and `cloudflare` with the networks in use. Written again from the inventory |
+| Sign-in of visitors | `/var/lib/caddy/keelstead-login.sock` | From v0.4.7, only while a site asks for a password. Caddy compares passwords behind this socket, one at a time for each site. Mode `0600`, user `caddy` |
+| Access logs and error logs | `/var/log/caddy/keelstead-ID.log` and `keelstead-errors-ID.log` | Error logs from v0.4.7. Caddy writes and rotates them: up to 100 MiB of access logs and 30 MiB of error logs for each site. In no backup |
+| Export of logs | `/var/lib/keelstead/` | A file without a name, up to 100 MB, only while an export runs |
+| Published networks | `/run/keelstead/cloudflare.json` | What Cloudflare published at the last daily comparison |
 | Static releases | `/srv/keelstead-public/SITE_ID/DIGEST/` | `manifest.json` and the Caddy document root `public/` |
 
 Keep [encryption keys](SECURITY.md#v01-secret-storage-and-recovery) separate from the database and site files. The [recovery guide](BACKUP-RECOVERY.md#capture-a-recoverable-set) defines what to back up.

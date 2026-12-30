@@ -7,7 +7,7 @@ import { imageProblem, registryOf } from '../setup'
 const image = /^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/
 // A refusal that a registry login can settle.
 export function refusedAccess(e, text) {
-  if (!['image_private', 'credential_refused', 'two_factor_required'].includes(e.code)) return null
+  if (!['image_private', 'credential_refused'].includes(e.code)) return null
   const at = registryOf(text), used = e.details?.credential
   const registry = used?.registry || e.details?.registry || at.registry, owner = used?.owner ?? at.owner
   return { status: e.code, registry, owner, row: used || { registry, owner } }
@@ -44,8 +44,8 @@ export function imageLookup(c) {
       Object.assign(state, { about: text, access: used ? { status: 'ok', registry: used.registry, owner: used.owner, row: used } : null, problem: false, found: x, text: (x.platform || 'Found') + ' · ' + x.digest.slice(0, 19) + '…' })
       return x
     } catch (e) {
-      // Next to the image, the login says these two itself.
-      const said = ['credential_refused', 'two_factor_required'].includes(e.code)
+      // Next to the image, the login says this itself.
+      const said = e.code === 'credential_refused'
       if (!control.signal.aborted && typed === text) Object.assign(state, { about: text, access: refusedAccess(e, text), problem: true, text: said ? '' : imageProblem(e.code) || 'Could not check this image. It is checked again when you continue.' })
       throw e
     }

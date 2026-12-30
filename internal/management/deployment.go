@@ -23,6 +23,10 @@ import (
 type TimerIntent struct {
 	Daily, Invocation, Trigger, ServiceStart, Link, Destination string
 	Offsite, Enabled, Active                                    bool
+	// The row of this schedule in the inventory, if there is one. Keep is a
+	// number of days.
+	Schedule, Kind string `json:",omitempty"`
+	Keep           int    `json:",omitempty"`
 }
 type Selection struct {
 	Daily       string       `json:"daily,omitempty"`
@@ -42,6 +46,10 @@ type Selection struct {
 	StageDomain string       `json:"stageDomain,omitempty"`
 	Baseline    string       `json:"baselineId,omitempty"`
 	Policy      string       `json:"policyId,omitempty"`
+
+	// Schedule has every setting of scheduled backups and is there instead of
+	// Daily.
+	Schedule *ScheduleSettings `json:"schedule,omitempty"`
 
 	// Set internally for plan revalidation. Never part of the input or journal.
 	ReviewedPlan string `json:"-"`
@@ -79,6 +87,8 @@ type Selection struct {
 	CronJob string     `json:"jobId,omitempty"`
 	// The CI key that gets its right back, by its fingerprint.
 	CIKey string `json:"keyId,omitempty"`
+	// The SFTP account to add, to change or to turn on again.
+	SFTP *SFTPInput `json:"sftp,omitempty"`
 	// The public name of a private site that goes online.
 	Address string `json:"domain,omitempty"`
 	// The creation form of a new site, or the values Continue asked for.
@@ -116,6 +126,13 @@ type Selection struct {
 	Grace  int    `json:"graceSeconds,omitempty"`
 	// All settings of PHP. They restart the site and come alone.
 	PHP *site.PHPSettings `json:"php,omitempty"`
+	// The rules on visitors to save. Passwords are only in the body of a review,
+	// and Logins, their hashes, only in the review and sealed in the queue payload.
+	Protection *Protection       `json:"protection,omitempty"`
+	Passwords  []VisitorPassword `json:"-"`
+	Logins     []VisitorLogin    `json:"logins,omitempty"`
+	// The lifetime of files and the clear command to save.
+	Cache *CacheChange `json:"cache,omitempty"`
 	// The number of the routing draft to apply.
 	RoutingDraft int64 `json:"draft,omitempty"`
 	// The names of a site that a change is about. Mode says how they answer.
@@ -222,6 +239,12 @@ type DeploymentPlan struct {
 	Requires []string `json:"requires"`
 	// The saved schedule sends backups off the server and this change stops it.
 	EndsOffsite bool `json:"endsOffsite,omitempty"`
+	// Backups are deleted from now on, or earlier than before.
+	DeletesSooner bool `json:"deletesSooner,omitempty"`
+	// The schedule that runs now stops.
+	StopsBackups bool `json:"stopsBackups,omitempty"`
+	// What scheduled backups had before and get now.
+	Backups *ScheduleReview `json:"schedule,omitempty"`
 
 	// A migration runs on a database that can already hold data.
 	Migrate bool `json:"migratesData,omitempty"`
@@ -297,8 +320,17 @@ type DeploymentPlan struct {
 	// for reading before and after.
 	RoutingDraft int64    `json:"draft,omitempty"`
 	Changes      []string `json:"changes,omitempty"`
+	// Loosens says how the draft lets in visitors who are kept out now. It
+	// needs the password then.
+	Loosens      []string `json:"loosens,omitempty"`
 	CurrentLines []string `json:"currentLines,omitempty"`
-	Lines        []string `json:"lines,omitempty"`
+	// NotProxied are names whose visitors Cloudflare only would refuse, because
+	// they do not lead to Cloudflare.
+	NotProxied []ProxiedName `json:"notProxied,omitempty"`
+	// The networks that a new list of Cloudflare adds and removes.
+	AddedNetworks   []string `json:"addedNetworks,omitempty"`
+	RemovedNetworks []string `json:"removedNetworks,omitempty"`
+	Lines           []string `json:"lines,omitempty"`
 	// The names of a change on the screen Domains, and an entered certificate.
 	Names       []NameReview       `json:"names,omitempty"`
 	Certificate *CertificateReview `json:"certificate,omitempty"`
@@ -311,6 +343,8 @@ type DeploymentPlan struct {
 	Staging      bool `json:"stagingOutdated,omitempty"`
 	// The key of a site's CI that gets its right back.
 	CIKey *CIReview `json:"ciKey,omitempty"`
+	// The SFTP account that gets a right.
+	SFTP *SFTPReview `json:"sftp,omitempty"`
 	// Older backups still hold the imported key that this change deletes.
 	KeyInBackups bool `json:"keyInBackups,omitempty"`
 }
@@ -370,7 +404,7 @@ func ScheduleAction(op string) bool {
 	return false
 }
 func ServerAction(op string) bool {
-	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op)
+	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op) || op == AcceptCloudflare
 }
 func ExpiryAction(op string) bool {
 	switch op {
@@ -381,15 +415,13 @@ func ExpiryAction(op string) bool {
 }
 
 // Requires lists what the operator must supply for this plan: "domain" for
-// the typed site name, "password", and "code" for the second factor. It is
-// the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
+// the typed site name and "password". The agent adds "code" for CodeWhileOn. It
+// is the only copy of the approved table, docs/milestones/v0.4.1-plan.md. An
 // unknown action asks for the domain and the password.
 func Requires(p DeploymentPlan) []string {
 	domain, password := true, true
 	switch p.Action {
-	case "credential-add", "credential-replace", AddAccess, ReplaceAccess:
-		return []string{"password", "code"}
-	case RemoveAccess:
+	case "credential-add", "credential-replace", AddAccess, ReplaceAccess, RemoveAccess:
 		return []string{"password"} // See CodeWhileOn.
 	case "credential-remove":
 		return []string{}
@@ -398,17 +430,24 @@ func Requires(p DeploymentPlan) []string {
 		"database-user-add", "database-user-password":
 		domain = false
 	case "site-schedule", "host-schedule":
-		domain, password = false, p.EndsOffsite
+		domain, password = false, p.EndsOffsite || p.DeletesSooner || p.StopsBackups
 	case "stage-promote":
 		password = p.Publish || p.Migrate
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate
-	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
 		domain = false
+	case RoutingApply, SaveProtection:
+		domain, password = false, len(p.Loosens) > 0
+	case AcceptCloudflare:
+		domain, password = false, len(p.AddedNetworks) > 0
 	case SaveFolders:
 		domain, password = false, false
+	case SaveCache:
+		// Row 82, and the password approves a command that is new or changed.
+		domain, password = false, len(p.Commands) > 0
 	case SaveWorker:
 		// Only a command that a person wrote needs an approval.
 		domain, password = false, p.Definition == OwnWorker
@@ -418,7 +457,7 @@ func Requires(p DeploymentPlan) []string {
 		// Saving commands always needs it.
 		domain, password = false, len(p.Commands) > 0
 	case "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
-		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable", RoutingApply,
+		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
 		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
@@ -440,26 +479,22 @@ func Requires(p DeploymentPlan) []string {
 	return out
 }
 
-// NeedsCode says that an action asks for a code besides the password. Such an
-// action is refused while two-factor login is off.
-func NeedsCode(op string) bool {
-	return slices.Contains(Requires(DeploymentPlan{Action: op}), "code")
+// CodeWhileOn says that an action asks for a code besides the password while
+// two-factor login is on. Without it, the password is enough: how to sign in is
+// the operator's choice, and every action must work with either.
+func CodeWhileOn(op string) bool {
+	return CarriesToken(op) || EntersToken(op) || op == RemoveAccess
 }
 
-// CodeWhileOn says that an action asks for a code besides the password, but only
-// while two-factor login is on. Without it, the password is enough: the action
-// takes a right away and must always be possible.
-func CodeWhileOn(op string) bool { return op == RemoveAccess }
-
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
 		return true
 	}
 	switch op {
-	case RoutingApply, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
+	case RoutingApply, SaveProtection, SaveCache, AcceptCloudflare, SaveCommands, SaveSource, ApplicationPassword, "setup", "setup-continue", "publish", "stage-copy-uploads", "retire", "stage-retire", "stage-promote", "stage-prepare", "stage-create", "stage-seed", "start", "stop", "restart", "update", "memory", "runtime", "approve-origin", "approve-repository", "launch", "discard", "activate":
 		return true
 	}
 	return false
@@ -558,6 +593,14 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		in, _, ok = parseSourceSave(preview, raw)
 		return in, ok
 	}
+	if op == SaveProtection {
+		in, _, ok = parseProtection(preview, raw)
+		return in, ok
+	}
+	if op == SaveCache {
+		in, _, ok = parseCache(preview, raw)
+		return in, ok
+	}
 	if NameAction(op) {
 		return parseNames(op, preview, raw)
 	}
@@ -603,7 +646,12 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	op = StageVerb(op)
 	switch op {
 	case "site-schedule", "host-schedule":
-		ok = take("daily") && dailyTime(in.Daily) && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+		if take("schedule") {
+			in.Schedule, ok = parseSchedule(raw)
+		} else {
+			ok = take("daily") && dailyTime(in.Daily)
+		}
+		ok = ok && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
 	case "site-unschedule", "host-unschedule":
 		ok = true
 	case "host-backup":
@@ -660,7 +708,13 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		ok = take("keyId") && site.Fingerprint(in.CIKey)
 	case CICommandsOn:
 		ok = true
+	case AddSFTP, ChangeSFTP, StartSFTP:
+		if ok = take("sftp"); ok {
+			in.SFTP, ok = selectedSFTP(op, raw)
+		}
 	case "uploads-enable":
+		ok = true
+	case AcceptCloudflare:
 		ok = true
 	case RoutingApply:
 		ok = take("draft") && in.RoutingDraft > 0
@@ -784,7 +838,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }
