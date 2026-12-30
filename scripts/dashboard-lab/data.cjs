@@ -314,6 +314,8 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   assert(!(await saved).postData().includes(marker), 'the second request repeats a value')
   await picker.waitFor({ state: 'detached' })
   await state.filter({ hasText: 'Saved 137 variables.' }).waitFor({ timeout: 12000 })
+  const above = async (a, b) => (await a.boundingBox()).y < (await b.boundingBox()).y
+  assert(await above(state.filter({ hasText: 'Saved 137 variables.' }), env.locator('tbody')), 'the message is under the list')
   assert.deepEqual([sent('env-set') - writes, sent('env-set/preview') - reviews], [1, 1])
   assert.equal(await kept(marker), false)
   // A long list comes in pages and can be searched.

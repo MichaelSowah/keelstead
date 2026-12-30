@@ -44,6 +44,8 @@ async function find(key) {
   </VariableEditor>
   <Teleport v-if="shown" :key="curr.id" defer to="#variables">
     <p v-if="managed.length" class="pad">Managed by Keelstead · {{ managed.join(', ') }}</p>
+  </Teleport>
+  <Teleport v-if="shown" :key="'notes' + curr.id" defer to="#variable-notes">
     <div v-for="{ key } in reminders" :key="key" class="reviewEnvironment" role="status">
       <div>
         <strong>Unconfirmed variable change · {{ key.slice(0, 8) }}</strong>

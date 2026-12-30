@@ -274,6 +274,8 @@ export default {
       </div>
       <SiteResult v-if="p === 'Settings' && curr" place="Settings" />
     </div>
+    <!-- What the variables wait for. Above the list, which can be long. -->
+    <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
     <RecordTable
       v-else-if="recs?.rows"

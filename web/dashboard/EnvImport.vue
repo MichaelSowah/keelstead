@@ -146,7 +146,7 @@ defineExpose({ variables: () => importRequest(rows.value, connect.value) })
               <tr v-for="r in visible" :key="r.name" :class="{ envOff: !r.use }">
                 <td class="envTick"><input v-model="r.use" type="checkbox" :aria-label="'Import ' + r.name" :disabled="!!r.blocked" /></td>
                 <td data-label="Name"><strong>{{ r.name }}</strong></td>
-                <td data-label="Value">{{ linked(r, connect) ? 'From the database' : r.value ? '••••••••' : 'Empty value' }}</td>
+                <td class="envValue" data-label="Value">{{ linked(r, connect) ? 'From the database' : r.value ? '••••••••' : 'Empty value' }}</td>
                 <td v-if="!asked" data-label="Type">
                   <span v-if="r.locked || r.blocked || linked(r, connect)">Secret</span>
                   <USelect v-else v-model="r.type" :items="['Secret', 'Setting']" class="ksSelect envType" :aria-label="'Type of ' + r.name" :disabled="busy || retry" :ui="{ content: 'ksChoices' }">
@@ -187,7 +187,8 @@ defineExpose({ variables: () => importRequest(rows.value, connect.value) })
 .envImport .envLeft { margin: 12px 0 0; }
 .envImport :is(td, th):last-child { text-align: left; max-width: none; }
 .envTick { width: 34px; }
-.envName { width: 38%; }
+.envName { width: 32%; }
+.envValue { white-space: nowrap; }
 .envTick input { width: 16px; height: 16px; display: block; accent-color: var(--blue); }
 .envOff strong, .envOff td { color: var(--sub); }
 .envImport td strong { overflow-wrap: anywhere; }
