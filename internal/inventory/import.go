@@ -84,6 +84,9 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 	if err := s.importRouting(item, source, records.savedRouting); err != nil {
 		return err
 	}
+	if err := s.importNodeClients(item, source); err != nil {
+		return err
+	}
 	values := map[string]string{}
 	for _, v := range records.Secrets {
 		if v.Site != source.ID || v.Environment != source.EnvironmentName {

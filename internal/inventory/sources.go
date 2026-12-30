@@ -86,9 +86,9 @@ func (s *Store) SaveSource(item site.Site, next, expected site.Source) error {
 	return s.commitOperation(tx, job)
 }
 
-// takesFiles refuses a site that can never run files.
+// takesFiles refuses a site that can never run the files of a repository.
 func takesFiles(item site.Site) error {
-	if item.Type != "php" {
+	if rules, _ := item.FileRules(); !rules.From("github") {
 		return site.FilesType
 	}
 	if item.Active.ID != "" && !item.Active.FromFiles() {

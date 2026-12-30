@@ -72,9 +72,9 @@ func TestProtectionInventoryUpgrade(t *testing.T) {
 	}
 
 	// The backup from before the upgrade opens on a new server, which starts with
-	// schema 35. It keeps its own schema and takes the upgrade there.
+	// the newest schema. It keeps its own schema and takes the upgrade there.
 	target, restore := restoreFixture(t, m, r.ID, data)
-	checkInventoryVersion(t, target, 35)
+	checkInventoryVersion(t, target, inventory.NewestVersion)
 	plan, err := restore("")
 	must(t, err)
 	_, err = restore(plan.Confirmation)

@@ -55,7 +55,7 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 	}
 	opts.HostConfig.Mounts = binds(list)
 	opts.Config.Env = append(slices.Clone(opts.Config.Env), list.Values...)
-	opts.Config.WorkingDir = site.ProjectFolder
+	opts.Config.WorkingDir = s.Candidate.WorkDir()
 	return nil
 }
 
@@ -68,7 +68,7 @@ func verifyContents(s site.Site, c container.InspectResponse) error {
 	if err != nil {
 		return err
 	}
-	if c.Config == nil || c.HostConfig == nil || c.Config.WorkingDir != site.ProjectFolder {
+	if c.Config == nil || c.HostConfig == nil || c.Config.WorkingDir != s.Candidate.WorkDir() {
 		return ErrContents
 	}
 	h, want := c.HostConfig, binds(list)

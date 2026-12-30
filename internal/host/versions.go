@@ -442,6 +442,9 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	if c.Tree.PHP != "" { // Other versions keep the key they had.
 		parts = append(parts, c.Tree.PHP)
 	}
+	if c.Tree.Start != "" {
+		parts = append(parts, "start", c.Tree.Start)
+	}
 	data, err := json.Marshal(parts)
 	if err != nil {
 		return "", err

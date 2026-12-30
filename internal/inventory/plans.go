@@ -163,10 +163,14 @@ func (s *Store) SetupChange(siteID, request string) (PlannedChange, error) {
 }
 
 // UsesNames reports whether the next release of a site gets the standard
-// database variables. A setup promised them before there was any release.
+// database variables. A setup promised them before there was any release, and a
+// new Node.js site always gets them.
 func (s *Store) UsesNames(item site.Site) (bool, error) {
 	if item.Active.Names || item.Revision > 0 {
 		return item.Active.Names, nil
+	}
+	if item.NodeAddress() {
+		return true, nil
 	}
 	c, err := s.SetupChange(item.ID, "")
 	return c.ID != "", err

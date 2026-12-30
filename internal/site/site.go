@@ -50,6 +50,8 @@ type Site struct {
 	// Rooted is set once any published release had its own folder or files.
 	// The route then reads both for each release, also after a rollback.
 	Rooted bool `json:",omitzero"`
+	// NodeClients is set for a site whose database address Node.js clients read.
+	NodeClients bool `json:",omitzero"`
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.

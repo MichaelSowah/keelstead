@@ -128,7 +128,7 @@ func (e FolderError) Error() string {
 // FolderCode reports whether a refusal code is one of FolderError, FoldersError
 // or FilesError. Every known code has its own message.
 func FolderCode(code string) bool {
-	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code
+	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code || startCode(code)
 }
 
 // FolderVariable tells the standard FrankenPHP configuration what to serve.

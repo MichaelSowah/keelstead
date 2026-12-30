@@ -189,6 +189,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 			orders = append(orders, "visitor_names ORDER BY site_id,name", "sftp_accounts ORDER BY name", "backup_schedules ORDER BY id", "trash ORDER BY id",
 				"cloudflare_networks ORDER BY singleton", "purge_extras ORDER BY operation_id,ordinal")
 		}
+		if version >= inventory.NodeFilesSchemaVersion {
+			orders = append(orders, "release_start ORDER BY job_id", "node_clients ORDER BY site_id")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

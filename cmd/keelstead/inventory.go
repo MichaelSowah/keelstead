@@ -24,7 +24,7 @@ const recoverUsage = "keelstead inventory recover"
 
 // inventoryTargets are the versions this build can upgrade to. Each step goes
 // up by one, and asks for its own backup.
-var inventoryTargets = []string{"26", "27", "28", "29", "30", "31", "32", "33", "34", "35"}
+var inventoryTargets = []string{"26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36"}
 var inventoryUsage = "keelstead inventory upgrade --to=" + strings.Join(inventoryTargets, "|") + " [--backup=UUID]\n  " + recoverUsage
 
 type inventoryUpgrader interface {

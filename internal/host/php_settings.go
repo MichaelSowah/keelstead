@@ -35,7 +35,7 @@ func (m SiteManager) ChangePHP(ctx context.Context, domain string, v site.PHPSet
 
 // checkPHP refuses settings that this site cannot have, before anything starts.
 func (m SiteManager) checkPHP(ctx context.Context, db *inventory.Store, s site.Site, v site.PHPSettings) error {
-	if !s.Active.FromFiles() {
+	if s.Type != "php" || !s.Active.FromFiles() {
 		return site.PHPImage
 	}
 	if ready, err := db.CIReady(); err != nil {

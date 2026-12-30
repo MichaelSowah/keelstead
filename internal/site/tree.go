@@ -38,6 +38,9 @@ type Tree struct {
 	// PHP are the settings of PHP, as PHPSettings.Encode writes them. Empty
 	// means that the image decides.
 	PHP string `json:",omitzero"`
+	// Start is the command of a version whose image does not know what to run,
+	// as EncodeStart writes it.
+	Start string `json:",omitzero"`
 	// Origin and Revision say where the files came from, such as a commit. Name
 	// is the ZIP, or the repository of the commit. They do not make another
 	// version.
@@ -57,7 +60,7 @@ func (t Tree) Choice() Tree {
 }
 
 func (t Tree) same(o Tree) bool {
-	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP && t.Start == o.Start
 }
 
 // EncodeCommands returns the one text for the commands that create files.
@@ -105,11 +108,15 @@ func (c Candidate) FromFiles() bool { return c.Tree.Files != "" }
 // server in the image does. For a version that has started, that includes what
 // an Addition sets.
 func (c Candidate) Reserves(name string) bool {
+	var list Contents
+	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
+	if c.FromFiles() && c.Tree.Start != "" {
+		// Its program must answer where Keelstead asks.
+		return name == "PORT" || name == "HOST" || name == "HOSTNAME" || list.Sets(name)
+	}
 	if ServerVariable(name) || !c.FromFiles() {
 		return ServerVariable(name)
 	}
-	var list Contents
-	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
 	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
 }
 
@@ -145,6 +152,9 @@ const (
 	FoldersServed  FoldersError = "writable_served"
 	FoldersVendor  FoldersError = "writable_vendor"
 	FoldersMissing FoldersError = "writable_missing"
+	FoldersModules FoldersError = "writable_modules"
+	FoldersStart   FoldersError = "writable_start"
+	FoldersUnclear FoldersError = "writable_unclear"
 	FoldersAddress FoldersError = "writable_address"
 	FoldersFile    FoldersError = "writable_file"
 	FoldersUsed    FoldersError = "writable_used"
@@ -186,6 +196,12 @@ func (e FoldersError) Error() string {
 		return "the root folder that visitors see cannot be writable"
 	case FoldersVendor:
 		return "vendor holds the code of packages and cannot be writable"
+	case FoldersModules:
+		return "node_modules holds the code of packages and cannot be writable"
+	case FoldersUnclear:
+		return "with writable folders, the start command must name its file and write options as --name=value, for example node --title=shop dist/main.js"
+	case FoldersStart:
+		return "this folder has the file that the start command runs and cannot be writable"
 	case FoldersAddress:
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
 	case FoldersFile:
@@ -290,7 +306,22 @@ func (c Candidate) WritableFolders() ([]Folder, error) {
 	if err := json.Unmarshal([]byte(c.Tree.Folders), &list); err != nil || EncodeFolders(list) != c.Tree.Folders {
 		return nil, errors.New("invalid writable folders of a version")
 	}
-	return list, ValidFolders(list, c.Folder)
+	return list, c.TakesFolders(list)
+}
+
+// TakesFolders checks a list of writable folders against the code of a version.
+func (c Candidate) TakesFolders(list []Folder) error {
+	if c.Tree.Start == "" {
+		return ValidFolders(list, c.Folder)
+	}
+	words, err := c.Tree.StartWords()
+	if err != nil {
+		return err
+	}
+	if err = ValidFolders(list, ""); err != nil {
+		return err
+	}
+	return ValidStartFolders(list, words, c.WorkDir())
 }
 
 // Mount is one folder that a container gets from the server.
@@ -391,6 +422,7 @@ const (
 	FilesSetting FilesError = "files_setting"
 	PHPUpgrade   FilesError = "php_upgrade"
 	PHPImage     FilesError = "php_image"
+	NodeUpgrade  FilesError = "node_upgrade"
 )
 
 func (e FilesError) Error() string {
@@ -398,15 +430,17 @@ func (e FilesError) Error() string {
 	case FilesUpgrade:
 		return "a site from files requires inventory schema 33; run keelstead inventory upgrade --to=33 first"
 	case FilesOnly:
-		return "this site runs files on one of Keelstead's PHP images; deploy files, not a finished image"
+		return "this site runs files on one of Keelstead's own images; deploy files, not a finished image"
 	case FilesImage:
 		return "this site runs finished images; create a new site for files"
 	case FilesType:
-		return "only a PHP site can run files, and it needs a root folder such as public"
+		return "only PHP and Node.js sites can run files; a PHP site needs a root folder such as public, and a Node.js site takes a finished build"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case PHPUpgrade:
 		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
+	case NodeUpgrade:
+		return "this Node.js site needs inventory schema 36"
 	case PHPImage:
 		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
 	case FilesSetting:

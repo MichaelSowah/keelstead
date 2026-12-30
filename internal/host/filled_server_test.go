@@ -75,6 +75,7 @@ func siteRows(t *testing.T, path, id string) map[string][]string {
 // What a site can have since v0.4.4, in the inventory and beside it. Schedules
 // and trash stay behind when a server is restored.
 var (
+	nodeRows       = []string{"node_clients"}
 	protectionRows = []string{"backup_schedules", "sftp_accounts", "trash", "visitor_names"}
 
 	addedRows    = []string{"certificate_names", "certificates", "command_sets", "command_steps", "cron_jobs", "cron_pauses", "release_commands", "route_edits", "routing_versions", "shown_commands", "site_names", "site_routing"}
@@ -148,6 +149,8 @@ func fill(t *testing.T, m SiteManager, lab *routeLab, s site.Site) site.Site {
 		return a.SaveOutput(run.ID, s.ID, activity.Output{Body: []byte("sent")}, time.Now())
 	}))
 	protect(t, m, s)
+	labSQL(t, m, "INSERT INTO node_clients(site_id) VALUES('"+s.ID+"')")
+	labSQL(t, m, `INSERT INTO release_start(job_id,command) VALUES('`+c.ID+`','["node","server.js"]')`)
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	return s
@@ -206,7 +209,7 @@ func (m SiteManager) filled(t *testing.T, id string) (inv, act map[string][]stri
 	if got := slices.Collect(maps.Keys(act)); len(got) != len(activityRows) {
 		t.Fatal("not filled", got)
 	}
-	for _, name := range slices.Concat(addedRows, protectionRows) {
+	for _, name := range slices.Concat(addedRows, protectionRows, nodeRows) {
 		if len(inv[name]) == 0 {
 			t.Fatal("not filled", name)
 		}
@@ -291,7 +294,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34, 35} {
+	for _, schema := range []int{31, 32, 33, 34, 35, 36} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -322,6 +325,9 @@ func TestFilledServer(t *testing.T) {
 			t.Errorf("%s: %d rows restored of %d", name, len(restored[name]), len(inv[name]))
 		}
 	}
+	if len(restored["node_clients"]) != 1 {
+		t.Error("a restored server lost the addresses for Node.js")
+	}
 	if len(restored["visitor_names"]) != 1 || len(restored["sftp_accounts"]) != 1 || len(restored["backup_schedules"])+len(restored["trash"]) != 0 || openVisitor(t, target, shop) != visitorHash {
 		t.Error("restored protection:", restored)
 	}
@@ -344,7 +350,7 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 35)
+	empty, _, _ := deploymentLabKey(t, 36)
 	empty.connect = m.connect
 	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
 		server.filledCopy(t, m, one.ID, path, shop, account)

@@ -64,7 +64,7 @@ func (m SiteManager) checkFolders(s site.Site, list []inventory.SiteFolder) (row
 		}
 		folders = append(folders, f.Folder)
 	}
-	if err = site.ValidFolders(folders, s.Active.Folder); err != nil {
+	if err = s.Active.TakesFolders(folders); err != nil {
 		return nil, err
 	}
 	files, err := m.activeFiles(s)
@@ -370,7 +370,7 @@ func (m SiteManager) ManagementFolders(ctx context.Context, id string) (out mana
 				return e
 			}
 			out.Reason, e = string(code), nil
-			if code == site.FilesUpgrade {
+			if code == site.FilesUpgrade || code == site.NodeUpgrade {
 				out.Upgrade, e = db.NextStep()
 			}
 			return e

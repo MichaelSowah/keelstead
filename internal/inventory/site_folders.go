@@ -108,7 +108,7 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 			return site.FoldersInvalid
 		}
 	}
-	if err := site.ValidFolders(folders, item.Active.Folder); err != nil {
+	if err := item.Active.TakesFolders(folders); err != nil {
 		return err
 	}
 	old, err := s.Folders(item.ID)

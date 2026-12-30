@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
 
@@ -30,11 +29,20 @@ func treeChoice(item site.Site, c site.Candidate) error {
 }
 
 func validTree(item site.Site, c site.Candidate) error {
-	if item.Type != "php" || c.Folder == "" {
+	rules, ok := item.FileRules()
+	if !ok || rules.Served && c.Folder == "" {
 		return site.FilesType
 	}
-	if !sha.MatchString(c.Tree.Files) || !slices.Contains([]string{"zip", "github", "ci"}, c.Tree.Origin) {
+	if !sha.MatchString(c.Tree.Files) || !rules.From(c.Tree.Origin) || !rules.Served && c.Tree.PHP != "" || !rules.Start && c.Tree.Start != "" {
 		return errors.New("invalid version from files")
+	}
+	if rules.Start {
+		if c.Tree.Start == "" {
+			return site.StartMissing
+		}
+		if _, err := c.Tree.StartWords(); err != nil {
+			return err
+		}
 	}
 	if _, err := c.Tree.FileCommands(); err != nil {
 		return err
@@ -58,6 +66,9 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
 	}
+	if c.Tree.Start != "" && v < NodeFilesSchemaVersion {
+		return tooOld(v, site.NodeUpgrade)
+	}
 	if r.Saved {
 		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
 			return err
@@ -67,8 +78,14 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 		return err
 	}
 	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
-		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil || c.Tree.PHP == "" {
+		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil {
 		return err
+	}
+	if c.Tree.Start != "" {
+		return change(tx, "INSERT INTO release_start(job_id,command) VALUES(?,?)", c.ID, c.Tree.Start)
+	}
+	if c.Tree.PHP == "" {
+		return nil
 	}
 	if v < CISchemaVersion {
 		return site.PHPUpgrade
@@ -92,6 +109,9 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	}
 	if err == nil && v >= CISchemaVersion {
 		err = s.db.QueryRow("SELECT COALESCE((SELECT settings FROM release_php WHERE job_id=?),'')", c.ID).Scan(&t.PHP)
+	}
+	if err == nil && v >= NodeFilesSchemaVersion {
+		err = s.db.QueryRow("SELECT COALESCE((SELECT command FROM release_start WHERE job_id=?),'')", c.ID).Scan(&t.Start)
 	}
 	if err == nil && validTree(item, *c) != nil {
 		return errors.New("invalid record of a version from files")
