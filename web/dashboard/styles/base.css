@@ -2379,6 +2379,16 @@ button.siteRow:hover {
   border: 1px solid var(--border);
   border-radius: 10px;
 }
+/* The field inside fills the frame. */
+.editor.editor {
+  align-items: stretch;
+  padding: 0;
+}
+.editor textarea {
+  padding: 15px;
+  font: inherit;
+  resize: vertical;
+}
 .editor:not(:read-only) {
   border-color: var(--blue);
 }
