@@ -46,6 +46,6 @@ while [[ $# -gt 0 ]]; do
   parts=()
   for p in "${@:1:${GUESTS:-3}}"; do parts+=("extra/$p"); done
   shift ${#parts[@]}
-  LAB_SCHEMA=35 LAB_EXTRA=$tmp/out bash scripts/acceptance/folder/sites.sh "${parts[@]}"
+  LAB_SCHEMA=36 LAB_EXTRA=$tmp/out bash scripts/acceptance/folder/sites.sh "${parts[@]}"
 done
 echo RUNTIME-LAB-OK

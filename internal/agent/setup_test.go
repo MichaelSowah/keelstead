@@ -234,6 +234,12 @@ func TestImageLookupAccess(t *testing.T) {
 			t.Error("not counted", code)
 		}
 	}
+	// v0.5.1: the record names these too.
+	for _, code := range []string{"no_node_image", "packages_missing", "node_upgrade", "node_setting", "start_missing", "start_invalid"} {
+		if denialReason(code) != code {
+			t.Error("not counted", code)
+		}
+	}
 	fail = errors.New("registry text")
 	l.check(r, "unavailable")
 	fail = nil

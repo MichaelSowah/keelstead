@@ -311,7 +311,7 @@ def in_files(values):
     return files_read
 
 
-def begin(new=True, schema=35):
+def begin(new=True, schema=36):
     """A server with the programs in the lab folder, and both registries."""
     if new:
         # The labs of setup.py stop the first start at every moment.

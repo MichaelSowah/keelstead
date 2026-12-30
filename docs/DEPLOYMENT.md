@@ -211,6 +211,27 @@ keelstead site status render.test
 
 Add `--database=postgresql` at creation if needed. If provisioning fails after registration, retry with `keelstead database create render.test app`. Use [staging](CLI.md#preview-a-container-site) to try a second runtime. Verify its exact version, health and data isolation before promoting. Rollback restores the previous code and runtime while retaining newer database rows and uploads. Use backward-compatible migrations.
 
+#### A Node.js site from a finished build
+
+**New in v0.5.1.** Send a finished build as a ZIP, or let [CI](CI-CD.md#a-site-from-a-nodejs-build) build and send it. You need no Docker image. It needs [inventory schema 36](CLI.md#inventory-schema-36). Sites from images work as before, and none of them can change to files.
+
+**Your server builds nothing and has no npm.** The ZIP must hold everything that the program needs:
+
+| Project | What the ZIP holds | Start command |
+| --- | --- | --- |
+| Next.js with `output: 'standalone'` | What is in `.next/standalone`, with `.next/static` and `public` beside it | `node server.js` |
+| Nuxt and others with Nitro | What is in `.output` | `node server/index.mjs` |
+| An API, for example Express or NestJS | `dist`, `package.json` and `node_modules` without the packages for development | `node dist/main.js` |
+
+- **Build on Linux with the processor of your server,** or let CI do it. A package with compiled parts for another system is refused by name.
+- **The check reads the files and runs nothing.** It suggests the Node.js version, 24 or 26, the start command and the writable folders. What you changed yourself stays.
+- **The start command is one program with its arguments, without a shell.** `npm start` is refused, and the page offers the command behind it. Another command needs your password.
+- **Your program must listen on `PORT` and `HOST`.** Keelstead sets both, and `HOSTNAME` for Next.js, so you cannot set them yourself. `NODE_ENV` is `production` unless you choose another value.
+- **Memory:** a site that you add in the dashboard gets 512 MiB. Keelstead tells Node.js how much of its limit it can use for data. With a `NODE_OPTIONS` of your own you decide that yourself.
+- **The code is read-only.** Only `/tmp`, `/uploads` if you turn uploads on, and the writable folders can change. `node_modules` and a folder with the start file cannot be writable.
+- **A database** gives the site `DATABASE_URL` and the `DB_` names, also with PostgreSQL, with an address that Node.js clients read. Sites that existed before keep their names and their address.
+- **A version** is the files, the Node.js image, the start command, the folders, the port and the health path. A rollback brings all of them back together and does not ask for the password again.
+
 ### Static Website
 
 Run on the server from a directory containing a finished `dist/` build. The example uses local HTTPS. Omit `--spa` for a conventional multi-page site.
