@@ -264,7 +264,7 @@ const auditActions: Record<string, string> = {
   'files.cancel': 'ZIP upload removed',
   'files.check': 'Check of files started',
   'files.stop': 'Check of files stopped',
-  'files.php': 'PHP version download started',
+  'files.php': 'Image download started',
   'ci.key_add': 'CI key added',
   'ci.key_discard': 'CI key discarded',
   'ci.key_stop': 'CI key stopped',

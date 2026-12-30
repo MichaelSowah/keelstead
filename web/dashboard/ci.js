@@ -1,6 +1,7 @@
 import { ciKeyMessages, ciPageMessages, ciServerMessages, ciWorkflowMessages } from '../src/ciMessages.ts'
+import { packPath } from '../src/ci.ts'
 
-export { ciServerMessages, ciWorkflowMessages }
+export { packPath, ciServerMessages, ciWorkflowMessages }
 export const ciReasons = {
   ...ciPageMessages,
   stopped_key: 'This key is stopped. Allow it again or use another key.',

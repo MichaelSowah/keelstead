@@ -1,5 +1,5 @@
 <script setup>
-import { nodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
+import { newNodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
 import NodeStart from './NodeStart.vue'
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
@@ -189,7 +189,7 @@ async function submit(event) {
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ s.live && type===5 && !flow.nodeReady ? "Not connected yet" : description }}</small></span
+          ><small>{{ s.live && type===5 && !flow.nodeReady ? flow.nodeNote || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>
@@ -397,7 +397,7 @@ async function submit(event) {
                 v-model="v.name"
                 placeholder="MAIL_PASSWORD"
               />
-              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ nodeHint }}</small>
+              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ newNodeHint }}</small>
               <span v-if="v.link" class="flowLinked">From the site’s database</span>
               <UInput
                 v-else

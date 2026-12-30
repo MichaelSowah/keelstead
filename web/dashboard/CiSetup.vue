@@ -1,6 +1,6 @@
 <script setup>
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, ofRepository, addedKey, addressErrors } from './ci.js'
+import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, packPath, ofRepository, addedKey, addressErrors } from './ci.js'
 import { utcTime } from './project.js'
 import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
@@ -41,8 +41,7 @@ const packing=ref('')
 watch(()=>props.model.pack, paths=>{packing.value=paths?.join('\n') || ''},{immediate:true})
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
 const pathError=computed(()=>props.model.pack && (!paths.value.length ||
-  paths.value.some(p=>!/^([a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/.test(p) ||
-  p.startsWith('-') || p.split('/').some(x=>['..','.git','.env','.npmrc'].includes(x))))
+  !paths.value.every(packPath))
   ? 'Enter a relative path inside the project on each line.' : '')
 const form = computed(() => {
   const base=ciForm(props.model,place.value)

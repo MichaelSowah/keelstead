@@ -324,3 +324,56 @@ test('a check that is out of date is named, and files wait for the inventory', a
   assert.equal(x.setup.code, 'prepared_changed')
   assert.match(x.setup.problem, /changed since this check/)
 })
+
+// A finished build of Node.js, as the form and the server agree on it.
+const nodeForm = (f, more) => { selectType(f, 'Node.js'); return Object.assign(f, { file: 'api.zip', startCommand: 'node dist/main.js', customStart: true, health: '/', vars: [{ name: 'API_KEY', value: 'typed-value' }], ...more }) }
+test('a Node.js site is created from its checked build', async (t) => {
+  const x = await openConsole(t, { schema: 36 })
+  assert.equal(x.setup.nodeReady, true)
+  const prepared = uuid(6), folders = [{ path: 'uploads', kind: 'kept', leaveOut: [], bytes: 0, used: true }]
+  nodeForm(x.f, { folders, database: true })
+  const names = ['DATABASE_URL', 'DB_URL', 'DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD']
+  const { release, repository, ...plan } = x.server.plan
+  x.server.plan = { ...plan, supplied: names, project: { id: prepared, startCommand: 'node dist/main.js' }, writableFolders: [{ path: 'uploads', kind: 'kept', leaveOut: [] }], startChange: { next: 'node dist/main.js' } }
+  await x.setup.create(x.f, '', prepared)
+  assert.equal(x.setup.problem, '')
+  const { body } = x.server.sent[0]
+  assert.equal(x.server.lookups, 0)
+  assert.deepEqual([body.type, body.preparedId, body.startCommand, body.folder, body.memoryMiB, body.port, body.workers], ['node', prepared, 'node dist/main.js', '.', 512, 3000, 0])
+  for (const key of ['version', 'preset', 'image', 'digest', 'files', 'encryptionKey']) assert(!(key in body), key)
+})
+test('a refused start command is said beside the form', async (t) => {
+  const x = await openConsole(t, { schema: 36 })
+  nodeForm(x.f)
+  x.server.fail = () => new Failure(409, 'start_missing', 0, '', 'startCommand')
+  await x.setup.create(x.f, '', uuid(6))
+  assert.match(x.setup.problem, /not in the build/)
+  assert.equal(x.setup.field, 'startCommand')
+  x.server.fail = () => new Failure(409, 'node_setting', 0, 'NODE_OPTIONS')
+  await x.setup.create(x.f, '', uuid(6))
+  assert.match(x.setup.problem, /^NODE_OPTIONS: .*load code/)
+})
+test('a Node.js site from an image has no start command of its own', async (t) => {
+  const x = await openConsole(t, { schema: 36 })
+  nodeForm(x.f, { source: 'image', image: 'ghcr.io/team/shop:1.0' })
+  x.server.plan = { ...x.server.plan, supplied: [] }
+  await x.setup.create(x.f)
+  assert.equal(x.setup.problem, '')
+  const { body } = x.server.sent[0]
+  assert.deepEqual([body.type, body.digest, 'startCommand' in body, 'preset' in body, 'version' in body], ['node', digest, false, false, false])
+})
+test('Node.js waits for its inventory and names the next step', async (t) => {
+  const x = await openConsole(t, { schema: 35 })
+  assert.equal(x.setup.nodeReady, false)
+  assert.equal(x.setup.nodeNote, 'Run keelstead inventory upgrade --to=36 on the server to use this here.')
+  assert.match((await openConsole(t, { schema: 34 })).setup.nodeNote, /--to=35 on the server first\. Another upgrade follows/)
+})
+test('a Node.js setup that stopped names what can be wrong with a build', async (t) => {
+  const x = await openConsole(t, { schema: 36 })
+  x.s.sites = [{ id: site, type: 5 }]
+  x.job(first, 'failed', failed({ filesFrom: 'zip' }))
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.kind === 'stopped', 'never stopped')
+  assert.match(x.setup.view.hints.join(' '), /PORT and HOST/)
+  assert.doesNotMatch(x.setup.view.hints.join(' '), /index\.php/)
+})

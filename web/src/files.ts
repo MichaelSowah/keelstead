@@ -20,7 +20,12 @@ export const validUpload = (u: Upload, size: number) => !!u && validID(u.id) && 
 export interface FileRefusal {
   code: string; reason?: string; entry?: string; limit?: number; found?: number; until?: string; command?: string
   host?: string; package?: string; version?: string; extension?: string; needs?: string; available?: string[]; output?: string
+  packages?: { name: string; platform: string }[]
 }
+// How the server names a system that a package was compiled for. The numbers are
+// those of the interface for such packages.
+const systems: Record<string, string> = { macos: 'macOS', windows: 'Windows', alpine: 'Alpine Linux', amd64: 'Intel/AMD', arm64: 'ARM64', 'node-137': 'Node.js 24', 'node-147': 'Node.js 26' }
+const systemName = (s: unknown) => typeof s !== 'string' || !/^[a-z0-9-]{1,32}$/.test(s) ? '' : Object.hasOwn(systems, s) ? systems[s] : s.startsWith('node-') ? 'another Node.js version' : s
 // A refusal as the screen names its parts. Undefined if it says nothing more
 // than its code.
 export function validRefusal(data: any): FileRefusal | undefined {
@@ -32,6 +37,8 @@ export function validRefusal(data: any): FileRefusal | undefined {
   if (when(data.until)) out.until = data.until
   if (Array.isArray(data.available)) out.available = data.available.filter((v: unknown) => typeof v === 'string').map((v: string) => shown(v, 16)).slice(0, 20)
   if (typeof data.output === 'string' && data.output) out.output = data.output.slice(-65536)
+  if (Array.isArray(data.packages)) out.packages = data.packages.filter((p: any) => typeof p?.name === 'string').slice(0, 100)
+    .map((p: any) => ({ name: shown(p.name, 255), platform: (Array.isArray(p.systems) ? p.systems : []).map(systemName).filter(Boolean).join(', ') }))
   if (!Object.keys(out).length) return
   if (rootCommand(data.command)) out.command = data.command
   return { code: asText(data.code, 64), ...out }
@@ -42,24 +49,36 @@ export const validCommit = (c: Commit) => !!c && /^[0-9a-f]{40}([0-9a-f]{24})?$/
   [c.message, c.author, c.at, c.url].every(s => typeof s === 'string') && typeof c.online === 'boolean'
 export const commitView = (c: Commit) => ({ ...c, message: shown(c.message.split('\n')[0]), author: shown(c.author, 256) })
 
-// What a version from files runs: a ZIP or a commit, and its PHP version.
-export interface Code { files: string; origin: 'zip' | 'github' | 'ci'; revision?: string; name?: string; phpVersion?: string }
+// What a version from files runs: a ZIP or a commit, and its version of PHP or
+// of Node.js. Only the latter has a start command.
+export interface Code { files: string; origin: 'zip' | 'github' | 'ci'; revision?: string; name?: string; phpVersion?: string; nodeVersion?: string; startCommand?: string }
 export const validCode = (c: Code) => !!c && typeof c.files === 'string' && ['zip', 'github', 'ci'].includes(c.origin) &&
-  [c.revision, c.name, c.phpVersion].every(s => s === undefined || typeof s === 'string')
+  [c.revision, c.name, c.phpVersion, c.nodeVersion, c.startCommand].every(s => s === undefined || typeof s === 'string')
 // As the history names it. A version from CI is sent again by CI.
-export const codeView = (c?: Code) => !c ? {} : { version: asText(c.phpVersion, 16),
+export const codeView = (c?: Code) => !c ? {} : { version: asText(c.phpVersion || c.nodeVersion, 16), ...(c.startCommand && { startCommand: asText(c.startCommand) }),
   ...(c.origin === 'zip' && { file: asText(c.name) || 'ZIP archive' }),
   ...(c.origin === 'github' && c.revision && { commit: { id: c.revision, shortId: asText(c.revision, 7) }, repository: asText(c.name) }) }
-export const codeLabel = (c: Code) => [asText(c.name), asText(c.revision, 7), c.phpVersion && 'PHP ' + asText(c.phpVersion, 16)].filter(Boolean).join(' · ')
+export const programOf = (x: { phpVersion?: string; nodeVersion?: string }) =>
+  x.phpVersion ? 'PHP ' + asText(x.phpVersion, 16) : x.nodeVersion ? 'Node.js ' + asText(x.nodeVersion, 16) : ''
+export const codeLabel = (c: Code) => [asText(c.name), asText(c.revision, 7), programOf(c)].filter(Boolean).join(' · ')
+
+// The start command of a new version, if it is another one.
+export function startRow(p: any): [string, string][] {
+  const { current = p?.currentCode?.startCommand, next = p?.targetCode?.startCommand } = p?.startChange || {}
+  if (typeof next !== 'string' || !next || current === next) return []
+  return [['Start command', [asText(current), asText(next)].filter(Boolean).join(' → ')]]
+}
 
 export interface Folder { path: string; kind: 'kept' | 'version'; leaveOut?: string[] }
 export interface Line { text: string; limit: number }
 export interface FileCheck {
   id: string; environmentId?: string; source: 'git' | 'files' | 'online'; state: 'running' | 'ready' | 'failed' | 'stopped'
-  steps: { id: string; state: string }[]; expiresAt: string; phpVersion: string; repository?: string; branch?: string; projectFolder?: string
+  steps: { id: string; state: string }[]; expiresAt: string; phpVersion: string; nodeVersion?: string
+  // The command whose file was looked for.
+  startCommand?: string; repository?: string; branch?: string; projectFolder?: string
   commit?: Commit; fileName?: string; files: number; bytes: number; packages?: { state: 'sent' | 'installed' | 'none'; count: number }
   migrations: string[]; notices: { code: string; items: string[]; total: number }[]; writableFolders: Folder[]
-  detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string }
+  detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string; nodeVersion?: string; startCommand?: string }
   // Folders with an index.php, down to so many levels. Only for a new site.
   startFolders?: { folders: string[]; levels: number }
   // All folders but vendor, in the same way.
@@ -72,16 +91,18 @@ export interface FileCheck {
 }
 const texts = (x: unknown): x is string[] => Array.isArray(x) && x.every(s => typeof s === 'string')
 export const validFolderRow = (f: Folder) => !!f && typeof f.path === 'string' && ['kept', 'version'].includes(f.kind) && (f.leaveOut === undefined || texts(f.leaveOut))
+const phpVersion = /^8\.\d{1,2}$/, nodeVersion = /^[1-9]\d$/
+const maybeText = (s: unknown) => s === undefined || typeof s === 'string'
 const validLine = (c: Line) => !!c && typeof c.text === 'string' && Number.isSafeInteger(c.limit)
 export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'files', 'online'].includes(x.source) &&
   ['running', 'ready', 'failed', 'stopped'].includes(x.state) && Array.isArray(x.steps) && x.steps.every(s => typeof s?.state === 'string') &&
-  /^8\.\d{1,2}$/.test(x.phpVersion) && count(x.files) && count(x.bytes) && texts(x.migrations) && Array.isArray(x.notices) &&
+  (x.nodeVersion === undefined ? phpVersion.test(x.phpVersion) : nodeVersion.test(x.nodeVersion) && !x.phpVersion) && maybeText(x.startCommand) && count(x.files) && count(x.bytes) && texts(x.migrations) && Array.isArray(x.notices) &&
   x.notices.every(n => typeof n?.code === 'string' && texts(n.items) && count(n.total)) &&
   Array.isArray(x.writableFolders) && x.writableFolders.every(validFolderRow) && (x.commit === undefined || validCommit(x.commit)) &&
   (x.packages === undefined || ['sent', 'installed', 'none'].includes(x.packages?.state) && count(x.packages.count)) &&
   (x.detected === undefined || !!x.detected && typeof x.detected.rootFolder === 'string' && typeof x.detected.healthPath === 'string' &&
     Array.isArray(x.detected.writableFolders) && x.detected.writableFolders.every(validFolderRow) &&
-    Array.isArray(x.detected.fileCommands) && x.detected.fileCommands.every(validLine))
+    maybeText(x.detected.startCommand) && Array.isArray(x.detected.fileCommands) && x.detected.fileCommands.every(validLine))
 
 // The step that goes on now. All three are over with 3.
 export function checkStep(x: FileCheck) {
@@ -92,9 +113,11 @@ export const folderRow = (f: Folder) => ({ path: shown(f.path), kind: f.kind, le
 // The words of the screens for a refusal. Its names for the parts are older.
 export function checkError(r: { code: string; command?: string } | undefined, about: { repository?: string; branch?: string } = {}) {
   const { code: _, found, until, needs, version, ...rest }: Partial<FileRefusal> = validRefusal(r) || {}
+  // The number of all packages, of which the server names the first ones.
+  const listed = rest.packages && { total: found }
   return {
     code: asText(r?.code, 64) || 'unavailable', ...rest, ...(rootCommand(r?.command) && { command: r.command }),
-    measured: found, retryAt: until, version: needs, packageVersion: version,
+    ...(listed || { measured: found }), retryAt: until, version: needs, packageVersion: version,
     owner: (about.repository || '').split('/')[0], branch: about.branch || ''
   }
 }
@@ -102,16 +125,17 @@ export function checkError(r: { code: string; command?: string } | undefined, ab
 // The server checks a writable folder again before it creates the site.
 const startFolders = (s: FileCheck['startFolders']) => s && texts(s.folders) && count(s.levels) ? s : null
 export function checkResult(x: FileCheck) {
-  const d = x.detected
+  const d = x.detected, node = x.nodeVersion
   return {
-    id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
+    id: x.id, count: x.files, bytes: x.bytes, version: node || x.phpVersion, ...(node && { startCommand: asText(x.startCommand), npmStart: asText(d?.startCommand) }), commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
     migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), folders: startFolders(x.projectFolders), ...(texts(x.directories) && { directories: x.directories }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),
     suggestions: d && {
-      preset: d.preset === 'laravel' ? 'Laravel' : 'Generic PHP', root: d.rootFolder, health: d.healthPath,
-      folders: d.writableFolders.map(folderRow), fileCommands: d.fileCommands.map(({ text, limit }) => ({ text, limit }))
+      ...(node ? { version: node, startCommand: asText(d.startCommand) }
+        : { preset: d.preset === 'laravel' ? 'Laravel' : 'Generic PHP', fileCommands: d.fileCommands.map(({ text, limit }) => ({ text, limit })) }),
+      root: d.rootFolder, health: d.healthPath, folders: d.writableFolders.map(folderRow)
     }
   }
 }
@@ -130,12 +154,14 @@ export function accessRows(x: { items?: Access[]; upgrade?: string }) {
   return { github: rows('github'), composer: rows('composer'), command: rootCommand(x.upgrade) ? x.upgrade : '' }
 }
 
-// The PHP versions that Keelstead brings, and which sites run on them.
-export function phpImages(list: any) {
-  if (list === undefined) return []
-  if (!Array.isArray(list) || !list.every((v) => /^8\.\d{1,2}$/.test(v?.phpVersion) && typeof v.state === 'string' && Array.isArray(v.sites) && v.sites.every((x: any) => validID(x?.id) && typeof x.domain === 'string'))) throw new Failure()
+// The versions of PHP and Node.js that Keelstead brings, and which sites run on them.
+export const phpImages = (list: any) => ownImages(list, 'phpVersion', phpVersion)
+export const nodeImages = (list: any) => ownImages(list, 'nodeVersion', nodeVersion)
+function ownImages(list: any, key: 'phpVersion' | 'nodeVersion', form: RegExp) {
+  if (list === undefined || list === null) return []
+  if (!Array.isArray(list) || !list.every((v) => form.test(v?.[key]) && typeof v.state === 'string' && Array.isArray(v.sites) && v.sites.every((x: any) => validID(x?.id) && typeof x.domain === 'string'))) throw new Failure()
   return list.map((v) => ({
-    version: v.phpVersion as string, imageDate: asText(v.imageDate, 32), supportUntil: when(v.supportUntil) ? v.supportUntil : '',
+    version: v[key] as string, imageDate: asText(v.imageDate, 32), supportUntil: when(v.supportUntil) ? v.supportUntil : '',
     state: ['available', 'installing', 'installed'].includes(v.state) ? v.state as string : 'Unknown',
     sites: v.sites.map((x: any) => shown(x.domain, 253)) as string[], ids: v.sites.map((x: any) => x.id) as string[],
     error: v.reason ? 'The download did not work. Try again.' : ''
@@ -144,17 +170,18 @@ export function phpImages(list: any) {
 
 // The source of a site, its folders and the commits of its branch.
 export function siteFiles(x: any) {
-  if (!x || !texts(x.phpVersions) || typeof x.phpVersion !== 'string' || !Array.isArray(x.checks)) throw new Failure()
+  if (!x || !texts(x.phpVersions) || typeof x.phpVersion !== 'string' || x.nodeVersions !== undefined && !texts(x.nodeVersions) || !maybeText(x.nodeVersion) || !maybeText(x.startCommand) ||
+    !Array.isArray(x.checks)) throw new Failure()
   const { from, to } = x.newerImage || {}
   const { repository, branch, projectFolder } = x.source || {}
   return {
     // Empty for a site that takes files.
-    reason: asText(x.reason, 64), versions: x.phpVersions as string[], version: x.phpVersion as string,
+    reason: asText(x.reason, 64), versions: (x.nodeVersions || x.phpVersions) as string[], version: (x.nodeVersion || x.phpVersion) as string,
     // Why the check of what CI sent failed, the newest first. CI hears only one word.
     pushed: (x.checks as FileCheck[]).filter(v => !!v && v.state === 'failed' && typeof v.reportedCommit === 'string' && !!v.refusal)
       .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt))).map(v => ({ commit: v.reportedCommit!, ...checkError(v.refusal) })),
     newerImage: from && to ? { from: shown(from, 32), to: shown(to, 32) } : null,
-    source: { source: repository ? 'git' : 'files', repository: asText(repository, 255), branch: asText(branch, 255), projectFolder: asText(projectFolder) }
+    source: { source: repository ? 'git' : 'files', repository: asText(repository, 255), branch: asText(branch, 255), projectFolder: asText(projectFolder), ...(x.startCommand && { startCommand: asText(x.startCommand) }) }
   }
 }
 const size = (n: unknown) => n === null || count(n)
@@ -174,7 +201,7 @@ export function commitList(x: any) {
 // Why a request about files did not work, for the same component.
 const fields: Record<string, string> = {
   repository: 'Enter owner/name or a GitHub repository address.', branch: 'Check the name of the branch.', projectFolder: 'Choose a folder inside the project.',
-  phpVersion: 'Choose another PHP version.', writableFolders: 'Check the writable folders. Each must be a folder inside the project.'
+  phpVersion: 'Choose another PHP version.', nodeVersion: 'Choose another Node.js version.', startCommand: 'Check the start command. It is one program with its arguments, for example node server.js.', writableFolders: 'Check the writable folders. Each must be a folder inside the project.'
 }
 export function askedError(e: unknown, about = {}) {
   if (!(e instanceof Failure)) return { code: 'connection', message: new Failure().message }

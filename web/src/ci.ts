@@ -16,7 +16,7 @@ export interface CiPush {
 }
 export interface CiAccess extends CiForm {
   kind: 'image' | 'files'; host: string; port: number; keys: CiKey[]; workflowReason?: string; environment?: string; repository?: CiForm
-  branch: string; files?: { path: string; text: string }[]; runCommands: boolean; noBackup?: string; last?: CiPush; lastUse?: string
+  branch: string; pack?: string[]; files?: { path: string; text: string }[]; runCommands: boolean; noBackup?: string; last?: CiPush; lastUse?: string
   reason?: string; upgradeCommand?: string; ssh?: string
 }
 export interface CiKeyList { items: (CiKey & { environmentId: string; domain: string })[]; upgradeCommand?: string; ssh?: string }
@@ -48,6 +48,11 @@ const validValue = (v: CiValue) => /^[A-Z0-9_]{1,512}$/.test(v.name) && ['variab
 // A file is copied as it is, so it can hold nothing that a person would not see.
 const file = (s: unknown) => typeof s === 'string' && s.length <= 1 << 20 && s.split('\n').every((line) => text(line.replaceAll('\t', ' '), 1 << 20))
 const workflowPath = (s: unknown) => s === '' || typeof s === 'string' && /^\.github\/workflows\/[A-Za-z0-9._-]{1,255}$/.test(s)
+// A path that can stand in the workflow, by the rule of the server. A slash at
+// its end means what is in the folder. Files with secrets are never sent.
+const packPart = /^[A-Za-z0-9._@#[\]()+~=][A-Za-z0-9._@#[\]()+~=, :-]*$/
+export const packPath = (name: unknown) => typeof name === 'string' && name.replace(/\/$/, '').split('/').every((part) =>
+  packPart.test(part) && !part.endsWith(' ') && !['.', '..', '.git', '.env', '.npmrc'].includes(part))
 const validForm = (f: CiForm) => list(f.values, 10, validValue) && file(f.workflow) && workflowPath(f.workflowPath)
 export const validPush = (p: unknown): p is CiPush => {
   const x = p as CiPush
@@ -59,6 +64,7 @@ export const validCiAccess = (x: CiAccess) => !!x && ['image', 'files'].includes
   Number.isSafeInteger(x.port) && x.port >= 0 && x.port <= 65535 && list(x.keys, 1000, validKey) &&
   validForm(x) && code(x.workflowReason) && maybe(x.environment, 253) &&
   (x.repository === undefined || !!x.repository && validForm(x.repository)) && typeof x.branch === 'string' &&
+  (x.pack === undefined || list(x.pack, 200, (name) => text(name))) &&
   (x.files === undefined || list(x.files, 20, (f) => text(f.path, 255) && file(f.text))) && typeof x.runCommands === 'boolean' &&
   maybe(x.noBackup) && (x.last === undefined || validPush(x.last)) && time(x.lastUse) && code(x.reason) && code(x.ssh) && command(x.upgradeCommand, upgrade)
 export const validCiKeys = (x: CiKeyList) => !!x && command(x.upgradeCommand, upgrade) && code(x.ssh) &&

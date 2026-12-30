@@ -230,10 +230,13 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     wanted = undefined
     dropPlan()
     flow.plan = {
-      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
+      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', title: 'Release r' + (site.rev + 1),
       migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
       // Undefined until the server says which commands are saved.
       commands: undefined, approved: false, canSave: false, set: 0, commandNote: 'Reading the saved commands…', reading: true,
+      // For files the one that was chosen, and until then that of their check.
+      get version() { return this.project ? this.project.wanted || this.project.form.version : '' },
+      set version(v) { if (this.project) this.project.wanted = v },
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
@@ -260,7 +263,6 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, kept: () => ({ serving: plan.serving, backup: plan.backup,
       ...(plan.commands ? { set: plan.set, omit: omitted(plan.commands) } : plan.omitted) }) })
     plan.project.addVariables = (names) => s.projects.addVariables(a, names)
-    plan.version = plan.project.form.version
     void s.projects.load()
   }
   const omitted = (commands) => (commands || []).filter((x) => !x.include && !x.fileCommand).map((x) => x.position)
@@ -313,11 +315,24 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (found.repository === plan.repository) return found.digest
     plan.error = 'This site only runs images from ' + plan.repository + '.'
   }
-  // Try in staging, for an image. It sends nothing: the review of the staging
-  // copy does. The files of a site come with their own check.
+  // A version and a start command belong to the check of the files. If one of
+  // them changed since, the same files are checked again first.
+  async function fits(plan) {
+    if (!plan.project?.stale()) return true
+    flow.busy = true
+    try { await plan.project.check() } finally { flow.busy = false }
+    return flow.plan === plan && !!plan.project.result
+  }
+  // Try in staging, for an image or a build of Node.js. It sends nothing: the
+  // review of the staging copy does. Other files come with their own check.
   async function stage() {
     const plan = flow.plan
-    if (!plan || plan.project || flow.busy) return
+    if (!plan || flow.busy) return
+    if (plan.project) {
+      if (!plan.project.result || !await fits(plan)) return
+      const { id, commit, file, version } = plan.project.result
+      return s.projects.tryInStaging(plan.a, { prepared: id, commit, file, version, type: plan.a.type }, plan.serving)
+    }
     const { digest, image, error } = releaseDigest(plan.source, plan.repository)
     plan.error = error || servingChoice(plan.serving).error || ''
     if (plan.error) return
@@ -338,9 +353,10 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   async function deploy({ password: entered } = {}) {
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
+    if (plan.project && !plan.project.result) return (plan.error = 'Check the files first.')
+    if (!plan.retry && !await fits(plan)) return
     const listed = plan.commands
     const files = plan.project?.result
-    if (plan.project && !files) return (plan.error = 'Check the files first.')
     const { digest, image, error } = files ? {} : releaseDigest(plan.source, plan.repository)
     // The history names a version by its commit or ZIP.
     const label = files ? releaseLabel(files.commit?.message || files.file) : flow.full ? plan.title.trim() : ''
@@ -379,6 +395,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
         // Nothing runs that this form does not show.
         { check(x) {
+          if (files && x.startChange && x.startChange.next !== files.startCommand) return false
           const same = (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set)
           if (same && repeats(listed, x.commands || [])) throw new Failure(409, 'commands_finished')
           return same

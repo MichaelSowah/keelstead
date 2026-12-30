@@ -9,7 +9,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 const { preparation } = await vite.ssrLoadModule('/src/live/files.js')
-const { checkError, checkResult, rootCommand, validCheck, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
+const { checkError, checkResult, codeLabel, codeView, nodeImages, phpImages, rootCommand, siteFiles, validCheck, validCode, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
 const { Failure, filePath, refusalDetails } = await vite.ssrLoadModule('/src/api.ts')
 const { fileRefusal, startWarning } = await vite.ssrLoadModule('/dashboard/project.js')
 const { fileMessages } = await vite.ssrLoadModule('/src/fileMessages.ts')
@@ -480,4 +480,84 @@ test('Check for changes keeps the commit that somebody chose', async (t) => {
   again.form.commit = row('c').id
   await again.m.refresh()
   assert.equal(again.form.commit, row('c').id)
+})
+
+// A Node.js site. Its checks have no PHP version, and the server suggests how to start it.
+const build = (more) => ready({ phpVersion: '', nodeVersion: '26', startCommand: 'node server.js', packages: undefined, migrations: [], notices: [{ code: 'styles_missing', items: ['.next/static'], total: 1 }],
+  detected: { preset: 'other', rootFolder: '.', nodeVersion: '26', startCommand: 'node server.js', writableFolders: [{ path: '.next/cache', kind: 'version', leaveOut: [] }], fileCommands: [], migration: null, healthPath: '/' }, ...more })
+const nodeForm = { type: 5, version: '26', startCommand: '', customVersion: false, customStart: false, folders: [] }
+
+test('a finished build is checked with what was chosen, and the server suggests the rest', async () => {
+  const x = files(nodeForm)
+  await x.m.send(zip())
+  x.server.checks = [build()]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.at(-1).body, { type: 'node', source: 'files', uploadId: uuid(4) })
+  const { result } = x.m
+  assert.equal(result.version, '26')
+  assert.equal(result.npmStart, 'node server.js')
+  assert.deepEqual(result.suggestions, { version: '26', startCommand: 'node server.js', root: '.', health: '/', folders: [{ path: '.next/cache', kind: 'version', leaveOut: [], bytes: 0, used: true }] })
+  assert.ok(result.notices.styles_missing)
+  Object.assign(x.f, { customVersion: true, version: '24', customStart: true, startCommand: ' node dist/main.js ', customFolders: true, folders: [{ path: 'uploads', kind: 'kept', leaveOut: [] }] })
+  x.m.reset()
+  x.server.checks = [build({ nodeVersion: '24' })]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.at(-1).body, { type: 'node', source: 'files', uploadId: uuid(4), nodeVersion: '24', startCommand: 'node dist/main.js', writableFolders: [{ path: 'uploads', kind: 'kept' }] })
+})
+test('the version that the server chose stays in the form without another check', async () => {
+  const x = files(nodeForm)
+  await x.m.send(zip())
+  x.server.checks = [build({ nodeVersion: '24' })]
+  await x.m.check()
+  assert.equal(x.f.version, '24')
+  x.m.reset()
+  assert.ok(x.m.result)
+  x.f.version = '26'
+  x.m.reset()
+  assert.equal(x.m.result, null)
+})
+test('a command that cannot start anything is not sent with the check', async () => {
+  const x = files({ ...nodeForm, customStart: true, startCommand: 'npm start' })
+  await x.m.send(zip())
+  x.server.checks = [build()]
+  await x.m.check()
+  assert.ok(!('startCommand' in x.server.sent.at(-1).body))
+})
+test('what is wrong with a build is said in words', () => {
+  const said = (r) => fileRefusal(checkError(r))
+  const foreign = checkError({ code: 'wrong_platform', found: 3, packages: [{ name: 'sharp', systems: ['macos', 'windows'] }, { name: 'bcrypt', systems: ['alpine'] }, { name: 'canvas', systems: ['amd64', 'node-137'] }] })
+  assert.deepEqual(foreign.packages, [{ name: 'sharp', platform: 'macOS, Windows' }, { name: 'bcrypt', platform: 'Alpine Linux' }, { name: 'canvas', platform: 'Intel/AMD, Node.js 24' }])
+  assert.ok(!('measured' in foreign))
+  assert.deepEqual(checkError({ code: 'wrong_platform', packages: [{ name: 'a\u202e', systems: ['node-999', 'riscv64', '<b>', 7] }, { name: 7 }] }).packages, [{ name: 'a�', platform: 'another Node.js version, riscv64' }])
+  assert.match(said({ code: 'packages_missing', found: 14, packages: [{ name: 'express' }, { name: 'pg' }] }), /node_modules.* · express, pg and 12 more$/)
+  assert.match(said({ code: 'start_missing', entry: 'dist/main.js' }), /not in the build. · dist\/main\.js$/)
+  const codes = ['start_invalid', 'start_shell', 'start_package', 'start_required', 'start_address', 'no_node_image', 'writable_modules', 'writable_start', 'writable_unclear', 'node_setting', 'node_setting_unclear']
+  for (const code of codes) {
+    assert.match(said({ code }), /^[A-Z].* .*\.$/, code)
+    assert.doesNotMatch(said({ code }), /The file check failed/, code)
+    assert.match(fileMessages[code] || '', / .*\.$/, code)
+  }
+})
+test('a check says which program its files run with, and nothing else counts', () => {
+  assert(validCheck(build()))
+  for (const bad of [{ nodeVersion: '8.5' }, { nodeVersion: undefined }, { nodeVersion: '26', phpVersion: '8.5' }]) assert(!validCheck(build(bad)), JSON.stringify(bad))
+  assert(!validCheck(build({ detected: { ...build().detected, startCommand: 7 } })))
+  const code = { files: 'a', origin: 'zip', name: 'shop.zip', nodeVersion: '26', startCommand: 'node server.js' }
+  assert(validCode(code))
+  assert(!validCode({ ...code, startCommand: 7 }))
+  assert.equal(codeLabel(code), 'shop.zip · Node.js 26')
+  assert.deepEqual(codeView(code), { version: '26', startCommand: 'node server.js', file: 'shop.zip' })
+})
+test('the images of the server and the page of a site know Node.js', () => {
+  const row = { nodeVersion: '26', version: '26.15.1', state: 'installed', imageDate: '2026-12-30', supportUntil: '2029-04-30T00:00:00Z', sites: [{ id: uuid(1), domain: 'api.test' }] }
+  assert.deepEqual(nodeImages([row]).map(({ version, sites }) => [version, sites]), [['26', ['api.test']]])
+  assert.deepEqual(nodeImages(undefined), [])
+  assert.throws(() => phpImages([row]))
+  assert.throws(() => nodeImages([{ ...row, nodeVersion: '8.5' }]))
+  const page = { source: { repository: '' }, phpVersions: [], phpVersion: '', nodeVersions: ['24', '26'], nodeVersion: '24', startCommand: 'node server.js', checks: [] }
+  const { versions, version, source } = siteFiles(page)
+  assert.deepEqual([versions, version, source.startCommand], [['24', '26'], '24', 'node server.js'])
+  // One that runs an image, while this release has none of its own.
+  assert.deepEqual(siteFiles({ reason: 'files_image', phpVersions: [], phpVersion: '', checks: [], source: {} }).versions, [])
+  assert.throws(() => siteFiles({ ...page, nodeVersions: [7] }))
 })

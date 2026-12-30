@@ -47,6 +47,14 @@ test('loading and failed reads show no stale traffic or SFTP controls or empty p
   }
 })
 
+test('a check names the files in writable folders that Node.js could load', async () => {
+  const check = (notices, totals) => page('/dashboard/FileCheck.vue', { type: 5, model: { result: { count: 2, bytes: 3, file: 'api.zip', notices, totals } } })
+  const html = await check({ writable_code: ['data/a.js', 'data/b.mjs'] }, { writable_code: 9 })
+  assert.match(html, /The site can change these files and run them: data\/a\.js, data\/b\.mjs …/)
+  assert.doesNotMatch(await check({ writable_code: ['data/a.js'] }, { writable_code: 1 }), /…/)
+  assert.doesNotMatch(await check({}, {}), /can change these files/)
+})
+
 test('a failed read of the Cloudflare networks says why and offers nothing', async () => {
   const html = await page('/dashboard/CloudflareReview.vue', { model: { readError: 'Cannot read the list.', added: [], removed: [] } })
   assert.match(html, /Cannot read the list\./)

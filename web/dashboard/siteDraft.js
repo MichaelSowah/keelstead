@@ -1,4 +1,4 @@
-import { nodeHint, reservedNodeName, nodeCommandError } from './nodeBuild.js'
+import { newNodeHint, reservedNodeName, nodeCommandError } from './nodeBuild.js'
 import { list } from './commands.js'
 import { writableRows } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
@@ -40,13 +40,15 @@ export function databaseNameProblem(f) {
   return problem ? 'Database name: ' + problem : ''
 }
 
+// What Keelstead gives the program itself. The review names only what is saved.
+export const programNames = ['NODE_ENV', 'PORT', 'HOST', 'HOSTNAME']
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
   const names = new Set(f.vars.map((v) => v.name))
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
-  if (f.type === 5 && f.source === 'files') result.push('NODE_ENV', 'PORT', 'HOST', 'HOSTNAME')
+  if (f.type === 5 && f.source === 'files') result.push(...programNames)
   const keys = [0,5].includes(f.type) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
   if (f.database && !keys.some((name) => names.has(name)))
     result.push(...([0,5].includes(f.type) ? keys : ['DATABASE_URL']))
@@ -80,7 +82,7 @@ export function setupRequest(f, given) {
   const saved = f.commandSet && list(f.commandSet)
   return {
     type: f.type === 5 ? 'node' : types[f.type][0].toLowerCase(),
-    ...(f.type === 5 ? (fromFiles(f) ? { startCommand:f.startCommand, version:f.version } : {}) : {preset: f.preset.toLowerCase()}),
+    ...(f.type === 5 ? (fromFiles(f) ? { startCommand:f.startCommand.trim() } : {}) : {preset: f.preset.toLowerCase()}),
     ...(f.private
       ? { access: 'private', address: f.previewAddress.split(':')[0] }
       : { access: 'public', domain: f.domain }),
@@ -155,7 +157,7 @@ export function siteDraft(previewAddress) {
 
 // What a form may leave in the browser: no key and no value of a variable.
 const extras = { choice: '', repository: '', projectFolder: '', version: '', customPort: false, customHealth: false, customRoot: false, customVersion: false,
-  customPreset: false, customFolders: false, customCommands: false }
+  customPreset: false, customFolders: false, customCommands: false, startCommand: '', customStart: false }
 export function harmless(f) {
   const { keyValue, vars, ...rest } = siteDraft('')
   const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
@@ -164,7 +166,7 @@ export function harmless(f) {
 export function fillAgain(f, saved) {
   const known = { ...siteDraft(''), ...extras }
   for (const [key, value] of Object.entries(known))
-    if (key === 'type' ? saved.type === 0 : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
+    if (key === 'type' ? [0, 5].includes(saved.type) : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
   f.vars = (Array.isArray(saved.vars) ? saved.vars : []).flatMap((v) =>
     typeof v === 'string' ? [{ name: v, value: '' }]
       : typeof v?.name === 'string' && databaseNames.includes(v.link) ? [{ name: v.name, value: '', link: v.link }] : [])
@@ -234,7 +236,7 @@ export function validateDraft(f, checkDomain) {
   if (f.vars.length > 500) return 'Add up to 500 variables when creating a site.'
   const names = new Set()
   for (const v of f.vars) {
-    if (f.type === 5 && fromFiles(f) && reservedNodeName(v.name)) return nodeHint
+    if (f.type === 5 && fromFiles(f) && reservedNodeName(v.name)) return newNodeHint
     if (v.link && !choosesDatabase(f)) return v.name + ' is filled from the site’s database. Create the database, or remove this variable.'
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || (!v.value && !v.link && !v.empty))
       return 'Give each variable a name and a value.'

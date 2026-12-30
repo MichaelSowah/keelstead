@@ -68,6 +68,10 @@ const e = computed(() => props.model.error)
         </p>
         <p v-else>{{ r.file }}</p>
         <p v-if="notices.styles_missing" class="banner">.next/static is not in the build. Pages would have no styles.</p>
+        <p v-if="notices.writable_code" class="banner">
+          The site can change these files and run them: {{ notices.writable_code.join(', ') }}{{ r.totals?.writable_code > notices.writable_code.length ? ' …' : '' }}.
+          Keep code outside writable folders.
+        </p>
         <p v-if="type!==5">
           PHP packages ·
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}

@@ -61,6 +61,15 @@ test('CI says why there is no workflow file', async () => {
   assert.match(html, /Save another branch for this site, or remove its repository/)
   assert.doesNotMatch(html, /Download</)
   assert.match(await setup({ workflowReason: 'project_folder', workflow: '' }), /name of the project folder/)
+  assert.match(await setup({ workflowReason: 'pack_names', workflow: '' }), /name of a file or folder/)
+  assert.match(await setup({ workflowReason: 'node_version', workflow: '' }), /version of Node\.js/)
+})
+test('the page of CI takes every path that the server writes, and refuses the rest', async () => {
+  const previewWorkflow = (paths) => 'PACK ' + paths.join(' + ')
+  const html = await setup({ kind: 'files', pack: ['.output/', 'pages/[id].js'], previewWorkflow })
+  assert.match(html, /PACK \.output\/ \+ pages\/\[id\]\.js/)
+  assert.doesNotMatch(html, /Enter a relative path/)
+  assert.match(await setup({ kind: 'files', pack: ['../x'], previewWorkflow }), /Enter a relative path/)
 })
 test('the switch of CI names what cannot be undone, and a copy without a backup', async () => {
   assert.match(await setup(), /A migration of a MySQL database cannot be undone/)
