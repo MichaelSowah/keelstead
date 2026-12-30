@@ -72,6 +72,9 @@ func (s *Store) BeginPublish(item site.Site, domain string) (site.Candidate, err
 	if _, err := s.PublishTarget(item, domain); err != nil {
 		return site.Candidate{}, err
 	}
+	if item.Direct() {
+		return s.stageArtifact(item, item.Active, publishOp, nil)
+	}
 	return s.beginCandidate(item, item.Active.Release(), item.Revision, "", "", publishOp, nil)
 }
 
