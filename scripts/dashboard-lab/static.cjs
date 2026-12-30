@@ -392,4 +392,11 @@ async function again(lab) {
   await draft.getByText('Files checked', { exact: true }).waitFor()
   assert.equal(await draft.getByLabel('Public folder').inputValue(), 'docs')
   assert(await draft.getByRole('checkbox', { name: 'Serve index.html for unknown paths' }).isChecked())
+  // Only another type drops it.
+  await button('Change type', draft).click()
+  await draft.locator('.types button').filter({ hasText: 'PHP' }).first().click()
+  await draft.getByRole('heading', { name: 'Add PHP site' }).waitFor()
+  await p.goto(base + '/environments')
+  await button('Add site').first().click()
+  await draft.locator('.types').waitFor()
 }
