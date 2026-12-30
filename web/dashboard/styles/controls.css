@@ -280,7 +280,7 @@
   background: var(--light);
 }
 .ks-choices [role='menuitem'][data-disabled] {
-  opacity: 0.5;
+  opacity: var(--off, 0.5);
   cursor: default;
 }
 .ks-choices [role='menuitem'] svg {
@@ -708,6 +708,15 @@
   font-size: 13px;
 }
 
+/* Notifications open at the side, beside the page they are about. */
+.ksModal.sidePanel {
+  width: min(100vw, 26rem);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+
 /* Long reviews share one scroll region between the title and the actions. */
 .ksModal.reviewSide:has(.applicationFlow) {
   width: min(100vw, 46rem);
@@ -741,4 +750,51 @@
   margin-top: 12px;
   border-top: 1px solid var(--line);
   flex: none;
+}
+
+/* The open file of the page Files. */
+.explorer {
+  scroll-margin-top: calc(var(--bar) + 12px);
+}
+.openName {
+  overflow-wrap: anywhere;
+}
+.notSaved {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--alert);
+}
+.fileText {
+  display: flex;
+  flex-direction: column;
+  height: max(420px, calc(100dvh - var(--bar) - 92px));
+}
+.fileText .banner {
+  margin: 0;
+  border-radius: 0;
+}
+.codeEditor {
+  flex: 1;
+  min-height: 0;
+}
+.fileFacts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--sub);
+  font-size: 12px;
+}
+.fileFacts :is(button, label) {
+  font-size: 12px;
+}
+.fileFacts label {
+  margin: 0;
+}
+.fileState {
+  margin-left: auto;
 }

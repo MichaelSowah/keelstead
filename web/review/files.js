@@ -351,7 +351,7 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
           }
           this.items.push(x)
           this.done('Created ' + v.Name)
-          if (!folder) this.inspect(this.by(x.id), true)
+          if (!folder) this.inspect(this.by(x.id))
         },
         'Create',
         this.full(this.dir)
@@ -621,10 +621,11 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
       else if (f.kind === 'archive') this.extract(f)
       else this.inspect(f)
     },
-    inspect(f, editing = false) {
+    inspect(f) {
       const site = curr.value
       open({
-        kind: 'inspect',
+        kind: f.kind === 'text' ? 'text' : 'inspect',
+        site: site.id,
         title: f.name,
         file: f,
         locked: this.busy || this.locked(f),
@@ -635,7 +636,7 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
           m.conflict = false
           m.error = ''
         },
-        editing,
+        editing: !(this.busy || this.locked(f)),
         values: { content: f.body },
         save: async ({ content, original, asCopy }) => {
           await new Promise((resolve) => setTimeout(resolve, 500))
@@ -683,7 +684,7 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
       dismiss()
       if (name === 'Open') this.view(f)
       if (name === 'Rename') inlineAt('rename' + f.id, () => this.rename(f))
-      if (name === 'Edit') this.inspect(f, true)
+      if (name === 'Edit') this.inspect(f)
       if (name === 'Star' || name === 'Unstar') {
         f.star = !f.star
         try {

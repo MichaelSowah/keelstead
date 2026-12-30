@@ -1092,6 +1092,13 @@ async function run(engine) {
     const attention = squash(await p.locator('.attentionList').innerText())
     assert.equal(attention,'Needs attention 3 northline.app Report · Three consecutive failures Workers & Cron proxy.foundry.studio No backup recorded Backups render.example.test Workers below target Workers & Cron')
     await check('server')
+    // The bell opens the same list at the side of the page.
+    await p.getByRole('button',{name:/^Needs attention, 3/}).click()
+    await dialog().getByText('proxy.foundry.studio').first().waitFor()
+    await p.waitForFunction(() => { const r = document.querySelector('.ksModal.sidePanel')?.getBoundingClientRect(); return r && r.right === innerWidth && r.top === 0 && r.height === innerHeight })
+    await check('notifications')
+    await p.keyboard.press('Escape')
+    await dialog().waitFor({state:'detached'})
     await p.locator('.metric').first().click()
     assert.match(await details(),/23\.8 %[\s\S]*24h ago\s+Now/)
     assert.equal(await dialog().locator('svg.chart path').count(),1)

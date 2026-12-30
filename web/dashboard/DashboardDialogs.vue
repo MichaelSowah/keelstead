@@ -20,7 +20,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
       return m?.kind === 'deployment' && (m.runtime || m.action.startsWith('stage-') ||
         ['launch', 'activate', 'approve-repository', 'approve-origin'].includes(m.action))
     },
-    overlayComponent() { return this.longReview ? Slideover : Modal }
+    overlayComponent() { return this.longReview || this.modal?.kind === 'alerts' ? Slideover : Modal }
   }
 }
 </script>
@@ -28,7 +28,6 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
   <component
     :is="overlayComponent"
     :close="false"
-    :dismissible="modal?.kind!=='inspect'||!modal.sending"
     :open="!!modal"
     @update:open="
       (v) => {
@@ -40,7 +39,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
     :ui="{
       overlay: 'ksShade',
       content: [
-        'ksModal', longReview ? 'reviewSide' : '',
+        'ksModal', longReview ? 'reviewSide' : '', modal?.kind === 'alerts' ? 'sidePanel' : '',
         ['metric', 'inspect', 'code', 'diff'].includes(modal?.kind) ? 'wide' : ''
       ]
     }"
@@ -52,7 +51,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             <Icon v-if="modal.tracking || modal.sending" name="loader" class="spin" />
             {{ modal.title }}
           </h2>
-          <UButton variant="link" color="neutral" class="ic" :disabled="modal.kind==='inspect' && !!modal.sending" @click="closePanel" aria-label="Close">
+          <UButton variant="link" color="neutral" class="ic" @click="closePanel" aria-label="Close">
             <Icon name="x" />
           </UButton>
         </div>
@@ -327,63 +326,17 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             {{ fm.full(modal.file) }} · {{ fm.size(modal.file) }} ·
             {{ modal.locked ? 'Read only' : modal.file.mode }}
           </p>
-<FilePicture v-if="modal.file.kind==='image'" :file="modal.file"/>
-          <UTextarea
-            variant="none"
-            v-else
-            v-model="modal.values.content"
-            aria-label="File content"
-            class="editor"
-            spellcheck="false"
-            :readonly="!modal.editing || modal.sending"
-          ></UTextarea>
-          <p v-if="modal.sending" role="status">Saving file…</p>
-          <div v-if="modal.error" class="banner" role="alert">{{modal.error}}
-<template v-if="modal.conflict">
-<UButton variant="link" class="link" @click="modal.reload(modal)">Load the new one</UButton>
-<UButton variant="link" class="btn" @click="submit('copy')">Save as a new file</UButton>
-</template></div>
-<UButton variant="link" class="link" v-if="!modal.sending && modal.draft!=null" @click="modal.values.content=modal.draft">Restore my edits</UButton>
-<div class="end wrap">
-<UButton variant="link" color="neutral" class="btn" v-if="!modal.sending && !modal.locked && modal.file.versions.length"
-              @click="
-                () => {
-                  modal.values.content = modal.file.versions[0]
-                  modal.editing = true
-                }
-              "
-            >
-              Load previous version
-            </UButton>
-            <div class="banner" v-if="modal.exit">
-              Discard unsaved edits?
-              <UButton variant="link" color="neutral" class="link" @click="modal.exit = false">
-                Keep editing
-              </UButton>
-              <UButton variant="link" color="neutral" class="red" @click="dismiss">Discard</UButton>
-            </div>
-            <UButton variant="link" color="neutral" v-else class="btn" :disabled="modal.sending" @click="closePanel">Close</UButton>
+          <FilePicture :file="modal.file" />
+          <div class="end wrap">
+            <UButton variant="link" color="neutral" class="btn" @click="closePanel">Close</UButton>
             <UButton
               variant="link"
               color="neutral"
               class="btn"
-              v-if="!modal.editing"
               @click="fm.act('Download', modal.file)"
             >
               <Icon name="download" />
               Download
-            </UButton>
-            <UButton variant="link" color="neutral" v-if="modal.editing" class="primary" :loading="modal.sending" :disabled="modal.sending" @click="submit">
-              Save file
-            </UButton>
-            <UButton
-              variant="link"
-              color="neutral"
-              v-else-if="!modal.locked && modal.file.kind === 'text'"
-              class="primary"
-              @click="modal.editing = true"
-            >
-              Edit file
             </UButton>
           </div>
         </template>

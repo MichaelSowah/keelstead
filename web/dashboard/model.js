@@ -125,18 +125,22 @@ export function createModel(source) {
     timer = setTimeout(() => (s.notice = ''), 3600)
   }
   // A text of a site that is not saved. It outlives a change of the page.
+  const openFile = ref(null)
   const unsaved = () => {
-    const m = modal.value
-    return m?.kind === 'inspect' && m.editing && (m.sending || m.file.body !== m.values.content || m.draft != null)
+    const m = openFile.value
+    return !!m?.editing && (!!m.sending || m.file.body !== m.values.content || m.draft != null)
+  }
+  // Closes the open file and then goes on, or asks first.
+  function leaveFile(then = () => {}) {
+    const m = openFile.value
+    if (unsaved()) return void (m.exit = then)
+    openFile.value = null
+    then()
   }
   function closePanel() {
     const m = modal.value
-    if (['application', 'deployment','inspect'].includes(m?.kind) && m.sending) return
+    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
     if (m?.kind==='conflict') return m.choose('Skip',false)
-    if (unsaved()) {
-      m.exit = true
-      return
-    }
     dismiss()
   }
   // Leaving the page answers the question about a file that exists as well, or
@@ -147,6 +151,7 @@ export function createModel(source) {
     if (m?.kind === 'conflict') m.left?.()
   }
   function open(m) {
+    if (m.kind === 'text') return void (openFile.value = { values: {}, exit: null, ...m })
     modal.value = { values: {}, ...m }
   }
   function confirm(title, text, label, run, opts = {}) {
@@ -159,14 +164,19 @@ export function createModel(source) {
     if (m.sending || !m.editing || m.locked) return
     m.sending = true
     m.error = ''
-    m.exit = false
+    m.exit = null
     try {
       const result = await m.save({content: m.values.content, original:m.original, asCopy})
       if (result?.error) {
         m.error=result.error
         m.conflict=!!result.conflict
-      } else if (result?.saved && modal.value===m) dismiss()
-      else m.error='Could not confirm the save. Your edits are still here.'
+      } else if (result?.saved) {
+        const then = m.exit
+        Object.assign(m, { original: m.values.content, conflict: false, draft: null, saved: true, exit: null })
+        // Whoever wanted to leave meanwhile can go now.
+        if ((asCopy || then) && openFile.value === m) openFile.value = null
+        then?.()
+      } else m.error='Could not confirm the save. Your edits are still here.'
     } catch {
       m.error='Could not save the file. Your edits are still here.'
     } finally {
@@ -176,7 +186,6 @@ export function createModel(source) {
   function submit(action) {
     const m = modal.value
     if (!m) return
-    if (m.kind==='inspect') return saveFile(m,action==='copy')
     if (m.match && m.values.confirm !== m.match) {
       m.error = 'Enter ' + m.match + ' to confirm.'
       return
@@ -1158,7 +1167,7 @@ export function createModel(source) {
 
 
   function notConnected() {}
-  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
+  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
@@ -1185,6 +1194,10 @@ export function createModel(source) {
       create,
       accountEdit
     }),
+    openFile,
+    unsaved,
+    leaveFile,
+    saveFile,
     serverTabs,
     selectServerTab,
     shownPanels,
