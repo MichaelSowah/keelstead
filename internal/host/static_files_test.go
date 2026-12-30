@@ -308,6 +308,13 @@ func (l *staticLab) stored(s site.Site) []os.DirEntry {
 	return entries
 }
 
+func (l *staticLab) names(s site.Site) (names []string) {
+	for _, e := range l.stored(s) {
+		names = append(names, e.Name())
+	}
+	return
+}
+
 // A backup after a clean-up lists what is gone and opens on a new server.
 // Files that are missing without a record stay an error everywhere.
 func TestStaticRemovedVersions(t *testing.T) {

@@ -36,6 +36,9 @@ type Code struct {
 	Node string `json:"nodeVersion,omitempty"`
 	// Start is its start command.
 	Start string `json:"startCommand,omitempty"`
+	// Folder is the public folder that a static version was taken from. Files is
+	// then the digest of what is published.
+	Folder string `json:"publicFolder,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`

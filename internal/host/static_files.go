@@ -9,6 +9,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -29,6 +30,13 @@ type StaticChoice struct {
 // fields say where they came from.
 type SentFiles struct {
 	Tree, Folder, Origin, Revision, Name string
+	// Digest is the one that a review showed for the public folder.
+	Digest string
+}
+
+// record is what the version keeps of them.
+func (f SentFiles) record() site.Static {
+	return site.Static{Rule: site.UploadRule, Origin: f.Origin, Revision: f.Revision, Name: f.Name, Folder: publicFolder(f.Folder)}
 }
 
 // staticFiles publishes the files of a new version, or only reads them for a
@@ -42,7 +50,7 @@ func (m SiteManager) staticFiles(ctx context.Context, db *inventory.Store, s sit
 			return static.Manifest{}, errors.New("expected a build directory or sent files, not both")
 		}
 		c.Folder, rule = "", site.UploadRule
-		from = site.Static{Origin: r.Sent.Origin, Revision: r.Sent.Revision, Name: r.Sent.Name, Folder: publicFolder(r.Sent.Folder)}
+		from = r.Sent.record()
 		dir, check, release, err := m.sentFiles(ctx, *r.Sent)
 		if err != nil {
 			return static.Manifest{}, err
@@ -131,6 +139,9 @@ func (m SiteManager) sentFiles(ctx context.Context, sent SentFiles) (string, fun
 		files[e.Path] = e
 	}
 	return filepath.Join(app, folder), func(b static.Manifest) error {
+		if sent.Digest != "" && b.Digest() != sent.Digest {
+			return agent.Refusal("prepared_changed")
+		}
 		for _, f := range b.Files {
 			e, ok := files[filepath.Join(folder, f.Path)]
 			if !ok || e.Kind != "" || e.Bytes != f.Bytes || e.SHA256 != f.SHA256 {

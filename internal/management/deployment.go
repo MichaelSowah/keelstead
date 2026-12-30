@@ -313,6 +313,14 @@ type DeploymentPlan struct {
 	MemorySum  int64  `json:"memorySumMiB,omitempty"`
 	FreeMemory *int64 `json:"freeMemoryMiB,omitempty"`
 
+	// CurrentStatic is how the version of a static site online answers, and
+	// Static how the next one does.
+	CurrentStatic *StaticAnswers `json:"currentStatic,omitempty"`
+	Static        *StaticAnswers `json:"static,omitempty"`
+	// RemovesFiles are the versions that lose their files afterwards. Going back
+	// to one of them then needs its files again.
+	RemovesFiles []RemovedVersion `json:"removesFiles,omitempty"`
+
 	// Present in every review that starts, publishes or drops a release.
 	CurrentFolder *string `json:"currentFolder,omitempty"`
 	Folder        *string `json:"folder,omitempty"`

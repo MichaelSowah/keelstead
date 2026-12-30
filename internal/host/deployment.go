@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -112,6 +113,9 @@ func releaseDigest(c site.Candidate) string {
 
 // codeOf is nil for a finished image, whose digest says it all.
 func (m SiteManager) codeOf(c site.Candidate) *management.Code {
+	if v := c.Static; v.Rule == site.UploadRule {
+		return &management.Code{Files: c.Digest, Origin: v.Origin, Revision: v.Revision, Name: v.Name, Folder: cmp.Or(v.Folder, ".")}
+	}
 	if !c.FromFiles() {
 		return nil
 	}
