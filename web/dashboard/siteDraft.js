@@ -75,6 +75,11 @@ export const fromFiles = (f) => (f.type === 0 && ['git', 'files'].includes(f.sou
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.
 export function setupRequest(f, given) {
+  if(f.type===2) return {
+    type:'static', preparedId:given, folder:f.root, spa:f.spa,
+    ...(f.private?{access:'private',address:f.previewAddress.split(':')[0]}:{access:'public',domain:f.domain}),
+    dailyBackup:f.daily?'02:00':''
+  }
   const laravel = isLaravel(f)
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
@@ -197,6 +202,7 @@ export function selectType(f, name, version) {
       database: type === 0,
       root: type === 0 ? 'public' : '.'
     })
+    if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,customRoot:false,root:''})
     if(type===5) Object.assign(f,{startCommand:'',memory:512,customStart:false,customVersion:false,customFolders:false})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
@@ -222,7 +228,7 @@ export function validateDraft(f, checkDomain) {
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'
-  if (f.source === 'git' && f.type!==0 && !f.branch.trim()) return 'Enter a branch to deploy.'
+  if (f.source === 'git' && ![0,2].includes(f.type) && !f.branch.trim()) return 'Enter a branch to deploy.'
   if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
     return 'Include an image tag or SHA-256 digest.'
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))

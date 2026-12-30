@@ -11,14 +11,17 @@ export default {
       return this.curr.ops?.logs
     },
     available() {
-      return sources.map((label) => ({ label, value: label, disabled: !this.reader }))
+      return (this.curr.type===2 ? ['Access'] : sources).map((label) => ({ label, value: label, disabled: !this.reader }))
+    },
+    selected() {
+      return this.curr.type===2?'Access':this.s.log
     },
     offSource() {
-      return this.reader?.off === this.s.log || this.reader?.sources[this.s.log] === 0
+      return this.reader?.off === this.selected || this.reader?.sources[this.selected] === 0
     },
     days() {
       if (!this.reader) return ['Today', 'Yesterday']
-      const n = this.reader.sources[this.s.log] ?? Math.max(...Object.values(this.reader.sources))
+      const n = this.reader.sources[this.selected] ?? Math.max(...Object.values(this.reader.sources))
       return Array.from({ length: Math.max(n, 1) }, (_, i) =>
         i === 0
           ? 'Today'
@@ -28,13 +31,20 @@ export default {
       )
     },
     query() {
-      return { source: this.s.log, day: Math.max(0, this.days.indexOf(this.s.day)), search: this.s.search }
+      return { source: this.selected, day: Math.max(0, this.days.indexOf(this.s.day)), search: this.s.search }
     },
     visible() {
       return this.reader ? this.reader.read({ ...this.query, limit: +this.s.limit }) : this.logs(this.curr)
     }
   },
   watch: {
+    // Keep the connected reader in sync with the only source on static sites.
+    's.log': {
+      immediate:true,
+      handler(value) {
+        if (this.curr.type===2 && this.s.page==='Logs' && value!=='Access') this.s.log='Access'
+      }
+    },
     days() {
       if (!this.days.includes(this.s.day)) this.s.day = 'Today'
     }
@@ -72,7 +82,7 @@ export default {
         />
       </label>
       <USelect
-        v-model="s.log"
+        :model-value="selected" @update:model-value="s.log=$event"
         aria-label="Log source"
         :items="available"
         class="ksSelect"
@@ -105,7 +115,7 @@ export default {
     <p v-if="reader?.loading" role="status">Reading logs…</p>
     <p v-else-if="reader?.readError" class="red" role="alert">{{ reader.readError }}</p>
     <p v-else-if="offSource" class="banner">
-      {{ s.log === 'Access' ? 'Access logs' : s.log }} are off.
+      {{ selected === 'Access' ? 'Access logs' : selected }} are off.
       <UButton class="link" variant="link" @click="go('Routing', curr)">Routing</UButton>
     </p>
     <div v-else class="logs">

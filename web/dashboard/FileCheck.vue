@@ -14,7 +14,7 @@ const e = computed(() => props.model.error)
     <LockNotice :model="model" />
     <fieldset :disabled="!!model.locked || model.applying">
       <div v-if="model.busy" class="taskReview" role="status">
-        <p class="taskRow" v-for="(name, i) in type===5 ? [checkSteps[0],checkSteps[1],'Check packages and start file'] : checkSteps">
+        <p class="taskRow" v-for="(name, i) in type===2 ? [checkSteps[0], checkSteps[1], 'Find public folders'] : type===5 ? [checkSteps[0],checkSteps[1],'Check packages and start file'] : checkSteps">
           <Icon
             :name="model.step > i ? 'circle-check' : model.step === i ? 'loader' : 'circle'"
             :class="{ spin: model.step === i }"
@@ -68,7 +68,14 @@ const e = computed(() => props.model.error)
         </p>
         <p v-else>{{ r.file }}</p>
         <p v-if="notices.styles_missing" class="banner">.next/static is not in the build. Pages would have no styles.</p>
-        <p v-if="type!==5">
+        <template v-if="type===2">
+          <p v-if="notices.left_out?.length">Left out: {{ notices.left_out.join(', ') }}</p>
+          <p v-if="notices.source_maps" class="banner">Source maps are in the build. Visitors can read your source.</p>
+          <p v-if="notices.possible_secret?.length" class="banner">These files may contain secrets: {{notices.possible_secret.join(', ')}}</p>
+          <p v-if="notices.missing_scripts?.length" class="banner">Scripts missing from the build: {{notices.missing_scripts.join(', ')}}</p>
+          <p v-if="notices.localhost" class="banner">The start page links to localhost.</p>
+        </template>
+        <p v-else-if="type!==5">
           PHP packages ·
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
         </p>
@@ -82,7 +89,7 @@ const e = computed(() => props.model.error)
           package.json has a build script, but no built files were found. npm does not run on this server.
           Build on your computer or in CI and send the result.
         </p>
-        <details v-if="notices.left_out?.length">
+        <details v-if="type!==2 && notices.left_out?.length">
           <summary>Left out · {{ r.totals?.left_out || notices.left_out.length }}</summary>
           {{ notices.left_out.join(', ') }}{{ r.totals?.left_out > notices.left_out.length ? ' …' : '' }}
         </details>

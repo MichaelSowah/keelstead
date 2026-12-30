@@ -16,10 +16,16 @@ function workflow(files, end = '', build) {
       'on: [push]',
       'jobs:',
       '  deploy:',
-      ...(build ? ['    runs-on: ubuntu-24.04-arm','    container: node:'+build.version+'-bookworm'] : ['    runs-on: ubuntu-latest']),
+      ...(build?.version ? ['    runs-on: ubuntu-24.04-arm','    container: node:'+build.version+'-bookworm'] : ['    runs-on: ubuntu-latest']),
       '    steps:',
       '      - uses: actions/checkout@v4',
-      ...(build ? [
+      ...(build?.output ? [
+        '      - run: |',
+        '          if test -f package.json && node -e "process.exit(require(\'./package.json\').scripts?.build ? 0 : 1)"; then',
+        '            npm ci && npm test --if-present && npm run build',
+        '          fi',
+        '      - run: cd '+build.output+' && zip -qr "$RUNNER_TEMP/release.zip" . -x ".git/*" ".env*"'
+      ] : build ? [
         '      - run: apt-get update && apt-get install -y zip',
         '      - run: |',
         '          corepack enable',
@@ -75,7 +81,8 @@ export function reviewCi(s, route) {
     if (a.ci) return
     const files = !!a.project
     const node = files && a.type===5
-    const render=(end='')=>node ? {previewWorkflow:paths=>workflow(true,end,{paths,version:a.version})} : {}
+    const isStatic = files && a.type===2
+    const render=(end='')=>isStatic ? {previewWorkflow:paths=>workflow(true,end,{output:paths[0]})} : node ? {previewWorkflow:paths=>workflow(true,end,{paths,version:a.version})} : {}
     const keys =
       a.id === 101
         ? [key(a, 'github-actions', 'active'), key(a, 'legacy', 'old')]
@@ -97,6 +104,7 @@ export function reviewCi(s, route) {
     const path = '.github/workflows/keelstead-' + a.name + '.yml'
     a.ci = {
       upgradeCommand: 'keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"',
+      get outputFolder(){return isStatic?a.staticConfig.root:undefined},
       get pack(){return node?a.project.pack:null}, ...render(),
       kind: files ? 'files' : 'image',
       keys,
@@ -112,9 +120,7 @@ export function reviewCi(s, route) {
       get reason() {
         return ci.upgrade
           ? 'upgrade_needed'
-          : a.type === 2
-            ? 'static'
-            : a.type === 4
+          : a.type === 4
               ? 'proxy'
               : a.stopped
                 ? 'site_stopped'
@@ -128,7 +134,7 @@ export function reviewCi(s, route) {
       },
       environment: a.name,
       get repository() {
-        return { ...render(end), values: values(this, end), workflow: node ? '' : workflow(files, end), workflowPath: path }
+        return { ...render(end), values: values(this, end), workflow: node || isStatic ? '' : workflow(files, end), workflowPath: path }
       },
       get branch() {
         return a.project?.branch || ''
@@ -136,7 +142,7 @@ export function reviewCi(s, route) {
       get settings() {
         return githubPages(repository())
       },
-      workflow: node ? '' : workflow(files),
+      workflow: node || isStatic ? '' : workflow(files),
       workflowPath: path,
       noBackup: a.staging ? noBackup : '',
       runCommands: false,

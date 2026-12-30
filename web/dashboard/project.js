@@ -140,6 +140,8 @@ const limits = {
 }
 const own = (list, key) => (Object.hasOwn(list, key) ? list[key] : '')
 export function fileRefusal(e = {}) {
+  if(e.code==='static_project') return 'This looks like a project, not a finished build. Choose the folder with the built files.'
+  if(e.code==='static_program') return 'Programs such as .php files cannot run on a static site.'
   if(e.code==='packages_missing') return 'The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.'
   if(e.code==='wrong_platform') return 'These packages were built for another system:'
   if(e.code==='start_missing') return 'The start command names a file that is not in the build.'

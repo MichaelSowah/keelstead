@@ -1,5 +1,7 @@
 <script setup>
 import { nodeCommandError } from './nodeBuild.js'
+import { staticVersion, removingVersions } from './staticSite.js'
+import StaticFolder from './StaticFolder.vue'
 import NodeStart from './NodeStart.vue'
 import { computed } from 'vue'
 import { useDashboard } from './context.js'
@@ -20,6 +22,10 @@ const plan = flow.plan
 // Labels and migrations need the newer saved data on the server.
 const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+const isStatic = a.type === 2
+const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.project.form,plan.project.result,a.staticConfig))
+const removing = computed(()=>removingVersions(a.releases,nextStatic.value?.digest))
+const fileBlocked = computed(()=>!!plan.project && (plan.project.locked || (isStatic ? !nextStatic.value : !a.ops?.folders)))
 const nodeFiles = computed(()=>a.type===5 && plan.project)
 const startChanged = computed(()=>nodeFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
 const startInvalid = computed(()=>nodeFiles.value && !!nodeCommandError(plan.project.form.startCommand,plan.project.result))
@@ -36,7 +42,7 @@ const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
   if(startInvalid.value)return
-  if(plan.project&&(!plan.project.result||plan.project.locked||!a.ops?.folders))return
+  if(fileBlocked.value || plan.project && !plan.project.result)return
   const prepared=plan.project?.result?.id
   if(prepared&&!plan.commands&&!startChanged.value)return flow.deploy({prepared})
   if(!plan.commands&&!startChanged.value)return flow.deploy()
@@ -60,7 +66,7 @@ function stage(event) {
   }
   if(plan.project){
     const r=plan.project.result
-    if(r&&!plan.project.locked&&a.ops?.folders)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version,startCommand:plan.project.form.startCommand,pack:r.pack})
+    if(r&&!fileBlocked.value)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version,startCommand:plan.project.form.startCommand,pack:r.pack,staticConfig:nextStatic.value||undefined})
     return
   }
   if(s.live)return flow.stage()
@@ -88,14 +94,22 @@ function stage(event) {
       <template v-if="plan.project">
         <ProjectFiles update :form="plan.project.form" :model="plan.project" @check="plan.project.check" @stop="plan.project.stop" @refresh="plan.project.refresh" @upload="plan.project.send" @cancel-upload="plan.project.cancelUpload" @reset="plan.project.reset" @add-token="s.projects.open" @add-variables="plan.project.addVariables($event)"/>
         <div v-if="plan.project.result" class="taskReview">
-          <template v-if="nodeFiles">
+          <template v-if="isStatic">
+            <StaticFolder :form="plan.project.form" :result="plan.project.result"/>
+            <div v-if="removing.length" role="status" class="banner">
+              <strong>Files will be removed</strong>
+              <p>You can no longer roll back to these.</p>
+              <ul><li v-for="r in removing" :key="r.rev">r{{r.rev}} · {{r.title}}</li></ul>
+            </div>
+          </template>
+          <template v-else-if="nodeFiles">
             <FlowSelect label="Node.js version" v-model="plan.version" :items="versions['Node.js']"/>
             <NodeStart v-model="plan.project.form.startCommand" :result="plan.project.result" />
             <p>Node.js {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
             <p>Start command · {{a.project.startCommand}}<template v-if="startChanged"> → {{ plan.project.form.startCommand }}</template></p>
           </template>
           <strong v-else>PHP {{plan.version}} · {{a.ops?.folders?.root??a.settings['Root directory']}}</strong>
-          <p v-if="!a.ops?.folders">Writable folders · Not connected yet</p>
+          <p v-if="!isStatic && !a.ops?.folders">Writable folders · Not connected yet</p>
           <p v-for="row in a.ops?.folders?.rows">{{row.path}} · {{row.kind==='kept'?'Kept':'New for each version'}}</p>
         </div>
       </template>
@@ -185,10 +199,10 @@ function stage(event) {
        <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="startInvalid || !!(plan.project && (plan.project.locked || !a.ops?.folders)) || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="startInvalid || !!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>

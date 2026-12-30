@@ -380,7 +380,7 @@ export function createModel(source) {
           .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?' · Files no longer kept.':'')).trim()),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?(site.type===2?' · Files removed':' · Files no longer kept.'):'')).trim()),
                 site.name,
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
@@ -409,7 +409,9 @@ export function createModel(source) {
                   r.note ?? r.title, {commandResult:r.ci,commandSite:site}
                 )
               ),
-              s.live && live && act('Deploy', () => deploy(site), '', 'deploy'),
+              s.live && live && (site.type===2 && !site.project
+                ? {name:'Deploy · Not connected yet',attrs:{disabled:true},fn:notConnected}
+                : act('Deploy', () => deploy(site), '', 'deploy')),
               s.live ? (live ? act('Roll back', () => rollback(site), '', 'rollback') : null)
                 : live ? act('Deploy', () => deploy(site), '', 'deploy') : reviewRollback(site, r),
               r.kept===false && (r.file||r.commit) && act(r.file?'Send this ZIP again':'Deploy this commit again',()=>deploy(site,r),'','deploy')
@@ -964,7 +966,7 @@ export function createModel(source) {
             ['Release history', 'Deployments', 'Releases'],
             ['Build settings', 'Deployments', 'Build settings'],
             ...(a.container?[['Commands','Commands']]:[]),
-            ['Migrations', 'Deployments', 'Migrations']
+            ...(a.type===2?[]:[['Migrations', 'Deployments', 'Migrations']])
           ],
           Domains: [['Names and certificates', 'Domains']],
           Environment: [['Variables', 'Environment']],
@@ -977,7 +979,7 @@ export function createModel(source) {
             ['Scheduler', 'Workers', 'Scheduler'],
             ...(a.container?[['Cron jobs', 'Cron jobs']]:[])
           ],
-          'Files & SSH': [['SSH & SFTP', 'SSH & SFTP']],
+          'Files & SSH': a.type===2 ? [] : [['SSH & SFTP', 'SSH & SFTP']],
           Backups: [
             ['Recovery points', 'Backups', 'Recovery points'],
             ['Schedules', 'Backups', 'Schedules'],
@@ -1120,6 +1122,7 @@ export function createModel(source) {
     })
     // A menu item for an action the source does not provide is disabled.
     const missing = (name) => !(name in provided)
+    const staticPending = s.live && a.type===2 && !a.project
     const access = [
       item(
         'Open site',
@@ -1133,7 +1136,7 @@ export function createModel(source) {
     ]
     const pending = a.capture && !a.capture.done
     const changes = [
-      item('Deploy', 'rocket', () => deploy(a), { disabled: missing('deploy') }),
+      item(staticPending?'Deploy · Not connected yet':'Deploy', 'rocket', () => deploy(a), { disabled: staticPending || missing('deploy') }),
       pending || s.error?.site === a.id
         ? item(pending ? 'View backup progress' : 'Review backup', 'history', () => go('Backups', a))
         : item('Create backup', 'cloud-upload', () => backup(a), { disabled: !!databaseBlock(a) })
@@ -1148,7 +1151,7 @@ export function createModel(source) {
       ? item('Start site', 'play', () => stopSite(a), { disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
       : item('Stop site', 'square', () => stopSite(a), { color: 'error', class: 'stopAction', disabled: missing('stopSite') || (s.live && (!a.container || a.staging || !a.rev)) })
     const controls = [power]
-    if (s.live)
+    if (s.live && a.type!==2)
       controls.unshift(item('Restart', 'refresh-cw', () => provided.restartSite(a), { disabled: !a.container || a.staging || !a.rev || a.stopped }))
     else if (s.flow && a.container && !a.stopped)
       controls.unshift(item('Restart', 'refresh-cw', () => s.flow.restart(a), { disabled: s.flow.deploying(a) }))
@@ -1178,6 +1181,8 @@ export function createModel(source) {
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
   const off = (name) => {
+    if(name==='deploy' && s.live && curr.value?.type===2 && !curr.value.project)
+      return {disabled:true,title:'Not connected yet'}
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
     return name in provided ? {} : { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' }
   }
