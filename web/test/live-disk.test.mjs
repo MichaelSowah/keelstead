@@ -88,17 +88,17 @@ async function page(t, { files = server(), open: first = 'Files & SSH' } = {}) {
   const s = reactive({ login: false, area: 'site', page: first, sid: shop })
   const curr = ref({ id: shop, type: 0, detailLoaded: true })
   const fsUI = reactive({ picking: false, limit: 200, dir: 1, query: '', checked: [], sort: 'name', desc: false, expanded: [1], tree: false })
-  const modal = shallowRef(null), editing = ref(null), notes = []
+  const modal = shallowRef(null), openFile = shallowRef(null), editing = ref(null), notes = []
   const c = { diskRequest: files.ask }
-  const open = (m) => { modal.value = reactive({ values: {}, ...m }) }
+  const open = (m) => { (m.kind === 'text' ? openFile : modal).value = reactive({ values: {}, ...m }) }
   const dismiss = () => { const m = modal.value; modal.value = null; if (m?.kind === 'conflict') m.left?.() }
   const confirm = (title, text, label, run) => open({ kind: 'confirm', title, run })
   const form = (title, fields, values, run, label, text) => open({ kind: 'form', title, fields, values: { ...values }, run, label, text })
   const send = async (values = {}) => { const m = modal.value; Object.assign(m.values, values); assert(!m.validate?.(m.values), m.validate?.(m.values)); dismiss(); await m.run(m.values) }
-  const x = siteDisk({ s, c, curr, fsUI, editing, note: (n) => notes.push(n), confirm, form, modal, open, dismiss, inlineAt: (key, fn) => fn() })
+  const x = siteDisk({ s, c, curr, fsUI, editing, note: (n) => notes.push(n), confirm, form, modal, open, openFile, dismiss, inlineAt: (key, fn) => fn() })
   t.after(async () => { s.login = true; await nextTick() })
   if (first === 'Files & SSH') await until(() => x.fm.list.length && !x.fm.loading)
-  return { ...x, s, curr, fsUI, modal, editing, notes, files, send, dismiss, names: () => x.fm.list.map((f) => f.name) }
+  return { ...x, s, curr, fsUI, modal, openFile, editing, notes, files, send, dismiss, names: () => x.fm.list.map((f) => f.name) }
 }
 const visit = async (p, id) => { p.fm.visit(id); await until(() => !p.fm.loading && p.fm.dir?.id === id && p.fm.list.every((f) => f.parent === id)) }
 
@@ -148,8 +148,8 @@ test('a new file opens in the editor, and a star follows a new name', async (t) 
   assert.equal(p.modal.value.validate({ Name: 'a.txt' }), 'That name is already in use here.')
   assert.match(p.modal.value.validate({ Name: 'a/b' }), /single file name/)
   await p.send({ Name: 'todo.txt' })
-  assert.deepEqual([p.modal.value.kind, p.modal.value.editing, p.modal.value.file.name], ['inspect', true, 'todo.txt'])
-  p.dismiss()
+  assert.deepEqual([p.openFile.value.kind, p.openFile.value.editing, p.openFile.value.file.name], ['text', true, 'todo.txt'])
+  p.openFile.value = null
   p.fm.act('Star', p.fm.list.find((f) => f.name === 'a.txt'))
   p.fm.rename(p.fm.list.find((f) => f.name === 'a.txt'))
   await p.send({ Name: 'b.txt' })
@@ -163,11 +163,18 @@ test('the editor keeps the ends of lines, and a change of somebody else is a con
   const p = await page(t)
   p.files.trash = [{ id: 't1', name: 'a.txt', kind: 'text', size: 5, oldPath: '/uploads/a.txt', reason: 'edited', deletedAt: '2026-12-29T10:00:00Z', expiresAt: '2027-01-28T10:00:00Z' }]
   await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
-  const m = p.modal.value
+  const m = p.openFile.value
   assert.deepEqual([m.values.content, m.locked, m.file.versions], ['one\ntwo\n', false, ['older']])
   assert.deepEqual(await m.save({ content: 'one\ntwo\nthree\n', original: m.original }), { saved: true })
   assert.equal(p.files.files.get('uploads/a.txt'), 'one\r\ntwo\r\nthree\r\n')
-  // The same window still has the version before.
+  // It stays open: the next save follows, and the text before is one step back.
+  assert.deepEqual([m.file.body, m.file.versions], ['one\ntwo\nthree\n', ['one\ntwo\n']])
+  assert.deepEqual(await m.save({ content: 'four\n' }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'four\r\n')
+  // An answer about the new version that is lost costs nobody's work.
+  m.file.version = 'older'
+  assert.deepEqual(await m.save({ content: 'five\n' }), { saved: true })
+  p.files.write('uploads/a.txt', 'one\r\ntwo\r\nthree\r\n')
   const lost = await m.save({ content: 'mine\n', original: m.original })
   assert.deepEqual([lost.conflict, lost.error], [true, 'This file changed since you opened it.'])
   assert((await m.save({ content: 'mine\n' })).conflict, 'only Load the new one ends it')
@@ -177,19 +184,86 @@ test('the editor keeps the ends of lines, and a change of somebody else is a con
   assert.deepEqual(await m.save({ content: 'mine\n' }), { saved: true })
   assert.deepEqual(await m.save({ content: 'copy', asCopy: true }), { saved: true })
   assert.equal(p.files.files.get('uploads/a (1).txt'), 'copy')
+  // The editor says that it saved. Who comes back to the page does not read it again above the list.
+  const reads = p.files.count('tasks')
+  p.s.page = 'Logs'
+  await nextTick()
+  p.s.page = 'Files & SSH'
+  await until(() => p.files.count('tasks') > reads)
+  await wait(50)
+  assert(p.files.tasks.length > 3)
+  assert.deepEqual(p.fm.transfers, [])
   assert.deepEqual(await m.save({ content: 'x'.repeat(201) }), { error: 'Edit up to 1 MB of text.' })
+})
+const opened = async (p, text) => {
+  if (text !== undefined) p.files.write('uploads/a.txt', text)
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  return p.openFile.value
+}
+test('an edit keeps every other line end and special character of a file', async (t) => {
+  for (const text of ['one\r\ntwo\r\nthree\n', 'a\rb\nc\u2028d\te\nno final', 'a\rb\r\nc\r\n', 'one\r\r\ntwo\n']) {
+    const p = await page(t)
+    const m = await opened(p, text)
+    const wide = text === 'a\rb\r\nc\r\n'
+    assert.equal(m.values.content, wide ? 'a\rb\nc\n' : text)
+    assert.deepEqual(await m.save({ content: m.values.content + 'X' }), { saved: true })
+    assert.equal(p.files.files.get('uploads/a.txt'), text + 'X')
+  }
+})
+test('a restored draft takes the line ends that the file has now', async (t) => {
+  const p = await page(t)
+  const m = await opened(p, 'one\r\ntwo\n')
+  m.values.content += 'mine\n'
+  p.files.write('uploads/a.txt', 'one\r\ntwo\r\n')
+  assert((await m.save({ content: m.values.content })).conflict)
+  m.reload(m)
+  assert.deepEqual(await m.save({ content: m.fit(m.draft) }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'one\r\ntwo\r\nmine\r\n')
+})
+test('line ends that somebody else changed stay as they are now', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.write('uploads/a.txt', 'one\ntwo\n')
+  const answer = await m.save({ content: 'one\ntwo\nmine\n' })
+  assert.deepEqual(answer, { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'one\ntwo\nmine\n')
+})
+test('a file that is gone can be saved as a new one', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.files.delete('uploads/a.txt')
+  assert.deepEqual(await m.save({ content: 'mine\n' }), { error: 'This is not there any more. Your edits are still here.', gone: true })
+  assert.deepEqual(await m.save({ content: 'mine\n', asCopy: true }), { saved: true })
+  assert.equal(p.files.files.get('uploads/a.txt'), 'mine\r\n')
+})
+test('the opened text does not count as saved while the server has another one', async (t) => {
+  const p = await page(t)
+  const m = await opened(p)
+  p.files.write('uploads/a.txt', 'theirs\r\n')
+  assert((await m.save({ content: 'mine\n' })).conflict)
+  assert((await m.save({ content: 'one\ntwo\n' })).conflict)
+  assert.equal(p.files.files.get('uploads/a.txt'), 'theirs\r\n')
+})
+test('a text that waits on another site is given up only after a question', async (t) => {
+  const p = await page(t)
+  p.openFile.value = { site: blog, title: 'b.txt', of: 'blog.test', values: {} }
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
+  assert.equal(p.openFile.value.title, 'b.txt')
+  assert.equal(p.modal.value.title, 'Discard unsaved edits?')
+  await p.send()
+  await until(() => p.openFile.value?.title === 'a.txt')
 })
 test('a lost answer to a save does not end as a conflict', async (t) => {
   const p = await page(t)
   await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
-  const m = p.modal.value
+  const m = p.openFile.value
   p.files.write('uploads/a.txt', 'same\r\n')
   assert.deepEqual(await m.save({ content: 'same\n' }), { saved: true })
 })
 test('a file that is loaded again is saved with its own line endings', async (t) => {
   const p = await page(t)
   await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
-  const m = p.modal.value
+  const m = p.openFile.value
   p.files.write('uploads/a.txt', 'new\nlines\n')
   assert((await m.save({ content: 'mine\n' })).conflict)
   m.reload(m)
@@ -360,7 +434,7 @@ test('a slow list of one site does not become the list of another', async (t) =>
 test('an open text can be saved while another site is still loading', async (t) => {
   const p = await page(t)
   await p.fm.inspect(p.fm.list.find((f) => f.name === 'a.txt'), true)
-  const m = p.modal.value
+  const m = p.openFile.value
   p.files.fail = (verb) => verb === 'places' ? new Failure() : undefined
   p.s.sid = blog
   p.curr.value = { id: blog, type: 0, detailLoaded: true }

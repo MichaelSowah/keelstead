@@ -62,6 +62,8 @@ export interface FileCheck {
   detected?: { preset: string; rootFolder: string; writableFolders: Folder[]; fileCommands: Line[]; migration: Line | null; healthPath: string }
   // Folders with an index.php, down to so many levels. Only for a new site.
   startFolders?: { folders: string[]; levels: number }
+  // All folders but vendor, in the same way.
+  projectFolders?: { folders: string[]; levels: number }
   // The folders of the version, for choosing its root folder.
   directories?: string[]
   refusal?: { code: string }; changed?: string
@@ -97,13 +99,14 @@ export function checkError(r: { code: string; command?: string } | undefined, ab
   }
 }
 // Only a warning depends on it, so a wrong one is the same as none.
+// The server checks a writable folder again before it creates the site.
 const startFolders = (s: FileCheck['startFolders']) => s && texts(s.folders) && count(s.levels) ? s : null
 export function checkResult(x: FileCheck) {
   const d = x.detected
   return {
     id: x.id, count: x.files, bytes: x.bytes, version: x.phpVersion, commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
-    migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), ...(texts(x.directories) && { directories: x.directories }),
+    migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), folders: startFolders(x.projectFolders), ...(texts(x.directories) && { directories: x.directories }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),
     suggestions: d && {

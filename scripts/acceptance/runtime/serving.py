@@ -47,7 +47,7 @@ def ports():
     web.act('update', env, {'digest': tags['v2'], 'backup': True, 'port': 9000, 'healthPath': '/up'})
     second = (9000, '/up', 256, 15)
     assert one_story(web, 'shop.test', second) and port('shop.test') == (9000, 2)
-    refused_change(web, env, {'healthPath': '/missing', 'restart': True}, {'port': 9000, 'healthPath': '/missing'})
+    refused_change(web, env, {'healthPath': '/missing', 'restart': True}, {'port': 9000, 'healthPath': '/missing', 'status': 404})
     web.act('rollback', env, None)
     assert one_story(web, 'shop.test', first) and port('shop.test') == (8080, 1)
     web.act('rollback', env, None)

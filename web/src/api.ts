@@ -22,6 +22,8 @@ export interface SiteItem extends Summary {
   state: string
   lastBackupAt: string | null
   workers: WorkerHealth
+  // A copy from a backup that is still private.
+  restored?: boolean
   // Cron jobs that are on and whose last three runs failed.
   cronFailing?: string[]
   // The end of the first own certificate in use. A wrong value counts as none.
@@ -307,9 +309,10 @@ export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.to
     (c.sizeBytes === null || Number.isSafeInteger(c.sizeBytes) && c.sizeBytes >= 0))
 // Settings Keelstead stores for a site. A secret has no value here. Hidden is a
 // setting saved before its value could be shown again.
-export interface Variable { name: string; secret: boolean; value: string | null; hidden: boolean; pending: boolean }
+export interface Variable { name: string; secret: boolean; value: string | null; hidden: boolean; pending: boolean; from?: string }
 const validVariable = (v: Variable) => !!v && typeof v.name === 'string' && settingName.test(v.name) &&
   typeof v.secret === 'boolean' && typeof v.hidden === 'boolean' && typeof v.pending === 'boolean' &&
+  (v.from === undefined || v.secret && settingName.test(v.from)) &&
   (v.secret || v.hidden ? v.value === null && !(v.secret && v.hidden) : typeof v.value === 'string')
 export interface SiteSettings {
   port: number
@@ -512,7 +515,7 @@ export interface JobSummary {
   failure?: JobFailure
 }
 // Where a new version did not answer, or how much memory in MiB was missing.
-export interface JobFailure { port?: number; healthPath?: string; needed?: number; free?: number }
+export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number }
 export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]

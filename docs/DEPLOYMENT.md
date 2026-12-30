@@ -68,6 +68,17 @@ Changes to site settings stay pending until the next deployment or restart. For 
 
 To serve or start from another folder of a release, such as `public`, see [release folders](CLI.md#release-folders). In the dashboard, open the staging site, then **Settings → Domain settings**. Saving prepares a private candidate. Choose **Test in staging**, then promote it. Production changes only by promotion.
 
+### Import a .env file
+
+**New in v0.4.8.** On the **Environment** page of a container site, or in **Add site**, choose **Import .env**. Paste the text or choose the file. The browser reads it the way PHP applications do, with quotes, comments and references such as `${APP_NAME}`, and shows a list of the names. Values stay hidden. Nothing is saved before you confirm the list.
+
+- **Choose what to import.** Untick what the server does not need. Every value becomes a secret unless you change its type to a setting. A name that the site already has gets the new value and keeps its type, and the list says so. If the file has no value for it, the saved one stays unless you tick the name.
+- **Values from your own computer,** such as `localhost`, are pointed out. Inside a site they mean its own container.
+- **Connect to this site's database.** If Keelstead created the database and the file has names such as `DB_PGSQL_HOST` or `POSTGRES_PASSWORD`, Keelstead can fill them in. They then follow the database. The standard names, such as `DB_HOST`, are filled in without this and are not ticked.
+- **Left out** are lines that are not variables and values with a line break.
+
+One import takes about 90 KB of names and values, and a new site 64 KB for the whole form. [`site env import`](CLI.md#environment-settings-and-secrets) reads files the same way.
+
 ### PHP with FrankenPHP
 
 ```bash
@@ -93,7 +104,10 @@ Build the selected PHP version into the image. Configure the app to read [Postgr
 
 #### Laravel behind Keelstead
 
-**New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them.
+**New in v0.4.1.** A Laravel site from **Add site** needs no edited configuration file. Keelstead supplies the names Laravel already reads, such as `APP_KEY`, `APP_URL`, `DB_CONNECTION` and `DB_HOST`. A value you enter yourself always wins. If you set any database name, Keelstead supplies none of them. `APP_URL` of a local `.test` site ends with its port, `:8443`, from v0.4.8.
+
+**The first version and its health path.** Many applications answer every page with an error until their migrations have run. So the check before the first migration only needs an answer of the application, and an error 500 to 599 counts as one. After the migration the health path must answer HTTP 200, or nothing goes online. If the port or the health path was wrong, correct it on the page of the stopped setup and press **Continue**. **New in v0.4.8.** Later versions must answer HTTP 200 before their migration too.
+
 
 - **Secure links.** Visitors use HTTPS, but Caddy forwards plain HTTP to the container. Without this line, Laravel writes `http://` links. Add it in `bootstrap/app.php`. Only Caddy can reach the container, so trusting every proxy is safe here:
 
@@ -281,6 +295,9 @@ Later releases keep the files until you replace them or pass `--no-files`. Promo
 - **Changes work as usual.** Deploy, restart, stop, start, roll back and back up a private site like any other.
 - **Limits.** One response, download or upload can take up to 60 seconds, and live connections such as WebSockets end after 60 seconds. So signing out ends open preview connections within 60 seconds. It does not stop the site, its background jobs or work the application has already started. The dashboard has the same limits. Visitors of public sites are not affected. Applications see their address with the port, for example `APP_URL=https://site-3f9a1c20.localhost:9443`.
 - **What stays in your browser.** Closing access cannot remove what the browser already saved from the application, such as a page in an open tab.
+- **Copies open in the same way.** From v0.4.8 a staging copy and a restored `.test` copy have **Open preview** too. Their address is `https://copy-<ID>.localhost:9443`. They still answer on `127.0.0.1:8443` of the server under their own name. After an upgrade from an older version run `keelstead api enable` once, which adds these addresses. These addresses answer only while the dashboard is on. The rules of the site for redirects, rewrites, headers, protection and cache do not apply there, only on port 8443. A copy starts with its own address as `APP_URL`, so it does not send your browser to the live site:
+  - A **restored copy** keeps the saved value. If it is a web address with another name, only the running copy gets its own in place of it. When the copy goes online, the saved value counts again.
+  - A **staging copy** gets it only if the live site has `APP_URL` saved. A value that you save for the copy wins.
 - **Service workers do not run.** Keelstead refuses to load them on a private address, because a service worker could answer in place of Keelstead's own page. Test offline and push features once the site is online. Keelstead also sets `Cross-Origin-Opener-Policy` on every page, so features that need cross-origin isolation, such as `SharedArrayBuffer`, do not work in a preview.
 - **Caddy.** Previews are tested with Caddy 2.11.9, from the package source that the installer uses. Ubuntu's own Caddy 2.6.2 is too old and refuses the new configuration, so the site stays unavailable and other sites keep running. The first activation, the retirement and the first restore of a private site reload Caddy once, like those of a public site.
 
@@ -292,7 +309,7 @@ Choose **Put online** on the site and enter its domain. That is the only confirm
 - **What happens.** Keelstead starts the same release with the new address, checks it, adds the public route and waits up to 90 seconds for working HTTPS. You can keep using the private preview while it waits. Its workers and scheduler pause during the switch, as in any update. Once HTTPS works, the site takes its new name and the temporary address closes. Its data, `APP_KEY`, workers, scheduler, backups and history stay with it.
 - **If HTTPS fails,** for example because no certificate is issued, the site stays private. Keelstead removes the public route again, the private preview keeps working and you can try again.
 - **If only the cleanup fails,** the site is already online and stays online. The job says that it needs a check. The old private route can remain in Caddy, but it lets nobody in. Workers and the scheduler stay paused, and Keelstead refuses other changes to the site. Run `keelstead site reconcile` on the server to finish the cleanup and start them again.
-- **`APP_URL`.** If it holds this site's own temporary address, Keelstead changes it to `https://` and your domain. In a restored copy, that can also be the temporary address of the original site. Every other value stays, even the temporary address of a different site. No other deployment changes `APP_URL`.
+- **`APP_URL`.** If it holds this site's own temporary address, Keelstead changes it to `https://` and your domain, with `:8443` for a `.test` domain. In a restored copy, that can also be the temporary address of the original site. Every other value stays, even the temporary address of a different site. No other deployment changes `APP_URL`.
 - **Afterwards.** The temporary address stops working, and so does all access to it. Older jobs and audit entries keep the old name.
 - **Rolling back.** You cannot roll back to a release from before the site went online if `APP_URL` changed, because its settings are different. Deploy its digest again instead.
 - **Restored private sites** go online the same way. Their saved workers and scheduler stay off until you [resume them](BACKUP-RECOVERY.md#resume-suspended-workers), which needs a real domain. Under a local `.test` name they stay off.

@@ -115,7 +115,13 @@ func (c Config) Keeping(from Config, name string) Config {
 	return c
 }
 
-type privateSite struct{ name, id string }
+// privateSite is one guarded address. A copy has it beside its local one, so
+// visitors to the server itself still use File. Its block is the same but for
+// the policy of copies.
+type privateSite struct {
+	name, id, application string
+	copied                bool
+}
 
 func Render(sites []site.Site) (Config, error) {
 	return render(sites, "/etc/caddy/keelstead")
@@ -180,14 +186,18 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 			if !backup.ValidID(s.ID) {
 				return Config{}, errors.New("a private site needs its ID")
 			}
-			cfg.private = append(cfg.private, privateSite{s.Domain, s.ID})
-			if !s.Stopped {
-				cfg.Targets[s.Domain] = liveTarget(s)
+			if err := cfg.guard(s, root); err != nil {
+				return Config{}, err
 			}
 			continue
 		}
 		if s.Isolated() && s.Mode != "local" {
 			return Config{}, errors.New("staging requires local HTTPS")
+		}
+		if s.Isolated() && backup.ValidID(s.ID) {
+			if err := cfg.guard(s, root); err != nil {
+				return Config{}, err
+			}
 		}
 		if s.Route != nil {
 			own, plain, err := cfg.routeBlocks(s, root, loaded)
@@ -240,6 +250,13 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 		cfg.legacy = bytes.ReplaceAll(cfg.File, []byte(previewOptions), nil)
 	}
 	return cfg, nil
+}
+
+// guard adds the address where only a signed-in operator opens a site.
+func (cfg *Config) guard(s site.Site, root string) error {
+	application, err := cfg.application(s, root, "stream_timeout 60s")
+	cfg.private = append(cfg.private, privateSite{name: s.GuardedHost(), id: s.ID, application: application, copied: !s.Private})
+	return err
 }
 
 // application answers from the release that the live marker names. A request

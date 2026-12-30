@@ -3,9 +3,10 @@ import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
 import BrowseDirectory from './BrowseDirectory.vue'
 import {phpVersions,folderProblem,laravelFolders} from './project.js'
-import { computed, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
+import { linkFor } from './envImport.js'
 import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
 import CommandFields from './CommandFields.vue'
 import OperatorFields from './OperatorFields.vue'
@@ -13,6 +14,7 @@ import {blankSet,laravelMigration,line,list,setError} from './commands.js'
 import ImageAccess from './ImageAccess.vue'
 import DatabaseEngine from './DatabaseEngine.vue'
 import FlowSelect from './FlowSelect.vue'
+import EnvImport from './EnvImport.vue'
 import './styles/siteDraft.css'
 
 const { s, go } = useDashboard()
@@ -22,11 +24,40 @@ watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
 const project=computed(()=>f.value.type===0&&['git','files'].includes(f.value.source)?flow.project:null)
-const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root))))
+const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root,project.value.result.folders))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
  nextTick(()=>document.querySelector('.flowVar input[type=password]')?.focus())
+}
+// The variables of a .env file go into this form. Its values are saved with the site.
+const importing=ref(false)
+const importOpener=ref()
+function closeImport(){
+ importing.value=false
+ nextTick(()=>importOpener.value?.$el?.focus())
+}
+// A name of the other engine, such as DB_PGSQL_HOST with MySQL, needs its own value again.
+watch(()=>f.value.databaseEngine,engine=>{
+ for(const v of f.value.vars)if(v.link&&linkFor(v.name,engine)!==v.link)delete v.link
+})
+const importContext=computed(()=>({
+ saved:f.value.vars.map(({name})=>({name})),
+ supplied:suppliedNames({...f.value,vars:[]}),
+ engine:f.value.type===0&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
+ laravel:laravel.value,adding:true
+}))
+function importVariables({rows,connect}){
+ const d=f.value
+ for(const r of rows){
+  if(r.key){selectKeyMode('existing');d.keyValue=r.value;continue}
+  const link=connect&&r.link
+  const next={name:r.name,value:link?'':r.value,secret:!!link||r.type==='Secret',...(link?{link}:{}),...(!link&&!r.value?{empty:true}:{})}
+  const at=d.vars.findIndex(v=>v.name===r.name)
+  if(at<0)d.vars.push(next)
+  else d.vars[at]=next
+ }
+ closeImport()
 }
 function switchSource(value){
  if(value!==f.value.source&&flow.project)flow.project.reset()
@@ -334,12 +365,14 @@ async function submit(event) {
             </summary>
             <small
               >{{ flow.connected ? 'Values are encrypted on the server and never shown again.' : 'Use test values only.' }}
-              Up to 100 variables, 16 KiB each, one line per value. The whole form must fit in 64 KiB.</small
+              Up to 500 variables, 16 KiB each, one line per value. The whole form must fit in 64 KiB.</small
             >
             <small v-if="supplied.length"><b>Supplied automatically</b> · {{ supplied.join(', ') }}</small>
             <small v-if="f.database && !supplied.includes('DATABASE_URL')"
               >Your database settings replace the automatic connection variables.</small
             >
+            <EnvImport v-if="importing" :context="importContext" @pick="importVariables" @cancel="closeImport" />
+            <div class="flowVars">
             <div v-for="(v, i) in f.vars" :key="i" class="flowVar">
               <UInput
                 class="controlField"
@@ -348,29 +381,35 @@ async function submit(event) {
                 v-model="v.name"
                 placeholder="MAIL_PASSWORD"
               />
+              <span v-if="v.link" class="flowLinked">From the site’s database</span>
               <UInput
+                v-else
                 class="controlField"
                 variant="none"
                 aria-label="Variable value"
                 type="password"
                 autocomplete="new-password"
                 v-model="v.value"
-                :placeholder="flow.connected ? 'Value' : 'Test value'"
+                :placeholder="v.empty ? 'Empty value' : flow.connected ? 'Value' : 'Test value'"
                 @paste="singleLine"
               />
               <UButton class="link" variant="link" aria-label="Remove variable" @click="f.vars.splice(i, 1)"
                 ><Icon name="trash-2"
               /></UButton>
             </div>
-            <UButton class="link" variant="link" @click="f.vars.push({ name: '', value: '' })"
-              ><Icon name="plus" /> Add variable</UButton
-            >
+            </div>
+            <div class="row wrap">
+              <UButton class="link" variant="link" @click="f.vars.push({ name: '', value: '' })"
+                ><Icon name="plus" /> Add variable</UButton
+              >
+              <UButton v-if="!importing" ref="importOpener" class="link" variant="link" @click="importing = true">Import .env</UButton>
+            </div>
           </details>
         </section>
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>

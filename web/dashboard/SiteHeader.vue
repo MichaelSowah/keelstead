@@ -1,7 +1,29 @@
 <script>
 import { useDashboard } from './context.js'
+import { databaseBlock } from './database.js'
+import { backupsNeedAttention, iconTabs, siteSwitch, tabTarget } from './sitePages.js'
 import SectionTabs from './SectionTabs.vue'
-export default { components: { SectionTabs }, setup: useDashboard }
+export default {
+  components: { SectionTabs },
+  setup: useDashboard,
+  data: () => ({ iconTabs }),
+  computed: {
+    sides() {
+      return siteSwitch(this.curr, this.s.page)
+    },
+    notes() {
+      const site = this.curr
+      if (this.unread || !backupsNeedAttention(site)) return {}
+      return { Backups: site.backupFailed ? 'The last backup failed' : 'No backup yet' }
+    },
+    // Why a backup cannot start now.
+    waits() {
+      const { curr, s } = this
+      return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
+    }
+  },
+  methods: { tabTarget }
+}
 </script>
 <template>
   <div class="siteBack">
@@ -25,7 +47,17 @@ export default { components: { SectionTabs }, setup: useDashboard }
             {{ statusText(curr) }}
           </span>
         </div>
-        <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
+        <div class="row wrap siteFacts">
+          <div class="siteSwitch" role="group" aria-label="Environment of this site">
+            <UButton
+              variant="link" color="neutral" :aria-pressed="!sides.staging" :disabled="!sides.production"
+              :title="sides.production ? undefined : 'This copy has no production site.'"
+              @click="go(...sides.production)"
+            >Production</UButton>
+            <UButton variant="link" color="neutral" :aria-pressed="sides.staging" @click="go(...sides.copy)">Staging</UButton>
+          </div>
+          <p>{{ curr.kind }} {{ (curr.php || curr.type === 0) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
+        </div>
       </div>
     </div>
     <slot v-if="!unread" name="actions">
@@ -35,22 +67,20 @@ export default { components: { SectionTabs }, setup: useDashboard }
           <Icon name="rocket" />
           Deploy
         </UButton>
-        <UButton
-          variant="link"
-          color="neutral"
-          class="primary"
-          @click="backup(curr)"
-          :disabled="s.page === 'Backups' && ((curr.capture && !curr.capture.done) || s.error?.site === curr.id)"
-        >
-          <Icon name="cloud-upload" />
-          {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
-        </UButton>
       </div>
     </slot>
   </div>
-  <SectionTabs label="Site" :items="tabs" :current="s.page" @change="go($event, curr)" />
-  <div v-if="s.page !== 'Overview' && s.page !== 'Routing'" class="sectionLead">
-    <h2>{{ s.page }}</h2>
-    <p v-if="description">{{ description }}</p>
+  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
+  <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
+    <div>
+      <h2>{{ s.page }}</h2>
+      <p v-if="description">{{ description }}</p>
+    </div>
+    <UButton
+      v-if="s.page === 'Backups' && !unread" variant="link" color="neutral" class="primary"
+      :disabled="!!waits" :title="waits || undefined" @click="backup(curr)"
+    >
+      <Icon name="cloud-upload" /> {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
+    </UButton>
   </div>
 </template>

@@ -21,8 +21,8 @@ func TestServingInput(t *testing.T) {
 		// Nothing to change, or a port that would wait unchecked.
 		{"runtime", ``, false},
 		{"runtime", `"restart":true`, false},
-		{"runtime", `"port":3000`, false},
-		{"runtime", `"healthPath":"/up","memoryMiB":512`, false},
+		{"runtime", `"port":3000`, true},
+		{"runtime", `"healthPath":"/up","memoryMiB":512`, true},
 		{"runtime", `"port":0,"restart":true`, false},
 		{"runtime", `"port":65536,"restart":true`, false},
 		{"runtime", `"port":"3000","restart":true`, false},

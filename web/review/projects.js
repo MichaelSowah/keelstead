@@ -340,7 +340,7 @@ export function projects(s, { go, clone, activate, job }) {
       })
     },
     addVariables(a, names) {
-      go('Settings', a, 'Environment')
+      go('Environment', a)
       s.flow.variable = { site: a, names }
     },
     version(a, version) {

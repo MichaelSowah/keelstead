@@ -19,8 +19,8 @@ type runtimeChanger interface {
 	ChangeRuntime(context.Context, string, site.Serving, bool, int64) error
 }
 
-// runtimeCommand changes where a site answers and its limits. A new port or
-// health path is only saved by a restart that passes its check.
+// runtimeCommand changes where a site answers and its limits. A running site
+// saves a new port or health path only by a restart that passes its check.
 func runtimeCommand(args []string, out, errs io.Writer, m runtimeChanger) int {
 	invalid := func() int { fmt.Fprintln(errs, usage); return 2 }
 	if len(args) < 2 {
@@ -43,7 +43,7 @@ func runtimeCommand(args []string, out, errs io.Writer, m runtimeChanger) int {
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 {
 		return invalid()
 	}
-	bad := v == (site.Serving{}) || !*restart && (v.Port != 0 || v.Health != "")
+	bad := v == (site.Serving{})
 	f.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "port":

@@ -210,6 +210,27 @@ test('continue is one click when nothing is missing', async (t) => {
   assert.equal(x.hash(), '#add-site/progress/' + second)
 })
 
+test('continue sends the corrected health path, also with the password', async (t) => {
+  const x = await openConsole(t)
+  x.job(first, 'failed', failed({ failure: { port: 8080, healthPath: '/status', status: 404 } }))
+  await x.router.push('/environments#add-site/progress/' + first)
+  await until(() => x.setup.view?.correct, 'no field for the health path')
+  assert.deepEqual({ ...x.setup.correct }, { healthPath: '/status', port: 8080 })
+  x.setup.correct.healthPath = 'up'
+  await x.setup.choose('continue')
+  assert.match(x.setup.problem, /Start the health path with/)
+  assert.equal(x.server.sent.length, 0)
+  x.setup.correct.healthPath = '/up'
+  const plan = { action: 'setup-continue', draftId: draft, environmentId: site, domain: 'shop.test', publish: false, planDigest: 'e'.repeat(64) }
+  x.server.plan = { ...plan, requires: ['password'] }
+  await x.setup.choose('continue')
+  assert(x.setup.needs.password)
+  await x.setup.proceed({ values: {}, key: '', password: 'typed' })
+  const previews = x.server.sent.filter((q) => q.action === 'setup/continue' && !q.body.planDigest)
+  assert.deepEqual(previews.map((q) => q.body), [{ healthPath: '/up' }, { healthPath: '/up' }])
+  assert.equal(x.hash(), '#add-site/progress/' + second)
+})
+
 test('continue says that MySQL can keep half a migration', async (t) => {
   const x = await openConsole(t)
   x.job(first, 'failed', failed())

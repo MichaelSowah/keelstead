@@ -9,7 +9,7 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { keptFolders, keptLines } from '../keptFiles'
-import { openPreview } from '../preview'
+import { openSite } from '../preview'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
@@ -21,6 +21,7 @@ import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
+import { createSignIn } from './signIn.js'
 import { siteData } from './data.js'
 import { siteDisk } from './disk.js'
 import { siteProjects } from './projects.js'
@@ -35,6 +36,7 @@ import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
+import { addressOf, pageNamed, pageOf } from '../../dashboard/sitePages.js'
 
 const host = location.hostname
 const stateLabel = (state) =>
@@ -358,6 +360,7 @@ function siteFrom(x) {
     visibility: x.state === 'public-active' ? 'public' : x.state === 'local-active' ? 'local' : '',
     registered: x.state === 'registered',
     privatePreview: x.private === true,
+    privateRecovery: x.restored === true,
     age: minutesSince(x.lastBackupAt),
     php: false,
     container: !['static', 'proxy'].includes(x.type),
@@ -386,6 +389,7 @@ function siteFrom(x) {
     cronFailing: x.cronFailing || [],
     certificateExpiresAt: certificateEnd(x.certificateExpiresAt),
     ciSkipped: x.ci_skipped_commands === true,
+    backupFailed: x.backupFailed === true,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
@@ -398,6 +402,7 @@ const s = reactive({
   live: true,
   sessionView: 'checking',
   authFailure: '',
+  codeStep: false,
   authBusy: false,
   jobPage: null,
   releaseSites: null,
@@ -424,6 +429,7 @@ const s = reactive({
   expired: false,
   previewEmail: '',
   folder: '/',
+  part: '',
   search: '',
   tab: '',
   filter: 'All',
@@ -495,7 +501,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved, openFile, leaveFile }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -507,7 +513,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
-  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, dismiss, inlineAt, Icon })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
@@ -563,7 +569,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }
   }
   const shown = (id) => s.sites.find((a) => a.id === id)
+  // The text is on the screen, so a question about it is seen.
+  const fileShown = () => route.name === 'site' && route.params.id === openFile.value?.site && s.area === 'site' && s.page === 'Files & SSH' && !fsUI.picking
   let parked = null
+  window.addEventListener('beforeunload', (e) => { if (parked) e.preventDefault() })
 
   watch(
     () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],
@@ -580,12 +589,17 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       // A text that was not saved when the session ended is there again.
-      if (!s.login && parked) { modal.value ??= parked; parked = null }
+      if (!s.login && parked) {
+        openFile.value ??= parked
+        parked = null
+        if (!fileShown()) note('Your text in ' + openFile.value.title + ' is not saved. It is still open in Files of ' + openFile.value.of + '.')
+      }
       if (!s.login && c.notice.value) note(c.notice.value)
       // Signed out: no dialog or record stays on screen behind the sign-in form.
       if (s.login) {
         document.title = 'Keelstead · Operator console'
-        if (unsaved()) parked = modal.value
+        if (unsaved()) parked = openFile.value
+        openFile.value = null
         dismiss()
         s.mobile = s.account = false
         s.settings.Hostname = 'Reading…'
@@ -1185,45 +1199,51 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     } else if (s.area === 'site' && /^deploy-update(\/|$)/.test(hash)) {
       s.area = 'update'
       s.page = 'Deploy update'
-    } else if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
+    } else if (s.area === 'site') ({ page: s.page, part: s.part } = pageOf(hash, curr.value))
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
       s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
       s.tab = serverTabs.value.find((t) => sl(t) === tab) || serverTabs.value[0] || ''
     } else s.page = 'Sites'
-    s.mobile = false
-    s.account = false
+    if (s.area !== 'site') s.part = ''
     s.folder = '/'
     s.log = 'Application'
     s.search = ''
     const site = active.value.find((a) => a.id === s.sid)
     document.title = s.login ? 'Keelstead · Operator console' : (site ? site.name + ' · ' + s.page : s.page) + ' · Keelstead'
-    if (!unsaved()) dismiss()
+    dismiss()
+    if (!unsaved()) openFile.value = null
     nextTick(centerActiveTab)
   }
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
-  watch(() => route.fullPath, () => { sync(); if (unsaved() && !modal.value.sending) modal.value.exit = true })
+  watch(() => route.fullPath, () => {
+    s.mobile = s.account = false
+    sync()
+  })
+  // A text that is not saved asks before another page opens. The question needs
+  // the text on the screen. Anywhere else it only waits.
+  router.beforeEach((to, from) => {
+    if (to.fullPath === from.fullPath || s.login || !unsaved() || !fileShown()) return
+    leaveFile(() => router.push(to.fullPath))
+    return false
+  })
   // Replacing a site's details creates a fresh tab array. Only a real
   // navigation or changed tab set should dismiss the result dialog.
   watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
 
   function go(page = 'Sites', a = null, tab = '') {
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
+    if (a) tab ||= pageNamed(page).part
     if (a)
       return router
-        .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + sl(page) })
+        .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + addressOf(page) })
         .then(() => tab && nextTick(() => jump(tab)))
     if (page === 'Sites') return router.push('/environments')
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  function login({ password, code }) {
-    if (!c.canLogin.value || c.busy.value || c.session.value) return
-    c.password.value = password || ''
-    c.code.value = code || ''
-    c.login()
-  }
+  const { submit: login, back: signInBack } = createSignIn({ c, s })
   async function shortcut(summary, verb, release) {
     const power = verb !== 'launch'
     const flight = new AbortController()
@@ -1297,7 +1317,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     rollback: site => application('rollback', site),
     go,
     login,
-    logout: () => c.logout(),
+    logout: () => fileShown() ? leaveFile(() => c.logout()) : c.logout(),
     loadMoreSites: c.moreSites,
     pageMigrations(a, n, size) {
       c.pageMigrations(a.id, n, size, page => {
@@ -1309,6 +1329,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       })
     },
     switchAuth() {},
+    signInBack,
     backup, archiveAction,
     exportAudit() {
       open({kind:'auditExport',title:'Export audit history',read:c.auditRequest,send:c.applicationRequest})
@@ -1441,10 +1462,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     }),
     fm: disk.fm,
     fileActions: disk.fileActions,
-    // The site itself, outside the console, without the console's address.
     openSite: async (a) => {
-      if (!a.privatePreview) return window.open('https://' + a.name, '_blank', 'noopener,noreferrer')
-      const problem = await openPreview(c.applicationRequest, a)
+      const problem = await openSite(c.applicationRequest, a)
       if (problem && !s.login) note(problem)
     },
     uuid: (id) => id
@@ -1454,7 +1473,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains', 'Database', 'Environment', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
@@ -1464,7 +1483,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment', 'SSH & SFTP']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Names and certificates', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Variables', 'SSH & SFTP']
 }
 
 export default { s, host, actions: liveActions, connected }

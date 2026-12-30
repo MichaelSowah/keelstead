@@ -89,10 +89,10 @@ test('automatic variables reflect operator overrides without mixing connection d
 
 test('setup limits count UTF-8 bytes and JSON escaping, including the boundary', () => {
   const f = draft()
-  f.vars = Array.from({ length: 100 }, (_, i) => ({ name: 'KEY_' + i, value: 'v' }))
+  f.vars = Array.from({ length: 500 }, (_, i) => ({ name: 'KEY_' + i, value: 'v' }))
   assert.equal(validate(f), '')
   f.vars.push({ name: 'EXTRA', value: 'v' })
-  assert.match(validate(f), /100 variables/)
+  assert.match(validate(f), /500 variables/)
   f.vars.pop()
   f.vars[0].value = 'é'.repeat(8192)
   assert.equal(validate(f), '')
@@ -100,9 +100,9 @@ test('setup limits count UTF-8 bytes and JSON escaping, including the boundary',
   assert.match(validate(f), /KEY_0 exceeds 16 KiB/)
   f.vars[0].value = 'secret\nvalue'
   assert.match(validate(f), /one line/)
-  for (const v of f.vars) v.value = '"'.repeat(300)
+  for (const v of f.vars) v.value = '"'.repeat(30)
   let extra = 65536 - setupBytes(f)
-  assert(extra > 0 && extra < 1748)
+  assert(extra > 0 && extra < 16000)
   f.vars[0].value += 'x'.repeat(extra)
   assert.equal(validate(f), '')
   f.vars[0].value += 'x'

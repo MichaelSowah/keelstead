@@ -147,7 +147,7 @@ func (s *Store) CommitPublish(p Change, item site.Site, key []byte) (int64, erro
 		if !moved {
 			return nil
 		}
-		return moveAddress(tx, item, key, p.CandidateID, saved, "https://"+p.Address)
+		return moveAddress(tx, item, key, p.CandidateID, saved, site.URL(p.Address))
 	})
 }
 

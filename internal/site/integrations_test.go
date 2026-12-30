@@ -37,6 +37,9 @@ func TestStagingControls(t *testing.T) {
 		if err := s.CheckIntegrations(map[string]Setting{k: {Value: secret, Secret: true}}); err == nil || strings.Contains(err.Error(), secret) {
 			t.Fatal("setting guard", k)
 		}
+		if s.CheckIntegrations(map[string]Setting{k: {Link: "DATABASE_URL", Secret: true}}) == nil {
+			t.Fatal("link guard", k)
+		}
 		if err := s.VerifyIntegrations(append(env, k+"="+secret)); err == nil || strings.Contains(err.Error(), secret) {
 			t.Fatal("image guard", k)
 		}

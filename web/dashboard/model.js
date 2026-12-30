@@ -3,6 +3,7 @@ import { filesGone } from './project.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
+import { siteTabs } from './sitePages.js'
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
 
 import {
@@ -70,18 +71,7 @@ export { Icon, Mark, Lucide, editorFields, calendarDay, clock, when, snapshot, e
 // action it does not provide reports that it is not connected yet.
 export function createModel(source) {
   const { s, host } = source
-  const tabs = computed(() => [
-    'Overview',
-    'Staging',
-    'Deployments',
-    'Domains & SSL',
-    'Routing',
-    ...(curr.value?.container ? ['Database', 'Workers & Cron'] : []),
-    ...(curr.value?.type === 4 ? [] : ['Files & SSH']),
-    'Backups',
-    'Logs',
-    'Settings'
-  ])
+  const tabs = computed(() => siteTabs(curr.value))
   const serverNav = [
     ['Overview', 'layout-dashboard'],
     ['Services', 'boxes'],
@@ -113,6 +103,16 @@ export function createModel(source) {
   function tab(t) {
     jump(t === 'Redirects' ? 'Routing' : t)
   }
+  // A link can name a section of a page. It is shown once everything above it
+  // has been read, or it would move away again.
+  watch(
+    [() => s.part, unread, () => curr.value?.ops?.domains?.loading, () => curr.value?.ops?.routing?.loading],
+    ([part, ...waits]) => {
+      if (!part || !curr.value || waits.some(Boolean)) return
+      s.part = ''
+      nextTick(() => jump(part))
+    }
+  )
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') s.account = false
   })
@@ -125,18 +125,23 @@ export function createModel(source) {
     timer = setTimeout(() => (s.notice = ''), 3600)
   }
   // A text of a site that is not saved. It outlives a change of the page.
+  const openFile = ref(null)
   const unsaved = () => {
-    const m = modal.value
-    return m?.kind === 'inspect' && m.editing && (m.sending || m.file.body !== m.values.content || m.draft != null)
+    const m = openFile.value
+    return !!m?.editing && (!!m.sending || m.file.body !== m.values.content || m.draft != null)
+  }
+  window.addEventListener('beforeunload', (e) => { if (unsaved()) e.preventDefault() })
+  // Closes the open file and then goes on, or asks first.
+  function leaveFile(then = () => {}) {
+    const m = openFile.value
+    if (unsaved()) return void (m.exit = then)
+    openFile.value = null
+    then()
   }
   function closePanel() {
     const m = modal.value
-    if (['application', 'deployment','inspect'].includes(m?.kind) && m.sending) return
+    if (['application', 'deployment'].includes(m?.kind) && m.sending) return
     if (m?.kind==='conflict') return m.choose('Skip',false)
-    if (unsaved()) {
-      m.exit = true
-      return
-    }
     dismiss()
   }
   // Leaving the page answers the question about a file that exists as well, or
@@ -147,6 +152,7 @@ export function createModel(source) {
     if (m?.kind === 'conflict') m.left?.()
   }
   function open(m) {
+    if (m.kind === 'text') return void (openFile.value = { values: {}, exit: null, ...m })
     modal.value = { values: {}, ...m }
   }
   function confirm(title, text, label, run, opts = {}) {
@@ -157,16 +163,27 @@ export function createModel(source) {
   }
   async function saveFile(m, asCopy) {
     if (m.sending || !m.editing || m.locked) return
+    const content = m.values.content
     m.sending = true
+    m.copying = !!asCopy
     m.error = ''
-    m.exit = false
+    m.exit = null
     try {
-      const result = await m.save({content: m.values.content, original:m.original, asCopy})
+      const result = await m.save({content, original:m.original, asCopy})
       if (result?.error) {
         m.error=result.error
         m.conflict=!!result.conflict
-      } else if (result?.saved && modal.value===m) dismiss()
-      else m.error='Could not confirm the save. Your edits are still here.'
+        m.gone=!!result.gone
+      } else if (result?.saved) {
+        Object.assign(m, { original: content, conflict: false, gone: false, draft: null, saved: true })
+        // Whoever wanted to leave meanwhile can go now, unless more was typed.
+        const then = m.values.content === content && m.exit
+        if ((asCopy || then) && openFile.value === m) openFile.value = null
+        if (then) {
+          m.exit = null
+          then()
+        }
+      } else m.error='Could not confirm the save. Your edits are still here.'
     } catch {
       m.error='Could not save the file. Your edits are still here.'
     } finally {
@@ -176,7 +193,6 @@ export function createModel(source) {
   function submit(action) {
     const m = modal.value
     if (!m) return
-    if (m.kind==='inspect') return saveFile(m,action==='copy')
     if (m.match && m.values.confirm !== m.match) {
       m.error = 'Enter ' + m.match + ' to confirm.'
       return
@@ -309,6 +325,7 @@ export function createModel(source) {
     )
   }
   function variableValue(v) {
+    if (v.from) return 'From the site’s database'
     if (v.secret) return '••••••••'
     if (v.hidden) return 'Hidden · Save again to display'
     if (!v.value) return 'Empty value'
@@ -872,7 +889,7 @@ export function createModel(source) {
         Protocol: 'SFTP'
       })
     // One read-only panel: certificates are issued and renewed automatically.
-    if (p === 'Domains & SSL')
+    if (p === 'Domains')
       return table(
         'Domain|Issuer|Expires|Status',
         a.domains.map((d) => row([d.Domain, d.Issuer, d.Expires, pill(d.Status)])),
@@ -949,9 +966,8 @@ export function createModel(source) {
             ...(a.container?[['Commands','Commands']]:[]),
             ['Migrations', 'Deployments', 'Migrations']
           ],
-          'Domains & SSL': [
-            ['Domains', 'Domains & SSL', 'Domains']
-          ],
+          Domains: [['Names and certificates', 'Domains']],
+          Environment: [['Variables', 'Environment']],
           Database: [
             ['Databases', 'Databases', 'Databases'],
             ['Database users', 'Databases', 'Users']
@@ -969,7 +985,6 @@ export function createModel(source) {
           ],
           Settings: [
             ['Runtime', 'Settings'],
-            ...(a.container ? [['Environment', 'Environment']] : []),
             ['Cache', 'Cache'],
             ['Security', 'Security', 'Access rules'],
             ['IP and bot rules', 'Security', 'IP & bot rules']
@@ -1158,10 +1173,10 @@ export function createModel(source) {
 
 
   function notConnected() {}
-  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
+  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
   const off = (name) => {
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
     return name in provided ? {} : { disabled: true, 'aria-disabled': 'true', title: 'Not connected yet' }
@@ -1185,6 +1200,10 @@ export function createModel(source) {
       create,
       accountEdit
     }),
+    openFile,
+    unsaved,
+    leaveFile,
+    saveFile,
     serverTabs,
     selectServerTab,
     shownPanels,
@@ -1219,9 +1238,11 @@ export function createModel(source) {
     login,
     logout,
     switchAuth,
+    signInBack,
     simulate,
     resolveError,
     go,
+    jump,
     dialog,
     modal,
     open,

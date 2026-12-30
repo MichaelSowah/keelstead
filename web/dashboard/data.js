@@ -38,7 +38,7 @@ export const siteSections = [
       ['Overview', 'layout-dashboard'],
       ['Deployments', 'rocket'],
       ['Staging', 'git-branch'],
-      ['Domains & SSL', 'globe'],
+      ['Domains', 'globe'],
       ['Logs', 'scroll-text']
     ]
   ],
@@ -148,7 +148,7 @@ export const about = {
   'Activity log': 'Changes, approvals and sign-ins in UTC.',
   Integrations: 'Manage connections to external services.',
   Settings: 'Server identity, panel preferences and recovery settings.',
-  'Domains & SSL': 'Hostnames and HTTPS certificates.',
+  Domains: 'Hostnames and HTTPS certificates.',
   Logs: 'Inspect application, access and worker output.',
   Environment: 'Runtime configuration is separate from release images.',
   Routing: 'Manage Caddy rules for this environment.',

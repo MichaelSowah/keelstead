@@ -59,6 +59,7 @@ type RuntimeSettings struct {
 type Failure struct {
 	Port   int    `json:"port,omitempty"`
 	Health string `json:"healthPath,omitempty"`
+	Status int    `json:"status,omitempty"` // What the page answered instead of 200.
 	Needed int64  `json:"needed,omitempty"`
 	Free   *int64 `json:"free,omitempty"`
 }

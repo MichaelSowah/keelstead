@@ -114,7 +114,11 @@ func (m SiteManager) LaunchStaging(ctx context.Context, source, target, id strin
 		if prod.Domain != source {
 			return site.ErrConflict
 		}
-		result, e = m.launchPrivate(ctx, db, stage, prod.Active.Release(), 0, prod.Active.Runtime)
+		r := prod.Active.Release()
+		if stage.Port != prod.Port || stage.Health != prod.Health {
+			r.Serving = site.Serving{} // Corrected for the copy before its first version.
+		}
+		result, e = m.launchPrivate(ctx, db, stage, r, 0, prod.Active.Runtime)
 		return e
 	})
 	return

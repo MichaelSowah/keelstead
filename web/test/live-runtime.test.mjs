@@ -28,7 +28,7 @@ function openConsole(t, more = {}) {
     async applicationRequest(action, id, signal, body, key) {
       api.sent.push([action, body])
       if (api.refuse) throw api.refuse
-      if (!key) return { action, domain: 'shop.test', revision: 7, publish: false, requires: [], planDigest: 'd'.repeat(64), restarts: !!body.restart }
+      if (!key) return { action, domain: 'shop.test', revision: api.revision ?? 7, publish: false, requires: [], planDigest: 'd'.repeat(64), restarts: !!body.restart }
       api.operation = action
       api.keys.push(key)
       if (api.lose-- > 0) throw new Failure()
@@ -64,6 +64,14 @@ test('a change is reviewed and sent once with the names the server knows', async
   assert.match(site.runtimeState.done, /applies at the next restart/)
 })
 
+test('before the first version the health path is saved without a restart', async (t) => {
+  const { s, site, api } = openConsole(t, { rev: 0 })
+  api.revision = 0
+  await s.runtime.save(site, { restart: false, healthPath: '/up' })
+  assert.deepEqual(api.sent[0], ['runtime', { healthPath: '/up' }])
+  assert.equal(site.runtimeState.done, 'Saved · used by the first version')
+})
+
 test('a staging copy uses its own action', async (t) => {
   const { s, site, api } = openConsole(t, { staging: true, stagingOf: { id: shop } })
   await s.runtime.save(site, { restart: true, healthPath: '/health' })
@@ -88,7 +96,7 @@ test('a failure says where or how much', async (t) => {
   for (const [state, want] of [
     [{ resultCode: 'checks_failed', failure: { port: 3000, healthPath: '/health' } }, { code: 'checks_failed', port: 3000, healthPath: '/health' }],
     [{ resultCode: 'capacity', failure: { needed: 1024, free: 300 } }, { code: 'capacity', needed: 1024, free: 300 }],
-    [{ resultCode: 'checks_failed', failure: { healthPath: '/health' } }, 'No answer at /health. The site is unchanged.']]) {
+    [{ resultCode: 'checks_failed', failure: { healthPath: '/health' } }, 'The application did not answer HTTP 200 at /health. The site is unchanged.']]) {
     api.job = { state: 'failed', ...state }
     await s.runtime.save(site, { restart: true, port: 3000 })
     assert.deepEqual(site.runtimeState.error, want)
@@ -122,9 +130,10 @@ test('a release and a candidate may say where they answer and what they ran with
 
 test('an update that failed its check says where it asked', () => {
   const base = { id: job, operation: 'update', scope: 'site', siteActive: true, domain: 'shop.test', environmentId: shop, revision: 7, waitCode: 'none', state: 'failed' }
-  assert.match(updateView({ ...base, resultCode: 'readiness_failed', failure: { port: 3000, healthPath: '/health' } }, 'shop.test').text, /No answer on port 3000 at \/health\. No traffic was switched\./)
+  assert.match(updateView({ ...base, resultCode: 'readiness_failed', failure: { port: 3000, healthPath: '/health' } }, 'shop.test').text, /did not answer HTTP 200 on port 3000 at \/health\. No traffic was switched\./)
   assert.match(updateView({ ...base, resultCode: 'image_private', registry: 'ghcr.io' }, 'shop.test').text, /credential for ghcr\.io/)
   const settings = { ...base, operation: 'runtime', state: 'succeeded', resultCode: 'complete' }
   assert.match(updateView({ ...settings, committedRevision: 8 }, 'shop.test').text, /applied\. Revision r8/)
   assert.match(updateView(settings, 'shop.test').text, /next restart/)
+  assert.match(updateView({ ...settings, revision: 0 }, 'shop.test').text, /first version/)
 })

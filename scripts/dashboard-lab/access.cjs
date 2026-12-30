@@ -141,34 +141,74 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   assert.match(squash(await p.locator('main').innerText()),/Two-factor login On Turn off/)
   await check('two-factor-on')
 
-  // Signing in asks for both. A used code is not a wrong password.
+  // Signing in asks for the password, then for the code on its own screen.
+  // A used code is not a wrong password.
+  const digit = n => p.getByRole('group',{name:'Authentication code'}).locator('input').nth(n)
   const signOut = async () => {
     await button('Account').click()
     await button('Sign out').click()
     if (await p.locator('.sessionGate button').count()) await p.locator('.sessionGate button').click()
-    await p.locator('#auth-code').waitFor()
+    await p.locator('#auth-password').waitFor()
   }
   const signIn = async (password,value) => {
-    await p.locator('#auth-password').fill(password)
-    await p.locator('#auth-code').fill(value)
-    await button('Sign in').click()
+    if (password) {
+      await p.locator('#auth-password').fill(password)
+      await button('Sign in').click()
+    }
+    // The last digit signs in.
+    await digit(0).waitFor()
+    await digit(0).focus()
+    await p.keyboard.type(value)
   }
   const gate = text => p.locator('.authError').filter({hasText:text}).waitFor()
   await signOut()
+  assert.equal(await digit(0).count(),0)
+  await p.locator('#auth-password').fill(words)
+  // A digit that comes in the same moment as the screen stays, and the next one follows it.
+  await p.evaluate(() => new MutationObserver((_,seen) => {
+    const first = document.querySelector('[role=group][aria-label="Authentication code"] input')
+    if (!first) return
+    seen.disconnect()
+    first.focus()
+    document.execCommand('insertText',false,'1')
+  }).observe(document.body,{childList:true,subtree:true}))
+  await button('Sign in').click()
+  await digit(0).waitFor()
+  await p.waitForTimeout(200)
+  assert.equal(await p.locator('#auth-password').count(),0)
+  await p.keyboard.type('2')
+  assert.deepEqual([await digit(0).inputValue(),await digit(1).inputValue()],['1','2'])
+  await p.keyboard.press('Backspace')
+  await p.keyboard.press('Backspace')
+  await digit(0).focus()
+  await p.keyboard.press('Backspace')
+  assert.equal(await digit(0).inputValue()+await digit(1).inputValue(),'')
   await sizes('login-code',async () => {})
+  await button('Sign in').click()
+  await gate('Enter six digits.')
   await button('Lost your phone?').click()
   await p.getByText('keelstead operator two-factor --remove').waitFor()
   await check('login-lost-phone')
+  // A page that is loaded again kept no password.
+  await p.reload()
+  await p.locator('#auth-password').waitFor()
   await signIn(words,wrong())
-  await gate('The password or code is not correct.')
-  assert.equal(await p.locator('#auth-password').inputValue()+await p.locator('#auth-code').inputValue(),'')
+  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
+  assert.equal(await digit(0).inputValue(),'')
+  // Back asks for the password again and keeps nothing.
+  await button('Back').click()
+  assert.equal(await p.locator('#auth-password').inputValue(),'')
+  assert.equal(await p.locator('.authError').filter({hasText:'not correct'}).count(),0)
+  await p.waitForFunction(() => !document.querySelector('.authPanel .primary').disabled)
   await signIn(words,codeAt(last))
   await gate('This code was already used. Wait for the next one:')
   await check('login-used-code')
-  await p.reload()
-  await p.locator('#auth-code').waitFor()
-  await signIn(words,await code())
-  await p.locator('.workSpace').waitFor()
+  // The next code is complete before the wait ends. It is sent by itself.
+  await digit(0).focus()
+  last = Math.max(last+1,now())
+  await p.keyboard.type(codeAt(last))
+  assert.equal(await button('Sign in').isDisabled(),true)
+  await p.locator('.workSpace').waitFor({timeout:40000})
   await clean('signing in')
   // Someone knew the password, and says so until it is dismissed.
   await p.getByText('Someone entered your password with a wrong code.').waitFor()
@@ -236,11 +276,25 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
 
   // Turning it off says that saved tokens keep working.
   const turnOff = async () => {
-    await button('Account').click()
+    if (!await button('Turn off two-factor login').count()) await button('Account').click()
     await p.getByRole('button',{name:'Turn off two-factor login'}).click()
     await dialog().getByText('After this change, signing in will only require your password.').waitFor()
   }
+  // The details of the site arrive while the menu is open. It stays open.
+  let arrive
+  const held = new Promise(done => { arrive = done })
+  const detail = '**/api/v1'+site
+  await p.route(detail,async r => { await held; await r.continue() })
   await p.goto(base+site)
+  await button('Account').click()
+  await button('Turn off two-factor login').waitFor()
+  const came = p.waitForResponse(detail)
+  arrive()
+  await came
+  await p.getByRole('tab',{name:'Files & SSH',exact:true}).waitFor()
+  await p.waitForTimeout(300)
+  assert.equal(await button('Turn off two-factor login').count(),1)
+  await p.unroute(detail)
   await turnOff()
   await dialog().getByText('Your saved tokens keep working.').waitFor()
   await check('two-factor-credentials')

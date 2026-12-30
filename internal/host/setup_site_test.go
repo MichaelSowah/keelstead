@@ -505,7 +505,7 @@ func TestDashboardSetup(t *testing.T) {
 	if e != nil || len(key) != 32 || !slices.Contains(web.Mask, envValue(t, web, "APP_KEY")) {
 		t.Fatal("no usable key")
 	}
-	for name, want := range map[string]string{"APP_ENV": "staging", "APP_URL": "https://store.test", "LOG_CHANNEL": "stderr", "VIEW_COMPILED_PATH": "/tmp/views", "MAIL_PASSWORD": setupPassword, "DB_CONNECTION": "pgsql"} {
+	for name, want := range map[string]string{"APP_ENV": "staging", "APP_URL": "https://store.test:8443", "LOG_CHANNEL": "stderr", "VIEW_COMPILED_PATH": "/tmp/views", "MAIL_PASSWORD": setupPassword, "DB_CONNECTION": "pgsql"} {
 		if got := envValue(t, web, name); got != want {
 			t.Error(name, got)
 		}

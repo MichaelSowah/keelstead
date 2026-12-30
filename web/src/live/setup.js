@@ -13,6 +13,7 @@ import { followJob, lost } from './updates.js'
 import { preparation } from './files.js'
 import { imageLookup } from './image.js'
 import { errors } from './refusals.js'
+import { servingChoice, servingRefusal } from './runtimeSettings.js'
 
 const isSetup = (operation) => operation === 'setup' || operation === 'setup-continue'
 const rows = (list) => JSON.stringify((list || []).map((r) => [r.path, r.kind, [...(r.leaveOut || [])].sort()]).sort())
@@ -26,6 +27,8 @@ export function siteSetup({ s, c, go }) {
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
     busy: false, problem: '', code: '', field: '', retry: false, name: '', job: '', site: '', view: null, needs: null, registered: false,
+    // Where the application answers, if that is what was wrong.
+    correct: null,
     // Saved commands need a newer inventory. Until then a site has none.
     commands: null, commandsNote: '',
     // The same for files. Null until the server said it.
@@ -43,7 +46,7 @@ export function siteSetup({ s, c, go }) {
   s.setup = flow
 
   const reason = (e) => e.uncertain ? lost
-    : setupProblem(e) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
+    : servingRefusal(e) || setupProblem(e) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
   watch(() => [s.login, s.area], async ([login, area], _, cleanup) => {
     if (login) {
@@ -145,7 +148,7 @@ export function siteSetup({ s, c, go }) {
 
   watch(() => [s.login, s.area, route.hash], async (_, __, cleanup) => {
     const job = s.area === 'add-site' && !s.login && route.hash.match(/^#add-site\/progress\/(.+)$/)?.[1] || ''
-    if (flow.job !== job) Object.assign(flow, { job, site: '', view: null, needs: null, retry: false, problem: '', registered: false })
+    if (flow.job !== job) Object.assign(flow, { job, site: '', view: null, needs: null, correct: null, retry: false, problem: '', registered: false })
     if (!job) return
     if (!validID(job)) return (flow.problem = 'This is not the creation of a site.')
     const flight = new AbortController()
@@ -156,6 +159,7 @@ export function siteSetup({ s, c, go }) {
         flow.site = j.environmentId
         flow.registered ||= j.siteActive
         flow.view = { ...v, job, code: j.resultCode }
+        flow.correct = v.correct ? { ...v.correct } : null
       })
       if (!view || flight.signal.aborted) return
       const id = flow.site
@@ -181,10 +185,13 @@ export function siteSetup({ s, c, go }) {
   // saved, and says whether it needs the password.
   function proceed(values) {
     const id = flow.site
+    const moved = servingChoice(Object.fromEntries(Object.entries(flow.correct || {}).filter(([k, v]) => String(v) !== String(flow.view.correct[k]))))
+    if (moved.error && !flow.retry) return (flow.problem = moved.error)
     return submit(async (signal) => {
       if (!flow.retry) {
         const { variables = [], key } = flow.needs || {}
         given = {
+          ...moved.values,
           ...(variables.length && { variables: variables.map((name) => ({ name, value: values.values[name], secret: true })) }),
           ...(key && { encryptionKey: { mode: 'existing', value: values.key } })
         }

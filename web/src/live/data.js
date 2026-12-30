@@ -33,7 +33,7 @@ export function siteData({ s, c, curr, act }) {
         : { available: false, reason: engine.reason === 'not_installed' ? 'Not installed' : 'Stopped', command: engine.command }
     },
     get mysqlMissing() { return flow.mysql?.reason === 'Not installed' },
-    deploying, changeWaiting: (site) => !!flow.changes[site.id]?.waiting, saveVariable, findSetting, restart, closeVariable, closeDatabase, result() {}
+    deploying, changeWaiting: (site) => !!flow.changes[site.id]?.waiting, saveVariable, saveVariables, findSetting, restart, closeVariable, closeDatabase, result() {}
   })
   s.flow = flow
 
@@ -57,7 +57,10 @@ export function siteData({ s, c, curr, act }) {
     // The form can be older than the site, which a deployment changed meanwhile.
     const now = curr.value?.id === site.id ? curr.value : site
     const input = JSON.stringify([site.id, action, selection])
-    if (!open?.ask.uncertain || open.input !== input) open = { input, draft: '', key: '', ask: request(now, action, selection) }
+    if (!open?.ask.uncertain || open.input !== input) {
+      open = { input, draft: '', key: '' }
+      open.ask = request(now, action, selection, open)
+    }
     const mine = open
     flow.password = ''
     try {
@@ -76,15 +79,18 @@ export function siteData({ s, c, curr, act }) {
       flow.retry = !!open?.ask.uncertain
     }
   }
-  function request(site, action, selection) {
-    const { value, ...kept } = selection
+  // mine is the record of this request. The form may be closed before it ends.
+  function request(site, action, selection, mine) {
+    const { value, variables, ...kept } = selection
+    // The review holds the variables. The request that follows only counts them.
+    if (variables) kept.count = variables.length
     return reviewed((verb, id, signal, body, key) => {
-      if (verb === 'env-set' && key) rememberSetting(id, open.key = key)
+      if (verb === 'env-set' && key) rememberSetting(id, mine.key = key)
       return c.applicationRequest(verb, id, signal, body, key)
     }, {
       id: site.id, action, selection, password: flow.password,
       accept(plan) {
-        if (action === 'env-set') open.draft = plan.draftId
+        if (action === 'env-set') mine.draft = plan.draftId
         return plan.action === action && plan.domain === site.name && plan.revision === site.rev &&
           (action !== 'env-set' || validID(plan.draftId)) &&
           (action !== 'database-create' || plan.database === kept.name && (plan.databaseOwner || kept.owner) === kept.owner) &&
@@ -120,6 +126,16 @@ export function siteData({ s, c, curr, act }) {
       void watchChange(site, jobId, selection.name)
     } catch (e) {
       if (!signal.aborted) return { error: e.uncertain ? lost : reason(e) }
+    } finally { stop() }
+  }
+  // Several variables at once, from a .env file.
+  async function saveVariables(site, variables, restart) {
+    const { signal, stop } = untilSignOut()
+    try {
+      const { jobId } = await send(site, 'env-set', { variables, ...(restart && { restart }) }, signal)
+      void watchChange(site, jobId, variables.length === 1 ? variables[0].name : variables.length + ' variables')
+    } catch (e) {
+      if (!signal.aborted) return { error: e.uncertain ? lost : (e.variable ? e.variable + ': ' : '') + reason(e) }
     } finally { stop() }
   }
   async function watchChange(site, id, name = '') {

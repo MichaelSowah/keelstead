@@ -6,14 +6,15 @@ const siteIcons = {
   Overview: 'layout-dashboard',
   Staging: 'git-branch',
   Deployments: 'rocket',
-  'Domains & SSL': 'globe',
+  Domains: 'globe',
+  Environment: 'braces',
   Routing: 'waypoints',
   Database: 'database',
   'Workers & Cron': 'cpu',
   'Files & SSH': 'folder-closed',
-  Backups: 'hard-drive',
+  Backups: 'history',
   Logs: 'scroll-text',
-  Settings: 'settings-2'
+  Settings: 'settings'
 }
 const sectionInfo = {
   Services: 'Manage system services and installed runtimes.',
@@ -23,7 +24,8 @@ const sectionInfo = {
   Activity: 'Review jobs, deployments and changes to this server.',
   Settings: 'Configure this server, its integrations and recovery options.',
   'Workers & Cron': 'Manage worker groups, the scheduler and recurring tasks.',
-  'Domains & SSL': 'Manage domain names and HTTPS certificates.',
+  Domains: 'Manage domain names, HTTPS certificates and routing rules.',
+  Environment: 'Manage the variables your application reads when it starts.',
   Database: 'Manage databases and database users.',
   Deployments: 'Review releases, build settings and migrations.',
   'Files & SSH': 'Browse site files and manage remote access.',
@@ -147,7 +149,7 @@ export function workspace({
   }
   const issues = computed(() =>
     active.value.flatMap((a) => [
-      ...certificateIssues(a).map(message=>({a,message,page:'Domains & SSL',icon:'shield-check'})),
+      ...certificateIssues(a).map(message=>({a,message,page:'Domains',icon:'shield-check'})),
       ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
       ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),
       ...(markStatus(a) === 'Attention'
@@ -162,7 +164,7 @@ export function workspace({
   ])
   const description = computed(() =>
     curr.value && s.page === 'Settings'
-      ? 'Manage the domain, runtime and access rules for this site.'
+      ? 'Manage the runtime, cache and access rules for this site.'
       : sectionInfo[s.page]
   )
   const results = computed(() => {
@@ -171,7 +173,7 @@ export function workspace({
     if (group !== 'switch') {
       entries.unshift(['Sites', s.settings.Hostname, 'layers', () => go()])
       if (curr.value)
-        entries.push(...tabs.value.map((t) => [t, curr.value.name, siteIcons[t], () => go(t, curr.value)]))
+        entries.push(...[...tabs.value, 'Staging', 'Routing'].map((t) => [t, curr.value.name, siteIcons[t], () => go(t, curr.value)]))
       if (serverTabs.value.length > 1)
         entries.push(...serverTabs.value.map((t) => [t, s.page, 'panel-top', () => selectServerTab(t)]))
       entries.push(
@@ -224,7 +226,8 @@ export function workspace({
   }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && s.mobile) closeServer()
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !s.login) {
+    // In a text on a Mac, Ctrl+K is a key of the editor.
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !s.login && !e.defaultPrevented) {
       e.preventDefault()
       if (!modal.value && !document.querySelector('[role=dialog]')) utility('palette')
     }

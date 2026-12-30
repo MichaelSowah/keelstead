@@ -41,6 +41,10 @@ func TestRuntimeCommand(t *testing.T) {
 	if code, out := call("a.test --grace=5"); code != 0 || !strings.Contains(out, "next restart") || m.restart || m.v != (site.Serving{GraceSeconds: 5}) {
 		t.Fatal(code, out, m)
 	}
+	// Before the first version the host saves these too, and otherwise refuses.
+	if code, _ := call("a.test --port=3000 --health=/up"); code != 0 || m.restart || m.v != (site.Serving{Port: 3000, Health: "/up"}) {
+		t.Fatal(code, m)
+	}
 	m.err = host.ErrPending
 	if code, _ := call("a.test --grace=5"); code != 3 {
 		t.Fatal(code)
@@ -51,7 +55,7 @@ func TestRuntimeCommand(t *testing.T) {
 	}
 	*m = testRuntime{}
 	for _, args := range []string{
-		"", "a.test", "a.test --restart", "a.test --port=3000", "a.test --health=/up --memory=512", "a.test --port=0 --restart", "a.test --port=70000 --restart",
+		"", "a.test", "a.test --restart", "a.test --port=0 --restart", "a.test --port=70000 --restart",
 		"a.test --health= --restart", "a.test --memory=0", "a.test --grace=0", "a.test --grace=x", "a.test --grace=5 extra", "a.test --grace=5 --expected-revision=0", "bad --grace=5", "a.test --private-input",
 	} {
 		if code, out := call(args); code != 2 || m.domain != "" || strings.Contains(out, "private-input") {

@@ -4,6 +4,7 @@
 package management
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ const (
 	// MaxSetup is the whole creation form as sent. The review of one variable
 	// has its own limit. Every other action keeps 4 KiB.
 	MaxSetup          = 64 << 10
-	maxSetupVariables = 100
+	maxSetupVariables = 500 // A site can have 512, and Laravel gets five.
 	Laravel           = "laravel"
 	GenericPHP        = "generic php"
 )
@@ -67,6 +68,8 @@ type SetupVariable struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Link names the variable of the new database that this one is filled from.
+	Link string `json:"link,omitempty"`
 }
 
 // SetupError tells the browser which limit or rule was missed, and the name
@@ -78,6 +81,9 @@ var badSetup = SetupError{Code: "invalid"}
 func (s Setup) Spec() site.Spec {
 	return site.Spec{Type: s.Type, Domain: s.Domain, Port: s.Port, Health: s.Health}
 }
+
+// Serving is where the application answers.
+func (s Setup) Serving() site.Serving { return site.Serving{Port: s.Port, Health: s.Health} }
 
 // NewDatabase is the database of the new site.
 func (s Setup) NewDatabase() site.DatabaseChoice {
@@ -186,13 +192,20 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 		return backup.ValidID(s.Environment) && s.Domain == domain && v.Valid().Code == ""
 	}
 	rest := v
-	rest.Key, rest.Variables, rest.Prepared, rest.Writable = nil, nil, "", nil
+	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health = nil, nil, "", nil, 0, ""
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 
-// again checks what Continue may send: values that were asked for, and another
-// check if the first files were wrong.
+// again checks what Continue may send: values that were asked for, another
+// check if the first files were wrong, and where the application answers. The
+// host knows the rest of the site and checks these two against it.
 func (s Setup) again() SetupError {
+	if s.Port < 0 || s.Port > 65535 {
+		return SetupError{Code: "invalid", Field: "port"}
+	}
+	if len(s.Health) > maxHealthPath {
+		return SetupError{Code: "invalid", Field: "healthPath"}
+	}
 	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
 		return badSetup
 	}
@@ -228,6 +241,9 @@ func (s Setup) values() SetupError {
 		case len(v.Value) > MaxSetting:
 			return SetupError{Code: "value_too_large", Variable: v.Name}
 		case !ValidSettingValue(&v.Value):
+			return SetupError{Code: "invalid", Variable: v.Name}
+		case v.Link != "" && (!s.Database || !(site.Database{ID: "new", Engine: cmp.Or(s.DatabaseEngine, site.PostgreSQL)}).Links(v.Link) ||
+			site.ValidateChanges(map[string]site.Setting{v.Name: {Value: v.Value, Secret: v.Secret, Link: v.Link}}) != nil):
 			return SetupError{Code: "invalid", Variable: v.Name}
 		case seen[v.Name], v.Name == "APP_KEY" && s.Key != nil:
 			return SetupError{Code: "setting_conflict", Variable: v.Name}
@@ -317,7 +333,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	for _, item := range wire.Variables {
 		var v SetupVariable
 		k := exactFields(item, MaxSetup, &v)
-		if len(k) != 3 || !k["name"] || !k["value"] || !k["secret"] {
+		if n := len(k); n != 3 && !(n == 4 && k["link"] && v.Link != "") || !k["name"] || !k["value"] || !k["secret"] {
 			return nil, badSetup
 		}
 		s.Variables = append(s.Variables, v)
@@ -333,10 +349,10 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		}
 	}
 	if action == "setup-continue_preview" {
-		if len(f) != 0 {
+		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil {
+		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()

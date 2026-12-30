@@ -124,6 +124,10 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 				return a.deny(ctx, "draft_expired"), nil
 			}
 			in.Value, in.Setup, in.Token = review.draft.value, review.draft.setup, review.draft.token
+			if in.Count != len(review.draft.variables) {
+				return a.deny(ctx, "invalid"), nil
+			}
+			in.Variables = review.draft.variables
 			in.Logins = review.draft.logins
 			in.Certificate, in.Secret = draft.certificate, draft.secret
 		}
@@ -184,7 +188,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 			p.IfAcceptedNow = a.now().Unix() + days*86400
 		}
 		if drafts {
-			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Setup, in.Token, in.Logins, draft.entered}) {
+			if !a.saveDraft(d, r.Target, p, reviewDraft{p.Draft, actor, in.Value, in.Variables, in.Setup, in.Token, in.Logins, draft.entered}) {
 				return a.deny(ctx, "unavailable"), nil
 			}
 			draft.entered = entered{} // It belongs to the review now.
@@ -270,6 +274,7 @@ func confirmed(requires []string, typed, name string) bool {
 type reviewDraft struct {
 	id, actor string
 	value     *string
+	variables []management.NewVariable
 	setup     *management.Setup
 	token     *string
 	logins    []management.VisitorLogin

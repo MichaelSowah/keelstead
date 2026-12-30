@@ -135,6 +135,7 @@ test('a promotion says which files production stops serving', () => {
 test('a review names an unchanged folder once and explains a first folder', () => {
   assert.deepEqual(folderReview({ currentFolder: 'web', folder: 'web' }, 'go', 'activate', false), { facts: [['Folder', 'web']], warnings: [] })
   assert.deepEqual(folderReview({}, 'php', 'memory', false), { facts: [], warnings: [] })
+  assert.deepEqual(folderReview({ revision: 0, currentFolder: '', folder: 'public' }, 'php', 'stage-launch', true).facts, [['Folder', 'public']])
   const first = folderReview({ currentFolder: '', folder: 'dist', reload: true }, 'static', 'activate', true)
   assert.equal(first.warnings.length, 1)
   assert.match(first.warnings[0].text, /reloads Caddy once/)

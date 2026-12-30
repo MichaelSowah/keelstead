@@ -4,12 +4,24 @@ function amount(job) {
   const format = (n) => (scale === 1 ? Math.floor(n) : Math.round((n * 100) / scale) / 100)
   return format((job.bytes * job.progress) / 100) + ' of ' + format(job.bytes) + ' ' + unit
 }
+import { defineAsyncComponent, h } from 'vue'
 import PickerFolders from './PickerFolders.vue'
 import { useDashboard } from './context.js'
 export default {
-  components: { PickerFolders },
+  components: {
+    PickerFolders,
+    // The editor is large, so it is read with the first file.
+    FileText: defineAsyncComponent({
+      loader: () => import('./FileText.vue'),
+      loadingComponent: () => h('div', { class: 'pad', role: 'status' }, 'Opening the editor…'),
+      errorComponent: () => h('div', { class: 'pad red', role: 'alert' }, 'The editor could not be read. Reload this page and open the file again.')
+    })
+  },
   setup: useDashboard,
   computed: {
+    shownFile() {
+      return !this.fsUI.picking && this.openFile?.site === this.curr?.id ? this.openFile : null
+    },
     pickerRows() {
       return this.fm.list
         .filter((x) => x.kind === 'folder')
@@ -18,6 +30,12 @@ export default {
   },
   methods: {
     amount,
+    close() {
+      this.leaveFile(() => this.$nextTick(() => this.$refs.path?.querySelector('button:not(.treeToggle)')?.focus()))
+    },
+    visit(id) {
+      this.leaveFile(() => this.fm.visit(id))
+    },
     pick(e) {
       this.fm.upload([...e.target.files])
       e.target.value = ''
@@ -34,7 +52,7 @@ export default {
       v-else
       class="card explorer bottom"
       @dragover.prevent
-      @drop.prevent="fm.upload([...$event.dataTransfer.files])"
+      @drop.prevent="!shownFile && fm.upload([...$event.dataTransfer.files])"
     >
       <div v-if="fm.loading" class="pad" role="status">Reading files…</div>
       <div v-if="fm.error" class="pad red" role="alert">{{ fm.error }}</div>
@@ -85,7 +103,7 @@ export default {
         </div>
       </div>
       <div class="between bar wrap">
-        <div class="row path">
+        <div ref="path" class="row path">
           <UButton
             variant="link"
             color="neutral"
@@ -100,13 +118,39 @@ export default {
           <strong>Files</strong>
           <template v-for="x in fm.path(fsUI.dir)">
             <Icon name="chevron-right" :size="14" />
-            <UButton variant="link" color="neutral" @click="fm.visit(x.id)">{{ x.name }}</UButton>
+            <UButton variant="link" color="neutral" @click="visit(x.id)">{{ x.name }}</UButton>
           </template>
-          <span v-if="['star', 'trash'].includes(fsUI.dir)"
+          <template v-if="shownFile">
+            <Icon name="chevron-right" :size="14" />
+            <strong class="openName">{{ shownFile.title }}</strong>
+            <i v-if="unsaved()" class="notSaved" title="Not saved" />
+          </template>
+          <span v-if="!shownFile && ['star', 'trash'].includes(fsUI.dir)"
             >/ {{ fsUI.dir === 'star' ? 'Starred' : 'Trash' }}</span
           >
         </div>
-        <div class="row wrap controls">
+        <div v-if="shownFile" class="row wrap controls">
+          <UButton variant="link" color="neutral" class="btn" @click="$refs.text?.find()">
+            <Icon name="search" />
+            Find
+          </UButton>
+          <UButton variant="link" color="neutral" class="btn" @click="fm.download(shownFile.file)">
+            <Icon name="download" />
+            Download
+          </UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="!!shownFile.sending" @click="close">Close</UButton>
+          <UButton
+            v-if="shownFile.editing"
+            variant="link"
+            color="neutral"
+            class="primary"
+            :loading="!!shownFile.sending"
+            :disabled="!!shownFile.sending"
+            @click="saveFile(shownFile)"
+            >Save</UButton
+          >
+        </div>
+        <div v-else class="row wrap controls">
           <label class="find">
             <Icon name="search" :size="15" />
             <UInput
@@ -141,8 +185,8 @@ export default {
           </template>
         </div>
       </div>
-      <div class="readonly" v-if="fm.write && !fsUI.picking">Drop files here or choose Upload.</div>
-      <div v-if="fm.truncated" role="status" class="banner">Only the first 10,000 files were searched.</div>
+      <div class="readonly" v-if="fm.write && !fsUI.picking && !shownFile">Drop files here or choose Upload.</div>
+      <div v-if="fm.truncated && !shownFile" role="status" class="banner">Only the first 10,000 files were searched.</div>
       <div class="browsing">
         <div class="tree" :class="{ expanded: fsUI.tree }">
           <template v-if="!fsUI.picking">
@@ -155,7 +199,7 @@ export default {
                 ['trash', 'Trash', 'trash-2']
               ]"
               :class="{ treeActive: id === fsUI.dir }"
-              @click="fm.visit(id)"
+              @click="visit(id)"
             >
               <Icon :name="icon" :size="16" />
               {{ name }}
@@ -178,7 +222,7 @@ export default {
               <Icon :size="14" :name="fsUI.expanded.includes(f.id) ? 'chevron-down' : 'chevron-right'" />
             </UButton>
             <span class="caret" v-else></span>
-            <UButton variant="link" color="neutral" class="grow" @click="fm.visit(f.id)">
+            <UButton variant="link" color="neutral" class="grow" @click="visit(f.id)">
               <Icon :size="16" :name="fsUI.dir === f.id ? 'folder-open' : 'folder'" />
               <span>{{ f.name }}</span>
               <Icon v-if="fm.locked(f)" title="Belongs to this version." name="lock" :size="12" />
@@ -194,6 +238,7 @@ export default {
             :rows="pickerRows"
             @visit="fm.visit($event)"
           />
+          <FileText v-else-if="shownFile" :key="shownFile.file.id" ref="text" />
           <template v-else>
             <div v-if="fsUI.dir === 'trash'" class="between wrap readonly">
               Files stay here for 30 days.<UButton
@@ -374,7 +419,7 @@ export default {
               </span>
             </div>
           </template>
-          <UButton v-if="fm.more" variant="link" class="link" @click="fsUI.limit += 200">Show more</UButton>
+          <UButton v-if="fm.more && !shownFile" variant="link" class="link" @click="fsUI.limit += 200">Show more</UButton>
         </div>
       </div>
     </div>

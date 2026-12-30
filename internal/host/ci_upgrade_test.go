@@ -8,13 +8,28 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // upgradeInventory takes one step, as an operator does.
 func upgradeInventory(t *testing.T, ctx context.Context, m SiteManager, to int, backup string) error {
 	t.Helper()
-	_, err := m.UpgradeInventoryTo(ctx, to, backup, nil, acceptUpgrade)
-	return err
+	return whenFree(func() error {
+		_, err := m.UpgradeInventoryTo(ctx, to, backup, nil, acceptUpgrade)
+		return err
+	})
+}
+
+// whenFree tries an upgrade again that found the host writer taken. An upgrade
+// asks for it only once. A process that another test starts at that moment holds
+// a copy of the released lock until its program runs.
+func whenFree(upgrade func() error) error {
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		err := upgrade()
+		if err == nil || err.Error() != "inventory upgrade refused: host writer" || time.Now().After(end) {
+			return err
+		}
+	}
 }
 
 func TestCIInventoryUpgrade(t *testing.T) {

@@ -1,11 +1,10 @@
 <script setup>
 import { computed } from 'vue'
-import { databaseBlock } from '../dashboard/database.js'
 import ActionResults from './ActionResults.vue'
 import { changes } from './flow.js'
 import { useDashboard } from '../dashboard/context.js'
 defineProps({ overview: Boolean })
-const { curr, s, deploy, backup, rollback } = useDashboard()
+const { curr, s, deploy, rollback } = useDashboard()
 const flow = s.flow
 const update = computed(() => curr.value.sourceKind === 'git' && !curr.value.updated && !curr.value.stopped)
 const pending = computed(() => flow.pending(curr.value))
@@ -52,16 +51,6 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         @click="rollback(curr)"
         >Roll back</UButton
       >
-      <UButton
-        variant="link"
-        class="btn"
-        @click="backup(curr)"
-        :disabled="!!databaseBlock(curr) || (curr.capture && !curr.capture.done)"
-        :title="databaseBlock(curr) || undefined"
-      >
-        <Icon name="cloud-upload" />
-        {{ curr.capture && !curr.capture.done ? 'Backup in progress' : 'Back up' }}
-      </UButton>
       <UButton
         v-if="s.page === 'Overview'"
         variant="link"

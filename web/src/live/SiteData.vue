@@ -11,7 +11,7 @@ import '../../dashboard/styles/flow.css'
 
 const { curr, s, siteProgress } = useDashboard()
 const flow = s.flow
-const shown = computed(() => curr.value?.container && curr.value.detailLoaded && s.area === 'site' && s.page === 'Settings')
+const shown = computed(() => curr.value?.container && curr.value.detailLoaded && s.area === 'site' && s.page === 'Environment')
 const view = computed(() => flow.changes[curr.value.id])
 const working = computed(() => view.value?.kind === 'working')
 const waits = computed(() => {
@@ -42,8 +42,10 @@ async function find(key) {
   <VariableEditor v-if="flow.variable">
     <template #password><OperatorPassword v-if="!flow.retry" v-model="flow.password" /></template>
   </VariableEditor>
-  <Teleport v-if="shown" :key="curr.id" defer to="#environment">
+  <Teleport v-if="shown" :key="curr.id" defer to="#variables">
     <p v-if="managed.length" class="pad">Managed by Keelstead · {{ managed.join(', ') }}</p>
+  </Teleport>
+  <Teleport v-if="shown" :key="'notes' + curr.id" defer to="#variable-notes">
     <div v-for="{ key } in reminders" :key="key" class="reviewEnvironment" role="status">
       <div>
         <strong>Unconfirmed variable change · {{ key.slice(0, 8) }}</strong>

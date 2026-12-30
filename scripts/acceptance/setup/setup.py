@@ -145,6 +145,11 @@ def private(domain):
     return domain.startswith('site-') and domain.endswith('.localhost')
 
 
+def address(domain):
+    """What a site has as APP_URL. Only a local name carries its port."""
+    return 'https://' + domain + (':9443' if private(domain) else ':8443' if domain.endswith('.test') else '')
+
+
 def reserve(web):
     status, reply = web.call('POST', 'environments/address', {})
     assert status == 200 and private(reply['address']), (status, reply)
@@ -227,7 +232,7 @@ def query(sql, *args):
 def works(domain, env, release='1', extra=False):
     """The whole site: its own database, key, values, processes and backup."""
     got = state(domain)
-    want = {'release': release, 'driver': 'mysql' if MYSQL else 'pgsql', 'env': 'production', 'url': 'https://' + domain + (':9443' if private(domain) else ''), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
+    want = {'release': release, 'driver': 'mysql' if MYSQL else 'pgsql', 'env': 'production', 'url': address(domain), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
     assert {k: got[k] for k in want} == want, got
     assert got['key'] != hashlib.sha256(b'').hexdigest(), 'no application key'
     # The application must not own its tables: migrations use another user.
@@ -508,6 +513,40 @@ def replace(web, env, name, value):
     return ended(web, reply['jobId'])
 
 
+def imports(web, env, variables, restart=True):
+    """Save the variables of a .env file in one request."""
+    path, key = 'environments/%s/env-set' % env, str(uuid.uuid4())
+    more = {'restart': True} if restart else {}
+    status, plan = web.call('POST', path + '/preview', {'variables': variables, **more})
+    assert status == 200, (status, plan)
+    assert not [v['value'] for v in variables if len(v.get('value', '')) > 9 and v['value'] in json.dumps(plan)], 'the review repeats a value'
+    if 'password' in plan['requires']:
+        status, reply = web.call('POST', 'reauth', {'environmentId': env, 'operation': 'env-set', 'planDigest': plan['planDigest'], 'password': web.password}, key)
+        assert status == 204, (status, reply)
+    status, reply = web.call('POST', path, {'count': len(variables), **more, 'draftId': plan['draftId'], 'expectedRevision': plan.get('revision', 0), 'planDigest': plan['planDigest'], 'typedDomain': plan['domain']}, key)
+    assert status in (200, 202), (status, reply)
+    return ended(web, reply['jobId'])
+
+
+def running(domain):
+    """The variables that the running application of a site got."""
+    [env] = query("select id from sites where domain=?", domain)[0]
+    listed = run('docker', 'ps', '--format', '{{.ID}} {{.Label "dev.keelstead.role"}}', '--filter', 'label=dev.keelstead.site=' + env).stdout.splitlines()
+    [web] = [x.strip() for x in listed if ' ' not in x.strip()]
+    return dict(x.split('=', 1) for x in json.loads(run('docker', 'inspect', web).stdout)[0]['Config']['Env'])
+
+
+# Names of an application, and what fills them from the database of the site.
+LINKS = {'SHOP_DB_HOST': 'DB_HOST', 'SHOP_DB_NAME': 'DB_DATABASE', 'SHOP_DB_USER': 'DB_USERNAME', 'SHOP_DB_PASSWORD': 'DB_PASSWORD', 'SHOP_DB_URL': 'DATABASE_URL'}
+
+
+def follow(domain):
+    got = running(domain)
+    wrong = [name for name, source in LINKS.items() if not got.get(name) or got[name] != got[source]]
+    assert not wrong, (domain, wrong)
+    return got['SHOP_DB_PASSWORD']
+
+
 SMALL = {'workers': 0, 'scheduler': False, 'dailyBackup': '', 'memoryMiB': 256}
 
 
@@ -582,13 +621,13 @@ def limits(web):
     ok('pages that fail behind a healthy check work after Deploy update with migrations')
 
     # The largest form, and one step beyond each limit.
-    many = [{'name': 'V%03d' % n, 'value': ('%d "$HOME" é ' % n).ljust(300, 'x'), 'secret': bool(n % 2)} for n in range(99)]
+    many = [{'name': 'V%03d' % n, 'value': ('%d "$HOME" é ' % n).ljust(24, 'x'), 'secret': bool(n % 2)} for n in range(499)]
     many.append({'name': 'LONGEST', 'value': 'é' * 1024 + 'x' * 14336, 'secret': True})
     env, job = create(web, 'many.test', 'one', **small, variables=many)
     assert job['state'] == 'succeeded', job
     seen = php('many.test', "$v = array_filter(getenv(), fn ($n) => preg_match('/^(V[0-9]{3}|LONGEST)$/', $n), ARRAY_FILTER_USE_KEY); ksort($v); echo 'SUM ', count($v), ' ', hash('sha256', implode(chr(10), $v));")
     want = hashlib.sha256('\n'.join(v['value'] for v in sorted(many, key=lambda v: v['name'])).encode()).hexdigest()
-    assert 'SUM 100 ' + want in seen, seen[-600:]
+    assert 'SUM 500 ' + want in seen, seen[-600:]
     for change, wanted in [
             ([*many, {'name': 'ONE_MORE', 'value': 'x', 'secret': False}], (400, 'too_many_variables', None)),
             ([{'name': 'TOO_LONG', 'value': 'é' * 1024 + 'x' * 14337, 'secret': True}], (400, 'value_too_large', 'TOO_LONG')),
@@ -596,7 +635,7 @@ def limits(web):
         status, reply = web.call('POST', 'environments/setup/preview', {**FORM, **small, 'domain': 'limit.test', 'image': REPOSITORY + ':one', 'digest': tags['one'], 'variables': change})
         assert (status, reply['code'], reply.get('variable')) == wanted, (status, reply)
     assert not query("select 1 from sites where domain='limit.test'")
-    ok('100 variables and a value of 16,384 bytes arrive unchanged; one step more is refused by name')
+    ok('500 variables and a value of 16,384 bytes arrive unchanged; one step more is refused by name')
     ks('doctor')
 
 
@@ -663,6 +702,21 @@ def databases(web):
     assert 'USES analytics' in used, used[-400:]
     ok('a second database reaches the site with its own variables')
 
+    # A .env file of 120 variables, five of them linked to the database.
+    marker = uuid.uuid4().hex
+    many = [{'name': 'FEATURE_%03d' % i, 'kind': 'secret', 'mode': 'add', 'value': marker + str(i)} for i in range(114)]
+    many += [{'name': 'GREETING', 'kind': 'setting', 'mode': 'add', 'value': 'Hello # there'}]
+    many += [{'name': name, 'kind': 'secret', 'mode': 'add', 'link': source} for name, source in LINKS.items()]
+    job = imports(web, env, many)
+    assert job['state'] == 'succeeded', job
+    got, old = running('shop.test'), follow('shop.test')
+    assert got['GREETING'] == 'Hello # there' and all(got['FEATURE_%03d' % i] == marker + str(i) for i in range(114))
+    status, seen = web.call('GET', 'environments/' + env)
+    assert status == 200 and marker not in json.dumps(seen) and old not in json.dumps(seen), 'a secret is readable'
+    works('shop.test', env)
+    assert not [f for f in ('keelstead.db', 'queue.db') if marker.encode() in (pathlib.Path('/var/lib/keelstead') / f).read_bytes()]
+    ok('120 variables are saved in one request; the application gets each of them')
+
     made = {}
     for name, permission in [('reader', 'read'), ('writer', 'write'), ('mover', 'migration')]:
         out = ks('database', 'user-add', 'shop.test', 'analytics', name, '--permission=' + permission)
@@ -686,7 +740,8 @@ def databases(web):
     _, failed = crowd.close()
     assert reloads() == before and not any(failed.values()), (reloads() - before, failed)
     assert works('shop.test', env)['key'] == first['key']
-    ok('four changes of the application password: no failed request')
+    assert follow('shop.test') != old, 'the linked password is the old one'
+    ok('four changes of the application password: no failed request, and linked variables follow')
 
     ks('database', 'user-remove', 'shop.test', 'analytics', 'mover')
     assert login('mover', made['mover'], 'analytics') is None and login('reader', made['reader'], 'analytics') == '1'
@@ -704,6 +759,8 @@ def databases(web):
         ok('a rule for a login that a copy does not get refuses the copy, and nothing is made')
     restored(site, copy, [])
     assert state(copy)['user'] != first['user'], state(copy)
+    assert follow(copy) != follow('shop.test') and running(copy)['SHOP_DB_NAME'] != running('shop.test')['SHOP_DB_NAME']
+    ok('linked variables of a restored copy lead to its own database')
     if not MYSQL:
         see = "$v = getenv(); $d = new PDO(" + where + """.';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); $rows = $d->query('select id from sales order by id')->fetchAll(PDO::FETCH_COLUMN); try { $d->query('select id from hidden'); $all = true; } catch (PDOException $e) { $all = $e->getCode() !== '42501'; } echo 'SEES ', $rows == [1] ? 'one row' : 'other rows', $all ? ' and the closed table' : ' only';"""
         original, there = ['SEES' + php(name, see).split('SEES')[-1].rstrip() for name in ('shop.test', copy)]
@@ -923,7 +980,7 @@ def settled(domain, env):
     web = [x.strip() for x in listed if ' ' not in x.strip()]
     assert len(web) == 1, (domain, web)
     values = json.loads(run('docker', 'inspect', web[0]).stdout)[0]['Config']['Env']
-    assert 'APP_URL=https://' + domain + (':9443' if private(domain) else '') in values, [v for v in values if v.startswith('APP_URL')]
+    assert 'APP_URL=' + address(domain) in values, [v for v in values if v.startswith('APP_URL')]
 
 
 def online(name, domain, env, cookie=''):
@@ -1135,7 +1192,7 @@ def hidden(web):
     assert job['state'] == 'succeeded' and job['siteActive'], job
     assert (False, False) not in watch.counts and watch.seen[-1] == (False, True), watch.counts
     online(copy, 'copy.test', second, cookie)
-    assert state('copy.test')['key'] == got['key'] and state('copy.test')['url'] == 'https://copy.test'
+    assert state('copy.test')['key'] == got['key'] and state('copy.test')['url'] == address('copy.test')
     assert 'suspended' in ks('site', 'worker', 'copy.test', '--suspended').lower()
     # They can be resumed on a real domain only, never under .test.
     refused = run('keelstead', 'site', 'worker', 'copy.test', '--group=default', '--resume', ok=False)
@@ -1197,7 +1254,7 @@ def hidden(web):
     # A backup from before still opens, as a private site.
     copy = 'site-%s.localhost' % secrets.token_hex(4)
     restored(Site('shop.test'), copy, [], [('copy.test', 'this site is private')], early)
-    assert state(copy)['key'] == got['key'] and state('shop.test')['url'] == 'https://shop.test'
+    assert state(copy)['key'] == got['key'] and state('shop.test')['url'] == address('shop.test')
     closed(copy)
     retire(copy)
     ok('a backup from before it went online restores as a private site')
@@ -1262,7 +1319,7 @@ def moved():
     closed(name)
     # A public site now shares the server with it.
     unserved(name)
-    assert state('shop.test')['url'] == 'https://shop.test'
+    assert state('shop.test')['url'] == address('shop.test')
     if rules:
         found = limits_of(state('shop.test')['user']['d'])
         assert found == rules, (rules, found)

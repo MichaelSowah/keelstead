@@ -97,7 +97,7 @@ test('a saved login never needs a token to be shown', () => {
 })
 
 test('a failed job says where or why', () => {
-  assert.equal(jobResult('failed', 'checks_failed', 'runtime', { failure: { port: 3000, healthPath: '/health' } }), 'No answer on port 3000 at /health.')
+  assert.equal(jobResult('failed', 'checks_failed', 'runtime', { failure: { port: 3000, healthPath: '/health' } }), 'The application did not answer HTTP 200 on port 3000 at /health.')
   assert.equal(jobResult('failed', 'capacity', 'runtime', { failure: { needed: 1024, free: 300 } }), 'Not enough free memory: 1024 MiB needed, 300 MiB free.')
   assert.match(jobResult('failed', 'image_private', 'update', { registry: 'ghcr.io' }), /Add a credential for ghcr\.io/)
 })

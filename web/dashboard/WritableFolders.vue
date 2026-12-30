@@ -8,6 +8,7 @@ import { fileSize, folderErrors, folderProblem } from './project.js'
 const props = defineProps({
   modelValue: Array,
   root: String,
+  known: Object,
   settings: Boolean,
   model: Object,
   sample: Boolean
@@ -16,7 +17,7 @@ const emit = defineEmits(['update:modelValue', 'save', 'deleteData', 'close'])
 const editing = ref(null),
   removing = ref(null)
 const rows = computed(() => editing.value || props.modelValue || [])
-const invalid = computed(() => rows.value.some((r) => folderProblem(r, rows.value, props.root)))
+const invalid = computed(() => rows.value.some((r) => folderProblem(r, rows.value, props.root, props.known)))
 function set(value) {
   if (props.settings) editing.value = value
   else emit('update:modelValue', value)
@@ -89,8 +90,8 @@ watch(
                     placeholder="storage"
                     @input="change(i, { path: $event.target.value })"
                   /><code v-else>{{ r.path }}</code>
-                  <p v-if="r.path && folderProblem(r, rows, root)" class="red" role="alert">
-                    {{ folderErrors[folderProblem(r, rows, root)] }}
+                  <p v-if="r.path && folderProblem(r, rows, root, known)" class="red" role="alert">
+                    {{ folderErrors[folderProblem(r, rows, root, known)] }}
                   </p>
                 </td>
                 <td data-label="Kind">

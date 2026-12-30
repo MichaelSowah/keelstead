@@ -2,8 +2,8 @@
 set -eu
 test -f /run/.containerenv && test -x /lab/fixture || exit 1
 export HOME=/tmp/local XDG_DATA_HOME=/tmp/data
-mkdir -p /run/keelstead-http "$HOME" /etc/caddy/keelstead/site-3f9a1c20.localhost
-touch /etc/caddy/keelstead/site-3f9a1c20.localhost/30002-1.live
+mkdir -p /run/keelstead-http "$HOME" /etc/caddy/keelstead/{site-3f9a1c20.localhost,stage.northline.test}
+touch /etc/caddy/keelstead/{site-3f9a1c20.localhost,stage.northline.test}/30002-1.live
 node /lab/private-app.cjs &
 cd /lab
 ./fixture -test.run '^TestLocalDashboard$' -test.timeout 25m >/tmp/go 2>&1 &

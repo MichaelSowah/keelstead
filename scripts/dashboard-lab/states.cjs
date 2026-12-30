@@ -165,7 +165,7 @@ module.exports = async function states({p,base,site,report,check,dialog,signIn})
   await draft.getByText(/^linux\/amd64/).waitFor()
   const create = draft.getByRole('button',{name:'Create site and put it online',exact:true})
   for (const [status,json,words] of [
-    [413,{code:'setup_too_large'},/exceeds 64 KiB/],[400,{code:'too_many_variables'},/up to 100 variables/],
+    [413,{code:'setup_too_large'},/exceeds 64 KiB/],[400,{code:'too_many_variables'},/up to 500 variables/],
     [400,{code:'value_too_large',variable:'MAIL_TOKEN'},/MAIL_TOKEN exceeds 16 KiB/],[409,{code:'draft_expired'},/no longer valid/],
     [409,{code:'stale_plan'},/Nothing was created/],[503,{code:'registry_unreachable'},/registry did not answer/]
   ]) {

@@ -6,6 +6,7 @@ import OperatorFields from './OperatorFields.vue'
 import CertificateFields from './CertificateFields.vue'
 import { domainNames, domainErrors, validName, certificateStatus } from './domainReview.js'
 import { submitted } from './access.js'
+import { siteURL } from './project.js'
 const props = defineProps({ model: Object, privateSite: Boolean, sample: Boolean })
 const emit = defineEmits(['action', 'lookup', 'close'])
 const state = computed(() => props.model),
@@ -224,7 +225,7 @@ function send(e) {
           <p>CI deployment keys belong to the old name and need to be made again.</p>
           <p>
             {{
-              model.changesURL ? 'APP_URL changes to https://' + row.name + '.' : 'APP_URL stays unchanged.'
+              model.changesURL ? 'APP_URL changes to ' + siteURL(row.name) + '.' : 'APP_URL stays unchanged.'
             }}
           </p>
         </template>

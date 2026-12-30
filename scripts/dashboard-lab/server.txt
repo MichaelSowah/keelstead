@@ -428,13 +428,21 @@ func apply(job, id, op string) {
 	case "database-user-remove":
 		list[at].Users = slices.DeleteFunc(slices.Clone(list[at].Users), login)
 	case "env-set", "env-unset":
-		vars := slices.DeleteFunc(variablesOf(id), func(v management.Variable) bool { return v.Name == in.Name })
+		list := in.Variables
+		if list == nil {
+			list = []management.NewVariable{{Name: in.Name, Kind: in.Kind, Value: in.Value}}
+		}
+		vars := slices.DeleteFunc(variablesOf(id), func(v management.Variable) bool {
+			return slices.ContainsFunc(list, func(n management.NewVariable) bool { return n.Name == v.Name })
+		})
 		if op == "env-set" {
-			v := management.Variable{Name: in.Name, Secret: in.Kind == "secret", Pending: true}
-			if !v.Secret {
-				v.Value = in.Value
+			for _, n := range list {
+				v := management.Variable{Name: n.Name, Secret: n.Kind == "secret", Pending: true, From: n.Link}
+				if !v.Secret {
+					v.Value = n.Value
+				}
+				vars = append(vars, v)
 			}
-			vars = append(vars, v)
 			slices.SortFunc(vars, func(a, b management.Variable) int { return strings.Compare(a.Name, b.Name) })
 		}
 		data.variables[id], data.pending[id], data.restarts[job] = vars, true, in.Restart
@@ -1115,6 +1123,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			Release: f.Digest, Repository: strings.Split(f.Image, ":")[0], Stages: stagesOf(f), Plan: strings.Repeat("c", 64)}
 		if f.Preset == management.Laravel {
 			p.Supplied = []string{"APP_KEY", "APP_ENV", "APP_URL", "LOG_CHANNEL", "VIEW_COMPILED_PATH"}
+			if f.Key.Mode == "existing" {
+				p.Supplied = p.Supplied[1:]
+			}
 		}
 		if f.Database {
 			p.Supplied = append(p.Supplied, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
@@ -1346,6 +1357,9 @@ const privateSite = "site-3f9a1c20.localhost"
 
 func (h demoHost) ManagementPreview(ctx context.Context, id string) (string, error) {
 	e, err := h.ManagementEnvironment(ctx, id)
+	if err == nil && e.Domain == stageDomain {
+		return "copy-" + id + ".localhost", nil
+	}
 	if err == nil && !e.Private {
 		err = Refusal("invalid")
 	}

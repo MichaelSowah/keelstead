@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openPreview, privateName, reserveAddress } from '../src/preview.ts'
+import { openPreview, openSite, previewName, privateName, reserveAddress } from '../src/preview.ts'
 import { Failure } from '../src/api.ts'
 
 const id = '11111111-1111-4111-8111-111111111111'
@@ -27,6 +27,34 @@ const soon = () => new Promise((r) => setTimeout(r, 5))
 test('only a temporary address counts as private', () => {
   assert(privateName(name))
   for (const x of ['shop.test', name + ':9443', 'site-3f9a1c2.localhost', 'xsite-3f9a1c20.localhost', 'SITE-3f9a1c20.localhost', '', undefined]) assert(!privateName(x), x)
+})
+
+test('a copy opens at a name of its own', async () => {
+  const copy = 'copy-' + id + '.localhost'
+  assert.equal(previewName({ id, name: 'stage.test', staging: true }), copy)
+  assert.equal(previewName({ id, name: 'copy.test', privateRecovery: true }), copy)
+  assert.equal(previewName({ ...a, privatePreview: true }), name)
+  assert.equal(previewName({ ...a, privatePreview: true, privateRecovery: true }), name)
+  assert.equal(previewName({ id, name: 'shop.test' }), '')
+  assert.equal(previewName({ id: 'x', name: 'stage.test', staging: true }), '')
+  assert(!privateName(copy), 'a new site gets no such address')
+  const x = lab({ address: copy })
+  const done = openPreview(x.send, { id, name: copy }, x.page)
+  x.say({ challenge }, { origin: 'https://' + copy + ':9443' })
+  assert.equal(await done, '')
+  assert.deepEqual(x.did.at(-1), ['open', 'https://' + copy + ':9443'])
+})
+
+test('each site opens where it answers', async () => {
+  for (const [site, url] of [[{ id, name: 'shop.example.com' }, 'https://shop.example.com'], [{ id, name: 'shop.test' }, 'https://shop.test:8443']]) {
+    const x = lab()
+    assert.equal(await openSite(x.send, site, x.page), '')
+    assert.deepEqual(x.did, [['open', url, '_blank', 'noopener,noreferrer']])
+  }
+  const x = lab()
+  x.tab.closed = true
+  openSite(x.send, { id, name: 'stage.test', staging: true }, x.page)
+  assert.deepEqual(x.did, [['open', 'https://copy-' + id + '.localhost:9443/.well-known/keelstead-preview', '_blank']])
 })
 
 test('the page approves the browser it opened, and nothing it can hand on', async () => {

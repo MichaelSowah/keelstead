@@ -83,7 +83,7 @@ var usage = `Keelstead — single-server host management
   keelstead site env set DOMAIN KEY=value
   keelstead site env set DOMAIN KEY --secret
   keelstead site env unset DOMAIN KEY
-  keelstead site env import DOMAIN --stdin
+  keelstead site env import DOMAIN --stdin [--literal]
   keelstead site memory DOMAIN MIB
   keelstead site runtime DOMAIN [--memory=MIB] [--grace=SECONDS] [--port=PORT] [--health=PATH] [--restart] [--expected-revision=N]
   keelstead site uploads DOMAIN --enable

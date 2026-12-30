@@ -48,7 +48,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
 
   // Domains: DNS is looked up while typing, and one click is one change.
   await open(0,'#domains-ssl')
-  const domains = await card('domains')
+  const domains = await card('names-and-certificates')
   await row(domains,'www.northline.app').waitFor()
   await sizes('ops-domains',async () => {})
   await button('Add domains',domains).click()
@@ -521,7 +521,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   const inventory = n => p.route(settings,r => r.fulfill({json:{version:'v0.4.4',recovery:'confirmed',inventorySchema:n,queueSchema:7}}))
   await inventory(31)
   await open(3,'#domains-ssl')
-  const old = await card('domains')
+  const old = await card('names-and-certificates')
   await old.getByText(upgrade).waitFor()
   assert(await button('Add domains',old).isDisabled())
   await sizes('ops-older-domains',async () => {})
@@ -547,7 +547,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   // Two steps away, only the first command is named.
   await p.unroute(settings)
   await inventory(30)
-  for (const [hash,name] of [['#domains-ssl','domains'],['#deployments','commands'],['#workers-cron','cron-jobs']]) {
+  for (const [hash,name] of [['#domains','names-and-certificates'],['#deployments','commands'],['#workers-cron','cron-jobs']]) {
     await open(3,hash)
     const scope = await card(name)
     await scope.getByText(/upgrade --to=31 on the server first/).waitFor()

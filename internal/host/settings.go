@@ -4,6 +4,7 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"os"
 	"sort"
@@ -37,8 +38,14 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 		}
 		if moved {
 			v.Value = address
-			settings[site.AddressVariable] = v
+		} else if s.Recovery {
+			v.Value = s.CopyAddress(v.Value)
 		}
+		settings[site.AddressVariable] = v
+	} else if own, err := copyAddress(db, s); err != nil {
+		return env, err
+	} else if own != "" {
+		settings[site.AddressVariable] = site.Setting{Value: own, Visible: true}
 	}
 	if err = s.CheckIntegrations(settings); err != nil {
 		return env, err
@@ -48,7 +55,12 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 			env.Values = append(env.Values, k+"="+v)
 		}
 	}
+	links := map[string]string{}
 	for k, v := range settings {
+		if v.Link != "" {
+			links[k] = v.Link
+			continue
+		}
 		env.Values = append(env.Values, k+"="+v.Value)
 		if v.Secret {
 			env.Mask = append(env.Mask, v.Value)
@@ -59,10 +71,14 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 			return env, errors.New("database provisioning incomplete; repeat database create")
 		}
 		if c.Config >= s.Database.Config {
-			if err = attachDatabase(db, key, s, &env, migration, supplied(s.Database, c.Names) && s.ConnectionNames(s.Database.Engine, settings) != nil); err != nil {
+			if err = attachDatabase(db, key, s, &env, migration, supplied(s.Database, c.Names) && s.ConnectionNames(s.Database.Engine, settings) != nil, links); err != nil {
 				return env, err
 			}
+			links = nil
 		}
+	}
+	if len(links) > 0 {
+		return env, errors.New("a variable is filled from a database that this version of the site does not have")
 	}
 	if err = attachFurther(db, key, s, c.Config, settings, &env); err != nil {
 		return env, err
@@ -75,6 +91,26 @@ func (m SiteManager) commandEnvironment(db *inventory.Store, s site.Site, c site
 	}
 	sort.Strings(env.Values)
 	return env, nil
+}
+
+// copyAddress is the address that a staging copy gets when nobody saved one for
+// it. An application that reads none on the live site gets none here.
+func copyAddress(db *inventory.Store, s site.Site) (string, error) {
+	if s.EnvironmentName != "staging" || s.Direct() {
+		return "", nil
+	}
+	prod, err := db.ActiveEnvironment(context.Background(), s.ApplicationID)
+	if errors.Is(err, site.ErrMissing) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	saved, err := db.Settings(prod, prod.Config, nil)
+	if _, reads := saved[site.AddressVariable]; err != nil || !reads {
+		return "", err
+	}
+	return site.PreviewURL(s.GuardedHost()), nil
 }
 
 func (m SiteManager) ChangeSettings(domain string, batch map[string]site.Setting) (revision int64, err error) {

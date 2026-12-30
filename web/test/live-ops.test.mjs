@@ -64,7 +64,7 @@ async function openConsole(t, page, answers = {}, more = {}, schema = 31) {
 const asks = { requires: ['password'] }
 
 test('the parts exist at once, survive a refresh and are gone after sign-out', async (t) => {
-  const { s, c, curr, ops } = await openConsole(t, 'Domains & SSL')
+  const { s, c, curr, ops } = await openConsole(t, 'Domains')
   assert.deepEqual(ops.domains.rows.map((r) => [r.name, r.main, r.mode, r.issuer, r.expiresAt]), [['shop.test', true, 'serve', 'Let’s Encrypt', '2027-05-01'], ['www.shop.test', false, 'redirect', 'Let’s Encrypt', '2027-05-01']])
   await c.refresh()
   assert.equal(curr.value.ops.domains, ops.domains)
@@ -72,13 +72,13 @@ test('the parts exist at once, survive a refresh and are gone after sign-out', a
   assert.equal(curr.value.ops, undefined)
 })
 test('the server says which name is the main one', async (t) => {
-  const { c, ops } = await openConsole(t, 'Domains & SSL')
+  const { c, ops } = await openConsole(t, 'Domains')
   c.domains.value = [{ ...name('shop.test'), main: undefined, mode: 'redirect' }, { ...name('www.shop.test'), main: true }]
   await c.refresh()
   assert.deepEqual(ops.domains.rows.map((r) => [r.name, r.main]), [['www.shop.test', true], ['shop.test', false]])
 })
 test('adding looks up DNS first and sends once, also after a lost answer', async (t) => {
-  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const { api, ops } = await openConsole(t, 'Domains')
   const d = ops.domains
   api.plans['domain-add'] = ({ names }) => ({ names: names.map((n) => ({ name: n, dns: n.startsWith('p') ? 'elsewhere' : 'here', ...(n.startsWith('m') && { dns: 'missing', refused: 'dns_missing' }), ...(n.startsWith('t') && { refused: 'domain_taken' }) })) })
   d.lookup(['bad name', 'shop.test'])
@@ -97,7 +97,7 @@ test('adding looks up DNS first and sends once, also after a lost answer', async
   assert.deepEqual([d.done, d.busy], ['Domains added.', false])
 })
 test('a new main domain says what it changes and needs the password', async (t) => {
-  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const { api, ops } = await openConsole(t, 'Domains')
   const d = ops.domains, row = d.rows[1]
   api.plans['domain-main'] = () => ({ ...asks, names: [{ name: row.name }], movesAddress: true, restarts: true, reload: true })
   await d.open('main', row)
@@ -120,7 +120,7 @@ test('a new main domain says what it changes and needs the password', async (t) 
   assert.equal(d.facts, null)
 })
 test('names of one certificate return to automatic HTTPS together', async (t) => {
-  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const { api, ops } = await openConsole(t, 'Domains')
   const d = ops.domains
   api.plans['certificate-automatic'] = ({ names }) => names.length === 1
     ? { names: [{ name: names[0], refused: 'still_listed' }], together: ['www.shop.test'], reload: true } : { names: names.map((n) => ({ name: n })), reload: true, reloads: 2 }
@@ -131,7 +131,7 @@ test('names of one certificate return to automatic HTTPS together', async (t) =>
   assert.equal(d.done, 'Automatic HTTPS is on.')
 })
 test('a certificate is checked once and its key is never kept', async (t) => {
-  const { api, ops } = await openConsole(t, 'Domains & SSL')
+  const { api, ops } = await openConsole(t, 'Domains')
   const d = ops.domains, entered = { key: 'PRIVATE', certificate: 'CERT', chain: ' ', names: ['shop.test', 'www.shop.test'], all: true }
   const certificate = { issuer: 'My CA', validFrom: '2026-01-01T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z', fingerprint: 'ab', covered: ['shop.test'], missing: ['www.shop.test'], trusted: false }
   api.plans['certificate-install'] = () => ({ ...asks, draftId: draft, certificate })
@@ -157,15 +157,24 @@ test('a certificate is checked once and its key is never kept', async (t) => {
   assert.equal(d.error, 'draft_expired')
 })
 test('an older inventory names the upgrade and sends nothing', async (t) => {
-  const { api, ops } = await openConsole(t, 'Domains & SSL', { routing: routing({ upgrade, refusal: 'needs_32', history: [] }) })
+  const { api, ops } = await openConsole(t, 'Domains', { routing: routing({ upgrade, refusal: 'needs_32', history: [] }) })
   assert.match(ops.domains.locked, /inventory upgrade --to=32/)
   await ops.domains.action('add', { names: ['a.test'], mode: 'serve' })
   assert.equal(api.sent.length, 0)
 })
 
+test('a changed domain also shows in the configuration below it', async (t) => {
+  const { api, ops } = await openConsole(t, 'Domains')
+  await settled(() => !ops.routing.loading)
+  api.answers.routing = routing({ lines: ['shop.test, a.test {', '}'] })
+  await ops.domains.action('add', { names: ['a.test'], mode: 'serve' })
+  assert.equal(ops.domains.error, '')
+  await settled(() => ops.routing.activeLines[0] === 'shop.test, a.test {', 100)
+})
+
 test('the upgrade goes one step at a time, and only the next step is named', async (t) => {
   const older = { routing: routing({ upgrade, history: [] }), commands: { set: 0, commands: [], upgrade }, cron: { jobs: [], upgrade } }
-  for (const [page, part] of [['Domains & SSL', 'domains'], ['Routing', 'routing'], ['Deployments', 'commands'], ['Workers & Cron', 'cron']]) {
+  for (const [page, part] of [['Domains', 'domains'], ['Domains', 'routing'], ['Deployments', 'commands'], ['Workers & Cron', 'cron']]) {
     const next = async (schema) => (await openConsole(t, page, older, {}, schema)).ops[part].locked
     assert.equal(await next(30), 'Run keelstead inventory upgrade --to=31 on the server first. Another upgrade follows.', part)
     assert.equal(await next(31), 'Run ' + upgrade + ' on the server to use this here.', part)
@@ -191,7 +200,7 @@ test('a cron name that the server refuses is named', () => {
 })
 
 test('the routing draft is saved while typing, one save at a time', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing')
+  const { api, ops } = await openConsole(t, 'Domains')
   const r = ops.routing
   await settled(() => !r.loading)
   assert.deepEqual(r.history.map((h) => [h.id, h.label, !!h.data]), [[2, 'First settings', true], [3, 'Changed limit', false]])
@@ -211,7 +220,7 @@ test('the routing draft is saved while typing, one save at a time', async (t) =>
   assert.deepEqual([r.number, r.lines(doc({ limit: 2 }))[0]], [6, 'limit 2'])
 })
 test('a lost save repeats itself, a refused one points at its row', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing')
+  const { api, ops } = await openConsole(t, 'Domains')
   const r = ops.routing
   await settled(() => !r.loading)
   let n = 0
@@ -236,7 +245,7 @@ test('a lost save repeats itself, a refused one points at its row', async (t) =>
   assert.deepEqual([r.error, r.number, r.draft.limit, r.lines(doc({ limit: 3 }))[0]], [null, 9, 3, 'three'])
 })
 test('applying confirms the lines on screen, and an older version becomes the draft', async (t) => {
-  const { c, curr, api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } }),
+  const { c, curr, api, ops } = await openConsole(t, 'Domains', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['x'] } }),
     'routing/versions/3': { number: 3, appliedAt: '2026-12-02T10:00:00Z', label: '', active: false, document: doc({ limit: 8 }), lines: [], changes: [] } })
   const r = ops.routing
   await settled(() => !r.loading)
@@ -250,8 +259,9 @@ test('applying confirms the lines on screen, and an older version becomes the dr
   api.job = { state: 'succeeded', resultCode: 'complete' }
   await r.apply(9)
   assert.deepEqual(api.sent.at(-1)[1], { draft: 9, expectedRevision: 7, planDigest: digest })
-  // Once at the start, once after the lines were out of date, once at the end.
-  assert.equal(api.reads.filter((path) => path === 'routing').length, 3)
+  // Twice at the start, as the domains on this page read it too, once after the
+  // lines were out of date, once at the end.
+  assert.equal(api.reads.filter((path) => path === 'routing').length, 4)
   // The page saves the document it was given again, and reads the site again.
   r.save(JSON.parse(JSON.stringify(r.draft)))
   curr.value = { ...curr.value, detailLoaded: false }
@@ -273,7 +283,7 @@ function slow(ms) {
 }
 test('a read that began before an edit never replaces the edit', async (t) => {
   for (const [ms, later] of [[100, 0], [700, 0], [700, 9]]) await t.test(ms + ' ms, ' + later, async (t) => {
-    const { s, api, ops } = await openConsole(t, 'Routing')
+    const { s, api, ops } = await openConsole(t, 'Domains')
     const r = ops.routing
     await settled(() => !r.loading)
     api.plans['routing/draft'] = ({ number, document }) => {
@@ -284,7 +294,7 @@ test('a read that began before an edit never replaces the edit', async (t) => {
     slow(ms)
     s.page = 'Overview'
     await nextTick()
-    s.page = 'Routing'
+    s.page = 'Domains'
     await nextTick()
     const { refresh } = r, reads = api.reads.length
     r.save(doc({ limit: 5 }))
@@ -301,7 +311,7 @@ test('a read that began before an edit never replaces the edit', async (t) => {
 })
 test('an edit that is undone during a read asks for that read again', async (t) => {
   const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
-  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const { api, ops } = await openConsole(t, 'Domains', { routing: routing({ draft: mine }) })
   const r = ops.routing
   await settled(() => !r.loading)
   api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three'] })
@@ -322,7 +332,7 @@ test('an edit that is undone during a read asks for that read again', async (t) 
   assert.equal(api.reads.length - reads, 2)
 })
 test('an undone edit never takes the draft of another window', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const { api, ops } = await openConsole(t, 'Domains', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
   const r = ops.routing
   await settled(() => !r.loading)
   api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
@@ -338,7 +348,7 @@ test('an undone edit never takes the draft of another window', async (t) => {
   assert.deepEqual([r.draft.limit, r.number], [3, 9])
 })
 test('loading the newer draft gives up the refused one', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing')
+  const { api, ops } = await openConsole(t, 'Domains')
   const r = ops.routing
   await settled(() => !r.loading)
   api.refuse['routing/draft'] = new Failure(409, 'draft_changed')
@@ -350,7 +360,7 @@ test('loading the newer draft gives up the refused one', async (t) => {
 })
 test('a review that is out of date reads again and keeps the draft', async (t) => {
   const mine = { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] }
-  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: mine }) })
+  const { api, ops } = await openConsole(t, 'Domains', { routing: routing({ draft: mine }) })
   const r = ops.routing
   await settled(() => !r.loading)
   api.plans['routing-apply'] = ({ draft }) => ({ draft, lines: ['three', 'new alias'] })
@@ -361,7 +371,7 @@ test('a review that is out of date reads again and keeps the draft', async (t) =
   assert.deepEqual([r.done, r.error], ['Routing changes applied.', null])
 })
 test('a newer draft of another window is offered, never taken', async (t) => {
-  const { api, ops } = await openConsole(t, 'Routing', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
+  const { api, ops } = await openConsole(t, 'Domains', { routing: routing({ draft: { number: 9, document: doc({ limit: 3 }), lines: ['three'], changes: ['limit'] } }) })
   const r = ops.routing
   await settled(() => !r.loading)
   api.refuse['routing-apply'] = new Failure(409, 'stale_plan')
@@ -658,6 +668,18 @@ test('a site from files says so, and keeps that while it is read again', async (
   await c.refresh()
   await wait(20)
   assert.deepEqual([curr.value.project.repository, ops.source.unread], ['team/shop', false])
+})
+test('another PHP version shows once it is online, without opening the site again', async (t) => {
+  const { c, curr, api, ops } = await openConsole(t, 'Settings', { files: project() })
+  await settled(() => curr.value.version === '8.4')
+  api.answers.files = project({ phpVersion: '8.5' })
+  await c.refresh()
+  await wait(20)
+  assert.equal(curr.value.version, '8.4')
+  curr.value = { ...curr.value, rev: 8, detailLoaded: true }
+  curr.value = keepOps(curr.value)
+  await settled(() => ops.source.project.version === '8.5')
+  assert.equal(curr.value.version, '8.5')
 })
 test('a site from an image has no project, and an unread one is unknown', async (t) => {
   const image = await openConsole(t, 'Deployments', { files: project({ reason: 'files_image' }) })

@@ -108,14 +108,22 @@ func (s *Store) CommitMainName(p Change, e RouteEdit, item site.Site, key []byte
 
 // movedAddress is a saved address of the application after a change of the main
 // name. Only the plain address of the site is one. Anything else, such as one
-// with a path, is the developer's own.
+// with a path, is the developer's own. A name that starts or stops being for
+// this computer only changes the port as well.
 func movedAddress(value, from, to string) (string, bool) {
-	for _, end := range []string{"", "/", ":8443", ":8443/"} {
-		if value == "https://"+from+end {
-			return "https://" + to + end, true
-		}
+	rest, found := strings.CutPrefix(value, "https://"+from)
+	port, slash := strings.CutSuffix(rest, "/")
+	if !found || port != "" && port != site.LocalPort {
+		return "", false
 	}
-	return "", false
+	end := ""
+	if slash {
+		end = "/"
+	}
+	if strings.HasSuffix(from, ".test") != strings.HasSuffix(to, ".test") {
+		return site.URL(to) + end, true
+	}
+	return "https://" + to + port + end, true
 }
 
 // StartingAddress is the address a release must start with in place of the
@@ -125,7 +133,7 @@ func (s *Store) StartingAddress(item site.Site, candidate, saved string) (string
 	only, err := s.preparedFor(candidate)
 	if err != nil || only != mainNameOp {
 		moved, e := s.StartsMoved(item.ID, candidate, saved)
-		return "https://" + item.Domain, moved, errors.Join(err, e)
+		return site.URL(item.Domain), moved, errors.Join(err, e)
 	}
 	var old string
 	if err = s.db.QueryRow("SELECT domain FROM sites WHERE id=?", item.ID).Scan(&old); err != nil {

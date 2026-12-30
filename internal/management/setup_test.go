@@ -149,7 +149,7 @@ func TestSetupRefusals(t *testing.T) {
 		code, variable string
 	}{
 		"100 variables":           {map[string]any{"variables": setupVariables(100, "x")}, "", ""},
-		"101 variables":           {map[string]any{"variables": setupVariables(101, "x")}, "too_many_variables", ""},
+		"501 variables":           {map[string]any{"variables": setupVariables(501, "x")}, "too_many_variables", ""},
 		"16,384 bytes":            {one("CERT", big), "", ""},
 		"16,385 bytes":            {one("CERT", big+"x"), "value_too_large", "CERT"},
 		"bytes, not characters":   {one("CERT", strings.Repeat("é", 8193)), "value_too_large", "CERT"},
@@ -219,8 +219,17 @@ func TestSetupContinueValues(t *testing.T) {
 	if !ok || len(in.Setup.Variables) != 1 || in.Setup.Key.Mode != "generate" {
 		t.Fatal(in, ok)
 	}
+	// Where the application answers can be corrected too.
+	in, ok = ParseDeployment("setup-continue_preview", []byte(`{"healthPath":"/up","port":3000}`))
+	if !ok || in.Setup.Health != "/up" || in.Setup.Port != 3000 {
+		t.Fatal(in, ok)
+	}
 	for raw, want := range map[string]string{
 		`{"image":"a"}`:      "invalid",
+		`{"healthPath":""}`:  "invalid",
+		`{"port":0}`:         "invalid",
+		`{"port":70000}`:     "invalid",
+		`{"memoryMiB":512}`:  "invalid",
 		`{"variables":null}`: "invalid",
 		`{"variables":[{"name":"A","value":"` + strings.Repeat("x", 16385) + `","secret":true}]}`: "value_too_large",
 	} {

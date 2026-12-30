@@ -19,6 +19,14 @@ html,
   --red: #c32f41;
   --action: #285be9;
   --lift: 0 1px 2px #11182708;
+  --code-key: #8431c5;
+  --code-text: #187542;
+  --code-note: #5d626c;
+  --code-name: #1d4fd7;
+  --code-call: #99490b;
+  --code-value: #b3261e;
+  --code-line: #f1f3f7;
+  --code-pick: #dfe9fd;
   --bar: 60px;
   --page-top: 42px;
   --railW: 218px;
@@ -45,6 +53,50 @@ html.night,
   --amber: #392a19;
   --red: #ff8b98;
   --lift: 0 1px 2px #0002;
+  --code-key: #c792ea;
+  --code-text: #9fd59a;
+  --code-note: #9aa0ae;
+  --code-name: #8fb7ff;
+  --code-call: #f0c987;
+  --code-value: #ff9d8a;
+  --code-line: #1c1e22;
+  --code-pick: #263654;
+  --field: #787c87;
+  --off: 0.6;
+  /* Nuxt UI draws with its own colours and keeps the light ones for windows and
+     menus, which open outside .root. Give it the dark palette everywhere. */
+  --ui-bg: var(--paper);
+  --ui-bg-muted: var(--hover);
+  --ui-bg-elevated: var(--hover);
+  --ui-bg-accented: var(--field);
+  --ui-bg-inverted: var(--ink);
+  --ui-text: var(--ink);
+  --ui-text-dimmed: var(--sub);
+  --ui-text-muted: var(--sub);
+  --ui-text-toned: var(--nav);
+  --ui-text-highlighted: var(--ink);
+  --ui-text-inverted: var(--paper);
+  --ui-border: var(--border);
+  --ui-border-muted: var(--line);
+  --ui-border-accented: var(--field);
+  --ui-border-inverted: var(--ink);
+  --ui-primary: var(--blue);
+  --ui-secondary: var(--blue);
+  --ui-info: var(--blue);
+  --ui-success: var(--green);
+  --ui-warning: var(--alert);
+  --ui-error: var(--red);
+}
+/* The line around a field is the only sign of it on a dark card. */
+html.night :is(.find, .siteSearch, input, textarea, select, [role='combobox']) {
+  --border: var(--field);
+  --line: var(--field);
+}
+html.night :disabled::placeholder {
+  color: var(--sub);
+}
+html.night body {
+  color-scheme: dark;
 }
 html {
   background: var(--bg);
@@ -830,7 +882,7 @@ body {
   background: var(--hover);
 }
 .siteMenu.ksMenu [role='menuitem'][data-disabled] {
-  opacity: 0.5;
+  opacity: var(--off, 0.5);
   cursor: default;
 }
 @media (max-width: 1220px) {
@@ -1061,6 +1113,24 @@ body {
 }
 .authPanel input[aria-invalid='true'] {
   border-color: var(--red);
+}
+.authPanel .pin {
+  display: flex;
+  gap: 8px;
+}
+/* The last input holds the whole code for the browser and is not shown. */
+.authPanel .pin input[data-slot='base'] {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.authPanel .codeLinks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 14px;
 }
 .authPassword {
   position: relative;
@@ -1516,7 +1586,7 @@ body {
 }
 .refined .config .editArea button:disabled {
   cursor: not-allowed;
-  opacity: 0.52;
+  opacity: var(--off, 0.52);
 }
 @media (max-width: 680px) {
   .refined .config dl > div,

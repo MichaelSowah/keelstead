@@ -175,7 +175,7 @@ func mountSocket(env *site.Environment, d site.Database) {
 	env.MySQL = env.MySQL || d.MySQL()
 }
 
-func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration, names bool) error {
+func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Environment, migration, names bool, links map[string]string) error {
 	d := s.Database
 	role := d.Role(migration)
 	pw, err := "", error(nil)
@@ -193,6 +193,11 @@ func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Envi
 	if names {
 		env.Values = append(env.Values, d.Connection(role, pw)...)
 	}
+	linked, err := d.Follow(links, role, pw)
+	if err != nil {
+		return err
+	}
+	env.Values = append(env.Values, linked...)
 	env.Mask = append(env.Mask, pw)
 	mountSocket(env, d)
 	return nil

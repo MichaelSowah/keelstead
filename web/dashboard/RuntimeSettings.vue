@@ -3,7 +3,7 @@ import LockNotice from './LockNotice.vue'
 import PhpSettings from './PhpSettings.vue'
 import {phpLabels, memoryLine, phpValues} from './php.js'
 import { ref, computed, watch } from 'vue'
-import { followRows, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
+import { followRows, neverOnline, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
   rows: Object,project:Object,version:String,
   php: Boolean, phpModel:Object,
@@ -47,10 +47,13 @@ const changed = computed(() =>
 const review = computed(() =>
   Object.keys(props.rows).filter((k) => changed.value.includes(k) || pending(props.rows[k]))
 )
+// Before the first version nothing runs that could restart.
+const first = computed(() => neverOnline(props.rows))
+const shown = (row) => (first.value ? row.saved : row.active)
 function pending(row) {
-  return row.saved != null && String(row.saved) !== String(row.active)
+  return !first.value && row.saved != null && String(row.saved) !== String(row.active)
 }
-const immediate = computed(() => changed.value.some((k) => ['port', 'healthPath'].includes(k)))
+const immediate = computed(() => !first.value && changed.value.some((k) => ['port', 'healthPath'].includes(k)))
 const invalid = computed(
   () => !changed.value.length || changed.value.some((k) => runtimeProblem(k, draft.value[k], props.php))
 )
@@ -58,7 +61,7 @@ const instances = computed(
   () => 1 + Number(!!props.scheduler) + (props.workers || []).reduce((n, x) => n + Number(x.Replicas), 0)
 )
 function save(restart) {
-  if (props.busy || props.blocked || invalid.value || (!restart && immediate.value)) return
+  if (props.busy || props.blocked || invalid.value || (!restart && immediate.value) || (restart && first.value)) return
   emit('save', {
     restart,
     ...Object.fromEntries(
@@ -71,7 +74,7 @@ function save(restart) {
   <div class="runtimeForm">
     <p v-if="loading" role="status">Reading runtime settings…</p>
     <p v-else-if="!rows">Runtime settings unavailable.</p>
-    <form v-else @submit.prevent="save(true)">
+    <form v-else @submit.prevent="save(!first)">
       <div class="between">
         <h2>Runtime settings</h2>
         <UButton
@@ -95,7 +98,7 @@ function save(restart) {
             }}<small>{{
               !row.editable
                 ? row.reason === 'set_by_image'
-                  ? 'Set by the image'
+                  ? project ? 'Set by Keelstead' : 'Set by the image'
                   : row.hint || 'Fixed'
                 : runtimeHelp[k]
             }}</small>
@@ -114,7 +117,7 @@ function save(restart) {
               }}</span>
             </template>
             <template v-else>
-              {{ row.active == null ? '—' : showValue(k, row.active) }}
+              {{ shown(row) == null ? '—' : showValue(k, shown(row)) }}
               <small v-if="pending(row)"
                 >{{ showValue(k, row.saved) }} · Saved · applies at the next restart</small
               >
@@ -123,7 +126,7 @@ function save(restart) {
         </div>
         <div v-if="php"><dt>PHP version<small v-if="!project">Set by the image</small></dt><dd>{{ version||extra.find(([k])=>k==='PHP version')?.[1] }} <UButton class="link" variant="link" :disabled="!project||!!project.locked||!!draft||editingPhp" @click="emit('version')">Change PHP version</UButton></dd></div>
         <div v-for="[label, value] in extra.filter(([k])=>!php||k!=='PHP version'&&!Object.values(phpLabels).includes(k))" :key="label">
-          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">Set by the image</small></dt>
+          <dt>{{ label }}<small v-if="php && !['Source', 'Uploads', 'Document root'].includes(label)">{{ project ? 'Set by Keelstead' : 'Set by the image' }}</small></dt>
           <dd>{{ value || '—' }}</dd>
         </div>
       </dl>
@@ -137,17 +140,18 @@ function save(restart) {
               {{ showValue(key, rows[key].active) }} stays in use.
             </template>
             <template v-else>
-              {{ showValue(key, rows[key].active) }} → {{ showValue(key, draft[key]) }}
+              {{ showValue(key, shown(rows[key])) }} → {{ showValue(key, draft[key]) }}
               <span v-if="!changed.includes(key)"> · Saved for the next restart</span>
             </template>
           </p>
           <p v-if="estimate" :class="estimate.over?'banner':'taskHint'">{{estimate.text}}</p>
-          <p v-if="rows.port.editable">
+          <p v-if="first">The first version uses these settings.</p>
+          <p v-else-if="rows.port.editable">
             The site restarts. Visitors stay on the old container until the new one is healthy.
           </p>
           <p v-else>The upstream must answer the new health check before the switch.</p>
-          <p v-if="variables">A restart also applies your saved variables.</p>
-          <p v-if="workers?.length || scheduler">
+          <p v-if="variables && !first">A restart also applies your saved variables.</p>
+          <p v-if="!first && (workers?.length || scheduler)">
             Restarting ·
             {{
               [...workers.map((w) => w.Group + ' × ' + w.Replicas), ...(scheduler ? ['Scheduler'] : [])].join(
@@ -169,9 +173,10 @@ function save(restart) {
             class="primary"
             :disabled="invalid || !!blocked || busy"
             :loading="busy"
-            >Save and restart</UButton
+            >{{ first ? 'Save' : 'Save and restart' }}</UButton
           >
           <UButton
+            v-if="!first"
             variant="link"
             class="btn"
             :disabled="invalid || immediate || !!blocked || busy"

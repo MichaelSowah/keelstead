@@ -77,7 +77,8 @@ func (s Site) CheckIntegrations(batch map[string]Setting) error {
 	for k, v := range batch {
 		// An unset may be needed to repair a pre-policy configuration.
 		if !v.Unset {
-			if err := checkIntegration(k, v.Value, controls); err != nil {
+			// A link has its value once the site starts.
+			if err := checkIntegration(k, v.Value+v.Link, controls); err != nil {
 				return err
 			}
 		}

@@ -12,6 +12,7 @@ import CataloguePanel from '../src/live/CataloguePanel.vue'
 import SiteResult from './SiteResult.vue'
 import RuntimePanel from '../src/live/RuntimePanel.vue'
 import RecordTable from './RecordTable.vue'
+import VariablesPanel from './VariablesPanel.vue'
 import Commands from './Commands.vue'
 import CronJobs from './CronJobs.vue'
 import WorkerDialog from './WorkerDialog.vue'
@@ -26,7 +27,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, ListPager, ReviewPassword },
+  components: { BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -67,7 +68,7 @@ export default {
       <UButton
         variant="link"
         color="neutral"
-        v-if="title!=='IP and bot rules' && title!=='SSH & SFTP' && !(title==='Schedules' && scheduleModel) && p !== 'Domains & SSL' && !liveRuntime(p) && recs.add && !editing && !closed"
+        v-if="title!=='IP and bot rules' && title!=='Variables' && title!=='SSH & SFTP' && !(title==='Schedules' && scheduleModel) && p !== 'Domains' && !liveRuntime(p) && recs.add && !editing && !closed"
         class="btn smallbtn"
         v-bind="recs.add.attrs"
         @click.stop.prevent="!recs.add.attrs?.disabled && recs.add.fn()"
@@ -87,7 +88,7 @@ export default {
     <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <PhpRuntimes v-else-if="title==='Runtimes' && s.projects?.runtimes" :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <ReleaseSource v-else-if="title==='Build settings'&&curr.type===0&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
-    <Domains v-else-if="title==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
+    <Domains v-else-if="p==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
     <Commands v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
       @edit="curr.ops.commands.edit()" @save="curr.ops.commands.save($event)"/>
@@ -98,7 +99,7 @@ export default {
      <UButton v-if="title==='Worker groups' && !curr.ops?.worker" disabled variant="link" class="btn" title="Not connected yet">Own command · Not connected yet</UButton>
     </template>
     <template v-else>
-    <div class="taskRow pad" v-if="title==='Domains' && !curr.ops">
+    <div class="taskRow pad" v-if="p==='Domains' && !curr.ops">
       <UButton v-for="op in ['Add domains','Install certificate','Make main','Edit','Remove']" class="btn" variant="link" disabled title="Not connected yet">{{op}}</UButton>
       <small>Not connected yet</small>
     </div>
@@ -246,7 +247,7 @@ export default {
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
-              <small v-if="k==='Engine' && curr?.php">Set by the image</small>
+              <small v-if="k==='Engine' && curr?.php">{{ curr.project ? 'Set by Keelstead' : 'Set by the image' }}</small>
               <small v-else-if="recs.locked?.includes(k)">Not connected yet</small>
               <small v-else-if="fieldHelp[k]">{{ fieldHelp[k] }}</small>
             </dt>
@@ -273,8 +274,11 @@ export default {
       </div>
       <SiteResult v-if="p === 'Settings' && curr" place="Settings" />
     </div>
+    <!-- What the variables wait for. Above the list, which can be long. -->
+    <div v-if="title==='Variables'" id="variable-notes"></div>
+    <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
     <RecordTable
-      v-if="recs?.rows"
+      v-else-if="recs?.rows"
       :records="recs"
       :edit-index="editing ? recs.rows.findIndex((_, i) => editing.key === title + i) : -1"
       @action="

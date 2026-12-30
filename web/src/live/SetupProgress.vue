@@ -1,10 +1,11 @@
 <script setup>
 // Creating a site, on the server's own stages. Closing the page leaves the job
 // running. A setup that stopped continues with only what is left.
-import { computed, reactive, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import { keyError, valueError } from '../../dashboard/siteDraft.js'
 import CommandResults from '../../dashboard/CommandResults.vue'
+import EnvImport from '../../dashboard/EnvImport.vue'
 import OperatorPassword from './OperatorPassword.vue'
 
 const { s, go } = useDashboard()
@@ -12,15 +13,31 @@ const flow = computed(() => s.setup)
 const v = computed(() => flow.value.view)
 const labels = { continue: 'Continue', change: 'Change settings', job: 'View job', overview: 'Open site' }
 const icons = { done: 'circle-check', running: 'loader', failed: 'circle-alert', unknown: 'circle-question-mark' }
-const given = reactive({ values: {}, key: '', password: '' })
-function clear() { Object.assign(given, { values: {}, key: '', password: '' }) }
+const given = reactive({ values: {}, key: '', password: '', blank: false })
+const importing = ref(false)
+function clear() { Object.assign(given, { values: {}, key: '', password: '', blank: false }); importing.value = false }
+// Only the names that are asked for again.
+function fill({ rows }) {
+  for (const r of rows) if (r.key) given.key = r.value
+    else given.values[r.name] = r.value
+  closeImport()
+}
+const opener = ref()
+function closeImport() {
+  importing.value = false
+  nextTick(() => opener.value?.$el?.focus())
+}
+const context = computed(() => {
+  const { variables, key } = flow.value.needs
+  return { asked: key ? [...variables, 'APP_KEY'] : variables, laravel: !!key, adding: true }
+})
 watch(() => [flow.value.job, flow.value.needs], ([job, needs], [before]) => { if (job !== before || !needs) clear() })
 async function proceed() {
   const { needs } = flow.value
-  const wrong = needs.variables.map((name) => given.values[name] ? valueError(name, given.values[name]) : 'Enter a value for ' + name + '.').find(Boolean)
+  const wrong = needs.variables.map((name) => given.values[name] ? valueError(name, given.values[name]) : given.blank ? '' : 'Enter a value for ' + name + '.').find(Boolean)
     || needs.key && keyError(given.key)
   if (wrong && !flow.value.retry) return (flow.value.problem = wrong)
-  const sent = { values: { ...given.values }, key: given.key, password: given.password }
+  const sent = { values: Object.fromEntries(needs.variables.map((name) => [name, given.values[name] || ''])), key: given.key, password: given.password }
   given.password = ''
   await flow.value.proceed(sent)
 }
@@ -36,12 +53,27 @@ async function proceed() {
         <h2>{{ v.check }}</h2>
         <ul class="setupHints"><li v-for="hint in v.hints" :key="hint">{{ hint }}</li></ul>
       </section>
+      <section v-if="flow.correct" class="card" @input="flow.problem = ''">
+        <h2>Health check</h2>
+        <p>Correct it here if it was wrong, then continue.</p>
+        <label v-if="flow.correct.port !== undefined">Container port
+          <UInput v-model="flow.correct.port" class="controlField" variant="none" inputmode="numeric" :disabled="flow.busy || flow.retry" />
+        </label>
+        <label>Health path
+          <UInput v-model="flow.correct.healthPath" class="controlField" variant="none" autocomplete="off" :disabled="flow.busy || flow.retry" @keydown.enter.prevent="flow.needs || flow.choose('continue')" />
+        </label>
+      </section>
       <form v-if="flow.needs" class="card" autocomplete="off" @submit.prevent="proceed" @input="flow.problem = ''">
         <h2>{{ flow.needs.variables.length || flow.needs.key ? 'Enter these values again' : 'Confirm your password' }}</h2>
         <p v-if="flow.needs.variables.length || flow.needs.key">Setup stopped before they were saved.</p>
+        <template v-if="context.asked.length > 1">
+          <EnvImport v-if="importing" :context="context" @pick="fill" @cancel="closeImport" />
+          <UButton v-else ref="opener" class="btn smallbtn" variant="link" @click="importing = true">Import .env</UButton>
+        </template>
         <label v-for="name in flow.needs.variables" :key="name">{{ name }}
-          <UInput v-model="given.values[name]" type="password" autocomplete="new-password" class="controlField" variant="none" required />
+          <UInput v-model="given.values[name]" type="password" autocomplete="new-password" class="controlField" variant="none" :required="!given.blank" />
         </label>
+        <UCheckbox v-if="flow.needs.variables.some(name => !given.values[name])" v-model="given.blank" label="Save blank fields as empty values" />
         <label v-if="flow.needs.key">Existing application key
           <UInput v-model="given.key" type="password" autocomplete="new-password" class="controlField" variant="none" placeholder="base64:…" required />
         </label>

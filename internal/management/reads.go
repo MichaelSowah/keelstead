@@ -33,7 +33,9 @@ type SiteItem struct {
 	Environment  string  `json:"environment"`
 	State        string  `json:"state"`
 	LastBackupAt *string `json:"lastBackupAt"`
-	Workers      string  `json:"workers"`
+	// Restored is a copy from a backup that is still private.
+	Restored bool   `json:"restored,omitempty"`
+	Workers  string `json:"workers"`
 	// Cron jobs that are on and whose last three runs failed, by name.
 	CronFailing []string `json:"cronFailing,omitempty"`
 	// When the first of the site's own certificates in use ends. Automatic
@@ -58,11 +60,13 @@ type Environment struct {
 	PHPVersion  string `json:"phpVersion,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	Summary
-	State          string    `json:"state"`
-	SchedulerState string    `json:"schedulerState"`
-	LastBackupAt   *string   `json:"lastBackupAt"`
-	Workers        []Worker  `json:"workers"`
-	Recovery       *Recovery `json:"recovery"`
+	State          string  `json:"state"`
+	SchedulerState string  `json:"schedulerState"`
+	LastBackupAt   *string `json:"lastBackupAt"`
+	// The newest backup of this site alone did not succeed.
+	BackupFailed bool      `json:"backupFailed,omitempty"`
+	Workers      []Worker  `json:"workers"`
+	Recovery     *Recovery `json:"recovery"`
 	// The version online came from CI, which did not run the saved commands.
 	CISkipped bool `json:"ci_skipped_commands,omitempty"`
 }
@@ -333,6 +337,8 @@ type Variable struct {
 	Value   *string `json:"value"`
 	Hidden  bool    `json:"hidden"`
 	Pending bool    `json:"pending"`
+	// From is the variable of the site's database that this one is filled from.
+	From string `json:"from,omitempty"`
 }
 
 // ServerFacts are the host's fixed facts and readings taken for this

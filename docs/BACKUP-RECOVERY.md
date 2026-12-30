@@ -421,6 +421,8 @@ Copies restored with an earlier version can show rows that the original hides. C
 
 Check HTTPS, application records, upload contents and the migration list. A deployment failure after the data import leaves the new private site registered. Inspect its status before retrying. A failure before registration may leave unreferenced storage or a database. Keep the source and a current backup until verification is complete. Remove the plaintext tar after verification.
 
+From v0.4.8 a copy restored to a `.test` name has **Open preview** in the dashboard, so you can look at it before you use it.
+
 A [private site](DEPLOYMENT.md#private-preview) stays private. Restore its archive to an unused address of the same form, such as `--to=site-3f9a1c20.localhost`, and open it from the dashboard. A `.test` name is refused for it, and an ordinary site cannot use such an address. A whole-host restore keeps the address of every private site. The restored copy cannot be cut over, and its saved workers stay off. To make it public, [put it online](DEPLOYMENT.md#put-a-private-site-online), then resume its workers. A backup from before a site went online still restores as a private site.
 
 This is a point-in-time copy. Reconcile subsequent writes before retiring a production hostname. [Cutover](#public-cutover) refuses a hostname still owned by another site. An import never retires the current site automatically.

@@ -6,7 +6,6 @@ package host
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
@@ -358,12 +357,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		if in.Prepared != "" {
 			f, e := m.stageFiles(ctx, db, source, s, in.Prepared)
-			var saved map[string]site.Setting
+			var names []string
 			if e == nil {
-				saved, e = db.Settings(s, s.Config, nil)
+				names, e = givenNames(db, s)
 			}
 			if e == nil {
-				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
+				e = m.reviewFiles(s, names, f, &p)
 			}
 			if e != nil {
 				return p, e
@@ -409,12 +408,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		image := s.Repository + "@" + in.Digest
 		if in.Prepared != "" {
 			f, e := m.chosenFiles(ctx, db, s, in.Prepared)
-			var saved map[string]site.Setting
+			var names []string
 			if e == nil {
-				saved, e = db.Settings(s, s.Config, nil)
+				names, e = givenNames(db, s)
 			}
 			if e == nil {
-				e = m.reviewFiles(s, slices.Collect(maps.Keys(saved)), f, &p)
+				e = m.reviewFiles(s, names, f, &p)
 			}
 			if e != nil {
 				return p, e

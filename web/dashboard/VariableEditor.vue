@@ -68,7 +68,7 @@ async function save(restart) {
     return
   }
   close()
-  flow.result(site, '', 'Settings')
+  flow.result(site, '', 'Environment')
   nextTick(() => document.querySelector('.reviewEnvironment')?.scrollIntoView({ block: 'nearest' }))
 }
 </script>
@@ -114,7 +114,8 @@ async function save(restart) {
               autocomplete="new-password"
               :placeholder="s.live ? '' : 'Sample value only'"
           /></label>
-          <small v-if="item?.hidden">This older value is hidden. Enter it again to make it visible.</small>
+          <small v-if="item?.from">Filled from {{ item.from }} of the site’s database. A value you enter here replaces that.</small>
+          <small v-else-if="item?.hidden">This older value is hidden. Enter it again to make it visible.</small>
           <small v-else-if="item?.secret">Enter a replacement. The current secret stays hidden.</small>
           <small>One line, up to 16 KiB in UTF-8.</small>
           <UCheckbox v-if="!value && !appKey" v-model="empty" label="Save an empty value" />

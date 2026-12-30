@@ -73,14 +73,16 @@ async function run(browser, width) {
     await see('0 sites')
     await narrow()
     await nav('sign-in')
+    await p.locator('#auth-email').fill('sample@example.test')
+    await p.locator('[name=password]').fill('test-password')
+    await click('Sign in')
     await click('Lost your phone?')
     await see(/Run it as root/)
-    for (const code of ['654321', '123 456']) {
-      await p.locator('#auth-email').fill('sample@example.test')
-      await p.locator('[name=password]').fill('test-password')
-      await p.locator('#auth-code').fill(code)
-      await click('Sign in')
-      await see(code === '654321' ? 'The password or code is not correct.' : /Someone entered your password/)
+    await p.keyboard.press('Escape')
+    for (const code of ['654321', '123456']) {
+      await p.getByRole('group', { name: 'Authentication code' }).locator('input').first().focus()
+      await p.keyboard.type(code)
+      await see(code === '654321' ? /The password or code is not correct/ : /Someone entered your password/)
     }
     await click('Dismiss warning')
     await nav('site/101/staging')

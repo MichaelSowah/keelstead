@@ -33,7 +33,7 @@ export const imageProblem = (code: string) => Object.hasOwn(imageProblems, code)
 
 const problems: Record<string, string> = {
   setup_too_large: 'The setup form exceeds 64 KiB. Shorten the values or add some variables later.',
-  too_many_variables: 'Add up to 100 variables when creating a site.',
+  too_many_variables: 'Add up to 500 variables when creating a site.',
   encryption_key_invalid: 'Enter the original Laravel key, starting with base64: and encoding 32 bytes (16 for AES-128).',
   draft_expired: 'The review is no longer valid. Nothing was created. Try again.',
   setup_upgrade: 'Upgrade the saved data on the server first: ' + setupUpgrade,
@@ -95,14 +95,19 @@ const fileHints = (from: string) => [
   'To change the folders, retire this site and create it again.'
 ]
 
+// What the application answered says more than the list of usual causes.
+const answered = (status: number) => status >= 500 ? 'The application reported an error. Check its variables and its writable folders.'
+  : status === 404 ? 'The application has no page at this health path.'
+    : 'The health path must answer without a sign-in or a redirect.'
+
 export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string; filesFrom?: string }
 export function setupView(job: SetupJob, name: string) {
   const own = privateName(name)
   const all = validSetupStages(job.stages) ? job.stages : []
   const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))
   const files = ['github', 'zip', 'ci'].includes(job.filesFrom!) ? job.filesFrom! : ''
-  const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = []) =>
-    ({ kind, title, text, actions, hints, check: files ? 'Check the files' : 'Check the image', steps, done: steps.filter(s => s.state === 'done').length })
+  const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = [], correct?: { port?: number; healthPath: string }) =>
+    ({ kind, title, text, actions, hints, correct, check: files ? 'Check the files' : 'Check the image', steps, done: steps.filter(s => s.state === 'done').length })
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     return view('working', 'Creating ' + name, wait || 'You can return to Sites while we finish setting things up.')
@@ -117,6 +122,9 @@ export function setupView(job: SetupJob, name: string) {
   if (all.some(s => s.id === 'online' && s.state === 'done'))
     return view('stopped', (own ? 'Your private preview is ready' : 'Your site is online') + ', but setup isn’t finished', cause, actions)
   const at = all.find(s => s.state === 'failed')?.id
+  const f = job.resultCode === 'readiness_failed' ? job.failure : undefined
+  const checked = !!at && ['check', 'migrate', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode)
+  const correct = checked && f?.healthPath && job.next === 'continue' ? { ...(!files && f.port && { port: f.port }), healthPath: f.healthPath } : undefined
   return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions,
-    at && ['check', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode) ? (files ? fileHints(files) : imageHints) : [])
+    !checked ? [] : f?.status ? [answered(f.status)] : files ? fileHints(files) : imageHints, correct)
 }

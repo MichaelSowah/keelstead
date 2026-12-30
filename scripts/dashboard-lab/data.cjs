@@ -44,7 +44,7 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await p.unroute(reads, lost)
   await p.getByRole('button', { name: 'Try again', exact: true }).click()
   await p.locator('#databases tbody tr').first().waitFor()
-  await p.getByRole('button', { name: 'Back up', exact: true }).first().waitFor()
+  await p.getByRole('button', { name: 'New database', exact: true }).waitFor()
 
   // The databases of a site. Files go in and out with the developer's own tool.
   await p.goto(base + site + '#database')
@@ -166,8 +166,8 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await check('database-unfinished')
 
   // Variables: a setting is readable, a secret never is.
-  await p.goto(base + site + '#settings')
-  const env = p.locator('#environment')
+  await p.goto(base + site + '#environment')
+  const env = p.locator('#variables')
   const state = env.locator('.reviewEnvironment')
   await opened(env)
   assert.deepEqual(await rows(env), ['APP_ENV production Setting In use Edit Remove', 'APP_KEY •••••••• Secret In use Edit Remove'])
@@ -201,12 +201,13 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await sizes('variable-saved', async () => {})
   // A restart for another setting says that it applies the variable as well.
   const runtime = p.locator('.runtimeForm')
-  if (!(await runtime.isVisible())) await p.getByRole('button', { name: 'Runtime', exact: true }).click()
+  await p.getByRole('tab', { name: 'Settings', exact: true }).click()
   await runtime.getByRole('button', { name: 'Edit', exact: true }).click()
   await runtime.getByLabel('Grace period', { exact: true }).fill('25')
   await runtime.getByText('A restart also applies your saved variables.').waitFor()
   await check('runtime-saved-variables')
   await runtime.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await p.getByRole('tab', { name: 'Environment', exact: true }).click()
   await state.getByRole('button', { name: 'Restart now', exact: true }).click()
   await state.waitFor({ state: 'detached', timeout: 12000 })
   await row(env, 'APP_TOKEN').filter({ hasText: 'In use' }).waitFor()
@@ -263,6 +264,100 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   assert.equal((await rows(env)).filter((r) => r.startsWith('LOST_REPLY')).length, 1)
   assert.equal(await p.evaluate(() => sessionStorage.getItem('keelstead.setting-request')), null)
 
+  // A .env file of 140 variables: checked in the page, then saved in one request.
+  const filler = Array.from({ length: 130 }, (_, i) => 'FEATURE_' + String(i).padStart(3, '0') + '=' + marker + i)
+  const file = ['APP_NAME="Sample shop"', 'APP_ENV=local', 'API_URL=http://localhost:8000', 'DB_PGSQL_HOST=127.0.0.1', 'DB_PGSQL_PASSWORD="' + marker + '"',
+    'DB_HOST=127.0.0.1', 'PRIVATE_KEY="one', 'two"', 'GREETING="Hello ${APP_NAME}"  # for the home page', 'EMPTY=', ...filler].join('\n')
+  const picker = env.locator('.envImport')
+  const listed = picker.getByRole('table', { name: 'Variables to import' })
+  const load = async (text) => {
+    await env.getByRole('button', { name: 'Import .env', exact: true }).click()
+    await picker.getByLabel('Choose a .env file').setInputFiles({ name: '.env', mimeType: 'text/plain', buffer: Buffer.from(text) })
+    await listed.waitFor()
+  }
+  const line = (name) => listed.locator('tbody tr').filter({ hasText: name })
+  let writes = sent('env-set'), reviews = sent('env-set/preview')
+  await env.getByRole('button', { name: 'Import .env', exact: true }).click()
+  await sizes('import-start', async () => {})
+  await picker.locator('textarea').fill('not a variable')
+  await picker.getByRole('button', { name: 'Continue', exact: true }).click()
+  await picker.getByRole('alert').waitFor()
+  await picker.getByRole('button', { name: 'Close import', exact: true }).click()
+  await p.waitForFunction(() => document.activeElement?.textContent.trim() === 'Import .env')
+  await load(file)
+  await picker.getByText('Line 7: PRIVATE_KEY has more than one line, which a variable cannot hold.').waitFor()
+  // The names of the site's own database keep the values Keelstead gives them.
+  assert.equal(await line(/^\s*DB_HOST/).getByRole('checkbox').isChecked(), false)
+  await line('APP_ENV').getByText('Replaces the saved value.').waitFor()
+  await line('API_URL').getByText('Points to your own computer.').waitFor()
+  await line('DB_PGSQL_HOST').getByText('From the database', { exact: true }).waitFor()
+  assert(!(await picker.innerText()).includes(marker))
+  assert(!(await p.content()).includes(marker), 'a value of the file is in the page')
+  await sizes('import-list', async () => {})
+  await picker.getByRole('checkbox', { name: /^Show only the/ }).click()
+  await line('GREETING').waitFor({ state: 'detached' })
+  await check('import-to-check')
+  await picker.getByRole('checkbox', { name: /^Show only the/ }).click()
+  await line('GREETING').getByRole('combobox').click()
+  await p.getByRole('option', { name: 'Setting', exact: true }).click()
+  const count = Number((await picker.getByText(/variables chosen/).innerText()).split(' ')[0])
+  assert.equal(count, 137)
+  await asks('', true, env)
+  const reviewed = p.waitForRequest((r) => r.url().endsWith('/env-set/preview'))
+  const saved = p.waitForRequest((r) => r.url().endsWith('/env-set'))
+  await picker.getByRole('button', { name: 'Save for later', exact: true }).click()
+  const list = (await reviewed).postDataJSON().variables
+  assert.equal(list.length, count)
+  assert.deepEqual(list.find((v) => v.name === 'DB_PGSQL_PASSWORD'), { name: 'DB_PGSQL_PASSWORD', kind: 'secret', mode: 'add', link: 'DB_PASSWORD' })
+  assert.equal(list.find((v) => v.name === 'APP_ENV').mode, 'replace')
+  assert.equal((await saved).postDataJSON().count, count)
+  assert(!(await saved).postData().includes(marker), 'the second request repeats a value')
+  await picker.waitFor({ state: 'detached' })
+  await state.filter({ hasText: 'Saved 137 variables.' }).waitFor({ timeout: 12000 })
+  const above = async (a, b) => (await a.boundingBox()).y < (await b.boundingBox()).y
+  assert(await above(state.filter({ hasText: 'Saved 137 variables.' }), env.locator('tbody')), 'the message is under the list')
+  assert.deepEqual([sent('env-set') - writes, sent('env-set/preview') - reviews], [1, 1])
+  assert.equal(await kept(marker), false)
+  // A long list comes in pages and can be searched.
+  assert.equal((await rows(env)).length, 25)
+  await sizes('variables-many', async () => {})
+  await env.getByLabel('Search variables').fill('greet')
+  assert.match((await rows(env)).join(), /^GREETING Hello Sample shop Setting Pending/)
+  await env.getByLabel('Search variables').fill('pgsql')
+  assert.equal((await rows(env)).filter((r) => /From the site’s database/.test(r)).length, 2)
+  await row(env, 'DB_PGSQL_HOST').getByRole('button', { name: 'Edit', exact: true }).click()
+  await dialog().getByText('Filled from DB_HOST of the site’s database. A value you enter here replaces that.').waitFor()
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await closed()
+  await env.getByLabel('Search variables').fill('')
+  // A lost answer: the same button repeats the same request.
+  writes = sent('env-set/preview')
+  await lose(true)
+  await load('LOST_ONE=1\nLOST_TWO=2')
+  await asks('', true, env)
+  await picker.getByRole('button', { name: 'Save for later', exact: true }).click()
+  await picker.getByRole('alert').waitFor()
+  assert.equal(await picker.getByLabel('Operator password').count(), 0)
+  await check('import-lost')
+  await picker.getByRole('button', { name: 'Retry same request', exact: true }).click()
+  await picker.waitFor({ state: 'detached' })
+  await state.filter({ hasText: 'Saved 2 variables.' }).waitFor({ timeout: 12000 })
+  assert.equal(sent('env-set/preview') - writes, 1)
+  assert.equal(await p.evaluate(() => sessionStorage.getItem('keelstead.setting-request')), null)
+
+  // Another page while the import is being saved: it goes on.
+  await p.route('**/env-set/preview', async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.continue() }, { times: 1 })
+  await load('LEFT_ONE=1\nLEFT_TWO=2')
+  await asks('', true, env)
+  await picker.getByRole('button', { name: 'Save for later', exact: true }).click()
+  await p.getByRole('tab', { name: 'Domains', exact: true }).click()
+  await picker.waitFor({ state: 'detached' })
+  await p.getByRole('tab', { name: 'Environment', exact: true }).click()
+  await env.getByLabel('Search variables').fill('LEFT_')
+  await row(env, 'LEFT_TWO').waitFor({ timeout: 12000 })
+  assert.equal((await rows(env)).length, 2)
+  await env.getByLabel('Search variables').fill('')
+
   // Leaving the form keeps a reminder that survives a reload.
   for (const accepted of [true, false]) {
     const name = accepted ? 'FOUND_LATER' : 'NEVER_SENT'
@@ -281,12 +376,13 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
       await state.getByRole('button', { name: 'Dismiss reminder', exact: true }).click()
     }
     await state.filter({ hasText: 'Unconfirmed variable change' }).waitFor({ state: 'detached' })
+    await env.getByLabel('Search variables').fill(name)
     if (accepted) await row(env, name).waitFor({ timeout: 12000 })
     else assert.equal(await row(env, name).count(), 0)
   }
 
   // A waiting change shows its progress here, and a reload finds it again.
-  await p.goto(base + other + '#settings')
+  await p.goto(base + other + '#environment')
   await opened(env)
   writeFileSync('/tmp/hold', '')
   await add('HELD', marker, 'Save for later')

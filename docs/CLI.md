@@ -15,7 +15,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
@@ -553,7 +553,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 
 ## Routing settings
 
-**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
+**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, under **Routing** on the **Domains** page. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
 
 | Command | Behavior |
 |---|---|
@@ -586,7 +586,7 @@ Uploads are opt-in. Configure the application to write to `/uploads` and [back u
 
 ### Port, health path and grace period
 
-**New in v0.4.3.** This needs [schema 31](#inventory-schema-31).
+**New in v0.4.3.** This needs [schema 31](#inventory-schema-31). From v0.4.8 you can also correct a wrong port or health path before the first version is online, without `--restart`, and then continue the setup.
 
 ```bash
 # Save for the next restart or deployment
@@ -602,7 +602,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 | `--memory` | 128 to 65536 MiB, at least 256 for PHP |
 | `--grace` | 1 to 60 seconds to finish requests when a container is replaced or stopped. The default is 15. |
 
-- **A new port or health path always needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
+- **A new port or health path of a running site needs `--restart`.** Keelstead starts a private copy with the new values and checks it. Only a copy that answers goes online. If it does not, the old one stays online and nothing is saved.
 - **A restart also applies what was saved earlier**, such as memory, grace period and variables.
 - **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
 - **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.
@@ -867,9 +867,11 @@ keelstead site env list orders.example.com
 keelstead site env unset orders.example.com LEGACY_FLAG
 ```
 
-Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads literal key-value pairs from protected input, treats values as sensitive and rejects an invalid batch atomically. Never evaluate input as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
+Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads a `.env` file from protected input the way PHP applications read it: quotes, comments after a value, `export` and references such as `${APP_NAME}` to a name above. It saves every value as a secret, all in one step. Input is never run as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
 
-Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
+If a line cannot be saved, such as a value with a line break or one that references make too long, import prints its line number and saves nothing. It also points out a name that is set twice, a value that ends at a `#`, a reference to a missing name, and values such as `localhost`, which inside a site mean its own container. It never prints a value.
+
+Add `--literal` to take everything after the `=` of each line as it is, as earlier versions did. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. One import in the dashboard takes about 90 KB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 
 Rollback starts the previous release with the variables the site is running with. A change saved for later stays saved. Review schema compatibility first: code rollback leaves database changes in place.
 

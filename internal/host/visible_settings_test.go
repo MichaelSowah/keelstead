@@ -44,7 +44,7 @@ func TestVisibleSettings(t *testing.T) {
 	s := h.laravel(t)
 	want := `APP_ENV=staging
 APP_KEY secret
-APP_URL=https://store.test
+APP_URL=https://store.test:8443
 LOG_CHANNEL=stderr
 MAIL_PASSWORD secret
 VIEW_COMPILED_PATH=/tmp/views`
@@ -61,7 +61,7 @@ VIEW_COMPILED_PATH=/tmp/views`
 	s = applyDeployment(t, h.SiteManager, s, "env-set", in)
 	want = `APP_ENV=production pending
 APP_KEY secret
-APP_URL=https://store.test
+APP_URL=https://store.test:8443
 EMPTY= pending
 LOG_CHANNEL secret pending
 MAIL_PASSWORD secret
