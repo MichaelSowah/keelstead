@@ -16,8 +16,10 @@ var folderPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(/[A-Za-z0
 var buildPath = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}){0,7}$`)
 
 // validBuildFolder checks a folder that a program writes in and nobody serves.
+// An SFTP account has a link .home beside these folders.
 func validBuildFolder(value string) bool {
-	return len(value) <= 200 && buildPath.MatchString(value) && !slices.ContainsFunc(strings.Split(value, "/"), func(part string) bool {
+	top, _, _ := strings.Cut(strings.ToLower(value), "/")
+	return len(value) <= 200 && top != ".home" && top != ".home.new" && buildPath.MatchString(value) && !slices.ContainsFunc(strings.Split(value, "/"), func(part string) bool {
 		return part == "." || part == ".." || strings.EqualFold(part, ".git")
 	})
 }

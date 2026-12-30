@@ -18,6 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/keelstead/keelstead/internal/activity"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/management"
@@ -38,19 +41,22 @@ http.createServer(async (q, r) => {
     const { rows } = await db.query("SELECT current_user AS name, to_regclass('made') IS NOT NULL AS made");
     r.end(JSON.stringify({ version: read('/app/version.txt'), node: process.versions.node, user: rows[0].name, made: rows[0].made, first: read('/proc/1/comm'), uid: process.getuid(),
       heap: Math.round(v8.getHeapStatistics().heap_size_limit / 1048576), code: write('/app/server.js'), cache: write('/app/.next/cache/x'), kept: write('/app/.data/x'),
-      prepared: read('/app/.next/cache/prepared'), worker: read('/app/.data/worker'), npm: fs.existsSync('/usr/local/bin/npm') || fs.existsSync('/usr/local/bin/npx'),
+      prepared: read('/app/.next/cache/prepared'), worker: read('/app/.data/worker'), job: read('/app/.data/job'), npm: fs.existsSync('/usr/local/bin/npm') || fs.existsSync('/usr/local/bin/npx'),
       args: process.execArgv, port: process.env.PORT, env: process.env.NODE_ENV }));
   } catch (e) { r.statusCode = 500; r.end(String(e)) }
 }).on('upgrade', (q, s) => {
   s.on('error', () => {}).on('data', d => s.write(read('/app/version.txt') + ' ' + d));
   s.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
-}).listen(+process.env.PORT, process.env.HOST);
+}).listen(+process.env.PORT, process.env.HOST, () => console.log('listening\n' + process.env.DATABASE_URL));
 `
 	labMigrate = `const db = new (require('pg').Client)({ connectionString: process.env.DATABASE_URL });
 db.connect().then(() => db.query('CREATE TABLE IF NOT EXISTS made(id int)')).then(() => db.query('GRANT SELECT ON made TO PUBLIC')).then(() => db.end()).then(() => console.log('migrated with', process.version));
 `
 	labWorker = `const fs = require('node:fs');
 setInterval(() => fs.writeFileSync('/app/.data/worker', fs.readFileSync('/app/version.txt')), 100);
+`
+	labJob = `const db = new (require('pg').Client)({ connectionString: process.env.DATABASE_URL });
+db.connect().then(() => db.query('SELECT count(*) FROM made')).then(() => db.end()).then(() => require('node:fs').writeFileSync('/app/.data/job', process.version + ' ' + process.env.NODE_ENV));
 `
 )
 
@@ -142,10 +148,10 @@ func TestNodeDocker(t *testing.T) {
 		return res.StatusCode, string(data), err
 	}
 	type answer struct {
-		Version, Node, User, First, Code, Cache, Kept, Prepared, Worker, Port, Env string
-		Made, Npm                                                                  bool
-		Heap, UID                                                                  int
-		Args                                                                       []string
+		Version, Node, User, First, Code, Cache, Kept, Prepared, Worker, Job, Port, Env string
+		Made, Npm                                                                       bool
+		Heap, UID                                                                       int
+		Args                                                                            []string
 	}
 	page := func(want string) (a answer) {
 		t.Helper()
@@ -177,7 +183,7 @@ func TestNodeDocker(t *testing.T) {
 	modules := os.Getenv("KEELSTEAD_TEST_NODE_DRIVER") // A folder with node_modules/pg.
 	project := func(version string) []byte {
 		t.Helper()
-		return zipOf(t, modules, map[string]string{"server.js": labServer, "app/start.js": "require('../server.js');", "migrate.js": labMigrate, "worker.js": labWorker,
+		return zipOf(t, modules, map[string]string{"server.js": labServer, "app/start.js": "require('../server.js');", "migrate.js": labMigrate, "worker.js": labWorker, "job.js": labJob,
 			"prepare.js": "require('node:fs').writeFileSync('/app/.next/cache/prepared', process.env.NODE_ENV); process.env.DATABASE_URL || process.exit(3)", ".next/BUILD_ID": version, "version.txt": version})
 	}
 
@@ -238,6 +244,29 @@ func TestNodeDocker(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	within(20*time.Second, "worker of the new version", func() bool { return page("two").Worker == "two" })
+
+	// A cron job has the Node.js, the database and the folders of the site.
+	applyDeployment(t, x.SiteManager, x.now(), management.SaveCron, cronForm("", "Nightly", "* * * * *", "node job.js"))
+	state, err := x.ManagementCron(t.Context(), x.now().ID)
+	must(t, err)
+	run, err := x.startCron(t.Context(), activity.Run{ID: uuid.NewString(), Job: state.Jobs[0].ID, Site: x.now().ID, Due: time.Now().UTC().Truncate(time.Minute), Manual: true})
+	if err != nil || run.State != "running" {
+		t.Fatal(run, err)
+	}
+	must(t, x.followCron(t.Context(), run))
+	if a := page("two"); a.Job != "v"+images[len(images)-1].Version+" production" {
+		t.Fatalf("%+v", a)
+	}
+	// The page Logs has what the program prints, without the password.
+	logs, _, err := x.ManagementLogs(t.Context(), x.now().ID, begin, time.Now(), 50)
+	must(t, err)
+	var printed string
+	for _, l := range logs.Lines {
+		printed += l.Text + "\n"
+	}
+	if printed != "listening\n[redacted]\n" {
+		t.Fatalf("%+v", logs)
+	}
 
 	// A program that uses too much memory ends alone, and starts again.
 	for _, address := range []string{"/heap", "/buffers"} {

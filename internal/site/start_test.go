@@ -300,7 +300,7 @@ func TestTakesVariables(t *testing.T) {
 func TestHiddenFolders(t *testing.T) {
 	node := Candidate{Tree: Tree{Files: "a", Start: EncodeStart([]string{"node", "server.js"})}}
 	php := Candidate{Folder: "public", Tree: Tree{Files: "a"}}
-	for name, good := range map[string]bool{".next/cache": true, ".next/server/route-cache": true, ".data": true, "a/.b": true, "..a": true,
+	for name, good := range map[string]bool{".next/cache": true, ".next/server/route-cache": true, ".data": true, "a/.b": true, "..a": true, "a/.home": true, ".homes": true, ".home": false, ".HOME/x": false, ".home.new": false,
 		".": false, "..": false, "../a": false, "a/../b": false, "a/.": false, ".git": false, ".GIT/x": false, "a/.git": false, ".next/": false, "/.next": false, ".next//a": false, ".next/ a": false} {
 		list := []Folder{{Path: name}}
 		if err := node.TakesFolders(list); (err == nil) != good || !good && err != FoldersInvalid {
