@@ -4,6 +4,7 @@
 package site
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"slices"
@@ -83,6 +84,9 @@ func (s Static) served() Static {
 	return Static{Index: s.Index, SPA: s.SPA, Missing: s.Missing, Clean: s.Clean}
 }
 
+// Revision is the commit, or the digest of the ZIP, that a version was made of.
+func (c Candidate) Revision() string { return cmp.Or(c.Tree.Revision, c.Static.Revision) }
+
 // IndexFile is the file that a folder of this version shows.
 func IndexFile(c Candidate) string {
 	if c.Static.Index != "" {
@@ -111,6 +115,7 @@ const (
 	StaticUpgrade StaticError = "static_upgrade"
 	StaticRemoved StaticError = "static_removed"
 	StaticFolder  StaticError = "static_folder"
+	StaticProject StaticError = "static_project"
 )
 
 func (e StaticError) Error() string {
@@ -127,6 +132,8 @@ func (e StaticError) Error() string {
 		return "these choices of a static site need inventory schema 37"
 	case StaticFolder:
 		return "Keelstead kept only the public folder of these files; choose another one when you send files again"
+	case StaticProject:
+		return "this looks like a project, not a finished build; choose the folder with the built files, or build it in CI"
 	case StaticRemoved:
 		return "the files of this version were removed; deploy them again"
 	}

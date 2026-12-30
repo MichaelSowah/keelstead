@@ -158,7 +158,7 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 		return err
 	}
 	if v.Image == "" {
-		err = takesFiles(db, s)
+		err = takesFrom(db, s, "ci")
 	} else if s.Active.FromFiles() {
 		err = CIWrongKind
 	}

@@ -344,7 +344,7 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 	v.Notices = slices.DeleteFunc(v.Notices, func(n management.CheckNotice) bool { return n.Code == "variables_missing" })
 	run.compare(list)
 	if v.Commit != nil {
-		v.Commit.Online = v.Commit.ID == s.Active.Tree.Revision
+		v.Commit.Online = v.Commit.ID == s.Active.Revision()
 	}
 	p.Project = v
 	switch {

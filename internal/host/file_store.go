@@ -117,13 +117,16 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 		return out, err
 	}
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
-		versions := &out.PHP
-		if s.Type == "node" {
+		versions, images := &out.PHP, m.images(s.Type)
+		switch s.Type {
+		case "node":
 			versions, out.NodeVersion, out.Start = &out.Node, m.release(s), s.Active.Tree.StartLine()
-		} else {
+		case "static":
+			images = nil // Nothing runs there.
+		default:
 			out.Version = m.release(s)
 		}
-		for _, p := range m.images(s.Type) {
+		for _, p := range images {
 			if !slices.Contains(*versions, p.Release()) {
 				*versions = append(*versions, p.Release())
 			}
@@ -133,7 +136,7 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 			if !errors.As(e, &code) {
 				return e
 			}
-			if out.Reason = string(code); code == agent.Refusal(site.FilesUpgrade) || code == agent.Refusal(site.NodeUpgrade) {
+			if out.Reason = string(code); code == agent.Refusal(site.FilesUpgrade) || code == agent.Refusal(site.NodeUpgrade) || code == agent.Refusal(site.StaticUpgrade) {
 				out.Upgrade, e = db.NextStep()
 				return e
 			}

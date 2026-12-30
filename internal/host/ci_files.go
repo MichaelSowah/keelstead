@@ -105,7 +105,7 @@ func takesCI(db *inventory.Store, g Grant, revision int64) (s site.Site, err err
 		return s, err
 	}
 	// The kind of site comes first: nothing else would help.
-	if err = takesFiles(db, s); err != nil {
+	if err = takesFrom(db, s, "ci"); err != nil {
 		return s, err
 	}
 	ready, err := db.CIReady()

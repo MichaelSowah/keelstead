@@ -255,6 +255,13 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	if err != nil {
 		return o, err
 	}
+	o.rec.View.Site = o.site.ID
+	if o.static() {
+		if in.PHP+in.Node+in.Start != "" || len(in.Writable) > 0 {
+			return o, agent.Refusal("invalid") // Nothing runs there.
+		}
+		return o, nil
+	}
 	version, other := in.PHP, in.Node
 	if o.node() {
 		version, other = in.Node, in.PHP
@@ -270,7 +277,6 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	}
 	image, err := m.image(o.site.Type, version)
 	o.use(image)
-	o.rec.View.Site = o.site.ID
 	return o, err
 }
 
@@ -656,7 +662,7 @@ func (r *checkRun) get(ctx context.Context) error {
 			return err
 		}
 		row := commitRow(from.Repository, commit)
-		row.Online = commit.ID == r.site.Active.Tree.Revision
+		row.Online = commit.ID == r.site.Active.Revision()
 		r.rec.Revision, r.rec.View.Commit = commit.ID, &row
 		if err = r.save(); err != nil {
 			return err
@@ -792,6 +798,7 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	r.rec.Size, r.rec.SHA256, r.rec.Example, r.rec.Access = old.Size, old.SHA256, old.Example, old.Access
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
+	v.Public = old.View.Public
 	for _, n := range old.View.Notices {
 		if !slices.Contains([]string{"variables_missing", "styles_missing", "writable_code"}, n.Code) {
 			v.Notices = append(v.Notices, n)
@@ -831,7 +838,7 @@ func (r *checkRun) store(ctx context.Context, publish func(context.Context) (str
 	if r.rec.Files, err = publish(ctx); err != nil {
 		return err
 	}
-	if r.site.ID == "" {
+	if r.site.ID == "" && !r.static() {
 		app, err := tree.Dir(r.m.host.treeRoot(), r.rec.Files)
 		if err != nil {
 			return err

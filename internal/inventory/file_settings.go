@@ -20,7 +20,7 @@ func (s *Store) TakesFiles(item site.Site) (yes bool, err error) {
 	if ready, err := s.FilesReady(); err != nil || !ready {
 		return false, err
 	}
-	if _, ok := item.FileRules(); !ok {
+	if rules, ok := item.FileRules(); !ok || rules.Public {
 		return false, nil
 	}
 	if item.Active.ID != "" {
@@ -52,6 +52,8 @@ func (s *Store) FilesReadyFor(item site.Site) error {
 		return s.TooOld(site.FilesUpgrade)
 	case rules.Start && v < NodeFilesSchemaVersion:
 		return s.TooOld(site.NodeUpgrade)
+	case rules.Public && v < StaticFilesSchemaVersion:
+		return s.TooOld(site.StaticUpgrade)
 	}
 	return nil
 }
@@ -59,7 +61,7 @@ func (s *Store) FilesReadyFor(item site.Site) error {
 // checkTakesFiles refuses to save them for a site that never uses them. A new
 // site can have them before its first files.
 func checkTakesFiles(item site.Site) error {
-	if _, ok := item.FileRules(); !ok {
+	if rules, ok := item.FileRules(); !ok || rules.Public {
 		return site.FilesType
 	}
 	if item.Active.ID != "" && !item.Active.FromFiles() {
