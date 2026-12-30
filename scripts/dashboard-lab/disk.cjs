@@ -101,7 +101,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await act('notes.txt','Edit')
   await write('not lost\n')
   const here = p.url()
-  for (const go of [()=>p.goBack(),()=>button('Close',box).click(),()=>place('2026').click(),()=>button('Overview').click()]) {
+  for (const go of [()=>p.goBack(),()=>button('Close',box).click(),()=>place('2026').click(),()=>p.getByRole('tab',{name:'Overview',exact:true}).click()]) {
     await go()
     await box.getByText('Discard unsaved edits?').waitFor()
     assert.equal(p.url(),here)

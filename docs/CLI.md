@@ -15,7 +15,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
 | `keelstead operator revoke` | Revoke all sessions and retain the current password. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
@@ -586,7 +586,7 @@ Uploads are opt-in. Configure the application to write to `/uploads` and [back u
 
 ### Port, health path and grace period
 
-**New in v0.4.3.** This needs [schema 31](#inventory-schema-31).
+**New in v0.4.3.** This needs [schema 31](#inventory-schema-31). From v0.4.8 it also works before the first version is online, so you can correct a wrong port or health path and then continue the setup.
 
 ```bash
 # Save for the next restart or deployment

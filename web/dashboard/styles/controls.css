@@ -752,9 +752,27 @@
   flex: none;
 }
 
-/* The open file of the page Files. */
-.explorer {
-  scroll-margin-top: calc(var(--bar) + 12px);
+/* The open file of the page Files. It fills the window below the header, and
+   typing never moves the page. */
+html:has(.fileText) {
+  scroll-padding-bottom: 12px;
+}
+.explorer:has(.fileText) {
+  display: flex;
+  flex-direction: column;
+  height: max(460px, calc(100dvh - 92px));
+}
+.explorer:has(.fileText) > * {
+  flex: none;
+}
+.explorer:has(.fileText) > .browsing {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.explorer:has(.fileText) :is(.tree, .pane) {
+  min-height: 0;
+  overflow: auto;
 }
 .openName {
   overflow-wrap: anywhere;
@@ -769,7 +787,7 @@
 .fileText {
   display: flex;
   flex-direction: column;
-  height: max(420px, calc(100dvh - var(--bar) - 92px));
+  height: 100%;
 }
 .fileText .banner {
   margin: 0;

@@ -8,7 +8,7 @@ import { useDashboard } from './context.js'
 const { fm, openFile: file, unsaved, leaveFile, saveFile } = useDashboard()
 const page = ref(null), editor = ref(null)
 const at = ref({ line: 1, column: 1 })
-const wrap = ref(false)
+const wrap = ref(innerWidth < 700) // A phone shows too little of a long line.
 const changed = computed(() => unsaved())
 const state = computed(() =>
   file.value.sending ? 'Saving file…' : !file.value.editing ? 'Read only' : changed.value ? 'Not saved' : file.value.saved ? 'Saved' : '')
