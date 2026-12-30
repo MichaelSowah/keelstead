@@ -2,7 +2,7 @@
 import CommandList from './CommandList.vue'
 import CommandInput from './CommandInput.vue'
 import { line, laravelMigration } from './commands.js'
-const props = defineProps({ modelValue: Object, inspect: Function, noDatabase: Boolean })
+const props = defineProps({ node: Boolean, modelValue: Object, inspect: Function, noDatabase: Boolean })
 const emit = defineEmits(['update:modelValue'])
 function preset() {
   emit('update:modelValue', {
@@ -16,9 +16,10 @@ function preset() {
 </script>
 <template>
   <div>
-    <p class="taskHint">One command per line. There is no shell. For pipes, write <code>sh -c '…'</code>.</p>
+    <p v-if="node" class="taskHint">Run the program directly, for example node dist/migrate.js. The Node.js image for files has no npm or npx.</p>
+    <p v-else class="taskHint">One command per line. There is no shell. For pipes, write <code>sh -c '…'</code>.</p>
     <p class="taskHint">Commands are stored as plain text. Put passwords in environment variables.</p>
-    <CommandList
+    <CommandList :node="node"
       v-if="modelValue.fileCommands"
       files
       :rows="modelValue.fileCommands"
@@ -30,7 +31,7 @@ function preset() {
       <p>Only for sites from files. Run these commands while you build the image.</p>
     </div>
     <fieldset :disabled="noDatabase">
-      <CommandInput
+      <CommandInput :node="node"
         :model-value="modelValue.migration"
         :inspect="inspect"
         label="Migration command"
@@ -38,10 +39,10 @@ function preset() {
         :max="60"
         @update:model-value="emit('update:modelValue', { ...modelValue, migration: $event })"
       />
-      <UButton class="link" variant="link" @click="preset">Use Laravel preset</UButton>
+      <UButton v-if="!node" class="link" variant="link" @click="preset">Use Laravel preset</UButton>
     </fieldset>
     <small v-if="noDatabase">A migration needs a database managed by Keelstead.</small>
-    <CommandList
+    <CommandList :node="node"
       :rows="modelValue.commands"
       :inspect="inspect"
       @change="emit('update:modelValue', { ...modelValue, commands: $event })"

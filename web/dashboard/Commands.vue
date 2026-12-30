@@ -5,7 +5,7 @@ import OperatorFields from './OperatorFields.vue'
 import CommandFields from './CommandFields.vue'
 import { commandForm, setError } from './commands.js'
 import { submitted } from './access.js'
-const props = defineProps({ model: Object, sample: Boolean, noDatabase: Boolean })
+const props = defineProps({ node: Boolean, model: Object, sample: Boolean, noDatabase: Boolean })
 const emit = defineEmits(['save', 'edit'])
 const form = ref(null)
 watch(
@@ -38,7 +38,7 @@ function save(e) {
       </p>
       <LockNotice :model="model"/>
       <fieldset :disabled="model.busy || !!model.locked">
-        <CommandFields v-model="form.draft" :no-database="noDatabase" :inspect="model.inspect" />
+        <CommandFields :node="node" v-model="form.draft" :no-database="noDatabase" :inspect="model.inspect" />
         <OperatorFields :sample="sample" />
       </fieldset>
       <p v-if="form.newer" class="banner" role="alert">

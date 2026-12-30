@@ -256,3 +256,21 @@ are UTC. Send operator passwords only with the action that needs them.
 - A locked schedule still allows Daily and Manual. New times start empty.
   The space and count checks include the incoming backup before pruning.
   Only backups carrying that schedule's identifier count toward its retention.
+
+## Node.js · v0.5.1
+
+- Enable the Add site card with `flow.nodeReady`. Files use the existing project
+  upload and check events. The draft has type 5, version and startCommand.
+  A Docker image supplies its own version and command.
+- A check can return suggestions.version, suggestions.startCommand, suggestions.folders,
+  npmStart, pack and notices.styles_missing. If supplied, startFiles lists valid entry
+  files. Refusals include packages_missing, start_missing, too_large and wrong_platform
+  with packages of {name, platform}.
+- Runtime settings use project.startCommand, ops.start and projects.nodeRuntimes.
+  The start form calls reset and save({startCommand, password}). Version changes
+  use the PHP dialog with a versions list. An update reads plan.version,
+  plan.project.form.startCommand and the prepared ID. An edited start command
+  requires the password for deploy or staging.
+- For CI from files, pack is a list of paths. The environment and repository
+  forms each supply previewWorkflow(paths) for the displayed and downloaded YAML.
+  Editing this list never updates the site.

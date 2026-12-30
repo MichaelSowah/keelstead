@@ -1,3 +1,5 @@
+import { nodeBuild } from './builds.js'
+import { versions as engines } from '../dashboard/data.js'
 import {directories} from './directory.js'
 import { reactive } from 'vue'
 import { pending } from './pending.js'
@@ -153,6 +155,10 @@ export function preparation(s, form, site, same = false) {
           s.projects.failure = ''
           return
         }
+        if ((site?.type ?? form.type) === 5) {
+          Object.assign(m,nodeBuild(same ? site.releases[0].file : form.file, s.projects.warnings))
+          return
+        }
         const commit = same
           ? site.releases[0].commit
           : form.source === 'git'
@@ -242,15 +248,15 @@ function folders(a) {
   return state
 }
 export function initProject(a, s) {
-  if (!a.php || a.project || !['files', 'git'].includes(a.sourceKind)) return
+  if ((!a.php && a.type!==5) || a.project || !['files', 'git'].includes(a.sourceKind)) return
   const form = a.initialSource || {
     source: a.sourceKind,
     repository: repositoryName(a.repo.Repository),
     branch: a.repo.Branch,
     projectFolder: ''
   }
-  const rows = a.initialFolders || laravelFolders()
-  if (!a.initialFolders) rows[0].bytes = 178 * 1048576
+  const rows = a.initialFolders || (a.php ? laravelFolders() : [])
+  if (!a.initialFolders && rows.length) rows[0].bytes = 178 * 1048576
   a.project = { ...form, folders: rows }
   const history = commits(form.repository)
   a.releases.forEach((r, i) =>
@@ -269,11 +275,28 @@ export function initProject(a, s) {
   }
   a.ops.folders = folders(a)
   if (a.id === 101) a.newerImage = { from: '8.4.9', to: '8.4.10' }
-  a.ops.commands.fileCommands = a.initialCommands?.fileCommands || [discover()]
+  a.ops.commands.fileCommands = a.initialCommands?.fileCommands || (a.php?[discover()]:[])
+  if(a.type===5) {
+    a.newerImage={from:a.version+'.0',to:a.version+'.1'}
+    a.releases[0].startCommand=a.project.startCommand
+    a.ops.start={
+      reset(){this.done=this.error=''},
+      save({startCommand,password}){
+        const wrong=password==='wrong'
+        pending(this,()=>{
+          if(wrong) return this.error='The password is not correct.'
+          a.project.startCommand=startCommand
+          s.projects.activateStart(a)
+          this.done='The new version is online.'
+        })
+      }
+    }
+  }
 }
 export function projects(s, { go, clone, activate, job }) {
   const versions = new Map()
   const p = reactive({
+    activateStart(a){activate(a,'Changed start command')},
     github: [],
     composer: [],
     failure: '',
@@ -356,7 +379,7 @@ export function projects(s, { go, clone, activate, job }) {
       }
 
       const f = reactive({ ...a.project, version: version || a.version, file: a.releases[0].file })
-      p.versionDialog = { a, revision: a.rev, form: f, model: preparation(s, f, a, true) }
+      p.versionDialog = { a, versions:a.type===5?engines['Node.js']:undefined, revision: a.rev, form: f, model: preparation(s, f, a, true) }
       versions.set(a.id, p.versionDialog)
     },
     apply(stage, { prepared }) {
@@ -375,16 +398,16 @@ export function projects(s, { go, clone, activate, job }) {
         versions.delete(a.id)
         if (stage) {
           p.versionDialog = null
-          clone(a, null, 'PHP ' + form.version, false, {}, '', {
+          clone(a, null, a.kind + ' ' + form.version, false, {}, '', {
             ...a.releases[0],
             version: form.version,
             prepared
           })
           return
         }
-        activate(a, 'Updated PHP image', form.version)
+        activate(a, 'Updated '+a.kind+' image', form.version)
         delete a.newerImage
-        model.done = 'PHP ' + form.version + ' is online.'
+        model.done = a.kind+' ' + form.version + ' is online.'
       }, 340)
     },
     recovery: null,
@@ -410,16 +433,29 @@ export function projects(s, { go, clone, activate, job }) {
         m.done = 'Rollback complete. The version started without its cache.'
       })
     },
+    nodeRuntimes: {
+      get sites(){return s.sites.filter(a=>a.type===5 && a.project && !a.retired)},
+      rows: engines['Node.js'].map((version,i)=>({
+        version,state:i?'available':'installed',
+        get sites(){return p.nodeRuntimes.sites.filter(a=>a.version===version).map(a=>a.name)}
+      })),
+      install(version){
+        const row=p.nodeRuntimes.rows.find(v=>v.version===version)
+        row.state='installing'
+        setTimeout(()=>row.state='installed',850)
+      },
+      use(id,v){p.runtimes.use(id,v)}
+    },
     runtimes: {
       get sites() {
-        return s.sites.filter((a) => a.project && !a.retired)
+        return s.sites.filter((a) => a.php && a.project && !a.retired)
       },
       rows: phpVersions.map((version, i) => ({
         version,
         imageDate: '2026-12-20',
         supportUntil: 2028 + i + '-12-31',
         get sites() {
-          return s.sites.filter((a) => a.project && a.version === version && !a.retired).map((a) => a.name)
+          return s.sites.filter((a) => a.php && a.project && a.version === version && !a.retired).map((a) => a.name)
         },
         state: i === 2 ? 'available' : 'installed'
       })),
