@@ -283,13 +283,14 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await picker.getByRole('button', { name: 'Continue', exact: true }).click()
   await picker.getByRole('alert').waitFor()
   await picker.getByRole('button', { name: 'Close import', exact: true }).click()
+  await p.waitForFunction(() => document.activeElement?.textContent.trim() === 'Import .env')
   await load(file)
   await picker.getByText('Line 7: PRIVATE_KEY has more than one line, which a variable cannot hold.').waitFor()
   // The names of the site's own database keep the values Keelstead gives them.
   assert.equal(await line(/^\s*DB_HOST/).getByRole('checkbox').isChecked(), false)
   await line('APP_ENV').getByText('Replaces the saved value.').waitFor()
   await line('API_URL').getByText('Points to your own computer.').waitFor()
-  await line('DB_PGSQL_HOST').getByText('From this site’s database.').waitFor()
+  await line('DB_PGSQL_HOST').getByText('From the database', { exact: true }).waitFor()
   assert(!(await picker.innerText()).includes(marker))
   assert(!(await p.content()).includes(marker), 'a value of the file is in the page')
   await sizes('import-list', async () => {})
@@ -341,6 +342,19 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await state.filter({ hasText: 'Saved 2 variables.' }).waitFor({ timeout: 12000 })
   assert.equal(sent('env-set/preview') - writes, 1)
   assert.equal(await p.evaluate(() => sessionStorage.getItem('keelstead.setting-request')), null)
+
+  // Another page while the import is being saved: it goes on.
+  await p.route('**/env-set/preview', async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.continue() }, { times: 1 })
+  await load('LEFT_ONE=1\nLEFT_TWO=2')
+  await asks('', true, env)
+  await picker.getByRole('button', { name: 'Save for later', exact: true }).click()
+  await p.getByRole('tab', { name: 'Domains', exact: true }).click()
+  await picker.waitFor({ state: 'detached' })
+  await p.getByRole('tab', { name: 'Environment', exact: true }).click()
+  await env.getByLabel('Search variables').fill('LEFT_')
+  await row(env, 'LEFT_TWO').waitFor({ timeout: 12000 })
+  assert.equal((await rows(env)).length, 2)
+  await env.getByLabel('Search variables').fill('')
 
   // Leaving the form keeps a reminder that survives a reload.
   for (const accepted of [true, false]) {
