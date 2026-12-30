@@ -111,7 +111,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 ## v0.4 · PHP, end to end
 
-**The test for v0.4.** A developer with an existing Laravel project can create a site, connect a database, preview it, publish it, deploy updates and recover from mistakes without opening a terminal.
+**The test for v0.4.** A developer with an existing Laravel project can create a site, connect a database, preview it, publish it, deploy updates and recover from mistakes without opening a terminal. The [closing test](ACCEPTANCE-v0.4.md) has a guide and has not run yet.
 
 | Release | What you can do when it ships | Evidence to advance |
 |---|---|---|
