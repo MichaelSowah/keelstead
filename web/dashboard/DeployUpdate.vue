@@ -84,7 +84,7 @@ function stage(event) {
     <UButton
       class="link backLink"
       variant="link"
-      @click="go(plan.origin === 'Deployments' ? 'Deployments' : 'Overview', a)"
+      @click="go(['Deployments', 'Files & SSH'].includes(plan.origin) ? plan.origin : 'Overview', a)"
     >
       <Icon name="arrow-left" /> {{ a.name }}
     </UButton>

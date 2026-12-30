@@ -278,6 +278,8 @@ const auditActions: Record<string, string> = {
   'sftp.edit': 'SFTP account changed',
   'sftp.off': 'SFTP account turned off',
   'sftp.remove': 'SFTP account removed',
+  'disk.edit': 'Working copy made',
+  'disk.reset': 'Unpublished changes discarded',
   'disk.create': 'File or folder created',
   'disk.rename': 'File or folder renamed',
   'disk.mode': 'File permissions changed',

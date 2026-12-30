@@ -210,6 +210,7 @@ So give each token read access to only what this server needs, choose a long pas
 - **Links** in the folders stay visible and can be deleted. They never lead out, because the account sees only its own folders.
 - **Only with a key,** Ed25519 or RSA from 2048 bits. Options in front of a key are refused. The private key never reaches the server.
 - **Letting somebody in needs the password:** adding an account, another key, and turning an account on again. **Off** and **Remove** need one confirmation and end open connections before they answer.
+- **On a static site, from inventory 37,** an account sees one folder, `/site`. It is a working copy of the files online. Nothing in it reaches a visitor until the operator publishes it. Then Keelstead checks the files as those of a ZIP: it refuses programs and links and leaves hidden files out. The files that visitors get belong to root and never change.
 - **When Keelstead replaces a folder,** it ends the connections to it first. A retired site, a staging copy and a restored site have no active account.
 - **Limits:** 20 seconds and 6 attempts to sign in, 60 connections that have not signed in yet and 10 of them from one address, 4 sessions for each connection, and 30 minutes without activity. The service has at most 256 processes, which all accounts share. So somebody with an account can keep others away from SFTP. The sites do not notice.
 - **There is no quota.** An account can fill the disk, as the site itself can.

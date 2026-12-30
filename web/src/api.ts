@@ -271,7 +271,7 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
-const diskEvents = ['create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
+const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
 export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']

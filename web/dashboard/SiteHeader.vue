@@ -75,7 +75,7 @@ export default {
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>
       <h2>{{ s.page }}</h2>
-      <p v-if="curr.type===2 && s.page==='Files & SSH'">Browse the published files. A static site has no SFTP accounts, because its files change only with Deploy or CI.</p>
+      <p v-if="curr.type===2 && s.page==='Files & SSH'">{{ curr.staging ? 'Browse the files of this copy. Change them on the production site, then choose Try in staging.' : 'Browse and edit the files of this site, here or with SFTP. Visitors see a change after you publish it.' }}</p>
       <p v-else-if="description">{{ description }}</p>
     </div>
     <UButton

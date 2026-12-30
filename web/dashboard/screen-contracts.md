@@ -294,4 +294,8 @@ are UTC. Send operator passwords only with the action that needs them.
   Save sends {indexFile, spa, notFound} once. An empty notFound means None.
 - Static CI uses outputFolder and previewWorkflow([path]) for each GitHub
   destination. There is no command switch. The tab is called Files & SSH, as for
-  the other types, and has no SFTP panel.
+  the other types, with the SFTP panel. A staging copy has no panel.
+- Files & SSH edits a working copy. fm.editable means that the site can have
+  one, and fm.working (text, changed, problem) that it has one.
+  fm.startEditing(), fm.publishEdits() and fm.discardEdits() act on it.
+  Publishing opens Deploy update with source 'working', which has no ZIP field.

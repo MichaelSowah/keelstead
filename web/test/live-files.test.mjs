@@ -482,6 +482,28 @@ test('Check for changes keeps the commit that somebody chose', async (t) => {
   assert.equal(again.form.commit, row('c').id)
 })
 
+test('the edited files of a static site are checked at once, and a reload finds that check', async () => {
+  const { updateFiles } = await vite.ssrLoadModule('/src/live/updateFiles.js')
+  const { validCode, codeView, codeLabel } = await vite.ssrLoadModule('/src/files.ts')
+  const asked = [], digest = 'a'.repeat(64)
+  const done = { ...ready({ phpVersion: '', source: 'working', fileName: undefined, packages: undefined, migrations: [], notices: [{ code: 'replaces_newer', items: ['r4'], total: 1 }] }), publicFolders: [{ path: '.', htmlFiles: ['index.html'], spa: false, digest }] }
+  const c = { filesRequest: async (action, id, signal, body) => { asked.push([action, body]); return done }, lookupFailure() {} }
+  const site = { id: '1'.repeat(8) + '-1111-4111-8111-' + '1'.repeat(12), type: 2, staticConfig: { root: '.' }, stored: { runtime: { static: { spa: true } } }, project: { source: 'files' } }
+  const m = updateFiles(c, site, { working: true, kept: () => ({}), secret: () => false })
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(asked, [['check', { source: 'working' }]])
+  assert.deepEqual([m.result.file, m.result.notices.replaces_newer, m.form.spa], ['Edited files', ['r4'], true])
+  // Without a reload the page of an update asks for new files.
+  assert.equal(updateFiles(c, site, { kept: () => ({}), secret: () => false }).form.source, 'files')
+  assert.equal(asked.length, 1)
+
+  // The history names them, but nobody can send them again.
+  const code = { files: digest, origin: 'edited', publicFolder: '.' }
+  assert(validCode(code))
+  assert.deepEqual(codeView(code), { version: '', staticConfig: { digest, root: '.' }, edited: 'Edited files' })
+  assert.equal(codeLabel(code), 'Edited files')
+})
+
 // A Node.js site. Its checks have no PHP version, and the server suggests how to start it.
 const build = (more) => ready({ phpVersion: '', nodeVersion: '26', startCommand: 'node server.js', packages: undefined, migrations: [], notices: [{ code: 'styles_missing', items: ['.next/static'], total: 1 }],
   detected: { preset: 'other', rootFolder: '.', nodeVersion: '26', startCommand: 'node server.js', writableFolders: [{ path: '.next/cache', kind: 'version', leaveOut: [] }], fileCommands: [], migration: null, healthPath: '/' }, ...more })

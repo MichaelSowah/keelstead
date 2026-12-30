@@ -229,7 +229,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     flow.problem = source()?.unread ? 'Could not read the source of this site. Refresh to try again.' : ''
     if (flow.problem) return
     if (site.type === 2 && !site.project) return go('Deployments', site)
-    const { release, left } = wanted?.site === site.id ? wanted : {}
+    const asked = wanted?.site === site.id ? wanted : undefined
+    const { release, working, left = release || working ? null : leftCheck(site.id) } = asked || {}
     wanted = undefined
     dropPlan()
     flow.plan = {
@@ -243,7 +244,9 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
-    if (site.project) prepare(plan, release, left || (release ? null : leftCheck(site.id)))
+    if (site.project) prepare(plan, release, working,
+      // Deploy asks for new files. Only a reload goes on with the check of the edited ones.
+      asked && left?.form.source === 'working' && left !== asked.left ? null : left)
     // Nothing runs for a static site, so it has no commands.
     if (site.type === 2) Object.assign(plan, { reading: false, commandNote: '' })
     else void savedCommands(plan, flight.signal)
@@ -258,14 +261,14 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       c.lookupFailure(e)
     }
   }, { immediate: true })
-  function prepare(plan, release, left) {
+  function prepare(plan, release, working, left) {
     const { a } = plan
     const { serving, backup, set, omit } = left?.form || {}
     if (serving && typeof serving === 'object') plan.serving = serving
     if (typeof backup === 'boolean') plan.backup = backup
     // The same set of commands with the same choice. Another one is shown anew.
     plan.omitted = Array.isArray(omit) ? { set, omit } : null
-    plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, current: () => plan.a.project.startCommand, kept: () => ({ serving: plan.serving, backup: plan.backup,
+    plan.project = updateFiles(c, a, { release, working, left, secret: s.projects.secret, current: () => plan.a.project.startCommand, kept: () => ({ serving: plan.serving, backup: plan.backup,
       ...(plan.commands ? { set: plan.set, omit: omitted(plan.commands) } : plan.omitted) }) })
     plan.project.addVariables = (names) => s.projects.addVariables(a, names)
     void s.projects.load()

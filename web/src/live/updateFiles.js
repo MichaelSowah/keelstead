@@ -6,15 +6,16 @@ import { nodeCommandError } from '../../dashboard/nodeBuild.js'
 import { insideProject } from '../../dashboard/project.js'
 import { preparation } from './files.js'
 
-const input = (f, upload) => ({ ...(f.source === 'files' ? { source: 'files', uploadId: upload.id } : { source: 'git', commit: f.commit }), phpVersion: f.version })
+const input = (f, upload) => ({ ...(f.source === 'working' ? { source: 'working' } : f.source === 'files' ? { source: 'files', uploadId: upload.id } : { source: 'git', commit: f.commit }), phpVersion: f.version })
 const startOf = (f) => f.startCommand.trim()
 // A commit of the history stands in the list like the others.
 const fromHistory = ({ commit, title, rev, publishedAt }) => ({ id: commit.id, shortId: commit.shortId, message: title, author: 'r' + rev, at: publishedAt, online: false })
 
 // release is a version whose files are gone and that is deployed again. left is
 // the check that this tab left, and kept returns what the form remembers of it.
+// working checks the files that somebody changed on the page Files & SSH.
 // current is the start command that the site has now.
-export function updateFiles(c, site, { release, left, kept, secret, current = () => site.project.startCommand }) {
+export function updateFiles(c, site, { release, working, left, kept, secret, current = () => site.project.startCommand }) {
   const { source, repository, branch, projectFolder, version, startCommand = '' } = site.project
   const node = site.type === 5, still = site.type === 2
   const form = reactive({ source, repository, branch, projectFolder: insideProject(projectFolder), version: version || (node || still ? '' : '8.5'), file: '', commit: '', ...(node && { type: 5, startCommand }),
@@ -25,9 +26,10 @@ export function updateFiles(c, site, { release, left, kept, secret, current = ()
   let pinned = null, reading, named = ''
   const build = (f, upload) => ({ source: 'files', uploadId: upload.id, ...(f.version && { nodeVersion: f.version }), ...(named && { startCommand: named }) })
   const bundle = (f, upload) => { const { phpVersion, ...rest } = input(f, upload); return rest }
-  if (release?.file) form.source = 'files'
+  if (working) form.source = 'working'
+  else if (release?.file) form.source = 'files'
   else if (release?.commit) Object.assign(form, { source: 'git', commit: release.commit.id }) && (pinned = fromHistory(release))
-  else if (left && ['git', 'files'].includes(left.form.source)) {
+  else if (left && ['git', 'files', 'working'].includes(left.form.source)) {
     pinned = left.form.commit || null
     Object.assign(form, { source: left.form.source, commit: pinned?.id || '', file: String(left.form.file || '') })
     if (node && [left.form.version, left.form.startCommand, left.form.named].every((x) => typeof x === 'string')) {
@@ -87,6 +89,7 @@ export function updateFiles(c, site, { release, left, kept, secret, current = ()
   })
   show([])
   if (left) void m.resume(left)
+  else if (working) void m.check()
   if (form.source === 'git') void commits(false)
   return m
 }

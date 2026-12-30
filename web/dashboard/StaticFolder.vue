@@ -22,7 +22,7 @@ function select(path) {
 </script>
 <template>
   <div class="taskGap">
-    <label class="taskField"
+    <label v-if="form.source !== 'working'" class="taskField"
       >Public folder
       <select
         aria-label="Public folder"

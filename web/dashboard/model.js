@@ -381,7 +381,7 @@ export function createModel(source) {
           .map(({ r, i, site, live = r.live ?? !i }) =>
             row(
               [
-                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?(site.type===2?' · Files removed':' · Files no longer kept.'):'')).trim()),
+                label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.edited?' · '+r.edited:r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?(site.type===2?' · Files removed':' · Files no longer kept.'):'')).trim()),
                 site.name,
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
@@ -980,7 +980,8 @@ export function createModel(source) {
             ['Scheduler', 'Workers', 'Scheduler'],
             ...(a.container?[['Cron jobs', 'Cron jobs']]:[])
           ],
-          'Files & SSH': a.type===2 ? [] : [['SSH & SFTP', 'SSH & SFTP']],
+          // A staging copy gets its files from production.
+          'Files & SSH': a.type===2 && a.staging ? [] : [['SSH & SFTP', 'SSH & SFTP']],
           Backups: [
             ['Recovery points', 'Backups', 'Recovery points'],
             ['Schedules', 'Backups', 'Schedules'],

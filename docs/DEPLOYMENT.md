@@ -267,7 +267,14 @@ For replacement, pass the current `--expected-revision=N` to both private deploy
 - **Addresses and keys that the browser needs belong in the build.** A static site has no variables on the server. Set them in CI or on your computer, and nothing in them is secret.
 - **Settings, Runtime settings** has the start page, the fallback for single-page applications and the page for missing addresses. Saving makes a new version of the same files.
 - **Size:** up to 100 MiB sent, 500 MiB unpacked and 50,000 files.
-- **A static site has no database, variables, workers, cron jobs, restart or SFTP,** because nothing runs there.
+- **A static site has no database, variables, workers, cron jobs or restart,** because nothing runs there.
+
+**Edit files here or with SFTP, from inventory 37.** Open **Files & SSH** and choose **Edit files**. You change a working copy, and visitors still get the version online. An SFTP account opens the same copy as its folder `/site`. **Publish changes** checks the files and shows the page for a new version; **Deploy** puts it online. Rolling back works as before.
+
+- **A newer version** from a ZIP, GitHub or CI, or a rollback, also renews the copy, as long as it has no unpublished changes. If it has some, they stay, and the page says so. Publishing them then replaces the files of the newer version.
+- **No backup has unpublished changes.** Publish what you want to keep.
+- **A program such as a `.php` file or a link** keeps the copy from being published. The page names the file.
+- **A staging copy** shows its files and cannot change them. Edit on the production site and choose **Try in staging**.
 
 **Old files, from inventory 37.** Once a version from the dashboard or CI is online, only the two newest different sets of files stay. The review names the versions that lose theirs. CI has no review and follows the same rule. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
 

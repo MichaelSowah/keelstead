@@ -12,7 +12,7 @@ globalThis.document = { hidden: false }
 const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
 const { checkInput } = await vite.ssrLoadModule('/src/live/files.js')
 const { checkResult, codeView, staticRows, validCheck, validCode } = await vite.ssrLoadModule('/src/files.ts')
-const { staticClosed, staticShort } = await vite.ssrLoadModule('/dashboard/staticSite.js')
+const { staticClosed, staticNow, staticShort } = await vite.ssrLoadModule('/dashboard/staticSite.js')
 const { folderReview } = await vite.ssrLoadModule('/src/folders.ts')
 const { setupView } = await vite.ssrLoadModule('/src/setup.ts')
 
@@ -83,6 +83,18 @@ test('a review names the folder, the answers and the versions that lose their fi
   assert.deepEqual(folderReview({ revision: 3, currentFolder: '', folder: '', targetCode: plan.targetCode }, 'static', 'stage-launch', true).facts, [])
   assert.deepEqual(folderReview({ revision: 3, currentFolder: '', folder: '' }, 'static', 'stage-launch', true).facts, [['Folder', 'Whole bundle']])
 })
+test('edited files have no folder of their own, and the next ZIP begins with the last one', () => {
+  const code = (origin, publicFolder, files) => ({ origin, publicFolder, files: sum(files) })
+  assert.deepEqual(staticRows({ currentCode: code('zip', 'dist', 'a'), targetCode: code('edited', '.', 'b') }), [])
+  assert.deepEqual(staticRows({ currentCode: code('edited', '.', 'b'), targetCode: code('zip', 'dist', 'c') }), [['Public folder', 'dist']])
+  const release = (rev, c, live = false) => ({ rev, live, ...codeView(c) })
+  const list = [release(3, code('edited', '.', 'b'), true), release(2, code('zip', 'dist', 'a')), release(1, code('zip', 'old', 'a'))]
+  assert.deepEqual(staticNow(list), { digest: sum('b'), root: 'dist' })
+  assert.deepEqual(staticNow([{ ...list[1], live: true }]), { digest: sum('a'), root: 'dist' })
+  assert.deepEqual(staticNow([list[0], { ...release(2, code('ci', '.', 'a')), ci: {} }]), { digest: sum('b'), root: '.' })
+  assert.equal(staticNow([]), undefined)
+})
+
 test('settings are read with the site and saved as a new version', async (t) => {
   const x = await openConsole(t)
   assert.deepEqual([x.m.loading, x.m.readError, x.m.current.indexFile, x.m.current.htmlFiles.length], [false, '', 'index.html', 3])

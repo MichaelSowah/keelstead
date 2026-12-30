@@ -63,6 +63,23 @@ export default {
         >
       </div>
       <div class="banner" role="status" v-if="fm.busy">{{ fm.busy }}</div>
+      <div v-if="fm.editable && !fsUI.picking && !fm.loading" class="pad between wrap workingCopy">
+        <template v-if="fm.working">
+          <div class="grow" role="status">
+            <strong>Working copy</strong>
+            <div>{{ fm.working.text }}</div>
+            <div v-if="fm.working.problem" class="red">{{ fm.working.problem }}</div>
+          </div>
+          <div v-if="fm.working.changed" class="row wrap">
+            <UButton variant="link" color="neutral" class="btn" :disabled="!!fm.busy || !!shownFile?.sending" @click="leaveFile(() => fm.discardEdits())">Discard changes</UButton>
+            <UButton variant="link" color="neutral" class="primary" :disabled="!!fm.busy || !!fm.working.problem || !!shownFile?.sending" @click="leaveFile(() => fm.publishEdits())">Publish changes</UButton>
+          </div>
+        </template>
+        <template v-else>
+          <div class="grow">Visitors get these files. To change them, edit a working copy that visitors do not see.</div>
+          <UButton variant="link" color="neutral" class="primary" :loading="fm.starting" :disabled="!!fm.busy || fm.starting" @click="leaveFile(() => fm.startEditing())">Edit files</UButton>
+        </template>
+      </div>
       <UButton
         v-if="fm.transfers.some((job) => job.state !== 'running')"
         class="link pad"
@@ -254,8 +271,8 @@ export default {
             </div>
             <div v-if="fm.dir && fm.locked(fm.dir)" class="readonly row">
               <Icon name="lock" :size="15" />
-              Belongs to this version. Read-only release r{{ curr.rev }}. Deploy a new build to change these
-              files.
+              Belongs to this version. Read-only release r{{ curr.rev }}.
+              {{ fm.working ? 'Change the files in Working copy.' : fm.editable ? 'Choose Edit files to change them.' : 'Deploy a new build to change these files.' }}
             </div>
             <div v-if="fm.picked.length" class="batch row wrap">
               <strong>{{ fm.picked.length }} selected</strong>
@@ -410,7 +427,9 @@ export default {
               <span v-else>{{ fm.list.length }} {{ fm.list.length === 1 ? 'item' : 'items' }}</span>
               <span v-if="!fm.loading">
                 {{
-                  fm.write
+                  fm.write && fm.working
+                    ? 'Working copy · Not in backups'
+                    : fm.write
                     ? 'Persistent storage · Kept across deployments'
                     : fm.dir
                       ? 'Read only'

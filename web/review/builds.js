@@ -26,7 +26,7 @@ export function staticBuild(form,commit,warnings) {
   const name = file || form.repository
   if (/unbuilt/i.test(name)) return {error:{code:'static_project'}}
   if (/program/i.test(name)) return {error:{code:'static_program'}}
-  const paths = /multi/i.test(name) ? ['dist','public','docs'] : [commit?'docs':'dist']
+  const paths = form.source==='working' ? ['.'] : /multi/i.test(name) ? ['dist','public','docs'] : [commit?'docs':'dist']
   const publicFolders = paths.map(path=>{
     const spa = /spa/i.test(name) || path==='public'
     return {path, spa, digest:[commit?.id || name,path].join('/'),

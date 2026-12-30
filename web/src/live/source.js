@@ -36,6 +36,7 @@ import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
+import { staticNow } from '../../dashboard/staticSite.js'
 import { addressOf, pageNamed, pageOf } from '../../dashboard/sitePages.js'
 
 const host = location.hostname
@@ -77,7 +78,7 @@ function releaseFrom(r, domain, type) {
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
       ...(r.code ? [['Files', codeLabel(r.code)]] : []),
       // A proxy's record does not say whether it had files.
-      ...(type === 'proxy' && !r.folder ? [] : [r.code?.publicFolder ? ['Public folder', asText(r.code.publicFolder)] : ['Folder', folderName(r.folder, type)]]),
+      ...(type === 'proxy' && !r.folder || r.code?.origin === 'edited' ? [] : [r.code?.publicFolder ? ['Public folder', asText(r.code.publicFolder)] : ['Folder', folderName(r.folder, type)]]),
       ['Published', utc(r.publishedAt)],
       ['Live now', r.live ? 'Yes' : 'No']
     ]
@@ -513,7 +514,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
-  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon,
+    publish: (site) => updates.open(site, 'Files & SSH', { working: true }) })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
@@ -943,7 +945,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     Object.assign(site, restoreFrom(site.name, detail.recovery, site.privatePreview))
     if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain, detail.type))
-    site.staticConfig = site.releases.find((r) => r.live)?.staticConfig
+    site.staticConfig = staticNow(site.releases)
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
     const kept = c.backupList.value

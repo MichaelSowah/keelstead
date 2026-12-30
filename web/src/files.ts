@@ -51,18 +51,22 @@ export const commitView = (c: Commit) => ({ ...c, message: shown(c.message.split
 
 // What a version from files runs: a ZIP or a commit, and its version of PHP or
 // of Node.js. Only the latter has a start command.
-export interface Code { files: string; origin: 'zip' | 'github' | 'ci'; revision?: string; name?: string; phpVersion?: string; nodeVersion?: string; startCommand?: string; publicFolder?: string }
-export const validCode = (c: Code) => !!c && typeof c.files === 'string' && ['zip', 'github', 'ci'].includes(c.origin) &&
+export interface Code { files: string; origin: 'zip' | 'github' | 'ci' | 'edited'; revision?: string; name?: string; phpVersion?: string; nodeVersion?: string; startCommand?: string; publicFolder?: string }
+export const validCode = (c: Code) => !!c && typeof c.files === 'string' && ['zip', 'github', 'ci', 'edited'].includes(c.origin) &&
   [c.revision, c.name, c.phpVersion, c.nodeVersion, c.startCommand, c.publicFolder].every(s => s === undefined || typeof s === 'string')
-// As the history names it. A version from CI is sent again by CI.
+// The files of a static site that somebody changed on the server.
+const editedFiles = 'Edited files'
+// As the history names it. A version from CI is sent again by CI, and one that
+// was edited here cannot be sent again.
 export const codeView = (c?: Code) => !c ? {} : { version: asText(c.phpVersion || c.nodeVersion, 16), ...(c.startCommand && { startCommand: asText(c.startCommand) }),
   // What a static site publishes, and the folder that it came from.
   ...(c.publicFolder && { staticConfig: { digest: c.files, root: asText(c.publicFolder) } }),
+  ...(c.origin === 'edited' && { edited: editedFiles }),
   ...(c.origin === 'zip' && { file: asText(c.name) || 'ZIP archive' }),
   ...(c.origin === 'github' && c.revision && { commit: { id: c.revision, shortId: asText(c.revision, 7) }, repository: asText(c.name) }) }
 export const programOf = (x: { phpVersion?: string; nodeVersion?: string }) =>
   x.phpVersion ? 'PHP ' + asText(x.phpVersion, 16) : x.nodeVersion ? 'Node.js ' + asText(x.nodeVersion, 16) : ''
-export const codeLabel = (c: Code) => [asText(c.name), asText(c.revision, 7), programOf(c)].filter(Boolean).join(' · ')
+export const codeLabel = (c: Code) => [c.origin === 'edited' ? editedFiles : asText(c.name), asText(c.revision, 7), programOf(c)].filter(Boolean).join(' · ')
 
 // The start command of a new version, if it is another one.
 export function startRow(p: any): [string, string][] {
@@ -74,7 +78,9 @@ export function startRow(p: any): [string, string][] {
 // How a static site answers now and afterwards, and the versions whose files go.
 const staticNames: [string, (v: any) => string][] = [['Index file', v => asText(v.indexFile)], ['SPA fallback', v => v.spa ? 'On' : 'Off'], ['Page for missing addresses', v => asText(v.notFound) || 'None']]
 export function staticRows(p: any): [string, string][] {
-  const from = p?.currentCode?.publicFolder, to = p?.targetCode?.publicFolder, now = p?.currentStatic, next = p?.static
+  // Edited files have no folder around them.
+  const folderOf = (c: any) => c?.origin === 'edited' ? '' : c?.publicFolder
+  const from = folderOf(p?.currentCode), to = folderOf(p?.targetCode), now = p?.currentStatic, next = p?.static
   const change = (a: string, b: string) => a && a !== b ? a + ' → ' + b : b
   const gone = removedVersions(p)
   return [
@@ -98,7 +104,7 @@ export interface Line { text: string; limit: number }
 export interface PublicFolder { path: string; htmlFiles: string[]; spa: boolean; digest: string }
 const validPublic = (f: PublicFolder) => !!f && typeof f.path === 'string' && !!f.path && shown(f.path) === f.path && texts(f.htmlFiles) && typeof f.spa === 'boolean' && /^[0-9a-f]{64}$/.test(f.digest)
 export interface FileCheck {
-  id: string; environmentId?: string; source: 'git' | 'files' | 'online'; state: 'running' | 'ready' | 'failed' | 'stopped'
+  id: string; environmentId?: string; source: 'git' | 'files' | 'online' | 'working'; state: 'running' | 'ready' | 'failed' | 'stopped'
   steps: { id: string; state: string }[]; expiresAt: string; phpVersion: string; nodeVersion?: string
   // The command whose file was looked for.
   startCommand?: string; repository?: string; branch?: string; projectFolder?: string
@@ -121,7 +127,7 @@ export const validFolderRow = (f: Folder) => !!f && typeof f.path === 'string' &
 const phpVersion = /^8\.\d{1,2}$/, nodeVersion = /^[1-9]\d$/
 const maybeText = (s: unknown) => s === undefined || typeof s === 'string'
 const validLine = (c: Line) => !!c && typeof c.text === 'string' && Number.isSafeInteger(c.limit)
-export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'files', 'online'].includes(x.source) &&
+export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'files', 'online', 'working'].includes(x.source) &&
   ['running', 'ready', 'failed', 'stopped'].includes(x.state) && Array.isArray(x.steps) && x.steps.every(s => typeof s?.state === 'string') &&
   (x.nodeVersion === undefined ? x.phpVersion === '' && (x.state !== 'ready' || !!x.publicFolders) || phpVersion.test(x.phpVersion) : nodeVersion.test(x.nodeVersion) && !x.phpVersion) && maybeText(x.startCommand) && count(x.files) && count(x.bytes) && texts(x.migrations) && Array.isArray(x.notices) &&
   x.notices.every(n => typeof n?.code === 'string' && texts(n.items) && count(n.total)) &&
@@ -155,7 +161,7 @@ const startFolders = (s: FileCheck['startFolders']) => s && texts(s.folders) && 
 export function checkResult(x: FileCheck) {
   const d = x.detected, node = x.nodeVersion
   return {
-    id: x.id, count: x.files, bytes: x.bytes, version: node || x.phpVersion, ...(node && { startCommand: asText(x.startCommand), npmStart: asText(d?.startCommand) }), commit: x.commit ? commitView(x.commit) : null, file: asText(x.fileName, 255),
+    id: x.id, count: x.files, bytes: x.bytes, version: node || x.phpVersion, ...(node && { startCommand: asText(x.startCommand), npmStart: asText(d?.startCommand) }), commit: x.commit ? commitView(x.commit) : null, file: x.source === 'working' ? editedFiles : asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
     migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), folders: startFolders(x.projectFolders), ...(texts(x.directories) && { directories: x.directories }), ...(x.publicFolders && { publicFolders: x.publicFolders }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,

@@ -17,6 +17,7 @@ module.exports = async function still(lab) {
   await staging(lab, site)
   await ci(lab, site)
   await pages(lab, site)
+  await edit(lab, site)
   await again(lab)
   assert.deepEqual(reads, [])
 }
@@ -273,9 +274,101 @@ async function pages(lab, site) {
   await p.getByRole('tab', { name: 'Logs' }).click()
   assert.equal((await read).postDataJSON().source, 'access')
   await p.getByRole('tab', { name: 'Files & SSH' }).click()
-  await p.getByText('Browse the published files.').waitFor()
-  assert.equal(await p.getByText('SSH & SFTP').count(), 0)
+  await p.getByText('Browse and edit the files of this site').waitFor()
   await sizes('static-files', async () => {})
+}
+
+// The files change in a copy, on the page or with SFTP, and go online as a new
+// version.
+async function edit(lab, site) {
+  const { p, base, sizes } = lab
+  const { button, dialog, request, row } = tools(lab)
+  const box = p.locator('.explorer').first(), bar = box.locator('.workingCopy'), form = p.locator('.flowNarrow')
+  const file = (name) => box.locator('.fileRow.entry').filter({ has: p.getByRole('checkbox', { name: 'Select ' + name, exact: true }) })
+  const write = async (text) => {
+    await button('index.html', file('index.html')).click()
+    const editor = box.getByLabel('File content')
+    await editor.click()
+    await p.keyboard.press('ControlOrMeta+a')
+    await p.keyboard.insertText(text)
+    await button('Save', box).click()
+    await box.getByText('Saved', { exact: true }).waitFor()
+    await button('Close', box).click()
+    await editor.waitFor({ state: 'detached' })
+  }
+  await p.goto(base + site + '#files-ssh')
+  await file('index.html').waitFor()
+  assert.equal(await button('Upload', box).count(), 0)
+  await button('Edit files', bar).click()
+  await bar.getByText('The same files as r').waitFor()
+  await sizes('static-copy', async () => {})
+  assert.equal(await button('Publish changes', bar).count(), 0)
+  await write('<h1>Edited here</h1>')
+  await bar.getByText('Unpublished changes. Visitors still get r').waitFor()
+  await sizes('static-changed', async () => {})
+
+  // A program that cannot run here keeps the files back.
+  await button('Upload', box).waitFor()
+  await box.locator('input[type=file]').first().setInputFiles({ name: 'old.php', mimeType: 'text/plain', buffer: Buffer.from('<?php') })
+  await bar.getByText('This cannot be published: old.php.').waitFor()
+  assert(await button('Publish changes', bar).isDisabled())
+  await button('Actions for old.php').click()
+  await p.getByRole('menuitem', { name: 'Trash', exact: true }).click()
+  await bar.getByText('This cannot be published').waitFor({ state: 'detached' })
+
+  let asked = request('/files/check')
+  await button('Publish changes', bar).click()
+  assert.deepEqual(await asked, { source: 'working' })
+  await form.getByText('Files checked', { exact: true }).waitFor()
+  await form.getByText('Left out: .DS_Store').waitFor()
+  assert.equal(await form.getByLabel('Choose ZIP archive').count(), 0)
+  assert.equal(await form.getByLabel('Public folder').count(), 0)
+  await sizes('static-publish', async () => {})
+  // A reload finds the same check.
+  await p.reload()
+  await form.getByText('Your changes in the working copy').waitFor()
+  await form.getByText('Files checked', { exact: true }).waitFor()
+  asked = request('/update/preview')
+  await button('Deploy', form).click()
+  const { preparedId, ...body } = await asked
+  assert.deepEqual(body, { folder: '.', spa: body.spa, label: 'Edited files' })
+  await p.locator('.reviewResult').filter({ hasText: /Revision r\d+ is online\./ }).waitFor({ timeout: 20000 })
+  await p.goto(base + site + '#deployments')
+  await row('Edited files').waitFor()
+  assert.equal(await button('Send this ZIP again', row('Edited files')).count(), 0)
+  await p.goto(base + site + '#files-ssh')
+  await bar.getByText('The same files as r').waitFor()
+
+  // A ZIP takes the place of the version that newer edits began with.
+  await write('<h1>Edited again</h1>')
+  await bar.getByText('Unpublished changes. Visitors still get r').waitFor()
+  await p.goto(base + site)
+  await button('Deploy').first().click()
+  await form.getByLabel('Choose ZIP archive').setInputFiles(zip('docs-3.zip'))
+  await button('Remove ZIP', form).waitFor()
+  await button('Check files', form).click()
+  await form.getByText('Files checked', { exact: true }).waitFor()
+  // The folder of the last version that was sent, before the edited one.
+  assert.equal(await form.getByLabel('Public folder').inputValue(), 'docs')
+  await button('Deploy', form).click()
+  await p.locator('.reviewResult').filter({ hasText: /Revision r\d+ is online\./ }).waitFor({ timeout: 20000 })
+  await p.goto(base + site + '#files-ssh')
+  await bar.getByText(/Unpublished changes, begun with r\d+\. Since then r\d+ went online\./).waitFor()
+  await button('Publish changes', bar).click()
+  await form.getByText(/^r\d+ went online after these changes began\. This version replaces its files\.$/).waitFor()
+  await sizes('static-newer', async () => {})
+  await p.goto(base + site + '#files-ssh')
+  await button('Discard changes', bar).click()
+  await button('Discard changes', dialog).click()
+  await bar.getByText('The same files as r').waitFor()
+
+  // The same accounts as on the other types. They open the copy.
+  const panel = p.locator('.site-panel').filter({ has: p.locator('.panel-toggle').filter({ hasText: 'SSH & SFTP' }) }).first()
+  if (await panel.locator('.panel-toggle').getAttribute('aria-expanded') !== 'true') await panel.locator('.panel-toggle').click()
+  await button('Add account', panel).click()
+  assert.equal(await dialog.getByLabel('Home').inputValue(), '/site')
+  await sizes('static-sftp', async () => {})
+  await p.keyboard.press('Escape')
 }
 
 // A form that was left with checked files opens again as it was.

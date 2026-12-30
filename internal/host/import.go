@@ -159,6 +159,34 @@ type ImportPlan struct {
 	NoFiles string
 }
 
+// sendAgain says which files a stopped site needs again after it was restored
+// alone. Empty for every other site.
+func sendAgain(s site.Site) string {
+	from := func(origin, name, revision string) string {
+		if origin == "zip" {
+			return fmt.Sprintf("%q", name)
+		}
+		return fmt.Sprintf("commit %.7s of %s", revision, name)
+	}
+	t, still := s.Active.Tree, s.Active.Static
+	const command = " with keelstead site deploy --dir"
+	switch {
+	case !s.Stopped || s.Revision == 0:
+		return ""
+	case t.Files != "" && t.Origin == "zip":
+		return "the same ZIP again (" + from(t.Origin, t.Name, "") + ")"
+	case t.Files != "":
+		return from(t.Origin, t.Name, t.Revision) + " again"
+	case s.Type != "static":
+		return ""
+	case still.Origin == site.EditedOrigin:
+		return "its edited files from the folder static of this archive" + command
+	case still.Name != "":
+		return "the finished files of " + from(still.Origin, still.Name, still.Revision) + " again" + command
+	}
+	return "the same finished files again" + command
+}
+
 // readRecords reads the rows of one site. Whoever made the archive decides how
 // many there are, so it refuses more than any site has.
 func readRecords(path string) ([]byte, error) {
@@ -250,13 +278,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		plan = ImportPlan{Source: src.Domain, Target: domain, Image: src.Active.Image, Stopped: src.Stopped, Revision: src.Revision,
 			Kept:         keptWarnings(b.Environments),
 			Confirmation: fmt.Sprintf("%x", sha256.Sum256([]byte("site-restore-v1/"+h.ID+"/"+digest+"/"+domain)))}
-		if src.Stopped && env.Files != "" {
-			t := src.Active.Tree
-			plan.NoFiles = fmt.Sprintf("commit %.7s of %s again", t.Revision, t.Name)
-			if t.Origin == "zip" {
-				plan.NoFiles = fmt.Sprintf("the same ZIP again (%q)", t.Name)
-			}
-		}
+		plan.NoFiles = sendAgain(src)
 		if confirm != "" && confirm != plan.Confirmation {
 			return errors.New("restore input or destination changed")
 		}
@@ -394,8 +416,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 				}
 			}
 			if digest := src.Bundle(src.Active); digest != "" {
+				// Checked also for a stopped site, which publishes nothing.
 				dir := filepath.Join(sitePayload(tmp, src), "static", digest, "public")
-				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, staticRule(src.Active), bundleCheck(src, src.Active), confirm == ""); e != nil {
+				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, staticRule(src.Active), bundleCheck(src, src.Active), confirm == "" || src.Stopped); e != nil {
 					return e
 				}
 			}

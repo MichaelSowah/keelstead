@@ -1142,6 +1142,8 @@ keelstead inventory upgrade --to=37 --backup="$ID"
 keelstead doctor
 ```
 
+**A stopped static site that you restore alone** comes back without a version, as every other type. The command says which files to deploy again.
+
 The upgrade restarts no site and reloads nothing. Versions that are online answer as before. The next version of a static site loads its rules once. An interrupted upgrade leaves 36 or 37 complete. Repeat the command to see which.
 
 ### Recover an interrupted SQLite write

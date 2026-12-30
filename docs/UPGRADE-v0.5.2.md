@@ -55,6 +55,7 @@ No site restarts and Caddy does not reload.
 - **Send finished files.** The ZIP or the repository needs a folder with an `index.html`. Your server builds nothing. [CI](CI-CD.md#a-static-site) can build and send them.
 - **The next version of a site from the terminal** also finds `about.html` at `/about`, shows its own `404.html` and tells browsers to ask before they show a file again. It loads its rules in Caddy once. Versions from before stay as they are, also after a rollback.
 - **A site that gets versions from the dashboard or CI keeps the two newest different sets of files.** The review names the versions that lose theirs. A site that only uses `site deploy --dir` keeps all of them.
+- **Files & SSH can edit a static site,** and it can have SFTP accounts. Both change a [working copy](DEPLOYMENT.md#a-static-site-from-finished-files) that visitors do not see until you publish it. No backup has unpublished changes.
 - **A static site can be stopped and started,** and answers 503 in between.
 
 ## Restores

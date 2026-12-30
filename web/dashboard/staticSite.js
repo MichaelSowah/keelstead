@@ -30,6 +30,14 @@ export function staticVersion(form, result, current = {}) {
   }
 }
 
+// The folder and files of the version online. Edited files are the content of
+// the folder that was published before, so the next ZIP begins with that one.
+export function staticNow(releases) {
+  const now = releases.find((r) => r.live)
+  const sent = now?.edited && releases.find((r) => r.staticConfig && !r.edited && !r.ci)
+  return sent ? { ...now.staticConfig, root: sent.staticConfig.root } : now?.staticConfig
+}
+
 // Why a static site in the console takes no files now. Empty while its page
 // still reads that, and for every other site.
 export function staticClosed(site) {

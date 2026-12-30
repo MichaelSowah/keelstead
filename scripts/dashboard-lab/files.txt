@@ -187,6 +187,15 @@ func (c *labCheck) now() management.FileCheck {
 		v.Refusal = &management.CheckRefusal{Code: string(site.StaticProgram), Entry: "<b>old</b>/index.php"}
 	case c.static:
 		v.State, v.Files, v.Bytes, v.Public = "ready", 214, 5<<20, labPublic(v.File+v.Repository)
+		if v.Source == management.SourceWorking {
+			v.Files, v.Bytes, v.File = 3, 180, "Edited files"
+			v.Public = []management.PublicFolder{{Path: ".", HTML: []string{"index.html"}, Digest: labDigest("working")}}
+			v.Notices = []management.CheckNotice{{Code: "left_out", Items: []string{".DS_Store"}, Total: 1}}
+			if s := fileSites.m[v.Site]; s.begun != int64(len(s.releases)) {
+				v.Notices = append(v.Notices, management.CheckNotice{Code: "replaces_newer", Items: []string{fmt.Sprintf("r%d", len(s.releases))}, Total: 1})
+			}
+			return *v
+		}
 		v.Notices = []management.CheckNotice{{Code: "source_maps", Items: []string{"dist/app.js.map"}, Total: 3}, {Code: "possible_secret", Items: []string{"dist/<b>keys</b>.json"}, Total: 1}}
 	case strings.Contains(name, "strange"):
 		v.Refusal = &management.CheckRefusal{Code: "some_new_code"}
@@ -282,6 +291,7 @@ func labSetup(f management.Setup, p *management.DeploymentPlan) error {
 			return err
 		}
 		s.addStill("deploy", p.TargetCode, *p.Static, "")
+		labPages()
 		fileSites.m[f.Environment] = s
 		return nil
 	}
@@ -298,6 +308,7 @@ type labSite struct {
 	node     string // Its version and command, for a build of Node.js.
 	start    string
 	still    labStill // Not nil for a static site.
+	begun    int64    // The version that its working copy began with.
 	head     int
 	commit   string
 	tried    bool
@@ -332,6 +343,8 @@ func (c *labCheck) code() *management.Code {
 	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP, Node: c.Node, Start: c.Command}
 	if c.Commit != nil {
 		code.Origin, code.Name, code.Revision = "github", c.Repository, c.Commit.ID
+	} else if c.Source == management.SourceWorking {
+		code.Origin, code.Name = site.EditedOrigin, ""
 	}
 	return code
 }
