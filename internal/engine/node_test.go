@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/templates"
 )
 
 // nodeSite is a version of a Node.js site from files, with a writable folder.
@@ -169,6 +170,17 @@ func TestCheckFolderNode(t *testing.T) {
 		s.Candidate.Image = image
 		if _, err := d.CheckFolder(t.Context(), s); !errors.Is(err, want) || len(f.live) != 0 {
 			t.Error(image, err, len(f.live))
+		}
+	}
+}
+
+// Set up CI builds with the same Node.js version. Each one needs its image.
+func TestNodeImagesHaveAWorkflow(t *testing.T) {
+	for _, image := range nodeImages {
+		for _, processor := range []string{"amd64", "arm64"} {
+			if _, ok := (templates.Node{Domain: "shop.example", Version: image.Version, Processor: processor, Pack: []string{"dist"}}).Workflow(); !ok {
+				t.Error(image.Version, processor)
+			}
 		}
 	}
 }

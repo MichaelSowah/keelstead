@@ -115,6 +115,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | An answer | `unavailable`, or none at all | The page says that it could not confirm the change, and reads again what is saved, because the server can fail after it saved a change. After **Make key**, press it again: the same key is sent, and Keelstead adds it only once. Before **Allow again** or the switch sends anything, the sentence is: The change was not made. | `keelstead doctor` |
 | The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | The workflow | `branch_name` in `workflowReason` | The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys. | None |
+| The workflow | `pack_names` in `workflowReason` | The version online has too many files at its top, or names that a workflow cannot use safely. Put them in folders and deploy it once from the dashboard. | None |
 | `files` | Not empty | Copy these files to the paths they name. The workflow needs them. | None |
 
 **The last push.** The page shows when CI deployed last, the name of the key, the commit that CI reported, and how it ended. A key keeps its name here after it is removed, and one that was installed by hand has none. If a push stopped, it gives the sentence that CI got and the exact reason, for example which file of the archive cannot be used. **Deployments** shows the same: a push that became a job stands there with its stages and commands, like every other job, and also in **Activity** with the source **CI**. A push that was refused before stands beside **Set up CI**.
@@ -145,6 +146,33 @@ On every push to this branch it installs the packages with the PHP image of the 
 **CI never starts Composer on the server.** If the project has a `composer.json`, then `vendor/autoload.php` and `vendor/composer/installed.php` must be in the archive.
 
 The commit is what the workflow says. The dashboard shows it as *reported by CI*.
+
+### A site from a Node.js build
+
+**New in v0.5.1.** The page of such a site also has `kind` `files`, and a workflow for Node.js. The environment, the values, the branch and the file name are those of [PHP files](#a-site-from-php-files). GitHub's computers do all the work with npm. Your server never does.
+
+On every push to the branch it does this:
+
+1. **Installs the packages** with the program of your lock file: npm for `package-lock.json`, pnpm for `pnpm-lock.yaml` and Yarn for `yarn.lock`. Without a lock file, or with those of two programs, it stops. pnpm and Yarn come in the version that `packageManager` in `package.json` names, otherwise in one that Corepack knows. A pnpm or Yarn project should name it.
+2. **Runs `build`,** then `test` in a copy. A missing script is named and left out, and so is the `test` that `npm init` writes.
+3. **Removes the packages for development,** if `node_modules` is sent.
+4. **Packs what the list `PACK` names** and sends it.
+
+**It builds with the same Node.js version, on the same Debian and for the same processor as your server,** so compiled packages fit. For an ARM server these are GitHub's ARM computers, `ubuntu-24.04-arm`, also [for private repositories](https://github.blog/changelog/2026-01-29-arm64-standard-runners-are-now-available-in-private-repositories). If you move to a server with another processor or choose another Node.js version, copy the workflow again.
+
+**`PACK` is what the site gets,** one path on each line. A `/` at the end sends what is in the folder. The page fills it in from the version that is online:
+
+| Project | `PACK` |
+| --- | --- |
+| Next.js, `output: 'standalone'` | `.next/standalone/`, `.next/static`, `public` |
+| Nuxt and others with Nitro | `.output/` |
+| An API | `dist`, `node_modules`, `package.json` |
+
+A path that the build does not have stops the workflow and is named. The cache of Next.js is never sent. If the names at the top of the version cannot stand in a workflow, there is none, with `pack_names` in `workflowReason`.
+
+**Variables for the build** go into `BUILD_ENV`, such as `NEXT_PUBLIC_API_URL=https://api.example.com`. Next.js writes these into the files for the browser, so the ones on the Environment page come too late. **Everybody who can read the repository sees them.** Do not put a secret there.
+
+`APP_DIR` is the folder with `package.json`. In a repository with several projects, keep it at the folder with the lock file, let `build` build the right one, and write the paths in `PACK` from there, such as `apps/web/.next/standalone/`.
 
 ### Commands that change data
 

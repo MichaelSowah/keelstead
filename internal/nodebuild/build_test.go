@@ -26,6 +26,8 @@ func project(files map[string]string) *Build {
 	for name, text := range files {
 		if target, ok := strings.CutPrefix(text, "-> "); ok {
 			kinds[name] = tree.Entry{Path: name, Kind: tree.Link, Target: target}
+		} else if text == "folder" {
+			kinds[name] = tree.Entry{Path: name, Kind: tree.Folder}
 		} else {
 			kinds[name] = tree.Entry{Path: name, Bytes: int64(len(text))}
 			fsys[name] = &fstest.MapFile{Data: []byte(text)}

@@ -417,3 +417,34 @@ func (b *Build) Installed(dir, name string) bool {
 		}
 	}
 }
+
+// Pack says where the parts of this version come from after the next build, as
+// lines for the workflow of CI. A slash at the end stands for the contents of a
+// folder: Next.js and Nitro write a folder that is the whole program.
+func (b *Build) Pack() (list []string) {
+	app, next := b.next()
+	skip := []string{}
+	add := func(name string) { list = append(list, path.Join(app, name)) }
+	switch {
+	case next && strings.Contains(string(b.read(path.Join(app, "server.js"), maxManifest)), "__NEXT_PRIVATE_STANDALONE_CONFIG"):
+		list = append(list, path.Join(app, ".next/standalone")+"/")
+		for _, name := range []string{".next/static", "public"} {
+			if b.folder(path.Join(app, name)) {
+				add(name)
+			}
+		}
+		if app != "." {
+			return list // Its other folders are those of the repository.
+		}
+		skip = []string{".next", "node_modules", "package.json", "public", "server.js"}
+	case b.has("server/index.mjs") && b.has("nitro.json"):
+		list, skip = []string{".output/"}, []string{"nitro.json", "public", "server"}
+	}
+	// An empty folder is one that Keelstead made for the data of the site.
+	for _, e := range b.list.Entries {
+		if top, _, _ := strings.Cut(e.Path, "/"); e.Kind != tree.Folder && !slices.Contains(skip, top) {
+			skip, list = append(skip, top), append(list, top)
+		}
+	}
+	return list
+}
