@@ -56,7 +56,7 @@ Before step 5 Keelstead has no PHP image. The list of PHP versions on the server
 
 The images in [packaging/node](../packaging/node/Dockerfile) run finished Node.js builds. They are the official ones without npm, npx, yarn and corepack, and with OpenSSL. `packaging/node/build.sh 26` builds and tests one on your computer. Publish them in the same way, with the workflow **Node.js images**. They go to `ghcr.io/keelstead/node`, four images for two versions on two processors. Check them with `KIND=node python3 packaging/php/images.py check published.json`. An entry also needs `ABI`, the number after *modules* in the output of the build.
 
-**None is published yet.** Until then a Node.js site from files is refused with `no_node_image`.
+Keelstead uses the images that [images.go](../internal/engine/images.go) names. A version without an entry there is refused with `no_node_image`.
 
 ## Licensing contributions
 
