@@ -271,7 +271,7 @@ For replacement, pass the current `--expected-revision=N` to both private deploy
 
 **Edit files here or with SFTP, from inventory 37.** Open **Files & SSH** and choose **Edit files**. You change a working copy, and visitors still get the version online. An SFTP account opens the same copy as its folder `/site`. **Publish changes** checks the files and shows the page for a new version; **Deploy** puts it online. Rolling back works as before.
 
-- **A newer version** from a ZIP, GitHub or CI, or a rollback, also renews the copy, as long as it has no unpublished changes. If it has some, they stay, and the page says so. Publishing them then replaces the files of the newer version.
+- **A newer version** from a ZIP, GitHub or CI, or a rollback, also renews the copy, as long as it has no unpublished changes. Hidden files and `node_modules` that somebody put there count as changes too, although publishing leaves them out. If it has some, they stay, and the page says so. Publishing them then replaces the files of the newer version.
 - **No backup has unpublished changes.** Publish what you want to keep.
 - **A program such as a `.php` file or a link** keeps the copy from being published. The page names the file.
 - **A staging copy** shows its files and cannot change them. Edit on the production site and choose **Try in staging**.

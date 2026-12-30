@@ -210,7 +210,7 @@ export function fileRefusal(e = {}) {
     no_php_image: 'This release of Keelstead has no image for this PHP version.',
     no_repository: 'This site has no repository. Change its release source first.',
     files_missing: 'The files of this version are no longer kept. Deploy the commit or ZIP again.',
-    prepared_changed: 'The branch or the settings changed since this check.',
+    prepared_changed: 'The site, the branch or the settings changed since this check.',
     check_running: 'Another check of this site is running. Wait until it ends.',
     check_limit: 'Other checks are running on this server. Try again when one ends.',
     upload_limit: 'Two other ZIP files are on their way to this server. Try again when one is done.',

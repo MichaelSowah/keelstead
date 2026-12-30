@@ -16,6 +16,9 @@ import (
 // ErrChanged says that somebody wrote a file while it was read.
 var ErrChanged = errors.New("file changed during copy")
 
+// ErrTooLarge says that the files have more than 1 GiB together.
+var ErrTooLarge = errors.New("the files have more than 1 GiB together")
+
 // Walk reads the files of an open folder that others can change meanwhile, with
 // the names that a rule accepts. Each goes to keep, or only into the list. It
 // follows no link, and a program or a link refuses the folder with its name.
@@ -30,8 +33,11 @@ func Walk(ctx context.Context, dir *os.File, rule string, keep func(name string,
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 || info.Size() > maxBytes-m.Bytes {
-			return errors.New("expected regular files with a single link totaling at most 1 GiB")
+		if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+			return &Refused{Path: name, Err: errors.New("expected regular files with a single link")}
+		}
+		if info.Size() > maxBytes-m.Bytes {
+			return ErrTooLarge
 		}
 		hash, n := sha256.New(), count(0)
 		src := io.TeeReader(io.LimitReader(f, info.Size()+1), io.MultiWriter(hash, &n))

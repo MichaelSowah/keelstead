@@ -21,7 +21,8 @@ import (
 // them.
 const Disk = "disk"
 
-// The requests. Those of DiskReads change nothing.
+// The requests. Those of DiskReads change no file that somebody
+// wrote.
 const (
 	DiskPlaces   = "places"
 	DiskList     = "list"

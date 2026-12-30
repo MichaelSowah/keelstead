@@ -549,11 +549,14 @@ func (p *projectCopy) Link(name, target string) error {
 }
 
 // changed says why a finished check cannot be deployed any more. Online is the
-// tree of the version that is online.
-func (r checkRecord) changed(now site.Source, online string, images []string) string {
+// version that is online.
+func (r checkRecord) changed(now site.Source, online site.Candidate, images []string) string {
+	if r.Working && r.Online != online.Digest {
+		return "prepared_changed"
+	}
 	if r.Again != "" {
 		// These files, and not where the next ones come from.
-		if r.Again != online || !slices.Contains(images, r.Image) {
+		if r.Again != online.Tree.Files || !slices.Contains(images, r.Image) {
 			return "prepared_changed"
 		}
 		return ""

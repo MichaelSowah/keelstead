@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -44,6 +46,10 @@ const (
 	workingHome = "/site"
 	// editedName stands where a version shows the name of its ZIP.
 	editedName = "Edited files"
+	// compareTime is the longest that reading the whole copy may take.
+	compareTime = 5 * time.Minute
+	// checksKept is more than a site has checks that can still be deployed.
+	checksKept = 4
 )
 
 // workingRecord says which version the copy began with. Start is the digest of
@@ -53,6 +59,27 @@ type workingRecord struct {
 	Release  string `json:"release"`
 	Revision int64  `json:"revision"`
 	Start    string `json:"start"`
+	// Checked are the digests of the last checks of this copy. A version online
+	// with one of them came from here, also if somebody has gone on since.
+	Checked []string `json:"checked,omitempty"`
+}
+
+// from reports that the version online came from this copy, and what the copy
+// began with from then on.
+func (r workingRecord) from(s site.Site) (workingRecord, bool) {
+	if r.Release == s.Active.Digest || !slices.Contains(r.Checked, s.Active.Digest) {
+		return r, false
+	}
+	return workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: s.Active.Digest, Checked: r.Checked}, true
+}
+
+// leftWork reports files that publishing leaves out and that somebody may still
+// need. What file managers drop into every folder is not one of them.
+func leftWork(files static.Manifest) bool {
+	return slices.ContainsFunc(files.LeftOut(), func(path string) bool {
+		name := filepath.Base(path)
+		return name != ".DS_Store" && !strings.HasPrefix(name, "._") && !strings.EqualFold(name, "thumbs.db")
+	})
 }
 
 // canWork reports a site that has a working copy as soon as somebody wants one.
@@ -243,7 +270,15 @@ func (m SiteManager) workingNow(ctx context.Context, s site.Site) (out managemen
 		return out, err
 	}
 	defer dir.Close()
+	if next, ours := r.from(s); ours {
+		if err = next.save(filepath.Dir(dir.Name())); err != nil {
+			return out, err
+		}
+		r = next
+	}
 	out.Revision = r.Revision
+	ctx, cancel := context.WithTimeout(ctx, compareTime)
+	defer cancel()
 	files, err := static.Walk(ctx, dir, site.UploadRule, nil)
 	var bad *static.Refused
 	switch {
@@ -255,12 +290,12 @@ func (m SiteManager) workingNow(ctx context.Context, s site.Site) (out managemen
 	case files.Digest() == s.Active.Digest, files.Digest() == r.Start && r.Release == s.Active.Digest:
 		out.State, out.Revision = management.WorkingSame, s.Revision
 		if r.Release != s.Active.Digest {
-			// It was published. From here on the copy began with this version.
-			next := workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: files.Digest()}
+			// The same files came from elsewhere. From here on the copy began with them.
+			next := workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: files.Digest(), Checked: r.Checked}
 			return out, next.save(filepath.Dir(dir.Name()))
 		}
 		return out, nil
-	case files.Digest() == r.Start:
+	case files.Digest() == r.Start && !leftWork(files):
 		out.State = management.WorkingBehind
 		return out, nil
 	}
@@ -306,6 +341,14 @@ func (m SiteManager) followOnce(ctx context.Context, s site.Site) {
 	d.mu.Lock()
 	seen := d.followed[s.ID] == s.Active.Digest
 	d.mu.Unlock()
+	if errors.Is(err, os.ErrNotExist) {
+		// A stop between two renames left none. Its folder says that there was one.
+		if f, err := m.host.siteHandle(s, workingFolder); err == nil {
+			f.Close()
+			_ = m.startWorking(ctx, s) // The next round tries again.
+		}
+		return
+	}
 	if err != nil || seen || r.Release == s.Active.Digest {
 		return
 	}
@@ -393,10 +436,20 @@ func (r *checkRun) takeWorking(ctx context.Context) error {
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages = len(copied.Files), copied.Bytes, &management.Packages{State: "none"}
 	r.notice("left_out", copied.LeftOut())
-	if base, err := r.m.host.workingRecord(r.site); err != nil {
+	base, err := r.m.host.workingRecord(r.site)
+	if err != nil {
 		return err
-	} else if base.Release != r.site.Active.Digest && copied.Digest() != r.site.Active.Digest {
+	}
+	base, _ = base.from(r.site)
+	if base.Release != r.site.Active.Digest && copied.Digest() != r.site.Active.Digest {
 		r.notice("replaces_newer", []string{fmt.Sprintf("r%d", r.site.Revision)})
+	}
+	// The review counts for this version online, see checkRecord.changed.
+	r.rec.Online = r.site.Active.Digest
+	base.Checked = append(slices.DeleteFunc(base.Checked, func(d string) bool { return d == copied.Digest() }), copied.Digest())
+	base.Checked = base.Checked[max(0, len(base.Checked)-checksKept):]
+	if err = base.save(filepath.Dir(dir.Name())); err != nil {
+		return err
 	}
 	return r.publish(ctx, draft)
 }
@@ -404,6 +457,9 @@ func (r *checkRun) takeWorking(ctx context.Context) error {
 func workingRefusal(err error) error {
 	if errors.Is(err, static.ErrChanged) || errors.Is(err, os.ErrNotExist) {
 		return errors.Join(&management.CheckRefusal{Code: "files_changing", Text: "a file changed while Keelstead read it; wait until every upload has ended, then try again"}, err)
+	}
+	if errors.Is(err, static.ErrTooLarge) {
+		return errors.Join(checkRefusal(&archive.Refusal{Code: archive.TooLarge, Reason: archive.UnpackedBytes, Limit: tree.MaxBytes}), err)
 	}
 	return staticRefusal(err)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 // workingLab is a static site that is online, with the page Files and SFTP.
@@ -344,4 +345,94 @@ func TestWorkingCopyGoesWithTheSite(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+// What publishing leaves out is somebody's work too, so no newer version takes
+// it away. The files that a file manager drops everywhere are not.
+func TestWorkingCopyKeepsWhatIsLeftOut(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	x.write(".drafts/next.html", "work")
+	x.write("node_modules/x/y.js", "z")
+	x.state(management.WorkingSame) // Visitors would get the same files.
+	x.online("two")
+	x.followAll(t.Context())
+	if got := x.state(management.WorkingOutdated); got.Revision != 1 || string(read(t, filepath.Join(x.copy, ".drafts/next.html"))) != "work" {
+		t.Fatalf("%+v", got)
+	}
+	must(t, x.ask(management.DiskReset, management.DiskInput{}, nil))
+	x.write(".DS_Store", "x")
+	x.write("css/._a.css", "x")
+	x.online("three")
+	x.followAll(t.Context())
+	if got := x.state(management.WorkingSame); got.Revision != 3 || string(read(t, filepath.Join(x.copy, "index.html"))) != "three" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The review says which version loses its place. So a check from before that
+// version cannot be deployed any more.
+func TestWorkingCopyCheckOfAnEarlierVersion(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	x.write("index.html", "mine")
+	c := x.check()
+	x.online("two")
+	in := chosen(c)
+	if _, _, err := x.ManagementDeployment(t.Context(), x.id, "update", in); refusedAs(err) != "prepared_changed" {
+		t.Fatal(err)
+	}
+	if v, err := x.ManagementCheck(t.Context(), c.ID); err != nil || v.Changed != "prepared_changed" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if c = x.check(); !slices.Equal(noticeOf(c, "replaces_newer"), []string{"r2"}) {
+		t.Fatalf("%+v", c.Notices)
+	}
+	applyDeployment(t, x.SiteManager, x.now(), "update", chosen(c))
+}
+
+// A version that came from the copy is not a newer one, also if somebody goes on
+// at once.
+func TestWorkingCopyGoesOnAfterPublishing(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	x.write("index.html", "mine")
+	c := x.check()
+	applyDeployment(t, x.SiteManager, x.now(), "update", chosen(c))
+	x.write("index.html", "mine again")
+	x.followAll(t.Context())
+	if got := x.state(management.WorkingChanged); got.Revision != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if c = x.check(); noticeOf(c, "replaces_newer") != nil {
+		t.Fatalf("%+v", c.Notices)
+	}
+	// One from elsewhere still is.
+	x.online("three")
+	if c = x.check(); !slices.Equal(noticeOf(c, "replaces_newer"), []string{"r3"}) {
+		t.Fatalf("%+v", c.Notices)
+	}
+}
+
+// A stop between two renames leaves no copy. It comes back by itself, because an
+// account may wait for it.
+func TestWorkingCopyComesBack(t *testing.T) {
+	x := newWorkingLab(t)
+	x.followAll(t.Context())
+	x.state(management.WorkingNone) // Nobody asked for one yet.
+	x.do(management.AddSFTP, account("web", "Laptop", workingHome, 0))
+	parent := filepath.Dir(filepath.Dir(x.copy))
+	must(t, os.Rename(filepath.Join(parent, "copy"), filepath.Join(parent, away+"old")))
+	x.followAll(t.Context())
+	x.state(management.WorkingSame)
+}
+
+func TestWorkingCopyTooLarge(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	x.write("film.mp4", "")
+	must(t, os.Truncate(filepath.Join(x.copy, "film.mp4"), 1<<30+1)) // A sparse file.
+	if c := x.check(); c.Refusal == nil || c.Refusal.Code != "too_large" || c.Refusal.Limit != tree.MaxBytes {
+		t.Fatalf("%+v", c.Refusal)
+	}
 }

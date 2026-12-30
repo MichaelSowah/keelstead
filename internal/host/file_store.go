@@ -56,13 +56,13 @@ func (m SiteManager) checkView(ctx context.Context, db *inventory.Store, c check
 		r = endedCheck(r, ready)
 	}
 	if r.View.State == "ready" && r.View.Site != "" {
-		online := ""
-		if r.Again != "" {
+		var online site.Candidate
+		if r.Again != "" || r.Working {
 			s, err := db.ActiveEnvironment(ctx, r.View.Site)
 			if err != nil {
 				return r.View, err
 			}
-			online = s.Active.Tree.Files
+			online = s.Active
 		}
 		r.View.Changed = r.changed(sources[r.View.Site], online, m.imageNames())
 	}
@@ -190,7 +190,7 @@ func (m SiteManager) preparedFor(ctx context.Context, db *inventory.Store, s sit
 	if err = json.Unmarshal([]byte(p.Report), &r); err != nil {
 		return p, err
 	}
-	if made, _ := time.Parse(time.DateTime, p.Created); time.Since(made) >= waitingTime || p.Image != image.Image || r.changed(source, s.Active.Tree.Files, m.imageNames()) != "" {
+	if made, _ := time.Parse(time.DateTime, p.Created); time.Since(made) >= waitingTime || p.Image != image.Image || r.changed(source, s.Active, m.imageNames()) != "" {
 		return p, agent.Refusal("prepared_changed")
 	}
 	list, err := tree.Read(m.host.treeRoot(), p.Files)

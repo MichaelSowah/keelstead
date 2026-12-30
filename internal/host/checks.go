@@ -79,6 +79,9 @@ type checkRecord struct {
 	// Working says that these are the edited files of a static site. The inventory
 	// calls them a ZIP until they are a version.
 	Working bool `json:",omitempty"`
+	// Online is the digest of the version that was online at that check. Its
+	// review said whether the edited files replace a newer one.
+	Online string `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
