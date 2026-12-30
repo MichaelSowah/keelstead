@@ -158,7 +158,7 @@ func TestNodeDocker(t *testing.T) {
 			t.Fatalf("%s instead of version %s", text, want)
 		}
 		// 60 % of 512 MiB, and what Node.js adds for new objects.
-		if a.Heap < 300 || a.Heap > 400 {
+		if limit := int(x.now().MemoryLimit()); a.Heap < limit*55/100 || a.Heap > limit*78/100 {
 			t.Fatal("memory for the program", a.Heap)
 		}
 		return
@@ -260,6 +260,10 @@ func TestNodeDocker(t *testing.T) {
 	if a := page("one"); a.Node != images[0].Version || len(a.Args) != 0 {
 		t.Fatalf("%+v", a)
 	}
+	// Another memory limit counts after a restart, also inside Node.js.
+	must(t, x.SetMemory(x.domain, 768))
+	must(t, x.Lifecycle(t.Context(), x.domain, "restart", x.now().Revision))
+	page("one")
 	if left := docker("ps", "-aq", "--filter", "status=exited"); left != "" {
 		t.Fatal("left containers", left)
 	}
