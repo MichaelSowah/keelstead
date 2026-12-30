@@ -4,7 +4,7 @@ import { nextTick, reactive, ref } from 'vue'
 import { createSignIn } from '../src/live/signIn.js'
 
 // The waiting password is forgotten by a timer.
-beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'] }))
 afterEach(() => mock.timers.reset())
 
 function setup(twoFactor = true) {
@@ -107,4 +107,29 @@ test('a lost connection and five minutes forget the password', async () => {
   assert.equal(u.s.codeStep, true)
   mock.timers.tick(1)
   assert.deepEqual([u.s.codeStep, u.c.notice.value], [false, 'Enter your password again.'])
+})
+
+test('the time limit says so also after a wrong code', async () => {
+  const t = setup()
+  t.submit({ password: 'pw' })
+  t.submit({ code: '111111' })
+  await t.refuse('login')
+  mock.timers.tick(5 * 60000)
+  assert.deepEqual([t.s.codeStep, t.c.refused.value, t.c.notice.value], [false, '', 'Enter your password again.'])
+})
+
+test('a computer that slept past the limit sends nothing', () => {
+  const t = setup()
+  t.submit({ password: 'pw' })
+  // The clock went on, the timer did not.
+  mock.timers.setTime(5 * 60000)
+  t.submit({ code: '123456' })
+  assert.deepEqual([t.s.codeStep, t.sent, t.c.notice.value], [false, [], 'Enter your password again.'])
+})
+
+test('the code screen never sends the password without a code', () => {
+  const t = setup()
+  t.submit({ password: 'pw' })
+  t.submit({ code: '' })
+  assert.deepEqual([t.s.codeStep, t.sent], [true, []])
 })

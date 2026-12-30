@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.4.7 to v0.4.8
 
-> v0.4.8 is in work and not released. The upgrade and the way back are not tested yet.
+> v0.4.8 is in work and not released. The upgrade and the way back were tried on 30 December 2026 on a local ARM64 server with a test build. Neither has run on a public server yet.
 
 **Only the programs change.** The inventory stays at schema 35 and the queue at schema 7, so you can return to v0.4.7. A server on inventory 34 or older can run v0.4.8 too, and upgrades its inventory with the [v0.4.7 guide](UPGRADE-v0.4.7.md) when you are ready.
 
@@ -29,6 +29,6 @@ Keelstead's agent restarts. Sites, Docker, databases and SSH keep running.
 
 ## Return to v0.4.7
 
-**Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them.
+**Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them. A restart of a site, for example, stops with *unrecognized Caddyfile changes; refusing to overwrite*. The sites stay online. If that happened, install the programs of v0.4.8 again, turn management off and start over.
 
 Settle every private release, let running jobs finish, pause dispatch and run `keelstead api disable`. Take a full backup, then install the programs of v0.4.7 in the same way and put both back as they were. A copy that runs keeps its preview address as `APP_URL` until its next version. Copies have no **Open preview** there. They still answer on `127.0.0.1:8443` of the server.

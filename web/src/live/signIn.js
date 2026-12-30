@@ -6,25 +6,31 @@ import { watch } from 'vue'
 const patience = 5 * 60000
 
 export function createSignIn({ c, s }) {
-  let kept = '', timer
+  let kept = '', deadline = 0, timer
   function forget() {
     clearTimeout(timer)
     kept = ''
     s.codeStep = false
   }
+  function expire() {
+    forget()
+    c.refused.value = ''
+    if (s.login) c.notice.value = 'Enter your password again.'
+  }
   function ask() {
     c.refused.value = c.notice.value = ''
     s.codeStep = true
+    deadline = Date.now() + patience
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      if (!s.codeStep) return
-      forget()
-      if (s.login) c.notice.value = 'Enter your password again.'
-    }, patience)
+    timer = setTimeout(() => s.codeStep && expire(), patience)
   }
   function submit({ password, code }) {
     if (!c.canLogin.value || c.busy.value || c.session.value) return
-    if (!s.codeStep) {
+    if (s.codeStep) {
+      // A timer stands still while the computer sleeps. The clock does not.
+      if (Date.now() >= deadline) return expire()
+      if (!code) return
+    } else {
       kept = password || ''
       if (c.twoFactor.value) return ask()
     }

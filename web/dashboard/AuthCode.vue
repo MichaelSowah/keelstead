@@ -27,6 +27,10 @@ function submit() {
   emit('submit', text)
   first()
 }
+// A code that was complete before a wait ended is sent when it ends.
+watch(() => props.busy || !!props.retryAfter, (waiting) => {
+  if (!waiting && validCode(code.value.join(''))) submit()
+})
 </script>
 
 <template>

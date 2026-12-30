@@ -68,7 +68,7 @@ That is the main result of this test. If something fails, stop and tell the oper
 **Owner:**
 
 1. At Cloudflare add an **A** record for both names with the address of the server, **DNS only**, the grey cloud.
-2. Open the address and sign in with **Password** and **Authentication code**. Leave **Email address** empty. If Firefox
+2. Open the address and sign in with **Password**, then the code of six digits on the next screen. Leave **Email address** empty. If Firefox
    warns about the certificate, stop.
 
 ### Part A. Laravel
