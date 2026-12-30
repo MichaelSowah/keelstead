@@ -316,9 +316,9 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     plan.error = 'This site only runs images from ' + plan.repository + '.'
   }
   // A version and a start command belong to the check of the files. If one of
-  // them changed since, the same files are checked again first.
+  // them changed since, the same files are checked again first. Only then is
+  // there anything to wait for: a second click must find the first one busy.
   async function fits(plan) {
-    if (!plan.project?.stale()) return true
     flow.busy = true
     try { await plan.project.check() } finally { flow.busy = false }
     return flow.plan === plan && !!plan.project.result
@@ -329,7 +329,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const plan = flow.plan
     if (!plan || flow.busy) return
     if (plan.project) {
-      if (!plan.project.result || !await fits(plan)) return
+      if (!plan.project.result || plan.project.stale() && !await fits(plan)) return
       const { id, commit, file, version } = plan.project.result
       return s.projects.tryInStaging(plan.a, { prepared: id, commit, file, version, type: plan.a.type }, plan.serving)
     }
@@ -354,7 +354,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
     if (plan.project && !plan.project.result) return (plan.error = 'Check the files first.')
-    if (!plan.retry && !await fits(plan)) return
+    if (!plan.retry && plan.project?.stale() && !await fits(plan)) return
     const listed = plan.commands
     const files = plan.project?.result
     const { digest, image, error } = files ? {} : releaseDigest(plan.source, plan.repository)

@@ -154,7 +154,7 @@ The commit is what the workflow says. The dashboard shows it as *reported by CI*
 
 On every push to the branch it does this:
 
-1. **Installs the packages** with the program of your lock file: npm for `package-lock.json`, pnpm for `pnpm-lock.yaml` and Yarn for `yarn.lock`. Without a lock file, or with those of two programs, it stops. pnpm and Yarn come in the version that `packageManager` in `package.json` names, otherwise in one that Corepack knows. A pnpm or Yarn project should name it.
+1. **Installs the packages** with the program of your lock file: npm for `package-lock.json`, pnpm for `pnpm-lock.yaml` and Yarn for `yarn.lock`. Without a lock file, or with those of two programs, it stops. pnpm and Yarn come in the version that `packageManager` in `package.json` names, otherwise in one that Corepack knows. A pnpm or Yarn project should name it. A site that needs `node_modules` must get that folder from Yarn: if your project has none, add the line `nodeLinker: node-modules` to `.yarnrc.yml`, run `yarn install` and commit both files.
 2. **Runs `build`,** then `test` in a copy. A missing script is named and left out, and so is the `test` that `npm init` writes.
 3. **Removes the packages for development,** if `node_modules` is sent.
 4. **Packs what the list `PACK` names** and sends it.

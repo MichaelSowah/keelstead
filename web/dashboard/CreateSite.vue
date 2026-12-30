@@ -174,7 +174,9 @@ async function submit(event) {
     <p>
       {{
         s.live
-          ? 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Unconnected site types are marked below.'
+          ? flow.nodeReady
+            ? 'Choose PHP or Node.js. Unconnected site types are marked below.'
+            : 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Unconnected site types are marked below.'
           : 'What would you like to host?'
       }}
     </p>

@@ -786,3 +786,16 @@ test('a build that was left comes back with its version and command', async (t) 
   await x.update.deploy({ password: 'typed' })
   assert.equal(x.server.updates[0].preparedId, b)
 })
+test('two quick clicks deploy or check once, for an image and for a build', async (t) => {
+  const image1 = await form(t)
+  image1.plan.source = 'ghcr.io/team/shop@' + image
+  await Promise.all([image1.update.deploy(), image1.update.deploy()])
+  assert.deepEqual([image1.server.updates.length, image1.server.sent.length], [2, 1])
+  const { x, m, checks } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ id: b, startCommand: 'node worker.js' })
+  x.review = { requires: ['password'], startChange: { current: 'node server.js', next: 'node worker.js' } }
+  await Promise.all([x.update.deploy({ password: 'typed' }), x.update.deploy({ password: 'typed' })])
+  assert.deepEqual([checks().length, x.server.sent.length], [2, 1])
+})

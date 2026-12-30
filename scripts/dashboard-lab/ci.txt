@@ -8,6 +8,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sshkeys"
+	"github.com/keelstead/keelstead/templates"
 	"maps"
 	"os"
 	"slices"
@@ -104,6 +105,14 @@ func (h demoHost) ManagementCIAccess(_ context.Context, id string) (management.C
 	out.Values, out.Workflow = values(""), "name: Deploy "+domain+"\non:\n  push:\n    branches: [main]\njobs:\n  deploy:\n    environment: "+domain+"\n"
 	name := "_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(domain))
 	out.Repository = &management.CIForm{Values: values(name), Workflow: strings.ReplaceAll(out.Workflow, "    environment: "+domain+"\n", ""), WorkflowPath: out.WorkflowPath}
+	if s := labFiles(id); s != nil && s.node != "" {
+		// The real workflow. Its Node.js is that of this release.
+		v := templates.Node{Domain: domain, Version: "26.15.1", Processor: "arm64", Pack: []string{"node_modules", "package.json", "server.js"}}
+		out.Pack = v.Pack
+		out.Workflow, _ = v.Workflow()
+		v.InRepository = true
+		out.Repository.Workflow, _ = v.Workflow()
+	}
 	if kind == "image" {
 		out.Files = []management.CIFile{{Path: "Dockerfile", Text: "FROM scratch\n"}}
 	}
