@@ -63,7 +63,7 @@ func TestStaticSetup(t *testing.T) {
 	id, form := uuid.NewString(), x.form(c, "new.test")
 	form.Daily = "02:00"
 	p, j, r := x.review(t, id, "setup", form)
-	if strings.Join(p.Stages, " ") != "register check online schedule" || p.Type != "static" || p.Repository != "" || p.Memory != 0 || p.Release != c.Public[0].Digest || len(p.Requires) != 0 ||
+	if strings.Join(p.Stages, " ") != "register check online schedule" || p.Type != "static" || p.Repository != "" || p.Memory != 0 || p.Release != c.Public[0].Digest || len(management.Requires(p)) != 0 ||
 		*p.Folder != "dist" || *p.Static != (management.StaticAnswers{Index: "index.html", SPA: true}) || p.CurrentStatic != nil || p.Project == nil || p.Project.ID != c.ID ||
 		!reflect.DeepEqual(p.TargetCode, &management.Code{Files: c.Public[0].Digest, Origin: "zip", Revision: p.TargetCode.Revision, Name: p.TargetCode.Name, Folder: "dist"}) {
 		t.Fatalf("%+v", p)

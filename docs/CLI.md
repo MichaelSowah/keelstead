@@ -467,7 +467,7 @@ A CI key cannot choose a folder. Its deployments keep the active one.
 
 ## Restricted CI deployment
 
-The operator registers a PHP, Go, Node.js or Docker Image site and authorizes its repository before granting access. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
+The operator registers a PHP, Go, Node.js or Docker Image site and authorizes its repository before granting access. A static site needs no repository, only its first version. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
 
 The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
 
@@ -481,7 +481,7 @@ keelstead ci remove DOMAIN --key='SHA256:...'
 - `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
 - `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. A line for this site goes in any case, also if the key ended before its installation was finished or if the list cannot be written. The command then says what is missing. It also says so if another line with the same key stays, for example one of your own.
 
-Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP files, see [Files over SSH](CI-CD.md#files-over-ssh).
+Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP, Node.js or static files, see [Files over SSH](CI-CD.md#files-over-ssh).
 
 ## Static and proxy candidates
 
@@ -674,7 +674,7 @@ These commands work with all three container types. Status and list observe the 
 | Command | Behavior |
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
-| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. From v0.5.2 also for a static site: visitors get 503, and its files stay. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. From v0.5.2 also for a static site, with inventory 37: visitors get 503, and its files stay. |
 | `keelstead site start DOMAIN [--empty-folders]` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. If a restore of the server could not make the version of a site from files ready, this makes it ready first: it runs the commands that create files again and creates the container. `--empty-folders` skips those commands if one of them failed the last time. |
 | `keelstead site restart DOMAIN` | Containers only. Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 

@@ -45,11 +45,15 @@ type Found struct {
 }
 
 // Find looks for finished sites. A project that was not built has none, and one
-// refused file in a finished site refuses all files.
-func Find(ctx context.Context, files fs.FS, list tree.List) (f Found, err error) {
+// refused file in a finished site refuses all files. It looks in these folders,
+// or in the usual ones.
+func Find(ctx context.Context, files fs.FS, list tree.List, folders ...string) (f Found, err error) {
+	if len(folders) == 0 {
+		folders = outputs
+	}
 	project := ""
 	searched := map[string]bool{}
-	for _, folder := range outputs {
+	for _, folder := range folders {
 		start := path.Join(folder, site.StaticIndexFile)
 		if !hasText(list, start) {
 			continue

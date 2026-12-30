@@ -254,7 +254,7 @@ SPA mode sends missing extensionless GET and HEAD routes to `index.html`. Paths 
 
 For replacement, pass the current `--expected-revision=N` to both private deployment and activation. [Rollback](CLI.md#routing-and-rollback) verifies the retained files before switching.
 
-**Old files, from inventory 37.** Once a version from the dashboard is online, only the two newest different sets of files stay. The review names the versions that lose theirs. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
+**Old files, from inventory 37.** Once a version from the dashboard or CI is online, only the two newest different sets of files stay. The review names the versions that lose theirs. CI has no review and follows the same rule. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
 
 ### Docker Image
 

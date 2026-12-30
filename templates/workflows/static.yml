@@ -1,0 +1,82 @@
+# Made by Keelstead for @DOMAIN@. Save it as
+# @PATH@. It contains no secret.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The branch that deploys.
+  BRANCH_REF: @REF@
+  # The folder of the project in this repository.
+  APP_DIR: '@FOLDER@'
+  # The folder with the finished site after the build, seen from APP_DIR: often
+  # dist, build, out or _site. A . sends everything in APP_DIR. Visitors can read
+  # all that is sent.
+  OUTPUT_DIR: '@OUTPUT@'
+  # Variables for the build, one NAME=value on each line. A static site has no
+  # variables on the server, so addresses that the browser needs belong here, for
+  # example VITE_API_URL=https://api.example.com. Everybody can read them, so no
+  # secrets here.
+  BUILD_ENV: |
+    CI=true
+
+jobs:
+  build:
+    if: github.ref == @BRANCH@
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # Another tool, such as Hugo, can build here instead. It has to leave the
+      # finished site in OUTPUT_DIR.
+      - name: Install the packages, build and test
+        env:
+          # Node.js @VERSION@. Only the build uses it.
+          NODE_IMAGE: docker.io/library/node@DIGEST@
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          work=$(mktemp -d)
+          mkdir "$work/release" "$work/home"
+          # Only committed files are built.
+          git archive HEAD | tar -xf - -C "$work/release"
+          cd "$work/release/$APP_DIR" || fail "The folder $APP_DIR is not in this repository."
+          sed '/^[[:space:]]*$/d' <<< "$BUILD_ENV" > "$work/env"
+          has() { jq -e --arg name "$1" '.scripts[$name] // "" | length > 0 and (contains("no test specified") | not)' package.json > /dev/null; }
+
+          if [[ ! -f package.json ]] || ! has build; then
+            echo "::notice::There is no package.json with a script named build, so nothing was built. The files go as they are."
+          else
+@BUILD@
+          fi
+
+          [[ $OUTPUT_DIR ]] || fail "OUTPUT_DIR is empty. Name the folder with the finished site at the top of this file."
+          [[ $OUTPUT_DIR != /* && /$OUTPUT_DIR/ != */../* ]] || fail "OUTPUT_DIR is $OUTPUT_DIR. It has to stay inside $APP_DIR."
+          [[ -d ./$OUTPUT_DIR ]] || fail "There is no folder $OUTPUT_DIR after the build. Correct OUTPUT_DIR at the top of this file."
+          [[ $(realpath "./$OUTPUT_DIR")/ == "$(pwd -P)"/* ]] || fail "OUTPUT_DIR is $OUTPUT_DIR, a link that leaves $APP_DIR."
+          [[ -s ./$OUTPUT_DIR/index.html ]] || fail "The folder $OUTPUT_DIR has no index.html. Correct OUTPUT_DIR at the top of this file."
+          cd "./$OUTPUT_DIR"
+          # The same files always give the same archive, so Keelstead sees that
+          # they are online already.
+          find . -name node_modules -prune -o -exec touch -h -d @315532800 {} +
+          find . -mindepth 1 -name node_modules -prune -o -mindepth 1 -print | LC_ALL=C sort | TZ=UTC zip -q -X -y "$GITHUB_WORKSPACE/release.zip" -@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+          path: release.zip
+          retention-days: 1

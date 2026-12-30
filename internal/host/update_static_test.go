@@ -72,7 +72,7 @@ func TestStaticUpdate(t *testing.T) {
 	in.Backup = true
 	p, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", in)
 	must(t, err)
-	if len(p.Requires) != 0 || p.Release != c.Public[0].Digest || p.Reload || *p.CurrentStatic != (management.StaticAnswers{Index: "index.html", SPA: true}) || *p.Static != (management.StaticAnswers{Index: "index.html", NotFound: "404.html"}) ||
+	if len(management.Requires(p)) != 0 || p.Release != c.Public[0].Digest || p.Reload || *p.CurrentStatic != (management.StaticAnswers{Index: "index.html", SPA: true}) || *p.Static != (management.StaticAnswers{Index: "index.html", NotFound: "404.html"}) ||
 		*p.Folder != "build" || p.CurrentCode.Folder != "dist" || p.TargetCode.Folder != "build" || p.Project == nil || len(p.RemovesFiles) != 0 {
 		t.Fatalf("%+v", p)
 	}
@@ -197,7 +197,7 @@ func TestStaticSource(t *testing.T) {
 		in := management.Selection{Source: &source}
 		p, _, err := x.ManagementDeployment(t.Context(), s.ID, management.SaveSource, in)
 		must(t, err)
-		if len(p.Requires) != 0 || *p.Source != source {
+		if !slices.Equal(management.Requires(p), []string{"password"}) || *p.Source != source {
 			t.Fatalf("%+v", p)
 		}
 		if now := applyDeployment(t, x.SiteManager, s, management.SaveSource, in); now.Active != s.Active || now.Revision != s.Revision {

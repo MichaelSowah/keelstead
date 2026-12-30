@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -18,17 +19,21 @@ const (
 	away  = ".removed-" // In the root: files that no version has any more.
 )
 
+var digestName = regexp.MustCompile("^[0-9a-f]{64}$")
+
 // Leftover reports an entry in the folder of a site that a stop left there: a
-// copy that never became a version, or files whose removal is recorded.
-func Leftover(name string, removed []string) bool {
-	return strings.HasPrefix(name, draft) || slices.Contains(removed, name)
+// copy that is not complete, or files that no version of the site has, because
+// the stop came before its record or after the record of their removal. Recorded
+// are the files of its versions without those that were removed.
+func Leftover(name string, recorded []string) bool {
+	return strings.HasPrefix(name, draft) || digestName.MatchString(name) && !slices.Contains(recorded, name)
 }
 
-// TakeAway moves these entries of a site out of its folder. Each goes with one
+// TakeAway moves the leftovers of a site out of its folder. Each goes with one
 // rename, so a version is never there by half, and the same files can always be
-// published again. The caller holds the lock of the server, because a copy that
-// is being made has the same name as one that a stop left.
-func TakeAway(root, id string, removed []string) error {
+// published again. The caller holds the lock of the server since before it read
+// what is recorded, because files that are just being published look the same.
+func TakeAway(root, id string, recorded []string) error {
 	if parsed, err := uuid.Parse(id); err != nil || parsed.String() != id {
 		return errors.New("invalid static release identity")
 	}
@@ -39,7 +44,7 @@ func TakeAway(root, id string, removed []string) error {
 	}
 	moved := false
 	for _, e := range entries {
-		if !Leftover(e.Name(), removed) {
+		if !Leftover(e.Name(), recorded) {
 			continue
 		}
 		moved = true

@@ -159,13 +159,13 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 	}
 	if v.Image == "" {
 		err = takesFrom(db, s, "ci")
-	} else if s.Active.FromFiles() {
+	} else if onlyFiles(s) {
 		err = CIWrongKind
 	}
 	if err != nil {
 		return err
 	}
-	if registrationReady(db) != nil || m.requireServices() != nil {
+	if registrationReady(db) != nil || !s.Direct() && m.requireServices() != nil {
 		return agent.Refusal("unavailable")
 	}
 	if doubt, err := db.MigrationDoubt(s.ID); err != nil {
@@ -185,6 +185,11 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 		return err
 	}
 	in := management.Selection{Prepared: r.CI.Files, Pushed: true}
+	if s.Type == "static" {
+		// CI sends the finished site itself, see findPublic. It answers as before.
+		top, spa := ".", s.SinglePage(s.Active)
+		in.Folder, in.SPA = &top, &spa
+	}
 	if v.Image != "" {
 		repository, digest, _ := strings.Cut(v.Image, "@")
 		if repository != s.Repository {

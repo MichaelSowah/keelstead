@@ -134,7 +134,8 @@ func ciCode(err error) CIReason {
 		return CIDiskFull
 	case "vendor_missing", "lock_missing":
 		return CIVendorMissing
-	case archive.Refused, "wrong_size", "wrong_sum":
+	case archive.Refused, "wrong_size", "wrong_sum",
+		string(site.StaticProject), string(site.StaticProgram), string(site.StaticLink), string(site.StaticFolder):
 		return CIArchiveRefused
 	case string(site.FilesImage), string(site.FilesType):
 		return CIWrongKind

@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -100,4 +101,39 @@ func TestStaticStartFails(t *testing.T) {
 	must(t, os.Remove(script))
 	j, r = reviewDeployment(t, x.SiteManager, s, "start", management.Selection{})
 	still(x.Execute(t.Context(), j, r, func() bool { return true }))
+}
+
+// Before inventory 37 no program knows a stopped static site, so going back to
+// an earlier Keelstead would leave it at 503 for good.
+func TestStaticStopNeedsUpgrade(t *testing.T) {
+	for _, schema := range []int{35, 36} {
+		l := newStaticLab(t, schema)
+		l.register("old.test", false)
+		s := l.online("old.test", DirectRelease{Input: l.folder(twoPages("one"))})
+		if _, _, err := l.ManagementDeployment(t.Context(), s.ID, "stop", management.Selection{}); refusedAs(err) != "static_upgrade" {
+			t.Fatal(schema, err)
+		}
+		if err := l.Lifecycle(t.Context(), "old.test", "stop", 1); err == nil || !strings.Contains(err.Error(), "--to=") || l.site("old.test").Stopped {
+			t.Fatal(schema, err)
+		}
+	}
+}
+
+// A Stop that could not be confirmed never opens the site again by itself.
+func TestStaticStopFails(t *testing.T) {
+	x := newStaticCheckLab(t)
+	s := x.setUp(t, "one.test", viteProject)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	j, r := reviewDeployment(t, x.SiteManager, s, "stop", management.Selection{})
+	x.routes.reject = context.CancelFunc(cancel)
+	out := x.Execute(ctx, j, r, func() bool { return true })
+	x.routes.reject = nil
+	if out.State == agent.Success || x.routes.file.Targets["one.test"] != "" {
+		t.Fatal(out, x.routes.file.Targets)
+	}
+	must(t, x.Reconcile(t.Context()))
+	if now, err := x.recorded("one.test"); err != nil || !now.Stopped || x.routes.file.Targets["one.test"] != "" {
+		t.Fatalf("%+v %v", now, err)
+	}
 }

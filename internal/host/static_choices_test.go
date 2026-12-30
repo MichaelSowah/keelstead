@@ -45,7 +45,7 @@ func TestStaticChoices(t *testing.T) {
 	} {
 		p, _, err := x.ManagementDeployment(t.Context(), s.ID, "runtime", want.in)
 		must(t, err)
-		if len(p.Requires) != 0 || *p.Static != *want.in.Static || *p.CurrentStatic != current().StaticAnswers || p.Reload || p.Restarts || p.Next != nil || len(p.RemovesFiles) != 0 {
+		if len(management.Requires(p)) != 0 || *p.Static != *want.in.Static || *p.CurrentStatic != current().StaticAnswers || p.Reload || p.Restarts || p.Next != nil || len(p.RemovesFiles) != 0 {
 			t.Fatalf("%d: %+v", i, p)
 		}
 		before := s

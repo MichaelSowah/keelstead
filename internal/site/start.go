@@ -36,10 +36,13 @@ func (s Spec) FileRules() (FileRules, bool) {
 		// A repository has the source and not the finished build.
 		return FileRules{Start: true, Origins: []string{"zip", "ci"}}, true
 	case "static":
-		return FileRules{Public: true, Origins: []string{"zip", "github"}}, true
+		return FileRules{Public: true, Origins: []string{"zip", "github", "ci"}}, true
 	}
 	return FileRules{}, false
 }
+
+// TakesCI reports a site with versions that CI can send. A proxy has none.
+func (s Spec) TakesCI() bool { return s.Type != "proxy" }
 
 // Reserves reports a variable that this site cannot set beside a version. A
 // finished image decides about all of them, except the PHP server's own once

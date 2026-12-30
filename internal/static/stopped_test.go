@@ -71,7 +71,7 @@ func TestPublishKilled(t *testing.T) {
 		}
 		for _, e := range entries {
 			// Nothing that is not complete has the name of a version.
-			if finished != !Leftover(e.Name(), nil) {
+			if finished != !Leftover(e.Name(), []string{e.Name()}) {
 				t.Fatal(n, e.Name(), finished)
 			}
 			if !finished {
@@ -83,7 +83,7 @@ func TestPublishKilled(t *testing.T) {
 		if err != nil {
 			t.Fatal(n, err)
 		}
-		if err = TakeAway(root, stoppedID, nil); err == nil {
+		if err = TakeAway(root, stoppedID, []string{m.Digest()}); err == nil {
 			err = DeleteAway(root, t.Context().Err)
 		}
 		if _, e := Verify(t.Context(), root, stoppedID, m.Digest(), site.UploadRule); e != nil || err != nil {
@@ -105,7 +105,7 @@ func TestPublishKilled(t *testing.T) {
 	}
 }
 
-// A removed version is gone with one rename, and only recorded names go.
+// A removed version is gone with one rename, and only what is left over goes.
 func TestTakeAway(t *testing.T) {
 	root := t.TempDir()
 	id := uuid.NewString()
@@ -115,10 +115,10 @@ func TestTakeAway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if TakeAway(root, "../"+id, []string{one}) == nil {
+	if TakeAway(root, "../"+id, []string{two}) == nil {
 		t.Fatal("left the store")
 	}
-	if err := errors.Join(TakeAway(root, uuid.NewString(), []string{one}), TakeAway(root, id, []string{one}), TakeAway(root, id, []string{one})); err != nil {
+	if err := errors.Join(TakeAway(root, uuid.NewString(), nil), TakeAway(root, id, []string{two}), TakeAway(root, id, []string{two})); err != nil {
 		t.Fatal(err)
 	}
 	names := func(dir string) (list []string) {

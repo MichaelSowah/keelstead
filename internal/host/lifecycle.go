@@ -159,6 +159,11 @@ func (m SiteManager) Lifecycle(ctx context.Context, domain, action string, expec
 		if expected != 0 && s.Revision != expected {
 			return errors.New("active revision changed")
 		}
+		if s.Type == "static" && action == "stop" {
+			if err := stopsStatic(db); err != nil {
+				return err
+			}
+		}
 		return m.applyPower(ctx, db, s, inventory.Power{Operation: "site." + action}, false)
 	})
 }

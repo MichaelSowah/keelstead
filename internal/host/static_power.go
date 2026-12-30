@@ -14,6 +14,15 @@ import (
 	"github.com/keelstead/keelstead/internal/site"
 )
 
+// stopsStatic refuses a stop that an earlier Keelstead could not undo. Before
+// inventory 37 the owner can still go back to one.
+func stopsStatic(db *inventory.Store) error {
+	if ready, err := db.StaticFilesReady(); err != nil || ready {
+		return err
+	}
+	return db.TooOld(site.StaticUpgrade)
+}
+
 // staticPower stops and starts a static site. Only its route changes: visitors
 // get the status 503, and the files stay. Reconciliation can repeat it.
 func (m SiteManager) staticPower(ctx context.Context, db *inventory.Store, s site.Site, p inventory.Power, recovering bool) error {

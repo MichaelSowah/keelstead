@@ -24,7 +24,7 @@ func TestStaticPutOnline(t *testing.T) {
 		before := x.setUp(t, previewName, viteProject)
 		p, _, err := x.ManagementDeployment(t.Context(), before.ID, "publish", management.Selection{Address: name})
 		must(t, err)
-		if p.NewDomain != name || p.Domain != previewName || p.Visibility != mode || p.DNS != "here" || p.Release != before.Active.Digest || len(p.Requires) != 0 {
+		if p.NewDomain != name || p.Domain != previewName || p.Visibility != mode || p.DNS != "here" || p.Release != before.Active.Digest || len(management.Requires(p)) != 0 {
 			t.Fatalf("%+v", p)
 		}
 		j, out := x.publish(t, before, name)

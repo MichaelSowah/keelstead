@@ -267,6 +267,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	b.Action = ""
 	digest := func(candidate management.DeploymentPlan) string {
+		// The rest of the plan decides which old files go. A clean-up in between
+		// only makes the list shorter.
+		candidate.RemovesFiles = nil
 		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs, source, s.MemoryLimit())
 	}
 	var o site.Origin
@@ -290,6 +293,11 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	case "stop", "start", "restart":
 		if !s.Container() && (s.Type != "static" || op == "restart") {
 			return p, invalid
+		}
+		if s.Type == "static" && op == "stop" {
+			if e := stopsStatic(db); e != nil {
+				return p, folderRefusal(e)
+			}
 		}
 		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {
 			return p, stale

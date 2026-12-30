@@ -20,14 +20,18 @@ func (o checkOrder) static() bool { return o.site.Type == "static" }
 
 // findPublic looks for finished sites among the files of a static site. Nothing
 // is built and nothing runs. The store keeps all files until one folder of them
-// is published.
+// is published. CI sends only that folder, so nothing deeper counts.
 func (r *checkRun) findPublic(ctx context.Context, files fs.FS, list tree.List) error {
 	if err := r.step("packages"); err != nil {
 		return err
 	}
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
-	found, err := static.Find(limit, files, list)
+	var only []string
+	if r.rec.Origin == "ci" {
+		only = []string{"."}
+	}
+	found, err := static.Find(limit, files, list, only...)
 	if err != nil {
 		return timed(limit, ctx, staticRefusal(err), unpackTime)
 	}

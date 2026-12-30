@@ -156,7 +156,7 @@ func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, file
 	for digest := range p.Static {
 		digests = append(digests, digest)
 	}
-	if err = onlyBundles(dir, digests, p.Removed); err != nil {
+	if err = onlyBundles(dir, digests); err != nil {
 		return err
 	}
 	for _, digest := range digests {
@@ -169,14 +169,14 @@ func (p *PurgePreview) inspectStaticFiles(ctx context.Context, path string, file
 	return nil
 }
 
-// onlyBundles accepts what an interrupted clean-up left, too. No version needs
-// it, and it goes before the final removal.
-func onlyBundles(dir *os.File, digests, removed []string) error {
+// onlyBundles accepts what a stop left, too. No version needs it, and it goes
+// before the final removal.
+func onlyBundles(dir *os.File, digests []string) error {
 	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return err
 	}
-	names = slices.DeleteFunc(names, func(name string) bool { return static.Leftover(name, removed) })
+	names = slices.DeleteFunc(names, func(name string) bool { return static.Leftover(name, digests) })
 	slices.Sort(names)
 	slices.Sort(digests)
 	if !slices.Equal(names, digests) {

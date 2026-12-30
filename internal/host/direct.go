@@ -129,6 +129,10 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 			return nil
 		}
 		var e error
+		if p := pushOf(ctx); p != nil {
+			out.Candidate, e = db.StagePushed(s, *c, p.grant.Actor, p.grant.Mode)
+			return keyError(e)
+		}
 		out.Candidate, e = db.StageArtifact(s, *c)
 		return e
 	}

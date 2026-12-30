@@ -315,6 +315,9 @@ func TestRemovedFiles(t *testing.T) {
 	if got := removed(); !slices.Equal(got, []string{digestA}) {
 		t.Fatal(got)
 	}
+	if list, err := s.RecordedFiles(t.Context(), item); err != nil || !slices.Equal(slices.Sorted(slices.Values(list)), []string{c, d}) {
+		t.Fatal(list, err)
+	}
 	records, err := s.BackupRecords(t.Context(), item)
 	if err != nil || len(records["removed_files"]) != 1 {
 		t.Fatal(records["removed_files"], err)

@@ -108,7 +108,7 @@ func takesCI(db *inventory.Store, g Grant, revision int64) (s site.Site, err err
 	if err = takesFrom(db, s, "ci"); err != nil {
 		return s, err
 	}
-	ready, err := db.CIReady()
+	ready, err := ciReady(db, s)
 	switch {
 	case err != nil:
 		return s, err

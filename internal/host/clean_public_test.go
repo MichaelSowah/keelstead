@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
@@ -181,11 +182,11 @@ func TestStaticCleanupStopped(t *testing.T) {
 		},
 		"after the rename": func(l *staticLab, s site.Site, old string) {
 			must(l.T, l.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { return db.RecordRemoved(s, old) }))
-			must(l.T, static.TakeAway(l.host.publicRoot(), s.ID, []string{old}))
+			must(l.T, static.TakeAway(l.host.publicRoot(), s.ID, slices.DeleteFunc(l.names(s), func(name string) bool { return name == old })))
 		},
 		"in the deletion": func(l *staticLab, s site.Site, old string) {
 			must(l.T, l.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { return db.RecordRemoved(s, old) }))
-			must(l.T, static.TakeAway(l.host.publicRoot(), s.ID, []string{old}))
+			must(l.T, static.TakeAway(l.host.publicRoot(), s.ID, slices.DeleteFunc(l.names(s), func(name string) bool { return name == old })))
 			list, err := filepath.Glob(filepath.Join(l.host.publicRoot(), ".removed-*"))
 			must(l.T, err)
 			for _, dir := range list {
@@ -197,6 +198,10 @@ func TestStaticCleanupStopped(t *testing.T) {
 		"files missing after the record": func(l *staticLab, s site.Site, old string) {
 			must(l.T, l.writeSite(s.Domain, func(db *inventory.Store, s site.Site) error { return db.RecordRemoved(s, old) }))
 			must(l.T, os.Remove(filepath.Join(l.host.publicRoot(), s.ID, old, "public/a.html")))
+		},
+		"before the version is recorded": func(l *staticLab, s site.Site, old string) {
+			_, err := static.Publish(l.Context(), l.host.publicRoot(), s.ID, l.folder(twoPages("lost")), site.UploadRule, func(static.Manifest) error { return nil }, false)
+			must(l.T, err)
 		},
 		"in a copy": func(l *staticLab, s site.Site, old string) {
 			dir, err := os.MkdirTemp(filepath.Join(l.host.publicRoot(), s.ID), ".publish-")
@@ -279,4 +284,68 @@ func TestStaticCleanupLeavesUnknown(t *testing.T) {
 	if _, err := crashPurger(l.SiteManager).check(t.Context(), s.ID, "waive"); err == nil {
 		t.Fatal("not refused")
 	}
+}
+
+// A clean-up between a review and its confirmation changes nothing that the
+// review asked about.
+func TestStaticCleanupDuringReview(t *testing.T) {
+	x := newStaticCheckLab(t)
+	l := &staticLab{T: t, SiteManager: x.SiteManager, routes: x.routes}
+	s := x.setUp(t, "one.test", twoPages("one"))
+	s = x.deploy(t, s, twoPages("two"))
+	s = x.deploy(t, s, twoPages("three"))
+	in := chosen(x.zipped(t, s.ID, twoPages("four")))
+	p, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", in)
+	must(t, err)
+	if len(p.RemovesFiles) != 2 {
+		t.Fatalf("%+v", p.RemovesFiles)
+	}
+	j, r := reviewDeployment(t, x.SiteManager, s, "update", in)
+	l.clean()
+	if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+		t.Fatal(out)
+	}
+}
+
+// Going back and Put online show no files that go, so none do.
+func TestStaticCleanupAfterPutOnline(t *testing.T) {
+	x := newStaticCheckLab(t)
+	x.tools.points = pointsHere
+	l := &staticLab{T: t, SiteManager: x.SiteManager, routes: x.routes}
+	x.setUp(t, previewName, twoPages("one"))
+	two := l.online(previewName, DirectRelease{Input: l.folder(twoPages("two"))})
+	three := x.deploy(t, two, twoPages("three"))
+	l.clean()
+	four := l.online(previewName, DirectRelease{Input: l.folder(twoPages("four"))})
+	must(t, x.Rollback(t.Context(), previewName, four.Revision))
+	l.clean()
+	l.has(four, two, three, four)
+	if _, out := x.publish(t, l.site(previewName), publicName); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	l.clean()
+	l.has(four, two, three, four)
+	// The next version names them, and then they go.
+	s := l.site(publicName)
+	in := chosen(x.zipped(t, s.ID, twoPages("five")))
+	p, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", in)
+	must(t, err)
+	if len(p.RemovesFiles) != 2 {
+		t.Fatalf("%+v", p.RemovesFiles)
+	}
+	s = applyDeployment(t, x.SiteManager, s, "update", in)
+	l.clean()
+	l.has(s, three, s)
+}
+
+// Files that a stop left on a retired site go with the next clean-up too.
+func TestStaticCleanupOfRetired(t *testing.T) {
+	l := newStaticLab(t, 37)
+	l.register("files.test", false)
+	s := l.upload("files.test", twoPages("one"))
+	_, err := static.Publish(t.Context(), l.host.publicRoot(), s.ID, l.folder(twoPages("lost")), site.UploadRule, func(static.Manifest) error { return nil }, false)
+	must(t, err)
+	must(t, l.Delete(t.Context(), s.Domain, Confirmation(s)))
+	l.clean()
+	l.has(s, s)
 }

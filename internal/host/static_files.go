@@ -65,8 +65,8 @@ func (m SiteManager) staticFiles(ctx context.Context, db *inventory.Store, s sit
 	chosen := ready || r.Sent != nil || r.Choice != StaticChoice{}
 	from.Rule = rule
 	if !preview {
-		// A stop can have left the same files, whose removal was recorded.
-		if err = m.takeRemoved(ctx, db, s); err != nil {
+		// A stop can have left the same files, whose removal is recorded already.
+		if err = m.takeLeft(ctx, db, s); err != nil {
 			return static.Manifest{}, err
 		}
 	}

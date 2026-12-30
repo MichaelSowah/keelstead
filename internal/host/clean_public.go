@@ -6,6 +6,7 @@ package host
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 
@@ -44,13 +45,13 @@ func (m SiteManager) cleanPublic(ctx context.Context) error {
 		}
 		for _, s := range sites {
 			if free(s) {
-				err = errors.Join(err, m.recordOld(short, db, s), m.takeRemoved(short, db, s))
+				err = errors.Join(err, m.recordOld(short, db, s), m.takeLeft(short, db, s))
 			}
 		}
 		retired, e := db.Retired()
 		for _, s := range retired {
 			if free(s) {
-				e = errors.Join(e, m.takeRemoved(short, db, s))
+				e = errors.Join(e, m.takeLeft(short, db, s))
 			}
 		}
 		return errors.Join(err, e)
@@ -59,13 +60,14 @@ func (m SiteManager) cleanPublic(ctx context.Context) error {
 }
 
 // recordOld names the files that go. Only a version from the dashboard or CI
-// removes any, because only its review showed which. A rollback showed none.
+// removes any, because only its review showed which. Going back and Put online
+// showed none.
 func (m SiteManager) recordOld(ctx context.Context, db *inventory.Store, s site.Site) error {
 	if s.Type != "static" || s.Active.Static.Rule != site.UploadRule {
 		return nil
 	}
 	last, err := db.Releases(ctx, s.ID, 1)
-	if err != nil || len(last) == 0 || last[0].Operation == "site.rollback" {
+	if err != nil || len(last) == 0 || slices.Contains([]string{"site.rollback", "site.publish", "site.cutover"}, last[0].Operation) {
 		return err
 	}
 	old, err := db.OldDigests(ctx, s)
@@ -75,12 +77,12 @@ func (m SiteManager) recordOld(ctx context.Context, db *inventory.Store, s site.
 	return err
 }
 
-func (m SiteManager) takeRemoved(ctx context.Context, db *inventory.Store, s site.Site) error {
-	removed, err := db.RemovedFiles(ctx, s)
+func (m SiteManager) takeLeft(ctx context.Context, db *inventory.Store, s site.Site) error {
+	recorded, err := db.RecordedFiles(ctx, s)
 	if err != nil {
 		return err
 	}
-	return static.TakeAway(m.host.publicRoot(), s.ID, removed)
+	return static.TakeAway(m.host.publicRoot(), s.ID, recorded)
 }
 
 // clearRetired takes such files of a retired site away before its final removal,
@@ -106,10 +108,11 @@ func (m SiteManager) clearRetired(ctx context.Context, p inventory.RetirementPre
 	if err != nil {
 		return err
 	}
+	recorded := slices.Collect(maps.Keys(p.Static))
 	for _, name := range names {
-		if static.Leftover(name, p.Removed) {
+		if static.Leftover(name, recorded) {
 			return m.inventoryContext(ctx, true, func(*inventory.Store, inventory.Server) error {
-				return static.TakeAway(m.host.publicRoot(), p.ID, p.Removed)
+				return static.TakeAway(m.host.publicRoot(), p.ID, recorded) // A retired site gets no more versions.
 			})
 		}
 	}

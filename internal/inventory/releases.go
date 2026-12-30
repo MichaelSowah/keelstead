@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -100,6 +101,20 @@ func (s *Store) PublishedRelease(ctx context.Context, siteID string, revision in
 func (s *Store) RecentReleases(ctx context.Context, limit int) ([]Release, error) {
 	return s.releases(ctx, `r.site_id IN (SELECT id FROM sites WHERE domain NOT LIKE '@%')
  ORDER BY COALESCE(j.finished_at,j.started_at) DESC,r.revision DESC,r.site_id LIMIT ?`, limit)
+}
+
+// OutputFolder is the public folder of the newest version that did not come from
+// CI, as somebody chose it. CI sends only what is in it. A folder on the server
+// says nothing about the project, so dist, the most usual one, stands for it.
+func (s *Store) OutputFolder(ctx context.Context, siteID string) (string, error) {
+	rows, err := s.releases(ctx, `r.site_id=? AND COALESCE(w.origin,'')<>'ci' ORDER BY r.revision DESC LIMIT 1`, siteID)
+	switch {
+	case err != nil || len(rows) == 0:
+		return "dist", err
+	case rows[0].Static.Rule == site.UploadRule:
+		return cmp.Or(rows[0].Static.Folder, "."), nil
+	}
+	return cmp.Or(rows[0].Folder, "dist"), nil
 }
 
 func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Release, error) {

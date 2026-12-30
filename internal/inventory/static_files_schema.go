@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -110,6 +111,27 @@ func (s *Store) RemovedFiles(ctx context.Context, item site.Site) ([]string, err
 		return nil, err
 	}
 	return s.texts(ctx, "SELECT digest FROM removed_files WHERE site_id=? ORDER BY digest", item.ID)
+}
+
+// RecordedFiles lists the digests of the published files that versions of this
+// site have, without the ones that were removed on purpose. Nothing else in its
+// folder is needed.
+func (s *Store) RecordedFiles(ctx context.Context, item site.Site) ([]string, error) {
+	v, err := s.schemaVersion()
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT a.digest FROM route_artifacts a JOIN candidates c ON c.job_id=a.job_id WHERE c.site_id=?1"
+	if v >= FolderSchemaVersion {
+		// Those that a reverse proxy site serves beside its application.
+		query += " UNION SELECT f.files FROM release_folders f JOIN candidates c ON c.job_id=f.job_id WHERE c.site_id=?1 AND f.files<>''"
+	}
+	all, err := s.texts(ctx, query, item.ID)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := s.RemovedFiles(ctx, item)
+	return slices.DeleteFunc(all, func(digest string) bool { return slices.Contains(removed, digest) }), err
 }
 
 // RecordRemoved is saved before the files go, so that a stop in between leaves
