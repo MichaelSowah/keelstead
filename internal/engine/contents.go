@@ -56,6 +56,48 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 	opts.HostConfig.Mounts = binds(list)
 	opts.Config.Env = append(slices.Clone(opts.Config.Env), list.Values...)
 	opts.Config.WorkingDir = s.Candidate.WorkDir()
+	return applyStart(s, opts)
+}
+
+// applyStart gives a version with a start command what its image does not have.
+// The init program passes the signal to stop on: Node.js ignores it as the
+// first process of a container, unless the application has code for it.
+func applyStart(s site.Site, opts *client.ContainerCreateOptions) error {
+	if s.Candidate.Tree.Start == "" {
+		return nil
+	}
+	words, err := s.Candidate.Tree.StartWords()
+	if err != nil {
+		return err
+	}
+	opts.HostConfig.Init = new(true)
+	if serves(opts.HostConfig) {
+		opts.Config.Entrypoint, opts.Config.Cmd = words[:1], words[1:]
+	}
+	// Your own value wins. It is not on the saved list, because the memory can
+	// change without a new version.
+	if !slices.ContainsFunc(opts.Config.Env, func(v string) bool { return strings.HasPrefix(v, nodeOptions) }) {
+		opts.Config.Env = append(opts.Config.Env, nodeOptions+site.NodeMemory(opts.HostConfig.Memory>>20))
+	}
+	return nil
+}
+
+const nodeOptions = "NODE_OPTIONS="
+
+// serves tells the web container from a worker or a command.
+func serves(h *container.HostConfig) bool { return len(h.PortBindings) > 0 }
+
+func verifyStart(s site.Site, c container.InspectResponse) error {
+	if s.Candidate.Tree.Start == "" {
+		return nil
+	}
+	words, err := s.Candidate.Tree.StartWords()
+	if err != nil {
+		return err
+	}
+	if h := c.HostConfig; h.Init == nil || !*h.Init || serves(h) && (!slices.Equal(c.Config.Entrypoint, words[:1]) || !slices.Equal(c.Config.Cmd, words[1:])) {
+		return ErrContents
+	}
 	return nil
 }
 
@@ -97,7 +139,7 @@ func verifyContents(s site.Site, c container.InspectResponse) error {
 			return ErrContents
 		}
 	}
-	return nil
+	return verifyStart(s, c)
 }
 
 // checkContents inspects a container of a version from files before it starts.

@@ -5,6 +5,7 @@ package site
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -139,6 +140,15 @@ func (t Tree) StartWords() ([]string, error) {
 		return nil, StartInvalid
 	}
 	return words, validStart(words)
+}
+
+// StartLine is the start command as somebody writes it, or empty.
+func (t Tree) StartLine() string {
+	words, err := t.StartWords()
+	if err != nil {
+		return ""
+	}
+	return CommandLine(words)
 }
 
 // WorkDir is the folder that the containers of a version from files start in.
@@ -282,6 +292,80 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 		for _, file := range files {
 			if inside(strings.ToLower(file.Path), name) {
 				return FoldersStart
+			}
+		}
+	}
+	return nil
+}
+
+// NodeMemory is the option for the data space of Node.js, for a container with
+// this much memory in MiB. Node.js alone takes nearly the same in every one.
+// The rest is for buffers, compiled code and compression. Both shares were
+// measured with a program that fills its space.
+func NodeMemory(limit int64) string {
+	share := limit * 60 / 100
+	if limit < 512 {
+		share = limit / 2
+	}
+	return fmt.Sprintf("--max-old-space-size=%d", share)
+}
+
+// NodeAddition is what Keelstead tells a program about its address. Next.js
+// answers only inside its own container without the last one.
+func NodeAddition(port int) Addition {
+	return Addition{Values: []string{fmt.Sprintf("PORT=%d", port), "HOST=0.0.0.0", "HOSTNAME=0.0.0.0"}}
+}
+
+// TakesVariables refuses a variable that makes the next start load code from a
+// place that the site can write. The start command has the same rule.
+func (c Candidate) TakesVariables(values []string) error {
+	if c.Tree.Start == "" {
+		return nil
+	}
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	writable := func(name string) bool {
+		if !path.IsAbs(name) {
+			name = path.Join(c.WorkDir(), name)
+		}
+		name = path.Clean(name)
+		rel, project := strings.CutPrefix(name, ProjectFolder+"/")
+		return inside(name, "/uploads") || project && slices.ContainsFunc(folders, func(f Folder) bool {
+			return inside(strings.ToLower(rel), strings.ToLower(f.Path))
+		})
+	}
+	for _, v := range values {
+		name, value, _ := strings.Cut(v, "=")
+		var places []string
+		switch name {
+		case "NODE_OPTIONS":
+			words, err := CommandWords(value)
+			if strings.TrimSpace(value) == "" {
+				continue
+			}
+			if err != nil {
+				err = FoldersUnclear
+			} else {
+				// Any program that no folder has.
+				err = ValidStartFolders(folders, append(append([]string{"node"}, words...), "/usr/local/bin/node"), c.WorkDir())
+			}
+			switch {
+			case err == nil, err == FoldersUnclear && len(folders) == 0:
+			case err == FoldersUnclear:
+				return fmt.Errorf("%w: %s", NodeUnclear, name)
+			default:
+				return fmt.Errorf("%w: %s", NodeSetting, name)
+			}
+		case "PATH", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
+			places = strings.FieldsFunc(value, func(r rune) bool { return r == ':' || r == ' ' && strings.HasPrefix(name, "LD_") })
+		case "NODE_COMPILE_CACHE":
+			places = []string{value}
+		}
+		for _, at := range places {
+			if at != "" && writable(at) {
+				return fmt.Errorf("%w: %s", NodeSetting, name)
 			}
 		}
 	}

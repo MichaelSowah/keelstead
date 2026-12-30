@@ -293,7 +293,7 @@ func ownFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
 	if err != nil {
 		return err
 	}
-	if err = addToList(tx, siteID, c.Folder, list...); err != nil {
+	if err = addToList(tx, siteID, c.Served(), list...); err != nil {
 		return err
 	}
 	for _, f := range list {

@@ -104,8 +104,8 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 			return p, e
 		}
 		defer d.Close()
-		p.Memory = 256
-		if d.CheckNewBridges(ctx, 1) != nil || processCapacity(ctx, db, d, s, 256) != nil {
+		p.Memory = s.CopyMemory()
+		if d.CheckNewBridges(ctx, 1) != nil || processCapacity(ctx, db, d, s, p.Memory) != nil {
 			return p, agent.Refusal("capacity")
 		}
 	}

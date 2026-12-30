@@ -1330,7 +1330,7 @@ func (x *sourceLab) fromZip(t *testing.T, data []byte) site.Release {
 	if c.State != "ready" || !reflect.DeepEqual(c.Writable, d.Writable) {
 		t.Fatalf("%+v %+v", c, c.Refusal)
 	}
-	folders, err := management.WritableFolders(c.Writable, d.Root)
+	folders, err := management.WritableFolders(c.Writable, d.Root, false)
 	must(t, err)
 	var commands []site.Command
 	for _, l := range d.Commands {

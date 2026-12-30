@@ -126,13 +126,14 @@ const PreparedPerSite = 2
 
 // SavePrepared records them and removes the oldest above the limit.
 func (s *Store) SavePrepared(item site.Site, p Prepared) error {
-	if ready, err := s.FilesReady(); err != nil {
+	if err := s.FilesReadyFor(item); err != nil {
 		return err
-	} else if !ready {
-		return s.TooOld(site.FilesUpgrade)
 	}
-	if err := takesFiles(item); err != nil {
+	if err := checkTakesFiles(item); err != nil {
 		return err
+	}
+	if rules, _ := item.FileRules(); !rules.From(p.Origin) {
+		return site.FilesType
 	}
 	if !json.Valid([]byte(p.Report)) || !sha.MatchString(p.Files) {
 		return errors.New("invalid prepared files")

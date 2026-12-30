@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -109,7 +110,8 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil {
 		return err
 	}
-	if !list.HasFolder(c.Folder) {
+	// Without a folder of its own, a Node.js site starts in the project folder.
+	if !list.HasFolder(cmp.Or(c.Folder, ".")) {
 		return site.FolderMissing
 	}
 	var writable []string
@@ -121,6 +123,9 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	}
 	added, err := m.addition(*s, *c)
 	if err != nil {
+		return err
+	}
+	if err = c.TakesVariables(env.Values); err != nil {
 		return err
 	}
 	contents := site.Contents{Mounts: []site.Mount{{Source: app, Target: site.ProjectFolder}}}
@@ -217,6 +222,9 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 
 // versionValues are the variables that a version gets beside those of the site.
 func versionValues(list tree.List, c site.Candidate, writable []string, added site.Addition) ([]string, error) {
+	if c.Tree.Start != "" {
+		return added.Values, nil // It serves its files itself.
+	}
 	addresses, err := list.Visitors(c.Folder, writable)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", site.FoldersAddress, err)
@@ -457,9 +465,9 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 
 // addition is the one place where a version gets more than its code and its
 // writable folders: a read-only file, variables and a temporary folder. These
-// are its PHP settings.
+// are its PHP settings, or the address of a Node.js program.
 func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, err error) {
-	add := phpAddition
+	add := ownAddition
 	if m.tools.additions != nil {
 		add = m.tools.additions
 	}

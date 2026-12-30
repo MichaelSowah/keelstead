@@ -72,6 +72,9 @@ type checkRecord struct {
 	// Again is the tree of the version that was online, if the check used its
 	// files for another image. Name is where those came from.
 	Again string `json:",omitempty"`
+	// Start is the start command that somebody wrote for these files. Without it
+	// they get the one of the site.
+	Start string `json:",omitempty"`
 	Name  string `json:",omitempty"`
 }
 
@@ -284,7 +287,7 @@ func (o *checkOrder) choose(rows []management.WritableFolder) (err error) {
 	if rows == nil {
 		return nil
 	}
-	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder); err != nil {
+	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder, o.site.Type == "node"); err != nil {
 		return folderRefusal(err)
 	}
 	o.rec.View.Writable = []management.WritableFolder{}

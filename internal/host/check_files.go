@@ -432,23 +432,25 @@ func migration(name string) bool {
 // index.php. If there are too many it leaves out the deepest ones, always all
 // of one level.
 func startFolders(list tree.List) *management.StartFolders {
-	return shortest(list.StartFolders(), maxStarts)
+	return shortest(slices.DeleteFunc(list.StartFolders(), func(name string) bool { return site.ValidFolder(name) != nil }), maxStarts)
 }
 
 // projectFolders names the folders in which a site could write.
-func projectFolders(list tree.List) *management.StartFolders {
+func projectFolders(list tree.List, node bool) *management.StartFolders {
 	all := []string{}
 	for _, e := range list.Entries {
 		if e.Kind == tree.Folder && e.Path != "vendor" && !strings.HasPrefix(e.Path, "vendor/") && !inModules(e.Path) {
 			all = append(all, e.Path)
 		}
 	}
+	all = slices.DeleteFunc(all, func(name string) bool {
+		return site.ValidFolder(name) != nil && (!node || site.FoldersFit([]site.Folder{{Path: name}}, "") != nil)
+	})
 	slices.SortStableFunc(all, func(a, b string) int { return cmp.Compare(tree.FolderLevels(a), tree.FolderLevels(b)) })
 	return shortest(all, maxFolders)
 }
 
 func shortest(all []string, limit int) *management.StartFolders {
-	all = slices.DeleteFunc(all, func(name string) bool { return site.ValidFolder(name) != nil })
 	out := management.StartFolders{Folders: all, Levels: site.FolderDepth}
 	if len(all) > limit {
 		out.Levels = tree.FolderLevels(all[limit]) - 1
@@ -480,7 +482,7 @@ func (r *checkRun) compare(list tree.List) {
 		}
 	}
 	if r.site.ID == "" {
-		if v.Folders = projectFolders(list); !r.node() {
+		if v.Folders = projectFolders(list, r.node()); !r.node() {
 			v.Start = startFolders(list)
 		}
 	}

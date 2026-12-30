@@ -4,6 +4,7 @@
 package site
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -207,5 +208,87 @@ func TestNodeConnectionNames(t *testing.T) {
 		if got := len(s.DatabaseVariables(s.Database, c.settings)); got != c.want {
 			t.Errorf("%+v: %d variables", c, got)
 		}
+	}
+}
+
+func TestNodeMemory(t *testing.T) {
+	for limit, want := range map[int64]string{128: "64", 256: "128", 511: "255", 512: "307", 1024: "614", 65536: "39321"} {
+		if got := NodeMemory(limit); got != "--max-old-space-size="+want {
+			t.Error(limit, got)
+		}
+	}
+}
+
+// The site can write in data and .next/cache, and in its uploads.
+func TestTakesVariables(t *testing.T) {
+	v := Candidate{Folder: "api", Tree: Tree{Files: "a", Start: EncodeStart([]string{"node", "main.js"}), Folders: EncodeFolders([]Folder{{Path: "api/data", Kept: true}, {Path: ".next/cache"}})}}
+	for value, want := range map[string]error{
+		"NODE_OPTIONS=":                                       nil,
+		"NODE_OPTIONS=--max-old-space-size=200":               nil,
+		"NODE_OPTIONS=--max-old-space-size=200 -r ./hooks.js": nil,
+		"NODE_OPTIONS=--require ./data/a.js":                  NodeSetting,
+		"NODE_OPTIONS=--import=/uploads/a.mjs":                NodeSetting,
+		"NODE_OPTIONS=--require=/app/.next/cache/a.js":        NodeSetting,
+		"NODE_OPTIONS='--require=./data/a.js'":                NodeSetting,
+		"NODE_OPTIONS=--title app":                            NodeUnclear,
+		"NODE_OPTIONS=--require ./a.js \"":                    NodeUnclear,
+		"NODE_PATH=/app/lib":                                  nil,
+		"NODE_PATH=/app/lib:/app/api/data":                    NodeSetting,
+		"NODE_PATH=data/modules":                              NodeSetting,
+		"NODE_PATH=/app/API/Data/modules":                     NodeSetting,
+		"NODE_COMPILE_CACHE=/tmp/cache":                       nil,
+		"NODE_COMPILE_CACHE=/app/.next/cache/code":            NodeSetting,
+		"NODE_COMPILE_CACHE=/uploads":                         NodeSetting,
+		"PATH=/usr/local/bin:/usr/bin":                        nil,
+		"PATH=/uploads/bin:/usr/bin":                          NodeSetting,
+		"LD_PRELOAD=/usr/lib/libjemalloc.so.2":                nil,
+		"LD_PRELOAD=/usr/lib/a.so /app/api/data/b.so":         NodeSetting,
+		"LD_LIBRARY_PATH=/app/api/../api/data":                NodeSetting,
+		"DATA_DIR=/app/api/data":                              nil,
+		"UPLOADS=/uploads":                                    nil,
+	} {
+		name, _, _ := strings.Cut(value, "=")
+		if err := v.TakesVariables([]string{"A=b", value}); !errors.Is(err, want) || want != nil && !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v, want %v", value, err, want)
+		}
+	}
+	// Without a writable folder only the uploads are left.
+	v.Tree.Folders = "[]"
+	for value, want := range map[string]error{"NODE_OPTIONS=--title app": nil, "NODE_OPTIONS=-r /uploads/a.js": NodeSetting, "NODE_PATH=/uploads": NodeSetting, "NODE_PATH=data": nil} {
+		if err := v.TakesVariables([]string{value}); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", value, err, want)
+		}
+	}
+	// PHP and images have no such rule.
+	v.Tree.Start = ""
+	if err := v.TakesVariables([]string{"NODE_OPTIONS=-r /uploads/a.js"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Only the program of a Node.js site may write in hidden folders.
+func TestHiddenFolders(t *testing.T) {
+	node := Candidate{Tree: Tree{Files: "a", Start: EncodeStart([]string{"node", "server.js"})}}
+	php := Candidate{Folder: "public", Tree: Tree{Files: "a"}}
+	for name, good := range map[string]bool{".next/cache": true, ".next/server/route-cache": true, ".data": true, "a/.b": true, "..a": true,
+		".": false, "..": false, "../a": false, "a/../b": false, "a/.": false, ".git": false, ".GIT/x": false, "a/.git": false, ".next/": false, "/.next": false, ".next//a": false, ".next/ a": false} {
+		list := []Folder{{Path: name}}
+		if err := node.TakesFolders(list); (err == nil) != good || !good && err != FoldersInvalid {
+			t.Errorf("Node.js, %s: %v", name, err)
+		}
+		if err := php.TakesFolders(list); err != FoldersInvalid {
+			t.Errorf("PHP, %s: %v", name, err)
+		}
+	}
+	names := map[string]string{}
+	for _, name := range []string{".next/cache", "next/cache", ".new-a", ".next", "ready", ".ready", "a/.b", "a/b"} {
+		at := Folder{Path: name}.Name()
+		if strings.HasPrefix(at, ".") || strings.Contains(at, "/") || at == "+ready" || at == "+empty" || names[at] != "" {
+			t.Errorf("%s is %s on the disk, like %q", name, at, names[at])
+		}
+		names[at] = name
+	}
+	if at := (Folder{Path: "bootstrap/cache"}).Name(); at != "bootstrap+cache" {
+		t.Error("moved a folder that sites have already", at)
 	}
 }

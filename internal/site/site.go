@@ -290,6 +290,18 @@ func (s Site) MemoryLimit() int64 {
 	}
 	return s.MemoryMiB
 }
+
+// nodeFilesMemory is for a new Node.js site from files. Node.js itself takes a
+// good part of the default.
+const nodeFilesMemory = 512
+
+// CopyMemory is what a new staging copy of this site gets.
+func (s Site) CopyMemory() int64 {
+	if s.Type == "node" && s.Active.FromFiles() {
+		return nodeFilesMemory
+	}
+	return defaultMemory
+}
 func (s Site) ValidateMemory(n int64) error {
 	if s.Direct() || n < 128 || n > 65536 || s.Type == "php" && n < 256 {
 		return errors.New("memory requires 128–65536 MiB for container sites, at least 256 for PHP")

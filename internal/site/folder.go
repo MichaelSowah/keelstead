@@ -6,10 +6,21 @@ package site
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var folderPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,7}$`)
+
+// buildPath also takes hidden folders such as .next/cache.
+var buildPath = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}){0,7}$`)
+
+// validBuildFolder checks a folder that a program writes in and nobody serves.
+func validBuildFolder(value string) bool {
+	return len(value) <= 200 && buildPath.MatchString(value) && !slices.ContainsFunc(strings.Split(value, "/"), func(part string) bool {
+		return part == "." || part == ".." || strings.EqualFold(part, ".git")
+	})
+}
 
 // FolderDepth is the number of levels ValidFolder accepts. Routes contain
 // one lookup pattern per level.

@@ -115,7 +115,7 @@ func (m SiteManager) codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
+	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name, Start: c.Tree.StartLine()}
 	for _, p := range append(m.phpImages(), m.nodeImages()...) {
 		if p.Image == c.Image {
 			code.PHP, code.Node = p.PHP, p.Node
@@ -367,6 +367,8 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, e
 			}
+			// The first version of a copy is compared with production.
+			p.StartChange = management.NewStart(owner.Active.Tree.StartLine(), f.tree.StartLine())
 			next.Image, next.Tree = f.image.Image, f.tree
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 			_, in.Digest, _ = strings.Cut(next.Image, "@")
@@ -418,6 +420,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, e
 			}
+			p.StartChange = management.NewStart(s.Active.Tree.StartLine(), f.tree.StartLine())
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 		}

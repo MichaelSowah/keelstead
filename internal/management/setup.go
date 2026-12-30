@@ -59,6 +59,8 @@ type Setup struct {
 	// an image: its record says which PHP image they need and where they are from.
 	Prepared string           `json:"preparedId,omitempty"`
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
+	// Start is the start command of a Node.js site.
+	Start string `json:"startCommand,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -80,6 +82,11 @@ var badSetup = SetupError{Code: "invalid"}
 
 func (s Setup) Spec() site.Spec {
 	return site.Spec{Type: s.Type, Domain: s.Domain, Port: s.Port, Health: s.Health}
+}
+
+// ConnectionNames are the variables that the new site gets with its database.
+func (s Setup) ConnectionNames(set map[string]site.Setting) []string {
+	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node"}.ConnectionNames(s.DatabaseEngine, set)
 }
 
 // Serving is where the application answers.
@@ -119,8 +126,39 @@ func (s Setup) validCode() SetupError {
 	return s.validFolders(*s.Folder)
 }
 
+// FieldStart names the start command in a refusal.
+const FieldStart = "startCommand"
+
+// validStart asks for a start command exactly where a site needs one.
+func (s Setup) validStart() SetupError {
+	if s.Type != "node" || s.Prepared == "" {
+		if s.Start != "" {
+			return badSetup
+		}
+		return SetupError{}
+	}
+	if s.Start == "" {
+		return SetupError{Code: string(site.StartRequired), Field: FieldStart}
+	}
+	if _, err := site.ParseStart(s.Start); err != nil {
+		return SetupError{Code: startCode(err), Field: FieldStart}
+	}
+	return SetupError{}
+}
+
+func startCode(err error) string {
+	var code site.StartError
+	if errors.As(err, &code) {
+		return string(code)
+	}
+	return badSetup.Code
+}
+
 func (s Setup) validFolders(root string) SetupError {
-	_, err := WritableFolders(s.Writable, root)
+	return foldersError(WritableFolders(s.Writable, root, s.Type == "node"))
+}
+
+func foldersError(_ []site.Folder, err error) SetupError {
 	var code site.FoldersError
 	if errors.As(err, &code) {
 		return SetupError{Code: string(code), Field: FieldWritable}
@@ -135,7 +173,7 @@ func (s Setup) validFolders(root string) SetupError {
 func (s Setup) Valid() SetupError {
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php", !laravel && s.Preset != GenericPHP,
+	case s.Type != "php" && s.Type != "node", s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type == "node" && s.Preset != "",
 		s.Spec().Validate() != nil, !s.validAddress(),
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
@@ -146,6 +184,9 @@ func (s Setup) Valid() SetupError {
 		return badSetup
 	}
 	if bad := s.validCode(); bad.Code != "" {
+		return bad
+	}
+	if bad := s.validStart(); bad.Code != "" {
 		return bad
 	}
 	if bad := s.validDatabase(); bad.Code != "" {
@@ -161,7 +202,7 @@ func (s Setup) Valid() SetupError {
 	if s.Migrate || migration {
 		// Migrations only ever change the database Keelstead creates.
 		for _, v := range s.Variables {
-			if s.Spec().ConnectionNames(s.DatabaseEngine, map[string]site.Setting{v.Name: {}}) == nil {
+			if s.ConnectionNames(map[string]site.Setting{v.Name: {}}) == nil {
 				return SetupError{Code: "migration_target", Variable: v.Name}
 			}
 		}
@@ -209,7 +250,11 @@ func (s Setup) again() SetupError {
 	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
 		return badSetup
 	}
-	if bad := s.validFolders(""); bad.Code != "" {
+	if _, err := site.ParseStart(s.Start); s.Start != "" && (s.Prepared == "" || err != nil) {
+		return SetupError{Code: startCode(err), Field: FieldStart}
+	}
+	// The agent knows the type of the site, and which folders it can have.
+	if bad := foldersError(WritableFolders(s.Writable, "", true)); bad.Code != "" {
 		return bad
 	}
 	return s.values()
@@ -249,6 +294,8 @@ func (s Setup) values() SetupError {
 			return SetupError{Code: "setting_conflict", Variable: v.Name}
 		case site.Reserved(v.Name):
 			return SetupError{Code: "managed_setting", Variable: v.Name}
+		case s.Start != "" && (site.Candidate{Tree: site.Tree{Files: "new", Start: s.Start}}).Reserves(v.Name):
+			return SetupError{Code: string(site.FilesSetting), Variable: v.Name}
 		case s.Folder != nil && *s.Folder != "" && site.ServerVariable(v.Name):
 			return SetupError{Code: string(site.FolderSetting), Variable: v.Name}
 		}
@@ -342,6 +389,9 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	if files && s.Prepared == "" {
 		return nil, badSetup
 	}
+	if take("startCommand") && s.Start == "" {
+		return nil, SetupError{Code: string(site.StartRequired), Field: FieldStart}
+	}
 	if take("writableFolders") {
 		var ok bool
 		if s.Writable, ok = parseFolders(raw, FieldWritable); !ok {
@@ -352,7 +402,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Serving() == (site.Serving{}) {
+		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()
@@ -375,7 +425,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 			s.Commands = &set
 		}
 	}
-	if !files && !take("image", "digest") || !take("type", "preset", "access", name, "port", "healthPath", "folder", "memoryMiB",
+	if !files && !take("image", "digest") || s.Type != "node" && !take("preset") || !take("type", "access", name, "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup
 	}

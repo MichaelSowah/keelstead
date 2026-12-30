@@ -137,7 +137,14 @@ type Folder struct {
 
 // Name is the folder on the disk. A path has no plus sign, so two paths never
 // share a name, and none lies inside another even if the list changes later.
-func (f Folder) Name() string { return strings.ReplaceAll(f.Path, "/", "+") }
+// No name starts with a dot, because the drafts beside these folders do.
+func (f Folder) Name() string {
+	name := strings.ReplaceAll(f.Path, "/", "+")
+	if strings.HasPrefix(name, ".") {
+		return "+" + name
+	}
+	return name
+}
 
 // Target is where the containers see it.
 func (f Folder) Target() string { return path.Join(ProjectFolder, f.Path) }
@@ -255,12 +262,30 @@ func inside(name, folder string) bool {
 // folder inside another one would let a site replace part of its path with a
 // link. Names that differ only in capital letters count as equal.
 func ValidFolders(list []Folder, root string) error {
+	return validFolders(list, root, func(name string) bool { return ValidFolder(name) == nil })
+}
+
+// FoldersFit also takes hidden folders such as .next/cache. That is the rule of a
+// version with a start command, whose program serves the files itself. The
+// inventory and backups ask only this, because a version has passed its own rule.
+func FoldersFit(list []Folder, root string) error { return validFolders(list, root, validBuildFolder) }
+
+// Served is the root folder that visitors see. Those of a version with a start
+// command see only what its program answers.
+func (c Candidate) Served() string {
+	if c.Tree.Start != "" {
+		return ""
+	}
+	return c.Folder
+}
+
+func validFolders(list []Folder, root string, valid func(string) bool) error {
 	if len(list) > WritableFolders {
 		return FoldersMany
 	}
 	for i, f := range list {
 		name := strings.ToLower(f.Path)
-		if f.Path == "." || ValidFolder(f.Path) != nil {
+		if f.Path == "." || !valid(f.Path) {
 			return FoldersInvalid
 		}
 		if inside(name, "vendor") {
@@ -318,7 +343,7 @@ func (c Candidate) TakesFolders(list []Folder) error {
 	if err != nil {
 		return err
 	}
-	if err = ValidFolders(list, ""); err != nil {
+	if err = FoldersFit(list, c.Served()); err != nil {
 		return err
 	}
 	return ValidStartFolders(list, words, c.WorkDir())
@@ -423,6 +448,8 @@ const (
 	PHPUpgrade   FilesError = "php_upgrade"
 	PHPImage     FilesError = "php_image"
 	NodeUpgrade  FilesError = "node_upgrade"
+	NodeSetting  FilesError = "node_setting"
+	NodeUnclear  FilesError = "node_setting_unclear"
 )
 
 func (e FilesError) Error() string {
@@ -441,6 +468,10 @@ func (e FilesError) Error() string {
 		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
 	case NodeUpgrade:
 		return "this Node.js site needs inventory schema 36"
+	case NodeSetting:
+		return "this variable makes Node.js load code from a folder that the site can write; choose another place or remove it"
+	case NodeUnclear:
+		return "with writable folders, write options for Node.js as --name=value, for example --max-old-space-size=300"
 	case PHPImage:
 		return "the image of this site sets PHP; only a site from files on one of Keelstead's PHP images has these settings"
 	case FilesSetting:

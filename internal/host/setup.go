@@ -144,10 +144,10 @@ func setupNames(f management.Setup) (supplied, left []string) {
 		}
 	}
 	if f.Database {
-		if names := f.Spec().ConnectionNames(f.DatabaseEngine, set); names != nil {
+		if names := f.ConnectionNames(set); names != nil {
 			supplied = append(supplied, names...)
 		} else {
-			left = append(left, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
+			left = append(left, f.ConnectionNames(nil)...)
 		}
 	}
 	return
@@ -403,7 +403,7 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 	}
 	_, digest, _ := strings.Cut(w.Image, "@")
 	f.Image, f.Digest, f.Folder = w.Image, digest, &w.Folder
-	f.Prepared, f.Writable, f.Tree = "", nil, nil
+	f.Prepared, f.Writable, f.Tree, f.Start = "", nil, nil, ""
 	if w.FromFiles() {
 		folders, e := w.WritableFolders()
 		if e != nil {
@@ -411,6 +411,7 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 		}
 		files := w.Tree.Choice()
 		f.Writable, f.Tree = management.FolderRows(folders), &files
+		f.Start = files.StartLine()
 	}
 	next, e := replan(c, f, w.Image)
 	return next, f, e == nil, e
@@ -925,8 +926,11 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 }
 
 // driver looks for pdo_mysql in the image before there is any database. Only a
-// clear yes counts.
+// clear yes counts. The clients of Node.js are packages of the project.
 func (x setupRun) driver(ctx context.Context, s site.Site) error {
+	if s.Type == "node" {
+		return nil
+	}
 	token := uuid.NewString()
 	sum := sha256.Sum256([]byte(token))
 	out := reply{want: hex.EncodeToString(sum[:])}
@@ -945,7 +949,8 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 		return s.Active, nil
 	}
 	image, _ := site.ParseImage(x.form.Image)
-	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true, Tree: x.form.candidate(x.image).Tree, Saved: x.form.Tree != nil}, 0, "")
+	next := x.form.candidate(x.image)
+	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: next.Folder, Label: image.Tag, Names: true, Tree: next.Tree, Saved: x.form.Tree != nil}, 0, "")
 }
 
 func (x setupRun) migrate(ctx context.Context, s site.Site) error {

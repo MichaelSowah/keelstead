@@ -98,7 +98,7 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	folder := func(kind string) func(string) error {
 		return func(path string) error {
 			in.Writable = append(in.Writable, management.WritableFolder{Path: path, Kind: kind})
-			_, err := management.WritableFolders(in.Writable, "")
+			_, err := management.WritableFolders(in.Writable, "", true) // The site decides about hidden ones.
 			return err
 		}
 	}

@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -81,7 +82,7 @@ func (r *checkRun) inspect(ctx context.Context, files fs.FS, list tree.List) err
 	r.notice("writable_code", b.Writes(folders))
 	if words != nil {
 		v.Command = site.CommandLine(words)
-		if err := r.starts(b, list, words, dir, folders); err != nil {
+		if err := startsFrom(b, list, words, dir, folders); err != nil {
 			return err
 		}
 	}
@@ -99,9 +100,9 @@ func (r *checkRun) inspect(ctx context.Context, files fs.FS, list tree.List) err
 	return refusal
 }
 
-// starts looks for what the start command loads, and for the packages that these
+// startsFrom looks for what the start command loads, and for the packages that these
 // files ask for. The site must not be able to change them.
-func (r *checkRun) starts(b *nodebuild.Build, list tree.List, words []string, dir string, folders []string) error {
+func startsFrom(b *nodebuild.Build, list tree.List, words []string, dir string, folders []string) error {
 	// What is unclear matters only beside writable folders, see below.
 	loaded, _ := site.StartFiles(words, path.Join(site.ProjectFolder, dir))
 	var files, missing []string
@@ -149,6 +150,41 @@ func (r *checkRun) starts(b *nodebuild.Build, list tree.List, words []string, di
 	return refusal
 }
 
+// startFits looks again at the start command of a version, right before it is
+// used: the command and the writable folders can be others than in the check.
+func (m SiteManager) startFits(files, start, dir string, folders []string) error {
+	words, err := site.Tree{Start: start}.StartWords()
+	if err != nil {
+		return folderRefusal(err)
+	}
+	b, list, done, err := m.openBuild(files)
+	if err != nil {
+		return errors.Join(agent.Refusal("prepared_changed"), err)
+	}
+	defer done()
+	var refusal *management.CheckRefusal
+	if err = startsFrom(b, list, words, dir, folders); errors.As(err, &refusal) {
+		return errors.Join(agent.Refusal(refusal.Code), err)
+	}
+	return err
+}
+
+func (m SiteManager) openBuild(files string) (*nodebuild.Build, tree.List, func() error, error) {
+	list, err := tree.Read(m.host.treeRoot(), files)
+	if err != nil {
+		return nil, list, nil, err
+	}
+	app, err := tree.Dir(m.host.treeRoot(), files)
+	if err != nil {
+		return nil, list, nil, err
+	}
+	root, err := os.OpenRoot(app)
+	if err != nil {
+		return nil, list, nil, err
+	}
+	return nodebuild.New(root.FS(), list), list, root.Close, nil
+}
+
 // inspectTree is inspect for files that are published already.
 func (r *checkRun) inspectTree(ctx context.Context, name string, list tree.List) error {
 	if !r.node() {
@@ -176,7 +212,9 @@ func (o *checkOrder) startWords(line string) (err error) {
 		return nil
 	}
 	if line != "" {
-		o.start, err = site.ParseStart(line)
+		if o.start, err = site.ParseStart(line); err == nil {
+			o.rec.Start = site.EncodeStart(o.start)
+		}
 		return folderRefusal(err)
 	}
 	if o.site.Active.FromFiles() {

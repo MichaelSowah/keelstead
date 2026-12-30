@@ -68,6 +68,12 @@ func (d crashEngine) Binding(ctx context.Context, s site.Site) (uint16, error) {
 	d.at.hit()
 	return d.candidateEngine.Binding(ctx, s)
 }
+func (d crashEngine) Runtime(ctx context.Context, s site.Site) (string, error) {
+	if s.Type == "node" {
+		return node26, nil
+	}
+	return d.candidateEngine.Runtime(ctx, s)
+}
 func (d crashEngine) Remove(ctx context.Context, s site.Site) error {
 	d.at.hit()
 	err := d.candidateEngine.Remove(ctx, s)
@@ -155,8 +161,12 @@ func updateCrashChild(t *testing.T, root string) {
 	if os.Getenv("KS_FILES") != "" {
 		ownFolders(t)
 		m.tools.images = func() []engine.OwnImage { at.hit(); return labImages() }
-		m.tools.additions = func(site.Site, site.Candidate) (site.Addition, error) {
+		m.tools.nodeImages = func() []engine.OwnImage { at.hit(); return labNodeImages() }
+		m.tools.additions = func(s site.Site, c site.Candidate) (site.Addition, error) {
 			at.hit()
+			if s.Type == "node" {
+				return ownAddition(s, c)
+			}
 			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
 		}
 		m.connect = func() (candidateEngine, error) {
@@ -201,6 +211,24 @@ func TestDeployFilesCrash(t *testing.T) {
 		row := crashUpdate(t, x.SiteManager, x.docker.testDocker, x.first, n, management.Selection{Prepared: c.ID, Backup: true}, x.first.Active.Image)
 		now := x.now()
 		if want := x.prepared(t)[0].Files; now.Active.Tree.Files != want || now.Active.Tree.Commands != x.first.Active.Tree.Commands {
+			t.Fatalf("%+v", now.Active)
+		}
+		return row
+	})
+}
+
+// And for a Node.js site that gets another start command. An interrupted version
+// never leaves the command of one beside the files of the other.
+func TestDeployNodeCrash(t *testing.T) {
+	ownFolders(t)
+	crashes(t, 50, func(t *testing.T, n int) string {
+		x := newNodeDeployLab(t)
+		x.sql(t, "UPDATE candidates SET container_id='container'")
+		x.first = x.now()
+		c := x.nodeZip(t, build("two", nil), management.CheckInput{Start: "node worker.js"})
+		row := crashUpdate(t, x.SiteManager, x.docker.testDocker, x.first, n, management.Selection{Prepared: c.ID, Backup: true}, x.first.Active.Image)
+		now := x.now()
+		if want := x.prepared(t)[0].Files; now.Active.Tree.Files != want || now.Active.Tree.StartLine() != "node worker.js" || now.Active.Tree.Folders != x.first.Active.Tree.Folders {
 			t.Fatalf("%+v", now.Active)
 		}
 		return row
