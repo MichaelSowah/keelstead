@@ -295,6 +295,19 @@ func TestSetupNodeFromFiles(t *testing.T) {
 	}
 }
 
+// Below schema 36 a new site gets no database names that Node.js clients read.
+func TestSetupNodeImageNeedsSchema36(t *testing.T) {
+	for schema, want := range map[int]error{35: site.NodeUpgrade, 36: nil} {
+		x, id := setupHostLab(t, schema), uuid.NewString()
+		form := &management.Setup{Environment: id, Type: "node", Access: "public", Domain: "shop.test", Port: 3000, Health: "/", Memory: 256,
+			Image: stageRepo + "@" + updateDigest, Database: true, DatabaseEngine: site.PostgreSQL, Daily: "02:00"}
+		_, _, err := x.ManagementDeployment(t.Context(), id, "setup", management.Selection{Draft: uuid.NewString(), Setup: form})
+		if !errors.Is(err, want) || want == nil && err != nil {
+			t.Errorf("%d: %v", schema, err)
+		}
+	}
+}
+
 func TestSetupNodeRefusals(t *testing.T) {
 	x := newNodeCheckLab(t)
 	refused := func(name, code string, change func(*management.Setup)) {
@@ -420,5 +433,50 @@ func TestNodeSettingsKeepTheFiles(t *testing.T) {
 	}
 	if c = online(management.CheckInput{Start: "node gone.js"}); c.State != "failed" || c.Refusal.Code != string(site.StartMissing) {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// The command is the same, but it starts another file.
+func TestNodeStagingFolderNeedsThePassword(t *testing.T) {
+	x := newNodeDeployLab(t)
+	c := x.nodeZip(t, build("two", map[string]string{"api/server.js": ""}), management.CheckInput{})
+	if out := x.update(t, management.Selection{Prepared: c.ID}); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	st := x.staged(t)
+	_, digest, _ := strings.Cut(x.now().Active.Image, "@")
+	st = applyDeployment(t, x.SiteManager, st, "stage-launch", management.Selection{Digest: digest})
+	st = applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	p, _, err := x.ManagementDeployment(t.Context(), st.ID, "stage-root", management.Selection{Folder: choose("api")})
+	must(t, err)
+	if want := (management.StartChange{Current: "node server.js in /app", Next: "node server.js in /app/api"}); p.StartChange == nil || *p.StartChange != want || !slices.Equal(management.Requires(p), []string{"password"}) {
+		t.Fatalf("%+v %+v", p.StartChange, p)
+	}
+	st = applyDeployment(t, x.SiteManager, st, "stage-root", management.Selection{Folder: choose("api")})
+	applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	p, _, err = x.ManagementDeployment(t.Context(), x.now().ID, "stage-promote", management.Selection{})
+	must(t, err)
+	if p.StartChange == nil || p.StartChange.Next != "node server.js in /app/api" {
+		t.Fatalf("%+v", p.StartChange)
+	}
+}
+
+// The data of a hidden folder can go like that of any other.
+func TestNodeHiddenFolderDeleted(t *testing.T) {
+	x := newNodeDeployLab(t)
+	applyDeployment(t, x.SiteManager, x.now(), management.SaveFolders, management.Selection{Folders: []management.WritableFolder{}})
+	for _, text := range []string{"two", "three"} {
+		c := x.nodeZip(t, build(text, nil), management.CheckInput{Writable: []management.WritableFolder{}})
+		if out := x.update(t, management.Selection{Prepared: c.ID}); out.State != agent.Success {
+			t.Fatal(out)
+		}
+	}
+	data := filepath.Join(x.host.sites, x.now().ID, x.now().ID, keptFolders, site.Folder{Path: ".data"}.Name())
+	if _, err := os.Stat(data); err != nil {
+		t.Fatal(err)
+	}
+	applyDeployment(t, x.SiteManager, x.now(), management.DeleteFolder, management.Selection{Path: ".data"})
+	if _, err := os.Stat(data); !os.IsNotExist(err) {
+		t.Fatal("still there", err)
 	}
 }

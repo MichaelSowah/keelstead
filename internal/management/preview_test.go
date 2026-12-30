@@ -235,3 +235,14 @@ func TestPreviewPaths(t *testing.T) {
 		t.Error(w.Code, w.Body.String())
 	}
 }
+
+// A code that is not in the list of answers reaches the page as a server that
+// does not answer.
+func TestNodeRefusalsReachThePage(t *testing.T) {
+	for _, code := range []string{"packages_missing", "wrong_platform", "no_node_image", "node_upgrade", "files_type", "start_invalid", "start_shell", "start_package", "start_required", "start_missing", "start_address", "writable_modules", "writable_start", "writable_unclear"} {
+		w := setupPost("environments/setup/preview", "", setupForm(nil), func(*Request) Response { return Response{Code: code} })
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Error(code, w.Code, w.Body.String())
+		}
+	}
+}

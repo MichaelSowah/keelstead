@@ -70,6 +70,11 @@ test('the page of CI takes every path that the server writes, and refuses the re
   assert.match(html, /PACK \.output\/ \+ pages\/\[id\]\.js/)
   assert.doesNotMatch(html, /Enter a relative path/)
   assert.match(await setup({ kind: 'files', pack: ['../x'], previewWorkflow }), /Enter a relative path/)
+  const many = (n) => setup({ kind: 'files', pack: Array.from({ length: n }, (_, i) => 'f' + i), previewWorkflow })
+  assert.match(await many(200), /PACK f0/)
+  const over = await many(201)
+  assert.match(over, /up to 200 paths/)
+  assert.doesNotMatch(over, /PACK f0/)
 })
 test('the switch of CI names what cannot be undone, and a copy without a backup', async () => {
   assert.match(await setup(), /A migration of a MySQL database cannot be undone/)

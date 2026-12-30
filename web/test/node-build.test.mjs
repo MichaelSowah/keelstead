@@ -46,3 +46,23 @@ test('a Node form that was left comes back with its command, but without values'
   assert.deepEqual([again.type,again.source,again.startCommand,again.customStart,again.version,again.port],[5,'files','node server.js',true,'24',3000])
   assert.deepEqual(again.vars,[{name:'API_KEY',value:''}])
 })
+test('another type of site takes nothing with it from the one before',()=>{
+  const line=(text)=>({text,limit:5})
+  const f=siteDraft('')
+  selectType(f,'PHP')
+  Object.assign(f,{customPreset:true,customRoot:true,customHealth:true,customCommands:true,preset:'Laravel',health:'/up',
+    commandSet:{fileCommands:[line('php artisan package:discover')],migration:line('php artisan migrate --force'),commands:[]},savedFileCommands:[line('php a')]})
+  selectType(f,'Node.js')
+  Object.assign(f,{file:'api.zip',folders:[],startCommand:'node server.js'})
+  assert.deepEqual([f.customPreset,f.customRoot,f.customHealth,f.customCommands,f.health,f.savedFileCommands],[false,false,false,false,'/health',undefined])
+  assert.equal(setupRequest(f,'check').commandSet,undefined)
+  Object.assign(f,{customFolders:true,customVersion:true})
+  selectType(f,'PHP')
+  assert.deepEqual([f.customFolders,f.customVersion],[false,false])
+})
+test('a start command that the server saves is no mistake on the page',()=>{
+  for(const text of ["node server.js --origin='https://a.test/?x=1&y=2'",'node server.js "a;b"','node server.js a\\&b'])
+    assert.equal(nodeCommandError(text),'',text)
+  for(const text of ['node a.js; node b.js','node a.js > log','node a.js $PORT',"node 'a.js' && node b.js"])
+    assert.equal(nodeCommandError(text),directProgram,text)
+})

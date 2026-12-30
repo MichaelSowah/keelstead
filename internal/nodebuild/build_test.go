@@ -5,10 +5,12 @@ package nodebuild
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -227,6 +229,32 @@ func TestForeign(t *testing.T) {
 			t.Errorf("%s: %+v %v", name, got, err)
 		}
 	}
+}
+
+// A package can have thousands of compiled files beside one large package.json.
+func TestForeignReadsAPackageOnce(t *testing.T) {
+	files := map[string]string{"node_modules/a/package.json": `{"os":["linux"]}`}
+	for i := range 50 {
+		files["node_modules/a/"+strconv.Itoa(i)+".node"] = "x"
+	}
+	b := project(files)
+	counted := &countingFS{FS: b.files}
+	b.files = counted
+	if _, err := b.Foreign(t.Context(), Server{Arch: "arm64", ABI: "147"}); err != nil || counted.manifests != 1 {
+		t.Fatal(counted.manifests, err)
+	}
+}
+
+type countingFS struct {
+	fs.FS
+	manifests int
+}
+
+func (c *countingFS) Open(name string) (fs.File, error) {
+	if path.Base(name) == "package.json" {
+		c.manifests++
+	}
+	return c.FS.Open(name)
 }
 
 // Real builds are not part of the repository. With KS_NODE_BUILDS the test

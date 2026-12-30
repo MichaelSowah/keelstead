@@ -393,8 +393,8 @@ def check(path):
         raise Refused("expected %s %s" % (NAME, ", ".join(VERSIONS)))
     for entry in entries:
         compare(Registry(entry["image"].partition("@")[0]), entry)
-    lines = ["Checked. For %s in internal/engine/images.go, each with the Support that is there:" % OWN["list"], ""]
-    lines += ['\t{%s: "%s", Image: "%s", Version: "%s", Built: "%s", Support: },' % (OWN["field"], e[KIND], e["image"], e["version"], e["built"]) for e in entries]
+    lines = ["Checked. For %s in internal/engine/images.go, each with the %s that is there:" % (OWN["list"], "Support" if KIND == "php" else "Support and ABI"), ""]
+    lines += ['\t{%s: "%s", Image: "%s", Version: "%s", Built: "%s", Support: %s},' % (OWN["field"], e[KIND], e["image"], e["version"], e["built"], "" if KIND == "php" else ", ABI: ") for e in entries]
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

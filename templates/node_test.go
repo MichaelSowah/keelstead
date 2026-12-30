@@ -108,7 +108,11 @@ func TestNodeBuildStep(t *testing.T) {
 		dir, bin := t.TempDir(), t.TempDir()
 		for name, text := range files {
 			path := filepath.Join(dir, name)
-			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0755), os.WriteFile(path, []byte(text), 0644)); err != nil {
+			write := func() error { return os.WriteFile(path, []byte(text), 0644) }
+			if target, link := strings.CutPrefix(text, "-> "); link {
+				write = func() error { return os.Symlink(target, path) }
+			}
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0755), write()); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -221,6 +225,8 @@ esac`)
 		{"a missing folder", "dist\nbuild", "", project(nil), "::error::The build has no build.", 3},
 		{"Yarn without node_modules", "src\nnode_modules", "", project(map[string]string{"package.json": "{}", "package-lock.json": "", "yarn.lock": "__metadata:\n", ".pnp.cjs": "x"}), "nodeLinker: node-modules", 1},
 		{"a folder outside", "dist\n../x", "", project(nil), "::error::PACK names ../x.", 3},
+		{"a link that leaves the project", "dist\nout/", "", project(map[string]string{"out": "-> ../.."}), "::error::PACK names out/, a link that leaves", 3},
+		{"a folder behind such a link", "out/bin", "", project(map[string]string{"out": "-> /usr"}), "::error::PACK names out/bin, a link that leaves", 3},
 		{"no list", "\n", "", project(nil), "::error::PACK is empty.", 3},
 	} {
 		if _, ran, said, err := build(t, c.files, c.pack, c.fail); err == nil || !strings.Contains(said, c.says) || len(ran) != c.ran {

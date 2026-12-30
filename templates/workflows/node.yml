@@ -113,6 +113,7 @@ jobs:
             # Plug'n'Play leaves the packages in a cache that the server does not have.
             [[ $name != node_modules* || -e ./$name || ! -f .pnp.cjs ]] || fail "Yarn made no node_modules folder. Add the line nodeLinker: node-modules to .yarnrc.yml, run yarn install and commit both files."
             [[ -e ./$name ]] || fail "The build has no $name. Correct PACK at the top of this file."
+            [[ $(realpath "./$name")/ == "$(pwd -P)"/* ]] || fail "PACK names $name, a link that leaves $APP_DIR."
           done
           # The site gets no packages for development.
           if printf '%s\n' "${pack[@]}" | grep -Eq '^node_modules/?$'; then

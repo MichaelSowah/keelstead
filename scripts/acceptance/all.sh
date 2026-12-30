@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Every lab of a release, with its packaged programs, in disposable offline
-# guests. Nothing is downloaded. The labs named source, files, composer and
-# folders build their programs from this folder, so check out the commit of the
+# guests. Nothing is downloaded. The labs named source, files, composer, folders
+# and node build their programs from this folder, so check out the commit of the
 # package first.
 #   ARCH             arm64 unless set. amd64 needs a native host and a
 #                    GUEST_IMAGE that already contains nftables
@@ -20,6 +20,9 @@
 #   PHP_IMAGES       the name of the local images of packaging/php, tags 8.4,
 #                    8.5 and 8.6, for files, composer and folders, if not
 #                    localhost/keelstead-php
+#   NODE_DRIVER, NODE_NEXT
+#                    as in node/lab.sh
+#   NODE_IMAGES      the same, if not the local images of packaging/node
 #   FILES_PACKAGE=1  after the PHP images are published: the labs named files
 #                    take the programs of the package and the published images
 #                    in PHP_ARCHIVES, as in files/lab.sh. Without it they build
@@ -33,9 +36,9 @@
 # before the first lab.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${LOGS:?}"
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${NODE_DRIVER:?}" "${NODE_NEXT:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
-export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR NODE_DRIVER NODE_NEXT
 php=${PHP_IMAGES:-localhost/keelstead-php}
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
@@ -59,13 +62,14 @@ labs=(
   'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
   'files files.py away live' 'files files.py away plain' 'files files.py answers'
   'files pushes.py steps' 'files pushes.py kill 0' 'files pushes.py kill 1' 'files pushes.py kill 2' 'files pushes.py kill 3' 'files pushes.py copy 0'
+  'node TestNodeDocker'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=35 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=36 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
@@ -73,6 +77,7 @@ one(){ # number of the lab
   files) PHP_IMAGES="$php" bash scripts/acceptance/files/lab.sh "$part" ;;
   composer) PHP_IMAGE=$php:8.5 LAB_NAME=keelstead-composer-$$ bash scripts/acceptance/composer/lab.sh "$part" ;;
   folders) PHP_IMAGES="$php:8.4 $php:8.5 $php:8.6" LAB_NAME=keelstead-folders-$$ bash scripts/acceptance/folders/lab.sh ;;
+  node) LAB_NAME=keelstead-node-$$ bash scripts/acceptance/node/lab.sh ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
@@ -83,10 +88,10 @@ one(){ # number of the lab
 }
 if [[ ${1:-} = --one ]]; then one "$2"; exit; fi
 missing=
-for f in "$PKG" "$V042" "$V043" "$LAB_CADDY" "$COMPOSER_PHAR" "$IMAGES" "$MYSQL_IMAGES" "$MYSQL_DEBS" ${NFT_DEB:+"$NFT_DEB"}; do
+for f in "$PKG" "$V042" "$V043" "$LAB_CADDY" "$COMPOSER_PHAR" "$IMAGES" "$MYSQL_IMAGES" "$MYSQL_DEBS" "$NODE_DRIVER" "$NODE_NEXT" ${NFT_DEB:+"$NFT_DEB"}; do
   [[ -e $f ]] || { echo "missing: $f" >&2; missing=1; }
 done
-for i in "$php:8.4" "$php:8.5" "$php:8.6" "${APP_IMAGE:-localhost/ks-setup:one}" "${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}"; do
+for i in "$php:8.4" "$php:8.5" "$php:8.6" ${NODE_IMAGES-localhost/keelstead-node:24 localhost/keelstead-node:26} "${APP_IMAGE:-localhost/ks-setup:one}" "${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}"; do
   podman image exists "$i" || { echo "missing image: $i" >&2; missing=1; }
 done
 if [[ ${FILES_PACKAGE:-} = 1 ]]; then

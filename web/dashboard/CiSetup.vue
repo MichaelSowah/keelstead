@@ -42,7 +42,7 @@ watch(()=>props.model.pack, paths=>{packing.value=paths?.join('\n') || ''},{imme
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
 const pathError=computed(()=>props.model.pack && (!paths.value.length ||
   !paths.value.every(packPath))
-  ? 'Enter a relative path inside the project on each line.' : '')
+  ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
 const form = computed(() => {
   const base=ciForm(props.model,place.value)
   if (!props.model.pack) return base

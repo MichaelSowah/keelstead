@@ -260,7 +260,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (typeof backup === 'boolean') plan.backup = backup
     // The same set of commands with the same choice. Another one is shown anew.
     plan.omitted = Array.isArray(omit) ? { set, omit } : null
-    plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, kept: () => ({ serving: plan.serving, backup: plan.backup,
+    plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, current: () => plan.a.project.startCommand, kept: () => ({ serving: plan.serving, backup: plan.backup,
       ...(plan.commands ? { set: plan.set, omit: omitted(plan.commands) } : plan.omitted) }) })
     plan.project.addVariables = (names) => s.projects.addVariables(a, names)
     void s.projects.load()
@@ -319,6 +319,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   // them changed since, the same files are checked again first. Only then is
   // there anything to wait for: a second click must find the first one busy.
   async function fits(plan) {
+    if (plan.project.gone()) return void (plan.error = 'Choose the ZIP again to use another start command or version.')
     flow.busy = true
     try { await plan.project.check() } finally { flow.busy = false }
     return flow.plan === plan && !!plan.project.result
@@ -395,7 +396,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
         // Nothing runs that this form does not show.
         { check(x) {
-          if (files && x.startChange && x.startChange.next !== files.startCommand) return false
+          if (files && !plan.project.starts(x.startChange)) return false
           const same = (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set)
           if (same && repeats(listed, x.commands || [])) throw new Failure(409, 'commands_finished')
           return same

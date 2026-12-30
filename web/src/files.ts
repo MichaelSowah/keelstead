@@ -69,6 +69,12 @@ export function startRow(p: any): [string, string][] {
   return [['Start command', [asText(current), asText(next)].filter(Boolean).join(' → ')]]
 }
 
+// What a review replaces: the files with their command, or an image. Versions
+// from files have the same image, so its digest cannot tell them apart.
+export const codeRows = (p: any, image: string): any[] => [...(validCode(p.targetCode)
+  ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)]]
+  : p.release ? [[image, p.release]] : []), ...startRow(p)]
+
 export interface Folder { path: string; kind: 'kept' | 'version'; leaveOut?: string[] }
 export interface Line { text: string; limit: number }
 export interface FileCheck {

@@ -7,34 +7,33 @@ import { insideProject } from '../../dashboard/project.js'
 import { preparation } from './files.js'
 
 const input = (f, upload) => ({ ...(f.source === 'files' ? { source: 'files', uploadId: upload.id } : { source: 'git', commit: f.commit }), phpVersion: f.version })
-// A finished build of Node.js. Its site keeps its start command, so only another
-// one is named.
-const build = (saved) => (f, upload) => ({ source: 'files', uploadId: upload.id, ...(f.version && { nodeVersion: f.version }),
-  ...(startOf(f) !== saved && !nodeCommandError(startOf(f)) && { startCommand: startOf(f) }) })
 const startOf = (f) => f.startCommand.trim()
 // A commit of the history stands in the list like the others.
 const fromHistory = ({ commit, title, rev, publishedAt }) => ({ id: commit.id, shortId: commit.shortId, message: title, author: 'r' + rev, at: publishedAt, online: false })
 
 // release is a version whose files are gone and that is deployed again. left is
 // the check that this tab left, and kept returns what the form remembers of it.
-export function updateFiles(c, site, { release, left, kept, secret }) {
+// current is the start command that the site has now.
+export function updateFiles(c, site, { release, left, kept, secret, current = () => site.project.startCommand }) {
   const { source, repository, branch, projectFolder, version, startCommand = '' } = site.project
   const node = site.type === 5
   const form = reactive({ source, repository, branch, projectFolder: insideProject(projectFolder), version: version || (node ? '' : '8.5'), file: '', commit: '', ...(node && { type: 5, startCommand }) })
-  // started is the command that the last check looked for.
-  let pinned = null, reading, started = startCommand
+  // named is the command that the last check was asked for. Without one the
+  // files start with the command that the site has when they are deployed.
+  let pinned = null, reading, named = ''
+  const build = (f, upload) => ({ source: 'files', uploadId: upload.id, ...(f.version && { nodeVersion: f.version }), ...(named && { startCommand: named }) })
   if (release?.file) form.source = 'files'
   else if (release?.commit) Object.assign(form, { source: 'git', commit: release.commit.id }) && (pinned = fromHistory(release))
   else if (left && ['git', 'files'].includes(left.form.source)) {
     pinned = left.form.commit || null
     Object.assign(form, { source: left.form.source, commit: pinned?.id || '', file: String(left.form.file || '') })
-    if (node && [left.form.version, left.form.startCommand, left.form.started].every((x) => typeof x === 'string')) {
+    if (node && [left.form.version, left.form.startCommand, left.form.named].every((x) => typeof x === 'string')) {
       Object.assign(form, { version: left.form.version, startCommand: left.form.startCommand })
-      started = left.form.started
+      named = left.form.named
     }
   }
-  const m = preparation(c, form, { id: site.id, slot: site.id, input: node ? build(startCommand) : input, secret,
-    kept: () => ({ ...kept(), source: form.source, file: form.file, ...(node && { version: form.version, startCommand: form.startCommand, started }), commit: m.commits.find((x) => x.id === form.commit) }) })
+  const m = preparation(c, form, { id: site.id, slot: site.id, input: node ? build : input, secret,
+    kept: () => ({ ...kept(), source: form.source, file: form.file, ...(node && { version: form.version, startCommand: form.startCommand, named }), commit: m.commits.find((x) => x.id === form.commit) }) })
   const show = (list) => { m.commits = [...(pinned ? [pinned] : []), ...list.filter((x) => x.id !== pinned?.id)] }
   // Looks for new commits. now does not take the answer of a minute ago.
   async function commits(now) {
@@ -60,12 +59,21 @@ export function updateFiles(c, site, { release, left, kept, secret }) {
     // The version that was chosen since the check.
     wanted: '',
     // Whether the form has another version or command than the files were checked with.
-    stale() { return node && !!m.result && (!!m.wanted && m.wanted !== form.version || startOf(form) !== started) },
+    stale() { return node && !!m.result && (!!m.wanted && m.wanted !== form.version || startOf(form) !== (named || current())) },
+    // Trying again finds the check, but its ZIP is gone. It cannot be checked anew.
+    gone() { return form.source === 'files' && !m.upload?.id },
+    // Whether a review starts what the form shows. The server writes a command
+    // in one way, so the one of the check is compared.
+    starts(change) {
+      const next = named ? m.result.startCommand : current()
+      return !node || next === (change ? change.next : current())
+    },
     check() {
+      if (node && m.gone()) return
       // Only the connection was lost. The same check goes on.
       if (node && !m.busy && !(m.id && m.error?.code === 'connection')) {
         if (m.wanted) form.version = m.wanted
-        started = startOf(form)
+        named = startOf(form) !== current() && !nodeCommandError(startOf(form)) ? startOf(form) : ''
       }
       return check()
     },

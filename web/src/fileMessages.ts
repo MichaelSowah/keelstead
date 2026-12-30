@@ -46,6 +46,7 @@ export const fileMessages: Record<string, string> = {
   writable_space: 'There is not enough free disk space for the copy and the reserve. Nothing was copied.',
   writable_time: 'The copy took longer than two hours and was stopped. Nothing was copied.',
   writable_changed: 'This folder changed during the copy. Nothing was copied. Try again.',
+  packages_missing: 'The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.',
   no_node_image: 'This release of Keelstead has no image for this Node.js version.',
   node_upgrade: 'Node.js sites from files need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
   no_php_image: 'This release of Keelstead has no image for this PHP version.',

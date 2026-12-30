@@ -799,3 +799,53 @@ test('two quick clicks deploy or check once, for an image and for a build', asyn
   await Promise.all([x.update.deploy({ password: 'typed' }), x.update.deploy({ password: 'typed' })])
   assert.deepEqual([checks().length, x.server.sent.length], [2, 1])
 })
+
+test('a command that changed in Settings meanwhile is checked and deployed as the page shows it', async (t) => {
+  const { x, plan, m, checks } = await nodeConsole(t)
+  await m.check()
+  await nextTick()
+  await x.visit('site')
+  await x.router.push({ hash: '' })
+  x.site.project = { ...x.site.project, startCommand: 'node worker.js' }
+  x.flow.open(x.site, 'Overview')
+  await until(() => x.router.currentRoute.value.hash === '#deploy-update', 'not opened')
+  await x.visit('update')
+  await until(() => x.update.plan?.project?.result, 'not found again')
+  assert.equal(x.update.plan.project.form.startCommand, 'node server.js')
+  x.build({ id: b })
+  x.review = { requires: ['password'], startChange: { current: 'node worker.js', next: 'node server.js' } }
+  await x.update.deploy({ password: 'typed' })
+  assert.deepEqual(checks()[1], { source: 'files', uploadId: zipID, nodeVersion: '26', startCommand: 'node server.js' })
+  assert.equal(x.server.updates[0].preparedId, b)
+})
+test('a review without the change that the page shows is not sent', async (t) => {
+  const { x, plan, m } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ id: b, startCommand: 'node worker.js' })
+  await x.update.deploy({ password: 'typed' })
+  assert.deepEqual(x.server.sent, [])
+  assert.match(plan.error, /changed\. Nothing was done/)
+})
+test('trying again with another command asks for the ZIP that the server no longer has', async (t) => {
+  const { x, m, checks } = await nodeConsole(t)
+  await m.check()
+  await x.update.deploy()
+  x.job(restart, 'update', 'failed', { resultCode: 'readiness_failed' })
+  await x.update.choose('again')
+  await until(() => x.update.plan?.project?.result, 'not found again')
+  const again = x.update.plan
+  again.project.form.startCommand = 'node worker.js'
+  for (const act of [() => x.update.deploy({ password: 'typed' }), () => x.update.stage()]) {
+    again.error = ''
+    await act()
+    assert.match(again.error, /Choose the ZIP again/)
+    assert.deepEqual([checks().length, x.server.sent.length, !!again.project.result, x.update.busy], [1, 1, true, false])
+  }
+  await again.project.check()
+  assert.deepEqual([checks().length, !!again.project.result], [1, true])
+  // The same command and version need no other check.
+  again.project.form.startCommand = 'node server.js'
+  await x.update.deploy()
+  assert.deepEqual([checks().length, x.server.sent.length], [1, 2])
+})

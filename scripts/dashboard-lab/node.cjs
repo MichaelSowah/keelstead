@@ -35,6 +35,12 @@ async function create(lab) {
   await p.goto(base + '/environments')
   await button('Add site').first().click()
   await check('node-types')
+  // Somebody looks at PHP first. Nothing of it stays.
+  await draft.locator('.types button').filter({ hasText: 'PHP' }).first().click()
+  await press('Upload files')
+  await draft.getByRole('combobox', { name: 'Build preset' }).click()
+  await p.getByRole('option', { name: 'Laravel', exact: true }).click()
+  await button('Change type', draft).click()
   await draft.locator('.types button').filter({ hasText: 'Node.js' }).click()
   await draft.getByRole('heading', { name: 'Add Node.js site' }).waitFor()
   assert.equal(await draft.getByText('Not connected yet').count(), 0)
@@ -86,6 +92,7 @@ async function create(lab) {
   await create.click()
   const body = await asked
   assert.deepEqual([body.type, body.memoryMiB, body.writableFolders.map((r) => r.path)], ['node', 512, ['data']])
+  assert.deepEqual([body.commandSet, body.healthPath], [undefined, '/'])
   assert.match(body.preparedId, /^[a-f0-9-]{36}$/)
   for (const name of ['version', 'preset', 'image', 'digest']) assert.equal(body[name], undefined, name)
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 15000 })
@@ -139,6 +146,7 @@ async function update(lab, site) {
   const command = form.getByLabel('Start command', { exact: false }).first()
   assert.equal(await command.inputValue(), 'node worker.js')
   assert.equal(await form.getByLabel('Operator password').count(), 0)
+  assert.equal(await form.getByText(' → ').count(), 0)
   await command.fill('node server.js')
   await form.getByText('node worker.js → node server.js').waitFor()
   await sizes('node-update', async () => {})

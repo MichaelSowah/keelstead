@@ -223,6 +223,16 @@ func samePair(a, b *agent.Pair) bool {
 	return planHash(x) == planHash(y)
 }
 
+// startChange compares what two versions start. The same command starts another
+// file in another folder.
+func startChange(now, next site.Candidate) *management.StartChange {
+	current, then := now.Tree.StartLine(), next.Tree.StartLine()
+	if a, b := now.WorkDir(), next.WorkDir(); a != b && current != "" && then != "" {
+		current, then = current+" in "+a, then+" in "+b
+	}
+	return management.NewStart(current, then)
+}
+
 func promotionPair(ctx context.Context, db *inventory.Store, prod site.Site) (site.Site, *agent.Pair, error) {
 	stage, from, ok, e := db.StagingCopy(ctx, prod)
 	if e != nil || !ok || stage.ApplicationID != prod.ID || stage.ServerID != prod.ServerID || stage.Recovery || stage.BaselineID == "" {
@@ -274,7 +284,7 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 			return p, e
 		}
 		// Whoever tried the command in staging gave the password for it.
-		p.StartChange = management.NewStart(prod.Active.Tree.StartLine(), plan.Target.Tree.StartLine())
+		p.StartChange = startChange(prod.Active, plan.Target)
 	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()

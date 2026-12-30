@@ -337,6 +337,14 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 	if !ready {
 		return p, b, agent.Refusal("setup_upgrade")
 	}
+	// Before it, a database of this site would have other names than promised.
+	if f.Type == "node" {
+		if ready, err = db.NodeFilesReady(); err != nil {
+			return p, b, err
+		} else if !ready {
+			return p, b, folderRefusal(db.TooOld(site.NodeUpgrade))
+		}
+	}
 	if b.Inventory, err = db.InventoryID(); err != nil {
 		return p, b, err
 	}

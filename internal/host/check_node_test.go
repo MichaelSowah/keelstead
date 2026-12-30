@@ -164,7 +164,7 @@ func TestNodeCheckNeedsItsOwnFields(t *testing.T) {
 			t.Error(in, err)
 		}
 	}
-	x.tools.nodeImages = nil
+	x.tools.nodeImages = func() []engine.OwnImage { return nil }
 	if _, err := x.ManagementCheckBegin(t.Context(), "", management.CheckInput{Type: "node", Source: "files", Upload: id}); !errors.Is(err, agent.Refusal("no_node_image")) {
 		t.Error("a Node.js site without a published image", err)
 	}

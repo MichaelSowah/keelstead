@@ -473,7 +473,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
 		domain, password = false, p.Migrate || p.StartChange != nil
-	case "stage-launch":
+	case "stage-launch", "stage-root":
 		// Production can take over this version later without another password.
 		domain, password = false, p.StartChange != nil
 	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
@@ -499,7 +499,7 @@ func Requires(p DeploymentPlan) []string {
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
+		"stage-prepare", "stage-create", "stage-discard", "stage-memory", "stage-runtime",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
@@ -778,7 +778,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 		// Without a path it copies the uploads.
-		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
+		ok = ok && (!take("path") || site.ValidWritable(in.Path))
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -821,7 +821,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			in.Folders, ok = parseFolders(raw, "folders")
 		}
 	case DeleteFolder:
-		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
+		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
 		ok = take("cron")
 		if ok {

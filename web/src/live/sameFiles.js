@@ -2,9 +2,9 @@
 // or Node.js, or with another start command.
 import { request } from '../api'
 
-const again = 'The site or prepared files changed. Check the files again.'
+const checkAgain = 'The site or prepared files changed. Check the files again.'
 
-export async function deployAgain({ c, change }, site, state, { prepared, label, password, accept = () => true, done, expired = () => {} }) {
+export async function deployAgain({ c, change }, site, state, { prepared, label, password, accept = () => true, done, expired = () => {}, unsure = () => {}, again = checkAgain }) {
   Object.assign(state, { busy: true, error: '' })
   let omit
   try {
@@ -21,6 +21,7 @@ export async function deployAgain({ c, change }, site, state, { prepared, label,
     action: 'update', selection: { preparedId: prepared, label, ...(omit.length && { omit }) }, ...(password && { password }), done,
     accept: (plan) => plan.project?.id === prepared && accept(plan),
     failed(code, text) {
+      if (code === 'lost') unsure()
       if (!['stale_plan', 'prepared_changed', 'files_missing', 'writable_missing'].includes(code)) return text
       expired()
       return again
