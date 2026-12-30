@@ -145,6 +145,11 @@ def private(domain):
     return domain.startswith('site-') and domain.endswith('.localhost')
 
 
+def address(domain):
+    """What a site has as APP_URL. Only a local name carries its port."""
+    return 'https://' + domain + (':9443' if private(domain) else ':8443' if domain.endswith('.test') else '')
+
+
 def reserve(web):
     status, reply = web.call('POST', 'environments/address', {})
     assert status == 200 and private(reply['address']), (status, reply)
@@ -227,7 +232,7 @@ def query(sql, *args):
 def works(domain, env, release='1', extra=False):
     """The whole site: its own database, key, values, processes and backup."""
     got = state(domain)
-    want = {'release': release, 'driver': 'mysql' if MYSQL else 'pgsql', 'env': 'production', 'url': 'https://' + domain + (':9443' if private(domain) else ''), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
+    want = {'release': release, 'driver': 'mysql' if MYSQL else 'pgsql', 'env': 'production', 'url': address(domain), 'extra': extra, 'mail': hashlib.sha256(SECRET.encode()).hexdigest()}
     assert {k: got[k] for k in want} == want, got
     assert got['key'] != hashlib.sha256(b'').hexdigest(), 'no application key'
     # The application must not own its tables: migrations use another user.
@@ -923,7 +928,7 @@ def settled(domain, env):
     web = [x.strip() for x in listed if ' ' not in x.strip()]
     assert len(web) == 1, (domain, web)
     values = json.loads(run('docker', 'inspect', web[0]).stdout)[0]['Config']['Env']
-    assert 'APP_URL=https://' + domain + (':9443' if private(domain) else ':8443' if domain.endswith('.test') else '') in values, [v for v in values if v.startswith('APP_URL')]
+    assert 'APP_URL=' + address(domain) in values, [v for v in values if v.startswith('APP_URL')]
 
 
 def online(name, domain, env, cookie=''):
@@ -1135,7 +1140,7 @@ def hidden(web):
     assert job['state'] == 'succeeded' and job['siteActive'], job
     assert (False, False) not in watch.counts and watch.seen[-1] == (False, True), watch.counts
     online(copy, 'copy.test', second, cookie)
-    assert state('copy.test')['key'] == got['key'] and state('copy.test')['url'] == 'https://copy.test'
+    assert state('copy.test')['key'] == got['key'] and state('copy.test')['url'] == address('copy.test')
     assert 'suspended' in ks('site', 'worker', 'copy.test', '--suspended').lower()
     # They can be resumed on a real domain only, never under .test.
     refused = run('keelstead', 'site', 'worker', 'copy.test', '--group=default', '--resume', ok=False)
@@ -1197,7 +1202,7 @@ def hidden(web):
     # A backup from before still opens, as a private site.
     copy = 'site-%s.localhost' % secrets.token_hex(4)
     restored(Site('shop.test'), copy, [], [('copy.test', 'this site is private')], early)
-    assert state(copy)['key'] == got['key'] and state('shop.test')['url'] == 'https://shop.test'
+    assert state(copy)['key'] == got['key'] and state('shop.test')['url'] == address('shop.test')
     closed(copy)
     retire(copy)
     ok('a backup from before it went online restores as a private site')
@@ -1262,7 +1267,7 @@ def moved():
     closed(name)
     # A public site now shares the server with it.
     unserved(name)
-    assert state('shop.test')['url'] == 'https://shop.test'
+    assert state('shop.test')['url'] == address('shop.test')
     if rules:
         found = limits_of(state('shop.test')['user']['d'])
         assert found == rules, (rules, found)

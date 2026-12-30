@@ -12,6 +12,8 @@ import setup
 from return_ import *
 
 OUT = pathlib.Path('/root/out')
+# v0.4.2 saved APP_URL without the port, and an upgrade keeps saved values.
+setup.address = lambda domain: 'https://' + domain
 ROW = 'written by v0.4.2'
 
 

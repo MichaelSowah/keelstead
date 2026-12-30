@@ -235,7 +235,8 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   await field.fill('web')
   await check('folder-first-launch')
   assert.deepEqual(await posted(),{digest:'sha256:'+'a'.repeat(64),folder:'web'})
-  await dialog().getByText('Set by the image → web').waitFor()
+  // There is no earlier folder to name before the first version.
+  await dialog().locator('dl > div',{hasText:'Folder'}).getByText('web',{exact:true}).waitFor()
   await button('Cancel').click()
   await closed()
   field = await launch(1,'Deploy privately')
