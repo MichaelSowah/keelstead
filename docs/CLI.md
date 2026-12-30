@@ -871,7 +871,7 @@ Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from 
 
 If a line cannot be saved, such as a value with a line break or one that references make too long, import prints its line number and saves nothing. It also points out a name that is set twice, a value that ends at a `#`, a reference to a missing name, and values such as `localhost`, which inside a site mean its own container. It never prints a value.
 
-Add `--literal` to take everything after the `=` of each line as it is, as earlier versions did. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
+Add `--literal` to take everything after the `=` of each line as it is, as earlier versions did. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. One import in the dashboard takes about 90 KB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 
 Rollback starts the previous release with the variables the site is running with. A change saved for later stays saved. Review schema compatibility first: code rollback leaves database changes in place.
 

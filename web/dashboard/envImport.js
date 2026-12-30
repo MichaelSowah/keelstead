@@ -47,7 +47,7 @@ export function importRows(text, { saved = [], supplied = [], managed = [], engi
   const rows = entries.filter((e) => !asked || asked.includes(e.name)).map(({ name, value, line }) => {
     const old = saved.find((v) => v.name === name)
     const row = {
-      name, value, line, type: old && !old.secret && !adding ? 'Setting' : 'Secret', old: !!old, locked: !!old?.secret, link: linkFor(name, engine), key: false,
+      name, value, line, type: old && !old.secret && !adding ? 'Setting' : 'Secret', old: !!old, locked: !!old?.secret, link: linkFor(name, engine), key: false, adding,
       own: ownComputer(value), blocked: '', use: true, notes: []
     }
     const problem = valueError(name, value)
@@ -83,12 +83,15 @@ export function importRows(text, { saved = [], supplied = [], managed = [], engi
 }
 
 export const linked = (row, connect) => !!(connect && row.link)
+// Connect is off, so a blank line would clear what is saved.
+const blanks = (row, connect) => row.link && row.old && !row.value && !row.adding && !linked(row, connect)
 export function rowNotes(row, connect) {
   if (row.blocked) return [row.blocked]
+  if (blanks(row, connect)) return ['Empty in this file. It clears the saved value.']
   if (linked(row, connect)) return [...row.notes.filter((n) => !Object.values(remarks).includes(n))]
   return [...row.notes, ...(row.own ? ['Points to your own computer.'] : [])]
 }
-export const needsAttention = (row, connect) => row.attention && !(linked(row, connect) && !row.blocked)
+export const needsAttention = (row, connect) => !!blanks(row, connect) || row.attention && !(linked(row, connect) && !row.blocked)
 
 // What the server saves. A linked variable has no value of its own.
 export function importRequest(rows, connect) {

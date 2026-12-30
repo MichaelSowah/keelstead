@@ -44,6 +44,9 @@ test('an import keeps the type of a setting and never clears a saved value unask
   ])
   assert.deepEqual(result.rows.filter((r) => needsAttention(r, true)).map((r) => r.name), ['MAIL_PASSWORD'])
   assert.match(rowNotes(row(result, 'MAIL_PASSWORD'), true).join(), /Empty in this file/)
+  const link = row(importRows('DB_PGSQL_HOST=', { saved: [{ name: 'DB_PGSQL_HOST', secret: true }], engine: 'postgresql' }), 'DB_PGSQL_HOST')
+  assert.deepEqual([link.use, needsAttention(link, true), needsAttention(link, false)], [true, false, true])
+  assert.match(rowNotes(link, false).join(), /clears the saved value/)
 })
 
 test('a form that asks for some names takes only those', () => {
