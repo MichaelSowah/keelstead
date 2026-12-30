@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/static"
 	"github.com/keelstead/keelstead/internal/tree"
@@ -123,6 +125,69 @@ func (m SiteManager) publicFor(ctx context.Context, db *inventory.Store, s site.
 		return f, err
 	}
 	return m.publicOf(s, p, folder, spa)
+}
+
+// staticUpdate reviews the next version of a static site from checked files.
+func (m SiteManager) staticUpdate(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection, p *management.DeploymentPlan) error {
+	// It has no image, port, commands or database.
+	other := in
+	other.Prepared, other.Folder, other.SPA, other.Backup, other.Pushed, other.ReviewedPlan = "", nil, nil, false, false, ""
+	if in.Prepared == "" || in.Folder == nil || in.SPA == nil || string(other.Body()) != "{}" || routing.CheckMode(s.Domain, s.Mode) != nil {
+		return agent.Refusal("invalid")
+	}
+	if err := changesStatic(s); err != nil {
+		return err
+	}
+	f, err := m.publicFor(ctx, db, s, in.Prepared, in.Folder, in.SPA)
+	if err != nil {
+		return err
+	}
+	if err = m.reviewFolder(p, db, s, s, f.next); err != nil {
+		return err
+	}
+	m.reviewPublic(s, f, p)
+	p.Folder = &f.folder
+	return losesFiles(ctx, db, s, f.next, p)
+}
+
+// changesStatic refuses a new version while the site cannot take one.
+func changesStatic(s site.Site) error {
+	switch {
+	case s.Revision == 0:
+		return agent.Refusal("deployment_required")
+	case s.Stopped:
+		return agent.Refusal("site_stopped")
+	case s.Candidate.Open():
+		return agent.Refusal("candidate_pending")
+	}
+	return nil
+}
+
+// losesFiles names the versions whose files go once the next one is online. See
+// cleanPublic. One from the terminal removes nothing.
+func losesFiles(ctx context.Context, db *inventory.Store, s site.Site, next site.Candidate, p *management.DeploymentPlan) error {
+	if next.Static.Rule != site.UploadRule {
+		return nil
+	}
+	old, err := db.OldFiles(ctx, s, next.Digest)
+	for _, r := range old {
+		p.RemovesFiles = append(p.RemovesFiles, management.RemovedVersion{Revision: r.Revision, PublishedAt: r.Published.UTC().Format(time.RFC3339), Label: r.Label, Files: r.Digest})
+	}
+	return err
+}
+
+// launchPublic makes the version of a review. The files and choices must still
+// be the ones that it showed.
+func (m SiteManager) launchPublic(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection, reviewed site.Candidate, expected int64) (site.Candidate, error) {
+	f, err := m.publicFor(ctx, db, s, in.Prepared, in.Folder, in.SPA)
+	if err != nil {
+		return site.Candidate{}, err
+	}
+	if f.next != reviewed {
+		return site.Candidate{}, agent.Refusal("prepared_changed")
+	}
+	out, err := m.PrepareRelease(ctx, s.Domain, f.release(expected))
+	return out.Candidate, err
 }
 
 // publish puts these files into the form of a new site, as use does for others.

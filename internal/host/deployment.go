@@ -407,6 +407,15 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "update":
+		if s.Type == "static" {
+			if e := m.staticUpdate(ctx, db, s, in, &p); e != nil {
+				return p, e
+			}
+			break
+		}
+		if in.Folder != nil || in.SPA != nil {
+			return p, invalid
+		}
 		if in.Prepared == "" && s.Active.FromFiles() {
 			return p, folderRefusal(site.FilesOnly)
 		}
@@ -551,6 +560,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			p.Visibility = in.Visibility
+			if e := losesFiles(ctx, db, s, c, &p); e != nil {
+				return p, e
+			}
 			if e := reviewActivation(db, s, &p, in, stage); e != nil {
 				return p, e
 			}

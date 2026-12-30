@@ -329,6 +329,9 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
 		return p, e
 	}
+	if e = losesFiles(ctx, db, prod, plan.Target, &p); e != nil {
+		return p, e
+	}
 	at := st.Active
 	at.Serving.Port, at.Serving.Health = st.Port, st.Health
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, prod, at); e != nil {

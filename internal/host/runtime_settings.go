@@ -198,8 +198,11 @@ func takesOver(db *inventory.Store, s site.Site, c site.Candidate) (now, next *m
 }
 
 func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s site.Site, p *management.DeploymentPlan, in management.Selection) (o site.Origin, err error) {
+	if s.Type == "static" || in.Static != nil {
+		return o, m.choicesReview(ctx, db, s, p, in)
+	}
 	v := in.Serving()
-	if s.Type == "static" || (v == (site.Serving{})) != (in.PHP != nil) || in.PHP != nil && !in.Restart {
+	if (v == (site.Serving{})) != (in.PHP != nil) || in.PHP != nil && !in.Restart {
 		return o, agent.Refusal("invalid")
 	}
 	if err = checkServingChoice(db, s, v); err != nil {
@@ -275,6 +278,9 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 // runtimeNow adds what the server says at this moment. The confirmation does
 // not depend on it.
 func (m SiteManager) runtimeNow(ctx context.Context, s site.Site, p *management.DeploymentPlan, in management.Selection) {
+	if s.Type == "static" {
+		return
+	}
 	p.FreeMemory = freeMemory()
 	if !s.Container() || p.Running == nil || p.Running.Memory != 0 || s.Stopped {
 		return

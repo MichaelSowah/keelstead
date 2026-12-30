@@ -184,6 +184,14 @@ func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate,
 	return s.stageArtifact(item, c, "", nil)
 }
 
+// BeginStatic repeats the files online with other choices, for one switch.
+func (s *Store) BeginStatic(item site.Site, c site.Candidate) (site.Candidate, error) {
+	if item.Type != "static" || item.Revision == 0 || item.Stopped || item.Candidate.Open() || c.Digest != item.Active.Digest || c.Folder != item.Active.Folder {
+		return c, errors.New("expected the files of a running static site")
+	}
+	return s.stageArtifact(item, c, RuntimeOp, nil)
+}
+
 func (s *Store) stageArtifact(item site.Site, c site.Candidate, only string, promotion *Promotion) (site.Candidate, error) {
 	serving, err := s.serve(item, c.Serving)
 	if err != nil {

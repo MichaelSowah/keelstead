@@ -52,6 +52,8 @@ type RuntimeSettings struct {
 	Free      *int64 `json:"free"`
 	// PHP is there for every PHP site.
 	PHP *PHPModel `json:"php,omitempty"`
+	// Static is there for a static site with a version online.
+	Static *StaticModel `json:"static,omitempty"`
 }
 
 // Failure is why a new version did not go online: where it did not answer,

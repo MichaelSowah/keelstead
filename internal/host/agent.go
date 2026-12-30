@@ -649,6 +649,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	case "publish":
 		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "runtime":
+		if v := r.Selection.Static; v != nil {
+			err = m.ChangeStatic(ctx, r.Domain, *v, r.ExpectedRevision)
+			break
+		}
 		if v := r.Selection.PHP; v != nil {
 			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
 			break

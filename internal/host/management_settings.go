@@ -40,6 +40,9 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		if out.Runtime, e = runtimeSettings(db, s); e != nil {
 			return e
 		}
+		if out.Runtime.Static, e = m.staticModel(db, s); e != nil {
+			return e
+		}
 		if s.Direct() {
 			return nil
 		}
