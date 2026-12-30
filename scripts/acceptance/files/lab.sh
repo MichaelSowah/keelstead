@@ -14,7 +14,7 @@
 #   PHP_IMAGES   the name of the images of packaging/php, tags 8.4, 8.5 and 8.6
 # Arguments: 'files.py whole', 'files.py composer', 'files.py saved', 'files.py answers', 'files.py many', 'files.py kill N',
 # 'files.py promote N', 'files.py away live', 'files.py away plain', 'pushes.py steps', 'pushes.py staging', 'pushes.py kill N',
-# 'pushes.py copy N'.
+# 'pushes.py copy N', 'static.py whole', 'static.py kill N'.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # Checked before the trap: the bash of macOS ends with 0 when an input is
@@ -104,9 +104,9 @@ return new class extends Migration
 """})
 pack('glueful.zip', here / 'project')
 P
-cp "$here/files.py" "$here/pushes.py" "$here/project/glueful" "$tmp/extra/"
+cp "$here/files.py" "$here/pushes.py" "$here/static.py" "$here/project/glueful" "$tmp/extra/"
 if [[ ${FILES_PACKAGE:-} != 1 ]]; then export GOFLAGS="${GOFLAGS:-} -overlay=$tmp/overlay.json"; fi
-if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py composer' 'files.py saved' 'files.py answers' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3' 'files.py promote 0' 'files.py promote 1' 'files.py promote 2' 'files.py promote 3' 'files.py away live' 'files.py away plain' 'pushes.py steps' 'pushes.py kill 0' 'pushes.py kill 1' 'pushes.py kill 2' 'pushes.py kill 3' 'pushes.py copy 0'; fi
+if [[ $# = 0 ]]; then set -- 'files.py whole' 'files.py composer' 'files.py saved' 'files.py answers' 'files.py many' 'files.py kill 0' 'files.py kill 1' 'files.py kill 2' 'files.py kill 3' 'files.py promote 0' 'files.py promote 1' 'files.py promote 2' 'files.py promote 3' 'files.py away live' 'files.py away plain' 'pushes.py steps' 'pushes.py kill 0' 'pushes.py kill 1' 'pushes.py kill 2' 'pushes.py kill 3' 'pushes.py copy 0' 'static.py whole' 'static.py kill 0' 'static.py kill 1' 'static.py kill 2' 'static.py kill 3'; fi
 parts=()
 for p in "$@"; do parts+=("extra/$p"); done
 LAB_EXTRA=$tmp/extra bash "$here/../folder/sites.sh" "${parts[@]}"

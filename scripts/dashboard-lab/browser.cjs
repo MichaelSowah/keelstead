@@ -514,8 +514,10 @@ async function run(engine) {
     await choose(2,'100 lines')
     // A static site has no container output.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
-    await choose(0,'Application')
-    await wait('text=This source is available for container sites only.')
+    await p.locator('main [role=combobox]').first().click()
+    await p.getByRole('option',{name:'Access',exact:true}).waitFor()
+    assert.deepEqual((await p.getByRole('option').allInnerTexts()).filter(n=>['All','Application','Worker','Cron jobs'].includes(n)),[])
+    await p.keyboard.press('Escape')
     await check('logs-static')
     // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
     const recovered = '/environments/11111111-1111-4111-8111-000000000009'
@@ -1254,7 +1256,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+36\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+37\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')

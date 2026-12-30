@@ -87,13 +87,13 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
   await field('Memory limit').fill('300')
   await button('Save and restart',panel).click()
   await alert(/stopped/i)
-  // A proxy has only a health path, static files have none. Nothing is hidden.
+  // A proxy has only a health path. Static files have a start page instead.
   await open(4)
   assert.match(await facts(),/HTTP port Set by the upstream .*Health path .*\/health.*Memory limit Set by the upstream/)
   await check('runtime-proxy')
   await open(2)
-  assert.match(await facts(),/HTTP port Static files have no port/)
-  assert(await button('Edit',panel).isDisabled())
+  assert.equal(await facts(),'Index file index.html SPA fallback On Page for missing addresses None')
+  assert(await button('Edit',panel).isEnabled())
   await check('runtime-static')
   await open(3)
   assert.match(await facts(),/keelstead inventory upgrade --to=31/)

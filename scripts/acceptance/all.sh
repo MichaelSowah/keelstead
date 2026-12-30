@@ -62,6 +62,7 @@ labs=(
   'files files.py promote 3' 'composer TestPackageLab' 'folders TestFoldersDocker'
   'files files.py away live' 'files files.py away plain' 'files files.py answers'
   'files pushes.py steps' 'files pushes.py kill 0' 'files pushes.py kill 1' 'files pushes.py kill 2' 'files pushes.py kill 3' 'files pushes.py copy 0'
+  'files static.py whole' 'files static.py kill 0' 'files static.py kill 1' 'files static.py kill 2' 'files static.py kill 3'
   'node TestNodeDocker'
 )
 one(){ # number of the lab
@@ -69,7 +70,7 @@ one(){ # number of the lab
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=36 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=37 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.

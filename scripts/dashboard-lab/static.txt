@@ -120,8 +120,8 @@ func labStillModel(id string) *management.StaticModel {
 	sent.Lock()
 	defer sent.Unlock()
 	s := fileSites.m[id]
-	if s == nil || len(s.still) == 0 {
-		return nil
+	if s == nil {
+		return &management.StaticModel{HTML: []string{"index.html"}, StaticAnswers: management.StaticAnswers{Index: "index.html", SPA: true}}
 	}
 	code, a := s.now()
 	html := []string{"index.html"}

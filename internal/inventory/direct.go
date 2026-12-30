@@ -175,7 +175,7 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 	if !validArtifact(item, *c) {
 		return errors.New("invalid route artifact")
 	}
-	return nil
+	return s.loadDetails(c)
 }
 
 // A snapshot or probe completes before any route is touched. Publish the
@@ -256,6 +256,9 @@ func (s *Store) stagePushed(item site.Site, c site.Candidate, only string, promo
 		return c, err
 	}
 	if err = saveStatic(tx, item, c.ID, c); err != nil {
+		return c, err
+	}
+	if err = saveDetails(tx, c.ID, site.Release{Label: c.Label}); err != nil {
 		return c, err
 	}
 	if err = keepFiles(tx, item, c.Digest); err != nil {

@@ -36,7 +36,7 @@ func (m SiteManager) nextChoices(ctx context.Context, db *inventory.Store, s sit
 	if err != nil {
 		return next, err
 	}
-	next = site.Candidate{Digest: s.Active.Digest, Folder: s.Active.Folder, Static: s.Active.Static}
+	next = site.Candidate{Digest: s.Active.Digest, Folder: s.Active.Folder, Label: s.Active.Label, Static: s.Active.Static}
 	c := &next.Static
 	if !c.Chosen() {
 		c.Rule, c.Origin = site.TerminalRule, "terminal" // From before inventory 37.

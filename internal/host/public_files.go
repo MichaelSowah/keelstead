@@ -135,13 +135,13 @@ func (m SiteManager) publicFor(ctx context.Context, db *inventory.Store, s site.
 // image, port, commands or database.
 func onlyPublic(in management.Selection) bool {
 	other := in
-	other.Prepared, other.Folder, other.SPA, other.Backup, other.Pushed, other.ReviewedPlan = "", nil, nil, false, false, ""
+	other.Prepared, other.Folder, other.SPA, other.Label, other.Backup, other.Pushed, other.ReviewedPlan = "", nil, nil, "", false, false, ""
 	return in.Prepared != "" && in.Folder != nil && in.SPA != nil && string(other.Body()) == "{}"
 }
 
 // staticUpdate reviews the next version of a static site from checked files.
 func (m SiteManager) staticUpdate(ctx context.Context, db *inventory.Store, s site.Site, in management.Selection, p *management.DeploymentPlan) error {
-	if !onlyPublic(in) || routing.CheckMode(s.Domain, s.Mode) != nil {
+	if !onlyPublic(in) || in.Label != "" && !site.ValidLabel(in.Label) || routing.CheckMode(s.Domain, s.Mode) != nil {
 		return agent.Refusal("invalid")
 	}
 	if err := changesStatic(s); err != nil {
@@ -195,7 +195,9 @@ func (m SiteManager) launchPublic(ctx context.Context, db *inventory.Store, s si
 	if f.next != reviewed {
 		return site.Candidate{}, agent.Refusal("prepared_changed")
 	}
-	out, err := m.PrepareRelease(ctx, s.Domain, f.release(expected))
+	r := f.release(expected)
+	r.Label = in.Label
+	out, err := m.PrepareRelease(ctx, s.Domain, r)
 	return out.Candidate, err
 }
 
@@ -262,7 +264,7 @@ func copyWaits(prod, stage site.Site) bool {
 
 // staticStaging reviews checked files for a staging copy.
 func (m SiteManager) staticStaging(ctx context.Context, db *inventory.Store, prod, stage site.Site, in management.Selection, p *management.DeploymentPlan) error {
-	if !onlyPublic(in) || in.Backup || in.Pushed {
+	if !onlyPublic(in) || in.Label != "" || in.Backup || in.Pushed {
 		return agent.Refusal("invalid")
 	}
 	f, err := m.stagePublic(ctx, db, prod, stage, in)

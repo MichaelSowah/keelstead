@@ -100,6 +100,47 @@ func TestStaticUpdate(t *testing.T) {
 	}
 }
 
+// The page sends a name with every version. It stays with these files, as for
+// the sites that run a program.
+func TestStaticVersionNames(t *testing.T) {
+	x := newStaticCheckLab(t)
+	s := x.setUp(t, "one.test", viteProject)
+	names := func() (list []string) {
+		t.Helper()
+		rows, err := x.ManagementReleases(t.Context(), s.ID, 50)
+		must(t, err)
+		for _, r := range rows {
+			list = append(list, r.Label)
+		}
+		return
+	}
+	in := chosen(x.zipped(t, s.ID, map[string]string{"index.html": "two", "home.html": "home"}))
+	in.Label = "Spring menu"
+	s = applyDeployment(t, x.SiteManager, s, "update", in)
+	s = applyDeployment(t, x.SiteManager, s, "runtime", showing("home.html", false, ""))
+	if got := names(); !slices.Equal(got, []string{"Spring menu", "Spring menu", ""}) {
+		t.Fatal(got)
+	}
+	in = chosen(x.zipped(t, s.ID, map[string]string{"index.html": "three"}))
+	in.Label = "Summer menu"
+	p, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", in)
+	must(t, err)
+	if len(p.RemovesFiles) != 1 || p.RemovesFiles[0].Revision != 1 {
+		t.Fatalf("%+v", p.RemovesFiles)
+	}
+	s = applyDeployment(t, x.SiteManager, s, "update", in)
+	must(t, x.Rollback(t.Context(), "one.test", s.Revision))
+	if got := names(); !slices.Equal(got, []string{"Spring menu", "Summer menu", "Spring menu", "Spring menu", ""}) {
+		t.Fatal(got)
+	}
+	for _, bad := range []string{" x", "two\nlines", strings.Repeat("x", 129)} {
+		in.Label = bad
+		if _, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", in); refusedAs(err) != "invalid" {
+			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+}
+
 func TestStaticUpdateRefusals(t *testing.T) {
 	x := newStaticCheckLab(t)
 	s := x.setUp(t, "one.test", viteProject)
@@ -127,7 +168,6 @@ func TestStaticUpdateRefusals(t *testing.T) {
 		"a health path":   {func(in *management.Selection) { in.Health = "/up" }, "invalid"},
 		"a migration":     {func(in *management.Selection) { in.Migrate, in.Backup = true, true }, "invalid"},
 		"a left out step": {func(in *management.Selection) { in.Omit = []int{0} }, "invalid"},
-		"a label":         {func(in *management.Selection) { in.Label = "two" }, "invalid"},
 	} {
 		if got := ask(s, v.change); got != v.code {
 			t.Errorf("%s: %q", name, got)

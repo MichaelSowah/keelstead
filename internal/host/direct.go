@@ -64,6 +64,8 @@ type DirectRelease struct {
 	// Sent replaces Input for a static site, see SentFiles.
 	Sent   *SentFiles
 	Choice StaticChoice
+	// Label is what the operator calls this version.
+	Label string
 }
 
 // Prepared adds what visitors can download without the application.
@@ -87,7 +89,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 		}
 		out.Site = s
 		c, preview := &out.Candidate, r.Dry || s.Candidate.Open()
-		c.Folder = chosenFolder(s, r.Folder)
+		c.Folder, c.Label = chosenFolder(s, r.Folder), r.Label
 		if s.Type == "static" {
 			if e := checkFolderChoice(db, s, *c); e != nil {
 				return e
