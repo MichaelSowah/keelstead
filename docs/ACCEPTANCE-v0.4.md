@@ -128,10 +128,10 @@ still answers.
 
 1. Push version 4. **Deploy** → **Check for changes** → choose the commit → **Check files** → **Try in staging**.
 2. **Staging domain** `stage-laravel.test` → **Review** → **Prepare staging** → **Done**.
-3. On the tab **Staging** leave **Database** at *Start empty* and press **Create private copy**. Confirm with
+3. Choose **Staging** under the name of the site. Leave **Database** at *Start empty* and press **Create private copy**. Confirm with
    **Create private copy** → **Done**.
-4. The copy has none of your variables. Press **Edit release**. That opens the copy. In its tab **Settings** click the
-   heading **Environment**, then **Add variable** for each of these:
+4. The copy has none of your variables. Press **Edit release**. That opens the copy. On its page **Environment** press
+   **Add variable** for each of these:
 
    | Name | Value |
    | --- | --- |
@@ -140,11 +140,11 @@ still answers.
 
 5. Go back to `test-laravel.keelstead.dev` → **Deploy**, choose the same commit → **Try in staging** → **Review** →
    **Staging · Deploy privately** → **Done**.
-6. Tab **Staging** → **Edit release** → **Test in staging** → **Review** → **Staging · Activate locally** → **Done**.
+6. **Staging** under the name → **Edit release** → **Test in staging** → **Review** → **Staging · Activate locally** → **Done**.
    The review lists the migration, because the copy has its own empty database.
-7. Back on the site, tab **Staging** → **Open preview**. **Expected:** BookStack without your book. Its **Settings** page shows
+7. Back on the site, **Staging** under the name → **Open preview**. **Expected:** BookStack without your book. Its **Settings** page shows
    `v26.12.1 - closing test`.
-8. In the dashboard, on the same tab, press **Run checks**. **Expected:** *Ready to promote*. It is valid for two minutes.
+8. In the dashboard, on the same page, press **Run checks**. **Expected:** *Ready to promote*. It is valid for two minutes.
 9. In the same window **Review promotion** → tick the confirmation → type the domain → **Operator password**, if asked →
    **Promote release**.
 
@@ -152,16 +152,16 @@ still answers.
 
 #### A7. Daily work
 
-1. **Settings** → the heading **Environment** → **Add variable**, a harmless one → **Save and restart**. The site stays
+1. **Environment** → **Add variable**, a harmless one → **Save and restart**. The site stays
    reachable.
 2. **Workers & Cron** → the heading **Cron jobs** → **Add cron job** with `php artisan about` → **Run now** → **Output**.
 3. **Logs**: find your own last visit in the source **Access**.
-4. Look through all 11 tabs. Write down each control that you expected to work and that does not. Compare with
+4. Look through all pages of the site: the seven names, and the icons for Logs, Backups and Settings at the end. Write down each control that you expected to work and that does not. Compare with
    [the known list](milestones/v0.4.7-plan.md#what-a-php-site-still-cannot-do).
 
 #### A8. Backup and restore
 
-1. Press **Back up** → **Start backup** and wait for the end. Then **delete** the book `before backup` in BookStack.
+1. **Backups**, the icon at the end of the row → **Back up** → **Start backup** and wait for the end. Then **delete** the book `before backup` in BookStack.
 2. **Operator:** copy this backup to the Mac and start its restore as a private copy named `restored-laravel.test`, as in
    [the restore guide](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-production). The site online is not touched.
 3. In the terminal window that the operator names, type the path of your recovery key. This is your only step in a
@@ -189,7 +189,7 @@ still answers.
 **Owner:**
 
 1. On both sites **Backups** → the heading **Schedules** → **Remove**, with your password.
-2. On the tab **Staging** of the Laravel site press **Remove staging**.
+2. On the Laravel site choose **Staging** under the name, then **Remove staging**.
 3. **Settings** → **Retire site** on both sites. It is refused as long as a schedule or a staging copy is left. Sign out.
 4. Delete both DNS records.
 
@@ -201,7 +201,7 @@ backup, switch the dashboard off and close the connection.
 | [Finish line](ROADMAP.md#when-a-type-is-finished) | Proven by |
 | --- | --- |
 | Online from every source, one page, one button | A1 GitHub, part B ZIP, image in [v0.4.1](milestones/v0.4.1.md) |
-| Every control in the 11 tabs works | A7, compared with the known list |
+| Every control on the site pages works | A7, compared with the known list |
 | No more steps than the preview | The owner's notes on each step |
 | Deploy, failed update, rollback, staging, promotion, backup and restore on a real application | A3 to A6 and A8 |
 | Everyday walkthrough without a terminal | A1 to A7 and part B. The restore is a terminal task by design. |
