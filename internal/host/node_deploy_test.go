@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -151,17 +152,80 @@ func TestNodeVariablesOfTheSite(t *testing.T) {
 		}
 	}
 	must(t, set("NODE_ENV", "staging"))
-	c := x.nodeZip(t, build("two", nil), management.CheckInput{})
+	config := x.now().Config
 	for name, value := range map[string]string{"NODE_OPTIONS": "--require=./.data/a.js", "NODE_PATH": "/uploads"} {
-		must(t, set(name, value))
-		if _, err := x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, 1); !errors.Is(err, site.NodeSetting) || !strings.Contains(err.Error(), name) {
+		if err := set(name, value); !errors.Is(err, site.NodeSetting) || !strings.Contains(err.Error(), name) {
 			t.Error(name, err)
 		}
-		_, err := x.ChangeSettings(x.domain, map[string]site.Setting{name: {Unset: true}})
-		must(t, err)
+		for _, in := range []management.Selection{
+			{Name: name, Kind: "setting", Mode: "add", Value: &value, Draft: uuid.NewString()},
+			{Variables: []management.NewVariable{{Name: "A", Kind: "setting", Mode: "add", Value: &value}, {Name: name, Kind: "secret", Mode: "add", Value: &value}}, Draft: uuid.NewString()},
+		} {
+			if _, _, err := x.ManagementDeployment(t.Context(), x.now().ID, "env-set", in); !errors.Is(err, agent.Refusal(site.NodeSetting)) || in.Variables != nil && site.RefusedField(err) != name {
+				t.Error(name, err)
+			}
+		}
+	}
+	if x.now().Config != config {
+		t.Fatal("saved")
+	}
+	// A folder that becomes writable later counts at the next start.
+	c := x.nodeZip(t, build("two", map[string]string{"lib/a.js": ""}), management.CheckInput{})
+	must(t, set("NODE_PATH", "/app/lib"))
+	must(t, x.updateSite(t.Context(), x.domain, false, func(db *inventory.Store, s site.Site) error {
+		return db.SaveFolders(s, []inventory.SiteFolder{{Folder: site.Folder{Path: "lib"}, Listed: true}})
+	}))
+	if _, err := x.LaunchPrepared(t.Context(), x.domain, c.ID, nil, 1); !errors.Is(err, site.NodeSetting) || !strings.Contains(err.Error(), "NODE_PATH") {
+		t.Error(err)
 	}
 	if now := x.now(); now.Revision != 1 || now.Candidate.Open() {
 		t.Fatalf("%+v", now)
+	}
+}
+
+// Another folder is another program for the same command. Nothing in it is
+// public, because only the program answers.
+func TestNodeFolder(t *testing.T) {
+	x := newNodeDeployLab(t)
+	c := x.nodeZip(t, build("two", map[string]string{"api/server.js": "", "api/data/a.txt": "", "lib/a.js": ""}), management.CheckInput{})
+	if out := x.update(t, management.Selection{Prepared: c.ID}); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	if _, err := x.ChangeFolder(t.Context(), x.domain, "lib", 2); !errors.Is(err, agent.Refusal(site.StartMissing)) {
+		t.Fatal(err)
+	}
+	v, err := x.ChangeFolder(t.Context(), x.domain, "api", 2)
+	must(t, err)
+	must(t, x.Activate(t.Context(), x.domain, v.ID, "local", 2))
+	s := x.now()
+	list, err := x.activeFiles(s)
+	must(t, err)
+	if rows := folderRows(s, list, []inventory.SiteFolder{{Folder: site.Folder{Path: "api/data"}, Listed: true}}); s.Active.Folder != "api" || rows[0].Public {
+		t.Fatalf("%+v %+v", s.Active, rows)
+	}
+}
+
+// Whoever goes on with a setup can write another command, also for files that
+// were checked with one.
+func TestContinueNodeSetup(t *testing.T) {
+	x := newNodeCheckLab(t)
+	form := nodeForm(x.nodeCheck(t, build("one", nil), management.CheckInput{Writable: nextCache}))
+	x.docker.starting = func() error { return errors.New("the page fails") }
+	id := uuid.NewString()
+	if _, out := x.run(t, id, "setup", form); out.State != agent.Failed || out.Info != "start_failed" {
+		t.Fatal(out)
+	}
+	x.docker.starting = nil
+	c := x.checked(t, id, management.CheckInput{Source: "files", Start: "node worker.js", Upload: x.upload(t, zipFiles(t, build("two", map[string]string{"dist/main.js": ""})))})
+	for given, want := range map[string]string{"": "node worker.js", "node dist/main.js": "node dist/main.js"} {
+		p, _, _ := x.review(t, id, "setup-continue", &management.Setup{Prepared: c.ID, Start: given})
+		if p.TargetCode == nil || p.TargetCode.Start != want {
+			t.Fatalf("%s: %+v", given, p.TargetCode)
+		}
+	}
+	_, out := x.run(t, id, "setup-continue", &management.Setup{Prepared: c.ID, Start: "node dist/main.js"})
+	if s := x.made(t, id); out.State != agent.Success || s.Active.Tree.StartLine() != "node dist/main.js" {
+		t.Fatalf("%+v %+v", out, s.Active.Tree)
 	}
 }
 
@@ -223,6 +287,9 @@ func TestSetupNodeRefusals(t *testing.T) {
 	})
 	refused("a folder that is not there", string(site.FoldersMissing), func(f *management.Setup) {
 		f.Writable = append(slices.Clone(nextCache), management.WritableFolder{Path: "var", Kind: management.KeptFolder})
+	})
+	refused("a variable that loads code from the uploads", string(site.NodeSetting), func(f *management.Setup) {
+		f.Variables = append(f.Variables, management.SetupVariable{Name: "NODE_OPTIONS", Value: "--require=/uploads/a.js"})
 	})
 	refused("another folder", string(site.FolderMissing), func(f *management.Setup) { f.Folder = new(string); *f.Folder = "api" })
 }

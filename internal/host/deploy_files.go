@@ -36,6 +36,9 @@ type nextSettings struct {
 	commands string
 	// start is the start command of a Node.js site, and root its folder.
 	start, root string
+	// written says that somebody wrote the command for this review. It counts
+	// more than the one that the files were checked with.
+	written bool
 }
 
 // nextFiles reads both as they are saved now, see nextTree.
@@ -157,7 +160,7 @@ func (m SiteManager) takeStart(f *newFiles) error {
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return err
 	}
-	if r.Start != "" {
+	if r.Start != "" && !f.written {
 		f.start = r.Start
 	}
 	if f.start == "" {

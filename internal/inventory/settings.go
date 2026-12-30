@@ -257,6 +257,9 @@ func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site
 		if !v.Unset && item.Reserves(item.Active, name) {
 			return 0, site.SettingTaken(name)
 		}
+		if err := item.Active.TakesVariables([]string{name + "=" + v.Value}); !v.Unset && err != nil {
+			return 0, err
+		}
 	}
 	existing, err := s.Settings(item, item.Config, key)
 	if err != nil {

@@ -102,8 +102,9 @@ func folderRows(s site.Site, files tree.List, list []inventory.SiteFolder) []man
 		if s.Active.FromFiles() {
 			// An address that cannot be protected is public too. The next start
 			// refuses it.
-			addresses, err := files.Visitors(s.Active.Folder, []string{f.Path})
-			row.Public = err != nil || len(addresses) > 0 || strings.HasPrefix(f.Path, s.Active.Folder+"/") || s.Active.Folder == "."
+			root := s.Active.Served()
+			addresses, err := files.Visitors(root, []string{f.Path})
+			row.Public = err != nil || len(addresses) > 0 || strings.HasPrefix(f.Path, root+"/") || root == "."
 		}
 		rows = append(rows, row)
 	}

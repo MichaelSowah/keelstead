@@ -6,6 +6,7 @@ package site
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -217,10 +218,7 @@ func StartFiles(words []string, dir string) (list []Loaded, err error) {
 		return nil, FoldersUnclear
 	}
 	for i := 1; i < len(words); i++ {
-		option, value, joined := strings.Cut(words[i], "=")
-		if name, long := strings.CutPrefix(option, "--"); long {
-			option = "--" + strings.ReplaceAll(name, "_", "-") // Node.js reads both.
-		}
+		option, value, joined := nodeOption(words[i])
 		switch {
 		case !strings.HasPrefix(words[i], "-"):
 			return list, add(Loaded{Name: words[i], Module: true})
@@ -278,6 +276,9 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 			return FoldersStart
 		}
 	}
+	if err != nil && slices.ContainsFunc(unclearPlaces(words, dir), func(at string) bool { return inside(at, "/uploads") || inside(at, "/tmp") }) {
+		return FoldersStart
+	}
 	if len(list) == 0 {
 		return nil
 	}
@@ -296,6 +297,59 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 		}
 	}
 	return nil
+}
+
+// unclearPlaces are the files that a command of Node.js surely loads, although
+// StartFiles does not know all its options. The word after an unknown option
+// is its value if another one follows.
+func unclearPlaces(words []string, dir string) (places []string) {
+	if len(words) == 0 || !isNode(words[0]) {
+		return nil
+	}
+	add := func(at string) {
+		if scheme, rest, ok := strings.Cut(at, ":"); ok && strings.EqualFold(scheme, "file") {
+			if text, err := url.PathUnescape(rest); err == nil {
+				rest = text
+			}
+			at = "/" + strings.TrimLeft(strings.TrimPrefix(rest, "//localhost"), "/")
+		}
+		if !path.IsAbs(at) {
+			at = path.Join(dir, at)
+		}
+		places = append(places, path.Clean(at))
+	}
+	value := false
+	for i := 1; i < len(words); i++ {
+		option, file, joined := nodeOption(words[i])
+		switch {
+		case !strings.HasPrefix(words[i], "-"):
+			if !value || i == len(words)-1 {
+				add(words[i])
+				return places
+			}
+			value = false
+		case slices.Contains(nodeFiles, option):
+			if value = false; !joined {
+				if i++; i == len(words) {
+					return places
+				}
+				file = words[i]
+			}
+			add(file)
+		default:
+			value = !joined && option != "--" && !strings.HasPrefix(option, "--no-") && !slices.Contains(nodeFlags, option)
+		}
+	}
+	return places
+}
+
+// nodeOption cuts the value off. Node.js reads both kinds of dashes.
+func nodeOption(word string) (option, value string, joined bool) {
+	option, value, joined = strings.Cut(word, "=")
+	if name, long := strings.CutPrefix(option, "--"); long {
+		option = "--" + strings.ReplaceAll(name, "_", "-")
+	}
+	return
 }
 
 // NodeMemory is the option for the data space of Node.js, for a container with

@@ -219,6 +219,33 @@ func TestNodeMemory(t *testing.T) {
 	}
 }
 
+// An option that we do not know does not end the look at the others.
+func TestUnclearStartNamesUploads(t *testing.T) {
+	for line, want := range map[string]error{
+		"node --title app -r /uploads/a.js main.js":            FoldersStart,
+		"node --title app /uploads/a.js":                       FoldersStart,
+		"node --title app main.js -r /uploads/a.js":            nil,
+		"node -C dev --experimental_loader ../uploads/a.mjs .": FoldersStart,
+		"node --import file:///uploads/a.mjs main.js":          FoldersStart,
+		"node --import file:///uplo%61ds/a.mjs main.js":        FoldersStart,
+		"node --diagnostic-dir /uploads/reports main.js":       nil,
+		"node --title app -- /uploads/a.js x":                  FoldersStart,
+		"node --title app -r /tmp/a.js main.js":                FoldersStart,
+		"node --title app main.js --data /uploads":             nil,
+		"node . /uploads": nil,
+		"node -r":         nil,
+		"node":            nil,
+	} {
+		words, err := ParseStart(line)
+		if err != nil {
+			t.Fatal(line, err)
+		}
+		if err := ValidStartFolders(nil, words, "/app"); err != want {
+			t.Errorf("%s: %v, want %v", line, err, want)
+		}
+	}
+}
+
 // The site can write in data and .next/cache, and in its uploads.
 func TestTakesVariables(t *testing.T) {
 	v := Candidate{Folder: "api", Tree: Tree{Files: "a", Start: EncodeStart([]string{"node", "main.js"}), Folders: EncodeFolders([]Folder{{Path: "api/data", Kept: true}, {Path: ".next/cache"}})}}
@@ -254,7 +281,10 @@ func TestTakesVariables(t *testing.T) {
 	}
 	// Without a writable folder only the uploads are left.
 	v.Tree.Folders = "[]"
-	for value, want := range map[string]error{"NODE_OPTIONS=--title app": nil, "NODE_OPTIONS=-r /uploads/a.js": NodeSetting, "NODE_PATH=/uploads": NodeSetting, "NODE_PATH=data": nil} {
+	for value, want := range map[string]error{"NODE_OPTIONS=--title app": nil, "NODE_OPTIONS=-r /uploads/a.js": NodeSetting,
+		"NODE_OPTIONS=--title app -r /uploads/a.js": NodeSetting, "NODE_OPTIONS=-C dev --import=/uploads/a.mjs": NodeSetting, "NODE_OPTIONS=--import file:///uploads/a.mjs": NodeSetting,
+		"NODE_OPTIONS=--diagnostic-dir /uploads/reports": nil, "NODE_OPTIONS=--redirect-warnings=/uploads/log": nil, "NODE_OPTIONS=--import data:text/javascript,1": nil,
+		"NODE_PATH=/uploads": NodeSetting, "NODE_PATH=data": nil} {
 		if err := v.TakesVariables([]string{value}); !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", value, err, want)
 		}

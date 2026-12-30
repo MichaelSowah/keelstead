@@ -356,6 +356,9 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 			return p, b, err
 		}
 		form = form.use(files)
+		if err = form.takes(f.Variables); err != nil {
+			return p, b, err
+		}
 	}
 	p = setupPlan("setup", form.Setup, id)
 	if f.Prepared != "" {
@@ -512,6 +515,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	}
 	if given := in.Setup; given != nil {
 		names := []string{}
+		if e = f.takes(given.Variables); e != nil {
+			return p, e
+		}
 		for _, v := range given.Variables {
 			names = append(names, v.Name)
 		}

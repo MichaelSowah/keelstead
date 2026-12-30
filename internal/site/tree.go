@@ -125,6 +125,9 @@ func SettingTaken(name string) error {
 	if ServerVariable(name) {
 		return fmt.Errorf("%w: %s", FolderSetting, name)
 	}
+	if name == "PORT" {
+		return fmt.Errorf("%w: %s; the port is in the settings of the site", FilesSetting, name)
+	}
 	return fmt.Errorf("%w: %s", FilesSetting, name)
 }
 

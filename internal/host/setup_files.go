@@ -49,6 +49,16 @@ func (f plannedForm) use(n newFiles) plannedForm {
 	return f
 }
 
+// takes refuses a variable of the form that the version would not start with.
+func (f plannedForm) takes(list []management.SetupVariable) error {
+	for _, v := range list {
+		if err := f.candidate(f.Image).TakesVariables([]string{v.Name + "=" + v.Value}); err != nil {
+			return site.InField(v.Name, folderRefusal(err))
+		}
+	}
+	return nil
+}
+
 // names are the variables that the site will have.
 func (f plannedForm) names(p management.DeploymentPlan) []string {
 	names := slices.Clone(p.Supplied)
@@ -212,7 +222,7 @@ func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site
 		if e != nil {
 			return c, f, n, folderRefusal(e)
 		}
-		saved.start, saved.root = site.EncodeStart(words), *f.Folder
+		saved.start, saved.root, saved.written = site.EncodeStart(words), *f.Folder, given.Start != ""
 	}
 	if n, err = m.filesFor(ctx, db, s, given.Prepared, saved); err != nil {
 		return c, f, n, err
