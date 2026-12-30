@@ -1,3 +1,4 @@
+import { nodeHint, reservedNodeName, nodeCommandError } from './nodeBuild.js'
 import { list } from './commands.js'
 import { writableRows } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
@@ -31,8 +32,8 @@ export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
 export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset)
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
-// The engine and name belong to PHP sites whose database Keelstead creates.
-const choosesDatabase = (f) => f.type === 0 && f.database && !isWordPress(f)
+// The engine and name belong to sites whose database Keelstead creates.
+const choosesDatabase = (f) => [0,5].includes(f.type) && f.database && !isWordPress(f)
 export function databaseNameProblem(f) {
   const name = choosesDatabase(f) ? f.databaseName.trim() : ''
   const problem = name && nameProblem(name, true)
@@ -45,9 +46,10 @@ export function suppliedNames(f) {
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
-  const keys = f.type===0 && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
+  if (f.type === 5 && f.source === 'files') result.push('NODE_ENV', 'PORT', 'HOST', 'HOSTNAME')
+  const keys = [0,5].includes(f.type) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
   if (f.database && !keys.some((name) => names.has(name)))
-    result.push(...(f.type === 0 ? keys : ['DATABASE_URL']))
+    result.push(...([0,5].includes(f.type) ? keys : ['DATABASE_URL']))
   return result.filter((name) => !names.has(name))
 }
 
@@ -67,8 +69,8 @@ export function valueError(name, value) {
   return ''
 }
 
-// A PHP site whose files Keelstead checks and runs on its own image.
-export const fromFiles = (f) => f.type === 0 && ['git', 'files'].includes(f.source)
+// A site whose files Keelstead checks and runs on its own image.
+export const fromFiles = (f) => (f.type === 0 && ['git', 'files'].includes(f.source)) || (f.type === 5 && f.source === 'files')
 
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.
@@ -77,8 +79,8 @@ export function setupRequest(f, given) {
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
   return {
-    type: types[f.type][0].toLowerCase(),
-    preset: f.preset.toLowerCase(),
+    type: f.type === 5 ? 'node' : types[f.type][0].toLowerCase(),
+    ...(f.type === 5 ? (fromFiles(f) ? { startCommand:f.startCommand, version:f.version } : {}) : {preset: f.preset.toLowerCase()}),
     ...(f.private
       ? { access: 'private', address: f.previewAddress.split(':')[0] }
       : { access: 'public', domain: f.domain }),
@@ -191,10 +193,11 @@ export function selectType(f, name, version) {
       choice: name,
       type,
       version: version || (type === 5 ? '26' : types[type][3]),
-      source: type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
+      source: type === 5 ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
       database: type === 0,
       root: type === 0 ? 'public' : '.'
     })
+    if(type===5) Object.assign(f,{startCommand:'',memory:512,customStart:false,customVersion:false,customFolders:false})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
   }
@@ -225,11 +228,13 @@ export function validateDraft(f, checkDomain) {
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
     return 'Choose a folder inside the release.'
   if (f.type === 2) return ''
+  if (f.type === 5 && fromFiles(f) && nodeCommandError(f.startCommand, f.checked)) return nodeCommandError(f.startCommand, f.checked)
   if (databaseNameProblem(f)) return databaseNameProblem(f)
   if (!f.health.startsWith('/')) return 'Start the health path with /.'
   if (f.vars.length > 500) return 'Add up to 500 variables when creating a site.'
   const names = new Set()
   for (const v of f.vars) {
+    if (f.type === 5 && fromFiles(f) && reservedNodeName(v.name)) return nodeHint
     if (v.link && !choosesDatabase(f)) return v.name + ' is filled from the site’s database. Create the database, or remove this variable.'
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || (!v.value && !v.link && !v.empty))
       return 'Give each variable a name and a value.'

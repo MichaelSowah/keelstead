@@ -34,7 +34,7 @@ function variables(a, names) {
     <TaskDialog
       v-if="p.versionDialog"
       ref="dialog"
-      title="PHP version"
+      :title="p.versionDialog.a.type===5?'Node.js version':'PHP version'"
       :busy="check.applying"
       :disabled="!!check.locked || check.busy"
       :error="check.applyError"
@@ -43,9 +43,9 @@ function variables(a, names) {
       @close="p.versionDialog = null"
       @submit="apply(false)"
     >
-      <p>{{ p.versionDialog.a.name }} · Prepare the same files with this PHP image.</p>
+      <p>{{ p.versionDialog.a.name }} · Prepare the same files with this {{p.versionDialog.a.type===5?'Node.js':'PHP'}} image.</p>
       <label class="taskField"
-        >PHP version<select
+        >{{p.versionDialog.a.type===5?'Node.js':'PHP'}} version<select
           class="taskInput"
           v-model="p.versionDialog.form.version"
           :disabled="check.busy || check.applying || !!check.locked"
@@ -55,7 +55,7 @@ function variables(a, names) {
         </select></label
       >
       <FileCheck
-        :model="p.versionDialog.model"
+        :model="p.versionDialog.model" :type="p.versionDialog.a.type"
         @stop="p.versionDialog.model.stop"
         @add-token="p.open"
         @add-variables="variables(p.versionDialog.a, $event)"

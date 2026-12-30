@@ -3,7 +3,7 @@ import LockNotice from './LockNotice.vue'
 import { computed } from 'vue'
 import { checkSteps, fileRefusal, fileSize, utcTime } from './project.js'
 import CopyCommand from './CopyCommand.vue'
-const props = defineProps({ model: Object, warning: String })
+const props = defineProps({ model: Object, type: Number, warning: String })
 defineEmits(['stop', 'addVariables', 'addToken', 'retry'])
 const r = computed(() => props.model.result)
 const notices = computed(() => r.value?.notices || {})
@@ -14,7 +14,7 @@ const e = computed(() => props.model.error)
     <LockNotice :model="model" />
     <fieldset :disabled="!!model.locked || model.applying">
       <div v-if="model.busy" class="taskReview" role="status">
-        <p class="taskRow" v-for="(name, i) in checkSteps">
+        <p class="taskRow" v-for="(name, i) in type===5 ? [checkSteps[0],checkSteps[1],'Check packages and start file'] : checkSteps">
           <Icon
             :name="model.step > i ? 'circle-check' : model.step === i ? 'loader' : 'circle'"
             :class="{ spin: model.step === i }"
@@ -28,6 +28,11 @@ const e = computed(() => props.model.error)
       </div>
       <div v-else-if="e" class="taskReview" role="alert">
         <p class="red">{{ fileRefusal(e) }}</p>
+        <template v-if="e.code==='wrong_platform'">
+          <ul><li v-for="pkg in e.packages" :key="pkg.name">{{pkg.name}} · {{pkg.platform}}</li></ul>
+          <p>Build in CI, or on Linux with the same processor as the server.</p>
+        </template>
+        <p v-if="type===5 && e.code==='too_large'">Leave out development packages.</p>
         <CopyCommand v-if="e.command" :command="e.command" />
         <template v-if="e.output">
           <pre>{{ e.output.split('\n').slice(-3).join('\n') }}</pre>
@@ -62,7 +67,8 @@ const e = computed(() => props.model.error)
           >{{ ['', r.commit.message, r.commit.author, utcTime(r.commit.at)].filter((x, i) => !i || x).join(' · ') }}
         </p>
         <p v-else>{{ r.file }}</p>
-        <p>
+        <p v-if="notices.styles_missing" class="banner">.next/static is not in the build. Pages would have no styles.</p>
+        <p v-if="type!==5">
           PHP packages ·
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
         </p>

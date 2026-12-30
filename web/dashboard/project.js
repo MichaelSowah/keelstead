@@ -61,6 +61,7 @@ export function startWarning(result, { source, root }) {
         (source === 'git' ? 'Check Project folder and Public folder.' : 'Check Public folder and your ZIP.')
 }
 export const folderErrors = {
+  node_protected: 'Keep node_modules and the start file outside writable folders.',
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
   is_file: 'This path is a file. Choose a folder.',
@@ -92,9 +93,10 @@ const folderCodes = {
 }
 export const folderRefusal = (code) => (Object.hasOwn(folderCodes, code) ? folderErrors[folderCodes[code]] : '')
 // Known are the folders of the checked files, down to so many levels.
-export function folderProblem(r, rows, root, known) {
+export function folderProblem(r, rows, root, known, start) {
   const p = r.path
   if (!safePath(p) || p.split('/')[0] === 'vendor') return 'not_in_project'
+  if (start != null && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
   if (p === root || root?.startsWith(p + '/')) return 'web_root'
   if (rows.some((v) => v !== r && (v.path === p || v.path.startsWith(p + '/') || p.startsWith(v.path + '/'))))
     return 'overlaps'
@@ -138,6 +140,9 @@ const limits = {
 }
 const own = (list, key) => (Object.hasOwn(list, key) ? list[key] : '')
 export function fileRefusal(e = {}) {
+  if(e.code==='packages_missing') return 'The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.'
+  if(e.code==='wrong_platform') return 'These packages were built for another system:'
+  if(e.code==='start_missing') return 'The start command names a file that is not in the build.'
   const { code, host, limit, measured } = e
   const once = 'Run this once as root on the server:'
   const [counted, amount] = own(limits, e.reason) || []

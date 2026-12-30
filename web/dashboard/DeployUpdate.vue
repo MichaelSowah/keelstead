@@ -1,4 +1,6 @@
 <script setup>
+import { nodeCommandError } from './nodeBuild.js'
+import NodeStart from './NodeStart.vue'
 import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
@@ -18,6 +20,9 @@ const plan = flow.plan
 // Labels and migrations need the newer saved data on the server.
 const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+const nodeFiles = computed(()=>a.type===5 && plan.project)
+const startChanged = computed(()=>nodeFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
+const startInvalid = computed(()=>nodeFiles.value && !!nodeCommandError(plan.project.form.startCommand,plan.project.result))
 const databaseIssue = computed(() => databaseBlock(a))
 const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || plan.backup))
 // The server says whether the active image is a Laravel application, and why
@@ -30,10 +35,11 @@ const main = computed(() => a.db.find((d) => d.main))
 const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
+  if(startInvalid.value)return
   if(plan.project&&(!plan.project.result||plan.project.locked||!a.ops?.folders))return
   const prepared=plan.project?.result?.id
-  if(prepared&&!plan.commands)return flow.deploy({prepared})
-  if(!plan.commands)return flow.deploy()
+  if(prepared&&!plan.commands&&!startChanged.value)return flow.deploy({prepared})
+  if(!plan.commands&&!startChanged.value)return flow.deploy()
   const field=event.currentTarget.elements.password
   const password=field?.value
   if(field)field.value=''
@@ -44,10 +50,17 @@ function include(i,checked){
   plan.migrate=plan.commands.some(c=>c.include&&c.migration)
   if(plan.migrate)plan.backup=true
 }
-function stage() {
+function stage(event) {
+  if(startChanged.value){
+    const field=event.currentTarget.form.elements.password
+    if(!field?.reportValidity())return
+    const password=field.value
+    field.value=''
+    if(!plan.approveStart?.({password}))return
+  }
   if(plan.project){
     const r=plan.project.result
-    if(r&&!plan.project.locked&&a.ops?.folders)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version})
+    if(r&&!plan.project.locked&&a.ops?.folders)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version,startCommand:plan.project.form.startCommand,pack:r.pack})
     return
   }
   if(s.live)return flow.stage()
@@ -75,7 +88,13 @@ function stage() {
       <template v-if="plan.project">
         <ProjectFiles update :form="plan.project.form" :model="plan.project" @check="plan.project.check" @stop="plan.project.stop" @refresh="plan.project.refresh" @upload="plan.project.send" @cancel-upload="plan.project.cancelUpload" @reset="plan.project.reset" @add-token="s.projects.open" @add-variables="plan.project.addVariables($event)"/>
         <div v-if="plan.project.result" class="taskReview">
-          <strong>PHP {{plan.version}} · {{a.ops?.folders?.root??a.settings['Root directory']}}</strong>
+          <template v-if="nodeFiles">
+            <FlowSelect label="Node.js version" v-model="plan.version" :items="versions['Node.js']"/>
+            <NodeStart v-model="plan.project.form.startCommand" :result="plan.project.result" />
+            <p>Node.js {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
+            <p>Start command · {{a.project.startCommand}}<template v-if="startChanged"> → {{ plan.project.form.startCommand }}</template></p>
+          </template>
+          <strong v-else>PHP {{plan.version}} · {{a.ops?.folders?.root??a.settings['Root directory']}}</strong>
           <p v-if="!a.ops?.folders">Writable folders · Not connected yet</p>
           <p v-for="row in a.ops?.folders?.rows">{{row.path}} · {{row.kind==='kept'?'Kept':'New for each version'}}</p>
         </div>
@@ -113,10 +132,10 @@ function stage() {
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
           v-if="versions[a.kind]"
-          v-bind="s.live ? { disabled: true, placeholder: 'Set by the image' } : {}"
+          v-bind="s.live || a.type===5 ? { disabled: true, placeholder: 'Set by the image' } : {}"
           label="Runtime version"
-          v-model="plan.version"
-          :items="a.type === 5 ? ['26', '24'] : versions[a.kind]"
+          :model-value="a.type===5 ? undefined : plan.version" @update:model-value="plan.version=$event"
+          :items="versions[a.kind]"
         />
       </template>
       <template v-if="!plan.project||plan.project.result">
@@ -161,15 +180,15 @@ function stage() {
       <p v-if="a.stage">Your existing staging copy will need refreshing after deployment.</p>
       <p v-if="a.restartRequired || a.stored?.pending">The new release will use your saved variables.</p>
       <p v-if="plan.error" class="red" role="alert">{{ plan.error }}</p>
-      <template v-if="plan.commands && plan.migrate && (a.retryMigration || plan.retryMigration)">
-       <p class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
+      <template v-if="startChanged || plan.commands && plan.migrate && (a.retryMigration || plan.retryMigration)">
+       <p v-if="!startChanged" class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
        <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="startInvalid || !!(plan.project && (plan.project.locked || !a.ops?.folders)) || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="!!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="startInvalid || !!(plan.project && (plan.project.locked || !a.ops?.folders)) || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>
