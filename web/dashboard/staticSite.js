@@ -8,6 +8,14 @@ export function choosePublicFolder(form, folder) {
   if (!form.customSpa) form.spa = !!folder?.spa
 }
 
+// The switch stays as somebody left it. If the files look like the other kind,
+// the page says so.
+export function spaHint(form, result) {
+  const folder = publicFolder(form, result)
+  if (!folder || !!form.spa === !!folder.spa) return ''
+  return folder.spa ? 'These files look like a single-page application.' : 'These files do not look like a single-page application.'
+}
+
 export function staticVersion(form, result, current = {}) {
   const folder = publicFolder(form, result)
   if (!folder) return null

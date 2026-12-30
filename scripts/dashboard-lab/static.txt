@@ -123,6 +123,9 @@ func labStillModel(id string) *management.StaticModel {
 	if s == nil {
 		return &management.StaticModel{HTML: []string{"index.html"}, StaticAnswers: management.StaticAnswers{Index: "index.html", SPA: true}}
 	}
+	if len(s.still) == 0 {
+		return nil // A copy before its first version.
+	}
 	code, a := s.now()
 	html := []string{"index.html"}
 	for _, f := range labPublic(code.Name) {

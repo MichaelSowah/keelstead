@@ -293,5 +293,5 @@ are UTC. Send operator passwords only with the action that needs them.
   notFound), loading, readError, error, busy and done. Edit resets the state.
   Save sends {indexFile, spa, notFound} once. An empty notFound means None.
 - Static CI uses outputFolder and previewWorkflow([path]) for each GitHub
-  destination. There is no command switch. The Files tab keeps the existing
-  files-ssh page identifier so existing links and the file reader keep working.
+  destination. There is no command switch. The tab is called Files & SSH, as for
+  the other types, and has no SFTP panel.

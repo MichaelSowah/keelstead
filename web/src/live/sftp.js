@@ -26,7 +26,7 @@ export function sftpView(x) {
 
 export function siteSftp({ s, c, change, use, read }) {
   function create(site) {
-    if (site.type === 4) return
+    if ([2, 4].includes(site.type)) return // Nothing to log in to.
     const m = reactive({
       loading: true, readError: '', locked: '', lockCommand: '', host: '', port: 2222, fingerprint: '', suggested: '', first: false, homes: [], rows: [], leftOut: [], problem: '',
       busy: false, error: '', nameError: '', done: '',

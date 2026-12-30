@@ -9,9 +9,6 @@ export default {
   setup: useDashboard,
   data: () => ({ iconTabs }),
   computed: {
-    currentTab() {
-      return this.curr.type===2 && this.s.page==='Files & SSH'?'Files':this.s.page
-    },
     sides() {
       return siteSwitch(this.curr, this.s.page)
     },
@@ -74,11 +71,11 @@ export default {
       </div>
     </slot>
   </div>
-  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="currentTab" @change="go($event==='Files'?'Files & SSH':$event, tabTarget(curr, s.page))" />
+  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>
-      <h2>{{ currentTab }}</h2>
-      <p v-if="currentTab==='Files'">Browse the published files.</p>
+      <h2>{{ s.page }}</h2>
+      <p v-if="curr.type===2 && s.page==='Files & SSH'">Browse the published files. A static site has no SFTP accounts, because its files change only with Deploy or CI.</p>
       <p v-else-if="description">{{ description }}</p>
     </div>
     <UButton

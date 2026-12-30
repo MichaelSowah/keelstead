@@ -179,7 +179,7 @@ export default {
       </dl>
     </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
-    <div class="pad config" v-if="recs?.config">
+    <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
       <StaticSettings v-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
         @edit="curr.ops.staticSettings.reset()" @save="curr.ops.staticSettings.save($event)"/>
       <RuntimeSettings :node="curr.type===5" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"

@@ -519,7 +519,7 @@ function download() {
             <input class="taskInput" v-model.trim="packing" :disabled="!ciForm(m,place).previewWorkflow" />
           </label>
           <p v-if="pathError" class="red" role="alert">{{pathError}}</p>
-          <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
+          <p v-if="!ciForm(m,place).previewWorkflow && !m.workflowReason">Not connected yet</p>
         </template>
         <template v-else-if="m.pack">
           <label class="taskField">Folders to pack
@@ -532,7 +532,7 @@ function download() {
         <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
-        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
+        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[staticFiles && m.workflowReason === 'project_folder' ? 'public_folder' : m.workflowReason] }}</p>
         <template v-else-if="form.workflow">
           <p>
             Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch.

@@ -1255,7 +1255,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
       if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site, undefined, release ? { release } : undefined)
-      if (site.staging || data.recovery?.private || (power && !site.container && site.type !== 2) || (verb === 'restart' && site.stopped))
+      if (site.staging || data.recovery?.private || (power && !site.container && site.type !== 2) || (!power && site.type === 2 && !site.rev) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
       deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
     } catch (err) {

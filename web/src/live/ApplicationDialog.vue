@@ -73,8 +73,9 @@ const facts = computed(() => {
       .map(([k, label]) => [label, showValue(k, p.running[k]) + ' → ' + showValue(k, p.next[k])]),
     ...(Array.isArray(p.changedVariables) && p.changedVariables.length
       ? [['Variables changed since then', p.changedVariables.join(', ')]] : []),
-    ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
-    ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']
+    // Nothing runs for a static site.
+    ...(model.site?.type === 2 ? [] : [['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
+      ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']])
   ]
   const a = p.application
   return [

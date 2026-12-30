@@ -1,6 +1,6 @@
 <script setup>
 import { computed, watch } from 'vue'
-import { choosePublicFolder, publicFolder } from './staticSite.js'
+import { choosePublicFolder, publicFolder, spaHint } from './staticSite.js'
 const props = defineProps({ form: Object, result: Object })
 const folders = computed(() => props.result?.publicFolders || [])
 watch(
@@ -43,6 +43,7 @@ function select(path) {
       v-model="form.spa"
       @update:model-value="form.customSpa = true"
       label="Serve index.html for unknown paths"
+      :description="spaHint(form, result) || undefined"
     />
   </div>
 </template>

@@ -50,7 +50,7 @@ export const fileMessages: Record<string, string> = {
   no_node_image: 'This release of Keelstead has no image for this Node.js version.',
   static_upgrade: 'Static sites need a newer inventory for this. Upgrade it on the server first. Refresh to see the command.',
   static_program: 'Programs such as .php files cannot run on a static site.',
-  static_project: 'This looks like a project, not a finished build. Choose the folder with the built files.',
+  static_project: 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.',
   static_link: 'A static site cannot have links in its files.',
   static_folder: 'There is no finished site in this folder. It needs an index.html.',
   static_index: 'This index file is not in the files of this version. Choose another one.',

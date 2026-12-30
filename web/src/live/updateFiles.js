@@ -19,7 +19,7 @@ export function updateFiles(c, site, { release, left, kept, secret, current = ()
   const node = site.type === 5, still = site.type === 2
   const form = reactive({ source, repository, branch, projectFolder: insideProject(projectFolder), version: version || (node || still ? '' : '8.5'), file: '', commit: '', ...(node && { type: 5, startCommand }),
     // The folder and the choice of the version online, if these files fit them.
-    ...(still && { type: 2, root: site.staticConfig?.root || '', customRoot: true, spa: !!site.stored?.runtime?.static?.spa, customSpa: true }) })
+    ...(still && { type: 2, root: site.staticConfig?.root || '', customRoot: true, spa: !!site.stored?.runtime?.static?.spa, customSpa: !!site.stored?.runtime?.static }) })
   // named is the command that the last check was asked for. Without one the
   // files start with the command that the site has when they are deployed.
   let pinned = null, reading, named = ''

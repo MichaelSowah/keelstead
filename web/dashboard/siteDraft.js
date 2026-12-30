@@ -163,7 +163,7 @@ export function siteDraft(previewAddress) {
 
 // What a form may leave in the browser: no key and no value of a variable.
 const extras = { choice: '', repository: '', projectFolder: '', version: '', customPort: false, customHealth: false, customRoot: false, customVersion: false,
-  customPreset: false, customFolders: false, customCommands: false, startCommand: '', customStart: false }
+  customPreset: false, customFolders: false, customCommands: false, customSpa: false, startCommand: '', customStart: false }
 export function harmless(f) {
   const { keyValue, vars, ...rest } = siteDraft('')
   const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
@@ -172,7 +172,7 @@ export function harmless(f) {
 export function fillAgain(f, saved) {
   const known = { ...siteDraft(''), ...extras }
   for (const [key, value] of Object.entries(known))
-    if (key === 'type' ? [0, 5].includes(saved.type) : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
+    if (key === 'type' ? [0, 2, 5].includes(saved.type) : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
   f.vars = (Array.isArray(saved.vars) ? saved.vars : []).flatMap((v) =>
     typeof v === 'string' ? [{ name: v, value: '' }]
       : typeof v?.name === 'string' && databaseNames.includes(v.link) ? [{ name: v.name, value: '', link: v.link }] : [])

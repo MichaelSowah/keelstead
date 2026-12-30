@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { staticBuild } from '../review/builds.js'
-import { staticVersion, removingVersions, choosePublicFolder } from '../dashboard/staticSite.js'
+import { staticVersion, removingVersions, choosePublicFolder, spaHint } from '../dashboard/staticSite.js'
 import { siteDraft, selectType, setupRequest, validateDraft } from '../dashboard/siteDraft.js'
 import { fileRefusal } from '../dashboard/project.js'
 
@@ -57,4 +57,12 @@ test('removal counts distinct sets, retains protected files and skips earlier re
     [2]
   )
   assert.deepEqual(removingVersions(releases, 'a'), [])
+})
+
+test('the page says when the files look like the other kind of site', () => {
+  const result = { publicFolders: [{ path: 'dist', spa: true }, { path: 'docs', spa: false }] }
+  assert.match(spaHint({ root: 'dist', spa: false }, result), /look like a single-page application/)
+  assert.match(spaHint({ root: 'docs', spa: true }, result), /do not look like/)
+  for (const form of [{ root: 'dist', spa: true }, { root: 'docs', spa: false }, { root: '', spa: true }]) assert.equal(spaHint(form, result), '')
+  assert.equal(spaHint({ root: 'dist', spa: false }, null), '')
 })

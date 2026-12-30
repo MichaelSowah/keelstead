@@ -1009,6 +1009,16 @@ test('logs go on until there are enough lines, and older ones come first', async
   assert.equal(m.read()[0][3], 'row 0')
   assert.equal(s.logOlder, false)
 })
+test('a static site asks only for its visits, whatever was chosen before', async (t) => {
+  const seen = []
+  const { s, api, ops } = await openConsole(t, 'Overview', {}, { type: 2, container: false })
+  Object.assign(s, { log: 'Application', day: 'Today', search: '', limit: '100' })
+  await wait(450)
+  api.plans['logs/search'] = (body) => { seen.push(body.source); return found([], { status: 'off' }) }
+  s.page = 'Logs'
+  await settled(() => ops.logs.off)
+  assert.deepEqual([seen, ops.logs.off], [['access'], 'Access'])
+})
 test('a log source that is off or not there says why, and a refusal is a sentence', async (t) => {
   const { s, api, ops } = await openConsole(t, 'Overview')
   Object.assign(s, { log: 'Access', day: 'Today', search: '', limit: '100' })

@@ -16,6 +16,8 @@ module.exports = async function still(lab) {
   await power(lab, site)
   await staging(lab, site)
   await ci(lab, site)
+  await pages(lab, site)
+  await again(lab)
   assert.deepEqual(reads, [])
 }
 
@@ -130,6 +132,7 @@ async function update(lab, site) {
 
   // The third set of files takes the first one away.
   await send('app.zip')
+  await form.getByText('These files look like a single-page application.').waitFor()
   await form.getByText('Files will be removed').waitFor()
   assert.deepEqual(await form.locator('.banner li').allInnerTexts(), ['r2 · Runtime settings', 'r1 · Deploy'])
   await sizes('static-removes', async () => {})
@@ -257,4 +260,43 @@ async function ci(lab, site) {
   await folder.fill('../x')
   await p.getByRole('alert').filter({ hasText: 'Enter a folder inside the project' }).waitFor()
   assert.deepEqual(sent().slice(from), [])
+}
+
+// The tabs by click, as a person opens them.
+async function pages(lab, site) {
+  const { p, base, sizes } = lab
+  await p.goto(base + site)
+  await p.getByRole('tab', { name: 'Settings' }).waitFor()
+  const names = await p.getByRole('tab').evaluateAll((all) => all.map((x) => x.ariaLabel || x.innerText.trim()))
+  assert.deepEqual(names, ['Overview', 'Deployments', 'Domains', 'Files & SSH', 'Logs', 'Backups', 'Settings'])
+  const read = p.waitForRequest((r) => r.url().endsWith('/logs/search'))
+  await p.getByRole('tab', { name: 'Logs' }).click()
+  assert.equal((await read).postDataJSON().source, 'access')
+  await p.getByRole('tab', { name: 'Files & SSH' }).click()
+  await p.getByText('Browse the published files.').waitFor()
+  assert.equal(await p.getByText('SSH & SFTP').count(), 0)
+  await sizes('static-files', async () => {})
+}
+
+// A form that was left with checked files opens again as it was.
+async function again(lab) {
+  const { p, base } = lab
+  const { button } = tools(lab)
+  const draft = p.locator('.addSiteDraft')
+  await p.goto(base + '/environments')
+  await button('Add site').first().click()
+  await draft.locator('.types button').filter({ hasText: 'Static' }).click()
+  await button('Upload files', draft).click()
+  if (await button('Remove ZIP', draft).count()) await button('Remove ZIP', draft).click()
+  await draft.getByLabel('Choose ZIP archive').setInputFiles(zip('left.zip'))
+  await button('Remove ZIP', draft).waitFor()
+  await button('Check files', draft).click()
+  await draft.getByText('Files checked', { exact: true }).waitFor()
+  await draft.getByLabel('Public folder').selectOption('docs')
+  await draft.getByRole('checkbox', { name: 'Serve index.html for unknown paths' }).click()
+  await p.goto(base + '/environments')
+  await button('Add site').first().click()
+  await draft.getByText('Files checked', { exact: true }).waitFor()
+  assert.equal(await draft.getByLabel('Public folder').inputValue(), 'docs')
+  assert(await draft.getByRole('checkbox', { name: 'Serve index.html for unknown paths' }).isChecked())
 }

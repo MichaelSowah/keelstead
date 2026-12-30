@@ -19,6 +19,7 @@ const isSetup = (operation) => operation === 'setup' || operation === 'setup-con
 const rows = (list) => JSON.stringify((list || []).map((r) => [r.path, r.kind, [...(r.leaveOut || [])].sort()]).sort())
 const same = (a, b) => [...(a || [])].sort().join() === [...b].sort().join()
 
+const notRead = 'Could not read this server. Reload the page to try again.'
 export function siteSetup({ s, c, go }) {
   const route = useRoute()
   const router = useRouter()
@@ -75,7 +76,10 @@ export function siteSetup({ s, c, go }) {
       flow.staticNote = flow.staticReady ? '' : upgradeNote(nextStep(x.inventorySchema), staticStep)
     } catch (e) {
       // The server still refuses what it cannot save.
-      if (!flight.signal.aborted) c.lookupFailure(e)
+      if (flight.signal.aborted) return
+      if (!flow.nodeReady) flow.nodeNote = notRead
+      if (!flow.staticReady) flow.staticNote = notRead
+      c.lookupFailure(e)
     }
   }, { immediate: true })
 

@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   domainError,
+  fillAgain,
+  harmless,
   isLaravel,
   isWordPress,
   keyError,
@@ -107,6 +109,17 @@ test('setup limits count UTF-8 bytes and JSON escaping, including the boundary',
   assert.equal(validate(f), '')
   f.vars[0].value += 'x'
   assert.match(validate(f), /64 KiB/)
+})
+
+test('a form that was left comes back with its type and what was chosen by hand', () => {
+  for (const name of ['PHP', 'Static', 'Node.js']) {
+    const f = siteDraft(previewAddress())
+    selectType(f, name)
+    Object.assign(f, { source: 'files', spa: true, customSpa: true })
+    const back = siteDraft(previewAddress())
+    fillAgain(back, harmless(f))
+    assert.deepEqual([back.type, back.choice, back.spa, back.customSpa], [f.type, name, true, true])
+  }
 })
 
 test('the temporary preview address cannot be published with or without its port', () => {
