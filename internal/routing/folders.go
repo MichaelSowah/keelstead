@@ -26,6 +26,7 @@ type folderRoot struct {
 	revision     int64
 	files        string // Bundle served before a proxy, if any.
 	folder       string
+	unread       bool // The loaded rules do not look for it yet.
 }
 
 // folderPatterns covers no folder and every depth a saved name may have.
@@ -121,7 +122,8 @@ var errFolderMarker = errors.New("unexpected folder marker")
 
 // checkRoot verifies or prepares the marker of one revision. An aborted
 // switch can leave another folder under a revision number that is used
-// again. Replace that only while the revision is not live.
+// again. Replace that only while the revision is not live, or while the site's
+// rules know no folder: such a version went online after the aborted switch.
 func (c Caddy) checkRoot(r folderRoot, create bool) error {
 	revision := strconv.FormatInt(r.revision, 10)
 	err := c.writeRoot(r, revision, create)
@@ -129,7 +131,7 @@ func (c Caddy) checkRoot(r folderRoot, create bool) error {
 		return err
 	}
 	live, e := c.liveRevision(r.domain)
-	if e != nil || live == revision {
+	if e != nil || live == revision && !r.unread {
 		return errors.Join(err, e)
 	}
 	dir := filepath.Join(filepath.Dir(c.path), "keelstead", ".roots", r.site, revision)
@@ -232,7 +234,7 @@ func folderStep(from, to Config) (Config, bool) {
 		if step.roots == nil {
 			step.roots = map[string]folderRoot{}
 		}
-		step.roots[domain] = folderRoot{r.site, domain, revision, "", ""}
+		step.roots[domain] = folderRoot{r.site, domain, revision, "", "", true}
 		needed = true
 	}
 	return step, needed
