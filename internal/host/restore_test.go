@@ -170,6 +170,10 @@ func TestRestoreKeyAndIsolation(t *testing.T) {
 	must(t, err)
 	_, err = src.ChangeSettings("sample.test", map[string]site.Setting{"TEST": {Value: "private-fixture", Secret: true}, "APP_ENV": {Value: "production"}, "MAIL_HOST": {Value: "external"}})
 	must(t, err)
+	_, err = src.Create(site.Spec{Domain: "linked.test", Type: "go", Port: 8080, Health: "/"})
+	must(t, err)
+	_, err = src.ChangeSettings("linked.test", map[string]site.Setting{"MY_HOST": {Link: "DB_HOST", Secret: true}})
+	must(t, err)
 	r, _, data := openBackup(t, src, id, "")
 	target, run := restoreFixture(t, src, r.ID, data)
 	path := filepath.Join(t.TempDir(), "private.tar")
@@ -199,6 +203,20 @@ func TestRestoreKeyAndIsolation(t *testing.T) {
 		}
 		if !slices.Contains(env.Values, "APP_ENV=staging") || slices.Contains(env.Values, "MAIL_HOST=external") {
 			t.Fatal("live adapter restored")
+		}
+		// A link stays a link. Without its database the site does not start with
+		// half of its variables.
+		if s, e = db.Site("linked.test"); e != nil {
+			return e
+		}
+		if settings, e = db.Settings(s, s.Config, read(t, target.host.key())); e != nil {
+			return e
+		}
+		if v := settings["MY_HOST"]; v.Link != "DB_HOST" || v.Value != "" || !v.Secret {
+			t.Fatalf("%+v", v)
+		}
+		if _, e = target.environment(db, s, site.Candidate{Config: s.Config}); e == nil || !strings.Contains(e.Error(), "does not have") {
+			t.Fatal(e)
 		}
 		return nil
 	}))

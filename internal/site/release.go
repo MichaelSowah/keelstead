@@ -61,6 +61,29 @@ func namesOn(engine string) []string {
 	return slices.Clone(connectionNames)
 }
 
+// Links reports whether a variable can take its value from this database.
+func (d Database) Links(name string) bool {
+	return d.ID != "" && slices.Contains(namesOn(d.Engine), name)
+}
+
+// Follow returns the values of linked settings, by the name of the setting.
+func (d Database) Follow(links map[string]string, role, password string) ([]string, error) {
+	supplied := map[string]string{}
+	for _, v := range d.Connection(role, password) {
+		name, value, _ := strings.Cut(v, "=")
+		supplied[name] = value
+	}
+	var out []string
+	for name, from := range links {
+		value, ok := supplied[from]
+		if !ok {
+			return nil, errors.New("the database of this site has no " + from + " for " + name)
+		}
+		out = append(out, name+"="+value)
+	}
+	return out, nil
+}
+
 // ConnectionNames lists the standard variables a site can get with its
 // managed database, beside PG*. One value set by hand turns them all off, so
 // that an application never reads half of each. On MySQL every type of site gets

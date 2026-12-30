@@ -4,6 +4,7 @@
 package management
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ const (
 	// MaxSetup is the whole creation form as sent. The review of one variable
 	// has its own limit. Every other action keeps 4 KiB.
 	MaxSetup          = 64 << 10
-	maxSetupVariables = 100
+	maxSetupVariables = 500 // A site can have 512, and Laravel gets five.
 	Laravel           = "laravel"
 	GenericPHP        = "generic php"
 )
@@ -67,6 +68,8 @@ type SetupVariable struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Link names the variable of the new database that this one is filled from.
+	Link string `json:"link,omitempty"`
 }
 
 // SetupError tells the browser which limit or rule was missed, and the name
@@ -239,6 +242,9 @@ func (s Setup) values() SetupError {
 			return SetupError{Code: "value_too_large", Variable: v.Name}
 		case !ValidSettingValue(&v.Value):
 			return SetupError{Code: "invalid", Variable: v.Name}
+		case v.Link != "" && (!s.Database || !(site.Database{ID: "new", Engine: cmp.Or(s.DatabaseEngine, site.PostgreSQL)}).Links(v.Link) ||
+			site.ValidateChanges(map[string]site.Setting{v.Name: {Value: v.Value, Secret: v.Secret, Link: v.Link}}) != nil):
+			return SetupError{Code: "invalid", Variable: v.Name}
 		case seen[v.Name], v.Name == "APP_KEY" && s.Key != nil:
 			return SetupError{Code: "setting_conflict", Variable: v.Name}
 		case site.Reserved(v.Name):
@@ -327,7 +333,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	for _, item := range wire.Variables {
 		var v SetupVariable
 		k := exactFields(item, MaxSetup, &v)
-		if len(k) != 3 || !k["name"] || !k["value"] || !k["secret"] {
+		if n := len(k); n != 3 && !(n == 4 && k["link"] && v.Link != "") || !k["name"] || !k["value"] || !k["secret"] {
 			return nil, badSetup
 		}
 		s.Variables = append(s.Variables, v)

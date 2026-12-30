@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"syscall"
 	"time"
 
@@ -235,9 +236,15 @@ func (s *store) fingerprint(actor, environment string, data []byte) []byte {
 // The envelope authenticates the complete input. The durable attribution
 // shared with inventory and offline exports binds only the draft and metadata.
 func (s *store) requestFingerprint(actor, environment string, r Request, data []byte) []byte {
-	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Setup != nil || r.Selection.Password != "" || r.Selection.Token != nil || r.Selection.Logins != nil) {
+	if r.Selection != nil && (r.Selection.Value != nil || r.Selection.Variables != nil || r.Selection.Setup != nil || r.Selection.Password != "" || r.Selection.Token != nil || r.Selection.Logins != nil) {
 		selection := *r.Selection
 		selection.Value, selection.Password, selection.Token, selection.Logins = nil, "", nil, nil
+		if selection.Variables != nil {
+			selection.Variables = slices.Clone(selection.Variables)
+			for i := range selection.Variables {
+				selection.Variables[i].Value = nil
+			}
+		}
 		if selection.Setup != nil {
 			setup := selection.Setup.WithoutValues()
 			selection.Setup = &setup

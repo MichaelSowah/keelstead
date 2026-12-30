@@ -18,6 +18,13 @@ import (
 )
 
 func settingChange(in management.Selection) map[string]site.Setting {
+	if in.Variables != nil {
+		batch := map[string]site.Setting{}
+		for _, v := range in.Variables {
+			batch[v.Name] = v.Setting()
+		}
+		return batch
+	}
 	x := site.Setting{Secret: in.Kind == "secret", Unset: in.Value == nil, Visible: in.Kind != "secret"}
 	if in.Value != nil {
 		x.Value = *in.Value
@@ -54,6 +61,8 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		if s.Uploads {
 			return p, agent.Refusal("stale_plan")
 		}
+	} else if in.Variables != nil {
+		return m.variablesPlan(db, s, b, p, in)
 	} else {
 		if _, managed := s.StagingControls()[strings.ToUpper(in.Name)]; managed || site.Reserved(in.Name) {
 			return p, agent.Refusal("managed_setting")
@@ -93,6 +102,62 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		return p, nil
 	}
 	p.Plan = planHash("configuration/v1", b, p, in, s.Spec, s.Active, s.Candidate, s.Uploads, s.Stopped, s.BaselineID, s.Database.ID)
+	return p, nil
+}
+
+// variablesPlan reviews several variables that are saved together. Like that of
+// one variable, the review leaves out what a deployment changes.
+func (m SiteManager) variablesPlan(db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
+	if in.Draft == "" || management.ValidVariables(in.Variables).Code != "" {
+		return p, agent.Refusal("setting_conflict")
+	}
+	current, e := db.Settings(s, s.Config, nil)
+	if e != nil {
+		return p, e
+	}
+	controls, total := s.StagingControls(), len(current)
+	type reviewed struct {
+		management.NewVariable
+		Last   int64
+		Secret bool
+	}
+	var list []reviewed
+	for _, v := range in.Variables {
+		refuse := func(code string) (management.DeploymentPlan, error) {
+			return p, site.InField(v.Name, agent.Refusal(code))
+		}
+		if _, managed := controls[strings.ToUpper(v.Name)]; managed || site.Reserved(v.Name) {
+			return refuse("managed_setting")
+		}
+		if s.Type == "php" && s.Active.Folder != "" && s.Active.Reserves(v.Name) {
+			return p, site.InField(v.Name, folderRefusal(site.SettingTaken(v.Name)))
+		}
+		if v.Link != "" && (!s.Database.Links(v.Link) || s.Database.State != "complete") {
+			return refuse("link_unavailable")
+		}
+		if s.CheckIntegrations(map[string]site.Setting{v.Name: v.Setting()}) != nil {
+			return refuse("managed_setting")
+		}
+		old, exists := current[v.Name]
+		if (v.Mode == "replace") != exists || old.Secret && v.Kind != "secret" {
+			return refuse("setting_conflict")
+		}
+		if !exists {
+			total++
+		}
+		last, e := db.SettingChange(s, v.Name)
+		if e != nil {
+			return p, e
+		}
+		v.Value = nil
+		list = append(list, reviewed{v, last, old.Secret})
+	}
+	if total > 512 {
+		return p, agent.Refusal("too_many_variables")
+	}
+	p.Draft, in.Variables, in.Count = in.Draft, nil, 0
+	b.Action = ""
+	p.Plan = planHash("variables/v1", b.Server, b.Inventory, p.Action, s.ID, s.Domain, s.EnvironmentName, in, list, s.BaselineID, s.Database.ID)
 	return p, nil
 }
 

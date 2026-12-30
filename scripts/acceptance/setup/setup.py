@@ -513,6 +513,40 @@ def replace(web, env, name, value):
     return ended(web, reply['jobId'])
 
 
+def imports(web, env, variables, restart=True):
+    """Save the variables of a .env file in one request."""
+    path, key = 'environments/%s/env-set' % env, str(uuid.uuid4())
+    more = {'restart': True} if restart else {}
+    status, plan = web.call('POST', path + '/preview', {'variables': variables, **more})
+    assert status == 200, (status, plan)
+    assert not [v['value'] for v in variables if len(v.get('value', '')) > 9 and v['value'] in json.dumps(plan)], 'the review repeats a value'
+    if 'password' in plan['requires']:
+        status, reply = web.call('POST', 'reauth', {'environmentId': env, 'operation': 'env-set', 'planDigest': plan['planDigest'], 'password': web.password}, key)
+        assert status == 204, (status, reply)
+    status, reply = web.call('POST', path, {'count': len(variables), **more, 'draftId': plan['draftId'], 'expectedRevision': plan.get('revision', 0), 'planDigest': plan['planDigest'], 'typedDomain': plan['domain']}, key)
+    assert status in (200, 202), (status, reply)
+    return ended(web, reply['jobId'])
+
+
+def running(domain):
+    """The variables that the running application of a site got."""
+    [env] = query("select id from sites where domain=?", domain)[0]
+    listed = run('docker', 'ps', '--format', '{{.ID}} {{.Label "dev.keelstead.role"}}', '--filter', 'label=dev.keelstead.site=' + env).stdout.splitlines()
+    [web] = [x.strip() for x in listed if ' ' not in x.strip()]
+    return dict(x.split('=', 1) for x in json.loads(run('docker', 'inspect', web).stdout)[0]['Config']['Env'])
+
+
+# Names of an application, and what fills them from the database of the site.
+LINKS = {'SHOP_DB_HOST': 'DB_HOST', 'SHOP_DB_NAME': 'DB_DATABASE', 'SHOP_DB_USER': 'DB_USERNAME', 'SHOP_DB_PASSWORD': 'DB_PASSWORD', 'SHOP_DB_URL': 'DATABASE_URL'}
+
+
+def follow(domain):
+    got = running(domain)
+    wrong = [name for name, source in LINKS.items() if not got.get(name) or got[name] != got[source]]
+    assert not wrong, (domain, wrong)
+    return got['SHOP_DB_PASSWORD']
+
+
 SMALL = {'workers': 0, 'scheduler': False, 'dailyBackup': '', 'memoryMiB': 256}
 
 
@@ -668,6 +702,21 @@ def databases(web):
     assert 'USES analytics' in used, used[-400:]
     ok('a second database reaches the site with its own variables')
 
+    # A .env file of 120 variables, five of them linked to the database.
+    marker = uuid.uuid4().hex
+    many = [{'name': 'FEATURE_%03d' % i, 'kind': 'secret', 'mode': 'add', 'value': marker + str(i)} for i in range(114)]
+    many += [{'name': 'GREETING', 'kind': 'setting', 'mode': 'add', 'value': 'Hello # there'}]
+    many += [{'name': name, 'kind': 'secret', 'mode': 'add', 'link': source} for name, source in LINKS.items()]
+    job = imports(web, env, many)
+    assert job['state'] == 'succeeded', job
+    got, old = running('shop.test'), follow('shop.test')
+    assert got['GREETING'] == 'Hello # there' and all(got['FEATURE_%03d' % i] == marker + str(i) for i in range(114))
+    status, seen = web.call('GET', 'environments/' + env)
+    assert status == 200 and marker not in json.dumps(seen) and old not in json.dumps(seen), 'a secret is readable'
+    works('shop.test', env)
+    assert not [f for f in ('keelstead.db', 'queue.db') if marker.encode() in (pathlib.Path('/var/lib/keelstead') / f).read_bytes()]
+    ok('120 variables are saved in one request; the application gets each of them')
+
     made = {}
     for name, permission in [('reader', 'read'), ('writer', 'write'), ('mover', 'migration')]:
         out = ks('database', 'user-add', 'shop.test', 'analytics', name, '--permission=' + permission)
@@ -691,7 +740,8 @@ def databases(web):
     _, failed = crowd.close()
     assert reloads() == before and not any(failed.values()), (reloads() - before, failed)
     assert works('shop.test', env)['key'] == first['key']
-    ok('four changes of the application password: no failed request')
+    assert follow('shop.test') != old, 'the linked password is the old one'
+    ok('four changes of the application password: no failed request, and linked variables follow')
 
     ks('database', 'user-remove', 'shop.test', 'analytics', 'mover')
     assert login('mover', made['mover'], 'analytics') is None and login('reader', made['reader'], 'analytics') == '1'
@@ -709,6 +759,8 @@ def databases(web):
         ok('a rule for a login that a copy does not get refuses the copy, and nothing is made')
     restored(site, copy, [])
     assert state(copy)['user'] != first['user'], state(copy)
+    assert follow(copy) != follow('shop.test') and running(copy)['SHOP_DB_NAME'] != running('shop.test')['SHOP_DB_NAME']
+    ok('linked variables of a restored copy lead to its own database')
     if not MYSQL:
         see = "$v = getenv(); $d = new PDO(" + where + """.';dbname='.$v['ANALYTICS_DB_DATABASE'], $v['ANALYTICS_DB_USERNAME'], $v['ANALYTICS_DB_PASSWORD']); $rows = $d->query('select id from sales order by id')->fetchAll(PDO::FETCH_COLUMN); try { $d->query('select id from hidden'); $all = true; } catch (PDOException $e) { $all = $e->getCode() !== '42501'; } echo 'SEES ', $rows == [1] ? 'one row' : 'other rows', $all ? ' and the closed table' : ' only';"""
         original, there = ['SEES' + php(name, see).split('SEES')[-1].rstrip() for name in ('shop.test', copy)]

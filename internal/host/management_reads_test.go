@@ -92,6 +92,13 @@ func TestManagementReusedDomain(t *testing.T) {
 	if env.LastBackupAt == nil || *env.LastBackupAt != "1970-01-01T00:03:20Z" {
 		t.Fatal(env.LastBackupAt)
 	}
+	if env.BackupFailed {
+		t.Fatal("no backup failed")
+	}
+	_, _ = m.track("manual", s.Domain, func() (Receipt, error) { return Receipt{}, errors.New("full") })
+	if env, err = m.ManagementEnvironment(ctx, s.ID); err != nil || !env.BackupFailed || env.LastBackupAt == nil {
+		t.Fatal(env, err)
+	}
 	must(t, m.Delete(ctx, s.Domain, Confirmation(s)))
 	replacement, err := m.Create(spec)
 	must(t, err)

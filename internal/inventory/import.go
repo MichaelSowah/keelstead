@@ -129,7 +129,7 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 		if !ok {
 			return errors.New("missing setting value")
 		}
-		batch[v.Name] = site.Setting{Value: value, Secret: v.Secret == 1, Visible: visible[saved{v.Name, v.Revision}]}
+		batch[v.Name] = site.Setting{Secret: v.Secret == 1, Visible: visible[saved{v.Name, v.Revision}]}.Unseal([]byte(value))
 	}
 	if len(batch) > 0 {
 		rev, e := s.ChangeSettings(item, newKey, batch)

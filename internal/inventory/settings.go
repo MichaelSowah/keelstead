@@ -52,14 +52,16 @@ func (s *Store) Settings(item site.Site, rev int64, key []byte) (map[string]site
 	return s.settings(item, rev, key, func(site.Setting) bool { return true })
 }
 
-// ShownSettings decrypts only the values that a developer may read again.
+// ShownSettings decrypts only the values that a developer may read again, and
+// the links to a database, which are not values.
 func (s *Store) ShownSettings(item site.Site, rev int64, key []byte) (map[string]site.Setting, error) {
-	return s.settings(item, rev, key, func(v site.Setting) bool { return v.Visible && !v.Secret })
+	return s.settings(item, rev, key, func(v site.Setting) bool { return v.Visible })
 }
 
-// showSetting records in the same write that a new value may be read again.
+// showSetting records in the same write that a new value may be read again. On
+// a secret the record says that it is a link.
 func showSetting(tx *sql.Tx, item site.Site, name string, rev int64, v site.Setting) error {
-	if !v.Visible || v.Secret || v.Unset {
+	if v.Unset || v.Link == "" && (!v.Visible || v.Secret) {
 		return nil
 	}
 	var schema int
@@ -122,8 +124,7 @@ func (s *Store) settings(item site.Site, rev int64, key []byte, read func(site.S
 			if err != nil {
 				return nil, errors.New("cannot decrypt application settings")
 			}
-			v.Value = string(data)
-			values[name] = v
+			values[name] = v.Unseal(data)
 		}
 	}
 	return values, nil
@@ -297,7 +298,7 @@ func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site
 	for name, v := range batch {
 		if !v.Unset {
 			sc := scope(item, name, rev)
-			record, e := seal(tx, key, sc, []byte(v.Value))
+			record, e := seal(tx, key, sc, v.Sealed())
 			if e != nil {
 				return 0, e
 			}

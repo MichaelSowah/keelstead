@@ -98,7 +98,17 @@ func validSealed(r Request, actor string) bool {
 			}
 			sel.Draft, sel.Logins = "", nil
 		}
-		if r.Operation == "env-set" {
+		if r.Operation == "env-set" && sel.Variables != nil {
+			if !backup.ValidID(sel.Draft) || sel.Count != len(sel.Variables) || management.ValidVariables(sel.Variables) != (management.SetupError{}) {
+				return false
+			}
+			sel.Draft, sel.Count, sel.Variables = "", 0, slices.Clone(sel.Variables)
+			for i, v := range sel.Variables {
+				if v.Value != nil {
+					sel.Variables[i].Value = new(string) // As below.
+				}
+			}
+		} else if r.Operation == "env-set" {
 			if !backup.ValidID(sel.Draft) || !management.ValidSettingValue(sel.Value) {
 				return false
 			}

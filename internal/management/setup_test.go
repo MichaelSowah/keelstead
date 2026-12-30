@@ -149,7 +149,7 @@ func TestSetupRefusals(t *testing.T) {
 		code, variable string
 	}{
 		"100 variables":           {map[string]any{"variables": setupVariables(100, "x")}, "", ""},
-		"101 variables":           {map[string]any{"variables": setupVariables(101, "x")}, "too_many_variables", ""},
+		"501 variables":           {map[string]any{"variables": setupVariables(501, "x")}, "too_many_variables", ""},
 		"16,384 bytes":            {one("CERT", big), "", ""},
 		"16,385 bytes":            {one("CERT", big+"x"), "value_too_large", "CERT"},
 		"bytes, not characters":   {one("CERT", strings.Repeat("é", 8193)), "value_too_large", "CERT"},

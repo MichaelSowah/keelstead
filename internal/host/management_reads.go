@@ -279,6 +279,10 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		stamp := at.UTC().Format(time.RFC3339)
 		out.LastBackupAt = &stamp
 	}
+	// The page works without this. The backup page says what is wrong with it.
+	if history, e := m.BackupHistory(); e == nil {
+		out.BackupFailed = backupFailed(history, s, backups[[2]string{s.ServerID, s.ID}])
+	}
 	return out, err
 }
 

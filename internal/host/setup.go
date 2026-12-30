@@ -165,7 +165,7 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 	}
 	for _, v := range f.Variables {
-		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret, Visible: !v.Secret})
+		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret, Visible: !v.Secret, Link: v.Link})
 	}
 	if f.Preset == management.Laravel {
 		key := f.Key.Value
@@ -485,7 +485,8 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		for _, v := range f.Variables {
-			if _, exists := saved[v.Name]; !exists {
+			// A link holds no value, so there is nothing to enter again.
+			if _, exists := saved[v.Name]; !exists && v.Link == "" {
 				p.Missing = append(p.Missing, v.Name)
 			}
 		}
@@ -697,7 +698,8 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		}
 		run.image = c.Image
 		if given := r.Selection.Setup; given != nil {
-			run.form.Variables = sameKinds(given.Variables, run.form.Variables)
+			links := slices.DeleteFunc(slices.Clone(run.form.Variables), func(v management.SetupVariable) bool { return v.Link == "" })
+			run.form.Variables = append(sameKinds(given.Variables, run.form.Variables), links...)
 			if given.Key != nil {
 				run.form.Key = given.Key
 			}

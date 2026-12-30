@@ -75,6 +75,7 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 			if x.Visible && !x.Secret {
 				v.Value = &x.Value
 			}
+			v.From = x.Link
 			out.Variables = append(out.Variables, v)
 		}
 		out.Pending = s.Config != s.Active.Config

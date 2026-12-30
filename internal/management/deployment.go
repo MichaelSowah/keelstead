@@ -29,23 +29,27 @@ type TimerIntent struct {
 	Keep           int    `json:",omitempty"`
 }
 type Selection struct {
-	Daily       string       `json:"daily,omitempty"`
-	Timer       *TimerIntent `json:"timerIntent,omitempty"`
-	Archive     string       `json:"archiveId,omitempty"`
-	Name        string       `json:"name,omitempty"`
-	Kind        string       `json:"kind,omitempty"`
-	Mode        string       `json:"mode,omitempty"`
-	Value       *string      `json:"value,omitempty"`
-	Draft       string       `json:"draftId,omitempty"`
-	Group       string       `json:"group,omitempty"`
-	Definition  string       `json:"definitionId,omitempty"`
-	Replicas    int          `json:"replicas,omitempty"`
-	Drain       int          `json:"drainSeconds,omitempty"`
-	Queues      string       `json:"queues,omitempty"`
-	Command     string       `json:"command,omitempty"`
-	StageDomain string       `json:"stageDomain,omitempty"`
-	Baseline    string       `json:"baselineId,omitempty"`
-	Policy      string       `json:"policyId,omitempty"`
+	Daily   string       `json:"daily,omitempty"`
+	Timer   *TimerIntent `json:"timerIntent,omitempty"`
+	Archive string       `json:"archiveId,omitempty"`
+	Name    string       `json:"name,omitempty"`
+	Kind    string       `json:"kind,omitempty"`
+	Mode    string       `json:"mode,omitempty"`
+	Value   *string      `json:"value,omitempty"`
+	// Several variables to save at once, instead of Name, Kind, Mode and Value.
+	// A submission has only their number. The review holds them.
+	Variables   []NewVariable `json:"variables,omitempty"`
+	Count       int           `json:"count,omitempty"`
+	Draft       string        `json:"draftId,omitempty"`
+	Group       string        `json:"group,omitempty"`
+	Definition  string        `json:"definitionId,omitempty"`
+	Replicas    int           `json:"replicas,omitempty"`
+	Drain       int           `json:"drainSeconds,omitempty"`
+	Queues      string        `json:"queues,omitempty"`
+	Command     string        `json:"command,omitempty"`
+	StageDomain string        `json:"stageDomain,omitempty"`
+	Baseline    string        `json:"baselineId,omitempty"`
+	Policy      string        `json:"policyId,omitempty"`
 
 	// Schedule has every setting of scheduled backups and is there instead of
 	// Daily.
@@ -571,7 +575,81 @@ const (
 	maxSettingBody = 6*MaxSetting + 1<<10
 )
 
-// settingAction reports whether a body may carry one value.
+// NewVariable is one of several variables that are saved together. Link names
+// the variable of the site's database that it is filled from, in place of Value.
+type NewVariable struct {
+	Name  string  `json:"name"`
+	Kind  string  `json:"kind"`
+	Mode  string  `json:"mode"`
+	Value *string `json:"value,omitempty"`
+	Link  string  `json:"link,omitempty"`
+}
+
+// maxVariables is how many variables a site can have.
+const maxVariables = 512
+
+// Setting is the variable as the inventory saves it.
+func (v NewVariable) Setting() site.Setting {
+	x := site.Setting{Secret: v.Kind == "secret", Visible: v.Kind == "setting", Link: v.Link}
+	if v.Value != nil {
+		x.Value = *v.Value
+	}
+	return x
+}
+
+// ValidVariables checks several variables the way the browser sent them or the
+// queue sealed them.
+func ValidVariables(list []NewVariable) SetupError {
+	if len(list) == 0 {
+		return badSetup
+	}
+	if len(list) > maxVariables {
+		return SetupError{Code: "too_many_variables"}
+	}
+	seen := map[string]bool{}
+	for _, v := range list {
+		switch {
+		case site.ValidateChanges(map[string]site.Setting{v.Name: {}}) != nil:
+			return badSetup
+		case v.Kind != "secret" && v.Kind != "setting", v.Mode != "add" && v.Mode != "replace", (v.Value == nil) != (v.Link != ""):
+			return SetupError{Code: "invalid", Variable: v.Name}
+		case v.Value != nil && len(*v.Value) > MaxSetting:
+			return SetupError{Code: "value_too_large", Variable: v.Name}
+		case v.Link == "" && !ValidSettingValue(v.Value), site.ValidateChanges(map[string]site.Setting{v.Name: v.Setting()}) != nil:
+			return SetupError{Code: "invalid", Variable: v.Name}
+		case seen[v.Name]:
+			return SetupError{Code: "setting_conflict", Variable: v.Name}
+		}
+		seen[v.Name] = true
+	}
+	return SetupError{}
+}
+
+// parseVariables is parseSetup for a list of variables.
+func parseVariables(raw []byte) ([]NewVariable, SetupError) {
+	var wire struct {
+		Variables []json.RawMessage `json:"variables"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return nil, badSetup
+	}
+	// Count before decoding, so that the reply names the right limit.
+	if len(wire.Variables) > maxVariables {
+		return nil, SetupError{Code: "too_many_variables"}
+	}
+	var list []NewVariable
+	for _, item := range wire.Variables {
+		var v NewVariable
+		k := exactFields(item, maxSettingBody, &v)
+		if len(k) != 4 || !k["name"] || !k["kind"] || !k["mode"] || k["value"] == k["link"] {
+			return nil, badSetup
+		}
+		list = append(list, v)
+	}
+	return list, ValidVariables(list)
+}
+
+// settingAction reports whether a body may carry values.
 func settingAction(action string) bool { return action == "env-set_preview" }
 
 func ValidSettingValue(value *string) bool {
@@ -680,6 +758,18 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case ApplicationPassword:
 		ok = take("database") && site.DatabaseName(in.Database) == nil
 	case "env-set", "env-unset":
+		if op == "env-set" && (f["variables"] || f["count"]) {
+			if preview {
+				var bad SetupError
+				ok = take("variables")
+				in.Variables, bad = parseVariables(raw)
+				ok = ok && bad.Code == ""
+			} else {
+				ok = take("count") && in.Count > 0 && in.Count <= maxVariables && take("draftId") && backup.ValidID(in.Draft)
+			}
+			ok = ok && (!take("restart") || in.Restart)
+			break
+		}
 		ok = take("name") && site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil
 		if op == "env-set" {
 			ok = ok && take("kind") && (in.Kind == "secret" || in.Kind == "setting") && take("mode") && (in.Mode == "add" || in.Mode == "replace")

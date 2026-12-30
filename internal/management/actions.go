@@ -407,8 +407,15 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		if in, ok := ParseDeployment(op, data); !ok {
 			if settingAction(op) && (int64(len(data)) > limit || in.Value != nil && len(*in.Value) > MaxSetting) {
 				refused.Code = "value_too_large"
-				if site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil {
+				if bytes.Contains(data, []byte(`"variables"`)) {
+					refused.Code = "import_too_large"
+				} else if site.ValidateChanges(map[string]site.Setting{in.Name: {}}) == nil {
 					refused.Variable = in.Name
+				}
+			}
+			if settingAction(op) && refused.Code == "" && in.Name == "" {
+				if _, bad := parseVariables(data); bad != badSetup {
+					refused = bad
 				}
 			}
 			if commandsAction(op) && int64(len(data)) > limit {

@@ -142,7 +142,7 @@ func TestSetupLimitReplies(t *testing.T) {
 		code, variable string
 	}{
 		{form("CERT", long), 400, "value_too_large", "CERT"},
-		{setupForm(map[string]any{"variables": setupVariables(101, value)}), 400, "too_many_variables", ""},
+		{setupForm(map[string]any{"variables": setupVariables(501, value)}), 400, "too_many_variables", ""},
 		{[]byte(strings.Repeat(" ", MaxSetup+1)), 413, "setup_too_large", ""},
 		{form("APP_KEY", value), 400, "setting_conflict", "APP_KEY"},
 		{form("PGHOST", value), 400, "managed_setting", "PGHOST"},
