@@ -322,7 +322,7 @@ function replace(doc) {
                   <Icon name="lock" :size="15" />
                   Preferred domain · {{ a.name }}
                   <UButton variant="link" color="neutral" class="link" @click="emit('domains')">
-                    Domains &amp; SSL
+                    Domains
                     <Icon name="arrow-right" :size="14" />
                   </UButton>
                 </div>

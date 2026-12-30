@@ -163,6 +163,6 @@ export function siteRouting({ s, c, change, read }) {
     follow(site, r) { r.site = { name: site.name, rev: site.rev } },
     // What is still on its way is newer than anything the server could answer.
     load: (site, r) => r.unsaved ? undefined : r.reload(),
-    on: (area, page) => area === 'site' && page === 'Routing'
+    on: (area, page) => area === 'site' && page === 'Domains'
   }
 }

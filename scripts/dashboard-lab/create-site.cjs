@@ -148,6 +148,28 @@ async function databaseSite({ p, base, report, check, sizes }) {
     await p.getByRole('listbox').waitFor({ state: 'detached' })
   }
   await engine()
+  // A .env file: its names go into the form, its connection follows the new database.
+  await click('Import .env')
+  const picker = draft.locator('.envImport'), marker = 'protected-fixture-import'
+  await picker.getByLabel('Choose a .env file').setInputFiles({ name: '.env', mimeType: 'text/plain', buffer: Buffer.from(
+    'APP_ENV=local\nAPP_KEY=base64:' + Buffer.alloc(32, 7).toString('base64') + '\nMAIL_TOKEN="' + marker + '"\nDB_MYSQL_HOST=127.0.0.1\nEMPTY=\nCOLOR=blue # as on the page\n') })
+  const listed = picker.getByRole('table', { name: 'Variables to import' })
+  await listed.waitFor()
+  const line = (text) => listed.locator('tbody tr').filter({ hasText: text })
+  // Keelstead sets APP_ENV for a Laravel site, and the key has its own field.
+  assert.equal(await line('APP_ENV').getByRole('checkbox').isChecked(), false)
+  await line('MAIL_TOKEN').getByText('Replaces the value in this form.').waitFor()
+  await sizes('create-import', async () => {})
+  await line('COLOR').getByRole('combobox').click()
+  await p.getByRole('option', { name: 'Setting', exact: true }).click()
+  await picker.getByRole('button', { name: 'Add 5 variables', exact: true }).click()
+  await picker.waitFor({ state: 'detached' })
+  assert.equal(await draft.locator('.flowVar').count(), 4)
+  await draft.locator('.flowLinked').waitFor()
+  // As with a typed value, only the hidden field has it.
+  assert.equal(await field('Variable value').first().getAttribute('type'), 'password')
+  assert.equal(await p.evaluate((x) => [...document.querySelectorAll('*')].filter((el) => el.type !== 'password' && [...el.attributes].some((a) => a.value.includes(x)) || !el.children.length && el.textContent.includes(x)).length, marker), 0)
+  assert(!(await p.evaluate(() => JSON.stringify([history.state, { ...localStorage }, { ...sessionStorage }]))).includes(marker))
   await draft.getByText('Advanced settings', { exact: true }).click()
   const name = field('Database name')
   await name.fill('Shop-1')
@@ -170,6 +192,10 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 12000 })
   await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
   assert.match(previews.at(-1), /"databaseEngine":"mysql"/)
+  const asked = JSON.parse(previews.at(-1))
+  assert.deepEqual(asked.variables, [{ name: 'MAIL_TOKEN', value: marker, secret: true }, { name: 'DB_MYSQL_HOST', value: '', secret: true, link: 'DB_HOST' },
+    { name: 'EMPTY', value: '', secret: true }, { name: 'COLOR', value: 'blue', secret: false }])
+  assert.equal(asked.encryptionKey.mode, 'existing')
   assert.match(previews.at(-1), /"databaseName":"shop"/)
   assert.equal(sent().slice(from).filter((path) => path === 'environments/setup').length, 1)
   await p.getByRole('tab', { name: 'Database', exact: true }).click()

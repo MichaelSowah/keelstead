@@ -553,7 +553,7 @@ One of the files can be `-` for standard input, so the key need not be written t
 
 ## Routing settings
 
-**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, on the **Routing** tab. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
+**New in v0.4.4.** Redirects, rewrites, headers, compression, the largest request and access logs are edited in the dashboard, under **Routing** on the **Domains** page. They need [schema 32](#inventory-schema-32). The terminal can look at them and go back to an earlier version, also when the dashboard cannot be reached.
 
 | Command | Behavior |
 |---|---|
@@ -867,9 +867,11 @@ keelstead site env list orders.example.com
 keelstead site env unset orders.example.com LEGACY_FLAG
 ```
 
-Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads literal key-value pairs from protected input, treats values as sensitive and rejects an invalid batch atomically. Never evaluate input as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
+Use `KEY=value` for non-sensitive settings only. The `--secret` form reads from a hidden prompt. Import reads a `.env` file from protected input the way PHP applications read it: quotes, comments after a value, `export` and references such as `${APP_NAME}` to a name above. It saves every value as a secret, all in one step. Input is never run as shell code. Listing masks stored values and shows the revision and pending status. Non-secret, platform-managed staging controls are printed separately.
 
-Import one literal `KEY=value` per line. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
+If a line cannot be saved, such as a value with a line break, import prints its line number and saves nothing. It also points out a name that is set twice, a value that ends at a `#`, a reference to a missing name, and values such as `localhost`, which inside a site mean its own container. It never prints a value.
+
+Add `--literal` to take everything after the `=` of each line as it is, as earlier versions did. Values must be single-line UTF-8 without NUL. The environment is limited to 512 variables and 128 KiB. Resolve an open candidate before changing settings. Each change stays pending until a healthy deployment or restart. A failed check keeps the active revision intact.
 
 Rollback starts the previous release with the variables the site is running with. A change saved for later stays saved. Review schema compatibility first: code rollback leaves database changes in place.
 

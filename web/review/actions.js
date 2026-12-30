@@ -17,6 +17,7 @@ import { makeStage, newID } from './fixture.js'
 import { stagingOnly, databaseBlock } from '../dashboard/database.js'
 import { databaseActions, databaseSnapshot, applySaved } from './databases.js'
 import { walkthrough } from './flow.js'
+import { addressOf, pageNamed, pageOf } from '../dashboard/sitePages.js'
 
 export function reviewActions(ctx) {
   const { act, active, add, centerActiveTab, choose, confirm, curr, dismiss, download, editing, exists, form, fsUI, health, host, inlineAt, jump, label, leaveFile, modal, note, open, openFile, s, unsaved, serverNav, serverTabs, tab, tabs, validDomain } = ctx
@@ -97,7 +98,7 @@ export function reviewActions(ctx) {
     s.sid = a?.id || 0
     s.area = a ? 'site' : area === 'server' ? 'server' : 'sites'
     s.page = a
-      ? tabs.value.find((p) => sl(p) === sub) || 'Overview'
+      ? pageOf(sub, a).page
       : s.area === 'server'
         ? serverNav.find(([p]) => sl(p) === id)?.[0] || 'Overview'
         : 'Sites'
@@ -106,6 +107,7 @@ export function reviewActions(ctx) {
       s.area = 'walkthrough'
       s.page = { new: 'Add site', configure: 'Configure site', progress: 'Progress', update: 'Deploy update', visit: 'Preview' }[flow.page]
     }
+    s.part = a ? pageOf(sub, a).part : ''
     s.tab = serverTabs.value.find((t) => sl(t) === sub) || serverTabs.value[0] || ''
     s.mobile = false
     s.account = false
@@ -137,10 +139,11 @@ export function reviewActions(ctx) {
       '#/' +
       (a ? 'site/' + a.id + '/' : '') +
       (a ? '' : page === 'Sites' ? '' : 'server/') +
-      sl(page) +
+      (a ? addressOf(page) : sl(page)) +
       (!a && tab ? '/' + sl(tab) : '')
     if (location.hash !== hash) history.pushState(null, '', hash)
     route()
+    if (a) tab ||= pageNamed(page).part
     if (a && tab) nextTick(() => jump(tab))
   }
   window.addEventListener('popstate', route)

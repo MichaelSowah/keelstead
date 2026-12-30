@@ -163,6 +163,11 @@ export function siteOps({ s, c, curr }) {
     for (const [name, part] of Object.entries(parts))
       if (states[site.id]?.[name] && part.on?.(s.area, s.page)) void part.load(site, states[site.id][name])
   }, { immediate: true })
+  // The configuration under the domains names them.
+  watch(() => states[curr.value?.id]?.domains?.done, (done) => {
+    const site = curr.value, routing = states[site?.id]?.routing
+    if (done && routing && !s.login && parts.routing.on(s.area, s.page)) void parts.routing.load(site, routing)
+  })
   // A new version can have other files or another PHP version.
   watch([() => curr.value?.id, () => curr.value?.rev], ([id], [before]) => {
     const site = curr.value, source = states[id]?.source

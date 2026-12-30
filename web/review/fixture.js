@@ -232,6 +232,7 @@ const state = reactive({
   previewEmail: 'operator@example.test',
   codeStep: false,
   folder: '/',
+  part: '',
   search: '',
   tab: '',
   filter: 'All',

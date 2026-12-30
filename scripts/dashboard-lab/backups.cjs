@@ -12,8 +12,8 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
   const visit = async () => {
     await p.goto(base + target)
     await wait('.overview')
+    await click('Backups','tab')
   }
-  // Back up opens the site's Backups tab and asks there.
   const start = async (via = 'Back up') => {
     await click(via)
     await click('Start backup')
@@ -22,8 +22,9 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
   p.on('request', r => {
     if (r.url() === url && r.method() === 'POST') posts.push(r)
   })
+  await p.goto(base + target)
+  assert.match(await p.locator('.overview dl').first().innerText(),new RegExp('Live revision\\s+r'+revision))
   await visit()
-  assert.match(await p.locator('.overview dl').innerText(),new RegExp('Live revision\\s+r'+revision))
   await click('Back up')
   await dialog().waitFor()
   assert.match(p.url(),/#backups$/)
@@ -159,6 +160,7 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
   })
   await p.goto(base+fresh)
   await wait('.overview')
+  await click('Backups','tab')
   const stale = p.waitForResponse(r=>r.url()===freshURL && r.status()===409)
   await start()
   assert.equal((await (await stale).json()).code,'stale_revision')

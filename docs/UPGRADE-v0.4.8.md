@@ -24,10 +24,14 @@ Keelstead's agent restarts. Sites, Docker, databases and SSH keep running.
 
 ## What changes for existing sites
 
+- **The pages of a site moved.** **Routing** is on **Domains**. **Environment** has its own page. **Logs**, **Backups** and **Settings** are icons at the end of the row, and **Back up** is on **Backups**. A switch under the name of the site changes between **Production** and **Staging**. Old links open the right page.
+
 - **Saved values stay.** A local `.test` site from an older version keeps an `APP_URL` without the port. Add `:8443` to it yourself, such as `https://shop.test:8443`, and restart the site. New sites get the port.
 - **A staging copy** starts its next version with its own preview address as `APP_URL`, if the live site has one saved and the copy has none. A restored copy does the same with a saved address of another name. See [private preview](DEPLOYMENT.md#private-preview).
 
 ## Return to v0.4.7
+
+**Replace or remove variables that are filled from the database first.** They are marked *From the site's database* on the **Environment** page. v0.4.7 does not know them, so a version of the site that starts there would not get a usable value. Restart the site after the change, while v0.4.8 is still installed.
 
 **Turn management off while v0.4.8 is still installed.** v0.4.7 does not know the preview addresses of copies and refuses to change a configuration that contains them. A restart of a site, for example, stops with *unrecognized Caddyfile changes; refusing to overwrite*. The sites stay online. If that happened, install the programs of v0.4.8 again, turn management off and start over. The refused restart leaves a private version behind. `keelstead site status DOMAIN` names it as *Candidate*. Remove it with `keelstead site discard DOMAIN --candidate=ID`: until then the site cannot be restarted and a host backup stays incomplete.
 

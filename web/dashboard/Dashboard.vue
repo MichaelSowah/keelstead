@@ -106,12 +106,7 @@ export default {
             <SiteHeader>
               <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
             </SiteHeader>
-            <template v-if="!unread && !ready">
-              <NotConnected/>
-              <div class="taskRow card pad" v-if="s.page==='Routing'">
-                <UButton v-for="text in ['Caddyfile','History','Review changes']" class="btn" variant="link" disabled title="Not connected yet">{{text}}</UButton>
-              </div>
-            </template>
+            <NotConnected v-if="!unread && !ready"/>
             <template v-else-if="!unread">
             <CiDeployment v-if="s.page==='Deployments'"/>
             <template v-if="!s.ci?.page">
@@ -132,21 +127,6 @@ export default {
 
             <FileManager />
 
-            <div v-if="s.page === 'Routing' && curr.ops?.routing?.loading" class="card empty" role="status">
-              {{ curr.ops.routing.unread || 'Reading the routing settings…' }}
-              <UButton v-if="curr.ops.routing.unread" class="link" variant="link" @click="curr.ops.routing.load()">Try again</UButton>
-            </div>
-            <Routing
-              v-else-if="s.page === 'Routing' && curr.ops?.routing"
-              :model="curr.ops.routing"
-              :sample="!s.live"
-              @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply" @version="curr.ops.routing.version"
-              :key="curr.id"
-              :site="curr"
-              @change="record"
-              @domains="go('Domains & SSL', curr)"
-              @logs="go('Logs', curr)"
-            />
             </template>
             </template>
           </template>
@@ -167,6 +147,23 @@ export default {
                 :model="{ jobs: s.jobs, paused: s.paused, taskDetails, pause }"
               />
               <SettingsPanels v-if="!s.ci?.page"/>
+              <div v-if="curr && s.area === 'site' && s.page === 'Domains' && curr.ops?.routing" id="routing">
+                <div v-if="curr.ops.routing.loading" class="card empty" role="status">
+                  {{ curr.ops.routing.unread || 'Reading the routing settings…' }}
+                  <UButton v-if="curr.ops.routing.unread" class="link" variant="link" @click="curr.ops.routing.load()">Try again</UButton>
+                </div>
+                <Routing
+                  v-else
+                  :model="curr.ops.routing"
+                  :sample="!s.live"
+                  @save="curr.ops.routing.save" @load="curr.ops.routing.load" @apply="curr.ops.routing.apply" @version="curr.ops.routing.version"
+                  :key="curr.id"
+                  :site="curr"
+                  @change="record"
+                  @domains="jump('Names and certificates')"
+                  @logs="go('Logs', curr)"
+                />
+              </div>
               <CiConfirm v-if="s.ci?.dialog" :sample="!s.live" :dialog="s.ci.dialog" @submit="s.ci.dialog.send($event)" @close="s.ci.dialog=null"/>
             </div>
           </div>

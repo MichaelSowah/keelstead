@@ -31,7 +31,7 @@ async function exercise(browser, width) {
     } else await page.getByRole('tab', { name, exact: true }).click()
   }
   const variable = async (key, save, deploying = false) => {
-    if (!(await button('Add variable').isVisible())) await page.locator('#environment .panel-toggle').click()
+    await section('Environment')
     await click('Add variable')
     await dialog.getByLabel('Name', { exact: true }).fill(key)
     await dialog.getByPlaceholder('Sample value only').fill('sample-secret-123')
@@ -80,7 +80,7 @@ async function exercise(browser, width) {
     await page.locator('.reviewEnvironment').scrollIntoViewIfNeeded()
     await shot('pending')
     await section('Overview')
-    await section('Settings')
+    await section('Environment')
     await click('Restart now')
     await see('Restart complete. All saved variables are in use.')
     await variable('SAMPLE_TWO', 'Save and restart')
@@ -198,12 +198,14 @@ async function exercise(browser, width) {
     await click('Roll back', dialog)
     await result('Rolled back to r37 as r39')
     assert(page.url().endsWith('/overview'))
+    await section('Backups')
     await click('Back up')
     await click('Start backup', dialog)
     await result('Backing up')
     await result('Backup completed')
-    assert(page.url().endsWith('/overview'))
+    assert(page.url().endsWith('/backups'))
     await shot('backup')
+    await section('Overview')
     console.log(width, 'repeat deployment, failure recovery, rollback and in-place backup')
 
     await click('Deploy')

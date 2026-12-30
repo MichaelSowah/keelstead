@@ -3,6 +3,7 @@ import { filesGone } from './project.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
 import { serviceSite, targetLabel, resolvedPath, destination, upstreamError } from './serving.js'
 import { workspace } from './workspace.js'
+import { siteTabs } from './sitePages.js'
 import { reactive, ref, computed, nextTick, h, watch } from 'vue'
 
 import {
@@ -70,18 +71,7 @@ export { Icon, Mark, Lucide, editorFields, calendarDay, clock, when, snapshot, e
 // action it does not provide reports that it is not connected yet.
 export function createModel(source) {
   const { s, host } = source
-  const tabs = computed(() => [
-    'Overview',
-    'Staging',
-    'Deployments',
-    'Domains & SSL',
-    'Routing',
-    ...(curr.value?.container ? ['Database', 'Workers & Cron'] : []),
-    ...(curr.value?.type === 4 ? [] : ['Files & SSH']),
-    'Backups',
-    'Logs',
-    'Settings'
-  ])
+  const tabs = computed(() => siteTabs(curr.value))
   const serverNav = [
     ['Overview', 'layout-dashboard'],
     ['Services', 'boxes'],
@@ -113,6 +103,16 @@ export function createModel(source) {
   function tab(t) {
     jump(t === 'Redirects' ? 'Routing' : t)
   }
+  // A link can name a section of a page. It is shown once everything above it
+  // has been read, or it would move away again.
+  watch(
+    [() => s.part, unread, () => curr.value?.ops?.domains?.loading, () => curr.value?.ops?.routing?.loading],
+    ([part, ...waits]) => {
+      if (!part || !curr.value || waits.some(Boolean)) return
+      s.part = ''
+      nextTick(() => jump(part))
+    }
+  )
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') s.account = false
   })
@@ -325,6 +325,7 @@ export function createModel(source) {
     )
   }
   function variableValue(v) {
+    if (v.from) return 'From the site’s database'
     if (v.secret) return '••••••••'
     if (v.hidden) return 'Hidden · Save again to display'
     if (!v.value) return 'Empty value'
@@ -888,7 +889,7 @@ export function createModel(source) {
         Protocol: 'SFTP'
       })
     // One read-only panel: certificates are issued and renewed automatically.
-    if (p === 'Domains & SSL')
+    if (p === 'Domains')
       return table(
         'Domain|Issuer|Expires|Status',
         a.domains.map((d) => row([d.Domain, d.Issuer, d.Expires, pill(d.Status)])),
@@ -965,9 +966,8 @@ export function createModel(source) {
             ...(a.container?[['Commands','Commands']]:[]),
             ['Migrations', 'Deployments', 'Migrations']
           ],
-          'Domains & SSL': [
-            ['Domains', 'Domains & SSL', 'Domains']
-          ],
+          Domains: [['Names and certificates', 'Domains']],
+          Environment: [['Variables', 'Environment']],
           Database: [
             ['Databases', 'Databases', 'Databases'],
             ['Database users', 'Databases', 'Users']
@@ -985,7 +985,6 @@ export function createModel(source) {
           ],
           Settings: [
             ['Runtime', 'Settings'],
-            ...(a.container ? [['Environment', 'Environment']] : []),
             ['Cache', 'Cache'],
             ['Security', 'Security', 'Access rules'],
             ['IP and bot rules', 'Security', 'IP & bot rules']
@@ -1243,6 +1242,7 @@ export function createModel(source) {
     simulate,
     resolveError,
     go,
+    jump,
     dialog,
     modal,
     open,

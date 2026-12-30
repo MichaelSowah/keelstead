@@ -33,7 +33,7 @@ export const imageProblem = (code: string) => Object.hasOwn(imageProblems, code)
 
 const problems: Record<string, string> = {
   setup_too_large: 'The setup form exceeds 64 KiB. Shorten the values or add some variables later.',
-  too_many_variables: 'Add up to 100 variables when creating a site.',
+  too_many_variables: 'Add up to 500 variables when creating a site.',
   encryption_key_invalid: 'Enter the original Laravel key, starting with base64: and encoding 32 bytes (16 for AES-128).',
   draft_expired: 'The review is no longer valid. Nothing was created. Try again.',
   setup_upgrade: 'Upgrade the saved data on the server first: ' + setupUpgrade,

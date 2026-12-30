@@ -68,6 +68,17 @@ Changes to site settings stay pending until the next deployment or restart. For 
 
 To serve or start from another folder of a release, such as `public`, see [release folders](CLI.md#release-folders). In the dashboard, open the staging site, then **Settings → Domain settings**. Saving prepares a private candidate. Choose **Test in staging**, then promote it. Production changes only by promotion.
 
+### Import a .env file
+
+**New in v0.4.8.** On the **Environment** page of a container site, or in **Add site**, choose **Import .env**. Paste the text or choose the file. The browser reads it the way PHP applications do, with quotes, comments and references such as `${APP_NAME}`, and shows a list of the names. Values stay hidden. Nothing is saved before you confirm the list.
+
+- **Choose what to import.** Untick what the server does not need. Every value becomes a secret unless you change its type to a setting. A name that the site already has gets the new value, and the list says so.
+- **Values from your own computer,** such as `localhost`, are pointed out. Inside a site they mean its own container.
+- **Connect to this site's database.** If Keelstead created the database and the file has names such as `DB_PGSQL_HOST` or `POSTGRES_PASSWORD`, Keelstead can fill them in. They then follow the database. The standard names, such as `DB_HOST`, are filled in without this and are not ticked.
+- **Left out** are lines that are not variables and values with a line break.
+
+One import takes about 90 KB of names and values, and a new site 64 KB for the whole form. [`site env import`](CLI.md#environment-settings-and-secrets) reads files the same way.
+
 ### PHP with FrankenPHP
 
 ```bash

@@ -104,6 +104,96 @@
   border-color: currentColor;
   font-weight: 600;
 }
+/* The last tabs show an icon. They stay at the end while the names scroll. */
+.section-tabs [role='tablist']:has(.iconTab) {
+  scroll-padding-right: 130px;
+}
+.section-tabs button.iconTab {
+  position: sticky;
+  z-index: 1;
+  padding: 0;
+  margin-left: -24px;
+}
+/* Names pass under the icons. The line below the row stays in view. */
+.tabStrip.overflows {
+  --under-icons: #fdfdff;
+}
+.dark .tabStrip.overflows {
+  --under-icons: var(--bg);
+}
+.overflows .section-tabs button.iconTab {
+  background: var(--under-icons);
+  background-clip: padding-box;
+}
+.overflows .section-tabs button.iconTab:nth-last-child(3)::before {
+  content: '';
+  position: absolute;
+  inset: 0 100% 0 -16px;
+  background: linear-gradient(to right, transparent, var(--under-icons));
+}
+.section-tabs button.iconTab:nth-last-child(3) {
+  right: 80px;
+  margin-left: auto;
+}
+.section-tabs button.iconTab:nth-last-child(2) {
+  right: 40px;
+}
+.section-tabs button.iconTab:nth-last-child(1) {
+  right: 0;
+}
+.section-tabs .iconTab [data-slot='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.tabIcon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 46px;
+  font-size: 18px;
+}
+.tabDot {
+  position: absolute;
+  top: 11px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e8770e;
+}
+.siteFacts {
+  margin-top: 7px;
+}
+.siteTitle .siteFacts p {
+  margin: 0;
+}
+.siteSwitch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.siteSwitch button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 520;
+  color: var(--sub);
+}
+.siteSwitch button:hover:not(:disabled) {
+  color: var(--ink);
+}
+.siteSwitch button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--ink);
+  font-weight: 600;
+}
 .all-sections {
   width: 34px;
   height: 34px;
@@ -119,6 +209,9 @@
   .section-tabs [role='tablist'],
   .filterTabs [role='tablist'] {
     gap: 17px;
+  }
+  .section-tabs button.iconTab {
+    margin-left: -17px;
   }
   .siteTools button.refSelect {
     font-size: 12px;

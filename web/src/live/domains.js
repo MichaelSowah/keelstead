@@ -134,5 +134,5 @@ export function siteDomains({ c, change, use, read }) {
       if (x) d.locked = upgradeNote(x.upgrade) || (site.staging || site.privateRecovery ? 'Domains of a private copy cannot be changed.' : '')
     } catch { d.error = 'Could not check whether domains can be changed. Refresh to try again.' }
   }
-  return { create, follow, load, on: (area, page) => area === 'site' && page === 'Domains & SSL' }
+  return { create, follow, load, on: (area, page) => area === 'site' && page === 'Domains' }
 }

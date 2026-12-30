@@ -25,7 +25,7 @@ export const databaseNames = [
   'DB_USERNAME',
   'DB_PASSWORD'
 ]
-const laravelNames = ['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH']
+export const laravelNames = ['APP_KEY', 'APP_ENV', 'APP_URL', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH']
 const bytes = (text) => new TextEncoder().encode(text).length
 export const isLaravel = (f) => f.type === 0 && f.preset === 'Laravel'
 export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset)
@@ -105,7 +105,7 @@ export function setupRequest(f, given) {
     ...(laravel && {
       encryptionKey: { mode: f.keyMode, ...(f.keyMode === 'existing' && { value: f.keyValue }) }
     }),
-    variables: f.vars.map(({ name, value }) => ({ name, value, secret: true })),
+    variables: f.vars.map(({ name, value, secret = true, link }) => (link ? { name, value: '', secret: true, link } : { name, value, secret })),
     workers: laravel ? Number(f.workers) : 0,
     scheduler: laravel && f.scheduler,
     dailyBackup: f.daily ? '02:00' : ''
@@ -157,14 +157,15 @@ const extras = { choice: '', repository: '', projectFolder: '', version: '', cus
 export function harmless(f) {
   const { keyValue, vars, ...rest } = siteDraft('')
   const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
-  return JSON.parse(JSON.stringify({ ...out, folders: f.folders, commandSet: f.commandSet, vars: f.vars.map((v) => v.name) }))
+  return JSON.parse(JSON.stringify({ ...out, folders: f.folders, commandSet: f.commandSet, vars: f.vars.map((v) => (v.link ? { name: v.name, link: v.link } : v.name)) }))
 }
 export function fillAgain(f, saved) {
   const known = { ...siteDraft(''), ...extras }
   for (const [key, value] of Object.entries(known))
     if (key === 'type' ? saved.type === 0 : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
-  const names = (Array.isArray(saved.vars) ? saved.vars : []).filter((name) => typeof name === 'string')
-  f.vars = names.map((name) => ({ name, value: '' }))
+  f.vars = (Array.isArray(saved.vars) ? saved.vars : []).flatMap((v) =>
+    typeof v === 'string' ? [{ name: v, value: '' }]
+      : typeof v?.name === 'string' && databaseNames.includes(v.link) ? [{ name: v.name, value: '', link: v.link }] : [])
   f.folders = Array.isArray(saved.folders) ? saved.folders : []
   if (typeof saved.commandSet?.migration?.text === 'string' && Array.isArray(saved.commandSet.commands)) f.commandSet = saved.commandSet
 }
@@ -226,10 +227,11 @@ export function validateDraft(f, checkDomain) {
   if (f.type === 2) return ''
   if (databaseNameProblem(f)) return databaseNameProblem(f)
   if (!f.health.startsWith('/')) return 'Start the health path with /.'
-  if (f.vars.length > 100) return 'Add up to 100 variables when creating a site.'
+  if (f.vars.length > 500) return 'Add up to 500 variables when creating a site.'
   const names = new Set()
   for (const v of f.vars) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || !v.value)
+    if (v.link && !choosesDatabase(f)) return v.name + ' is filled from the site’s database. Create the database, or remove this variable.'
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || (!v.value && !v.link && !v.empty))
       return 'Give each variable a name and a value.'
     if (isLaravel(f) && v.name === 'APP_KEY')
       return 'Remove APP_KEY from variables and use Application encryption key in Advanced settings.'

@@ -16,7 +16,7 @@ export function siteProjects({ s, c, go }) {
     load, open, submit,
     source: (site, fields) => site.ops.source.save(fields),
     async addVariables(site, names) {
-      await go('Settings', site, 'Environment')
+      await go('Environment', site)
       s.flow.editVariable(site, undefined, false, names)
     }
   })

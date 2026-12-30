@@ -53,7 +53,7 @@ const runs = computed(() => flow.runs.filter((r) => !curr.value || r.a.id === cu
     <DatabaseNotice />
   </div>
   <SiteResult />
-  <Teleport :key="curr?.id" v-if="curr?.container && s.page === 'Settings'" defer to="#environment">
+  <Teleport :key="curr?.id" v-if="curr?.container && s.page === 'Environment'" defer to="#variables">
     <div v-if="curr.environmentMessage || curr.restartRequired" class="reviewEnvironment" role="status">
       <div>
         <strong v-if="curr.restartRequired">{{

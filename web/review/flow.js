@@ -547,6 +547,36 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       )
     } else saved()
   }
+  // Several variables at once, from a .env file.
+  function saveVariables(a, variables, restartNow) {
+    const names = variables.length === 1 ? variables[0].name : variables.length + ' variables'
+    const waiting = deploying(a)
+    const task = job('Saved ' + names + (restartNow ? ' and restarted' : ''), a.name, waiting ? 'Waiting' : 'Succeeded')
+    a.variableRevision = (a.variableRevision || 0) + 1
+    a.restartRequired = true
+    function saved() {
+      for (const { name, kind, value, link } of variables) {
+        const secret = kind === 'secret'
+        const next = { name, secret, value: secret ? null : value, hidden: false, pending: true, from: link }
+        const old = a.vars.find((v) => v.name === name)
+        if (old) Object.assign(old, next)
+        else a.vars.push(next)
+      }
+      a.vars.sort((x, y) => (x.name < y.name ? -1 : 1))
+      task.state = 'Succeeded'
+      a.environmentMessage = 'Saved ' + names + '.' + (a.stopped ? ' Changes apply when you start the site.' : ' The running site still uses the previous settings.')
+      if (restartNow) restart(a, true)
+    }
+    if (!waiting) return saved()
+    a.variableWaiting = true
+    a.environmentMessage = 'Waiting for the deployment to finish.'
+    const stop = watch(() => deploying(a), (busy) => {
+      if (busy) return
+      stop()
+      a.variableWaiting = false
+      saved()
+    })
+  }
   function restart(a, combined = false) {
     if (!a.container || a.stopped || a.retired || deploying(a)) return
     pendingLimits(a)
@@ -599,6 +629,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     result,
     restart,
     saveVariable,
+    saveVariables,
     job
   })
   return flow

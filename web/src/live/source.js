@@ -36,6 +36,7 @@ import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
+import { addressOf, pageNamed, pageOf } from '../../dashboard/sitePages.js'
 
 const host = location.hostname
 const stateLabel = (state) =>
@@ -388,6 +389,7 @@ function siteFrom(x) {
     cronFailing: x.cronFailing || [],
     certificateExpiresAt: certificateEnd(x.certificateExpiresAt),
     ciSkipped: x.ci_skipped_commands === true,
+    backupFailed: x.backupFailed === true,
     scheduler: false,
     schedulerLabel: 'Unknown',
     releases: [],
@@ -427,6 +429,7 @@ const s = reactive({
   expired: false,
   previewEmail: '',
   folder: '/',
+  part: '',
   search: '',
   tab: '',
   filter: 'All',
@@ -1196,12 +1199,13 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     } else if (s.area === 'site' && /^deploy-update(\/|$)/.test(hash)) {
       s.area = 'update'
       s.page = 'Deploy update'
-    } else if (s.area === 'site') s.page = tabs.value.find((p) => sl(p) === hash) || 'Overview'
+    } else if (s.area === 'site') ({ page: s.page, part: s.part } = pageOf(hash, curr.value))
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
       s.page = serverNav.find(([p]) => sl(p) === page)?.[0] || 'Overview'
       s.tab = serverTabs.value.find((t) => sl(t) === tab) || serverTabs.value[0] || ''
     } else s.page = 'Sites'
+    if (s.area !== 'site') s.part = ''
     s.folder = '/'
     s.log = 'Application'
     s.search = ''
@@ -1230,9 +1234,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 
   function go(page = 'Sites', a = null, tab = '') {
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
+    if (a) tab ||= pageNamed(page).part
     if (a)
       return router
-        .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + sl(page) })
+        .push({ name: 'site', params: { id: a.id }, hash: page === 'Overview' ? '' : '#' + addressOf(page) })
         .then(() => tab && nextTick(() => jump(tab)))
     if (page === 'Sites') return router.push('/environments')
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
@@ -1468,7 +1473,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 // What the management API connects today. Every other page, tab and panel shows
 // "Not connected yet" rather than sample or empty content.
 const connected = {
-  site: ['Overview', 'Staging', 'Deployments', 'Domains & SSL', 'Routing', 'Database', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
+  site: ['Overview', 'Staging', 'Deployments', 'Domains', 'Database', 'Environment', 'Workers & Cron', 'Files & SSH', 'Backups', 'Logs', 'Settings'],
   server: {
     Overview: ['Summary'],
     Services: ['System services', 'Runtimes'],
@@ -1478,7 +1483,7 @@ const connected = {
     'Storage & backups': ['Disk usage', 'Server recovery points', 'Schedules', 'Destinations', 'Restore', 'Retired sites'],
     Activity: ['Jobs', 'Audit trail', 'Deployments']
   },
-  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Domains', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Environment', 'SSH & SFTP']
+  panels: ['System services', 'Runtimes', 'Disk usage', 'Server recovery points', 'Destinations', 'Retired sites', 'Panel access', 'Users & roles', 'Audit trail', 'General', 'Recovery', 'Updates', 'Database servers', 'CI access', 'Release history', 'Build settings', 'Commands', 'Migrations', 'Deployments', 'Names and certificates', 'Databases', 'Database users', 'Worker groups', 'Scheduler', 'Cron jobs', 'Recovery points', 'Schedules', 'Restore', 'Runtime', 'Variables', 'SSH & SFTP']
 }
 
 export default { s, host, actions: liveActions, connected }

@@ -34,7 +34,7 @@ async function run(browser, width) {
     await narrow()
   }
   try {
-    await nav('site/101/domains-ssl')
+    await nav('site/101/domains')
     await click('Add domains')
     const names = dialog.locator('textarea')
     await names.fill('missing.example.com')

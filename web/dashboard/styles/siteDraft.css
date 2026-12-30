@@ -148,6 +148,15 @@
   align-items: center;
   margin-top: 8px;
 }
+/* A long list scrolls, so that the rest of the form stays near. */
+.flowVars {
+  max-height: 420px;
+  overflow-y: auto;
+}
+.flowLinked {
+  font-size: 13px;
+  color: var(--sub);
+}
 .guide .ksSelect,
 .guide .controlField input {
   display: flex;

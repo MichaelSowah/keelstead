@@ -170,10 +170,10 @@ async function run(engine) {
     return dialog().innerText()
   }
   // The approved table: exactly these fields, never one more.
-  const asks = async (domain, secret) => {
+  const asks = async (domain, secret, form = dialog()) => {
     await dialog().getByRole('button',{name:'Checking…',exact:true}).waitFor({state:'detached'})
-    const name = dialog().getByLabel(/Type .* to confirm/)
-    const pass = dialog().getByLabel('Operator password')
+    const name = form.getByLabel(/Type .* to confirm/)
+    const pass = form.getByLabel('Operator password')
     assert.deepEqual([await name.count(),await pass.count()],[domain ? 1 : 0,secret ? 1 : 0])
     if (domain) await name.fill(domain)
     if (secret) await pass.fill('fixture long password')
@@ -244,6 +244,7 @@ async function run(engine) {
       return console.log(name,'draft passed')
     }
     if (process.env.KS_ONLY === 'create') {
+      await require('./create-site.cjs').databaseSite({p,base,report,check,sizes})
       await require('./create-site.cjs').createSite({p,base,report,check,sizes,signIn,launch})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'create passed')
@@ -283,6 +284,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'scheduler passed')
     }
+    if (process.env.KS_ONLY === 'tabs') {
+      await require('./tabs.cjs')({p,base,site,check})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'tabs passed')
+    }
     if (process.env.KS_ONLY === 'folders') {
       await require('./folders.cjs')({p,base,click,report,check,sizes,confirmation,dialog,signIn})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -297,9 +303,10 @@ async function run(engine) {
     await p.reload()
     await wait('.overview')
     // Routing shows the server's own settings. See ops.cjs for the rest.
-    await click('Routing','tab')
+    await require('./tabs.cjs')({p,base,site,check})
+    await click('Domains','tab')
     await p.locator('.routing').getByText('Saved · draft #1').waitFor()
-    assert.match(p.url(),/#routing$/)
+    assert.match(p.url(),/#domains$/)
     await check('routing')
     await click('Overview','tab')
     assert(await p.getByRole('button',{name:'Deploy',exact:true}).isEnabled())
@@ -422,12 +429,15 @@ async function run(engine) {
     assert(await p.getByRole('button',{name:'Test in staging'}).isDisabled())
     assert(await runtime.getByRole('button',{name:'Stop site'}).isEnabled())
     assert(await runtime.getByRole('button',{name:'Retire site'}).isEnabled())
-    const env = p.locator('#environment')
-    await env.locator('.panel-toggle').click()
+    await click('Environment','tab')
+    assert.match(p.url(),/#environment$/)
+    const env = p.locator('#variables')
     await env.locator('tbody tr').first().waitFor()
     assert.deepEqual((await env.locator('tbody tr').allInnerTexts()).map(squash),['APP_ENV production Setting In use Edit Remove','APP_KEY •••••••• Secret In use Edit Remove'])
     for (const name of ['Edit','Remove','Add variable'])
       assert(await env.getByRole('button',{name}).first().isEnabled())
+    await check('environment')
+    await click('Settings','tab')
     // See protection.cjs for the rest of these.
     for (const [panel,text] of [['#cache','Lifetime'],['#security','Visitors need a name and a password before they see this site.'],['#ip-and-bot-rules','No rules yet.']]) {
       await p.locator(panel+' .panel-toggle').click()
@@ -537,7 +547,7 @@ async function run(engine) {
     await p.goto(base+site+'#settings')
     await wait('.domainSettings')
     // Bound staging review, no submission on cancel.
-    await click('Staging','tab')
+    await click('Staging')
     assert.match(p.url(),/#staging$/)
     await wait('.compare')
     const stage = p.locator('.card',{has:p.locator('.compare')})
@@ -586,7 +596,7 @@ async function run(engine) {
     await check('staging-copy')
     await click('Overview','tab')
     await copyOpens(p.getByRole('button',{name:'Open preview',exact:true}))
-    await click('Staging','tab')
+    await p.goto(base+'/environments/11111111-1111-4111-8111-000000000006#staging')
     const stageRetire=base+'/api/v1'+site.slice(0,-1)+'6/stage-retire'
     const ownPreview=p.waitForResponse(stageRetire+'/preview')
     await click('Remove staging')
@@ -624,10 +634,11 @@ async function run(engine) {
     assert.equal(await panel.getByRole('button',{name:'Candidate details'}).count(),0)
     assert(await p.locator('#release-history').getByRole('button',{name:'Deploy release'}).isEnabled())
     await check('candidate-unavailable',false)
-    await click('Staging','tab')
-    await click('Open northline.app')
+    await click('Staging')
     await wait('.compare')
     assert.equal(new URL(p.url()).pathname,site)
+    await click('Production')
+    await wait('.overview')
     // Release history reads published revisions; image and actor stay on the server.
     await click('Deployments','tab')
     assert.match(p.url(),/#deployments$/)
@@ -724,9 +735,9 @@ async function run(engine) {
     assert.equal(sourceReads.length,4)
     assert.doesNotMatch(await p.locator('body').innerText(),/registry\.example|127\.0\.0\.1:12000/)
     // One read-only Domains panel: the certificate local Caddy presents.
-    await click('Domains & SSL','tab')
-    assert.match(p.url(),/#domains-ssl$/)
-    const domains = p.locator('#domains')
+    await click('Domains','tab')
+    assert.match(p.url(),/#domains$/)
+    const domains = p.locator('#names-and-certificates')
     await domains.locator('tbody tr').first().waitFor()
     assert.deepEqual(await domains.locator('tbody tr').allInnerTexts().then(r=>r.map(x=>x.replace(/\s+/g,' ').trim())),["northline.app Main Let’s Encrypt Automatic 2027-11-11 Issued Make another domain the main one first.","www.northline.app Redirects to main Let’s Encrypt Automatic 2027-11-11 Issued Make main Edit Remove"])
     assert.equal(await domains.locator('thead').innerText().then(x=>x.replace(/\s+/g,' ').trim().toLowerCase()),'domain role certificate expires status actions')

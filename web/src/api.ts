@@ -309,9 +309,10 @@ export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.to
     (c.sizeBytes === null || Number.isSafeInteger(c.sizeBytes) && c.sizeBytes >= 0))
 // Settings Keelstead stores for a site. A secret has no value here. Hidden is a
 // setting saved before its value could be shown again.
-export interface Variable { name: string; secret: boolean; value: string | null; hidden: boolean; pending: boolean }
+export interface Variable { name: string; secret: boolean; value: string | null; hidden: boolean; pending: boolean; from?: string }
 const validVariable = (v: Variable) => !!v && typeof v.name === 'string' && settingName.test(v.name) &&
   typeof v.secret === 'boolean' && typeof v.hidden === 'boolean' && typeof v.pending === 'boolean' &&
+  (v.from === undefined || v.secret && settingName.test(v.from)) &&
   (v.secret || v.hidden ? v.value === null && !(v.secret && v.hidden) : typeof v.value === 'string')
 export interface SiteSettings {
   port: number

@@ -32,7 +32,7 @@ function legacyRuntimes(event) {
       <label><input type="checkbox" v-model="s.projects.stale"/> Change settings after check</label>
       <label><input type="checkbox" v-model="s.projects.failRollback"/> Fail file command on rollback</label>
     </details>
-    <details v-if="s.page==='Routing'" class="reviewScenarios">
+    <details v-if="s.page==='Domains'" class="reviewScenarios">
       <summary>Design review</summary>
       <fieldset><legend>Routing</legend>
        <label><input type="checkbox" v-model="curr.ops.routing.fail"/> Fail the next apply</label>
@@ -88,7 +88,7 @@ function legacyRuntimes(event) {
         <label><input type="checkbox" v-model="flow.driverMissing" /> PHP image missing pdo_mysql</label>
       </fieldset>
     </details>
-    <details v-else-if="curr?.container && s.page === 'Settings'" class="reviewScenarios">
+    <details v-else-if="curr?.container && s.page === 'Environment'" class="reviewScenarios">
       <summary>
         <Icon name="flask-conical" :size="15" />Design review<Icon name="chevron-down" :size="14" />
       </summary>
