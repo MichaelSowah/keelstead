@@ -359,6 +359,9 @@ func (m SiteManager) usableOrigin(ctx context.Context, db *inventory.Store, s si
 		return o, err
 	}
 	if follows && o.CanFollow() {
+		if !o.SameNetwork(list[0]) {
+			return o, site.OriginNetwork
+		}
 		// Always the same one of them: DNS changes the order.
 		return slices.MinFunc(list, func(a, b site.Origin) int { return cmp.Compare(a.Address, b.Address) }), nil
 	}

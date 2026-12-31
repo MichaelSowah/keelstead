@@ -102,6 +102,40 @@ func TestPinnedAddressNews(t *testing.T) {
 	}
 }
 
+// A name that moves into a private network is not the approved service, whoever
+// answers there. Nothing connects to it, also if its certificate would fit.
+func TestWatchOtherNetwork(t *testing.T) {
+	w := newWatchLab(t)
+	s := w.follow(w.online("shop.example.org", "https://example.com"), true)
+	pinned := w.online("pinned.example.org", "https://example.com")
+	private := w.online("nas.example.org", "http://nas.home.arpa:3000")
+	w.names["example.com"] = []string{"10.0.0.9"}
+	w.names["nas.home.arpa"] = []string{"10.0.0.6"}
+	dialed := len(w.dialed)
+	if w.check()+w.check() != 0 {
+		t.Fatal("asked for", w.asked)
+	}
+	for _, s := range []site.Site{s, pinned} {
+		if got := w.found(s); got == nil || got.Problem != string(site.OriginNetwork) || got.Address != "" {
+			t.Errorf("%s %+v", s.Domain, got)
+		}
+	}
+	if got := w.found(private); got == nil || got.Address != "10.0.0.6:3000" || got.Problem != "" {
+		t.Errorf("%+v", got)
+	}
+	for _, address := range w.dialed[dialed:] {
+		if address != "10.0.0.5:3000" {
+			t.Error("connected to", address)
+		}
+	}
+	if err := w.followAddress(t.Context(), s.Domain, "10.0.0.9:443", s.Revision); !errors.Is(err, agent.Refusal(site.OriginNetwork)) {
+		t.Fatal(err)
+	}
+	if got := w.site(s.Domain); got.Revision != 1 {
+		t.Fatal(got.Active)
+	}
+}
+
 func TestWatchLeavesAlone(t *testing.T) {
 	w := newWatchLab(t)
 	w.online("a.example.org", "http://127.0.0.1:3000")

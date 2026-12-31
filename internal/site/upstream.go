@@ -36,6 +36,7 @@ const (
 	OriginAddress     OriginError = "upstream_address"
 	OriginStaging     OriginError = "upstream_shared"
 	OriginUnsteady    OriginError = "upstream_unsteady"
+	OriginNetwork     OriginError = "upstream_network"
 	// OriginUpgrade is for everything that an older inventory cannot hold.
 	OriginUpgrade OriginError = "proxy_upgrade"
 )
@@ -57,6 +58,7 @@ var originTexts = map[OriginError]string{
 	OriginAddress:     "DNS does not give this address for the upstream",
 	OriginStaging:     "staging requires a dedicated test upstream with a separate URL and pinned address",
 	OriginUnsteady:    "DNS keeps giving other addresses, so the address in use stays for now",
+	OriginNetwork:     "this name moved from the internet to a private network or back; approve the destination again if that is right",
 	OriginUpgrade:     "these settings of a reverse proxy need inventory schema 39",
 }
 
@@ -159,6 +161,10 @@ func (o Origin) Private() bool { return addressKind(o.addr()) == privateAddress 
 func (o Origin) CanFollow() bool {
 	return strings.HasPrefix(o.URL, "https://") && addressKind(o.addr()) == publicAddress
 }
+
+// SameNetwork is false if a name moved from the internet to a private network or
+// back. Nobody approved that, so nothing connects to it by itself.
+func (o Origin) SameNetwork(to Origin) bool { return addressKind(o.addr()) == addressKind(to.addr()) }
 
 // Name is the name that a certificate has to fit, and Port where the service
 // listens.

@@ -5,6 +5,7 @@ package host
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/testutil"
 )
 
 // A proxy that is restored alone has everything but a destination, on whatever
@@ -81,5 +83,35 @@ func TestRestoredProxyUpgradeFirst(t *testing.T) {
 	}
 	if _, err = older.recorded("copy.test"); !errors.Is(err, site.ErrMissing) {
 		t.Fatal(err)
+	}
+}
+
+// Permanent deletion leaves nothing of the choices behind, and what a backup
+// from before holds can still be restored.
+func TestPurgeProxy(t *testing.T) {
+	testutil.RequireInspector(t)
+	w := newWatchLab(t)
+	s := w.online("shop.example.org", "https://example.com")
+	w.names["example.com"] = []string{"93.184.216.35"}
+	w.check()
+	s = w.change(s, management.ProxyChange{Address: "93.184.216.35", KeepHost: &[]bool{true}[0]})
+	s = w.follow(s, true)
+	w.names["example.com"] = []string{"10.0.0.9"}
+	w.check()
+	if got := w.found(s); got == nil || got.Problem == "" {
+		t.Fatal(got)
+	}
+	must(t, w.Delete(t.Context(), s.Domain, Confirmation(s)))
+	x := purgerOf(t, w.SiteManager)
+	purgeRetired(t, x, w.id, s)
+	db, err := sql.Open("sqlite", w.host.database())
+	must(t, err)
+	defer db.Close()
+	for _, table := range []string{"proxy_sites", "release_proxy", "site_news"} {
+		var n int
+		must(t, db.QueryRow("SELECT count(*) FROM "+table).Scan(&n))
+		if n != 0 {
+			t.Error(table, n)
+		}
 	}
 }

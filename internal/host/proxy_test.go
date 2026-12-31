@@ -335,4 +335,8 @@ func TestProxyRollback(t *testing.T) {
 	if p := plan(); p.Eligible || p.Refusal != "upstream_forbidden" {
 		t.Fatal(p)
 	}
+	l.names["example.com"] = []string{"10.0.0.9"}
+	if p := plan(); p.Eligible || p.Refusal != "upstream_network" {
+		t.Fatal("a rollback to an address nobody approved", p)
+	}
 }

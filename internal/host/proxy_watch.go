@@ -86,7 +86,12 @@ func (m SiteManager) checkProxy(ctx context.Context, s site.Site, q followQueue)
 			return err
 		}
 		for _, o := range list {
-			if wrong = m.checkDestination(ctx, db, o); wrong != nil {
+			if !s.Active.Origin.SameNetwork(o) {
+				wrong = site.OriginNetwork
+			} else {
+				wrong = m.checkDestination(ctx, db, o)
+			}
+			if wrong != nil {
 				break
 			}
 		}
@@ -152,6 +157,14 @@ func (m SiteManager) newAddress(ctx context.Context, s site.Site, list []site.Or
 		}
 		return cmp.Compare(a.Address, b.Address)
 	})
+	if !s.Active.Origin.CanFollow() {
+		// Only an operator decides that another machine of a private network is
+		// the same service. Until then nothing connects to it.
+		if len(others) > 0 {
+			next.Next = others[0].Address
+		}
+		return false
+	}
 	problem := ""
 	for _, o := range others[:min(len(others), newAddresses)] {
 		code, err := m.asks(ctx, s, o)
@@ -230,6 +243,9 @@ func (m SiteManager) followAddress(ctx context.Context, domain, address string, 
 			return folderRefusal(err)
 		}
 		o := site.Origin{URL: s.Active.Origin.URL, Address: address}
+		if !s.Active.Origin.SameNetwork(o) {
+			return folderRefusal(site.OriginNetwork)
+		}
 		if !slices.Contains(list, o) || o == s.Active.Origin {
 			return folderRefusal(site.OriginAddress)
 		}
