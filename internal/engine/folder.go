@@ -399,7 +399,9 @@ func (d *Docker) workerOptions(ctx context.Context, s site.Site, p site.Process,
 		return opts, "", err
 	}
 	applyCommandFolder(s, &opts, dir)
-	err = applyContents(s, &opts)
+	if err = applyContents(s, &opts); err == nil {
+		err = d.applyHome(ctx, s, &opts)
+	}
 	return opts, opts.Config.WorkingDir, err
 }
 

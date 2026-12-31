@@ -289,6 +289,9 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err = applyContents(s, &opts); err != nil {
 		return "", err
 	}
+	if err = d.applyHome(ctx, s, &opts); err != nil {
+		return "", err
+	}
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", containerError(err, "cannot create candidate container")

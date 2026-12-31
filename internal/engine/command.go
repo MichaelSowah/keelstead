@@ -145,6 +145,9 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	if err = applyContents(s, &opts); err != nil {
 		return err
 	}
+	if err = d.applyHome(ctx, s, &opts); err != nil {
+		return err
+	}
 	result, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || result.ID == "" || len(result.Warnings) != 0 {
 		return containerError(err, "cannot create one-off container")

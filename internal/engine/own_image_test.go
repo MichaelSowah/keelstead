@@ -7,10 +7,12 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -96,5 +98,41 @@ func TestKeeping(t *testing.T) {
 	k := keptIn(Keeping(t.Context(), s, s.Candidate))
 	if k == nil || !k.uploads || !slices.Equal(k.folders, []site.Folder{{Path: "/data", Kept: true}}) {
 		t.Fatal(k)
+	}
+}
+
+// Docker gives the user of a site the home /, which is read-only. An image that
+// works in a kept folder has its home there.
+func TestHomeOfAnImage(t *testing.T) {
+	f, d := newFolderDocker(t)
+	config := f.image["Config"].(map[string]any)
+	for _, c := range []struct {
+		dir, start string
+		own, given []string
+		want       string
+	}{
+		{dir: "/data", want: "HOME=/data"},
+		{dir: "/data/app/", want: "HOME=/data/app"},
+		{dir: "/database"},
+		{dir: ""},
+		{dir: "/data", own: []string{"PATH=/bin", "HOME=/home/app"}},
+		{dir: "/data", given: []string{"HOME=/data/mine"}, want: "HOME=/data/mine"},
+	} {
+		config["WorkingDir"], config["Env"] = c.dir, c.own
+		opts := client.ContainerCreateOptions{Config: &container.Config{Env: slices.Clone(c.given)}}
+		if err := d.applyHome(t.Context(), imageSite(""), &opts); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(opts.Config.Env, " "); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+	// A site from before is as it was.
+	s := imageSite("")
+	s.Candidate.Tree = site.Tree{}
+	config["WorkingDir"], config["Env"] = "/data", nil
+	opts := client.ContainerCreateOptions{Config: &container.Config{}}
+	if err := d.applyHome(t.Context(), s, &opts); err != nil || opts.Config.Env != nil {
+		t.Fatal(opts.Config.Env, err)
 	}
 }
