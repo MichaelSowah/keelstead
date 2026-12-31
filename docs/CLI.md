@@ -584,6 +584,30 @@ Resolve any open candidate first. These policies apply to newly created PHP, Go,
 
 Uploads are opt-in. Configure the application to write to `/uploads` and [back up the directory](BACKUP-RECOVERY.md#persistent-uploads). Keelstead retains it through retirement. The mount is shared by active and candidate containers in one environment. Use read-only readiness checks. A failed candidate's writes survive, as do uploads made after a release. Rollback changes code only.
 
+### Data folders, start command and versions of a Docker site
+
+**New in v0.7.2, needs inventory schema 39.** The dashboard creates a Docker site from one form. The terminal shows and changes the same choices of a site that exists:
+
+```bash
+keelstead site image chat.example.com
+# The complete list of folders whose data stays. It counts from the next version on.
+keelstead site image chat.example.com --keep=/app/data --keep=/app/config
+# A start command replaces the one of the image, and restarts the site at once.
+keelstead site image chat.example.com --start='node server.js --quiet'
+keelstead site image chat.example.com --default-start
+# Put a new image online with one command
+keelstead site deploy chat.example.com --image=ghcr.io/example/chat@sha256:DIGEST --online --expected-revision=4
+```
+
+- **A kept folder belongs to the site, not to a version.** Every version, worker, cron job and one-off command finds it under the same path. Backups have it. It starts empty: what the image has at this path is not copied into it. A folder that you take from the list stays on the disk until you delete its data in the dashboard.
+- **A path** is complete, such as `/var/lib/app`, with letters, digits, `.`, `_` and `-`. Up to eight folders are possible, and none inside another. Folders of the system are refused, among them `/`, `/usr`, `/tmp`, `/root`, `/uploads`, `/etc` itself and `/etc/ssl`. Another folder below `/etc`, such as `/etc/gitea`, is possible.
+- **An image that declares a data folder starts only if this folder is on the list.** Otherwise the deployment ends with `volume_missing` and the path, because Docker would keep the data in a place that no backup has.
+- **With a kept folder the version online stops before the new one starts.** So only one version uses the data at a time. If the new one fails in any way, the old one starts again and is checked. Nothing can wait beside the version online, so `site deploy --private` answers `stops_first`. Use `--online`.
+- **`--overlap=yes`** allows two versions at once, without an interruption. Do this only if two versions of the application can use the same data at once. Otherwise the data can be damaged.
+- **The first start** may take up to five minutes, for example to create tables. Keelstead gives up at once if the container stops.
+
+Docker sites from before keep their behaviour until you save one of these choices.
+
 ### Port, health path and grace period
 
 **New in v0.4.3.** This needs [schema 31](#inventory-schema-31). From v0.4.8 you can also correct a wrong port or health path before the first version is online, without `--restart`, and then continue the setup.
