@@ -40,7 +40,8 @@ type Options struct {
 	// Package is the folder that a package of somebody known has around all its
 	// files, or "." for none. Such a package is unpacked whole, so that it can be
 	// compared with its checksums. It is no project of a developer, so it has no
-	// secrets that could have come along by accident.
+	// secrets that could have come along by accident. AnyPackage takes the one
+	// folder that is there, see Plan.Package.
 	Package string
 	// Read names small files of the project that the caller wants to see.
 	Read []string

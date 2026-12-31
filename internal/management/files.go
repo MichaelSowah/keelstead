@@ -101,9 +101,13 @@ type CheckInput struct {
 	// that plugin too. No language means English.
 	Preset   string `json:"preset"`
 	Language string `json:"language"`
+	// Changes or Mode are for the WordPress of a site that exists.
+	Changes []WordPressChange `json:"changes"`
+	Mode    string            `json:"mode"`
 }
 
-// SourceWordPress is for a new site with the newest WordPress of wordpress.org.
+// SourceWordPress is for a new site with the newest WordPress of wordpress.org,
+// and for changes of it later.
 const SourceWordPress = "wordpress"
 
 // Commit is one commit at GitHub.
@@ -290,6 +294,8 @@ type FileCheck struct {
 	Detected   *Detected        `json:"detected,omitempty"`
 	// Config is wp-config.php of a project.
 	Config *ConfigReview `json:"wpConfig,omitempty"`
+	// WordPress has the changes of a site whose files come from Keelstead.
+	WordPress *WordPressReview `json:"wordPress,omitempty"`
 	// Start is only there for a new site, whose form has the folder to serve.
 	Start *StartFolders `json:"startFolders,omitempty"`
 	// Folders are those that a new site can write in: all but vendor.
@@ -477,10 +483,22 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 			return in, "", false // A repository has no finished build.
 		}
 	}
+	if in.Source == SourceWordPress && saved {
+		take("source")
+		changes, mode := take("changes"), take("mode")
+		if changes == mode || len(f) != 0 || mode && in.Mode != wordpress.Standard && in.Mode != wordpress.Managed {
+			return in, "", false
+		}
+		if changes {
+			in.Changes, ok = parseWordPressChanges(raw)
+			return in, "", ok
+		}
+		return in, "", true
+	}
 	if in.Source == SourceWordPress {
 		take("source")
 		version, preset, language := take("phpVersion"), take("preset"), take("language")
-		if saved || cmp.Or(in.Type, "php") != "php" || !preset || in.Preset != WordPress && in.Preset != WooCommerce || len(f) != 0 {
+		if cmp.Or(in.Type, "php") != "php" || !preset || in.Preset != WordPress && in.Preset != WooCommerce || len(f) != 0 {
 			return in, "", false
 		}
 		if version && !phpVersion.MatchString(in.PHP) {

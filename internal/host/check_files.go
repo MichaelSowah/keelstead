@@ -277,6 +277,11 @@ func inPackages(name string) bool {
 // copyProject copies a verified tree. The packages that Keelstead installed are
 // only in it if they stay.
 func copyProject(ctx context.Context, root, name string, list tree.List, python, keep bool, to *projectCopy) error {
+	return copyEntries(ctx, root, name, list, func(name string) bool { return !keep && (python && inPackages(name) || !python && inVendor(name)) }, to)
+}
+
+// copyEntries copies a version without what is skipped.
+func copyEntries(ctx context.Context, root, name string, list tree.List, skip func(string) bool, to archive.Sink) error {
 	app, err := tree.Dir(root, name)
 	if err != nil {
 		return err
@@ -291,7 +296,7 @@ func copyProject(ctx context.Context, root, name string, list tree.List, python,
 			return err
 		}
 		switch {
-		case !keep && (python && inPackages(e.Path) || !python && inVendor(e.Path)):
+		case skip(e.Path):
 		case e.Kind == tree.Folder:
 			err = to.Folder(e.Path)
 		case e.Kind == tree.Link:
@@ -603,6 +608,9 @@ func (p *projectCopy) Link(name, target string) error {
 // version that is online.
 func (r checkRecord) changed(now site.Source, online site.Candidate, images []string) string {
 	if r.Working && r.Online != online.Digest {
+		return "prepared_changed"
+	}
+	if r.Base != "" && r.Base != online.Tree.Files {
 		return "prepared_changed"
 	}
 	if r.Again != "" {

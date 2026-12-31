@@ -276,6 +276,9 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 	if err = commitServing(tx, target, p.CandidateID); err != nil {
 		return err
 	}
+	if err = followWordPress(tx, target, p.CandidateID); err != nil {
+		return err
+	}
 	if err = stopPrivateKeys(tx, p, target); err != nil {
 		return err
 	}

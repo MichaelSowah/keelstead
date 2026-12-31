@@ -770,6 +770,16 @@ func TestPackage(t *testing.T) {
 	if res, _, err = x.unpack(t.Context(), zipOf(t, item{name: "de_DE.mo", text: "x"}), Options{Format: ZIP, Package: "."}); err != nil || !res.Has("de_DE.mo") {
 		t.Fatal(err)
 	}
+	// The folder of a developer, without what a Mac adds.
+	named := append(slices.Clone(whole), item{name: "__MACOSX/shop/._shop.php", text: "m"})
+	if res, _, err = x.unpack(t.Context(), zipOf(t, named...), Options{Format: ZIP, Package: AnyPackage}); err != nil || res.Package != "shop" || !res.Has("shop.php") || res.Has(".DS_Store") {
+		t.Fatal(res.Package, err)
+	}
+	for name, items := range map[string][]item{"loose files": {{name: "shop.php", text: "a"}}, "two folders": {{name: "a/a.php", text: "a"}, {name: "b/b.php", text: "a"}}, "nothing": {{name: "__MACOSX/x", text: "m"}}} {
+		if _, _, err = x.unpack(t.Context(), zipOf(t, items...), Options{Format: ZIP, Package: AnyPackage}); err == nil {
+			t.Error("accepted", name)
+		}
+	}
 	for _, beside := range []string{"other/x.php", "shop"} {
 		if _, _, err = x.unpack(t.Context(), zipOf(t, item{name: "shop/shop.php", text: "a"}, item{name: beside, text: "b"}), Options{Format: ZIP, Package: "shop"}); err == nil {
 			t.Error("accepted", beside)

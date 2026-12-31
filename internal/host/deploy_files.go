@@ -28,6 +28,7 @@ type newFiles struct {
 	// groups are the package groups that the files of a Python site were checked
 	// with. They are nil if Keelstead does not install its packages.
 	groups []string
+	record checkRecord
 }
 
 // release is the version that these files make.
@@ -149,6 +150,12 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 		return f, changed
 	}
 	f.image, f.nextSettings = images[which], saved
+	if err = json.Unmarshal([]byte(ready[at].Report), &f.record); err != nil {
+		return f, err
+	}
+	if f.record.Mode != "" {
+		f.Folders = foldersIn(f.Folders, f.record.Mode)
+	}
 	if f.prepared, err = m.preparedFor(ctx, db, s, id, f.image, f.folders()); err != nil {
 		return f, err
 	}
@@ -159,7 +166,7 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 		}
 	}
 	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
-	f.tree.WordPress, err = wordpressOf(p.Report, s.WordPress.Mode)
+	f.tree.WordPress, err = f.record.wordpressIn(s.WordPress.Mode)
 	return f, err
 }
 

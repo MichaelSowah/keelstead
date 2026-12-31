@@ -29,20 +29,30 @@ import (
 	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
-// wordpressFolders are the writable folders of a site in one mode. In standard
-// its plugins, themes and translations belong to the site, because its own
-// administrators change them. The rest starts empty with each version.
+// wordpressFolders are the writable folders of a site in one mode.
 func wordpressFolders(mode string) (rows []management.WritableFolder) {
-	kept := []string{wordpress.UploadFolder}
-	made := []string{"wp-content/cache"}
-	if mode == wordpress.Standard {
-		kept = append(kept, wordpress.PluginFolder, wordpress.ThemeFolder, wordpress.LanguageFolder)
-		made = append(made, "wp-content/upgrade", "wp-content/upgrade-temp-backup")
-	}
+	kept, made := wordpress.Folders(mode)
 	for i, name := range append(kept, made...) {
 		rows = append(rows, management.NewFolder(site.Folder{Path: name, Kept: i < len(kept)}, nil))
 	}
 	return rows
+}
+
+// foldersIn gives a list the folders of a mode. Others of the operator stay.
+func foldersIn(rows []management.WritableFolder, mode string) []management.WritableFolder {
+	all := wordpressFolders(wordpress.Standard)
+	rows = slices.DeleteFunc(slices.Clone(rows), func(r management.WritableFolder) bool {
+		return slices.ContainsFunc(all, func(w management.WritableFolder) bool { return w.Path == r.Path })
+	})
+	return append(wordpressFolders(mode), rows...)
+}
+
+// hasFoldersOf reports whether a list has exactly the folders that its mode needs.
+func hasFoldersOf(rows []management.WritableFolder, mode string) bool {
+	want := foldersIn(rows, mode)
+	return len(rows) == len(want) && !slices.ContainsFunc(want, func(w management.WritableFolder) bool {
+		return !slices.ContainsFunc(rows, func(r management.WritableFolder) bool { return r.Path == w.Path && r.Kind == w.Kind })
+	})
 }
 
 // wordpressEmpty are all folders that one of the modes writes in, so that a site
@@ -71,6 +81,8 @@ type placed struct {
 	file string
 	size int64
 	sums wordpress.Sums
+	// skip names folders of the package that are checked but not written.
+	skip []string
 }
 
 // takeWordPress fetches the newest WordPress, compares every file with the
@@ -186,9 +198,16 @@ func (r *checkRun) fetch(ctx context.Context, c wordpress.Client, p *placed, num
 
 // place unpacks one package into the draft.
 func (r *checkRun) place(ctx context.Context, draft *tree.Draft, p placed) error {
+	_, err := r.placeIn(ctx, draft, p, false)
+	return err
+}
+
+// placeIn also takes the ZIP of a developer, whose folder nobody knows before. It
+// returns that folder.
+func (r *checkRun) placeIn(ctx context.Context, draft *tree.Draft, p placed, any bool) (folder string, err error) {
 	src, err := os.Open(p.file)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer src.Close()
 	open := r.m.tools.archives
@@ -197,23 +216,31 @@ func (r *checkRun) place(ctx context.Context, draft *tree.Draft, p placed) error
 	}
 	conn, err := open(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	folder := map[string]string{wordpress.Core: "wordpress", wordpress.Language: "."}[p.Kind]
+	folder = map[string]string{wordpress.Core: "wordpress", wordpress.Language: "."}[p.Kind]
 	if folder == "" {
 		folder = p.Name
 	}
-	to := &packageSink{draft: draft, at: p.at, sums: p.sums}
+	if any {
+		folder = archive.AnyPackage
+	}
+	to := &packageSink{draft: draft, at: p.at, sums: p.sums, skip: p.skip}
 	_, err = archive.Unpack(ctx, conn, src, archive.Options{Format: archive.ZIP, Size: p.size, Package: folder, Begin: func(plan archive.Plan) (archive.Sink, error) {
+		if folder = plan.Package; any {
+			if to.at = partPath(p.Kind, folder); !wordpress.ValidID(folder) || draft.List().HasFolder(to.at) {
+				return nil, &management.CheckRefusal{Code: string(wordpressNoPart), Entry: archive.Shown(folder)}
+			}
+		}
 		return to, roomFor(ctx, filepath.Dir(r.dir), plan.Bytes+int64(plan.Entries())*fileCost)
 	}})
 	if err != nil {
-		return err
+		return folder, err
 	}
 	if p.sums != nil && to.files != len(p.sums) {
-		return errors.Join(wordpress.WrongFile, fmt.Errorf("%d of %d files are missing", len(p.sums)-to.files, len(p.sums)))
+		return folder, errors.Join(wordpress.WrongFile, fmt.Errorf("%d of %d files are missing", len(p.sums)-to.files, len(p.sums)))
 	}
-	return nil
+	return folder, nil
 }
 
 // packageSink writes a package to its place and compares each file with its
@@ -222,10 +249,16 @@ type packageSink struct {
 	draft *tree.Draft
 	at    string
 	sums  wordpress.Sums
+	skip  []string
 	files int
 }
 
-func (s *packageSink) Folder(name string) error { return s.draft.Folder(path.Join(s.at, name)) }
+func (s *packageSink) Folder(name string) error {
+	if inFolders(name, s.skip) {
+		return nil
+	}
+	return s.draft.Folder(path.Join(s.at, name))
+}
 
 func (s *packageSink) Link(name, _ string) error { return wrongFile(name) }
 
@@ -237,7 +270,13 @@ func (s *packageSink) File(name string, _ bool, size int64, src io.Reader) error
 		return wrongFile(name)
 	}
 	// None of them has to be started as a program.
-	if err := s.draft.File(path.Join(s.at, name), false, size, io.TeeReader(src, io.MultiWriter(old, new))); err != nil || s.sums == nil {
+	from, err := io.TeeReader(src, io.MultiWriter(old, new)), error(nil)
+	if inFolders(name, s.skip) {
+		_, err = io.Copy(io.Discard, from)
+	} else {
+		err = s.draft.File(path.Join(s.at, name), false, size, from)
+	}
+	if err != nil || s.sums == nil {
 		return err
 	}
 	sum, list := new.Sum(nil), want.SHA256

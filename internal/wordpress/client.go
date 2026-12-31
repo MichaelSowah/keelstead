@@ -87,6 +87,13 @@ func ValidSlug(s string) bool { return slug.MatchString(s) }
 // ValidRelease accepts a finished version of WordPress, such as 7.2 or 7.2.1.
 func ValidRelease(s string) bool { return release.MatchString(s) }
 
+// Line is what the releases that only repair a version have in common, such as 7.2
+// for 7.2.1.
+func Line(version string) string {
+	parts := strings.SplitN(version, ".", 3)
+	return strings.Join(parts[:min(2, len(parts))], ".")
+}
+
 func ValidLanguage(s string) bool { return language.MatchString(s) }
 
 func validVersion(s string) bool { return len(s) <= 40 && version.MatchString(s) }

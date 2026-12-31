@@ -23,6 +23,18 @@ const (
 	UploadFolder   = "wp-content/uploads"
 )
 
+// Folders are the writable folders of a site in one mode. In standard its plugins,
+// themes and translations belong to the site, because its own administrators change
+// them. The others start empty with each version.
+func Folders(mode string) (kept, made []string) {
+	kept, made = []string{UploadFolder}, []string{"wp-content/cache"}
+	if mode == Standard {
+		kept = append(kept, PluginFolder, ThemeFolder, LanguageFolder)
+		made = append(made, "wp-content/upgrade", "wp-content/upgrade-temp-backup")
+	}
+	return kept, made
+}
+
 // Part is a plugin or a theme of a version. ID is the name of its folder, or of
 // its file for a plugin without a folder.
 type Part struct {
@@ -82,8 +94,13 @@ func ReadContents(text string) (c Contents, err error) {
 	return c, nil
 }
 
+// ValidID says whether a plugin or a theme can have this name.
+func ValidID(id string) bool {
+	return id != "" && len(id) <= 200 && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, `/\`) && line(id, 200) == id
+}
+
 func validPart(p Part) bool {
-	return p.ID != "" && len(p.ID) <= 200 && !strings.HasPrefix(p.ID, ".") && !strings.ContainsAny(p.ID, `/\`) && line(p.ID, 200) == p.ID &&
+	return ValidID(p.ID) &&
 		line(p.Title, 120) == p.Title && line(p.Version, 40) == p.Version
 }
 
@@ -158,6 +175,39 @@ func (p *Part) readPlugin(files fs.FS, dir string) (bool, error) {
 	return false, nil
 }
 
+// Main finds the file with the header of a plugin or a theme, below its folder, and
+// the address where its author wants updates to come from.
+func Main(files fs.FS, p Part) (name, updates string, err error) {
+	dir, names := path.Join(PluginFolder, p.ID), []string{"."}
+	if p.Kind == Theme {
+		dir, names = path.Join(ThemeFolder, p.ID), []string{"style.css"}
+	} else if i, err := fs.Stat(files, dir); err != nil {
+		return "", "", err
+	} else if i.IsDir() {
+		list, err := fs.ReadDir(files, dir)
+		if err != nil {
+			return "", "", err
+		}
+		names = nil
+		for _, e := range list {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".php") {
+				names = append(names, e.Name())
+			}
+		}
+	}
+	for _, name := range names {
+		var found Part
+		found.Kind = p.Kind
+		if ok, err := found.read(files, path.Join(dir, name)); err != nil {
+			return "", "", err
+		} else if ok {
+			raw, err := head(files, path.Join(dir, name), headerSize)
+			return name, line(field(raw, "Update URI"), 300), err
+		}
+	}
+	return "", "", fs.ErrNotExist
+}
+
 // headerSize is how much of a file WordPress reads for its header.
 const headerSize = 8 << 10
 
@@ -177,7 +227,7 @@ func (p *Part) read(files fs.FS, name string) (bool, error) {
 var header = map[string]*regexp.Regexp{}
 
 func init() {
-	for _, name := range []string{"Plugin Name", "Theme Name", "Version"} {
+	for _, name := range []string{"Plugin Name", "Theme Name", "Version", "Update URI"} {
 		header[name] = regexp.MustCompile(`(?mi)^(?:[ \t]*<\?php)?[ \t/*#@]*` + name + `:(.*)$`)
 	}
 }

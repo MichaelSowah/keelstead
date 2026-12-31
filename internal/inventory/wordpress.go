@@ -12,6 +12,9 @@ import (
 	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
+// The finished jobs of WordPress.
+const WordPressUpdatesOp = "site.wordpress-updates"
+
 func loadWordPress(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site) error {
 	w := &s.WordPress
 	err := q.QueryRow("SELECT mode,network,updates,administrator FROM wordpress WHERE site_id=?", s.ID).Scan(&w.Mode, &w.Network, &w.Updates, &w.Administrator)
@@ -97,4 +100,54 @@ func (s *Store) ImportWordPress(item site.Site, w site.WordPress) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// followWordPress makes the mode of a version that went online the one of its site.
+// The next version then gets the folders of that mode. Plugins and themes that the
+// site had in its own folders stay there until somebody deletes them.
+func followWordPress(tx *sql.Tx, siteID, candidate string) error {
+	var version int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version < AppsSchemaVersion {
+		return err
+	}
+	var mode string
+	err := tx.QueryRow("SELECT r.mode FROM release_wordpress r JOIN wordpress w ON w.site_id=? WHERE r.job_id=? AND r.mode<>w.mode AND w.mode<>'project' AND r.mode<>'project'", siteID, candidate).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err = change(tx, "UPDATE wordpress SET mode=? WHERE site_id=?", mode, siteID); err != nil {
+		return err
+	}
+	list := func(names []string, kept, listed bool) error {
+		for _, name := range names {
+			if listed {
+				err = change(tx, `INSERT INTO site_folders(site_id,path,kept,listed) VALUES(?,?,?,1) ON CONFLICT(site_id,path,kept) DO UPDATE SET listed=1`, siteID, name, kept)
+			} else {
+				_, err = tx.Exec("UPDATE site_folders SET listed=0 WHERE site_id=? AND path=? AND kept=?", siteID, name, kept)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	kept, made := wordpress.Folders(wordpress.Standard)
+	if err = errors.Join(list(kept, true, false), list(made, false, false)); err != nil {
+		return err
+	}
+	kept, made = wordpress.Folders(mode)
+	if err = errors.Join(list(kept, true, true), list(made, false, true)); err != nil {
+		return err
+	}
+	_, err = tx.Exec("DELETE FROM site_folders WHERE site_id=? AND listed=0 AND made_at IS NULL", siteID)
+	return err
+}
+
+// SaveWordPressUpdates turns the security releases of WordPress on or off.
+func (s *Store) SaveWordPressUpdates(item site.Site, on bool) error {
+	return s.folderJob(item, WordPressUpdatesOp, func(tx *sql.Tx) error {
+		return change(tx, "UPDATE wordpress SET updates=? WHERE site_id=? AND mode<>'project'", on, item.ID)
+	})
 }

@@ -90,6 +90,15 @@ type checkRecord struct {
 	// of the translation with them.
 	Fetched  bool   `json:",omitempty"`
 	Language string `json:",omitempty"`
+	// Base is the version whose WordPress is changed, and Mode what the site gets.
+	// Kept is the digest of the folders that were taken over for managed. Security
+	// stays in the line of the present version.
+	Base     string `json:",omitempty"`
+	Mode     string `json:",omitempty"`
+	Kept     string `json:",omitempty"`
+	Security bool   `json:",omitempty"`
+	// Uploads are the ZIPs of plugins and themes with their places.
+	Uploads map[string]string `json:",omitempty"`
 	// Online is the digest of the version that was online at that check. Its
 	// review said whether the edited files replace a newer one.
 	Online string `json:",omitempty"`
@@ -150,6 +159,8 @@ type checkRun struct {
 	old     checkRecord
 	oldList tree.List
 	used    bool
+	// languages are the translations of a newer WordPress.
+	languages []placed
 }
 
 // fileWork is what the agent remembers while it runs. Every process has its own.
@@ -359,8 +370,11 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if in.Source == management.SourceWorking {
 		return o, o.useWorking()
 	}
+	if in.Source == management.SourceWordPress && find != nil {
+		return m.useWordPress(o, in)
+	}
 	if in.Source == management.SourceWordPress {
-		if find != nil || o.site.Type != "php" {
+		if o.site.Type != "php" {
 			return o, agent.Refusal("invalid")
 		}
 		o.rec.Origin, o.preset, o.language = "zip", in.Preset, in.Language
@@ -647,6 +661,9 @@ func (r *checkRun) steps(ctx context.Context) error {
 	}
 	if r.preset != "" {
 		return r.takeWordPress(ctx)
+	}
+	if r.rec.Base != "" {
+		return r.changeWordPress(ctx)
 	}
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()

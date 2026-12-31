@@ -141,11 +141,16 @@ func newWordPressKey() string {
 // wordpressIn is what a version with these files records for a site in this mode.
 // Only Keelstead brings the files of a site whose WordPress comes from it.
 func (r checkRecord) wordpressIn(mode string) (string, error) {
+	if r.Mode != "" {
+		mode = r.Mode
+	}
 	switch {
 	case mode == "":
 		return "", nil
 	case mode != wordpress.Project && !r.Fetched:
 		return "", errors.Join(agent.Refusal("wordpress_files"), errors.New("the files of this WordPress come from Keelstead"))
+	case r.View.WordPress != nil && r.View.WordPress.Direct:
+		return "", agent.Refusal("prepared_changed") // Only parts of a WordPress.
 	case r.WordPress == "":
 		return "", errors.Join(agent.Refusal("wordpress_missing"), errors.New("there is no WordPress in these files"))
 	}

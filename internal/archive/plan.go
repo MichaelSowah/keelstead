@@ -19,10 +19,16 @@ type Plan struct {
 	Bytes                 int64
 	// LeftOut names what stays behind: a whole folder once, not what is in it.
 	LeftOut []string
+	// Package is the folder that was around everything, see Options.Package.
+	Package string
 	kinds   map[string]byte
 	// small has every name of a folder in small letters, while the plan is made.
 	small map[place]bool
 }
+
+// AnyPackage is for the ZIP of a developer, whose folder nobody knows before. What
+// a Mac adds to it stays behind.
+const AnyPackage = "*"
 
 type place struct{ folder, name string }
 
@@ -65,11 +71,17 @@ func plan(all []entry, o Options) (Plan, error) {
 		switch {
 		case e.kind != kindFile && e.kind != kindFolder && e.kind != kindLink:
 			return Plan{}, refuse(Special, e.name)
-		case o.Package == "" && unwanted(name):
+		case (o.Package == "" || o.Package == AnyPackage) && unwanted(name):
 			continue
 		}
 		e.name = name
 		kept = append(kept, named{e, i})
+	}
+	if o.Package == AnyPackage {
+		if len(kept) == 0 {
+			return Plan{}, refuse(NoFiles, "")
+		}
+		o.Package, _, _ = strings.Cut(kept[0].name, "/")
 	}
 	var err error
 	if o.Package == "" {
@@ -80,7 +92,7 @@ func plan(all []entry, o Options) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p := Plan{kinds: map[string]byte{}, small: map[place]bool{}}
+	p := Plan{Package: o.Package, kinds: map[string]byte{}, small: map[place]bool{}}
 	composer, gone := map[string]bool{}, map[string]bool{}
 	for _, n := range kept {
 		if path.Base(n.name) == "composer.json" {

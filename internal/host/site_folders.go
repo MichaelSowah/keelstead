@@ -20,6 +20,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // nextTree returns the folders and the commands that create files for the next
@@ -117,6 +118,9 @@ func (m SiteManager) foldersPlan(_ context.Context, db *inventory.Store, s site.
 	}
 	if err := db.CanSaveFiles(s); err != nil {
 		return p, folderRefusal(err)
+	}
+	if mode := s.WordPress.Mode; (mode == wordpress.Standard || mode == wordpress.Managed) && !hasFoldersOf(in.Folders, mode) {
+		return p, agent.Refusal("managed_setting")
 	}
 	list := siteFolders(in.Folders)
 	rows, err := m.checkFolders(s, list)
