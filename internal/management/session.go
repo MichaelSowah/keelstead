@@ -194,6 +194,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Export)
 		case "image_lookup":
 			_ = enc.Encode(res.Image)
+		case UpstreamCheckAction:
+			_ = enc.Encode(res.Upstream)
 		case "preview_address", "preview_open":
 			_ = enc.Encode(map[string]string{"address": res.Address})
 		case "deployment_preview":

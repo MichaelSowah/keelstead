@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package host
+
+import (
+	"cmp"
+	"context"
+	"errors"
+
+	"github.com/keelstead/keelstead/internal/agent"
+	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
+)
+
+// CheckUpstream says what an address is, and asks its service. Every rule comes
+// before the first connection, so nobody learns from it what listens at an
+// address that is forbidden. It holds no lock while it waits.
+func (m SiteManager) CheckUpstream(ctx context.Context, in management.UpstreamInput) (out management.UpstreamCheck, err error) {
+	s := site.Site{Spec: site.Spec{Domain: in.Domain, Type: "proxy", Health: cmp.Or(in.Health, "/")}}
+	host := ""
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		ready, err := db.AppsReady()
+		if err != nil {
+			return err
+		}
+		if !ready {
+			return folderRefusal(db.TooOld(site.OriginUpgrade))
+		}
+		if in.Environment == "" {
+			return nil
+		}
+		now, err := db.ActiveEnvironment(ctx, in.Environment)
+		if err != nil {
+			return err
+		}
+		if now.Type != "proxy" {
+			return agent.Refusal("invalid")
+		}
+		s, host = now, now.Active.Host
+		s.Health = cmp.Or(in.Health, now.Health)
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	if (site.Spec{Domain: "any.test", Type: "proxy", Health: s.Health}).Validate() != nil {
+		return out, site.InField(fieldHealth, agent.Refusal("invalid"))
+	}
+	refused := func(err error) error { return site.InField(fieldUpstream, folderRefusal(err)) }
+	list, err := site.Lookup(m.tools.lookup).Resolve(ctx, s.Domain, site.CleanOrigin(in.Upstream))
+	if err != nil {
+		return out, refused(err)
+	}
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		for _, o := range list {
+			if err := m.checkDestination(ctx, db, o); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return out, refused(err)
+	}
+	o := preferred(list, s.Active.Origin)
+	c := site.Candidate{Host: cmp.Or(host, o.UsualHost())}
+	if in.KeepHost != nil {
+		c.Host = sends(*in.KeepHost)
+	}
+	c = c.Forwards(o, s.Health)
+	out = management.UpstreamCheck{ProxyTarget: management.TargetOf(c, s.Health, false), Host: o.Name()}
+	err = m.tools.upstream.Ask(ctx, c, s)
+	var said *site.StatusError
+	var code site.OriginError
+	switch {
+	case err == nil:
+	case errors.As(err, &said):
+		out.Code, out.Status, out.Path = string(site.OriginStatus), said.Status, said.Path
+	case errors.As(err, &code):
+		out.Code = string(code)
+	default:
+		out.Code = string(site.OriginUnreachable)
+	}
+	return out, nil
+}

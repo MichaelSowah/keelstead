@@ -151,6 +151,7 @@ type Response struct {
 	BackupCapacity *BackupCapacity `json:",omitempty"`
 	Deployment     *DeploymentPlan `json:",omitempty"`
 	Image          *ImageLookup    `json:",omitempty"`
+	Upstream       *UpstreamCheck  `json:",omitempty"`
 	// Address is the temporary address of a private site.
 	Address        string            `json:",omitempty"`
 	Rollback       *RollbackPlan     `json:",omitempty"`

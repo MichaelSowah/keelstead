@@ -80,7 +80,10 @@ func (p Prober) Ask(ctx context.Context, c Candidate, s Site) error {
 		// Many applications redirect to HTTPS unless they hear that the visitor
 		// has it already.
 		req.Header.Set("X-Forwarded-Proto", "https")
-		req.Header.Set("X-Forwarded-Host", s.Domain)
+		// A form can be checked before it has a domain.
+		if s.Domain != "" {
+			req.Header.Set("X-Forwarded-Host", s.Domain)
+		}
 		if c.Host == SendsVisitor {
 			req.Host = s.Domain
 		}

@@ -95,3 +95,21 @@ func TestProxyChangeForm(t *testing.T) {
 		t.Error("with another change beside it")
 	}
 }
+
+func TestUpstreamCheckReply(t *testing.T) {
+	found := &UpstreamCheck{ProxyTarget: ProxyTarget{Upstream: "http://10.0.0.5:3000", Address: "10.0.0.5:3000", Health: "/", Private: true}, Host: "10.0.0.5", Code: "upstream_status", Status: 404, Path: "/"}
+	w := setupPost("upstream/check", "", []byte(`{"upstream":"http://10.0.0.5:3000"}`), func(*Request) Response {
+		return Response{Code: UpstreamCheckAction, Upstream: found}
+	})
+	if want := `{"upstream":"http://10.0.0.5:3000","address":"10.0.0.5:3000","healthPath":"/","keepHost":false,"follow":false,"local":false,"private":true,"canFollow":false,"host":"10.0.0.5","code":"upstream_status","status":404,"path":"/"}` + "\n"; w.Code != 200 || w.Body.String() != want {
+		t.Fatal(w.Code, w.Body)
+	}
+	for code, status := range map[string]int{"upstream_forbidden": 409, "upstream_mixed": 409, "dns_unavailable": 409, "proxy_upgrade": 409, "busy": 429, "throttled": 429} {
+		w = setupPost("upstream/check", "", []byte(`{"upstream":"http://10.0.0.5:3000"}`), func(*Request) Response {
+			return Response{Code: code, Field: "upstream"}
+		})
+		if w.Code != status || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) || !strings.Contains(w.Body.String(), `"field":"upstream"`) {
+			t.Error(code, w.Code, w.Body)
+		}
+	}
+}

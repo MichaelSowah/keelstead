@@ -260,6 +260,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	switch r.URL.Path {
 	case "/api/v1/images/lookup":
 		op = "image_lookup"
+	case "/api/v1/upstream/check":
+		op = UpstreamCheckAction
 	case root + "/address":
 		op = "preview_address"
 	case root + "/setup":
@@ -322,7 +324,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	key := r.Header.Get("Idempotency-Key")
 	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	if open || op == "image_lookup" || op == UpstreamCheckAction || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -379,6 +381,10 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	}
 	if op == "image_lookup" {
 		if _, ok := LookupBody(data); !ok {
+			return
+		}
+	} else if op == UpstreamCheckAction {
+		if _, ok := UpstreamBody(data); !ok {
 			return
 		}
 	} else if LogAction(op) {

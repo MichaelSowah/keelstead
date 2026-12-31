@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -122,4 +123,41 @@ type FoundAddress struct {
 	Address string `json:"address"`
 	Since   string `json:"since"`
 	Problem string `json:"problem,omitempty"`
+}
+
+// UpstreamCheckAction asks the service at an address before anything is saved.
+const UpstreamCheckAction = "upstream_check"
+
+// UpstreamInput is the address in a form. Environment names the site whose
+// settings are open, and Domain the one that a new site will have.
+type UpstreamInput struct {
+	Upstream    string `json:"upstream"`
+	Health      string `json:"healthPath,omitempty"`
+	KeepHost    *bool  `json:"keepHost,omitempty"`
+	Domain      string `json:"domain,omitempty"`
+	Environment string `json:"environmentId,omitempty"`
+}
+
+func UpstreamBody(raw []byte) (in UpstreamInput, ok bool) {
+	f := exactObject(raw, &in)
+	for name := range f {
+		if !slices.Contains([]string{"upstream", "healthPath", "keepHost", "domain", "environmentId"}, name) {
+			return in, false
+		}
+	}
+	if _, err := site.Domain(in.Domain); in.Domain != "" && err != nil || f["environmentId"] && (!backup.ValidID(in.Environment) || in.Domain != "") {
+		return in, false
+	}
+	return in, in.Upstream != "" && len(in.Upstream) <= maxUpstream && len(in.Health) <= maxHealthPath
+}
+
+// UpstreamCheck is a destination that the rules allow. Code says why its service
+// is not ready, and is empty if the health path answered 200.
+type UpstreamCheck struct {
+	ProxyTarget
+	Host string `json:"host"`
+	Code string `json:"code,omitempty"`
+	// Status is what the service answered at Path instead of 200.
+	Status int    `json:"status,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
