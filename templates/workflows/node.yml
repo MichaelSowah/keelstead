@@ -1,0 +1,147 @@
+# Made by Keelstead for @DOMAIN@. Save it as
+# @PATH@. It contains no secret.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The branch that deploys.
+  BRANCH_REF: @REF@
+  # The folder with package.json in this repository.
+  APP_DIR: '.'
+  # What the site gets: files and folders after the build, one on each line, seen
+  # from APP_DIR. A / at the end sends what is in the folder, not the folder.
+  PACK: |
+@PACK@
+  # Variables for the build, one NAME=value on each line. Whoever reads this
+  # repository reads them too, so no secrets here.
+  BUILD_ENV: |
+    CI=true
+
+jobs:
+  build:
+    if: github.ref == @BRANCH@
+    # The processor of your server, so compiled packages fit.
+    runs-on: @RUNNER@
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the packages, build and test
+        env:
+          # Node.js @VERSION@ on the same system as your site. If you change the
+          # version in Keelstead, copy this file again.
+          NODE_IMAGE: docker.io/library/node@DIGEST@
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          work=$(mktemp -d)
+          mkdir "$work/release" "$work/home" "$work/files"
+          # Only committed files are built.
+          git archive HEAD | tar -xf - -C "$work/release"
+          cd "$work/release/$APP_DIR" || fail "The folder $APP_DIR is not in this repository."
+          [[ -f package.json ]] || fail "The folder $APP_DIR has no package.json."
+          sed '/^[[:space:]]*$/d' <<< "$BUILD_ENV" > "$work/env"
+          has() { jq -e --arg name "$1" '.scripts[$name] // "" | length > 0 and (contains("no test specified") | not)' package.json > /dev/null; }
+
+          # The lock file says which program installs the packages.
+          locks=() manager=
+          for file in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; do
+            [[ -f $file ]] || continue
+            case $file in pnpm*) new=pnpm ;; yarn*) new=yarn ;; *) new=npm ;; esac
+            locks+=("$file")
+            [[ -z $manager || $manager == "$new" ]] || fail "There is more than one lock file: ${locks[*]}. Keep the one that you use."
+            manager=$new
+          done
+          [[ $manager ]] || fail "There is no lock file. Commit package-lock.json, pnpm-lock.yaml or yarn.lock, so every version gets the same packages."
+
+          # run COPY SCRIPT-OR-ARGUMENTS starts npm, pnpm or yarn in the project.
+          # Corepack takes the version that package.json names as packageManager.
+          run() {
+            local copy=$1 program=npm
+            shift
+            if [[ $manager != npm ]]; then
+              program=npx
+              set -- --yes corepack@0.37.0 "$manager" "$@"
+            fi
+            docker run --rm --user "$(id -u):$(id -g)" --env-file "$work/env" -e HOME=/home/build \
+              -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 -e COREPACK_ENABLE_AUTO_PIN=0 -e COREPACK_DEFAULT_TO_LATEST=0 \
+              -v "$work/home:/home/build" -v "$work/$copy:/app" -w "/app/$APP_DIR" --entrypoint "$program" "$NODE_IMAGE" "$@"
+          }
+          # Version 2 of Yarn changed the file and the options.
+          modern=
+          if [[ $manager == yarn ]] && grep -q '^__metadata:' yarn.lock; then modern=yes; fi
+          case $manager$modern in
+            npm) run release ci --no-audit --no-fund ;;
+            yarnyes) run release install --immutable ;;
+            *) run release install --frozen-lockfile ;;
+          esac
+          if has build; then
+            run release run build
+          else
+            echo "::notice::package.json has no script with the name build, so nothing was built."
+          fi
+          if has test; then
+            # The tests run in a copy. What they write is not sent.
+            cp -a "$work/release" "$work/tests"
+            run tests run test
+          else
+            echo "::notice::package.json has no script with the name test, so nothing was tested."
+          fi
+
+          pack=()
+          while IFS= read -r name; do
+            if [[ -n ${name//[[:space:]]/} ]]; then pack+=("$name"); fi
+          done <<< "$PACK"
+          ((${#pack[@]})) || fail "PACK is empty. Name what the site gets."
+          for name in "${pack[@]}"; do
+            [[ $name != /* && /$name/ != */../* ]] || fail "PACK names $name. Every path stays inside $APP_DIR."
+            # Plug'n'Play leaves the packages in a cache that the server does not have.
+            [[ $name != node_modules* || -e ./$name || ! -f .pnp.cjs ]] || fail "Yarn made no node_modules folder. Add the line nodeLinker: node-modules to .yarnrc.yml, run yarn install and commit both files."
+            [[ -e ./$name ]] || fail "The build has no $name. Correct PACK at the top of this file."
+            [[ $(realpath "./$name")/ == "$(pwd -P)"/* ]] || fail "PACK names $name, a link that leaves $APP_DIR."
+          done
+          # The site gets no packages for development.
+          if printf '%s\n' "${pack[@]}" | grep -Eq '^node_modules/?$'; then
+            case $manager$modern in
+              npm) run release prune --omit=dev --ignore-scripts --no-audit --no-fund ;;
+              pnpm) run release prune --prod --ignore-scripts ;;
+              yarn) run release install --production --frozen-lockfile --ignore-scripts ;;
+              yarnyes) run release workspaces focus --all --production ;;
+            esac
+          fi
+          for name in "${pack[@]}"; do
+            if [[ $name == */ ]]; then
+              mkdir -p "$work/files"
+              cp -a "./$name." "$work/files/"
+            else
+              mkdir -p "$work/files/$(dirname "./$name")"
+              cp -a "./$name" "$work/files/$(dirname "./$name")/"
+            fi
+          done
+          cd "$work/files"
+          # Next.js needs its cache only while it builds.
+          find . -name node_modules -prune -o -type d -path '*/.next/cache' -prune -exec rm -rf {} +
+          # The same files always give the same archive, so Keelstead sees that
+          # they are online already.
+          find . -exec touch -h -d @315532800 {} +
+          find . -mindepth 1 -print | LC_ALL=C sort | TZ=UTC zip -q -X -y "$GITHUB_WORKSPACE/release.zip" -@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+          path: release.zip
+          retention-days: 1

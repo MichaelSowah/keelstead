@@ -32,6 +32,10 @@ type Code struct {
 	Name string `json:"name,omitempty"`
 	// PHP is empty if no release of Keelstead had this image.
 	PHP string `json:"phpVersion,omitempty"`
+	// Node is the same for a Node.js site.
+	Node string `json:"nodeVersion,omitempty"`
+	// Start is its start command.
+	Start string `json:"startCommand,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`

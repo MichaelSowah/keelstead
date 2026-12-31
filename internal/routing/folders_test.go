@@ -158,7 +158,7 @@ func TestFolderMarkerConflicts(t *testing.T) {
 		t.Fatal("kept the aborted folder")
 	}
 	// Never change what a live revision serves.
-	if l.checkRoot(folderRoot{filesID, "files.test", 2, "", "other"}, true) == nil || !l.folder("2", "web/en") {
+	if l.checkRoot(folderRoot{filesID, "files.test", 2, "", "other", false}, true) == nil || !l.folder("2", "web/en") {
 		t.Fatal("changed the folder of a live revision")
 	}
 	// Refuse content that Keelstead did not write.
@@ -241,5 +241,29 @@ func TestFolderHostRestore(t *testing.T) {
 		for _, live := range []site.Site{s, proxy} {
 			require(t, l.Check(ctx, final, live))
 		}
+	}
+}
+
+// A failed deployment leaves its folder behind. A rollback then takes the same
+// number without one. The next version with a folder still goes online.
+func TestFolderAfterFailedSwitchAndRollback(t *testing.T) {
+	ctx := t.Context()
+	l := newFolderLab(t)
+	old, failed := filesSite(2, "b", ""), filesSite(3, "c", "dist")
+	before, after := l.config(old), l.config(failed)
+	require(t, l.Install(ctx, l.config(), before, false))
+	require(t, l.Install(ctx, before, after, false))
+	require(t, l.Restore(ctx, after, before, old))
+	if !l.folder("3", "dist") {
+		t.Fatal("the failed switch left no folder")
+	}
+	back, next := filesSite(3, "a", ""), filesSite(4, "d", "dist")
+	rolled, final := l.config(back), l.config(next)
+	require(t, l.Install(ctx, before, rolled, false))
+	require(t, l.Check(ctx, rolled, back))
+	require(t, l.Install(ctx, rolled, final, false))
+	require(t, l.Check(ctx, final, next))
+	if l.folder("3", "dist") || !l.folder("3", "") || !l.folder("4", "dist") {
+		t.Fatal("wrong folders")
 	}
 }

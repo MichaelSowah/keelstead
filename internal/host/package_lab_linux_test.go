@@ -209,7 +209,7 @@ func (l labEngine) Pull(context.Context, string) (string, error) { return l.id, 
 type lab struct {
 	*testing.T
 	m     SiteManager
-	image engine.PHPImage
+	image engine.OwnImage
 	site  site.Site
 	hosts map[string]packageAccess
 	steps []string
@@ -218,7 +218,7 @@ type lab struct {
 func newLab(t *testing.T) *lab { return labFor(t, packageLab(t)) }
 
 func labFor(t *testing.T, image string) *lab {
-	l := &lab{T: t, image: engine.PHPImage{PHP: "8.5", Image: image}, hosts: map[string]packageAccess{},
+	l := &lab{T: t, image: engine.OwnImage{PHP: "8.5", Image: image}, hosts: map[string]packageAccess{},
 		site: site.Site{ID: "0a5e2c55-6d0c-4b6e-9b83-0d53b9c5e001", ApplicationID: "0a5e2c55-6d0c-4b6e-9b83-0d53b9c5e002", ServerID: "0a5e2c55-6d0c-4b6e-9b83-0d53b9c5e003"}}
 	for _, dir := range []string{"/srv/keelstead", production.sites, production.data} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -467,7 +467,7 @@ func TestPackageLabCheck(t *testing.T) {
 	x := newSourceLab(t)
 	siteUser, siteGroup = 65532, 65532 // As on a server. The lab above made them those of this test.
 	x.connect = l.m.connect
-	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{l.image} }
+	x.tools.images = func() []engine.OwnImage { return []engine.OwnImage{l.image} }
 	mode := func(name string) { must(t, os.WriteFile("/root/list-mode", []byte(name), 0600)) }
 	mode("clean")
 	defer mode("clean")

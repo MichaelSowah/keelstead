@@ -61,7 +61,7 @@ function choose(e) {
     !file.name.toLowerCase().endsWith('.zip') || !file.size
       ? 'Choose a non-empty ZIP archive.'
       : file.size > 100 * 1048576
-        ? 'Choose a ZIP of at most 100 MiB.'
+        ? 'Choose a ZIP of at most 100 MiB.' + (props.form.type===5?' Leave out development packages.':'')
         : ''
   invalid.value = wrong && asText(file.name, 255) + ' · ' + wrong
   if (!invalid.value) {
@@ -152,7 +152,7 @@ function choose(e) {
         >
       </fieldset>
       <FileCheck
-        :model="model"
+        :model="model" :type="form.type"
         :warning="update ? '' : startWarning(model.result, form)"
         @stop="$emit('stop')"
         @add-token="(...args) => $emit('addToken', ...args)"

@@ -105,12 +105,15 @@ func (s *Store) bindStaging(tx *sql.Tx, version int, prod site.Site, b site.Clon
 			return err
 		}
 	}
-	// The copy finishes slow requests like its source. Its memory stays a
-	// separate choice, as before.
+	// The copy finishes slow requests like its source. Its memory is a separate
+	// choice, which starts with CopyMemory.
 	if version >= ServingSchemaVersion {
 		if err = saveLimits(tx, stage.ID, 0, int64(prod.GraceSeconds)); err != nil {
 			return err
 		}
+	}
+	if err = change(tx, "UPDATE environments SET memory_mib=? WHERE id=?", prod.CopyMemory(), stage.ID); err != nil {
+		return err
 	}
 	if err = copyRouting(tx, version, prod.ID, stage.ID); err != nil {
 		return err

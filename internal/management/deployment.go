@@ -326,6 +326,9 @@ type DeploymentPlan struct {
 	// for reading before and after.
 	RoutingDraft int64    `json:"draft,omitempty"`
 	Changes      []string `json:"changes,omitempty"`
+	// StartChange is there if the version starts with another command than the
+	// one that runs now. It needs the password then.
+	StartChange *StartChange `json:"startChange,omitempty"`
 	// Loosens says how the draft lets in visitors who are kept out now. It
 	// needs the password then.
 	Loosens      []string `json:"loosens,omitempty"`
@@ -412,6 +415,21 @@ func ScheduleAction(op string) bool {
 func ServerAction(op string) bool {
 	return (BackupAction(op) || ScheduleAction(op)) && strings.HasPrefix(op, "host-") || SecretAction(op) || op == AcceptCloudflare
 }
+
+// StartChange compares two start commands.
+type StartChange struct {
+	Current string `json:"current"`
+	Next    string `json:"next"`
+}
+
+// NewStart is nil if both are the same, and for sites that have none.
+func NewStart(current, next string) *StartChange {
+	if current == next || current == "" {
+		return nil
+	}
+	return &StartChange{current, next}
+}
+
 func ExpiryAction(op string) bool {
 	switch op {
 	case "stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
@@ -442,7 +460,10 @@ func Requires(p DeploymentPlan) []string {
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
-		domain, password = false, p.Migrate
+		domain, password = false, p.Migrate || p.StartChange != nil
+	case "stage-launch", "stage-root":
+		// Production can take over this version later without another password.
+		domain, password = false, p.StartChange != nil
 	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
 		domain = false
 	case RoutingApply, SaveProtection:
@@ -466,7 +487,7 @@ func Requires(p DeploymentPlan) []string {
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-launch", "stage-discard", "stage-memory", "stage-runtime", "stage-root",
+		"stage-prepare", "stage-create", "stage-discard", "stage-memory", "stage-runtime",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
@@ -745,7 +766,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "stage-copy-uploads":
 		ok = preview || take("consent") && in.Consent
 		// Without a path it copies the uploads.
-		ok = ok && (!take("path") || in.Path != "" && site.ValidFolder(in.Path) == nil)
+		ok = ok && (!take("path") || site.ValidWritable(in.Path))
 	case "database-create":
 		ok = take("name") && !(take("owner") && in.Owner == "") && !(take("engine") && in.Engine == "")
 		_, err := in.NewDatabase().Complete()
@@ -788,7 +809,7 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			in.Folders, ok = parseFolders(raw, "folders")
 		}
 	case DeleteFolder:
-		ok = take("path") && site.ValidFolder(in.Path) == nil && in.Path != "."
+		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
 		ok = take("cron")
 		if ok {
@@ -930,7 +951,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, StartChange: &StartChange{}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

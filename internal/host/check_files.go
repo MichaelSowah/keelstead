@@ -66,10 +66,12 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if r.rec.Origin == "github" {
 		o.Format, o.Commit = archive.TarGz, r.rec.Revision
 	}
-	o.Writable = r.folders()
+	o.Writable, o.Modules = r.folders(), r.node()
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
-		if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
+		if r.node() {
+			sent = true // Composer is not for it, whatever else the build has.
+		} else if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
 			return nil, errors.Join(agent.Refusal("vendor_missing"), errors.New("files from CI need the complete vendor folder"))
 		}
 		packages = p.Has("composer.json") && !sent
@@ -97,6 +99,10 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
+	if r.node() {
+		r.foundNode(res)
+		return r.publish(ctx, draft)
+	}
 	preset := r.found(res)
 	if d := r.rec.View.Detected; r.writable == nil {
 		// The form gets these folders filled in, so they have to be there.
@@ -123,6 +129,16 @@ func (r *checkRun) unpack(ctx context.Context) error {
 }
 
 func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
+	if r.node() {
+		root, err := draft.Open()
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		if err = r.inspect(ctx, root.FS(), draft.List()); err != nil {
+			return err
+		}
+	}
 	return r.keep(ctx, func(ctx context.Context) (string, error) {
 		name, err := draft.Publish(ctx)
 		if err != nil {
@@ -165,6 +181,9 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		if r.fits(list) {
 			r.skip("unpack")
 			r.skip("packages")
+			if err = r.inspectTree(ctx, r.rec.Again, list); err != nil {
+				return err
+			}
 			r.compare(list)
 			return r.keep(ctx, func(context.Context) (string, error) {
 				_, err := tree.Read(root, r.rec.Again)
@@ -206,6 +225,8 @@ func (r *checkRun) reuse(ctx context.Context) error {
 	}
 	return r.publish(ctx, draft)
 }
+
+func inModules(name string) bool { return strings.Contains("/"+name+"/", "/node_modules/") }
 
 func inVendor(name string) bool { return name == "vendor" || strings.HasPrefix(name, "vendor/") }
 
@@ -401,7 +422,7 @@ func packagesIn(names []string) int {
 
 // migration reports a file such as database/migrations/2026_create_users.php.
 func migration(name string) bool {
-	if strings.HasPrefix(name, "vendor/") || path.Ext(name) != ".php" && path.Ext(name) != ".sql" {
+	if strings.HasPrefix(name, "vendor/") || inModules(name) || path.Ext(name) != ".php" && path.Ext(name) != ".sql" {
 		return false
 	}
 	return slices.ContainsFunc(strings.Split(path.Dir(name), "/"), func(part string) bool { return strings.EqualFold(part, "migrations") })
@@ -411,23 +432,25 @@ func migration(name string) bool {
 // index.php. If there are too many it leaves out the deepest ones, always all
 // of one level.
 func startFolders(list tree.List) *management.StartFolders {
-	return shortest(list.StartFolders(), maxStarts)
+	return shortest(slices.DeleteFunc(list.StartFolders(), func(name string) bool { return site.ValidFolder(name) != nil }), maxStarts)
 }
 
 // projectFolders names the folders in which a site could write.
-func projectFolders(list tree.List) *management.StartFolders {
+func projectFolders(list tree.List, node bool) *management.StartFolders {
 	all := []string{}
 	for _, e := range list.Entries {
-		if e.Kind == tree.Folder && e.Path != "vendor" && !strings.HasPrefix(e.Path, "vendor/") {
+		if e.Kind == tree.Folder && e.Path != "vendor" && !strings.HasPrefix(e.Path, "vendor/") && !inModules(e.Path) {
 			all = append(all, e.Path)
 		}
 	}
+	all = slices.DeleteFunc(all, func(name string) bool {
+		return site.ValidFolder(name) != nil && (!node || site.FoldersFit([]site.Folder{{Path: name}}, "") != nil)
+	})
 	slices.SortStableFunc(all, func(a, b string) int { return cmp.Compare(tree.FolderLevels(a), tree.FolderLevels(b)) })
 	return shortest(all, maxFolders)
 }
 
 func shortest(all []string, limit int) *management.StartFolders {
-	all = slices.DeleteFunc(all, func(name string) bool { return site.ValidFolder(name) != nil })
 	out := management.StartFolders{Folders: all, Levels: site.FolderDepth}
 	if len(all) > limit {
 		out.Levels = tree.FolderLevels(all[limit]) - 1
@@ -459,7 +482,9 @@ func (r *checkRun) compare(list tree.List) {
 		}
 	}
 	if r.site.ID == "" {
-		v.Start, v.Folders = startFolders(list), projectFolders(list)
+		if v.Folders = projectFolders(list, r.node()); !r.node() {
+			v.Start = startFolders(list)
+		}
 	}
 	var missing []string
 	for _, name := range r.rec.Example {

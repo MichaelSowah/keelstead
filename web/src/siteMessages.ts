@@ -15,10 +15,11 @@ export const sftpMessages: Record<string, string> = {
   invalid: 'The server did not accept this account. Check its username, label, home and public key.',
   stale_plan: 'This account changed in the meantime. Nothing was done. Try again.'
 }
-const lastStep = 35
+const lastStep = 36
 export const nextStep = (schema: number) => 'keelstead inventory upgrade --to=' + Math.min(schema + 1, lastStep)
 // Files need this inventory. The other site screens need the one before it.
 export const filesStep = 33
+export const nodeStep = 36
 export function upgradeNote(command?: string, needed = 32) {
   if (!command) return ''
   const to = Number(/^keelstead inventory upgrade --to=(\d+)$/.exec(command)?.[1])

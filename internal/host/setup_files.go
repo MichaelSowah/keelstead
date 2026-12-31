@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,7 @@ type plannedForm struct {
 
 // candidate is the version that the form asks for.
 func (f plannedForm) candidate(image string) site.Candidate {
-	c := site.Candidate{Image: image, Folder: *f.Folder}
+	c := site.Candidate{Image: image, Folder: f.Spec().PlainFolder(*f.Folder)}
 	if f.Tree != nil {
 		c.Tree = *f.Tree
 	}
@@ -44,7 +45,18 @@ func (f plannedForm) use(n newFiles) plannedForm {
 	f.Image = n.image.Image
 	_, f.Digest, _ = strings.Cut(f.Image, "@")
 	f.Prepared, f.Writable, f.Tree = n.prepared.ID, n.Folders, &n.tree
+	f.Start = n.tree.StartLine()
 	return f
+}
+
+// takes refuses a variable of the form that the version would not start with.
+func (f plannedForm) takes(list []management.SetupVariable) error {
+	for _, v := range list {
+		if err := f.candidate(f.Image).TakesVariables([]string{v.Name + "=" + v.Value}); err != nil {
+			return site.InField(v.Name, folderRefusal(err))
+		}
+	}
+	return nil
 }
 
 // names are the variables that the site will have.
@@ -81,8 +93,8 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	if err != nil {
 		return f, from, err
 	}
-	r, images := c.rec, m.phpImages()
-	at := slices.IndexFunc(images, func(p engine.PHPImage) bool { return p.Image == r.Image })
+	r, images := c.rec, m.images(form.Type)
+	at := slices.IndexFunc(images, func(p engine.OwnImage) bool { return p.Image == r.Image })
 	// Not old(): that one is false for a check that somebody holds.
 	if c.bad || time.Since(c.started()) >= waitingTime || r.View.State != "ready" || r.View.Site != "" || at < 0 {
 		return f, from, changed
@@ -97,15 +109,22 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	if from = r.From; r.Origin != "github" {
 		from = site.Source{Folder: from.Folder}
 	}
-	return f, from, m.fits(f.tree.Files, f.folders(), *form.Folder)
+	return f, from, m.fitsForm(f.tree, f.folders(), *form.Folder)
 }
 
 // formFiles are the first folders and commands of a site, before it has any.
 func formFiles(form management.Setup) (f nextSettings, err error) {
-	if _, err = management.WritableFolders(form.Writable, *form.Folder); err != nil {
+	if _, err = management.WritableFolders(form.Writable, *form.Folder, form.Type == "node"); err != nil {
 		return f, folderRefusal(err)
 	}
-	f.Folders = append([]management.WritableFolder{}, form.Writable...)
+	f.Folders, f.root = append([]management.WritableFolder{}, form.Writable...), *form.Folder
+	if form.Type == "node" {
+		words, err := site.ParseStart(form.Start)
+		if err != nil {
+			return f, folderRefusal(err)
+		}
+		f.start = site.EncodeStart(words)
+	}
 	if form.Commands != nil {
 		// The password for the review of the form approves them.
 		f.Set, f.Approved, f.commands = 1, true, site.EncodeCommands(form.Commands.Files)
@@ -134,6 +153,25 @@ func (m SiteManager) fits(files string, folders []site.Folder, root string) erro
 		return errors.Join(folderRefusal(site.FoldersAddress), err)
 	}
 	return nil
+}
+
+// fitsForm does so for each type. The program of a Node.js site serves its files
+// itself, but the site must not be able to change what it starts.
+func (m SiteManager) fitsForm(t site.Tree, folders []site.Folder, root string) error {
+	if t.Start == "" {
+		return m.fits(t.Files, folders, root)
+	}
+	list, err := tree.Read(m.host.treeRoot(), t.Files)
+	if err != nil {
+		return errors.Join(agent.Refusal("prepared_changed"), err)
+	}
+	if !list.HasFolder(cmp.Or(root, ".")) {
+		return folderRefusal(site.FolderMissing)
+	}
+	if slices.ContainsFunc(folders, func(f site.Folder) bool { return !list.HasFolder(f.Path) }) {
+		return folderRefusal(site.FoldersMissing)
+	}
+	return m.startFits(t.Files, t.Start, root, paths(folders))
 }
 
 // holdCheck keeps the clean-up away from the check of a new site until the site
@@ -173,15 +211,23 @@ func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site
 	}
 	if given.Writable != nil {
 		// They become the list of the site, as those of the first form did.
-		if _, err = management.WritableFolders(given.Writable, *f.Folder); err != nil {
+		if _, err = management.WritableFolders(given.Writable, *f.Folder, s.Type == "node"); err != nil {
 			return c, f, n, folderRefusal(err)
 		}
 		saved.Folders, c.Folders = given.Writable, siteFolders(given.Writable)
 	}
+	if s.Type == "node" {
+		// Until a version is online, the form has the command.
+		words, e := site.ParseStart(cmp.Or(given.Start, f.Start))
+		if e != nil {
+			return c, f, n, folderRefusal(e)
+		}
+		saved.start, saved.root, saved.written = site.EncodeStart(words), *f.Folder, given.Start != ""
+	}
 	if n, err = m.filesFor(ctx, db, s, given.Prepared, saved); err != nil {
 		return c, f, n, err
 	}
-	if err = m.fits(n.tree.Files, n.folders(), *f.Folder); err != nil {
+	if err = m.fitsForm(n.tree, n.folders(), *f.Folder); err != nil {
 		return c, f, n, err
 	}
 	f = f.use(n)
@@ -198,11 +244,12 @@ func (m SiteManager) savedAgain(db *inventory.Store, s site.Site, c inventory.Pl
 	if saved, err = nextFiles(db, s); err != nil {
 		return c, f, saved, false, err
 	}
+	saved.start, saved.root = f.Tree.Start, *f.Folder
 	next := saved.of(*f.Tree)
 	if changed = next != *f.Tree; !changed {
 		return c, f, saved, false, nil
 	}
-	if err = m.fits(next.Files, saved.folders(), *f.Folder); err != nil {
+	if err = m.fitsForm(next, saved.folders(), *f.Folder); err != nil {
 		return c, f, saved, false, err
 	}
 	f.Tree, f.Writable = &next, saved.Folders

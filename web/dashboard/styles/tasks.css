@@ -6,6 +6,10 @@
   font-weight: 550;
   margin: 14px 0 0;
 }
+/* Beside a field without this margin its label would stand lower. */
+.formgrid > .taskField {
+  margin-top: 0;
+}
 .taskField small,
 .taskGrid small,
 .taskHint {

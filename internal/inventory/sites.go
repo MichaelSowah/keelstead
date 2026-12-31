@@ -343,6 +343,9 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
 		return empty, err
 	}
+	if err = startNodeClients(tx, version, id, spec.Type, parent); err != nil {
+		return empty, err
+	}
 	if version >= RoutingSchemaVersion && parent == "" {
 		if err = startRouting(tx, id, site.NewRouting(version >= ProtectionSchemaVersion), site.DefaultRedirect); err != nil {
 			return empty, err
@@ -369,6 +372,10 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 	if version >= ServingSchemaVersion {
 		columns += ",COALESCE((SELECT grace_seconds FROM site_limits WHERE site_id=environments.id),0)"
 		fields = append(fields, &s.GraceSeconds)
+	}
+	if version >= NodeFilesSchemaVersion {
+		columns += ",EXISTS(SELECT 1 FROM node_clients WHERE site_id=environments.id)"
+		fields = append(fields, &s.NodeClients)
 	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err

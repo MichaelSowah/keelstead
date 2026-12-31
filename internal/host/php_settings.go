@@ -14,7 +14,10 @@ import (
 
 // phpAddition gives a version its PHP settings. Without saved settings the
 // image decides, and its containers are the same as before.
-func phpAddition(_ site.Site, c site.Candidate) (site.Addition, error) {
+func ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
+	if c.Tree.Start != "" {
+		return site.NodeAddition(s.As(c).Port), nil
+	}
 	if c.Tree.PHP == "" {
 		return site.Addition{}, nil
 	}
@@ -35,7 +38,7 @@ func (m SiteManager) ChangePHP(ctx context.Context, domain string, v site.PHPSet
 
 // checkPHP refuses settings that this site cannot have, before anything starts.
 func (m SiteManager) checkPHP(ctx context.Context, db *inventory.Store, s site.Site, v site.PHPSettings) error {
-	if !s.Active.FromFiles() {
+	if s.Type != "php" || !s.Active.FromFiles() {
 		return site.PHPImage
 	}
 	if ready, err := db.CIReady(); err != nil {
@@ -72,7 +75,7 @@ func (m SiteManager) checkUploadRoom(ctx context.Context, s site.Site, next site
 // phpReview compares the version online with the next one, on a site with this
 // memory limit. It is nil for a finished image.
 func phpReview(s site.Site, next site.Candidate, limit int64) (*management.PHPReview, error) {
-	if !next.FromFiles() {
+	if s.Type != "php" || !next.FromFiles() {
 		return nil, nil
 	}
 	v, err := next.PHP()

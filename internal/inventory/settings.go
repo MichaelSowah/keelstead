@@ -253,11 +253,12 @@ func (s *Store) changeSettings(item site.Site, key []byte, batch map[string]site
 	if err := item.CheckIntegrations(batch); err != nil {
 		return 0, err
 	}
-	if item.Type == "php" && item.Active.Folder != "" {
-		for name, v := range batch {
-			if !v.Unset && item.Active.Reserves(name) {
-				return 0, site.SettingTaken(name)
-			}
+	for name, v := range batch {
+		if !v.Unset && item.Reserves(item.Active, name) {
+			return 0, site.SettingTaken(name)
+		}
+		if err := item.Active.TakesVariables([]string{name + "=" + v.Value}); !v.Unset && err != nil {
+			return 0, err
 		}
 	}
 	existing, err := s.Settings(item, item.Config, key)

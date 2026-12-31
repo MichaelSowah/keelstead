@@ -54,11 +54,27 @@ func TestMySQLConnection(t *testing.T) {
 	d := Database{ID: "77777777-7777-4777-8777-777777777777", Name: "shop", Engine: MySQL, Real: "shop_db", Owner: "boss", App: "shop_app"}
 	const url = "mysql://shop_app:p%40ss@localhost:3306/shop_db?unix_socket=/var/run/mysqld/mysqld.sock"
 	want := []string{"DATABASE_URL=" + url, "DB_URL=" + url, "DB_CONNECTION=mysql", "DB_HOST=localhost", "DB_PORT=3306", "DB_DATABASE=shop_db", "DB_USERNAME=shop_app", "DB_PASSWORD=p@ss", "DB_SOCKET=/var/run/mysqld/mysqld.sock"}
-	if got := d.Connection("shop_app", "p@ss"); !slices.Equal(got, want) {
+	if got := d.Connection(false, "shop_app", "p@ss"); !slices.Equal(got, want) {
 		t.Error(got)
 	}
-	if got := d.FurtherConnection("shop_app", "p@ss"); len(got) != 9 || got[8] != "SHOP_DB_SOCKET=/var/run/mysqld/mysqld.sock" {
+	if got := d.FurtherConnection(false, "shop_app", "p@ss"); len(got) != 9 || got[8] != "SHOP_DB_SOCKET=/var/run/mysqld/mysqld.sock" {
 		t.Error(got)
+	}
+	// The clients of Node.js: mysql2, mariadb and Prisma 7.
+	node := strings.Replace(url, "unix_socket=", "socketPath=", 1)
+	got := d.Connection(true, "shop_app", "p@ss")
+	if got[0] != "DATABASE_URL="+node || got[1] != "DB_URL="+node || !slices.Equal(got[2:], want[2:]) {
+		t.Error(got)
+	}
+	if got = d.FurtherConnection(true, "shop_app", "p@ss"); got[0] != "SHOP_DATABASE_URL="+node {
+		t.Error(got)
+	}
+	if got, err := d.Follow(true, map[string]string{"MAIN_DB": "DATABASE_URL"}, "shop_app", "p@ss"); err != nil || !slices.Equal(got, []string{"MAIN_DB=" + node}) {
+		t.Error(got, err)
+	}
+	pg := Database{ID: d.ID, Name: "shop", Engine: PostgreSQL}
+	if !slices.Equal(pg.Connection(true, "a", "b"), pg.Connection(false, "a", "b")) {
+		t.Error("PostgreSQL has one address for all")
 	}
 	s := Site{Spec: Spec{Type: "php"}, Database: d}
 	// A socket of the developer turns all of them off, but only here.

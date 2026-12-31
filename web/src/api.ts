@@ -580,7 +580,7 @@ export function refusalDetails(data: any): Details {
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
 

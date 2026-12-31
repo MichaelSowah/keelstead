@@ -32,7 +32,12 @@ type sourceLab struct {
 
 func newSourceLab(t *testing.T) *sourceLab {
 	t.Helper()
-	x := &sourceLab{newFilesLab(t), testutil.NewGitHub(registryToken)}
+	return sourceLabAt(t, 33)
+}
+
+func sourceLabAt(t *testing.T, schema int) *sourceLab {
+	t.Helper()
+	x := &sourceLab{filesLabAt(t, schema), testutil.NewGitHub(registryToken)}
 	x.connectFiles(t, &x.SiteManager)
 	return x
 }
@@ -48,8 +53,8 @@ func (x *sourceLab) connectFiles(t *testing.T, m *SiteManager) {
 	}
 }
 
-func labImages() []engine.PHPImage {
-	return []engine.PHPImage{{PHP: "8.4", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("4", 64)}, {PHP: "8.5", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("5", 64)}}
+func labImages() []engine.OwnImage {
+	return []engine.OwnImage{{PHP: "8.4", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("4", 64)}, {PHP: "8.5", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("5", 64)}}
 }
 
 func (x *sourceLab) access(t *testing.T, op string, in management.Selection) (management.DeploymentPlan, agent.Job, agent.Request) {

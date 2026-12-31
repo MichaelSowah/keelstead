@@ -1,4 +1,6 @@
 <script setup>
+import { newNodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
+import NodeStart from './NodeStart.vue'
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
 import BrowseDirectory from './BrowseDirectory.vue'
@@ -23,8 +25,10 @@ const f = computed(() => flow.form)
 watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
-const project=computed(()=>f.value.type===0&&['git','files'].includes(f.value.source)?flow.project:null)
-const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root,project.value.result.folders))))
+const node = computed(() => f.value.type === 5)
+const entry = computed(() => node.value ? startFile(f.value.startCommand) : undefined)
+const project=computed(()=>[0,5].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
+const needCheck=computed(()=>project.value&&(project.value.locked||!project.value.result||f.value.folders.some(r=>folderProblem(r,f.value.folders,f.value.root,project.value.result.folders,entry.value)) || (node.value && (nodeCommandError(f.value.startCommand,project.value.result) || f.value.vars.some(v=>reservedNodeName(v.name))))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
@@ -42,9 +46,10 @@ watch(()=>f.value.databaseEngine,engine=>{
  for(const v of f.value.vars)if(v.link&&linkFor(v.name,engine)!==v.link)delete v.link
 })
 const importContext=computed(()=>({
+ managed: f.value.type===5 && project.value ? ['PORT','HOST','HOSTNAME'] : [],
  saved:f.value.vars.map(({name})=>({name})),
  supplied:suppliedNames({...f.value,vars:[]}),
- engine:f.value.type===0&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
+ engine:[0,5].includes(f.value.type)&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
  laravel:laravel.value,adding:true
 }))
 function importVariables({rows,connect}){
@@ -60,7 +65,11 @@ function importVariables({rows,connect}){
  closeImport()
 }
 function switchSource(value){
- if(value!==f.value.source&&flow.project)flow.project.reset()
+ if(value!==f.value.source&&flow.project){
+   if(node.value)flow.project.cancelUpload()
+   else flow.project.reset()
+ }
+ if(node.value && value!==f.value.source) f.value.memory=value==='image'?256:512
  f.value.source=value
 }
 function preset(value){
@@ -76,6 +85,7 @@ watch(()=>project.value?.result,r=>{
  if(!r)return
  const d=f.value
  const hints=r.suggestions||{}
+ if(node.value&&!d.customStart&&hints.startCommand)d.startCommand=hints.startCommand
  if(!d.customPreset&&hints.preset)preset(hints.preset)
  if(!d.customVersion&&hints.version)d.version=hints.version
  if(!d.customRoot&&!d.customPreset&&hints.root)d.root=hints.root
@@ -96,9 +106,9 @@ const wordpress = computed(() => isWordPress(f.value))
 const unavailable = computed(() => s.live && wordpress.value)
 // A finished image already decides these.
 const byImage = computed(() =>
-  f.value.type===0&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
+  [0,5].includes(f.value.type)&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
 )
-const chooseDatabase = computed(()=>!!flow.mysql && f.value.type===0 && !wordpress.value)
+const chooseDatabase = computed(()=>!!flow.mysql && [0,5].includes(f.value.type) && !wordpress.value)
 const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
 const supplied = computed(() => suppliedNames(f.value))
 watch(
@@ -164,7 +174,9 @@ async function submit(event) {
     <p>
       {{
         s.live
-          ? 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Other site types open a local draft.'
+          ? flow.nodeReady
+            ? 'Choose PHP or Node.js. Unconnected site types are marked below.'
+            : 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Unconnected site types are marked below.'
           : 'What would you like to host?'
       }}
     </p>
@@ -174,12 +186,12 @@ async function submit(event) {
         :key="name"
         variant="link"
         color="neutral"
-        @click="flow.choose(name)"
+        :disabled="s.live && type===5 && !flow.nodeReady" @click="flow.choose(name)"
       >
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ description }}</small></span
+          ><small>{{ s.live && type===5 && !flow.nodeReady ? flow.nodeNote || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>
@@ -202,7 +214,7 @@ async function submit(event) {
           <h2>Where is your {{ f.type === 4 ? 'service' : 'site' }}?</h2>
           <div v-if="![3, 4].includes(f.type)" class="flowOptions" role="group" aria-label="Source">
             <UButton
-              v-for="key in f.type === 2 ? ['git', 'files'] : ['git', 'files', 'image']"
+              v-for="key in node ? ['files','image'] : f.type === 2 ? ['git', 'files'] : ['git', 'files', 'image']"
               :key="key"
               variant="link"
               :aria-pressed="f.source === key"
@@ -213,8 +225,13 @@ async function submit(event) {
               {{ sources[key] }}{{s.live&&!flow.project&&f.type===0&&key!=='image'?' · Not connected yet':''}}
             </UButton>
           </div>
+          <p v-if="node" class="taskHint">Send the finished build. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
           <template v-if="project">
+            <details v-if="node"><summary>Make a ZIP of the finished build</summary>
+              <p>Inside the finished build folder, include the start file and production packages.</p>
+              <code>zip -qr ../release.zip . -x ".git/*" ".env*" ".npmrc"</code>
+            </details>
             <ProjectFiles :form="f" :model="project" @check="project.check" @stop="project.stop" @reset="project.reset" @upload="project.send" @cancel-upload="project.cancelUpload" @add-token="s.projects?.open" @add-variables="addVariables"/>
             <slot v-if="f.source==='git'" name="repositories"/>
           </template>
@@ -308,9 +325,10 @@ async function submit(event) {
               v-if="versions[kind]"
               :label="kind + ' version'"
               v-model="f.version" @update:model-value="f.customVersion=true"
-              :items="project?phpVersions:f.type === 5 ? ['26', '24'] : versions[kind]"
+              :items="project && !node ? phpVersions : versions[kind]"
               v-bind="byImage"
             />
+            <NodeStart v-if="node" v-model="f.startCommand" :image="f.source==='image'" :result="project?.result" @update:model-value="f.customStart=true" />
             <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
             <FlowSelect
               v-if="f.type === 0"
@@ -353,7 +371,7 @@ async function submit(event) {
           </template>
           <details v-if="f.commandSet && flow.commands">
             <summary>Commands</summary>
-            <fieldset :disabled="!!project?.locked"><CommandFields :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
+            <fieldset :disabled="!!project?.locked"><CommandFields :node="node" :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
           </details>
           <template v-else>
             <UButton variant="link" class="btn" disabled :title="flow.commandsNote || 'Not connected yet'">Commands{{ flow.commandsNote ? '' : ' · Not connected yet' }}</UButton>
@@ -381,6 +399,7 @@ async function submit(event) {
                 v-model="v.name"
                 placeholder="MAIL_PASSWORD"
               />
+              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ newNodeHint }}</small>
               <span v-if="v.link" class="flowLinked">From the site’s database</span>
               <UInput
                 v-else
@@ -409,7 +428,7 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders v-if="project" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -473,7 +492,7 @@ async function submit(event) {
                   @input="f.customHealth = true"
               /></label>
               <label
-                >Memory limit (MB)<UInput
+                >Memory limit ({{node?'MiB':'MB'}})<UInput
                   class="controlField"
                   variant="none"
                   type="number"
@@ -511,8 +530,9 @@ async function submit(event) {
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
-            <dd>{{ kind }} {{ !project&&(flow.connected||f.type===0&&f.source==='image') ? '· set by the image' : f.version }}</dd>
+            <dd>{{ kind }} {{ !project&&(flow.connected||[0,5].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
+          <div v-if="node && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>
           <div v-if="f.type === 0">
             <dt>Build preset</dt>
             <dd>{{ f.preset }}</dd>
@@ -542,7 +562,7 @@ async function submit(event) {
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
-        <p v-if="needCheck&&!project.locked" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
+        <p v-if="needCheck&&!project.locked&&(!node||!project.result||(!nodeCommandError(f.startCommand,project.result)&&!f.vars.some(v=>reservedNodeName(v.name))))" role="status">{{project.result?'Check writable folders in Advanced settings.':'Check files before creating the site.'}}</p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>

@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
-defineProps({ model: Object })
+defineProps({ runtime:{type:String,default:"PHP"},model: Object })
 const emit = defineEmits(['install', 'use'])
 const version = ref(''),
   site = ref('')
@@ -19,11 +19,11 @@ function close() {
   <div class="pad">
     <LockNotice :model="model" />
     <p>A site downloads its version by itself. This only makes the first deployment faster.</p>
-    <p v-if="model?.rows.length && !model.sites.length">Create a PHP site from files first.</p>
+    <p v-if="model?.rows.length && !model.sites.length">Create a {{runtime}} site from files first.</p>
     <p v-if="!model">Not connected yet</p>
-    <p v-else-if="model.loading">Reading PHP runtimes…</p>
+    <p v-else-if="model.loading">Reading {{runtime}} runtimes…</p>
     <p v-else-if="model.error" role="alert" class="red">{{ model.error }}</p>
-    <p v-else-if="!model.rows.length">No PHP runtimes available.</p>
+    <p v-else-if="!model.rows.length">No {{runtime}} runtimes available.</p>
     <div class="taskTable taskGap" v-if="!model || model.rows.length">
       <table>
         <thead>
@@ -38,7 +38,7 @@ function close() {
         <tbody>
           <tr v-for="r in model?.rows || [{}]" :key="r.version">
             <td data-label="Version">
-              <strong>PHP {{ r.version }}</strong> <small>{{ r.imageDate }}</small>
+              <strong>{{runtime}} {{ r.version }}</strong> <small>{{ r.imageDate }}</small>
             </td>
             <td data-label="Support">
               {{
@@ -84,14 +84,14 @@ function close() {
     </div>
     <TaskDialog
       v-if="version"
-      :title="'Use PHP ' + version"
-      submit="Open PHP version"
+      :title="'Use ' + runtime + ' ' + version"
+      :submit="'Open '+runtime+' version'"
       :disabled="!site || !!model.locked"
       @close="close"
       @submit="use"
     >
       <label class="taskField"
-        >PHP site<select class="taskInput" v-model="site">
+        >{{runtime}} site<select class="taskInput" v-model="site">
           <option value="">Choose a site</option>
           <option v-for="a in model.sites" :value="a.id">{{ a.name }}</option>
         </select></label

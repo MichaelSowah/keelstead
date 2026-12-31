@@ -38,7 +38,7 @@ The optional Linux AMD64 integration test runs on a disposable Ubuntu 24.04 Dock
 KEELSTEAD_TEST_DOCKER=1 go test -count=1 -run '^TestDocker(Private|Replacement)Failure$' -v ./internal/host
 ```
 
-`python3 scripts/test_php_images.py` tests how the PHP images are saved, published and checked, with small images and a registry on this computer. Set `TEST_REGISTRY`, such as `127.0.0.1:5000`, to keep them in a real registry that you can throw away.
+`python3 scripts/test_php_images.py` tests how the PHP and Node.js images are saved, published and checked, with small images and a registry on this computer. Set `TEST_REGISTRY`, such as `127.0.0.1:5000`, to keep them in a real registry that you can throw away.
 
 ## Publishing the PHP images
 
@@ -51,6 +51,12 @@ The images in [packaging/php](../packaging/php/Dockerfile) run the code of sites
 5. The check prints the three entries for [images.go](../internal/engine/images.go). Put them in front of older ones of the same PHP version, with the `Support` date that is there. Keelstead uses only the digest and no tag. Never remove an entry or an image that was in a release.
 
 Before step 5 Keelstead has no PHP image. The list of PHP versions on the server is empty, and a site from files is refused with *This release of Keelstead has no image for this PHP version.* If the entries are there and the package is still private, the download fails. Sites from an image are not affected.
+
+### The Node.js images
+
+The images in [packaging/node](../packaging/node/Dockerfile) run finished Node.js builds. They are the official ones without npm, npx, yarn and corepack, and with OpenSSL. `packaging/node/build.sh 26` builds and tests one on your computer. Publish them in the same way, with the workflow **Node.js images**. They go to `ghcr.io/keelstead/node`, four images for two versions on two processors. Check them with `KIND=node python3 packaging/php/images.py check published.json`. An entry also needs `ABI`, the number after *modules* in the output of the build.
+
+Keelstead uses the images that [images.go](../internal/engine/images.go) names. A version without an entry there is refused with `no_node_image`.
 
 ## Licensing contributions
 

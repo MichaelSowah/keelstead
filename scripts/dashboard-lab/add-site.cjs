@@ -35,11 +35,13 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        // Commands are not connected yet. PHP files need their check first, and
+        // Commands are not connected yet. Files need their check first, and
         // Browse directory needs files. Nothing else may be off, also in a part
         // that is folded.
         assert.deepEqual((await draft.locator(':disabled').allTextContents()).map((x) => x.trim()), {
           PHP: ['Check files', 'Browse directory', 'Create site and put it online'],
+          // Without a database there is no migration command.
+          'Node.js': ['Check files', 'Migration command Limit (minutes)', '', '', 'Browse directory', 'Create site and put it online'],
           Static: ['Browse directory'],
           'Reverse proxy': [],
         }[name] ?? ['Commands · Not connected yet', 'Browse directory'], name)

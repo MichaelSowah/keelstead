@@ -25,8 +25,15 @@ func (m SiteManager) changedFolder(db *inventory.Store, s site.Site, folder stri
 	if c.Folder == active.Folder {
 		return out, folderRefusal(site.FolderSame)
 	}
-	if err = checkFolderChoice(db, s, *c); err != nil || s.Bundle(*c) == "" {
+	if err = checkFolderChoice(db, s, *c); err != nil || s.Bundle(*c) == "" && c.Tree.Start == "" {
 		return out, err
+	}
+	if c.Tree.Start != "" {
+		list, err := c.WritableFolders()
+		if err != nil {
+			return out, err
+		}
+		return out, m.fitsForm(c.Tree, list, c.Folder)
 	}
 	manifest, err := load(m.host.publicRoot(), s.ID, s.Bundle(*c))
 	if err != nil {

@@ -324,9 +324,13 @@ func TestWorkflowsAreSound(t *testing.T) {
 	image.InRepository, php.InRepository = true, true
 	three, _ := image.Workflow()
 	four, _ := php.Workflow()
+	five, _ := nodeShop.Workflow()
+	build := nodeShop
+	build.InRepository, build.Processor = true, "amd64"
+	six, _ := build.Workflow()
 	pinned := regexp.MustCompile(`^actions/[a-z-]+@[0-9a-f]{40}$`)
 	var known []string
-	for name, text := range map[string]string{"image": one, "files": two, "image in the repository": three, "files in the repository": four} {
+	for name, text := range map[string]string{"image": one, "files": two, "image in the repository": three, "files in the repository": four, "node": five, "node in the repository": six} {
 		var w workflow
 		d := yaml.NewDecoder(strings.NewReader(strings.Replace(text, "\nname:", "\nx-name:", 1)))
 		if err := d.Decode(&w); err != nil {
@@ -336,7 +340,7 @@ func TestWorkflowsAreSound(t *testing.T) {
 			t.Error(name, w.On, w.Permissions, w.Concurrency)
 		}
 		for job, j := range w.Jobs {
-			if j.RunsOn != "ubuntu-24.04" || j.Permissions == nil || j.Needs != "" && w.Jobs[j.Needs].RunsOn == "" {
+			if j.RunsOn != "ubuntu-24.04" && (name != "node" || job != "build") || j.Permissions == nil || j.Needs != "" && w.Jobs[j.Needs].RunsOn == "" {
 				t.Error(name, job)
 			}
 			for _, s := range j.Steps {
@@ -370,7 +374,7 @@ func TestWorkflowsAreSound(t *testing.T) {
 		}
 	}
 	// Both files use the same versions, and so do the build files.
-	for _, use := range regexp.MustCompile(`uses: (\S+)`).FindAllStringSubmatch(two, -1) {
+	for _, use := range regexp.MustCompile(`uses: (\S+)`).FindAllStringSubmatch(two+five, -1) {
 		if !slices.Contains(known, use[1]) {
 			t.Error("another version than in the workflow for images:", use[1])
 		}

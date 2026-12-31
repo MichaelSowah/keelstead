@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/host"
+	"github.com/keelstead/keelstead/internal/inventory"
 )
 
 const upgradeID = "77f9fe86-2f3a-4286-a444-1d98aa8dd122"
@@ -129,11 +131,18 @@ func TestInventoryRecoverUsage(t *testing.T) {
 }
 
 func TestInventoryUpgradeUsage(t *testing.T) {
-	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=36", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
+	for _, suffix := range []string{"", "upgrade", "upgrade --to=25", "upgrade --to=37", "upgrade --to=26 --yes", "upgrade --to=26 --backup=", "upgrade --to=26 --backup=bad", "upgrade --to=26 --to=26", "upgrade --to=26 extra", "upgrade --to=26 --backup=" + upgradeID + " --backup=" + upgradeID} {
 		var buf bytes.Buffer
 		if run(append([]string{"inventory"}, strings.Fields(suffix)...), &buf, &buf) != 2 || !strings.Contains(buf.String(), inventoryUsage) {
 			t.Fatal(suffix, buf.String())
 		}
+	}
+}
+
+// The command must reach the newest inventory that this build knows.
+func TestUpgradeReachesNewest(t *testing.T) {
+	if last := inventoryTargets[len(inventoryTargets)-1]; last != strconv.Itoa(inventory.NewestVersion) {
+		t.Fatal(last)
 	}
 }
 

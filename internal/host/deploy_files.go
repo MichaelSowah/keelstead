@@ -23,7 +23,7 @@ import (
 type newFiles struct {
 	nextSettings
 	prepared inventory.Prepared
-	image    engine.PHPImage
+	image    engine.OwnImage
 	tree     site.Tree
 }
 
@@ -34,6 +34,11 @@ type nextSettings struct {
 	Approved bool
 	Folders  []management.WritableFolder
 	commands string
+	// start is the start command of a Node.js site, and root its folder.
+	start, root string
+	// written says that somebody wrote the command for this review. It counts
+	// more than the one that the files were checked with.
+	written bool
 }
 
 // nextFiles reads both as they are saved now, see nextTree.
@@ -46,6 +51,7 @@ func nextFiles(db *inventory.Store, s site.Site) (f nextSettings, err error) {
 	}
 	set, err := db.Commands(s.ID)
 	f.Set, f.Approved = set.Number, set.Approved
+	f.start, f.root = s.Active.Tree.Start, s.Active.Folder
 	return f, err
 }
 
@@ -84,7 +90,7 @@ func (f nextSettings) leaveOut() map[string][]string {
 
 // of gives a version these folders and commands.
 func (f nextSettings) of(t site.Tree) site.Tree {
-	t.Folders, t.Commands = site.EncodeFolders(f.folders()), f.commands
+	t.Folders, t.Commands, t.Start = site.EncodeFolders(f.folders()), f.commands, f.start
 	return t
 }
 
@@ -124,11 +130,11 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 	if err != nil {
 		return f, err
 	}
-	images := m.phpImages()
+	images := m.images(s.Type)
 	at := slices.IndexFunc(ready, func(p inventory.Prepared) bool { return p.ID == id })
 	which := -1
 	if at >= 0 {
-		which = slices.IndexFunc(images, func(p engine.PHPImage) bool { return p.Image == ready[at].Image })
+		which = slices.IndexFunc(images, func(p engine.OwnImage) bool { return p.Image == ready[at].Image })
 	}
 	if which < 0 {
 		return f, changed
@@ -138,8 +144,43 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 		return f, err
 	}
 	p := f.prepared
+	if s.Type == "node" {
+		if err = m.takeStart(&f); err != nil {
+			return f, err
+		}
+	}
 	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
 	return f, nil
+}
+
+// takeStart chooses the start command: what somebody wrote for these files, or
+// the one of the site. A site without any gets the one that the check found.
+func (m SiteManager) takeStart(f *newFiles) error {
+	var r checkRecord
+	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
+		return err
+	}
+	if r.Start != "" && !f.written {
+		f.start = r.Start
+	}
+	if f.start == "" {
+		words, err := site.ParseStart(r.View.Command)
+		if r.View.Command == "" {
+			err = site.StartRequired
+		}
+		if err != nil {
+			return folderRefusal(err)
+		}
+		f.start = site.EncodeStart(words)
+	}
+	return m.startFits(f.prepared.Files, f.start, f.root, paths(f.folders()))
+}
+
+func paths(folders []site.Folder) (list []string) {
+	for _, f := range folders {
+		list = append(list, f.Path)
+	}
+	return
 }
 
 // stageFiles are files that were checked for the site, for its staging copy. The
@@ -151,6 +192,9 @@ func (m SiteManager) stageFiles(ctx context.Context, db *inventory.Store, prod, 
 	saved, err := nextFiles(db, stage)
 	if err != nil {
 		return f, err
+	}
+	if stage.Revision == 0 {
+		saved.start, saved.root = prod.Active.Tree.Start, prod.Active.Folder
 	}
 	return m.filesFor(ctx, db, prod, id, saved)
 }
@@ -185,7 +229,11 @@ func (m SiteManager) launchStaged(ctx context.Context, domain string, in managem
 // first version gets the folders of the check.
 func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, folder *string, expected int64) (c site.Candidate, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
-		f, e := m.chosenFiles(ctx, db, s, id)
+		var f newFiles
+		saved, e := nextFiles(db, s)
+		if saved.root = chosenFolder(s, folder); e == nil {
+			f, e = m.filesFor(ctx, db, s, id, saved)
+		}
 		var leaveOut map[string][]string
 		if settled, err := db.FoldersSettled(s.ID); e == nil && err == nil && !settled {
 			f, e = m.firstFiles(ctx, db, s, f, chosenFolder(s, folder))
@@ -210,10 +258,10 @@ func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return f, err
 	}
-	if _, err := management.WritableFolders(r.View.Writable, root); err != nil {
+	if _, err := management.WritableFolders(r.View.Writable, root, s.Type == "node"); err != nil {
 		return f, folderRefusal(err)
 	}
-	f.Folders = r.View.Writable
+	f.Folders, f.root = r.View.Writable, root
 	return m.filesFor(ctx, db, s, f.prepared.ID, f.nextSettings)
 }
 
@@ -299,8 +347,12 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 		v.Commit.Online = v.Commit.ID == s.Active.Tree.Revision
 	}
 	p.Project = v
-	if s.Active.ID != "" {
-		p.CurrentPHP = m.phpVersion(s)
+	switch {
+	case s.Active.ID == "":
+	case s.Type == "node":
+		p.CurrentNode = m.release(s)
+	default:
+		p.CurrentPHP = m.release(s)
 	}
 	return f.review(p)
 }

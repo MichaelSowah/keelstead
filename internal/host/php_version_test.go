@@ -148,15 +148,15 @@ func TestNewerPHPImage(t *testing.T) {
 	}
 	old := labImages()
 	old[1].Version = "8.5.9"
-	newer := engine.PHPImage{PHP: "8.5", Version: "8.5.10", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("6", 64)}
-	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{old[0], newer, old[1]} }
+	newer := engine.OwnImage{PHP: "8.5", Version: "8.5.10", Image: "ghcr.io/keelstead/php@sha256:" + strings.Repeat("6", 64)}
+	x.tools.images = func() []engine.OwnImage { return []engine.OwnImage{old[0], newer, old[1]} }
 	page, err = x.ManagementFiles(t.Context(), id)
 	if err != nil || page.Newer == nil || *page.Newer != (management.NewerImage{From: "8.5.9", To: "8.5.10"}) || !slices.Equal(page.PHP, []string{"8.4", "8.5"}) || page.Version != "8.5" {
 		t.Fatalf("%+v %v", page, err)
 	}
 	c := x.sameFiles(t, "")
 	images := x.tools.images
-	x.tools.images = func() []engine.PHPImage { return old } // An older Keelstead came back.
+	x.tools.images = func() []engine.OwnImage { return old } // An older Keelstead came back.
 	if got, err := x.ManagementCheck(t.Context(), c.ID); err != nil || got.Changed != "prepared_changed" {
 		t.Fatalf("%+v %v", got, err)
 	}

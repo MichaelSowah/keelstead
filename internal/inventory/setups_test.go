@@ -45,6 +45,9 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= ProtectionSchemaVersion {
 		workerCheck(t, s.UpgradeProtectionSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= NodeFilesSchemaVersion {
+		workerCheck(t, s.UpgradeNodeFilesSchema(t.Context(), uuid.NewString()))
+	}
 	return s, path, old
 }
 

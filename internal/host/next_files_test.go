@@ -447,7 +447,7 @@ func TestSaveBeforeTheRecord(t *testing.T) {
 					return s.Active
 				}
 				images, calls, before, early := x.tools.images, 0, latest().ID, false
-				x.tools.images = func() []engine.PHPImage {
+				x.tools.images = func() []engine.OwnImage {
 					if calls++; calls == at {
 						early = latest().ID == before
 						x.saveFor(t, domain, fileSet(newCache))

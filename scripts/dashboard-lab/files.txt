@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -105,6 +106,15 @@ func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in manageme
 	v := &c.FileCheck
 	v.ID, v.Site, v.Source, v.State, v.PHP = uuid.NewString(), id, in.Source, "running", in.PHP
 	v.StartedAt, v.ExpiresAt = labTime(0), labTime(-24*time.Hour)
+	if own := fileSites.m[id]; in.Type == "node" || own != nil && own.node != "" {
+		if in.Node == "" && own != nil {
+			in.Node = own.node
+		}
+		v.Node, v.Command, c.in = cmp.Or(in.Node, "26"), in.Start, in
+		if own != nil {
+			v.Command = cmp.Or(in.Start, own.start)
+		}
+	}
 	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, in.Writable
 	if v.Writable == nil {
 		v.Writable = []management.WritableFolder{}
@@ -165,8 +175,21 @@ func (c *labCheck) now() management.FileCheck {
 		v.Refusal = &management.CheckRefusal{Code: "package_access", Host: "repo.example.com"}
 	case strings.Contains(name, "helper"):
 		v.Refusal = &management.CheckRefusal{Code: "helper_missing", Command: "systemctl enable --now keelstead-archive.socket"}
+	case strings.Contains(name, "platform"):
+		v.Refusal = &management.CheckRefusal{Code: "wrong_platform", Found: 1, Packages: []management.BuildPackage{{Name: "@next/<b>swc</b>", Systems: []string{"macos"}}}}
 	case strings.Contains(name, "strange"):
 		v.Refusal = &management.CheckRefusal{Code: "some_new_code"}
+	case v.Node != "" && strings.Contains(cmp.Or(c.in.Start, "node server.js"), "gone"):
+		v.Refusal = &management.CheckRefusal{Code: "start_missing", Entry: "gone.js"}
+	case v.Node != "":
+		// A build of Node.js. Its package.json starts it through npm.
+		v.State, v.Files, v.Bytes, v.Command = "ready", 3021, 48250000, cmp.Or(c.in.Start, v.Command, "node server.js")
+		v.Directories = []string{".", "public"}
+		v.Notices = []management.CheckNotice{{Code: "left_out", Items: []string{".env"}, Total: 1}, {Code: "writable_code", Items: []string{"data/<b>seed</b>.js"}, Total: 1}}
+		v.Detected = &management.Detected{Root: ".", Health: "/", Commands: []management.CommandLine{}, Node: "26", Start: "node server.js", Writable: []management.WritableFolder{management.NewFolder(site.Folder{Path: "data", Kept: true}, nil)}}
+		if len(c.in.Writable) == 0 {
+			v.Writable = v.Detected.Writable
+		}
 	default:
 		v.State, v.Files, v.Bytes = "ready", 14812, 139250000
 		v.Packages = &management.Packages{State: "installed", Count: 87}
@@ -252,6 +275,8 @@ func labSetup(f management.Setup, p *management.DeploymentPlan) error {
 type labSite struct {
 	source   site.Source
 	php      string
+	node     string // Its version and command, for a build of Node.js.
+	start    string
 	head     int
 	commit   string
 	tried    bool
@@ -283,7 +308,7 @@ func labFolder(w management.WritableFolder) management.FolderRow {
 }
 
 func (c *labCheck) code() *management.Code {
-	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP}
+	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP, Node: c.Node, Start: c.Command}
 	if c.Commit != nil {
 		code.Origin, code.Name, code.Revision = "github", c.Repository, c.Commit.ID
 	}
@@ -305,7 +330,9 @@ func labVersion(check string) string {
 // those of two versions.
 func (s *labSite) add(c *labCheck, label string) {
 	code := c.code()
-	s.php, s.commit = c.PHP, code.Revision
+	// Files that were checked without a command start with the one of the site.
+	code.Start = cmp.Or(c.in.Start, s.start, c.Command)
+	s.php, s.node, s.start, s.commit = c.PHP, c.Node, code.Start, code.Revision
 	for i := range s.releases {
 		s.releases[i].Live, s.releases[i].Kept = false, new(i == len(s.releases)-1)
 	}
@@ -395,6 +422,8 @@ func labFilesPlan(id, op string, in management.Selection, p *management.Deployme
 		return Refusal("prepared_changed")
 	}
 	v := c.now()
+	p.StartChange = management.NewStart(s.start, cmp.Or(c.in.Start, s.start))
+	p.CurrentNode = s.node
 	p.Project, p.CurrentPHP, p.Release, p.Repository, p.Writable = &v, s.php, "sha256:"+strings.Repeat("8", 64), "docker.io/keelstead/php", []management.WritableFolder{}
 	if copied != nil {
 		p.TargetCode, p.CurrentPHP = c.code(), ""
@@ -597,7 +626,11 @@ func (h demoHost) ManagementFolders(_ context.Context, id string) (management.Fo
 	sent.Lock()
 	defer sent.Unlock()
 	if s := fileSites.m[id]; s != nil {
-		return management.FolderState{Root: "public", Folders: slices.Clone(s.folders), Unused: slices.Clone(s.unused)}, nil
+		root := "public"
+		if s.node != "" {
+			root = "."
+		}
+		return management.FolderState{Root: root, Folders: slices.Clone(s.folders), Unused: slices.Clone(s.unused)}, nil
 	}
 	return management.FolderState{Folders: []management.FolderRow{}, Unused: []management.UnusedFolder{}, Reason: string(site.FilesImage)}, nil
 }
@@ -624,10 +657,35 @@ func labImages() []management.PHPImage {
 	}
 	return out
 }
+
+// labNodes does the same for Node.js.
+func labNodes() []management.PHPImage {
+	sent.Lock()
+	defer sent.Unlock()
+	out := []management.PHPImage{}
+	for _, v := range []string{"24", "26"} {
+		i := management.PHPImage{Node: v, State: "available", SupportUntil: "2029-04-30T00:00:00Z", Sites: []management.PHPSite{}}
+		for id, s := range fileSites.m {
+			if s.node == v {
+				i.Sites = append(i.Sites, management.PHPSite{ID: id, Domain: created[id].Domain})
+			}
+		}
+		if at, ok := sent.images[v]; len(i.Sites) > 0 || ok && time.Since(at) > 2*time.Second {
+			i.State, i.Version, i.ImageDate = "installed", v+".1.0", "2026-12-30"
+		} else if ok {
+			i.State = "installing"
+		}
+		out = append(out, i)
+	}
+	return out
+}
 func (h demoHost) ManagementPHPInstall(_ context.Context, version string) (management.PHPImage, error) {
 	sent.Lock()
 	sent.images[version] = time.Now()
 	sent.Unlock()
+	if management.NodeVersion(version) {
+		return management.PHPImage{Node: version, State: "installing", Sites: []management.PHPSite{}}, nil
+	}
 	return management.PHPImage{PHP: version, State: "installing", Sites: []management.PHPSite{}}, nil
 }
 func (h demoHost) ManagementFiles(_ context.Context, id string) (management.SiteFiles, error) {
@@ -636,6 +694,9 @@ func (h demoHost) ManagementFiles(_ context.Context, id string) (management.Site
 	out := management.SiteFiles{PHP: []string{"8.4", "8.5", "8.6"}, Checks: []management.FileCheck{}}
 	if s := fileSites.m[id]; s != nil {
 		out.Source, out.Version = s.source, s.php
+		if s.node != "" {
+			out.PHP, out.Node, out.NodeVersion, out.Start = []string{}, []string{"24", "26"}, s.node, s.start
+		}
 		if s.php == "8.5" {
 			out.Newer = &management.NewerImage{From: "8.5.9", To: "8.5.10"}
 		}

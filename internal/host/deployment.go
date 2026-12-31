@@ -115,10 +115,10 @@ func (m SiteManager) codeOf(c site.Candidate) *management.Code {
 	if !c.FromFiles() {
 		return nil
 	}
-	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
-	for _, p := range m.phpImages() {
+	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name, Start: c.Tree.StartLine()}
+	for _, p := range append(m.phpImages(), m.nodeImages()...) {
 		if p.Image == c.Image {
-			code.PHP = p.PHP
+			code.PHP, code.Node = p.PHP, p.Node
 		}
 	}
 	return code
@@ -367,7 +367,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, e
 			}
+			// The first version of a copy is compared with production.
 			next.Image, next.Tree = f.image.Image, f.tree
+			p.StartChange = startChange(owner.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 			_, in.Digest, _ = strings.Cut(next.Image, "@")
 		}
@@ -419,6 +421,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
+			p.StartChange = startChange(s.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 		}
 		if e := updateReview(s, image); e != nil {
@@ -516,6 +519,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := m.reviewFolder(&p, db, s, s, next.Candidate); e != nil {
 			return p, e
 		}
+		p.StartChange = startChange(s.Active, next.Candidate)
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {

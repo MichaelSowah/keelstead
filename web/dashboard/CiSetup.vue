@@ -1,6 +1,6 @@
 <script setup>
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, ofRepository, addedKey, addressErrors } from './ci.js'
+import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, packPath, ofRepository, addedKey, addressErrors } from './ci.js'
 import { utcTime } from './project.js'
 import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
@@ -37,7 +37,17 @@ const heading = ref(),
   keyHeading = ref()
 // Where the key will be kept at GitHub. Each place has its own values and file.
 const place = ref('environment')
-const form = computed(() => ciForm(props.model, place.value))
+const packing=ref('')
+watch(()=>props.model.pack, paths=>{packing.value=paths?.join('\n') || ''},{immediate:true})
+const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
+const pathError=computed(()=>props.model.pack && (!paths.value.length ||
+  !paths.value.every(packPath))
+  ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
+const form = computed(() => {
+  const base=ciForm(props.model,place.value)
+  if (!props.model.pack) return base
+  return {...base, workflow: pathError.value?'':base.previewWorkflow?.(paths.value)}
+})
 const groups = computed(() => {
   const environment = place.value === 'environment'
   const repository = row => environment && ofRepository(row.name)
@@ -501,7 +511,15 @@ function download() {
       <section class="card pad">
         <h2>3. Workflow file</h2>
         <p v-if="form.workflowPath">{{ form.workflowPath }}</p>
-        <p v-if="m.kind === 'files'">
+        <template v-if="m.pack">
+          <label class="taskField">Folders to pack
+            <textarea class="taskInput" rows="5" spellcheck="false" v-model="packing" :disabled="!ciForm(m,place).previewWorkflow"></textarea>
+          </label>
+          <small>One path per line. This only changes the workflow shown here.</small>
+          <p class="red" role="alert" v-if="pathError">{{pathError}}</p>
+          <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
+        </template>
+        <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
         <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
@@ -530,7 +548,8 @@ function download() {
             <li>
               Use the address, port and known hosts line above. Ask for status to get the current revision.
             </li>
-            <li v-if="m.kind === 'files'">
+            <li v-if="m.pack">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-else-if="m.kind === 'files'">
               Install dependencies, build assets, run tests and zip the files including vendor. Send the ZIP
               with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.
             </li>

@@ -77,8 +77,8 @@ func TestStagingApprovesOnlyKeelsteadsImages(t *testing.T) {
 	}
 	// The site runs an image that is not on the list.
 	images := x.tools.images
-	x.tools.images = func() []engine.PHPImage {
-		return slices.DeleteFunc(images(), func(p engine.PHPImage) bool { return p.Image == prod.Active.Image })
+	x.tools.images = func() []engine.OwnImage {
+		return slices.DeleteFunc(images(), func(p engine.OwnImage) bool { return p.Image == prod.Active.Image })
 	}
 	if st := copied(); st.Repository != "" {
 		t.Fatalf("%q", st.Repository)

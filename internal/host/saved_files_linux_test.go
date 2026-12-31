@@ -58,7 +58,7 @@ func TestPackageLabBackup(t *testing.T) {
 		return fileEngine{d.(labEngine), image, id}, nil
 	}
 	x.connect = connect
-	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{l.image} }
+	x.tools.images = func() []engine.OwnImage { return []engine.OwnImage{l.image} }
 	remove := func(m SiteManager, name string) {
 		t.Helper()
 		d, err := m.connect()

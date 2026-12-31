@@ -103,7 +103,7 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 			return head + files + tail, nil
 		}
 		if !s.Stopped {
-			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, "", s.Active.Folder}
+			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, "", s.Active.Folder, false}
 		}
 		return head + folderBlock(root, s.ID, indent(files)) + tail, nil
 	}
@@ -146,7 +146,7 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 		return head + forward + tail, nil
 	}
 	if !s.Stopped {
-		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder}
+		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder, false}
 	}
 	return head + filesBlock(root, s.ID, forward) + tail, nil
 }

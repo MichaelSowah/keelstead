@@ -11,7 +11,7 @@ import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
 import { folderReview } from '../folders'
 import { fileMessages } from '../fileMessages'
-import { codeLabel, codeView, validCode } from '../files'
+import { codeLabel, codeView, startRow, validCode } from '../files'
 import { filesGone } from '../../dashboard/project.js'
 import { needs } from '../update'
 import { servingChanges, showValue } from '../../dashboard/runtime.js'
@@ -64,7 +64,7 @@ const facts = computed(() => {
     ['Current', 'r' + p.currentRevision + ' · ' + utc(p.currentAt)],
     ['Current release', p.currentCode ? codeLabel(p.currentCode) : p.currentRelease],
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
-    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease],
+    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease], ...startRow(p),
     ...folder.value.facts,
     // An older version starts with the limits that are saved now.
     ...(p.running && p.next ? servingChanges({ ...p.running, memory: p.next.memory, grace: p.next.grace }, { ...p.next, ranWith: p.ranWith }, true) : []),

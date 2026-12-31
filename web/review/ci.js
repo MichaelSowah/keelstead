@@ -8,7 +8,7 @@ const publicSample = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReviewOnly'
 // The words of the server beside the switch of a staging copy.
 const noBackup =
   'Keelstead makes no backup of a staging copy. If a migration fails halfway, its database stays as it is then.'
-function workflow(files, end = '') {
+function workflow(files, end = '', build) {
   return (
     [
       '# Design review only. No connection is made.',
@@ -16,10 +16,19 @@ function workflow(files, end = '') {
       'on: [push]',
       'jobs:',
       '  deploy:',
-      '    runs-on: ubuntu-latest',
+      ...(build ? ['    runs-on: ubuntu-24.04-arm','    container: node:'+build.version+'-bookworm'] : ['    runs-on: ubuntu-latest']),
       '    steps:',
       '      - uses: actions/checkout@v4',
-      ...(files
+      ...(build ? [
+        '      - run: apt-get update && apt-get install -y zip',
+        '      - run: |',
+        '          corepack enable',
+        '          if test -f package-lock.json; then npm ci && npm test && npm run build && npm prune --omit=dev',
+        '          elif test -f pnpm-lock.yaml; then pnpm install --frozen-lockfile && pnpm test && pnpm build && pnpm prune --prod',
+        '          elif test -f yarn.lock; then yarn install --frozen-lockfile && yarn test && yarn build && yarn install --production',
+        '          else echo "A lock file is required"; exit 1; fi',
+        '      - run: zip -qr release.zip '+build.paths.join(' ')+' -x ".git/*" ".env" "*/.env" ".npmrc"'
+      ] : files
         ? [
             '      - run: composer install --no-interaction',
             '      - run: if test -f package-lock.json; then npm ci && npm run build --if-present; fi',
@@ -65,6 +74,8 @@ export function reviewCi(s, route) {
   function prepare(a) {
     if (a.ci) return
     const files = !!a.project
+    const node = files && a.type===5
+    const render=(end='')=>node ? {previewWorkflow:paths=>workflow(true,end,{paths,version:a.version})} : {}
     const keys =
       a.id === 101
         ? [key(a, 'github-actions', 'active'), key(a, 'legacy', 'old')]
@@ -86,6 +97,7 @@ export function reviewCi(s, route) {
     const path = '.github/workflows/keelstead-' + a.name + '.yml'
     a.ci = {
       upgradeCommand: 'keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"',
+      get pack(){return node?a.project.pack:null}, ...render(),
       kind: files ? 'files' : 'image',
       keys,
       host: 'deploy.example.com',
@@ -116,7 +128,7 @@ export function reviewCi(s, route) {
       },
       environment: a.name,
       get repository() {
-        return { values: values(this, end), workflow: workflow(files, end), workflowPath: path }
+        return { ...render(end), values: values(this, end), workflow: node ? '' : workflow(files, end), workflowPath: path }
       },
       get branch() {
         return a.project?.branch || ''
@@ -124,7 +136,7 @@ export function reviewCi(s, route) {
       get settings() {
         return githubPages(repository())
       },
-      workflow: workflow(files),
+      workflow: node ? '' : workflow(files),
       workflowPath: path,
       noBackup: a.staging ? noBackup : '',
       runCommands: false,

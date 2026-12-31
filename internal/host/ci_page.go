@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -183,6 +184,10 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	out.Environment = s.Domain
 	if files {
 		out.Branch = source.Branch
+		if s.Type == "node" {
+			err := m.nodeWorkflow(s, &out)
+			return out, err
+		}
 		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image, Branch: source.Branch}
 		if text, ok := v.Workflow(); ok {
 			out.Workflow, out.WorkflowPath = text, templates.Path(s.Domain)
@@ -209,6 +214,45 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	}
 	return out, err
 }
+
+// nodeWorkflow adds the workflow for a build like the one that is online. A new
+// site has none yet.
+func (m SiteManager) nodeWorkflow(s site.Site, out *management.CIAccess) error {
+	if !s.Active.FromFiles() {
+		return nil
+	}
+	image, err := m.image("node", m.release(s))
+	if err != nil || templates.NodeImages[image.Version+"/"+runtime.GOARCH] == "" {
+		out.WorkflowReason = management.CINodeVersion // The keys on this page still work.
+		return nil
+	}
+	b, _, done, err := m.openBuild(s.Active.Tree.Files)
+	if err != nil {
+		return err
+	}
+	pack := b.Pack()
+	if err = done(); err != nil {
+		return err
+	}
+	if len(pack) == 0 || len(pack) > maxPack || slices.ContainsFunc(pack, func(name string) bool { return !templates.PackPath(name) }) {
+		out.WorkflowReason = management.CIPackNames
+		return nil
+	}
+	v := templates.Node{Domain: s.Domain, Version: image.Version, Processor: runtime.GOARCH, Branch: out.Branch, Pack: pack}
+	text, ok := v.Workflow()
+	if !ok {
+		out.WorkflowReason = management.CIBranchName
+		return nil
+	}
+	out.Pack, out.Workflow, out.WorkflowPath = pack, text, templates.Path(s.Domain)
+	v.InRepository = true
+	out.Repository.Workflow, _ = v.Workflow()
+	out.Repository.WorkflowPath = out.WorkflowPath
+	return nil
+}
+
+// maxPack is far more than a finished build has at its top.
+const maxPack = 200
 
 // ciRuntime is what the build script calls the program of a site. A site from
 // an image of any kind can set RUNTIME at GitHub.

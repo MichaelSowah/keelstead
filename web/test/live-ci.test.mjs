@@ -387,3 +387,35 @@ test('a push that never became a job finds the reason in the check of its files'
   m.last = { ...m.last, jobId: job }
   assert.equal(m.check, null)
 })
+
+// The workflow for a build of Node.js names what the site gets. The page can
+// try another list, and nothing of it is sent or saved.
+const nodeFlow = (name) => 'name: ' + name + '\nenv:\n  APP_DIR: \'.\'\n  # What the site gets.\n  PACK: |\n    dist\n    node_modules\n  # Variables for the build.\n  BUILD_ENV: |\n    CI=true\njobs: $& $1\n'
+const nodeAccess = (more = {}) => access({ workflow: nodeFlow('environment'), repository: { ...form, workflow: nodeFlow('repository') }, pack: ['dist', 'node_modules'], ...more })
+test('the list of a Node.js workflow changes only its own lines, in both files', async (t) => {
+  const { m, api } = await openConsole(t, { page: nodeAccess(), more: { type: 5 } })
+  assert.deepEqual(m.pack, ['dist', 'node_modules'])
+  for (const [x, name] of [[m, 'environment'], [m.repository, 'repository']]) {
+    assert.equal(x.previewWorkflow(m.pack), nodeFlow(name))
+    assert.equal(x.previewWorkflow(['.output/', 'a $& b']), nodeFlow(name).replace('    dist\n    node_modules\n', () => '    .output/\n    a $& b\n'))
+  }
+  assert.deepEqual(api.asked, [])
+})
+test('reading the page again keeps the list, so nothing that was typed is lost', async (t) => {
+  const { s, curr, m, api } = await openConsole(t, { page: nodeAccess(), more: { type: 5 } })
+  const { pack } = m
+  api.answer = async () => nodeAccess({ runCommands: false, port: 2222 })
+  await s.ci.setAddress(curr.value, { host: '192.0.2.1', port: 2222 })
+  assert.equal(m.port, 2222)
+  assert.equal(m.pack, pack)
+  api.answer = async () => nodeAccess({ pack: ['server.js'] })
+  await s.ci.setAddress(curr.value, { host: '192.0.2.1', port: 2222 })
+  assert.deepEqual(m.pack, ['server.js'])
+})
+test('without a list there is none to change', async (t) => {
+  for (const page of [access(), nodeAccess({ pack: undefined, workflow: '', workflowReason: 'pack_names', repository: { ...form, workflow: '' } })]) {
+    const { s, m } = await openConsole(t, { page, more: { type: 5 } })
+    assert.deepEqual([m.pack, m.previewWorkflow], [undefined, undefined])
+    s.login = true
+  }
+})

@@ -46,6 +46,11 @@ test('without a copy the Staging tab comes first, and the files wait for it', as
   forgetChecks()
   assert.equal(chosenFiles(shop), null)
 })
+test('a Node.js build is named by its own version', async () => {
+  const { tryIt } = open()
+  await tryIt({ id: shop, name: 'shop.test' }, { prepared: check, file: 'api.zip', version: '26', type: 5 })
+  assert.equal(chosenFiles(shop).name, 'api.zip · Node.js 26')
+})
 test('an image waits for the staging copy too, until files take its place', async () => {
   const { steps, tryIt } = open(), image = 'sha256:' + 'e'.repeat(64)
   await tryIt({ id: shop, name: 'shop.test', type: 0, container: true, stage: { id: stage, name: 'stage.shop.test', revision: 3 } }, { image }, { port: 9000 })

@@ -84,6 +84,11 @@ type CheckInput struct {
 	Upload     string           `json:"uploadId"`
 	PHP        string           `json:"phpVersion"`
 	Writable   []WritableFolder `json:"writableFolders"`
+	// Type is only for a new site, and empty for PHP. A Node.js site has its
+	// version and its start command instead of the version of PHP.
+	Type  string `json:"type"`
+	Node  string `json:"nodeVersion"`
+	Start string `json:"startCommand"`
 }
 
 // Commit is one commit at GitHub.
@@ -131,6 +136,9 @@ type CheckRefusal struct {
 	Needs     string   `json:"needs,omitempty"`
 	PHP       string   `json:"php,omitempty"`
 	Available []string `json:"available,omitempty"`
+	// Packages are those that a Node.js build lacks, or that were compiled for
+	// other systems.
+	Packages []BuildPackage `json:"packages,omitempty"`
 	// Output is the end of what Composer wrote, without secrets.
 	Output    string `json:"output,omitempty"`
 	OutputCut bool   `json:"outputCut,omitempty"`
@@ -157,6 +165,13 @@ func (r *CheckRefusal) describe(body map[string]any) {
 	if r.Limit != 0 || r.Found != 0 {
 		body["limit"], body["found"] = r.Limit, r.Found
 	}
+}
+
+// BuildPackage is one of node_modules. Systems are those that it was compiled
+// for, such as macos, windows, alpine, amd64 or node-137.
+type BuildPackage struct {
+	Name    string   `json:"name"`
+	Systems []string `json:"systems,omitempty"`
 }
 
 // CheckStep is one line of the progress: "get", "unpack" or "packages". State is
@@ -189,6 +204,9 @@ type Detected struct {
 	Commands  []CommandLine    `json:"fileCommands"`
 	Migration *CommandLine     `json:"migration"`
 	Health    string           `json:"healthPath"`
+	// Node and Start are for a Node.js build. Both can be empty.
+	Node  string `json:"nodeVersion,omitempty"`
+	Start string `json:"startCommand,omitempty"`
 }
 
 // StartFolders are the folders with an index.php, those with the fewest levels
@@ -212,6 +230,8 @@ type FileCheck struct {
 	FinishedAt string           `json:"finishedAt,omitempty"`
 	ExpiresAt  string           `json:"expiresAt"`
 	PHP        string           `json:"phpVersion"`
+	Node       string           `json:"nodeVersion,omitempty"`
+	Command    string           `json:"startCommand,omitempty"` // The one whose file was looked for.
 	Repository string           `json:"repository,omitempty"`
 	Branch     string           `json:"branch,omitempty"`
 	Folder     string           `json:"projectFolder,omitempty"`
@@ -242,6 +262,8 @@ type ProjectReview struct {
 	Project *FileCheck `json:"project,omitempty"`
 	// CurrentPHP is the version that the site runs now.
 	CurrentPHP string `json:"currentPhpVersion,omitempty"`
+	// CurrentNode is the same for a Node.js site.
+	CurrentNode string `json:"currentNodeVersion,omitempty"`
 	// Writable are the writable folders of the new version.
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
 }
@@ -254,24 +276,32 @@ type SiteFiles struct {
 	Upgrade string      `json:"upgrade,omitempty"`
 	PHP     []string    `json:"phpVersions"`
 	Version string      `json:"phpVersion"`
-	// Newer is there when this release has a newer image of the same PHP version.
+	// Node are the versions for a Node.js site, and NodeVersion is its own. Such
+	// a site has none of PHP.
+	Node        []string `json:"nodeVersions,omitempty"`
+	NodeVersion string   `json:"nodeVersion,omitempty"`
+	// Start is the command of the version online.
+	Start string `json:"startCommand,omitempty"`
+	// Newer is there when this release has a newer image of the same version.
 	Newer  *NewerImage `json:"newerImage,omitempty"`
 	Checks []FileCheck `json:"checks"`
 }
 
-// NewerImage has the exact PHP versions of both images. They can be the same,
+// NewerImage has the exact versions of PHP or Node.js in both images. They can be the same,
 // because an image also has other programs.
 type NewerImage struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 }
 
-// PHPImage is a PHP version of this release. State is "available", "installing"
+// PHPImage is a version of PHP or Node.js in this release, and has one of the
+// two. State is "available", "installing"
 // or "installed" for its newest image, or "unknown" if Docker does not answer.
 // Reason is "install_failed" if the last attempt since the start of the agent
 // did not work.
 type PHPImage struct {
-	PHP          string    `json:"phpVersion"`
+	PHP          string    `json:"phpVersion,omitempty"`
+	Node         string    `json:"nodeVersion,omitempty"`
 	Version      string    `json:"version,omitempty"`
 	SupportUntil string    `json:"supportUntil,omitempty"`
 	ImageDate    string    `json:"imageDate,omitempty"`
@@ -281,17 +311,23 @@ type PHPImage struct {
 }
 
 // PHPSite is a site or staging copy whose version from files runs on one of the
-// images. Newer says that there is a newer one of the same PHP version.
+// images. Newer says that there is a newer one of the same version.
 type PHPSite struct {
 	ID     string `json:"id"`
 	Domain string `json:"domain"`
 	Newer  bool   `json:"newerImage,omitempty"`
 }
 
-var phpVersion = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
+var (
+	phpVersion  = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
+	nodeVersion = regexp.MustCompile(`^[1-9][0-9]$`)
+)
 
 // PHPVersion reports a version such as 8.5.
 func PHPVersion(v string) bool { return phpVersion.MatchString(v) }
+
+// NodeVersion reports a version such as 26.
+func NodeVersion(v string) bool { return nodeVersion.MatchString(v) }
 
 // ParseUpload reads the body of upload_begin and upload_finish.
 func ParseUpload(action string, raw []byte) (in UploadInput, ok bool) {
@@ -314,6 +350,23 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "", false
 	}
 	take := func(name string) bool { found := f[name]; delete(f, name); return found }
+	node := take("nodeVersion")
+	if node && !nodeVersion.MatchString(in.Node) {
+		return in, "nodeVersion", false
+	}
+	if take("startCommand") {
+		if _, err := site.ParseStart(in.Start); err != nil {
+			return in, "startCommand", false
+		}
+		node = true
+	}
+	// Only the server knows the type of a site that exists.
+	if take("type") && (saved || in.Type != "node" && in.Type != "php") || node && (!saved && in.Type != "node" || f["phpVersion"]) {
+		return in, "", false
+	}
+	if in.Type == "node" && (in.Source != "files" || f["phpVersion"]) {
+		return in, "", false // A repository has no finished build.
+	}
 	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" {
 		return in, "", false
 	}
@@ -363,13 +416,15 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 	return in, "", true
 }
 
-// ParsePHPInstall reads which PHP version to bring to the server.
+// ParsePHPInstall reads which version of PHP or Node.js to bring to the server.
+// Only one of PHP has a dot.
 func ParsePHPInstall(raw []byte) (version string, ok bool) {
 	var in struct {
-		PHP string `json:"phpVersion"`
+		PHP  string `json:"phpVersion"`
+		Node string `json:"nodeVersion"`
 	}
 	f := exactObject(raw, &in)
-	return in.PHP, len(f) == 1 && phpVersion.MatchString(in.PHP)
+	return in.PHP + in.Node, len(f) == 1 && (phpVersion.MatchString(in.PHP) || nodeVersion.MatchString(in.Node))
 }
 
 func validProject(folder string) bool { return folder != "." && site.ValidFolder(folder) == nil }

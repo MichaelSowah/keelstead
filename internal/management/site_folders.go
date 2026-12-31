@@ -35,7 +35,8 @@ type WritableFolder struct {
 
 // WritableFolders checks the rows of a form. Root is the folder that visitors
 // see, and empty if nobody knows it yet. Then the deployment checks them again.
-func WritableFolders(rows []WritableFolder, root string) ([]site.Folder, error) {
+// A Node.js site has none, and may write in hidden folders.
+func WritableFolders(rows []WritableFolder, root string, node bool) ([]site.Folder, error) {
 	list := []site.Folder{}
 	for _, w := range rows {
 		kept := w.Kind == KeptFolder
@@ -43,6 +44,9 @@ func WritableFolders(rows []WritableFolder, root string) ([]site.Folder, error) 
 			return nil, site.FoldersInvalid
 		}
 		list = append(list, site.Folder{Path: w.Path, Kept: kept})
+	}
+	if node {
+		return list, site.FoldersFit(list, "")
 	}
 	return list, site.ValidFolders(list, root)
 }
