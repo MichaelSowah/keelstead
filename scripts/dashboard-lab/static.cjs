@@ -251,6 +251,7 @@ async function ci(lab, site) {
   const folder = p.getByLabel('Output folder')
   await folder.waitFor()
   assert.equal(await folder.inputValue(), 'dist')
+  await p.getByText('After a push, only the two newest versions keep their files.', { exact: false }).waitFor()
   const from = sent().length
   const shows = (text) => p.locator('pre, code').filter({ hasText: "OUTPUT_DIR: '" + text + "'" }).first().waitFor()
   await folder.fill('web/out')

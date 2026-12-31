@@ -507,7 +507,7 @@ function download() {
         </template>
         <p class="taskHint">
           Whoever can push to {{ ciBranch(m) }} can put a version online. <template v-if="!staticFiles">A version can read and change the data
-          and the variables of this site.</template>
+          and the variables of this site.</template><template v-else>After a push, only the two newest versions keep their files. You can no longer roll back to older ones.</template>
         </p>
       </section>
       <section class="card pad">
