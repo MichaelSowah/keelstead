@@ -156,7 +156,7 @@ def old_proxies():
     before = page('oldweb.test')
     assert before['host'] == 'service.example.com' and before['address'] == '93.184.216.34', before
     refused('39', 'site', 'authorize', 'old.test', '--upstream=http://192.168.77.5:3000', '--allow-private')
-    return pins(), before
+    return before
 
 
 def forbidden(web):
@@ -282,7 +282,7 @@ def watches(web, envs):
     for domain in ['pinned.test', 'off.test']:
         found = settings(web, envs[domain])['found']
         assert page(domain)['address'] == '93.184.216.34' and found['address'] == '93.184.216.35:443' and not found.get('problem'), found
-    for domain, code in [('bad.test', ('upstream_insecure', 'upstream_forbidden', 'upstream_unreachable', 'upstream_certificate')), ('wrongly.test', ('upstream_certificate',))]:
+    for domain, code in [('bad.test', ('upstream_network',)), ('wrongly.test', ('upstream_certificate',))]:
         found = settings(web, envs[domain])['found']
         assert page(domain)['address'] == '93.184.216.34' and found['problem'] in code, (domain, found)
         print('     %s: %s' % (domain, found), flush=True)
@@ -301,15 +301,17 @@ def main():
     outside()
     listen(5015, Registry)
     upgrade()
-    before, answer = old_proxies()
+    answer = old_proxies()
     web = setup.operator = Browser()
+    before = pins()
     status, got = check(web, 'https://service.example.com')
     assert (status, got['code']) == (409, 'proxy_upgrade'), (status, got)
     ks('agent', 'pause')
     saved_data(39)
     ks('agent', 'resume')
     ks('site', 'reconcile')
-    assert pins() == before and len(before) > 3, 'an old proxy changed'
+    after = pins()
+    assert after == before and len(before) > 3, ('an old proxy changed', [k for k in {**before, **after} if before.get(k, 0) != after.get(k, 0)])
     expect('old.test', (200, 'app GET /x'), '/x')
     assert page('oldweb.test') == answer
     count = reloads()
