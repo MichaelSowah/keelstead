@@ -21,11 +21,13 @@ type phpManager interface {
 	InstallImage(ctx context.Context, version string) error
 }
 
-// imageCommand is for the versions of PHP, and of Node.js.
+// imageCommand is for the versions of PHP, Node.js and Python.
 func imageCommand(kind string, args []string, out, errs io.Writer, m phpManager) int {
 	name, valid := "PHP", management.PHPVersion
 	if kind == "node" {
 		name, valid = "Node.js", management.NodeVersion
+	} else if kind == "python" {
+		name, valid = "Python", management.PythonVersion
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -49,7 +51,7 @@ func imageCommand(kind string, args []string, out, errs io.Writer, m phpManager)
 				}
 				sites = append(sites, s.Domain)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.PHP+p.Node, p.State, p.SupportUntil, strings.Join(sites, ", "))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Release(), p.State, p.SupportUntil, strings.Join(sites, ", "))
 		}
 		w.Flush()
 		return 0

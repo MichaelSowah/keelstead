@@ -83,7 +83,7 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 			if in.Value == nil || in.Draft == "" || (in.Mode == "replace") != exists || old.Secret && in.Kind != "secret" || !exists && len(current) >= 512 {
 				return p, agent.Refusal("setting_conflict")
 			}
-			if e = s.Active.TakesVariables([]string{in.Name + "=" + *in.Value}); e != nil {
+			if e = s.TakesVariables(s.Active, []string{in.Name + "=" + *in.Value}); e != nil {
 				return p, folderRefusal(e)
 			}
 			p.Draft = in.Draft
@@ -135,7 +135,7 @@ func (m SiteManager) variablesPlan(db *inventory.Store, s site.Site, b agent.Bin
 		if s.Reserves(s.Active, v.Name) {
 			return p, site.InField(v.Name, folderRefusal(site.SettingTaken(v.Name)))
 		}
-		if e := s.Active.TakesVariables([]string{v.Name + "=" + v.Setting().Value}); e != nil {
+		if e := s.TakesVariables(s.Active, []string{v.Name + "=" + v.Setting().Value}); e != nil {
 			return p, site.InField(v.Name, folderRefusal(e))
 		}
 		if v.Link != "" && (!s.Database.Links(v.Link) || s.Database.State != "complete") {

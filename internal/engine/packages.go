@@ -106,7 +106,7 @@ func packageOptions(run PackageRun, bridge string) client.ContainerCreateOptions
 
 // verifyPackages compares the container with what was asked, before it starts.
 func verifyPackages(run PackageRun, want client.ContainerCreateOptions, c container.InspectResponse) error {
-	bad := errors.New("the container for Composer is not as it was asked for")
+	bad := errors.New("the container for packages is not as it was asked for")
 	if c.ID == "" || c.Config == nil || c.HostConfig == nil || c.Image != run.ImageID || c.Config.User != want.Config.User || !slices.Equal(c.Config.Cmd, want.Config.Cmd) || !slices.Equal(c.Config.Entrypoint, want.Config.Entrypoint) {
 		return bad
 	}
@@ -123,7 +123,7 @@ func verifyPackages(run PackageRun, want client.ContainerCreateOptions, c contai
 // run on this server, and removed what an earlier one left.
 func (d *Docker) RunPackages(ctx context.Context, run PackageRun) (result PackageResult, err error) {
 	if run.Server == "" || uuid.Validate(run.Job) != nil || len(run.Args) == 0 || run.Limit < time.Second {
-		return result, errors.New("invalid run of Composer")
+		return result, errors.New("invalid installation of packages")
 	}
 	info, err := os.ReadFile(meminfo)
 	if err != nil {
@@ -147,18 +147,18 @@ func (d *Docker) RunPackages(ctx context.Context, run PackageRun) (result Packag
 	opts := packageOptions(run, bridge)
 	made, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || made.ID == "" || len(made.Warnings) != 0 {
-		return result, containerError(err, "cannot create the container for Composer")
+		return result, containerError(err, "cannot create the container for packages")
 	}
 	r, err := d.api.ContainerInspect(ctx, made.ID, client.ContainerInspectOptions{})
 	if err != nil {
-		return result, errors.New("cannot inspect the container for Composer")
+		return result, errors.New("cannot inspect the container for packages")
 	}
 	if err = verifyPackages(run, opts, r.Container); err != nil {
 		return result, err
 	}
 	stream, err := d.api.ContainerAttach(ctx, made.ID, client.ContainerAttachOptions{Stream: true, Stdout: true, Stderr: true})
 	if err != nil {
-		return result, errors.New("cannot read the output of Composer")
+		return result, errors.New("cannot read the output of the installation")
 	}
 	defer stream.Close()
 	var raw, masked tail
@@ -169,7 +169,7 @@ func (d *Docker) RunPackages(ctx context.Context, run PackageRun) (result Packag
 	ctx, cancel := context.WithTimeout(ctx, run.Limit)
 	defer cancel()
 	if _, err = d.api.ContainerStart(ctx, made.ID, client.ContainerStartOptions{}); err != nil {
-		return result, containerError(err, "cannot start Composer")
+		return result, containerError(err, "cannot start the installation of packages")
 	}
 	c, err := d.packagesEnd(ctx, made.ID)
 	if err != nil {
@@ -178,7 +178,7 @@ func (d *Docker) RunPackages(ctx context.Context, run PackageRun) (result Packag
 	select {
 	case <-read:
 	case <-time.After(10 * time.Second):
-		return result, errors.New("the output of Composer does not end")
+		return result, errors.New("the output of the installation does not end")
 	}
 	result.Raw, result.Cut = raw.last()
 	result.Output, _ = masked.last()
@@ -208,7 +208,7 @@ func (d *Docker) packagesEnd(ctx context.Context, id string) (container.InspectR
 		if err != nil || ctx.Err() != nil {
 			// Docker may be restarting.
 			if failed++; failed > 60 {
-				return r.Container, errors.New("the container for Composer does not end")
+				return r.Container, errors.New("the container for packages does not end")
 			}
 			time.Sleep(500 * time.Millisecond)
 			continue
@@ -260,12 +260,12 @@ func (d *Docker) packageNetwork(ctx context.Context, run PackageRun) (string, er
 		IPAM:    &network.IPAM{Driver: "default", Config: []network.IPAMConfig{{Subnet: subnet}}},
 	})
 	if err != nil || made.ID == "" {
-		return "", containerError(err, "cannot create the network for Composer")
+		return "", containerError(err, "cannot create the network for packages")
 	}
 	r, err := d.api.NetworkInspect(ctx, made.ID, client.NetworkInspectOptions{})
 	// Under another name the rules of the server would not see it.
 	if err != nil || r.Network.Options["com.docker.network.bridge.name"] != PackageBridge || r.Network.EnableIPv6 {
-		return "", errors.New("the network for Composer is not as it was asked for")
+		return "", errors.New("the network for packages is not as it was asked for")
 	}
 	return made.ID, nil
 }
@@ -276,7 +276,7 @@ func (d *Docker) SweepPackages(ctx context.Context, server string) error {
 	filters := make(client.Filters).Add("label", "dev.keelstead.server="+server).Add("label", packageLabel)
 	list, err := d.api.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: filters})
 	if err != nil {
-		return errors.New("cannot list the containers of Composer")
+		return errors.New("cannot list the containers for packages")
 	}
 	mine := func(l map[string]string) bool {
 		return server != "" && l["dev.keelstead.server"] == server && l[packageLabel] != ""
@@ -286,19 +286,19 @@ func (d *Docker) SweepPackages(ctx context.Context, server string) error {
 			continue
 		}
 		if _, e := d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: true}); e != nil && !errdefs.IsNotFound(e) && !strings.Contains(e.Error(), "already in progress") {
-			err = errors.Join(err, errors.New("cannot remove the container of Composer; run keelstead site reconcile"))
+			err = errors.Join(err, errors.New("cannot remove the container for packages; run keelstead site reconcile"))
 		}
 	}
 	nets, e := d.api.NetworkList(ctx, client.NetworkListOptions{Filters: filters})
 	if e != nil {
-		return errors.Join(err, errors.New("cannot list the networks of Composer"))
+		return errors.Join(err, errors.New("cannot list the networks for packages"))
 	}
 	for _, n := range nets.Items {
 		if n.ID == "" || !mine(n.Labels) {
 			continue
 		}
 		if _, e := d.api.NetworkRemove(ctx, n.ID, client.NetworkRemoveOptions{}); e != nil && !errdefs.IsNotFound(e) {
-			err = errors.Join(err, errors.New("cannot remove the network of Composer; run keelstead site reconcile"))
+			err = errors.Join(err, errors.New("cannot remove the network for packages; run keelstead site reconcile"))
 		}
 	}
 	return err

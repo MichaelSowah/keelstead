@@ -41,6 +41,7 @@ func newPythonCheckLab(t *testing.T) *pythonCheckLab {
 	t.Helper()
 	x := &pythonCheckLab{sourceLab: sourceLabAt(t, 38), packages: map[string]string{"flask-3.1.dist-info/METADATA": "", "flask/__init__.py": "", "gunicorn-23.0.dist-info/METADATA": "", "gunicorn/__init__.py": "", "bin/gunicorn": "#!/usr/local/bin/python3\n"}}
 	x.tools.pythonImages = labPythonImages
+	x.docker.runtime = "Python 3.14.2"
 	x.tools.packages.install = func(_ context.Context, d *tree.Draft, in packageRequest, step func(string)) (r packageReport, err error) {
 		x.asked = append(x.asked, in)
 		if x.refusal != nil {

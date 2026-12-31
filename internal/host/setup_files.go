@@ -58,6 +58,9 @@ func (f plannedForm) use(n newFiles) plannedForm {
 // takes refuses a variable of the form that the version would not start with.
 func (f plannedForm) takes(list []management.SetupVariable) error {
 	for _, v := range list {
+		if f.Tree != nil && f.Spec().Reserves(f.candidate(f.Image), v.Name) {
+			return site.InField(v.Name, folderRefusal(site.SettingTaken(v.Name)))
+		}
 		if err := f.Spec().TakesVariables(f.candidate(f.Image), []string{v.Name + "=" + v.Value}); err != nil {
 			return site.InField(v.Name, folderRefusal(err))
 		}
@@ -97,6 +100,9 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 		return f, from, agent.Refusal("prepared_changed")
 	}
 	f.image = images[at]
+	if form.Python != f.image.Python || !slices.Equal(form.Groups, r.Groups) {
+		return f, from, agent.Refusal("prepared_changed") // The files were checked for something else.
+	}
 	f.groups = r.Groups
 	if f.prepared, from, err = r.first(); err != nil {
 		return f, from, err

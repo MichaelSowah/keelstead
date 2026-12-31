@@ -16,7 +16,7 @@ import (
 // image decides, and its containers are the same as before.
 func ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
 	if c.Tree.Start != "" {
-		return site.NodeAddition(s.As(c).Port), nil
+		return s.As(c).StartAddition(), nil
 	}
 	if c.Tree.PHP == "" {
 		return site.Addition{}, nil
