@@ -60,7 +60,7 @@ else
   if systemctl is-active --quiet keelstead-sftp; then echo 'FAILED: it started without its folders'; exit 1; fi
   KS_TEST_SFTP_REBOOT=after t sftp '^TestReboot$'
   t sftp '^TestAccount$'
-  t host '^TestSFTPServer$'
+  t host '^TestSFTP(Working)?Server$'
   diff "$state/normal" <(normal)
   echo SFTP-OK
 fi

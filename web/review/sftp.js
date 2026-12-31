@@ -25,6 +25,7 @@ export function sftp(site, s) {
             }
           ],
     get homes() {
+      if (site.type === 2) return ['/site']
       return (site.disk || [])
         .filter((x) => !x.parent && x.id !== 2 && !x.locked)
         .map((x) => (x.id === 1 ? '/uploads' : '/' + x.name.replace(/^\//, '')))

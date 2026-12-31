@@ -34,9 +34,11 @@ watch(
 )
 const invalid = ref('')
 const zip = computed(() => props.form.source === 'files')
+// The files that somebody changed on the page Files & SSH. There is nothing to choose.
+const edited = computed(() => props.form.source === 'working')
 const u = computed(() => props.model.upload)
 const problem = computed(() =>
-  zip.value
+  edited.value ? false : zip.value
     ? !!u.value?.error || !props.form.file || u.value?.state !== 'done'
     : repositoryProblem(props.form.repository) ||
       projectProblem(props.form.projectFolder) ||
@@ -75,7 +77,11 @@ function choose(e) {
     <p v-if="model.loading">Reading project…</p>
     <template v-else>
       <fieldset :disabled="model.busy || !!model.locked">
-        <template v-if="!zip">
+        <template v-if="edited">
+          <h2>Your changes in the working copy</h2>
+          <p>Visitors get these files after you press Deploy.</p>
+        </template>
+        <template v-else-if="!zip">
           <RepositoryFields v-if="!update" :form="form" />
           <template v-else>
             <h2>{{ form.repository }} · {{ form.branch || 'Default branch' }}</h2>

@@ -156,7 +156,7 @@ func TestNodeCheckRefusals(t *testing.T) {
 func TestNodeCheckNeedsItsOwnFields(t *testing.T) {
 	x := newNodeCheckLab(t)
 	id := x.upload(t, zipFiles(t, map[string]string{"server.js": ""}))
-	for _, in := range []management.CheckInput{{Type: "node", PHP: "8.5"}, {Node: "26"}, {Start: "node a.js"}, {Type: "node", Node: "22"}, {Type: "static"}, {Type: "node", Start: "npm start"}} {
+	for _, in := range []management.CheckInput{{Type: "node", PHP: "8.5"}, {Node: "26"}, {Start: "node a.js"}, {Type: "node", Node: "22"}, {Type: "go"}, {Type: "node", Start: "npm start"}} {
 		in.Source, in.Upload = "files", id
 		_, err := x.ManagementCheckBegin(t.Context(), "", in)
 		var code agent.Refusal

@@ -3,6 +3,7 @@ import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { backupsNeedAttention, iconTabs, siteSwitch, tabTarget } from './sitePages.js'
 import SectionTabs from './SectionTabs.vue'
+import { staticShort } from './staticSite.js'
 export default {
   components: { SectionTabs },
   setup: useDashboard,
@@ -22,7 +23,7 @@ export default {
       return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
     }
   },
-  methods: { tabTarget }
+  methods: { tabTarget, staticShort }
 }
 </script>
 <template>
@@ -63,9 +64,9 @@ export default {
     <slot v-if="!unread" name="actions">
       <div class="row">
         <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
-        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" @click="deploy(curr)">
+        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')"  @click="deploy(curr)">
           <Icon name="rocket" />
-          Deploy
+          Deploy{{s.live ? staticShort(curr) : ''}}
         </UButton>
       </div>
     </slot>
@@ -74,7 +75,8 @@ export default {
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>
       <h2>{{ s.page }}</h2>
-      <p v-if="description">{{ description }}</p>
+      <p v-if="curr.type===2 && s.page==='Files & SSH'">{{ curr.staging ? 'Browse the files of this copy. Change them on the production site, then choose Try in staging.' : 'Browse and edit the files of this site, here or with SFTP. Visitors see a change after you publish it.' }}</p>
+      <p v-else-if="description">{{ description }}</p>
     </div>
     <UButton
       v-if="s.page === 'Backups' && !unread" variant="link" color="neutral" class="primary"

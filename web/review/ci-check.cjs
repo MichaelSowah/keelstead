@@ -141,7 +141,7 @@ async function run(browser, width) {
     await see(/Deployed by CI · production/)
     await see('bin/warm-cache')
     await nav('site/103/deployments')
-    assert.ok(await button('Set up CI').isDisabled())
+    assert.ok(await button('Set up CI').isEnabled())
     await nav('site/101/staging')
     await press('Review promotion')
     await see(/64 MiB → 96 MiB/)

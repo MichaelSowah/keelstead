@@ -103,7 +103,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		}
 		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(st.Health)}
 	case "static":
-		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash}
+		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash, Static: st.Active.Static}
 	default:
 		if !prod.Container() || prod.Repository != st.Repository || prod.Allows(st.Active.Image) != nil {
 			return errors.New("unapproved staged release")

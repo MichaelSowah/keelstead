@@ -274,3 +274,28 @@ are UTC. Send operator passwords only with the action that needs them.
 - For CI from files, pack is a list of paths. The environment and repository
   forms each supply previewWorkflow(paths) for the displayed and downloaded YAML.
   Editing this list never updates the site.
+
+
+## Static sites · v0.5.2
+
+- Enable the live card with flow.staticReady. Type 2 uses the shared repository,
+  ZIP and access fields. Everyone is the default. A private request has an
+  address instead of a domain.
+- A successful check returns publicFolders of {path, htmlFiles, spa, digest}.
+  Choose one explicitly if several exist. Notices include left_out, source_maps,
+  missing_scripts, possible_secret and localhost. The review uses static_project
+  and static_program refusals.
+- Deploy uses the selected public folder and SPA choice. Show the versions that
+  will lose their files before deploying. The sample calculates these from
+  distinct digests and excludes pinned versions. The server must decide the
+  actual list. Removed versions have kept=false.
+- Runtime settings take ops.staticSettings.current (htmlFiles, indexFile, spa,
+  notFound), loading, readError, error, busy and done. Edit resets the state.
+  Save sends {indexFile, spa, notFound} once. An empty notFound means None.
+- Static CI uses outputFolder and previewWorkflow([path]) for each GitHub
+  destination. There is no command switch. The tab is called Files & SSH, as for
+  the other types, with the SFTP panel. A staging copy has no panel.
+- Files & SSH edits a working copy. fm.editable means that the site can have
+  one, and fm.working (text, changed, problem) that it has one.
+  fm.startEditing(), fm.publishEdits() and fm.discardEdits() act on it.
+  Publishing opens Deploy update with source 'working', which has no ZIP field.

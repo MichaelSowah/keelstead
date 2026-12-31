@@ -232,8 +232,11 @@ func (s *Store) RegisterPrivate(serverID string, spec site.Spec) (site.Site, err
 
 // registerPrivate needs inventory 29, which its callers have checked.
 func registerPrivate(tx *sql.Tx, version int, serverID string, spec site.Spec, id string) (site.Site, error) {
-	if !site.PreviewHost(spec.Domain) || !spec.Container() {
-		return site.Site{}, errors.New("a private site needs a preview address and a container")
+	if !site.PreviewHost(spec.Domain) || !spec.Container() && spec.Type != "static" {
+		return site.Site{}, errors.New("a private site needs a preview address and a container or files")
+	}
+	if spec.Type == "static" && version < StaticFilesSchemaVersion {
+		return site.Site{}, tooOld(version, site.StaticUpgrade)
 	}
 	item, err := insertSite(tx, version, serverID, spec, "", id)
 	if err != nil {

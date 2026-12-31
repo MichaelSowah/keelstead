@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/site"
@@ -38,7 +37,16 @@ type Entry struct {
 type Manifest struct {
 	Files []Entry
 	Bytes int64
+	// Not a part of the version, so never encoded.
+	left        []string
+	leftFolders []string
 }
+
+// LeftOut names the files and folders of the source that are not published.
+func (m Manifest) LeftOut() []string { return m.left }
+
+// LeftFolder reports one of them that is not a file, so nobody read what it has.
+func (m Manifest) LeftFolder(path string) bool { return slices.Contains(m.leftFolders, path) }
 
 func (m Manifest) encode() []byte {
 	b, _ := json.Marshal(m)
@@ -46,11 +54,16 @@ func (m Manifest) encode() []byte {
 }
 
 func (m Manifest) Digest() string { return fmt.Sprintf("%x", sha256.Sum256(m.encode())) }
-func (m Manifest) Index() string  { return m.IndexAt(".") }
+func (m Manifest) Index() string  { return m.FileAt(".", site.StaticIndexFile) }
 
-// IndexAt returns the digest of the nonempty index file a folder serves.
-func (m Manifest) IndexAt(folder string) string {
-	name := path.Join(folder, "index.html")
+// IndexOf returns the digest of the index file that a version serves.
+func (m Manifest) IndexOf(c site.Candidate) string {
+	return m.FileAt(c.Folder, site.IndexFile(c))
+}
+
+// FileAt returns the digest of a nonempty file at the top of a folder.
+func (m Manifest) FileAt(folder, name string) string {
+	name = path.Join(folder, name)
 	for _, e := range m.Files {
 		if e.Path == name && e.Bytes > 0 {
 			return e.SHA256
@@ -60,9 +73,19 @@ func (m Manifest) IndexAt(folder string) string {
 }
 
 // CheckFolder explains why a folder of this bundle cannot be served.
-func (m Manifest) CheckFolder(folder string) error {
-	if m.IndexAt(folder) != "" {
+func (m Manifest) CheckFolder(folder string) error { return m.CheckChoice(folder, site.Static{}) }
+
+// CheckChoice does the same with the choices of a version.
+func (m Manifest) CheckChoice(folder string, choice site.Static) error {
+	index := site.IndexFile(site.Candidate{Static: choice})
+	if m.FileAt(folder, index) != "" {
+		if choice.Missing == site.MissingPage && m.FileAt(folder, site.MissingPage) == "" {
+			return site.StaticPage
+		}
 		return nil
+	}
+	if choice.Rule == site.UploadRule || index != site.StaticIndexFile && m.Serves(folder).Files > 0 {
+		return site.StaticIndex
 	}
 	if folder == "" || folder == "." {
 		return errors.New("a nonempty index.html is required")
@@ -117,29 +140,14 @@ func Directory(root, id, digest string) (string, error) {
 	return filepath.Join(root, id, digest), nil
 }
 
-func allowed(name string) bool {
-	if !utf8.ValidString(name) {
-		return false
-	}
-	name = strings.ToLower(name)
-	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, "\\\r\n\t") {
-		return false
-	}
-	switch name {
-	case "dockerfile", "compose.yaml", "docker-compose.yml", "id_rsa", "id_ed25519", "credentials", "wp-config.php", "node_modules", "web.config", "composer.json", "composer.lock":
-		return false
-	}
-	switch filepath.Ext(name) {
-	case ".pem", ".key", ".p12", ".pfx", ".env", ".sql", ".sqlite", ".db", ".php", ".bak", ".age":
-		return false
-	}
-	return true
-}
-
 // Traverse by directory descriptor and open each entry without following links.
 // Only regular single-link files enter a release. Empty directories are omitted.
-func scan(ctx context.Context, src, dest string) (Manifest, error) {
+func scan(ctx context.Context, src, dest, rule string) (Manifest, error) {
 	var m Manifest
+	verdict, err := ruleOf(rule)
+	if err != nil {
+		return m, err
+	}
 	path, err := filepath.Abs(src)
 	if err != nil || src == "" || path == "/" {
 		return m, errors.New("expected a build directory")
@@ -157,6 +165,13 @@ func scan(ctx context.Context, src, dest string) (Manifest, error) {
 		root = child
 	}
 	defer root.Close()
+	err = m.walk(ctx, root, verdict, func(f *os.File, name string) error { return m.copyFile(f, name, dest) })
+	return m, err
+}
+
+// walk calls file for each accepted entry of an open folder. A refusal names
+// the entry.
+func (m *Manifest) walk(ctx context.Context, root *os.File, verdict verdict, file func(f *os.File, name string) error) error {
 	count := 0
 	var walk func(*os.File, string, int) error
 	walk = func(dir *os.File, rel string, depth int) error {
@@ -179,8 +194,16 @@ func scan(ctx context.Context, src, dest string) (Manifest, error) {
 			}
 			name := entry.Name()
 			child := filepath.Join(rel, name)
-			if !allowed(name) || (!entry.IsDir() && !entry.Type().IsRegular()) {
-				return fmt.Errorf("unsupported static entry %q", child)
+			keep, err := verdict(name, entry.Type())
+			if err != nil {
+				return &Refused{Path: child, Err: err}
+			}
+			if !keep {
+				m.left = append(m.left, child)
+				if !entry.Type().IsRegular() {
+					m.leftFolders = append(m.leftFolders, child)
+				}
+				continue
 			}
 			f, err := open(dir, name, 0)
 			if err != nil {
@@ -189,7 +212,7 @@ func scan(ctx context.Context, src, dest string) (Manifest, error) {
 			if entry.IsDir() {
 				err = walk(f, child, depth+1)
 			} else {
-				err = m.copyFile(f, child, dest)
+				err = file(f, child)
 			}
 			f.Close()
 			if err != nil {
@@ -198,7 +221,7 @@ func scan(ctx context.Context, src, dest string) (Manifest, error) {
 		}
 		return nil
 	}
-	return m, walk(root, "", 0)
+	return walk(root, "", 0)
 }
 
 func open(parent *os.File, name string, flags int) (*os.File, error) {
@@ -277,18 +300,24 @@ func syncPath(path string) error {
 	return f.Sync()
 }
 
-func Verify(ctx context.Context, root, id, digest string) (Manifest, error) {
+// Verify reads every file of a stored version again. The rule is the one that
+// the version was accepted with. Empty means one from before inventory 37.
+func Verify(ctx context.Context, root, id, digest, rule string) (Manifest, error) {
 	dir, err := Directory(root, id, digest)
 	if err != nil {
 		return Manifest{}, err
 	}
-	return verifyTree(ctx, dir, digest)
+	return verifyTree(ctx, dir, digest, rule)
 }
 
-func verifyTree(ctx context.Context, dir, digest string) (Manifest, error) {
-	m, err := scan(ctx, filepath.Join(dir, "public"), "")
+func verifyTree(ctx context.Context, dir, digest, rule string) (Manifest, error) {
+	m, err := scan(ctx, filepath.Join(dir, "public"), "", rule)
 	if err != nil {
 		return m, err
+	}
+	if len(m.left) > 0 {
+		// It was not there when the version was stored.
+		return m, fmt.Errorf("unsupported static entry %q", m.left[0])
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil || digest != m.Digest() || !bytes.Equal(data, m.encode()) {
@@ -313,11 +342,37 @@ func Read(root, id, digest string) (m Manifest, err error) {
 	return m, nil
 }
 
+// CheckIndex compares only the start page of a version with its list. That is
+// quick enough for a status, where Verify reads up to 1 GiB.
+func CheckIndex(root, id string, c site.Candidate) error {
+	m, err := Read(root, id, c.Digest)
+	if err != nil {
+		return err
+	}
+	dir, err := Directory(root, id, c.Digest)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "public", c.Folder, site.IndexFile(c)), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, io.LimitReader(f, maxBytes+1)); err != nil {
+		return err
+	}
+	if sum := hex.EncodeToString(hash.Sum(nil)); sum != c.IndexHash || sum != m.IndexOf(c) {
+		return errors.New("the start page does not match its version")
+	}
+	return nil
+}
+
 // Publish snapshots the source and re-reads the copy. A digest is never
 // replaced, even when an operator reuses the original source directory.
 // The check sees the scanned files before anything is written.
-func Publish(ctx context.Context, root, id, src string, check func(Manifest) error, preview bool) (Manifest, error) {
-	m, err := scan(ctx, src, "")
+func Publish(ctx context.Context, root, id, src, rule string, check func(Manifest) error, preview bool) (Manifest, error) {
+	m, err := scan(ctx, src, "", rule)
 	if err == nil {
 		err = check(m)
 	}
@@ -335,16 +390,17 @@ func Publish(ctx context.Context, root, id, src string, check func(Manifest) err
 		}
 	}
 	if _, err = os.Lstat(dir); err == nil {
-		return Verify(ctx, root, id, m.Digest())
+		_, err = Verify(ctx, root, id, m.Digest(), rule)
+		return m, err
 	} else if !os.IsNotExist(err) {
 		return m, err
 	}
-	tmp, err := os.MkdirTemp(parent, ".publish-")
+	tmp, err := os.MkdirTemp(parent, draft)
 	if err != nil {
 		return m, err
 	}
 	defer os.RemoveAll(tmp)
-	copy, err := scan(ctx, src, filepath.Join(tmp, "public"))
+	copy, err := scan(ctx, src, filepath.Join(tmp, "public"), rule)
 	if err != nil {
 		return m, err
 	}
@@ -368,7 +424,7 @@ func Publish(ctx context.Context, root, id, src string, check func(Manifest) err
 	if err = syncPath(filepath.Join(tmp, "manifest.json")); err != nil {
 		return m, err
 	}
-	if _, err = verifyTree(ctx, tmp, m.Digest()); err != nil {
+	if _, err = verifyTree(ctx, tmp, m.Digest(), rule); err != nil {
 		return m, err
 	}
 	if err = os.Rename(tmp, dir); err != nil {

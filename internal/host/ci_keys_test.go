@@ -335,10 +335,16 @@ func TestCIPageReasons(t *testing.T) {
 	add := management.CIInput{Name: "x", PublicKey: ciTestKey(t).Line}
 	_, err := c.Create(site.Spec{Domain: "files.test", Type: "static", Health: "/"})
 	must(t, err)
-	if p := c.page(t, c.site(t, "files.test")); p.Reason != "static" || p.Repository != nil || p.Workflow != "" || p.Keys == nil || p.Values == nil {
+	if p := c.page(t, c.site(t, "files.test")); p.Reason != "upgrade_needed" || !strings.HasSuffix(p.UpgradeCommand, "--to=35") || p.Repository != nil || p.Workflow != "" || p.Keys == nil || p.Values == nil {
 		t.Fatalf("%+v", p)
 	}
-	c.refused(t, c.site(t, "files.test"), management.CIAddKey, add, "invalid", "")
+	c.refused(t, c.site(t, "files.test"), management.CIAddKey, add, "upgrade_needed", "")
+	_, err = c.Create(site.Spec{Domain: "proxy.test", Type: "proxy", Health: "/"})
+	must(t, err)
+	if p := c.page(t, c.site(t, "proxy.test")); p.Reason != "proxy" || p.UpgradeCommand != "" || p.Workflow != "" {
+		t.Fatalf("%+v", p)
+	}
+	c.refused(t, c.site(t, "proxy.test"), management.CIAddKey, add, "invalid", "")
 	_, err = c.Create(site.Spec{Domain: "new.test", Type: "go", Health: "/", Port: 8080})
 	must(t, err)
 	if p := c.page(t, c.site(t, "new.test")); p.Reason != "not_online" {

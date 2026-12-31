@@ -31,13 +31,16 @@ func (m SiteManager) ManagementSettings(ctx context.Context, id string) (out man
 		}
 		out.HealthPath = s.Health
 		if s.Type == "static" {
-			out.HealthPath, out.SPA = "", s.SPA
+			out.HealthPath, out.SPA = "", s.SinglePage(s.Active)
 		}
 		out.Folder.Active, out.Folder.Files = s.Active.Folder, m.served(s, s.Active)
 		if out.Folder.Ready, e = db.FoldersReady(); e != nil {
 			return e
 		}
 		if out.Runtime, e = runtimeSettings(db, s); e != nil {
+			return e
+		}
+		if out.Runtime.Static, e = m.staticModel(db, s); e != nil {
 			return e
 		}
 		if s.Direct() {

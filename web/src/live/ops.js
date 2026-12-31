@@ -13,6 +13,7 @@ import { siteCron } from './cron.js'
 import { siteDomains } from './domains.js'
 import { sitePhpSettings } from './phpSettings.js'
 import { siteStart } from './start.js'
+import { siteStatic } from './staticSettings.js'
 import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
@@ -128,7 +129,7 @@ export function siteOps({ s, c, curr }) {
   }
   const tools = { s, c, curr, change, use, read, programs }
   const logs = siteLogs(tools)
-  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), start: siteStart(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), ...siteProtection(tools) }
+  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), start: siteStart(tools), staticSettings: siteStatic(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), ...siteProtection(tools) }
   serverSchedule(tools)
   cloudflareNetworks(tools)
 

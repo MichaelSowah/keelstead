@@ -80,7 +80,7 @@ export function reviewActions(ctx) {
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
       setupOperations(a,s,exists)
-      setupPhp(a,activate)
+      if(a.php) setupPhp(a,activate)
       s.ci.prepare(a)
       s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
       s.ci.focus=location.hash.endsWith('/commands')
@@ -585,7 +585,13 @@ export function reviewActions(ctx) {
     a.rev++
     a.version = version
     a.stopped = false
-    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders.rows,kept:true,...(a.type===5?{startCommand:a.project.startCommand,pack:a.project.pack}:{})}:{}),rev: a.rev, title, age: 0, version, by: source })
+    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders?.rows,kept:true,...(a.type===5?{startCommand:a.project.startCommand,pack:a.project.pack}:{})}:{}),rev: a.rev, title, age: 0, version, by: source })
+    if(a.type===2 && a.staticConfig){
+      a.releases[0].staticConfig=a.staticConfig
+      a.settings['Root directory']=a.staticConfig.root
+      a.settings['Index file']=a.staticConfig.indexFile
+      a.settings['SPA fallback']=a.staticConfig.spa?'Enabled':'Disabled'
+    }
     if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
@@ -604,6 +610,7 @@ export function reviewActions(ctx) {
         makeBackup(a)
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
+        if(st.prepared?.staticConfig) a.staticConfig=st.prepared.staticConfig
         if(a.type===5 && a.project && st.prepared?.startCommand)Object.assign(a.project,{startCommand:st.prepared.startCommand,pack:st.prepared.pack})
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
@@ -637,6 +644,7 @@ export function reviewActions(ctx) {
     function restore(){
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      if(r.staticConfig)a.staticConfig=r.staticConfig
       if(a.type===5 && a.project)Object.assign(a.project,{startCommand:r.startCommand,pack:r.pack})
       applyPhp(a,r.phpSettings)
       applyRuntime(a,r)
@@ -646,7 +654,7 @@ export function reviewActions(ctx) {
     }
     confirm(
       'Roll back ' + a.name + '?',
-      (a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.',
+      (a.type===2?'The previous files and page settings will go online.':a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+(a.type===2?'':' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.'),
       'Roll back',
       () => {
         if(a.project&&s.projects.failRollback)return s.projects.recover(a,r,restore)
@@ -723,7 +731,7 @@ export function reviewActions(ctx) {
   function stopSite(a) {
     confirm(
       a.stopped ? 'Start site' : 'Stop site',
-      a.name +
+      a.type===2 ? a.name + (a.stopped?' will receive traffic again.':' · Visitors see an error until you start it again. The files stay.') : a.name +
         ' will ' +
         (a.stopped ? 'receive' : 'stop receiving') +
         ' traffic. The release and data stay in place.',
@@ -951,7 +959,7 @@ export function reviewActions(ctx) {
     note('Sample metrics refreshed')
     setTimeout(() => (s.updated = false), 2000)
   }
-  const {fm,fileSet,fileActions}=explorer({...ctx,record})
+  const {fm,fileSet,fileActions}=explorer({...ctx,record,publish:a=>flow.update(a,null,true)})
   // Only folders from the selected site's immutable release can be chosen.
   const rootPath = (folder) =>
     fm

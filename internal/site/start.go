@@ -18,6 +18,9 @@ type FileRules struct {
 	Served bool
 	// Start is a command of its own. Otherwise the image knows what to run.
 	Start bool
+	// Public is a site that nothing runs for. Its version keeps only the public
+	// folder, in the store of package static, so it is never a Tree.
+	Public bool
 	// Origins are the places its files can come from.
 	Origins []string
 }
@@ -32,9 +35,14 @@ func (s Spec) FileRules() (FileRules, bool) {
 	case "node":
 		// A repository has the source and not the finished build.
 		return FileRules{Start: true, Origins: []string{"zip", "ci"}}, true
+	case "static":
+		return FileRules{Public: true, Origins: []string{"zip", "github", "ci"}}, true
 	}
 	return FileRules{}, false
 }
+
+// TakesCI reports a site with versions that CI can send. A proxy has none.
+func (s Spec) TakesCI() bool { return s.Type != "proxy" }
 
 // Reserves reports a variable that this site cannot set beside a version. A
 // finished image decides about all of them, except the PHP server's own once

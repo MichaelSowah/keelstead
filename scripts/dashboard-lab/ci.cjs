@@ -437,8 +437,10 @@ async function otherSites(lab) {
   await p.getByText('keelstead inventory upgrade --to=34').first().waitFor()
   await sizes('ci-upgrade', async () => {})
   await p.unroute(settings, older)
-  // Static files have no image.
+  // Static files take their build from CI. A proxy has nothing to deploy.
   await open(at(2), '#deployments')
+  await button('Set up CI').and(p.locator(':enabled')).waitFor()
+  await open(at(4), '#deployments')
   await p.getByText('CI deploys an image, and this site has none.').waitFor()
   assert(await button('Set up CI').isDisabled())
 }

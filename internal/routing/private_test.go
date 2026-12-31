@@ -60,7 +60,7 @@ func TestPrivateSiteHasNoPublicAddress(t *testing.T) {
 		"no backend":        privateRoute(privateName, 0),
 		"no longer private": route(privateName, 30002),
 		"no site ID":        {Private: true, Mode: "local", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "php", Port: 8080, Health: "/"}, Active: site.Candidate{Port: 30002}},
-		"static":            {ID: "b", Private: true, Mode: "local", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "static", Health: "/"}},
+		"proxy":             {ID: filesID, Private: true, Mode: "local", Revision: 1, Spec: site.Spec{Domain: privateName, Type: "proxy", Health: "/"}},
 	} {
 		if _, err := Render([]site.Site{online, s}); err == nil {
 			t.Fatal(name)

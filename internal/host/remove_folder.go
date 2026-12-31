@@ -237,7 +237,7 @@ func (l layout) removeAway(ctx context.Context, limit time.Duration) error {
 		})
 	}
 	store := func(name string) bool {
-		return name == keptFolders || name == madeFolders || name == temporaries || name == trashFolder
+		return name == keptFolders || name == madeFolders || name == temporaries || name == trashFolder || name == workingFolder
 	}
 	if err = gone(sites); err != nil { // See dropImport.
 		return errors.Join(err, failed)

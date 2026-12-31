@@ -69,8 +69,8 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	o.Writable, o.Modules = r.folders(), r.node()
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
-		if r.node() {
-			sent = true // Composer is not for it, whatever else the build has.
+		if r.node() || r.static() {
+			sent = true // Composer is not for them, whatever else the build has.
 		} else if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
 			return nil, errors.Join(agent.Refusal("vendor_missing"), errors.New("files from CI need the complete vendor folder"))
 		}
@@ -99,8 +99,8 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
-	if r.node() {
-		r.foundNode(res)
+	if r.node() || r.static() {
+		r.foundBuild(res)
 		return r.publish(ctx, draft)
 	}
 	preset := r.found(res)
@@ -129,13 +129,17 @@ func (r *checkRun) unpack(ctx context.Context) error {
 }
 
 func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
-	if r.node() {
+	if r.node() || r.static() {
 		root, err := draft.Open()
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		if err = r.inspect(ctx, root.FS(), draft.List()); err != nil {
+		look := r.inspect
+		if r.static() {
+			look = r.findPublic
+		}
+		if err = look(ctx, root.FS(), draft.List()); err != nil {
 			return err
 		}
 	}
@@ -462,6 +466,9 @@ func shortest(all []string, limit int) *management.StartFolders {
 // compare names what is new for the site: migrations that the version that is
 // online does not have, and variables that nobody has set.
 func (r *checkRun) compare(list tree.List) {
+	if r.static() {
+		return // It has neither.
+	}
 	online := map[string]bool{}
 	known := r.site.ID == "" || r.site.Active.ID == ""
 	if r.site.Active.FromFiles() {
@@ -542,11 +549,14 @@ func (p *projectCopy) Link(name, target string) error {
 }
 
 // changed says why a finished check cannot be deployed any more. Online is the
-// tree of the version that is online.
-func (r checkRecord) changed(now site.Source, online string, images []string) string {
+// version that is online.
+func (r checkRecord) changed(now site.Source, online site.Candidate, images []string) string {
+	if r.Working && r.Online != online.Digest {
+		return "prepared_changed"
+	}
 	if r.Again != "" {
 		// These files, and not where the next ones come from.
-		if r.Again != online || !slices.Contains(images, r.Image) {
+		if r.Again != online.Tree.Files || !slices.Contains(images, r.Image) {
 			return "prepared_changed"
 		}
 		return ""
@@ -555,7 +565,8 @@ func (r checkRecord) changed(now site.Source, online string, images []string) st
 	if r.Origin != "github" {
 		from.Repository, from.Branch, now.Repository, now.Branch = "", "", "", ""
 	}
-	if from != now || !slices.Contains(images, r.Image) {
+	// Files of a static site need no image.
+	if from != now || r.Image != "" && !slices.Contains(images, r.Image) {
 		return "prepared_changed"
 	}
 	return ""

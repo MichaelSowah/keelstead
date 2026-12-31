@@ -20,6 +20,7 @@ export const ciKeyMessages: Record<string, string> = {
 }
 export const ciWorkflowMessages: Record<string, string> = {
   project_folder: 'The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, ., _, - and /.',
+  public_folder: 'The name of the public folder has characters that a workflow cannot use safely. Use only letters, numbers, ., _, - and /.',
   branch_name: 'The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys.',
   pack_names: 'The name of a file or folder at the top of this version has characters that a workflow cannot use safely, or there are more than 200. Rename them and put another version online.',
   node_version: 'This release of Keelstead has no build image for the version of Node.js of this site. Update Keelstead, or choose another version of Node.js.'

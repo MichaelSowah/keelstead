@@ -11,7 +11,7 @@ import { Failure, validID } from '../api'
 import { types, utc } from '../presentation'
 import { folderReview } from '../folders'
 import { fileMessages } from '../fileMessages'
-import { codeLabel, codeView, startRow, validCode } from '../files'
+import { codeLabel, codeView, startRow, staticRows, validCode } from '../files'
 import { filesGone } from '../../dashboard/project.js'
 import { needs } from '../update'
 import { servingChanges, showValue } from '../../dashboard/runtime.js'
@@ -64,7 +64,7 @@ const facts = computed(() => {
     ['Current', 'r' + p.currentRevision + ' · ' + utc(p.currentAt)],
     ['Current release', p.currentCode ? codeLabel(p.currentCode) : p.currentRelease],
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
-    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease], ...startRow(p),
+    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease], ...startRow(p), ...staticRows(p),
     ...folder.value.facts,
     // An older version starts with the limits that are saved now.
     ...(p.running && p.next ? servingChanges({ ...p.running, memory: p.next.memory, grace: p.next.grace }, { ...p.next, ranWith: p.ranWith }, true) : []),
@@ -73,8 +73,9 @@ const facts = computed(() => {
       .map(([k, label]) => [label, showValue(k, p.running[k]) + ' → ' + showValue(k, p.next[k])]),
     ...(Array.isArray(p.changedVariables) && p.changedVariables.length
       ? [['Variables changed since then', p.changedVariables.join(', ')]] : []),
-    ['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
-    ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']
+    // Nothing runs for a static site.
+    ...(model.site?.type === 2 ? [] : [['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
+      ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']])
   ]
   const a = p.application
   return [

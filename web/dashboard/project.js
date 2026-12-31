@@ -161,6 +161,13 @@ function packageNames({ packages = [], total = 0 }) {
 }
 export function fileRefusal(e = {}) {
   if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')
+  if(e.code==='static_project') return 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.'
+  if(e.code==='static_program') return ['Programs such as .php files cannot run on a static site.', e.entry].filter(Boolean).join(' · ')
+  if(e.code==='static_link') return ['A static site cannot have links in its files.', e.entry].filter(Boolean).join(' · ')
+  if(e.code==='files_changing') return 'A file changed during this check. Wait until every upload has ended, then check again.'
+  if(e.code==='folder_gone') return 'There is no working copy any more. Choose Edit files on Files & SSH again.'
+  if(e.code==='files_busy') return 'Keelstead is working with the files of this site. Try again when it is done.'
+  if(e.code==='static_folder') return 'There is no finished site in these files. One folder needs an index.html.'
   if(e.code==='wrong_platform') return 'These packages were built for another system:'
   if(e.code==='start_missing') return ['The start command names a file that is not in the build.', e.entry].filter(Boolean).join(' · ')
   const { code, host, limit, measured } = e
@@ -203,7 +210,7 @@ export function fileRefusal(e = {}) {
     no_php_image: 'This release of Keelstead has no image for this PHP version.',
     no_repository: 'This site has no repository. Change its release source first.',
     files_missing: 'The files of this version are no longer kept. Deploy the commit or ZIP again.',
-    prepared_changed: 'The branch or the settings changed since this check.',
+    prepared_changed: 'The site, the branch or the settings changed since this check.',
     check_running: 'Another check of this site is running. Wait until it ends.',
     check_limit: 'Other checks are running on this server. Try again when one ends.',
     upload_limit: 'Two other ZIP files are on their way to this server. Try again when one is done.',

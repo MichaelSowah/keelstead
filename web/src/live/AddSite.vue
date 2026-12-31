@@ -54,6 +54,8 @@ const flow = reactive({
   commandsNote: computed(() => (connected.value ? setup.commandsNote : '')),
   nodeReady: computed(() => setup.nodeReady),
   nodeNote: computed(() => setup.nodeNote),
+  staticReady: computed(() => setup.staticReady),
+  staticNote: computed(() => setup.staticNote),
   locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
@@ -61,9 +63,9 @@ const flow = reactive({
     if (!selectType(flow.form, name)) return
     const { type } = flow.form
     // The files of one type are of no use for another one.
-    if (type !== before || ![0, 5].includes(type)) dropProject()
-    if ([0, 5].includes(type) && !flow.project) {
-      Object.assign(flow.form, type === 0 ? { version: '8.5', repository: '', branch: '', projectFolder: '', folders: [] } : { file: '', folders: [] })
+    if (type !== before || ![0, 2, 5].includes(type)) dropProject()
+    if ([0, 2, 5].includes(type) && !flow.project) {
+      Object.assign(flow.form, type === 2 ? { version: '', file: '', repository: '', branch: '', projectFolder: '', folders: [] } : type === 0 ? { version: '8.5', repository: '', branch: '', projectFolder: '', folders: [] } : { file: '', folders: [] })
       flow.project = setup.project(flow.form)
     }
     show('configure')

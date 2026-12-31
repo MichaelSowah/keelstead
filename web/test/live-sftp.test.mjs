@@ -60,6 +60,16 @@ test('a name that is taken is said beside the name', async () => {
   await m.save({ action: 'Remove', username: 'media' })
   assert.deepEqual([m.nameError, m.error], ['', 'This account does not exist any more.'])
 })
+test('a static site has accounts too, and its staging copy has none', async () => {
+  const made = (site) => siteSftp({ s: {}, c: {}, change() {}, use: () => () => true, read: async () => ({ upgradeCommand: 'keelstead inventory upgrade --to=36' }) }).create(site)
+  assert(made({ id: '1', type: 2 }))
+  assert.equal(made({ id: '1', type: 2, staging: true }), undefined)
+  assert.equal(made({ id: '1', type: 4 }), undefined)
+  // Such a site needs one more step than the others.
+  assert.match(sftpView({ upgradeCommand: 'keelstead inventory upgrade --to=36' }, true).locked, /Another upgrade follows/)
+  assert.doesNotMatch(sftpView({ upgradeCommand: 'keelstead inventory upgrade --to=36' }).locked, /Another/)
+})
+
 test('the paths, the audit log and the result of a job know these actions', () => {
   assert.equal(actionPath('sftp/off', shop), 'environments/' + shop + '/sftp/off')
   assert.equal(actionPath('sftp-add', shop), 'environments/' + shop + '/sftp-add/preview')

@@ -84,7 +84,7 @@ func ciKeys(s site.Site, rows []inventory.CIKey, look sshkeys.View, ended bool) 
 // ciReason says why CI cannot deploy to a site now.
 func ciReason(s site.Site) string {
 	switch {
-	case s.Direct():
+	case !s.TakesCI():
 		return s.Type
 	case s.Stopped:
 		return management.CISiteStopped
@@ -103,11 +103,11 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	var ended bool
 	var source site.Source
 	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
-		if s = found; s.Direct() {
+		if s = found; !s.TakesCI() {
 			out.Reason = s.Type
 			return nil
 		}
-		ready, err := db.CIReady()
+		ready, err := ciReady(db, s)
 		if err != nil {
 			return err
 		}
@@ -116,9 +116,14 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 			out.UpgradeCommand, err = db.NextStep()
 			return err
 		}
-		if s.Active.FromFiles() || s.Type == "php" && s.Active.ID == "" && s.Repository == "" {
+		if onlyFiles(s) || s.Type == "php" && s.Active.ID == "" && s.Repository == "" {
 			out.Kind = "files"
 			if source, err = db.FileSource(s.ID); err != nil {
+				return err
+			}
+		}
+		if s.Type == "static" {
+			if out.OutputFolder, err = db.OutputFolder(ctx, s.ID); err != nil {
 				return err
 			}
 		}
@@ -145,7 +150,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		out.Reason = ciReason(s)
 		return err
 	})
-	if err != nil || out.UpgradeCommand != "" || s.Direct() {
+	if err != nil || out.UpgradeCommand != "" || !s.TakesCI() {
 		return out, err
 	}
 	look := m.ssh().Look(ctx)
@@ -187,6 +192,10 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		if s.Type == "node" {
 			err := m.nodeWorkflow(s, &out)
 			return out, err
+		}
+		if s.Type == "static" {
+			staticWorkflow(s, source, &out)
+			return out, nil
 		}
 		v := templates.Files{Domain: s.Domain, Folder: source.Folder, PHP: s.Active.Image, Branch: source.Branch}
 		if text, ok := v.Workflow(); ok {
@@ -251,6 +260,23 @@ func (m SiteManager) nodeWorkflow(s site.Site, out *management.CIAccess) error {
 	return nil
 }
 
+// staticWorkflow adds the workflow that sends the finished site.
+func staticWorkflow(s site.Site, source site.Source, out *management.CIAccess) {
+	v := templates.Static{Domain: s.Domain, Folder: source.Folder, Output: out.OutputFolder, Branch: source.Branch}
+	text, ok := v.Workflow()
+	if !ok {
+		out.WorkflowReason = management.CIProjectFolder
+		if source.Branch != "" && !templates.SafeBranch(source.Branch) {
+			out.WorkflowReason = management.CIBranchName
+		}
+		return
+	}
+	out.Workflow, out.WorkflowPath = text, templates.Path(s.Domain)
+	v.InRepository = true
+	out.Repository.Workflow, _ = v.Workflow()
+	out.Repository.WorkflowPath = out.WorkflowPath
+}
+
 // maxPack is far more than a finished build has at its top.
 const maxPack = 200
 
@@ -313,7 +339,7 @@ func (m SiteManager) ManagementCIKeys(ctx context.Context) (management.CIKeyList
 			return err
 		}
 		sites, err = db.Sites()
-		sites = slices.DeleteFunc(sites, func(s site.Site) bool { return s.ServerID != h.ID || s.Direct() })
+		sites = slices.DeleteFunc(sites, func(s site.Site) bool { return s.ServerID != h.ID || !s.TakesCI() })
 		for _, s := range sites {
 			if err == nil {
 				ended[s.ID], err = db.CILinesEnded(s.ID)
@@ -341,10 +367,10 @@ func (m SiteManager) ManagementCIChange(ctx context.Context, id, action string, 
 	var s site.Site
 	const invalid = agent.Refusal("invalid")
 	if err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
-		if s = found; s.Direct() {
+		if s = found; !s.TakesCI() || action == management.CICommandsOff && !s.Container() {
 			return invalid
 		}
-		if ready, err := db.CIReady(); err != nil {
+		if ready, err := ciReady(db, s); err != nil {
 			return err
 		} else if !ready {
 			return inventory.CIUpgrade
@@ -413,10 +439,10 @@ func ciRefusal(err error) error {
 // ciPlan shows the right that a password gives: to a stopped key, or to every
 // key of the site for its saved commands.
 func (m SiteManager) ciPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
-	if !s.Container() {
+	if !s.TakesCI() || p.Action != management.AllowCI && !s.Container() {
 		return p, agent.Refusal("invalid")
 	}
-	if ready, err := db.CIReady(); err != nil {
+	if ready, err := ciReady(db, s); err != nil {
 		return p, err
 	} else if !ready {
 		return p, ciRefusal(inventory.CIUpgrade)

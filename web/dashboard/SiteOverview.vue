@@ -10,7 +10,7 @@ export default { setup: useDashboard }
       <UButton v-if="s.live && !curr.staging && !curr.privateRecovery" variant="link" color="neutral" class="btn" @click="go('Deployments', curr)">Open Deployments</UButton>
       <UButton v-if="s.live && curr.container && curr.detailLoaded && !curr.staging && !curr.privateRecovery && !curr.db.length"
         variant="link" color="neutral" class="btn" @click="newDB(curr)">Create a database</UButton>
-      <details><summary>{{ curr.type === 2 ? 'Prepare static files on the server' : 'Command-line alternative' }}</summary>
+      <details><summary>Command-line alternative</summary>
       <template v-if="curr.container">
         <p>Authorize the repository and use a digest-pinned application image. To create a database first, run the optional database command.</p>
         <code>keelstead database create {{ curr.name }} app</code>
@@ -63,7 +63,7 @@ export default { setup: useDashboard }
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ directory.live }}</dd>
           </div>
-          <div>
+          <div v-if="curr.type!==2">
             <dt>Scheduler</dt>
             <dd>
               {{ curr.schedulerLabel || (curr.scheduler ? 'Running' : curr.container ? 'Disabled' : 'Not applicable') }}
@@ -119,7 +119,7 @@ export default { setup: useDashboard }
             <Icon name="arrow-right" :size="15" />
           </span>
         </UButton>
-        <div class="card">
+        <div v-if="curr.type!==2" class="card">
           <div class="boxhead between"><h2>Worker groups</h2>
             <UButton v-if="s.live" class="link" variant="link" @click="go('Workers & Cron',curr)">Workers &amp; Cron</UButton>
           </div>

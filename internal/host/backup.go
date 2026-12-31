@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -384,6 +385,10 @@ func (l layout) hostFiles(ctx context.Context, tmp string, w *backup.Writer, db 
 	return nil
 }
 
+// bundleKey is one set of files under the rule of a version. Two versions can
+// have the same files under different rules, and each must pass its own.
+type bundleKey struct{ digest, rule string }
+
 func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer, db *inventory.Store, env *backup.Environment) error {
 	l := m.host
 	s := env.Site
@@ -395,7 +400,8 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 	if err = w.JSON(prefix+"records.json", rows); err != nil {
 		return err
 	}
-	bundles := map[string]static.Manifest{}
+	bundles := map[bundleKey]static.Manifest{}
+	copied := map[string]bool{}
 	for n := int64(1); n <= s.Revision; n++ {
 		c, mode, err := db.Deployment(s, n)
 		if err != nil {
@@ -406,17 +412,25 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 		if digest == "" {
 			continue
 		}
-		manifest, saved := bundles[digest]
-		if !saved {
-			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, digest); err != nil {
+		if gone, err := withoutFiles(ctx, db, s, c); err != nil {
+			return err
+		} else if gone {
+			env.Removed = append(env.Removed, digest)
+			continue
+		}
+		key := bundleKey{digest, staticRule(c)}
+		manifest, checked := bundles[key]
+		if !checked {
+			if manifest, err = static.Verify(ctx, l.publicRoot(), s.ID, digest, key.rule); err != nil {
 				return err
 			}
+			bundles[key] = manifest
 		}
 		// Releases can serve different folders of the same bundle.
 		if err = bundleCheck(s, c)(manifest); err != nil {
 			return err
 		}
-		if saved {
+		if copied[digest] {
 			continue
 		}
 		path, err := static.Directory(l.publicRoot(), s.ID, digest)
@@ -426,8 +440,10 @@ func (m SiteManager) siteFiles(ctx context.Context, tmp string, w *backup.Writer
 		if err = w.Path(prefix+"static/"+digest, path); err != nil {
 			return err
 		}
-		bundles[digest] = manifest
+		copied[digest] = true
 	}
+	slices.Sort(env.Removed)
+	env.Removed = slices.Compact(env.Removed)
 	if s.Type == "node" {
 		if err := w.NodeRecord(*env); err != nil {
 			return err

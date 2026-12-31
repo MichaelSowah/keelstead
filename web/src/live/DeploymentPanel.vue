@@ -7,9 +7,10 @@ import { utc } from '../presentation'
 import { chosenFiles } from './staging.js'
 import { filesText, releaseFolder } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
+import { staticClosed } from '../../dashboard/staticSite.js'
 
 const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
-const { go } = useDashboard()
+const { go, deploy } = useDashboard()
 const failure = inject('deploymentFailure')
 const openReview = inject('deploymentAction')
 function review(action) {
@@ -17,8 +18,13 @@ function review(action) {
 }
 const panel = ref('')
 // The files of a site are checked first. That happens on Deploy update.
-const elsewhere = computed(() => !props.site.project ? '' : !props.site.staging ? 'Choose Deploy above to check and deploy files.'
-  : props.site.rev && !chosenFiles(props.site.stagingOf?.id) ? 'Open ' + props.site.stagingOf?.name + ', check the files with Deploy and choose Try in staging.' : '')
+const still = computed(() => props.site.type === 2)
+// A new copy of a static site waits with the files of production. Others can
+// take their place.
+const waiting = computed(() => still.value && props.site.staging && !props.site.rev && !!chosenFiles(props.site.stagingOf?.id))
+const elsewhere = computed(() => still.value && !props.site.staging ? staticClosed(props.site) : !props.site.project && !still.value ? '' : !props.site.staging ? 'Choose Deploy above to check and deploy files.'
+  : (props.site.rev || still.value) && !chosenFiles(props.site.stagingOf?.id) ? 'Open ' + props.site.stagingOf?.name + ', check the files with Deploy and choose Try in staging.' : '')
+const noVersion = 'The first version of this site comes from keelstead site deploy in the terminal.'
 const candidate = ref(null)
 const state = ref('loading')
 const detail = ref(null)
@@ -94,7 +100,7 @@ function toggle(section) {
       <div v-else class="deploymentTools">
         <UButton v-if="candidate" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'candidate'" @click="toggle('candidate')">Candidate details</UButton>
-        <UButton v-if="site.container" variant="link" color="neutral" class="btn smallbtn"
+        <UButton v-if="site.container || still" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'ci'" @click="toggle('ci')"><Icon name="history" /> CI history</UButton>
         <UButton v-if="site.type !== 2" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>
@@ -103,19 +109,21 @@ function toggle(section) {
     <div v-if="!overview && (!site.staging || site.stagingOf) && !site.privateRecovery && state === 'loaded'" class="runActions">
       <div class="deploymentTools">
         <template v-if="candidate">
+          <UButton v-if="waiting" variant="link" color="neutral" class="primary" @click="review('launch')">Use the checked files</UButton>
           <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" @click="review('activate')">{{ site.staging ? 'Test in staging' : 'Activate release' }}</UButton>
           <UButton variant="link" color="neutral" class="btn" @click="review('discard')">Discard candidate</UButton>
         </template>
         <template v-else>
-          <UButton v-if="site.type !== 2 && !site.stopped" variant="link" color="neutral" class="primary" :disabled="!!elsewhere" :title="elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
-          <small v-if="site.type === 2">Prepare static files on the server, then refresh to review the candidate.</small>
-          <UButton v-else variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
+          <UButton v-if="still && !site.staging" variant="link" color="neutral" class="primary" :disabled="!!elsewhere || site.stopped || !site.rev" :title="elsewhere || (site.rev ? undefined : noVersion)" @click="deploy(site)">Deploy update</UButton>
+          <UButton v-else-if="!site.stopped" variant="link" color="neutral" class="primary" :disabled="!!elsewhere" :title="elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
+          <UButton v-if="!still" variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
         </template>
       </div>
-      <div v-if="site.container" class="deploymentTools">
-        <UButton v-if="!candidate" variant="link" color="neutral" class="btn" @click="review('memory')">Change memory</UButton>
+      <small v-if="still && !site.staging && !candidate && !site.rev">{{ noVersion }}</small>
+      <div v-if="site.container || still && !staticClosed(site)" class="deploymentTools">
+        <UButton v-if="!candidate && !still" variant="link" color="neutral" class="btn" @click="review('memory')">Change memory</UButton>
         <template v-if="site.rev && !site.staging">
-          <UButton v-if="!candidate && !site.stopped" variant="link" color="neutral" class="btn" @click="review('restart')">Restart site</UButton>
+          <UButton v-if="!candidate && !site.stopped && !still" variant="link" color="neutral" class="btn" @click="review('restart')">Restart site</UButton>
           <UButton variant="link" color="neutral" class="btn" @click="review(site.stopped ? 'start' : 'stop')">{{ site.stopped ? 'Start site' : 'Stop site' }}</UButton>
         </template>
       </div>

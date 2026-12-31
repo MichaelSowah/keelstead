@@ -897,7 +897,7 @@ func TestProxyFiles(t *testing.T) {
 			if s.Active.Files != tested.Active.Files || s.Active.Folder != "web" || !s.Rooted {
 				t.Fatal(s.Active)
 			}
-			_, err = static.Verify(ctx, target.host.publicRoot(), s.ID, s.Active.Files)
+			_, err = static.Verify(ctx, target.host.publicRoot(), s.ID, s.Active.Files, "")
 			must(t, err)
 		}
 		if scope == "" {

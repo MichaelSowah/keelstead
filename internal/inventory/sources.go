@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/google/uuid"
@@ -88,8 +89,12 @@ func (s *Store) SaveSource(item site.Site, next, expected site.Source) error {
 
 // takesFiles refuses a site that can never run the files of a repository.
 func takesFiles(item site.Site) error {
-	if rules, _ := item.FileRules(); !rules.From("github") {
+	rules, _ := item.FileRules()
+	if !rules.From("github") {
 		return site.FilesType
+	}
+	if rules.Public {
+		return nil // Every version of a static site is files.
 	}
 	if item.Active.ID != "" && !item.Active.FromFiles() {
 		return site.FilesImage
@@ -115,8 +120,15 @@ type Prepared struct {
 // WasOnline reports whether this site already had a version online from this
 // commit of this repository. What CI says about its files does not count.
 func (s *Store) WasOnline(ctx context.Context, siteID, repository, commit string) (seen bool, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_files f JOIN route_changes r ON r.candidate_id=f.job_id
- WHERE r.site_id=? AND r.committed=1 AND f.origin='github' AND f.revision=? AND f.name=? COLLATE NOCASE)`, siteID, commit, repository).Scan(&seen)
+	const query = `SELECT 1 FROM %s f JOIN route_changes r ON r.candidate_id=f.job_id
+ WHERE r.site_id=?1 AND r.committed=1 AND f.origin='github' AND f.revision=?2 AND f.name=?3 COLLATE NOCASE`
+	seenIn := "EXISTS(" + fmt.Sprintf(query, "release_files") + ")"
+	if ready, err := s.StaticFilesReady(); err != nil {
+		return false, err
+	} else if ready {
+		seenIn += " OR EXISTS(" + fmt.Sprintf(query, "release_static") + ")"
+	}
+	err = s.db.QueryRowContext(ctx, "SELECT "+seenIn, siteID, commit, repository).Scan(&seen)
 	return seen, err
 }
 
@@ -129,10 +141,13 @@ func (s *Store) SavePrepared(item site.Site, p Prepared) error {
 	if err := s.FilesReadyFor(item); err != nil {
 		return err
 	}
-	if err := checkTakesFiles(item); err != nil {
-		return err
+	rules, _ := item.FileRules()
+	if !rules.Public {
+		if err := checkTakesFiles(item); err != nil {
+			return err
+		}
 	}
-	if rules, _ := item.FileRules(); !rules.From(p.Origin) {
+	if !rules.From(p.Origin) {
 		return site.FilesType
 	}
 	if !json.Valid([]byte(p.Report)) || !sha.MatchString(p.Files) {

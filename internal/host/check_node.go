@@ -30,8 +30,9 @@ const (
 
 func (o checkOrder) node() bool { return o.site.Type == "node" }
 
-// foundNode describes a Node.js build. It is finished, so nothing is added.
-func (r *checkRun) foundNode(res archive.Result) {
+// foundBuild describes a build of Node.js or of a static site. It is finished, so
+// nothing is added.
+func (r *checkRun) foundBuild(res archive.Result) {
 	v := &r.rec.View
 	v.Files, v.Bytes = len(res.Files), res.Bytes
 	v.Packages = &management.Packages{State: "none"}
@@ -39,7 +40,9 @@ func (r *checkRun) foundNode(res archive.Result) {
 	if res.Pointers {
 		r.notice("lfs", []string{".gitattributes"})
 	}
-	r.rec.Example = exampleNames(res.Texts[".env.example"])
+	if r.node() {
+		r.rec.Example = exampleNames(res.Texts[".env.example"])
+	}
 }
 
 // inspect reads a Node.js build, suggests the values of the form and refuses

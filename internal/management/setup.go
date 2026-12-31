@@ -61,6 +61,8 @@ type Setup struct {
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
 	// Start is the start command of a Node.js site.
 	Start string `json:"startCommand,omitempty"`
+	// SPA is the choice for a static site, whose Folder is the one to publish.
+	SPA *bool `json:"spa,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -171,6 +173,9 @@ func foldersError(_ []site.Folder, err error) SetupError {
 
 // Valid checks a form the way the browser sent it or the queue sealed it.
 func (s Setup) Valid() SetupError {
+	if s.Type == "static" {
+		return s.validStatic()
+	}
 	laravel := s.Preset == Laravel
 	switch {
 	case s.Type != "php" && s.Type != "node", s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type == "node" && s.Preset != "",
@@ -180,7 +185,7 @@ func (s Setup) Valid() SetupError {
 		s.Migrate && !(laravel && s.Database),
 		laravel != (s.Key != nil), !laravel && (s.Workers != 0 || s.Scheduler),
 		s.Workers < 0 || s.Workers > site.MaxReplicas,
-		s.Daily != "" && !dailyTime(s.Daily):
+		s.Daily != "" && !dailyTime(s.Daily), s.SPA != nil:
 		return badSetup
 	}
 	if bad := s.validCode(); bad.Code != "" {
@@ -210,6 +215,18 @@ func (s Setup) Valid() SetupError {
 	return s.values()
 }
 
+// validStatic checks the form of a static site. Nothing runs there, so it has
+// only files, an address and a backup.
+func (s Setup) validStatic() SetupError {
+	rest := s
+	rest.Type, rest.Access, rest.Domain, rest.Health, rest.Prepared, rest.Folder, rest.SPA, rest.Daily = "", "", "", "", "", nil, nil, ""
+	if !reflect.DeepEqual(rest, Setup{}) || s.Spec().Validate() != nil || !s.validAddress() || !backup.ValidID(s.Prepared) ||
+		s.Folder == nil || site.ValidFolder(*s.Folder) != nil || s.SPA == nil || s.Daily != "" && !dailyTime(s.Daily) {
+		return badSetup
+	}
+	return SetupError{}
+}
+
 // validAddress keeps each kind of address to its own kind of access.
 func (s Setup) validAddress() bool {
 	switch s.Access {
@@ -234,6 +251,7 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 	}
 	rest := v
 	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health, rest.Start = nil, nil, "", nil, 0, "", ""
+	rest.Folder, rest.SPA = nil, nil
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 
@@ -248,6 +266,9 @@ func (s Setup) again() SetupError {
 		return SetupError{Code: "invalid", Field: "healthPath"}
 	}
 	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
+		return badSetup
+	}
+	if (s.Folder == nil) != (s.SPA == nil) || s.SPA != nil && s.Prepared == "" || s.Folder != nil && site.ValidFolder(*s.Folder) != nil {
 		return badSetup
 	}
 	if _, err := site.ParseStart(s.Start); s.Start != "" && (s.Prepared == "" || err != nil) {
@@ -399,10 +420,10 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		}
 	}
 	if action == "setup-continue_preview" {
-		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || len(f) != 0 {
+		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || take("folder") && s.Folder == nil || take("spa") && s.SPA == nil || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Serving() == (site.Serving{}) {
+		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Folder == nil && s.SPA == nil && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()
@@ -411,6 +432,13 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	name := "domain"
 	if s.Access == "private" {
 		name, s.Domain = "address", wire.Address
+	}
+	if s.Type == "static" {
+		if !files || !take("type", "access", name, "folder", "spa", "dailyBackup") || len(f) != 0 || wire.Variables != nil {
+			return nil, badSetup
+		}
+		s.Health = "/"
+		return &s, s.Valid()
 	}
 	// A form from before MySQL has neither of them.
 	take("databaseEngine")

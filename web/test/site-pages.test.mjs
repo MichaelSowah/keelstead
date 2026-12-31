@@ -10,6 +10,8 @@ const proxy = { id: 'c', type: 4, container: false }
 test('the tab row has names first and three icons at its end', () => {
   assert.deepEqual(siteTabs(php), ['Overview', 'Deployments', 'Domains', 'Database', 'Environment', 'Workers & Cron', 'Files & SSH', 'Logs', 'Backups', 'Settings'])
   assert.deepEqual(siteTabs(fixed), ['Overview', 'Deployments', 'Domains', 'Files & SSH', 'Logs', 'Backups', 'Settings'])
+  assert.deepEqual(siteTabs({type:5,container:true}), siteTabs(php))
+  assert.deepEqual(pageOf('files-ssh', fixed), { page: 'Files & SSH', part: '' })
   assert.deepEqual(siteTabs(proxy), ['Overview', 'Deployments', 'Domains', 'Logs', 'Backups', 'Settings'])
   assert.deepEqual(Object.keys(iconTabs), siteTabs(php).slice(-3))
 })

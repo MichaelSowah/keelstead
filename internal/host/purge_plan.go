@@ -138,6 +138,11 @@ func (x purgeRunner) preview(ctx context.Context, id string, c purgeChoice) (pla
 	if err = state.CheckBlockers(target.Blockers); err != nil {
 		return plan, err
 	}
+	if state.Sequence == 0 {
+		if err = m.clearRetired(ctx, target); err != nil {
+			return plan, err
+		}
+	}
 	files := purgeFiles{collect: true, digests: make(purgeDigests), site: &target, proof: state.Sequence == 0 && c.archive != "waive"}
 	if err = files.scanRoots(ctx, m.host, target.Application, state); err != nil {
 		return plan, err

@@ -259,6 +259,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'node passed')
     }
+    if (process.env.KS_ONLY === 'static') {
+      await require('./static.cjs')({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'static passed')
+    }
     if (process.env.KS_ONLY === 'schedules') {
       await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -509,8 +514,10 @@ async function run(engine) {
     await choose(2,'100 lines')
     // A static site has no container output.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
-    await choose(0,'Application')
-    await wait('text=This source is available for container sites only.')
+    await p.locator('main [role=combobox]').first().click()
+    await p.getByRole('option',{name:'Access',exact:true}).waitFor()
+    assert.deepEqual((await p.getByRole('option').allInnerTexts()).filter(n=>['All','Application','Worker','Cron jobs'].includes(n)),[])
+    await p.keyboard.press('Escape')
     await check('logs-static')
     // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
     const recovered = '/environments/11111111-1111-4111-8111-000000000009'
@@ -1249,7 +1256,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+36\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+37\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1393,6 +1400,7 @@ async function run(engine) {
     await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./node.cjs')({p,base,report,check,sizes})
+    await require('./static.cjs')({p,base,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.

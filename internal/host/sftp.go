@@ -60,6 +60,8 @@ func sftpShares(places []diskPlace) (out []sftp.Share, at []diskPlace) {
 		name := "/" + p.path
 		if p.kind == placeUploads {
 			name = "/uploads"
+		} else if p.kind == placeWorking {
+			name = workingHome
 		} else if p.kind != placeKept {
 			continue
 		}
@@ -73,6 +75,9 @@ func sftpShares(places []diskPlace) (out []sftp.Share, at []diskPlace) {
 
 // sftpHomes are the folders in which an account can start.
 func (m SiteManager) sftpHomes(s site.Site) ([]string, error) {
+	if canWork(s) {
+		return []string{workingHome}, nil // The first account makes it.
+	}
 	places, err := m.diskPlaces(s)
 	out := []string{}
 	shares, _ := sftpShares(places)
@@ -301,6 +306,9 @@ func (m SiteManager) ManagementSFTP(ctx context.Context, id string) (management.
 	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		s = found
 		ready, err := db.ProtectionReady()
+		if err == nil && s.Type == "static" {
+			ready, err = db.StaticFilesReady()
+		}
 		if err != nil {
 			return err
 		}
@@ -381,8 +389,13 @@ func validLabel(v string) bool {
 // The review and the change itself both come through here.
 func (m SiteManager) checkSFTP(ctx context.Context, db *inventory.Store, s site.Site, op string, in *management.SFTPInput) (before, next inventory.SFTPAccount, all []inventory.SFTPAccount, err error) {
 	const invalid = agent.Refusal("invalid")
-	if in == nil || !s.Container() {
+	if in == nil || !s.Container() && s.Type != "static" {
 		return before, next, nil, invalid
+	}
+	if s.Type == "static" {
+		if err = workingReady(db, s); err != nil {
+			return before, next, nil, err
+		}
 	}
 	if ready, e := db.ProtectionReady(); e != nil {
 		return before, next, nil, e
@@ -481,6 +494,11 @@ func (m SiteManager) changeSFTP(ctx context.Context, r agent.Request) error {
 		var all []inventory.SFTPAccount
 		if before, next, all, err = m.checkSFTP(ctx, db, s, r.Operation, r.Selection.SFTP); err != nil {
 			return err
+		}
+		if next.On && canWork(s) {
+			if err = m.startWorking(ctx, s); err != nil {
+				return err
+			}
 		}
 		if next.UID, err = m.sftpNumber(ctx, next, all); err != nil {
 			return err

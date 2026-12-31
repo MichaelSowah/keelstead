@@ -2,6 +2,7 @@ export function siteLogs(a) {
   return {
     get sources() {
       const c = a.ops.routing.history[0].data
+      if(a.type===2)return {Access:c.access?c.keep:0}
       return {
         Application: 7,
         Access: c.access ? c.keep : 0,

@@ -187,7 +187,7 @@ func TestFolderRecovery(t *testing.T) {
 			require(t, l.Install(ctx, l.config(), before, false))
 			switch phase {
 			case "rules loaded":
-				mid, ok := folderStep(before, after)
+				mid, ok := markerStep(before, after)
 				if !ok {
 					t.Fatal("no intermediate step")
 				}

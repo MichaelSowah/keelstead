@@ -19,3 +19,22 @@ export function nodeBuild(file = '', warnings) {
       folders:api||nuxt?[]:[{path:'.next/cache',kind:'version',leaveOut:[]}]}
   }}
 }
+
+
+export function staticBuild(form,commit,warnings) {
+  const file = commit ? '' : form.file
+  const name = file || form.repository
+  if (/unbuilt/i.test(name)) return {error:{code:'static_project'}}
+  if (/program/i.test(name)) return {error:{code:'static_program'}}
+  const paths = form.source==='working' ? ['.'] : /multi/i.test(name) ? ['dist','public','docs'] : [commit?'docs':'dist']
+  const publicFolders = paths.map(path=>{
+    const spa = /spa/i.test(name) || path==='public'
+    return {path, spa, digest:[commit?.id || name,path].join('/'),
+      htmlFiles:spa?['index.html']:['index.html','about.html','404.html']}
+  })
+  return {result:{
+    id:crypto.randomUUID(),file,commit,publicFolders,count:142,bytes:4287130,
+    notices:{left_out:['.git','.DS_Store','.env'],source_maps:warnings||/maps/i.test(name),
+      ...(warnings?{missing_scripts:['app.js'],localhost:true,possible_secret:['private.txt']}:{})}
+  }}
+}

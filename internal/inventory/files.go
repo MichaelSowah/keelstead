@@ -30,7 +30,7 @@ func treeChoice(item site.Site, c site.Candidate) error {
 
 func validTree(item site.Site, c site.Candidate) error {
 	rules, ok := item.FileRules()
-	if !ok || rules.Served && c.Folder == "" {
+	if !ok || rules.Public || rules.Served && c.Folder == "" {
 		return site.FilesType
 	}
 	if !sha.MatchString(c.Tree.Files) || !rules.From(c.Tree.Origin) || !rules.Served && c.Tree.PHP != "" || !rules.Start && c.Tree.Start != "" {

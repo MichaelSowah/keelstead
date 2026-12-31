@@ -20,6 +20,9 @@ func (m SiteManager) changedFolder(db *inventory.Store, s site.Site, folder stri
 		return out, errors.New("activate a release before choosing another folder")
 	}
 	c, active := &out.Candidate, s.Active
+	if active.Static.Rule == site.UploadRule {
+		return out, folderRefusal(site.StaticFolder)
+	}
 	*c = site.Candidate{Image: active.Image, Digest: active.Digest, IndexHash: active.IndexHash, Origin: active.Origin, Files: active.Files, Folder: chosenFolder(s, &folder), Tree: active.Tree.Choice()}
 	out.Site = s
 	if c.Folder == active.Folder {
@@ -40,8 +43,14 @@ func (m SiteManager) changedFolder(db *inventory.Store, s site.Site, folder stri
 		return out, err
 	}
 	if s.Type == "static" {
-		c.IndexHash = manifest.IndexAt(c.Folder)
-		return out, folderRefusal(manifest.CheckFolder(c.Folder))
+		if ready, err := db.StaticFilesReady(); err != nil {
+			return out, err
+		} else if ready {
+			from := site.Static{Rule: staticRule(active), Origin: "terminal"}
+			c.Static = nextStatic(s, from, StaticChoice{}, c.Folder, manifest)
+		}
+		c.IndexHash = manifest.IndexOf(*c)
+		return out, folderRefusal(manifest.CheckChoice(c.Folder, c.Static))
 	}
 	out.Served = manifest.Serves(c.Folder)
 	return out, folderRefusal(manifest.CheckFiles(c.Folder, s.Health))
@@ -71,8 +80,9 @@ func (m SiteManager) reviewFolder(p *management.DeploymentPlan, db *inventory.St
 	}
 	p.CurrentFolder, p.Folder = &s.Active.Folder, &next.Folder
 	p.CurrentServed, p.Served = m.served(s, s.Active), m.served(owner, next)
-	// The first folder or files of a direct site change its route.
-	p.Reload = s.Direct() && !s.HasFolders() && (next.Folder != "" || next.Files != "")
+	// The first folder or files of a direct site change its route, and so do the
+	// first choices of a static one.
+	p.Reload = s.Direct() && (!s.HasFolders() && (next.Folder != "" || next.Files != "") || !s.HasChoices() && next.Static.Chosen())
 	return nil
 }
 
@@ -85,7 +95,7 @@ func (m SiteManager) ChangeFolder(ctx context.Context, domain, folder string, ex
 		}
 		var e error
 		out, e = m.changedFolder(db, s, folder, func(root, id, digest string) (static.Manifest, error) {
-			return static.Verify(ctx, root, id, digest)
+			return static.Verify(ctx, root, id, digest, staticRule(s.Active))
 		})
 		if e != nil {
 			return e

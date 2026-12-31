@@ -132,3 +132,9 @@ test('Deployments shows a push that CI sent and that never became a job, as its 
   assert.doesNotMatch(await deployments({ last: { ...last, jobId: 'b' } }), /The deployment by CI stopped/)
   assert.doesNotMatch(await deployments({ last: { ...last, state: 'done' } }), /Deployed by CI/)
 })
+
+test('a static site says which files a push removes', async () => {
+  const text = 'After a push, only the two newest versions keep their files. You can no longer roll back to older ones.'
+  assert((await setup({ outputFolder: 'dist' })).includes(text))
+  assert(!(await setup({})).includes(text))
+})

@@ -25,7 +25,7 @@ On a host with a current Caddyfile, routine releases keep Caddy running with the
 Keelstead checks the current target under the host writer lock and atomically renames one file in `/etc/caddy/keelstead/DOMAIN/`. Caddy selects the target and `X-Keelstead-Revision` together for each request. An empty directory returns HTTP 503.
 
 - **Containers** use `PORT-REVISION.live` to select a loopback port.
-- **Static sites** use `DIGEST-REVISION.live` to select the release's `public/` directory. SPA navigation stays within that release. Once a site has a release with a chosen folder, an empty file under `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/` names the folder of each release. Only that folder is public. A release without its file returns HTTP 503. The first release with a folder reloads Caddy once, before the new release goes live. Later folder changes and rollbacks reload nothing.
+- **Static sites** use `DIGEST-REVISION.live` to select the release's `public/` directory. SPA navigation stays within that release. Once a site has a release with a chosen folder, an empty file under `/etc/caddy/keelstead/.roots/SITE_ID/REVISION/` names the folder of each release. Only that folder is public. A release without its file returns HTTP 503. The first release with a folder reloads Caddy once, before the new release goes live. Later folder changes and rollbacks reload nothing. From inventory 37 the name of a file under `.choices/SITE_ID/REVISION/` says in the same way how a release answers: its index file, single page, own `404.html` and addresses without `.html`. The first release with these choices reloads Caddy once. Releases from before keep answering as they did, also after a rollback.
 - **Reverse proxies** use `DIGEST-REVISION.live` to select a site-specific binding under `/etc/caddy/keelstead/.pins/`. Keelstead checks the approved URL and pinned address. Caddy dials that address and sends the approved Host header. HTTPS verifies the approved hostname and sends it as the TLS server name. Upstream HTTPS connection reuse is disabled so two names on the same IP cannot share a TLS session. Keelstead retains previous bindings for in-flight requests and rollback. A rollback requires current approval. After a proxy's first release with files, the same kind of `.roots` file names the bundle and folder of each release. That first release reloads Caddy once. Later file changes, removals and rollbacks reload nothing.
 
 Keep these directories under Keelstead's control. When the listener configuration changes, the CLI checks the startup file, saves it at `/var/lib/keelstead/Caddyfile.previous`, validates the new configuration as the Caddy user, prepares the targets, atomically replaces the file and reloads Caddy.
@@ -250,7 +250,33 @@ Supply a nonempty `index.html` and public files only. Keelstead accepts up to 1 
 
 SPA mode sends missing extensionless GET and HEAD routes to `index.html`. Paths containing a period and files under `/assets/`, `/static/`, `/_next/` and `/_nuxt/` skip fallback. Test a deep link and a missing asset before sharing the site.
 
+**From inventory 37** the next release of a static site also finds `about.html` at `/about`, and a file `404.html` at the top is shown, with status 404, at an address without a file. A single-page site shows its start page there instead. Releases from before the upgrade do not change.
+
 For replacement, pass the current `--expected-revision=N` to both private deployment and activation. [Rollback](CLI.md#routing-and-rollback) verifies the retained files before switching.
+
+**Browsers ask before they show a file again, from inventory 37.** Every file is sent with `Cache-Control: no-cache`, so a new version shows at once. An unchanged file is not sent again. For a build that puts a new name on every changed file, set a longer time under **Settings, Cache policy**. It then applies to images, styles, scripts and fonts. Add folders with fixed names, such as `/images/`, to **Excluded paths**, or visitors can see an old file until that time is over.
+
+#### A static site from finished files
+
+**New in v0.5.2.** Send the finished files as a ZIP on **Add site**, take them from a GitHub repository, or let [CI](CI-CD.md#a-static-site) build and send them. It needs [inventory schema 37](CLI.md#inventory-schema-37). It works for sites with many pages and for single-page applications.
+
+- **Your server builds nothing.** The check looks for folders with an `index.html` and asks which one to publish. Only the files in this folder go online. A project that still has to be built is refused with that reason.
+- **Refused as a whole:** programs such as `.php` files, because visitors could read their text, and links. Hidden files are left out, except the folder `.well-known`.
+- **It warns** about a file that looks like a secret, source maps, a script that is missing from the files, and links to `localhost` on the start page.
+- **Serve index.html for unknown paths** is for single-page applications. The check switches it on when the folder has one page that loads a script. You can always change it.
+- **Addresses and keys that the browser needs belong in the build.** A static site has no variables on the server. Set them in CI or on your computer, and nothing in them is secret.
+- **Settings, Runtime settings** has the start page, the fallback for single-page applications and the page for missing addresses. Saving makes a new version of the same files.
+- **Size:** up to 100 MiB sent, 500 MiB unpacked and 50,000 files.
+- **A static site has no database, variables, workers, cron jobs or restart,** because nothing runs there.
+
+**Edit files here or with SFTP, from inventory 37.** Open **Files & SSH** and choose **Edit files**. You change a working copy, and visitors still get the version online. An SFTP account opens the same copy as its folder `/site`. **Publish changes** checks the files and shows the page for a new version; **Deploy** puts it online. Rolling back works as before.
+
+- **A newer version** from a ZIP, GitHub or CI, or a rollback, also renews the copy, as long as it has no unpublished changes. Hidden files and `node_modules` that somebody put there count as changes too, although publishing leaves them out. If it has some, they stay, and the page says so. Publishing them then replaces the files of the newer version.
+- **No backup has unpublished changes.** Publish what you want to keep.
+- **A program such as a `.php` file or a link** keeps the copy from being published. The page names the file.
+- **A staging copy** shows its files and cannot change them. Edit on the production site and choose **Try in staging**.
+
+**Old files, from inventory 37.** Once a version from the dashboard or CI is online, only the two newest different sets of files stay. The review names the versions that lose theirs. CI has no review and follows the same rule. They stay in the history, but going back to them needs their files again: deploy them once more. A site that only gets versions from `site deploy --dir` keeps all of them.
 
 ### Docker Image
 
@@ -305,6 +331,8 @@ Later releases keep the files until you replace them or pass `--no-files`. Promo
 ## Caddy version
 
 **From v0.4.4** a site with routing settings needs the Caddy that the Keelstead installer provides. It is tested with 2.11.9. Ubuntu's own 2.6.2 refuses access logs, which every new site has. A site from before v0.4.4 without settings keeps working there. Check `caddy version` before the upgrade.
+
+**From v0.5.2**, on [inventory schema 37](milestones/v0.5.2-plan.md), the next version of every static site needs it too, also with `site deploy --dir`.
 
 ## Private preview
 

@@ -136,6 +136,11 @@ sites[0].sourceKind = 'git'
 sites[0].settings['Build preset'] = 'Laravel'
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: 'Hidden', hidden:true, Timeout: '60' })
 sites[2].age = null
+sites[2].sourceKind = 'git'
+sites[2].repo.Repository = sites[2].settings.Source = 'foundry/studio'
+sites[2].repo.Branch = 'gh-pages'
+sites[2].staticConfig = {root:'public',indexFile:'index.html',spa:false,notFound:'404.html',
+  htmlFiles:['index.html','gallery.html','404.html'],digest:'portfolio-v24'}
 sites[4].settings['Build preset'] = 'WordPress'
 sites[4].db = [sampleDatabase('journal', { engine: 'mysql-8.0', sizeBytes: 325 * 1048576 })]
 sites[0].db[0].users.push({ name: 'reports', permission: 'read', system: false, status: 'ready' })

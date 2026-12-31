@@ -1,6 +1,7 @@
 .taskField,
 .taskGrid label {
   display: grid;
+  align-content: start;
   min-width: 0;
   gap: 6px;
   font-weight: 550;

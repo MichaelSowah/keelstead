@@ -37,15 +37,17 @@ const heading = ref(),
   keyHeading = ref()
 // Where the key will be kept at GitHub. Each place has its own values and file.
 const place = ref('environment')
+const staticFiles = computed(()=>props.model.outputFolder!=null)
 const packing=ref('')
-watch(()=>props.model.pack, paths=>{packing.value=paths?.join('\n') || ''},{immediate:true})
+watch(()=>props.model.outputFolder, path=>{if(path!=null) packing.value=path},{immediate:true})
+watch(()=>props.model.pack, paths=>{if(paths)packing.value=paths.join('\n')},{immediate:true})
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
-const pathError=computed(()=>props.model.pack && (!paths.value.length ||
+const pathError=computed(()=>staticFiles.value ? packing.value==='.' || packPath(packing.value) ? '' : 'Enter a folder inside the project, such as dist.' : props.model.pack && (!paths.value.length ||
   !paths.value.every(packPath))
   ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
 const form = computed(() => {
   const base=ciForm(props.model,place.value)
-  if (!props.model.pack) return base
+  if (!props.model.pack && !staticFiles.value) return base
   return {...base, workflow: pathError.value?'':base.previewWorkflow?.(paths.value)}
 })
 const groups = computed(() => {
@@ -504,14 +506,22 @@ function download() {
           <p class="taskHint">If GitHub refuses a name because the address is very long, use the environment.</p>
         </template>
         <p class="taskHint">
-          Whoever can push to {{ ciBranch(m) }} can put a version online. A version can read and change the data
-          and the variables of this site.
+          Whoever can push to {{ ciBranch(m) }} can put a version online. <template v-if="!staticFiles">A version can read and change the data
+          and the variables of this site.</template><template v-else>After a push, only the two newest versions keep their files. You can no longer roll back to older ones.</template>
         </p>
       </section>
       <section class="card pad">
         <h2>3. Workflow file</h2>
         <p v-if="form.workflowPath">{{ form.workflowPath }}</p>
-        <template v-if="m.pack">
+        <template v-if="staticFiles">
+          <p>A static site has no variables on the server. Addresses that the browser needs belong in the build.</p>
+          <label class="taskField">Output folder
+            <input class="taskInput" v-model.trim="packing" :disabled="!ciForm(m,place).previewWorkflow" />
+          </label>
+          <p v-if="pathError" class="red" role="alert">{{pathError}}</p>
+          <p v-if="!ciForm(m,place).previewWorkflow && !m.workflowReason">Not connected yet</p>
+        </template>
+        <template v-else-if="m.pack">
           <label class="taskField">Folders to pack
             <textarea class="taskInput" rows="5" spellcheck="false" v-model="packing" :disabled="!ciForm(m,place).previewWorkflow"></textarea>
           </label>
@@ -522,7 +532,7 @@ function download() {
         <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
-        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
+        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[staticFiles && m.workflowReason === 'project_folder' ? 'public_folder' : m.workflowReason] }}</p>
         <template v-else-if="form.workflow">
           <p>
             Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch.
@@ -548,7 +558,8 @@ function download() {
             <li>
               Use the address, port and known hosts line above. Ask for status to get the current revision.
             </li>
-            <li v-if="m.pack">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-if="staticFiles">Pack the finished output folder and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-else-if="m.pack">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
             <li v-else-if="m.kind === 'files'">
               Install dependencies, build assets, run tests and zip the files including vendor. Send the ZIP
               with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.
@@ -560,7 +571,7 @@ function download() {
           </ol>
         </details>
       </section>
-      <section class="card pad">
+      <section v-if="!staticFiles" class="card pad">
         <div class="taskRow">
           <strong>Let CI run saved commands</strong>
           <UButton

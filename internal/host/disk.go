@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -37,6 +38,8 @@ import (
 //
 //	<site>/trash/<id>           a file in the trash, see package inventory
 //	<site>/trash/work-<id>      where something new is made
+//
+// A static site has its working copy instead, see working_copy.go.
 
 // diskPlace is one of the site folders on the page.
 type diskPlace struct {
@@ -52,9 +55,12 @@ const (
 	placeKept    = "kept"
 	placeVersion = "version"
 	placeRelease = "release"
+	placeWorking = "working"
 )
 
-func (p diskPlace) writable() bool { return p.kind == placeUploads || p.kind == placeKept }
+func (p diskPlace) writable() bool {
+	return p.kind == placeUploads || p.kind == placeKept || p.kind == placeWorking
+}
 
 // id names an entry for the page. A path is bytes, and a page has only text.
 func (p diskPlace) id(rel string) string {
@@ -67,6 +73,8 @@ func (p diskPlace) name() string {
 		return "Uploads"
 	case placeRelease:
 		return "Release"
+	case placeWorking:
+		return "Working copy"
 	}
 	return p.path
 }
@@ -85,6 +93,9 @@ func (m SiteManager) disk(ctx context.Context, id string) (d siteDisk, err error
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
 		d.site = s
 		ready, err := db.ProtectionReady()
+		if err == nil && s.Type == "static" {
+			ready, err = db.StaticFilesReady()
+		}
 		if err == nil && !ready {
 			d.upgrade, err = db.NextStep()
 		}
@@ -105,7 +116,11 @@ func (m SiteManager) diskPlaces(s site.Site) (out []diskPlace, err error) {
 		out = append(out, diskPlace{kind: placeUploads, parts: []string{"uploads"}})
 	}
 	if digest := s.Bundle(s.Active); s.Direct() && digest != "" {
-		return []diskPlace{{kind: placeRelease, dir: filepath.Join(m.host.publicRoot(), s.ID, digest, "public")}}, nil
+		there, err := m.host.hasWorking(s)
+		if there {
+			out = append(out, diskPlace{kind: placeWorking, parts: []string{workingFolder, workingCopy, workingFiles}})
+		}
+		return append(out, diskPlace{kind: placeRelease, dir: filepath.Join(m.host.publicRoot(), s.ID, digest, "public")}), err
 	}
 	if !s.Active.FromFiles() {
 		return out, nil
@@ -236,10 +251,14 @@ func shownName(name string) string {
 
 var (
 	diskPictures = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
-	diskTexts    = strings.Fields(`.txt .csv .tsv .js .mjs .cjs .ts .jsx .tsx .vue .css .scss .sass .less .md .php .phtml .inc .twig .json .log .xml .yml .yaml .toml .ini .conf .cfg
+	diskTexts    = strings.Fields(`.html .htm .xhtml .svg .webmanifest .rss .atom .txt .csv .tsv .js .mjs .cjs .ts .mts .cts .jsx .tsx .vue .css .scss .sass .less .md .markdown
+		.php .phtml .inc .twig .json .log .xml .yml .yaml .toml .ini .conf .cfg
 		.env .example .lock .sh .sql .po .htaccess .htpasswd .gitignore .gitattributes .gitkeep .editorconfig .map .neon .dist .stub .rst`)
-	diskNames = strings.Fields("license readme changelog makefile dockerfile artisan caddyfile procfile authors copying notice")
+	diskNames = strings.Fields("cname _headers _redirects license readme changelog makefile dockerfile artisan caddyfile procfile authors copying notice")
 )
+
+// phpVersion is a PHP file with its version, such as page.php8.
+var phpVersion = regexp.MustCompile(`\.php[0-9]$`)
 
 // diskKind goes by the name. What a file really is counts when it is opened.
 func diskKind(e sitefiles.Entry) string {
@@ -252,7 +271,7 @@ func diskKind(e sitefiles.Entry) string {
 		return "image"
 	case ext == ".zip":
 		return "archive"
-	case slices.Contains(diskTexts, ext) || slices.Contains(diskNames, name) || strings.HasPrefix(name, ".env"):
+	case slices.Contains(diskTexts, ext) || slices.Contains(diskNames, name) || phpVersion.MatchString(name) || strings.HasPrefix(name, ".env"):
 		return "text"
 	}
 	return "binary"
@@ -321,6 +340,11 @@ func (m SiteManager) ManagementDisk(ctx context.Context, id, verb string, in man
 			out.Event = "disk.open"
 		}
 		out.Value = old
+	case management.DiskWorking:
+		if !canWork(d.site) || d.upgrade != "" {
+			return out, agent.Refusal("invalid")
+		}
+		out.Value, err = d.followWorking(ctx, d.site)
 	case management.DiskCancel:
 		out.Value, err = d.disks().stop(id, in.Task)
 	case management.DiskClear:
@@ -335,6 +359,9 @@ func (m SiteManager) ManagementDisk(ctx context.Context, id, verb string, in man
 func (d siteDisk) change(ctx context.Context, verb string, in management.DiskInput) (out management.DiskAnswer, err error) {
 	if d.upgrade != "" {
 		return out, &management.CheckRefusal{Code: "upgrade_required", Command: d.upgrade}
+	}
+	if verb == management.DiskEdit || verb == management.DiskReset {
+		return d.changeWorking(ctx, verb)
 	}
 	done, err := d.shareFiles(d.site)
 	if err != nil {
@@ -385,6 +412,7 @@ func (d siteDisk) state() (management.DiskState, error) {
 		MaxFile: management.MaxDiskFile, MaxText: management.MaxDiskText, PieceSize: management.PieceSize, ReadSize: management.DiskReadSize,
 	}
 	out.UploadsOff = d.site.Container() && !d.site.Uploads
+	out.Editable = canWork(d.site)
 	for _, t := range d.trash {
 		if t.State == inventory.TrashKept {
 			out.Trash++
@@ -508,6 +536,8 @@ func shownPath(p diskPlace, rel string) string {
 	top := p.path
 	if p.kind == placeUploads || p.kind == placeRelease {
 		top = p.kind
+	} else if p.kind == placeWorking {
+		top = workingHome[1:]
 	}
 	parts, _ := sitefiles.Split(path.Join(top, rel))
 	for i := range parts {

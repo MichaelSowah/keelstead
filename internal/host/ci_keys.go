@@ -116,7 +116,7 @@ func (m SiteManager) InstallCI(ctx context.Context, domain string, key sshkeys.K
 	if err != nil {
 		return s, err
 	}
-	if s.Direct() {
+	if !s.TakesCI() {
 		return s, errContainerOnly
 	}
 	var k inventory.CIKey

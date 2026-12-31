@@ -76,6 +76,12 @@ type checkRecord struct {
 	// they get the one of the site.
 	Start string `json:",omitempty"`
 	Name  string `json:",omitempty"`
+	// Working says that these are the edited files of a static site. The inventory
+	// calls them a ZIP until they are a version.
+	Working bool `json:",omitempty"`
+	// Online is the digest of the version that was online at that check. Its
+	// review said whether the edited files replace a newer one.
+	Online string `json:",omitempty"`
 }
 
 // name is what the history shows beside the commit or instead of it.
@@ -255,6 +261,13 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	if err != nil {
 		return o, err
 	}
+	o.rec.View.Site = o.site.ID
+	if o.static() {
+		if in.PHP+in.Node+in.Start != "" || len(in.Writable) > 0 {
+			return o, agent.Refusal("invalid") // Nothing runs there.
+		}
+		return o, nil
+	}
 	version, other := in.PHP, in.Node
 	if o.node() {
 		version, other = in.Node, in.PHP
@@ -270,7 +283,6 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	}
 	image, err := m.image(o.site.Type, version)
 	o.use(image)
-	o.rec.View.Site = o.site.ID
 	return o, err
 }
 
@@ -320,6 +332,9 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if in.Source == "online" {
 		return m.sameFiles(o)
 	}
+	if in.Source == management.SourceWorking {
+		return o, o.useWorking()
+	}
 	if in.Source == "git" {
 		if rules, _ := o.site.FileRules(); !rules.From("github") {
 			return o, folderRefusal(site.FilesType)
@@ -340,6 +355,15 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	o.rec.Origin, o.rec.SHA256, o.rec.Size, o.rec.View.File = "zip", u.SHA256, u.Size, u.Name
 	o.zip, o.upload, o.rec.Upload = filepath.Join(u.dir, sentFile), u.ID, u.ID
 	return o, nil
+}
+
+// useWorking is an order for the edited files of a static site.
+func (o *checkOrder) useWorking() error {
+	if !canWork(o.site) {
+		return agent.Refusal("invalid")
+	}
+	o.rec.Working, o.rec.Origin, o.rec.View.File = true, "zip", editedName
+	return nil
 }
 
 // sameFiles is an order for the files that are online, with all that is known
@@ -585,6 +609,10 @@ func (r *checkRun) run(ctx context.Context) error {
 }
 
 func (r *checkRun) steps(ctx context.Context) error {
+	if r.rec.Working {
+		r.skip("get")
+		return r.takeWorking(ctx)
+	}
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()
 	if r.rec.Again != "" {
@@ -656,7 +684,7 @@ func (r *checkRun) get(ctx context.Context) error {
 			return err
 		}
 		row := commitRow(from.Repository, commit)
-		row.Online = commit.ID == r.site.Active.Tree.Revision
+		row.Online = commit.ID == r.site.Active.Revision()
 		r.rec.Revision, r.rec.View.Commit = commit.ID, &row
 		if err = r.save(); err != nil {
 			return err
@@ -792,6 +820,7 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	r.rec.Size, r.rec.SHA256, r.rec.Example, r.rec.Access = old.Size, old.SHA256, old.Example, old.Access
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
+	v.Public = old.View.Public
 	for _, n := range old.View.Notices {
 		if !slices.Contains([]string{"variables_missing", "styles_missing", "writable_code"}, n.Code) {
 			v.Notices = append(v.Notices, n)
@@ -831,7 +860,7 @@ func (r *checkRun) store(ctx context.Context, publish func(context.Context) (str
 	if r.rec.Files, err = publish(ctx); err != nil {
 		return err
 	}
-	if r.site.ID == "" {
+	if r.site.ID == "" && !r.static() {
 		app, err := tree.Dir(r.m.host.treeRoot(), r.rec.Files)
 		if err != nil {
 			return err

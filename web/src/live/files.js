@@ -16,12 +16,13 @@ export function checkInput(f, upload) {
   const own = f.customFolders || f.customPreset ? { writableFolders: writableRows(f.folders) } : {}
   // A finished build. What nobody chose, the server suggests.
   if (f.type === 5) return { type: 'node', source: 'files', uploadId: upload.id, ...(f.customVersion && { nodeVersion: f.version }), ...ownStart(f), ...own }
-  const zip = f.source === 'files'
+  const zip = f.source === 'files', still = f.type === 2
   // The form for a ZIP has no such field, but keeps what was typed for a repository.
   const folder = zip ? '' : insideProject(f.projectFolder)
   const from = zip ? { source: 'files', uploadId: upload.id }
     : { source: 'git', repository: repositoryName(f.repository), ...(f.branch && { branch: f.branch }) }
   // Without a list the server takes the one that it suggests.
+  if (still) return { type: 'static', ...from, ...(folder && { projectFolder: folder }) }
   return { ...from, ...(folder && { projectFolder: folder }), phpVersion: f.version, ...own }
 }
 // The form says itself what is wrong with another one.

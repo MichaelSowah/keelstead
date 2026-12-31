@@ -39,6 +39,66 @@ func (target SiteManager) withRestore(t *testing.T, src SiteManager, id string, 
 	}
 }
 
+// A stopped static site comes back without a version, as every other type, and
+// the plan says which files must come again.
+func TestRestoreOneStoppedStaticSite(t *testing.T) {
+	src := newStaticCheckLab(t)
+	s, err := src.Create(site.Spec{Type: "static", Domain: "www.example.com", Health: "/"})
+	must(t, err)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0600))
+	c, err := src.Prepare(t.Context(), s.Domain, "static", dir, 0, false)
+	must(t, err)
+	must(t, src.Activate(t.Context(), s.Domain, c.ID, "public", 0))
+	must(t, src.Lifecycle(t.Context(), s.Domain, "stop", 1))
+	r, _, data := openBackup(t, src.SiteManager, src.key, s.Domain)
+	path := filepath.Join(t.TempDir(), "site.tar")
+	must(t, os.WriteFile(path, data, 0600))
+	target := newStaticCheckLab(t)
+	restore := func(confirm string) (ImportPlan, error) {
+		return target.RestoreSite(t.Context(), r.ID, path, "copy.test", confirm, bytes.NewReader(read(t, src.host.key())))
+	}
+	plan, err := restore("")
+	must(t, err)
+	if plan.NoFiles != "the same finished files again with keelstead site deploy --dir" {
+		t.Fatalf("%q", plan.NoFiles)
+	}
+	_, err = restore(plan.Confirmation)
+	must(t, err)
+	back, err := target.recorded("copy.test")
+	must(t, err)
+	if back.Revision != 0 {
+		t.Fatal(back)
+	}
+	// Files that no version names would only be cleaned up again.
+	if _, err = os.Stat(filepath.Join(target.host.publicRoot(), back.ID)); !os.IsNotExist(err) {
+		t.Fatal("published files without a version", err)
+	}
+}
+
+func TestSendAgain(t *testing.T) {
+	still := func(origin, name, revision string) site.Site {
+		s := site.Site{Spec: site.Spec{Type: "static"}, Revision: 1, Stopped: true}
+		s.Active.Static = site.Static{Origin: origin, Name: name, Revision: revision}
+		return s
+	}
+	for want, s := range map[string]site.Site{
+		`the finished files of "docs.zip" again with keelstead site deploy --dir`:                  still("zip", "docs.zip", ""),
+		"the finished files of commit 1234567 of team/docs again with keelstead site deploy --dir": still("github", "team/docs", "1234567890"),
+		"its edited files from the folder static of this archive with keelstead site deploy --dir": still(site.EditedOrigin, "", ""),
+		"the same finished files again with keelstead site deploy --dir":                           still("", "", ""),
+	} {
+		if got := sendAgain(s); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	s := still("zip", "docs.zip", "")
+	if s.Stopped = false; sendAgain(s) != "" {
+		t.Error("a running site keeps its files")
+	}
+}
+
 func TestFreshStaticRestore(t *testing.T) {
 	src, identity := backupFixture(t)
 	ctx := t.Context()

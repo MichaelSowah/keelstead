@@ -49,6 +49,8 @@ type siteDisks struct {
 	pending sync.WaitGroup
 	sftp    sftpState
 	wake    chan struct{} // See wakeSFTP.
+	// followed has the version for which a working copy was looked at last.
+	followed map[string]string
 }
 
 type diskHold struct{ site, reason string }
@@ -729,6 +731,7 @@ func (m SiteManager) serveDisks(ctx context.Context, tick <-chan time.Time) {
 	d.mu.Unlock()
 	defer d.pending.Wait()
 	m.settleDisks(ctx, time.Now())
+	m.followAll(ctx)
 	for n := 1; ; n++ {
 		select {
 		case <-ctx.Done():
@@ -738,6 +741,7 @@ func (m SiteManager) serveDisks(ctx context.Context, tick <-chan time.Time) {
 			if n%60 == 0 {
 				m.settleDisks(ctx, now)
 			}
+			m.followAll(ctx)
 		}
 	}
 }
@@ -765,17 +769,32 @@ func (d *siteDisks) forget(now time.Time) {
 	}
 }
 
-// settleDisks does settleTrash for every site whose files nobody changes.
-func (m SiteManager) settleDisks(ctx context.Context, now time.Time) {
-	var sites []site.Site
-	err := m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
+// changeable are the sites whose files somebody can change here.
+func (m SiteManager) changeable(ctx context.Context) (sites []site.Site, err error) {
+	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		if ready, err := db.ProtectionReady(); err != nil || !ready {
 			return err
 		}
 		all, err := db.Sites()
-		sites = slices.DeleteFunc(all, func(s site.Site) bool { return s.ServerID != h.ID || !s.Container() })
+		sites = slices.DeleteFunc(all, func(s site.Site) bool { return s.ServerID != h.ID || !s.Container() && !canWork(s) })
 		return err
 	})
+	return
+}
+
+// followAll keeps the working copies that nobody changed at the version online.
+func (m SiteManager) followAll(ctx context.Context) {
+	sites, err := m.changeable(ctx)
+	for _, s := range sites {
+		if err == nil && ctx.Err() == nil && canWork(s) {
+			m.followOnce(ctx, s)
+		}
+	}
+}
+
+// settleDisks does settleTrash for every site whose files nobody changes.
+func (m SiteManager) settleDisks(ctx context.Context, now time.Time) {
+	sites, err := m.changeable(ctx)
 	if err != nil {
 		return
 	}

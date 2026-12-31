@@ -283,7 +283,11 @@ func (m SiteManager) freeZip(ctx context.Context, in management.Selection) {
 // verified reads every file again, so that damaged ones are refused before
 // anything happens and not after the backup.
 func (f newFiles) verified(ctx context.Context, m SiteManager) error {
-	if _, err := tree.Verify(ctx, m.host.treeRoot(), f.tree.Files); err != nil {
+	return m.verifiedTree(ctx, f.tree.Files)
+}
+
+func (m SiteManager) verifiedTree(ctx context.Context, files string) error {
+	if _, err := tree.Verify(ctx, m.host.treeRoot(), files); err != nil {
 		return errors.Join(agent.Refusal("prepared_changed"), err)
 	}
 	return nil
@@ -344,7 +348,7 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 	v.Notices = slices.DeleteFunc(v.Notices, func(n management.CheckNotice) bool { return n.Code == "variables_missing" })
 	run.compare(list)
 	if v.Commit != nil {
-		v.Commit.Online = v.Commit.ID == s.Active.Tree.Revision
+		v.Commit.Online = v.Commit.ID == s.Active.Revision()
 	}
 	p.Project = v
 	switch {

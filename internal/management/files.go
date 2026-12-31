@@ -76,6 +76,7 @@ type UploadInput struct {
 // CheckInput asks for a check. A site that exists has its source saved, so only
 // the form for a new site names one here.
 type CheckInput struct {
+	// Source is git, files, online or SourceWorking.
 	Source     string           `json:"source"`
 	Repository string           `json:"repository"`
 	Branch     string           `json:"branch"`
@@ -85,7 +86,8 @@ type CheckInput struct {
 	PHP        string           `json:"phpVersion"`
 	Writable   []WritableFolder `json:"writableFolders"`
 	// Type is only for a new site, and empty for PHP. A Node.js site has its
-	// version and its start command instead of the version of PHP.
+	// version and its start command instead of the version of PHP. A static site
+	// has none of them, and no writable folders.
 	Type  string `json:"type"`
 	Node  string `json:"nodeVersion"`
 	Start string `json:"startCommand"`
@@ -250,9 +252,20 @@ type FileCheck struct {
 	// Folders are those that a new site can write in: all but vendor.
 	Folders *StartFolders `json:"projectFolders,omitempty"`
 	// Directories are the folders that it can serve, "." first.
-	Directories []string      `json:"directories,omitempty"`
-	Refusal     *CheckRefusal `json:"refusal,omitempty"`
-	Changed     string        `json:"changed,omitempty"`
+	Directories []string `json:"directories,omitempty"`
+	// Public are the finished sites among the files, for a static site.
+	Public  []PublicFolder `json:"publicFolders,omitempty"`
+	Refusal *CheckRefusal  `json:"refusal,omitempty"`
+	Changed string         `json:"changed,omitempty"`
+}
+
+// PublicFolder is one of them. SPA is a suggestion, and Digest names the files
+// that visitors would get.
+type PublicFolder struct {
+	Path   string   `json:"path"`
+	HTML   []string `json:"htmlFiles"`
+	SPA    bool     `json:"spa"`
+	Digest string   `json:"digest"`
 }
 
 // ProjectReview is what the review of a deployment says about files. All of it
@@ -361,14 +374,20 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		node = true
 	}
 	// Only the server knows the type of a site that exists.
-	if take("type") && (saved || in.Type != "node" && in.Type != "php") || node && (!saved && in.Type != "node" || f["phpVersion"]) {
+	if take("type") && (saved || in.Type != "node" && in.Type != "php" && in.Type != "static") || node && (!saved && in.Type != "node" || f["phpVersion"]) {
 		return in, "", false
 	}
 	if in.Type == "node" && (in.Source != "files" || f["phpVersion"]) {
 		return in, "", false // A repository has no finished build.
 	}
-	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" {
+	if in.Type == "static" && (f["phpVersion"] || f["writableFolders"]) {
 		return in, "", false
+	}
+	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" && in.Source != SourceWorking {
+		return in, "", false
+	}
+	if in.Source == SourceWorking {
+		return in, "", saved && len(f) == 0
 	}
 	if in.Source == "online" {
 		// The files of the version that is online, for another PHP image.

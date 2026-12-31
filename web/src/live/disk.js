@@ -3,7 +3,7 @@
 // so a file has another one after it was moved or renamed.
 import { h, reactive, watch } from 'vue'
 import { Failure } from '../api'
-import { diskPage, diskPlaces, diskProblem, diskTasks, diskTrash, validItem } from '../disk'
+import { diskPage, diskPlaces, diskProblem, diskTasks, diskTrash, validItem, workingView } from '../disk'
 import { sleep } from './updates.js'
 
 const page = 'Files & SSH'
@@ -12,9 +12,9 @@ const most = 500 // One request names no more.
 const parts = (list) => Array.from({ length: Math.ceil(list.length / most) }, (_, i) => list.slice(i * most, i * most + most))
 const count = (n, one) => n + ' ' + one + (n === 1 ? '' : 's')
 
-export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon }) {
+export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon, publish }) {
   const blank = () => ({
-    site: '', ready: false, reading: false, readError: '', failed: '', busy: '', upgrade: '', image: false, uploadsOff: false, maxFile: 0, maxText: 0, pieceSize: 0, readSize: 0,
+    site: '', ready: false, reading: false, readError: '', failed: '', busy: '', upgrade: '', image: false, uploadsOff: false, editable: false, working: null, starting: false, maxFile: 0, maxText: 0, pieceSize: 0, readSize: 0,
     places: [], known: {}, kids: {}, items: [], next: null, cut: false, stars: [], tasks: []
   })
   const m = reactive(blank())
@@ -139,6 +139,30 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
     }
   }
   const refresh = () => load()
+  // How the working copy compares with the version online. The server reads all
+  // its files for that, so this asks after a change and not with every folder.
+  let comparing, again
+  async function compare() {
+    if (!m.editable || !m.places.some((p) => p.kind === 'working')) return void (m.working = null)
+    if (comparing === m.site) return void (again = true)
+    const site = comparing = m.site
+    try {
+      do {
+        again = false
+        const x = workingView(await ask('working'))
+        if (s.login || m.site !== site) return
+        m.working = x
+      } while (again)
+    } catch (e) { still(site, (e) => { if (e?.name !== 'AbortError') m.working = { state: '', changed: false, text: '', problem: 'Could not compare the working copy. ' + diskProblem(e) } })(e) } finally { if (comparing === site) comparing = undefined }
+  }
+
+  // Somebody can come back from an SFTP program that changed the copy.
+  globalThis.addEventListener?.('focus', () => {
+    if (!here() || !m.ready || !m.editable) return
+    // The first account also makes the copy.
+    if (openFile.value || modal.value) void compare()
+    else void enter(m.site)
+  })
 
   // The folders of a site, once when the page opens and again after a while.
   async function start(site) {
@@ -163,6 +187,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   }
   async function enter(site) {
     if (!await start(site) || !here(site)) return
+    void compare()
     await load()
     void follow()
   }
@@ -206,6 +231,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   function ended(t) {
     delete m.kids[t.folder]
     if (!here()) return
+    void compare()
     const idle = !modal.value && !openFile.value && !editing.value && !fsUI.checked.length && !fsUI.query && !fsUI.picking
     if (t.state === 'done' && idle && started[t.id] === fsUI.dir && t.folder !== fsUI.dir) fm.visit(t.folder)
     else void refresh()
@@ -253,6 +279,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
     for (const id of folders) delete m.kids[id]
     for (const id of folders) if (id !== fsUI.dir && fsUI.expanded.includes(id)) void branch(id)
     if (text) note(text)
+    void compare()
     await refresh()
   }
 
@@ -342,12 +369,44 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   const windows = (text) => /\r\n/.test(text) && !/(^|[^\r])\n/.test(text)
   const lines = (text) => windows(text) ? text.replace(/\r\n/g, '\n') : text
 
+  // The page with the copy as its folder.
+  async function openCopy(site) {
+    const x = diskPlaces(await ask('places'))
+    if (s.login || m.site !== site) return
+    Object.assign(m, x, { kids: {} })
+    for (const p of x.places) m.known[p.id] = { ...p, kind: 'folder', place: p.id, parent: '' }
+    const copy = x.places.find((p) => p.kind === 'working')
+    if (copy && here(site)) fm.visit(copy.id)
+  }
   const fm = reactive({
     get items() { return m.items },
     get loading() { return !m.readError && (!m.ready || m.reading) },
     get error() { return m.readError || m.failed },
     get busy() { return m.upgrade ? 'Run ' + m.upgrade + ' on the server to change files here.' : m.busy },
     get image() { return m.image },
+    // A static site. Its files change in a copy that visitors do not see.
+    get editable() { return m.editable },
+    get working() { return m.places.some((p) => p.kind === 'working') ? m.working || { state: '', changed: false, text: 'Comparing with the version online…', problem: '' } : null },
+    get starting() { return m.starting },
+    startEditing: run(async () => {
+      if (m.starting) return
+      const site = m.site
+      m.starting = true
+      try {
+        const x = workingView(await ask('edit'))
+        if (m.site === site) m.working = x
+        await openCopy(site)
+      } finally { if (m.site === site) m.starting = false }
+    }),
+    discardEdits() {
+      confirm('Discard unpublished changes?', 'The working copy gets the files of the version online again. Your changes since then are lost.', 'Discard changes', run(async () => {
+        const site = m.site, x = workingView(await ask('reset'))
+        if (m.site === site) m.working = x
+        await openCopy(site)
+        note('Changes discarded')
+      }), { danger: true })
+    },
+    publishEdits() { if (curr.value?.id === m.site) publish(curr.value) },
     get uploadsOff() { return m.uploadsOff },
     get transfers() {
       return [...jobs.filter((j) => j.site === m.site), ...m.tasks.filter((t) => !own(t)).map((t) => ({
@@ -532,6 +591,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
           }
           j.progress = 100
           j.state = 'Done'
+          if (here(site)) void compare()
           if (here(site) && fsUI.dir === to) void refresh()
         }
         queue = queue.then(sendIt).catch((e) => { j.state = signal.aborted ? 'Cancelled' : diskProblem(e) })

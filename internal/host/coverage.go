@@ -30,6 +30,9 @@ func (l layout) coverageTarget(ctx context.Context, db *inventory.Store, env bac
 		if s.Direct() {
 			p.Static = make(inventory.StaticIndexes)
 			for _, rev := range env.Revisions {
+				if env.WithoutFiles(s.Bundle(rev.Release)) {
+					continue
+				}
 				if p.Static.Add(s.Spec, rev.Release) != nil {
 					t.Incomplete = true
 				}

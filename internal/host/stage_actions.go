@@ -335,8 +335,14 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
+	if prod.Type == "static" {
+		p.CurrentStatic, p.Static = staticAnswers(prod, prod.Active), staticAnswers(prod, plan.Target)
+	}
 	p.InternalConfirmation = plan.Confirmation
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
+		return p, e
+	}
+	if e = losesFiles(ctx, db, prod, plan.Target, &p); e != nil {
 		return p, e
 	}
 	at := st.Active

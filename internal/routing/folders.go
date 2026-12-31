@@ -214,28 +214,43 @@ func (c Caddy) staleRoot(dir string, depth int) error {
 	return nil
 }
 
-// folderStep returns the state between two configurations when a live site
-// gets its first folder: the new rules with every current target. Moving the
-// marker first would let the old rules publish the whole new bundle.
-func folderStep(from, to Config) (Config, bool) {
+// markerStep returns the state between two configurations when a live site
+// gets its first folder or its first choices: the new rules with every current
+// target. Moving the marker first would let the old rules publish the whole new
+// bundle, or answer without the choices.
+func markerStep(from, to Config) (Config, bool) {
 	step := to
 	step.Targets, step.pins = from.Targets, from.pins
-	step.roots = maps.Clone(from.roots)
+	step.roots, step.choices = map[string]folderRoot{}, map[string]choiceMarker{}
+	maps.Copy(step.roots, from.roots)
+	maps.Copy(step.choices, from.choices)
 	needed := false
-	for domain, r := range to.roots {
+	// A host restore loads rules for releases that do not move.
+	moving := func(domain string) (int64, bool) {
 		current := from.Targets[domain]
-		if _, ok := from.roots[domain]; ok || current == "" || current == to.Targets[domain] {
-			continue // A host restore loads rules for releases that do not move.
+		if current == "" || current == to.Targets[domain] {
+			return 0, false
 		}
 		revision, err := strconv.ParseInt(markerRevision(current), 10, 64)
-		if err != nil {
+		return revision, err == nil
+	}
+	for domain, r := range to.roots {
+		if _, ok := from.roots[domain]; ok {
 			continue
 		}
-		if step.roots == nil {
-			step.roots = map[string]folderRoot{}
+		if revision, ok := moving(domain); ok {
+			step.roots[domain] = folderRoot{r.site, domain, revision, "", "", true}
+			needed = true
 		}
-		step.roots[domain] = folderRoot{r.site, domain, revision, "", "", true}
-		needed = true
+	}
+	for domain, m := range to.choices {
+		if _, ok := from.choices[domain]; ok {
+			continue
+		}
+		if revision, ok := moving(domain); ok {
+			step.choices[domain] = choiceMarker{m.site, domain, revision, m.before, m.before, true}
+			needed = true
+		}
 	}
 	return step, needed
 }

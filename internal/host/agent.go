@@ -649,6 +649,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 	case "publish":
 		err = m.PutOnline(ctx, r.Domain, r.Selection.Address, r.ExpectedRevision)
 	case "runtime":
+		if v := r.Selection.Static; v != nil {
+			err = m.ChangeStatic(ctx, r.Domain, *v, r.ExpectedRevision)
+			break
+		}
 		if v := r.Selection.PHP; v != nil {
 			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
 			break
@@ -672,6 +676,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				var out Prepared
 				out, err = m.PrepareRelease(ctx, r.Domain, DirectRelease{Kind: s.Type, Input: r.Selection.Origin, Health: r.Selection.Health, Expected: r.ExpectedRevision})
 				c = out.Candidate
+			} else if s.Type == "static" {
+				c, err = m.launchStatic(ctx, r.Domain, *r.Selection, r.ExpectedRevision)
 			} else if r.Selection.Prepared != "" {
 				c, err = m.launchStaged(ctx, r.Domain, *r.Selection, r.ExpectedRevision)
 			} else if r.Operation == "stage-launch" && s.Revision == 0 {

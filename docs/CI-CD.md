@@ -29,7 +29,7 @@ For PHP, provide `public/index.php`, `composer.json`, `composer.lock` and a Comp
 
 ## Set up CI in the dashboard
 
-**New in v0.4.6.** This needs [inventory schema 34](CLI.md#inventory-schema-34). It works for every site that runs a container and is online, also a private one. A new site's first version you put online yourself, because a CI key never decides who can see a site.
+**New in v0.4.6.** This needs [inventory schema 34](CLI.md#inventory-schema-34). It works for every site that runs a container and is online, also a private one, and since v0.5.2 for [static sites](#a-static-site). A new site's first version you put online yourself, because a CI key never decides who can see a site.
 
 Open the site, then **Deployments → Set up CI**. The page has a list of keys, the values for GitHub, and a ready workflow for this site. **Server → Settings → CI access** lists the keys of all sites. You can stop them there too.
 
@@ -93,7 +93,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | Where | Reason | Sentence | Command |
 |---|---|---|---|
 | The page | `upgrade_needed` | Keys in the dashboard need a newer inventory. | The one in `upgradeCommand` |
-| The page | `static`, `proxy` | CI deploys an image, and this site has none. | None |
+| The page | `proxy` | CI deploys files or an image, and this site has none. | None |
 | The page | `not_online` | Put the first version online yourself. A key never decides who sees a site. | None. Use **Put online** or **Deploy**. |
 | The page | `site_stopped` | Start the site first. | `keelstead site start DOMAIN` |
 | `ssh` | `root_login` | Root cannot log in with a key on this server, or not run this program with one. | `sshd -T -C user=root,host=x,addr=203.0.113.1` shows the settings |
@@ -113,7 +113,7 @@ One table for every reason. DOMAIN is the main name of the site. The page never 
 | An answer | `too_many_waiting`, `too_many_keys` | 5 keys wait, or 10 are active. Discard or stop one. | None |
 | An answer | `invalid` with the field `name`, `publicKey` or `host` | Check this field. | None |
 | An answer | `unavailable`, or none at all | The page says that it could not confirm the change, and reads again what is saved, because the server can fail after it saved a change. After **Make key**, press it again: the same key is sent, and Keelstead adds it only once. Before **Allow again** or the switch sends anything, the sentence is: The change was not made. | `keelstead doctor` |
-| The workflow | `project_folder` in `workflowReason` | The name of the project folder has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
+| The workflow | `project_folder` in `workflowReason` | The name of the project folder, or of the public folder of a static site, has characters that a workflow cannot use safely. Use only letters, numbers, `.`, `_`, `-` and `/`. | None |
 | The workflow | `branch_name` in `workflowReason` | The name of the saved branch has characters that a workflow cannot use safely. Save another branch for this site, or remove its repository. Then the default branch deploys. | None |
 | The workflow | `pack_names` in `workflowReason` | The version online has too many files at its top, or names that a workflow cannot use safely. Put them in folders and deploy it once from the dashboard. | None |
 | The workflow | `node_version` in `workflowReason` | This release of Keelstead has no build image for the Node.js version of the site. Choose a newer Node.js in Settings. | None |
@@ -174,6 +174,23 @@ A path that the build does not have stops the workflow and is named. The cache o
 **Variables for the build** go into `BUILD_ENV`, such as `NEXT_PUBLIC_API_URL=https://api.example.com`. Next.js writes these into the files for the browser, so the ones on the Environment page come too late. **Everybody who can read the repository sees them.** Do not put a secret there.
 
 `APP_DIR` is the folder with `package.json`. In a repository with several projects, keep it at the folder with the lock file, let `build` build the right one, and write the paths in `PACK` from there, such as `apps/web/.next/standalone/`.
+
+### A static site
+
+**New in v0.5.2.** This needs [inventory schema 37](CLI.md#inventory-schema-37). The page of such a site also has `kind` `files`, and its own workflow. The environment, the values, the branch and the file name are those of [PHP files](#a-site-from-php-files).
+
+On every push to the branch it does this:
+
+1. **Installs, builds and tests** the project as for [Node.js](#a-site-from-a-nodejs-build), if `package.json` has a script `build`. If not, nothing is installed and the files go as they are. Another tool, such as Hugo, can build in its place: change that step so that it leaves the finished site in `OUTPUT_DIR`.
+2. **Packs what is in the folder `OUTPUT_DIR`** and sends it. The folder needs an `index.html`, otherwise the workflow stops. The page fills in the public folder of the newest version that did not come from CI, in `outputFolder`. After a version from the terminal without a folder it is `dist`.
+
+**Visitors can read everything that is sent.** `OUTPUT_DIR: '.'` sends the whole project folder, which fits a site without a build. Hidden files stay out on the server, except the folder `.well-known`.
+
+**A static site has no variables on the server.** Addresses that the browser needs belong into the build, in `BUILD_ENV`, such as `VITE_API_URL=https://api.example.com`. Everybody can read them, so do not put a secret there.
+
+**The archive is the finished site itself,** with `index.html` at its top. Keelstead refuses one without it as `static_project`, and one with a program or a link as `static_program` or `static_link`. CI hears `archive_refused`, and the page shows the exact reason with the file.
+
+The index file and the single-page choice stay as they are online. If the new files have no page with the chosen name, `index.html` is used. A `404.html` in the new files becomes the page for missing addresses, unless you turned that off or the site is a single-page application. Only the two newest different versions keep their files, see **Old files** in [Deployment](DEPLOYMENT.md). CI runs no commands for a static site, so there is no switch for them.
 
 ### Commands that change data
 
@@ -304,7 +321,7 @@ The server accepts only `status`, `deploy REVISION IMAGE` and, from v0.4.6, `dep
 
 ### Files over SSH
 
-For a site from PHP files, the archive follows on standard input.
+For a site from PHP files, a Node.js build or static files, the archive follows on standard input.
 
 ```bash
 ssh -T keelstead-deploy "deploy-files 7 $(git rev-parse HEAD) $(wc -c < release.zip | tr -d ' ') $(sha256sum release.zip | cut -d ' ' -f 1)" < release.zip

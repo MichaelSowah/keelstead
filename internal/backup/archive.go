@@ -65,6 +65,31 @@ type Environment struct {
 	// Named is there if the archive lacks some of the uploads, or has them only
 	// as they were while they changed. It has no path.
 	Named *KeptFolder `json:",omitempty"`
+	// Removed names the files of earlier static versions that Keelstead removed
+	// on purpose, in order. Any other version without its files is an error.
+	Removed []string `json:",omitempty"`
+}
+
+// WithoutFiles reports whether the files of a version were removed on purpose.
+func (e Environment) WithoutFiles(digest string) bool { return slices.Contains(e.Removed, digest) }
+
+// checkRemoved accepts only the files of earlier versions, and only if they are
+// not in the archive after all.
+func (e Environment) checkRemoved(schema int, seen map[string]bool) error {
+	if len(e.Removed) == 0 {
+		return nil
+	}
+	history := map[string]bool{}
+	for _, r := range e.Revisions {
+		history[r.Release.Digest] = true
+	}
+	for i, digest := range e.Removed {
+		if schema < inventory.StaticFilesSchemaVersion || e.Site.Type != "static" || !history[digest] || digest == e.Site.Active.Digest ||
+			i > 0 && e.Removed[i-1] >= digest || seen["sites/"+e.Site.ID+"/static/"+digest] || seen["sites/"+e.Site.ID+"/static/"+digest+"/manifest.json"] {
+			return errors.New("invalid list of removed files")
+		}
+	}
+	return nil
 }
 
 // DatabaseCopy describes one database in an archive. Each is consistent by
@@ -413,12 +438,15 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 					}
 					delete(nodeRecords, prefix+"node.json")
 				}
+				if err := env.checkRemoved(m.Schema, seen); err != nil {
+					return m, err
+				}
 				for i, r := range env.Revisions {
 					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") {
 						return m, errors.New("backup runtime and site type disagree")
 					}
 					digest := s.Bundle(r.Release)
-					if int64(i+1) != r.Number || digest != "" && !seen[prefix+"static/"+digest+"/manifest.json"] {
+					if int64(i+1) != r.Number || digest != "" && !env.WithoutFiles(digest) && !seen[prefix+"static/"+digest+"/manifest.json"] {
 						return m, errors.New("incomplete release history")
 					}
 				}

@@ -294,7 +294,7 @@ func (m SiteManager) pushesImage(ctx context.Context, g Grant, image string, exp
 			return err
 		}
 		// What it refuses is refused in the usual order.
-		if g.check(s) != nil || s.Revision == 0 || s.Active.FromFiles() {
+		if g.check(s) != nil || s.Revision == 0 || onlyFiles(s) {
 			return nil
 		}
 		if job, err = db.CICommands(s.ID); err != nil || !job {

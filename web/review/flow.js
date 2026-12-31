@@ -1,6 +1,8 @@
+import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
 import {preparation} from './projects.js'
+import { followWorking, publishWorking } from './workingCopy.js'
 import {setupOperations,domains} from './operations.js'
 import {execution,inspect,commandSteps,runCommand} from './commands.js'
 import { dataMessages } from '../src/dataMessages.ts'
@@ -44,8 +46,8 @@ function buildSite(f) {
     a.domains = [{ Domain: a.name, Issuer: '—', Expires: '—', Status: 'Private preview' }]
   }
   a.sourceKind = f.source
-  if([0,5].includes(f.type)&&f.source!=='image'){
-    a.initialSource={...(f.type===5?{type:5,startCommand:f.startCommand,pack:f.checked.pack}:{}),source:f.source,repository:f.repository,branch:f.branch,projectFolder:f.projectFolder}
+  if([0,2,5].includes(f.type)&&f.source!=='image'){
+    a.initialSource={type:f.type,...(f.type===5?{startCommand:f.startCommand,pack:f.checked.pack}:{}),source:f.source,repository:f.repository,branch:f.branch,projectFolder:f.projectFolder}
     a.initialFolders=f.folders
     a.initialCommit=f.checked?.commit
     a.initialFile=f.checked?.file
@@ -69,6 +71,7 @@ function buildSite(f) {
   if (f.type === 4) a.settings.Upstream = new URL(f.upstream).origin
   else a.settings['Root directory'] = f.root
   if (f.type === 2) {
+    a.staticConfig=staticVersion(f,f.checked)
     a.settings['SPA fallback'] = f.spa ? 'Enabled' : 'Disabled'
     a.settings.Bundle = a.settings.Source
   }
@@ -164,8 +167,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       delete flow.form.commandSet
       for(const key of ['customPreset','customVersion','customFolders','customCommands','customRoot'])flow.form[key]=false
     }
-    if([0,5].includes(flow.form.type)&&!flow.project){
-      Object.assign(flow.form,{version:flow.form.type===5?version||'26':'8.5',repository:'',branch:'',projectFolder:'',folders:[]})
+    if([0,2,5].includes(flow.form.type)&&!flow.project){
+      Object.assign(flow.form,{version:flow.form.type===5?version||'26':flow.form.type===2?'Caddy':'8.5',repository:'',branch:'',projectFolder:'',folders:[]})
       flow.project=preparation(s,flow.form)
     }
     flow.error = ''
@@ -181,7 +184,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function submit({password,prepared}={}) {
     if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
-    if([0,5].includes(f.type)&&f.source!=='image'){
+    if([0,2,5].includes(f.type)&&f.source!=='image'){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
     }
@@ -210,7 +213,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (f.source === 'git') steps.push(['Getting your code', sourceName(f) + ' · ' + (f.branch||'Default branch')])
     if (f.source === 'files') steps.push(['Reading your files', f.file])
     if (f.source === 'image') steps.push(['Getting your image', f.image])
-    if(f.type===5 && f.source==='files') steps.push(['Preparing the build',f.startCommand])
+    if(f.type===2) steps.push(['Checking the public folder',f.root])
+    else if(f.type===5 && f.source==='files') steps.push(['Preparing the build',f.startCommand])
     else if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
     if (a.db.length)
       steps.push([
@@ -253,7 +257,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       : 'Resolve the stopped update before rolling back.'
   }
 
-  function update(a,release) {
+  function update(a,release,working) {
     setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
@@ -289,7 +293,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     }
     if(a.project){
       const f=reactive({...a.project,type:a.type,file:'',version:a.version})
-      if(release?.file)f.source='files'
+      if(a.type===2) Object.assign(f,{root:'',spa:a.staticConfig.spa})
+      if(working)Object.assign(f,{source:'working',file:'Edited files'})
+      else if(release?.file)f.source='files'
       else if(release?.commit)f.source='git'
       if(a.type===5) flow.plan.approveStart=({password})=>{
         if(!password || password==='wrong'){flow.plan.error='The password is not correct.';return false}
@@ -297,6 +303,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       }
       flow.plan.kind=f.source
       flow.plan.project=preparation(s,f,a)
+      if(working)flow.plan.project.check()
       if(release?.commit && !release.file){
         f.commit=release.commit.id
         const m=flow.plan.project
@@ -423,15 +430,21 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
+        if(a.type===2 && r.project) {
+          a.staticConfig=staticVersion(r.project.form,r.project.result,a.staticConfig)
+          for(const old of removingVersions(a.releases,a.staticConfig.digest)) old.kept=false
+        }
         if(a.type===5 && r.project) Object.assign(a.project,{startCommand:r.project.form.startCommand,pack:r.project.result.pack})
         applyRuntime(a,r.serving)
+        const edited=r.project?.form.source==='working'
+        followWorking(a,()=>{if(edited)publishWorking(a)})
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
         if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
         if(r.project){
           const result=r.project.result
-          Object.assign(a.releases[0],{file:result.file,commit:result.commit})
+          Object.assign(a.releases[0],edited?{edited:result.file,file:undefined,commit:undefined}:{file:result.file,commit:result.commit})
           const kept=new Set()
-          for(const v of a.releases){kept.add(v.file||v.commit?.id);if(kept.size>2)v.kept=false}
+          if(a.type!==2)for(const v of a.releases){kept.add(v.file||v.commit?.id);if(kept.size>2)v.kept=false}
         }
         a.updated = true
       }

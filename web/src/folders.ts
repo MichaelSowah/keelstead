@@ -94,7 +94,7 @@ interface FolderPlan {
   targetServed?: ServedFiles
   reload?: boolean
   startChange?: unknown
-  targetCode?: { startCommand?: string }
+  targetCode?: { startCommand?: string; publicFolder?: string }
 }
 // The folder part of a deployment, promotion or rollback review.
 export function folderReview(p: FolderPlan, type: string, action: string, staging: boolean) {
@@ -110,7 +110,8 @@ export function folderReview(p: FolderPlan, type: string, action: string, stagin
     releaseFolder(at || (type === 'node' && (p.startChange || p.targetCode?.startCommand) ? '.' : ''), files, type)
   const next = name(folder, served)
   // Before the first version there is nothing to compare with.
-  change('Folder', p.revision === 0 ? next : name(p.currentFolder, p.currentServed), next)
+  // The review names the public folder of a static site by itself.
+  if (type !== 'static' || !p.targetCode?.publicFolder) change('Folder', p.revision === 0 ? next : name(p.currentFolder, p.currentServed), next)
   if (served || p.currentServed)
     change('Files served first', p.currentServed ? filesText(p.currentServed) : 'None', served ? filesText(served) : 'None')
   if (action.endsWith('discard')) return { facts, warnings }

@@ -24,6 +24,20 @@ var lifetimes = map[string]int{"hour": 3600, "day": 86400, "week": 7 * 86400, "m
 // it is written.
 const keepHeader = "X-Keelstead-No-Store"
 
+// askLines makes a browser ask for every file of a static site before it shows
+// it again. Without a rule it guesses from the age of a page and can show the
+// old one for days, with scripts that the new version no longer has. The answer
+// to an unchanged file is empty. The line stands outside every other one about
+// this header, so it only counts where nothing else does. An answer that a file
+// is unchanged stays without it, or the browser would forget a longer lifetime.
+// Versions from before the choices keep the rules that are loaded.
+func askLines(s site.Site) []string {
+	if s.Type != "static" || !s.HasChoices() || s.Isolated() {
+		return nil
+	}
+	return []string{"header {", `    ?Cache-Control "no-cache"`, "    match status 200", "}"}
+}
+
 // cacheLines tells browsers and Cloudflare how long to keep an answer. Files get
 // a lifetime only if the application says nothing itself, sends no cookie and
 // the answer is complete. On a site with a login only the visitor's own browser

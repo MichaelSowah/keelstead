@@ -130,6 +130,10 @@ type Selection struct {
 	Grace  int    `json:"graceSeconds,omitempty"`
 	// All settings of PHP. They restart the site and come alone.
 	PHP *site.PHPSettings `json:"php,omitempty"`
+	// SPA comes with Folder and Prepared for the next version of a static site.
+	// Static has all choices for the files that are online, and comes alone.
+	SPA    *bool          `json:"spa,omitempty"`
+	Static *StaticAnswers `json:"static,omitempty"`
 	// The rules on visitors to save. Passwords are only in the body of a review,
 	// and Logins, their hashes, only in the review and sealed in the queue payload.
 	Protection *Protection       `json:"protection,omitempty"`
@@ -312,6 +316,14 @@ type DeploymentPlan struct {
 	// together afterwards. FreeMemory is what the server has now.
 	MemorySum  int64  `json:"memorySumMiB,omitempty"`
 	FreeMemory *int64 `json:"freeMemoryMiB,omitempty"`
+
+	// CurrentStatic is how the version of a static site online answers, and
+	// Static how the next one does.
+	CurrentStatic *StaticAnswers `json:"currentStatic,omitempty"`
+	Static        *StaticAnswers `json:"static,omitempty"`
+	// RemovesFiles are the versions that lose their files afterwards. Going back
+	// to one of them then needs its files again.
+	RemovesFiles []RemovedVersion `json:"removesFiles,omitempty"`
 
 	// Present in every review that starts, publishes or drops a release.
 	CurrentFolder *string `json:"currentFolder,omitempty"`
@@ -887,6 +899,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			ok = selectedPHP(raw, &in.Selection) && take("restart") && in.Restart
 			break
 		}
+		if take("static") {
+			ok = selectedStatic(raw, &in.Selection)
+			break
+		}
 		ok = answers()
 		if take("memoryMiB") {
 			ok = ok && in.Memory >= 128 && in.Memory <= 65536
@@ -909,7 +925,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			}
 			ok = answers() && ok
 		} else if stage && take("preparedId") {
-			ok = backup.ValidID(in.Prepared) && answers()
+			ok = backup.ValidID(in.Prepared)
+			if f["folder"] || f["spa"] {
+				ok = ok && folder() && *in.Folder != "" && take("spa")
+			}
+			ok = answers() && ok
 		} else {
 			_, err := site.OriginURL(in.Origin)
 			ok = take("origin") && err == nil && answers() && in.Port == 0
@@ -917,6 +937,9 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 	case "update":
 		if take("preparedId") {
 			ok = backup.ValidID(in.Prepared)
+			if f["folder"] || f["spa"] {
+				ok = ok && folder() && *in.Folder != "" && take("spa")
+			}
 		} else {
 			ok = take("digest") && strings.HasPrefix(in.Digest, "sha256:") && PlanHash.MatchString(strings.TrimPrefix(in.Digest, "sha256:"))
 		}
