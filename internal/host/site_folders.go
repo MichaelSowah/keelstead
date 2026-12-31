@@ -64,7 +64,7 @@ func (m SiteManager) checkFolders(s site.Site, list []inventory.SiteFolder) (row
 		}
 		folders = append(folders, f.Folder)
 	}
-	if err = s.Active.TakesFolders(folders); err != nil {
+	if err = s.TakesFolders(folders); err != nil {
 		return nil, err
 	}
 	files, err := m.activeFiles(s)
@@ -115,7 +115,7 @@ func (m SiteManager) foldersPlan(_ context.Context, db *inventory.Store, s site.
 	if in.Folders == nil {
 		return p, agent.Refusal("invalid")
 	}
-	if err := db.CanSaveFiles(s); err != nil {
+	if err := db.CanSaveFolders(s); err != nil {
 		return p, folderRefusal(err)
 	}
 	list := siteFolders(in.Folders)
@@ -169,7 +169,7 @@ func (m SiteManager) folderNeeded(ctx context.Context, db *inventory.Store, s si
 		return false, err
 	}
 	for _, c := range versions {
-		if !c.FromFiles() {
+		if !c.HasContents() {
 			continue
 		}
 		list, err := c.WritableFolders()
@@ -365,7 +365,7 @@ func (m SiteManager) ManagementFolders(ctx context.Context, id string) (out mana
 			return agent.Refusal("invalid")
 		}
 		var e error
-		if e = db.CanSaveFiles(s); e != nil {
+		if e = db.CanSaveFolders(s); e != nil {
 			var code site.FilesError
 			if !errors.As(e, &code) {
 				return e

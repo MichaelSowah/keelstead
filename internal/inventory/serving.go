@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -297,6 +298,25 @@ func ReadinessFailure(status int) string {
 		return readinessFailure
 	}
 	return fmt.Sprintf(readinessFailure+": HTTP %d", status)
+}
+
+const pathFailure = "folder needed"
+
+// PathFailure is the record of a version that failed because of one folder. The
+// path can be empty.
+func PathFailure(code, path string) string { return pathFailure + " (" + code + "): " + path }
+
+// FailedPath is that folder for the last version of a request, or empty.
+func (s *Store) FailedPath(id string) (path string, err error) {
+	var text string
+	err = s.db.QueryRow(`SELECT COALESCE(c.failure,'') FROM candidates c JOIN jobs j ON j.id=c.job_id WHERE j.request_id=? ORDER BY j.rowid DESC LIMIT 1`, id).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if _, rest, found := strings.Cut(text, pathFailure+" ("); found {
+		_, path, _ = strings.Cut(rest, "): ")
+	}
+	return path, err
 }
 
 // SaveFailure notes why a version that waits is about to be removed.

@@ -168,6 +168,16 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	if p.Running, p.Next, p.RanWith, e = takesOver(db, s, previous); e != nil {
 		return p, e
 	}
+	if previous.Listed() || s.Active.Listed() {
+		p.Interrupts, p.StartChange = interrupts(s, previous), startChange(s.Active, previous)
+		if previous.Listed() {
+			folders, e := previous.WritableFolders()
+			if e != nil {
+				return p, e
+			}
+			p.Kept = paths(folders)
+		}
+	}
 	if p.PHP, e = phpReview(s, previous, s.MemoryLimit()); e != nil {
 		return p, e
 	}

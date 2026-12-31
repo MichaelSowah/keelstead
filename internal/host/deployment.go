@@ -154,6 +154,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return m.continueReview(ctx, db, s, b, in)
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	p.Interrupts = restarts(op, in) && interrupts(s, s.Active)
 	if management.ExpiryAction(op) {
 		prod, pair, e := stagePair(ctx, db, s, "stage-retire")
 		if e != nil {
@@ -203,6 +204,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.SaveFolders {
 		return m.foldersPlan(ctx, db, s, b, p, in)
+	}
+	if op == management.SaveOverlap {
+		return overlapPlan(s, b, p, in)
 	}
 	if op == management.DeleteFolder {
 		return m.deleteFolderPlan(ctx, db, s, b, p, in)
@@ -396,6 +400,17 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			p.StartChange = startChange(owner.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 			_, in.Digest, _ = strings.Cut(next.Image, "@")
+		} else if s.Container() {
+			next.Image = s.Repository + "@" + in.Digest
+			if e := m.nextImage(db, s, owner, &next, &p); e != nil {
+				return p, e
+			}
+			if e := canWait(ctx, s, next); e != nil && !stage {
+				return p, e
+			}
+			if e := reviewOneGo(db, s, next, &p); e != nil {
+				return p, e
+			}
 		}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
@@ -459,6 +474,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		if e := updateReview(s, image); e != nil {
 			return p, e
+		}
+		if in.Prepared == "" {
+			next.Image = image
+			if e := m.nextImage(db, s, s, &next, &p); e != nil {
+				return p, e
+			}
 		}
 		if in.Backup || in.Migrate {
 			if e := wholeDatabases(s); e != nil {
@@ -553,6 +574,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		p.StartChange = startChange(s.Active, next.Candidate)
+		if e := reviewOneGo(db, s, next.Candidate, &p); e != nil {
+			return p, e
+		}
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {

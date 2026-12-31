@@ -536,6 +536,7 @@ var AuditEvents = map[string]bool{
 	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
 	"folders-save.accepted": true, "folders-save.transition": true,
 	"folder-delete.accepted": true, "folder-delete.transition": true,
+	"overlap-save.accepted": true, "overlap-save.transition": true,
 	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
 	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
 	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,

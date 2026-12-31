@@ -111,13 +111,12 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	if err != nil || v < FilesSchemaVersion {
 		return err
 	}
-	if item.Type == "docker" {
-		if v < AppsSchemaVersion {
-			return nil
+	if item.Type == "docker" && v >= AppsSchemaVersion {
+		if err = s.loadImage(item, c); err != nil {
+			return err
 		}
-		return s.loadImage(item, c)
 	}
-	t := &c.Tree
+	t := &c.Tree // Without a row it stays as it is.
 	err = s.db.QueryRow("SELECT files,folders,commands,origin,revision,name,key,contents FROM release_files WHERE job_id=?", c.ID).
 		Scan(&t.Files, &t.Folders, &t.Commands, &t.Origin, &t.Revision, &t.Name, &t.Key, &t.Contents)
 	if errors.Is(err, sql.ErrNoRows) {

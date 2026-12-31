@@ -545,7 +545,7 @@ func deploymentRefusal(err error) agent.Result {
 	}
 	var code agent.Refusal
 	if errors.As(err, &code) {
-		if site.FolderCode(string(code)) {
+		if site.FolderCode(string(code)) || management.ImageResult(string(code)) {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 		switch code {
@@ -581,6 +581,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.saveCommands(ctx, r)
 	case management.SaveFolders:
 		err = m.saveFolders(ctx, r)
+	case management.SaveOverlap:
+		err = m.saveOverlap(ctx, r)
 	case management.SaveSource:
 		err = m.saveSource(ctx, r)
 	case management.SaveCron, management.RemoveCron, management.PauseCron, management.ResumeCron:
@@ -657,6 +659,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
 			break
 		}
+		if v := r.Selection.Start; v != nil {
+			err = m.ChangeStart(ctx, r.Domain, *v, r.ExpectedRevision)
+			break
+		}
 		err = m.ChangeRuntime(ctx, r.Domain, r.Selection.Serving(), r.Selection.Restart, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
@@ -687,6 +693,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				} else {
 					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
 				}
+			} else if r.Operation == "stage-launch" {
+				c, err = m.launchOnline(ctx, db, r, func(ctx context.Context) (site.Candidate, error) {
+					return m.LaunchServing(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.Selection.Answers(), r.ExpectedRevision)
+				})
 			} else {
 				c, err = m.LaunchServing(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.Selection.Answers(), r.ExpectedRevision)
 			}
@@ -695,8 +705,11 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 	case "root":
-		var c Prepared
-		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
+		var c site.Candidate
+		if c, err = m.launchOnline(ctx, db, r, func(ctx context.Context) (site.Candidate, error) {
+			out, err := m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision)
+			return out.Candidate, err
+		}); err == nil {
 			info = c.ID
 		}
 	case "setup", "setup-continue":
@@ -714,9 +727,11 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.discard(ctx, r.Domain, id)
 	case "deploy":
 		var c site.Candidate
-		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)
+		c, err = m.Launch(inOneGo(ctx), r.Domain, r.Image, r.ExpectedRevision)
 		if err == nil {
-			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
+			if err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision); err != nil {
+				err = m.dropWaiting(db, r.Domain, c.ID, err)
+			}
 		}
 	case "rollback":
 		if r.EmptyFolders {
@@ -780,6 +795,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			var code agent.Refusal
 			var memory *engine.MemoryError
 			switch {
+			case errors.Is(err, errNotBack):
+				result.Info = string(errNotBack) // The site is off, whatever the first reason was.
 			case pullRefusal(err) != "":
 				result.Info = pullRefusal(err)
 			case runtime && errors.As(err, &memory):
@@ -1111,9 +1128,13 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || op == management.SaveOverlap && entry.Operation == inventory.OverlapOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
+			case (op == "launch" || op == "root") && entry.Step == "failed":
+				// It was to go online at once, and the version before is back.
+				state, info, e := db.RestartOutcome(id)
+				return agent.Result{State: state, Info: info}, e
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
 				return agent.Result{State: agent.Success, Info: entry.ID}, nil
 			}
@@ -1158,7 +1179,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 		}
 		return out
 	}
-	if m.stoppedInCommands(j.ID) {
+	if m.stoppedInCommands(j.ID) || m.stoppedFirst(j.Environment) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {
@@ -1265,6 +1286,15 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.keepRemoving(removing, tick.C)
 	}()
 	defer func() { stopRemoving(); <-removed }()
+	returning, stopReturning := context.WithCancel(ctx)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		m.keepVersions(returning, tick.C)
+	}()
+	defer func() { stopReturning(); <-returned }()
 	keeping, stopKeeping := context.WithCancel(ctx)
 	kept := make(chan struct{})
 	go func() {

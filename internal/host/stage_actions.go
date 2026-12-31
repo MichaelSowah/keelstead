@@ -227,8 +227,11 @@ func samePair(a, b *agent.Pair) bool {
 // file in another folder.
 func startChange(now, next site.Candidate) *management.StartChange {
 	current, then := now.Tree.StartLine(), next.Tree.StartLine()
-	if a, b := now.WorkDir(), next.WorkDir(); a != b && current != "" && then != "" {
+	if a, b := now.WorkDir(), next.WorkDir(); !next.Listed() && a != b && current != "" && then != "" {
 		current, then = current+" in "+a, then+" in "+b
+	}
+	if now.Listed() || next.Listed() {
+		return management.NewImageStart(current, then)
 	}
 	return management.NewStart(current, then)
 }
@@ -285,6 +288,12 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		}
 		// Whoever tried the command in staging gave the password for it.
 		p.StartChange = startChange(prod.Active, plan.Target)
+	} else if plan.Target.Listed() {
+		list, e := db.Folders(prod.ID)
+		if e != nil {
+			return p, e
+		}
+		reviewImage(prod, plan.Target, savedRows(list), &p)
 	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()

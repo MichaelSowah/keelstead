@@ -181,7 +181,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "restart" || op == "rollback" || op == "stage-promote" {
+		if op == "restart" || op == "rollback" || op == "stage-promote" || op == "stage-launch" || op == "stage-root" {
 			st, info, e := s.RestartOutcome(id)
 			if e != nil {
 				return e
@@ -220,7 +220,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "source-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "folders-save", "folder-delete", "overlap-save", "source-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -244,6 +244,10 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					}
 				case "commands-save":
 					if j.Operation == saveCommandsOp && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "folders-save", "folder-delete", "overlap-save":
+					if map[string]string{"folders-save": SaveFoldersOp, "folder-delete": DeleteFolderOp, "overlap-save": OverlapOp}[op] == j.Operation && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
 				case "source-save":

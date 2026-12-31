@@ -413,8 +413,11 @@ func newVersion(db *inventory.Store, s site.Site) (bool, error) {
 		return false, nil
 	}
 	_, known, err := db.VersionDone(c.ID)
-	moved := s.Revision > 0 && c.SameCode(s.Active) && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
-	return !known && !moved, err
+	return !known && !movedOnly(s, c), err
+}
+
+func movedOnly(s site.Site, c site.Candidate) bool {
+	return s.Revision > 0 && c.SameCode(s.Active) && (c.Folder != s.Active.Folder || s.Moves(c.Serving))
 }
 
 // reviewActivation adds the commands that run before a private release goes
@@ -514,7 +517,7 @@ func (m SiteManager) promoteMigration(ctx context.Context, db *inventory.Store, 
 	}
 	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+p.Target.Tree.CommandTime())
 	defer cancel()
-	image, err := d.Pull(withLogins(pull, db, nil), p.Target.Image)
+	image, err := d.Pull(withLogins(engine.Keeping(pull, prod, p.Target), db, nil), p.Target.Image)
 	if err != nil {
 		return nil, err
 	}

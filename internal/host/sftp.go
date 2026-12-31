@@ -57,7 +57,7 @@ func sftpShares(places []diskPlace) (out []sftp.Share, at []diskPlace) {
 		})
 	}
 	for _, p := range places {
-		name := "/" + p.path
+		name := "/" + strings.TrimPrefix(p.path, "/")
 		if p.kind == placeUploads {
 			name = "/uploads"
 		} else if p.kind == placeWorking {

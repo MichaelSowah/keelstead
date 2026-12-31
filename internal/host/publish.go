@@ -53,7 +53,7 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime()+s.MoreTime())
 		defer cancel()
 		if err = checkNewRelease(ctx, db, docker, next); err != nil {
 			return err

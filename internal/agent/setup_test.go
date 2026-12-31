@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -224,7 +225,7 @@ func TestImageLookupAccess(t *testing.T) {
 		}
 		return want, fail
 	}
-	if got := l.check(r, "image_lookup"); *got.Image != want {
+	if got := l.check(r, "image_lookup"); !reflect.DeepEqual(*got.Image, want) {
 		t.Fatal(got.Image)
 	}
 	for _, code := range []string{"image_not_found", "image_private", "wrong_platform", "registry_unreachable"} {

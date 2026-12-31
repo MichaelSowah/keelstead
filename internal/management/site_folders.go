@@ -17,7 +17,9 @@ const (
 )
 
 // FolderAction reports a change of the writable folders of a site.
-func FolderAction(op string) bool { return op == SaveFolders || op == DeleteFolder }
+func FolderAction(op string) bool {
+	return op == SaveFolders || op == DeleteFolder || op == SaveOverlap
+}
 
 // The kinds of a writable folder: of the site, or new for each version.
 const (
@@ -37,6 +39,17 @@ type WritableFolder struct {
 // see, and empty if nobody knows it yet. Then the deployment checks them again.
 // A Node.js site has none, and may write in hidden folders.
 func WritableFolders(rows []WritableFolder, root string, node bool) ([]site.Folder, error) {
+	list, err := folderList(rows)
+	if err != nil {
+		return nil, err
+	}
+	if node {
+		return list, site.FoldersFit(list, "")
+	}
+	return list, site.ValidFolders(list, root)
+}
+
+func folderList(rows []WritableFolder) ([]site.Folder, error) {
 	list := []site.Folder{}
 	for _, w := range rows {
 		kept := w.Kind == KeptFolder
@@ -45,10 +58,7 @@ func WritableFolders(rows []WritableFolder, root string, node bool) ([]site.Fold
 		}
 		list = append(list, site.Folder{Path: w.Path, Kept: kept})
 	}
-	if node {
-		return list, site.FoldersFit(list, "")
-	}
-	return list, site.ValidFolders(list, root)
+	return list, nil
 }
 
 // FolderRows is the way back, for a version that has no list to leave out.

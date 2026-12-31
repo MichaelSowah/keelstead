@@ -14,6 +14,7 @@ import (
 )
 
 // ReadyTime is how long a version may take until its health page answers well.
+// Some Docker sites get more, see StartTime.
 var ReadyTime = 30 * time.Second
 
 // NotReady is a health page that did not answer HTTP 200. Status is what it
@@ -62,7 +63,7 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry, failing bool
 	if backendPort == 0 {
 		return errors.New("missing candidate port")
 	}
-	ctx, cancel := context.WithTimeout(ctx, ReadyTime)
+	ctx, cancel := context.WithTimeout(ctx, s.StartTime())
 	defer cancel()
 	target := url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(int(backendPort)), Path: s.Health}
 	client := http.Client{

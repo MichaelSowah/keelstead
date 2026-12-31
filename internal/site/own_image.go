@@ -48,15 +48,15 @@ func (s Site) StopsFirst(next Candidate) bool {
 	return err != nil || len(list) > 0
 }
 
-// firstStart is how long such an application may take until it answers. At its
+// FirstStart is how long such an application may take until it answers. At its
 // first start it makes its tables, which took Ghost two minutes.
-const firstStart = 5 * time.Minute
+var FirstStart = 5 * time.Minute
 
 // StartTime is how long a version of this site may take until its health page
 // answers well.
 func (s Site) StartTime() time.Duration {
 	if s.Managed || s.Candidate.Listed() {
-		return firstStart
+		return FirstStart
 	}
 	return ReadyTime
 }
@@ -173,3 +173,9 @@ func ReadOnlyPath(output string) (at string, found bool) {
 	lower := strings.ToLower(output)
 	return "", found || strings.Contains(lower, "read-only file system") || strings.Contains(output, "EROFS")
 }
+
+var denied = regexp.MustCompile(`(?i)operation not permitted|permission denied|\bEPERM\b|\bEACCES\b|(?:must|needs? to|has to) (?:be )?(?:run|started|executed) (?:as|with) (?:the )?(?:root|administrator)`)
+
+// WantsAdministrator reports a program that ended because it may not do
+// something. Every site runs as the same user without rights.
+func WantsAdministrator(output string) bool { return denied.MatchString(output) }

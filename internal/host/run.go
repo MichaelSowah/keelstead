@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
 )
@@ -74,6 +75,10 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 		version = site.Candidate{}
 		if o.version != nil {
 			version = *o.version
+		} else if s.Managed {
+			if version, err = versionOf(s, image); err != nil {
+				return code, err
+			}
 		} else if s.Active.FromFiles() || s.Candidate.FromFiles() {
 			return code, folderRefusal(site.FilesOnly)
 		}
@@ -100,9 +105,10 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	// The command has its own limit, and ends when that is over.
 	pull, cancel := context.WithTimeout(ctx, 15*time.Minute+version.Tree.CommandTime())
 	defer cancel()
-	imageID, err := d.Pull(withLogins(pull, db, nil), image)
+	known := engine.Keeping(pull, s, version)
+	imageID, err := d.Pull(withLogins(known, db, nil), image)
 	if err != nil && image == s.Active.Image {
-		imageID, err = recordedImage(pull, d, image, err, s.Active.ImageID)
+		imageID, err = recordedImage(known, d, image, err, s.Active.ImageID)
 	}
 	if err != nil {
 		return code, err
@@ -113,7 +119,7 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 		return code, err
 	}
 	s.Candidate = site.Candidate{Image: image, ImageID: imageID, Folder: folder, Config: revision, Names: o.Names || names, Tree: version.Tree}
-	if version.FromFiles() {
+	if version.HasContents() {
 		s.Candidate.Folder = version.Folder
 		if version.Tree.Contents == "" {
 			done, e := m.openCommands(pull, db, d, &s)

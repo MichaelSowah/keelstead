@@ -33,7 +33,7 @@ func ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
 // Its folders are made again. The migration and the deploy commands do not run,
 // because the code is the same.
 func (m SiteManager) ChangePHP(ctx context.Context, domain string, v site.PHPSettings, expected int64) error {
-	return m.changeRuntime(ctx, domain, site.Serving{}, &v, true, expected)
+	return m.changeRuntime(ctx, domain, site.Serving{}, ownSettings{php: &v}, true, expected)
 }
 
 // checkPHP refuses settings that this site cannot have, before anything starts.

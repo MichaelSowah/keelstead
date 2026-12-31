@@ -91,7 +91,8 @@ func (s Setup) Spec() site.Spec {
 
 // ConnectionNames are the variables that the new site gets with its database.
 func (s Setup) ConnectionNames(set map[string]site.Setting) []string {
-	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node", GoClients: s.Type == "go" && s.Prepared != ""}.ConnectionNames(s.DatabaseEngine, set)
+	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node", GoClients: s.Type == "go" && s.Prepared != "",
+		OwnImage: site.OwnImage{Clients: s.Type == "docker"}}.ConnectionNames(s.DatabaseEngine, set)
 }
 
 // Serving is where the application answers.
@@ -120,12 +121,12 @@ const FieldWritable = "writableFolders"
 func (s Setup) validCode() SetupError {
 	if s.Prepared == "" {
 		image, err := site.ParseImage(s.Image)
-		if err != nil || image.Digest != "" && image.Digest != s.Digest || site.Image(image.Repository+"@"+s.Digest) != nil || s.Writable != nil {
+		if err != nil || image.Digest != "" && image.Digest != s.Digest || site.Image(image.Repository+"@"+s.Digest) != nil || s.Writable != nil && s.Type != "docker" {
 			return badSetup
 		}
-		return SetupError{}
+		return s.validFolders("")
 	}
-	if !backup.ValidID(s.Prepared) || s.Image+s.Digest != "" || s.Folder == nil || *s.Folder == "" {
+	if s.Type == "docker" || !backup.ValidID(s.Prepared) || s.Image+s.Digest != "" || s.Folder == nil || *s.Folder == "" {
 		return badSetup
 	}
 	return s.validFolders(*s.Folder)
@@ -140,7 +141,11 @@ func (s Setup) validStart() SetupError {
 	if (s.Python != "") != files || s.Python != "" && !PythonVersion(s.Python) || !files && s.Groups != nil || site.ValidGroups(s.Groups) != nil {
 		return badSetup
 	}
-	if !s.Spec().OwnStart() || s.Prepared == "" {
+	if s.Type == "docker" {
+		if s.Start == "" {
+			return SetupError{} // The image has its own.
+		}
+	} else if !s.Spec().OwnStart() || s.Prepared == "" {
 		if s.Start != "" {
 			return badSetup
 		}
@@ -164,7 +169,7 @@ func startCode(err error) string {
 }
 
 func (s Setup) validFolders(root string) SetupError {
-	return foldersError(WritableFolders(s.Writable, root, s.Spec().OwnStart()))
+	return foldersError(Takes(s.Type, s.Writable, root))
 }
 
 func foldersError(_ []site.Folder, err error) SetupError {
@@ -185,7 +190,7 @@ func (s Setup) Valid() SetupError {
 	}
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
+	case s.Type != "php" && s.Type != "docker" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
 		s.Spec().Validate() != nil, !s.validAddress(),
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
@@ -272,17 +277,22 @@ func (s Setup) again() SetupError {
 	if len(s.Health) > maxHealthPath {
 		return SetupError{Code: "invalid", Field: "healthPath"}
 	}
-	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
+	if s.Prepared != "" && !backup.ValidID(s.Prepared) {
 		return badSetup
 	}
 	if (s.Folder == nil) != (s.SPA == nil) || s.SPA != nil && s.Prepared == "" || s.Folder != nil && site.ValidFolder(*s.Folder) != nil {
 		return badSetup
 	}
-	if _, err := site.ParseStart(s.Start); s.Start != "" && (s.Prepared == "" || err != nil) {
+	if _, err := site.ParseStart(s.Start); s.Start != "" && err != nil {
 		return SetupError{Code: startCode(err), Field: FieldStart}
 	}
-	// The agent knows the type of the site, and which folders it can have.
-	if bad := foldersError(WritableFolders(s.Writable, "", true)); bad.Code != "" {
+	// The agent knows the type of the site, and which folders it can have. Without
+	// a check of files only a Docker site has any.
+	kind := "node"
+	if s.Prepared == "" {
+		kind = "docker"
+	}
+	if bad := foldersError(Takes(kind, s.Writable, "")); bad.Code != "" {
 		return bad
 	}
 	return s.values()
@@ -344,6 +354,9 @@ func (s Setup) values() SetupError {
 // startSets reports a variable that belongs to a version with a start command.
 // Continue does not name the type, and the host asks again for that one.
 func (s Setup) startSets(name string) bool {
+	if s.Prepared == "" {
+		return false // A finished image decides about its variables.
+	}
 	spec := s.Spec()
 	if spec.Type == "" {
 		spec.Type = "go" // Its names are those of all types.
@@ -376,6 +389,21 @@ type ImageLookup struct {
 	CheckedAt  string `json:"checkedAt"`
 	// The saved login that was used. A public image needs none.
 	Credential *CredentialUse `json:"credential,omitempty"`
+	ImageDescription
+}
+
+// ImageDescription is what an image says about itself. All of it is only there
+// to fill in a form: the registry can say anything, and the checks at the first
+// start decide. Without Folders it could not be read.
+type ImageDescription struct {
+	// Port is there if the image names exactly one, and Ports if it names more.
+	Port  int   `json:"port,omitempty"`
+	Ports []int `json:"ports,omitempty"`
+	// Folders are those the image keeps data in.
+	Folders []string `json:"folders,omitzero"`
+	Start   string   `json:"startCommand,omitempty"`
+	// Administrator says that the image starts as root, which no site does.
+	Administrator bool `json:"administrator,omitempty"`
 }
 
 func parseSetup(action string, raw []byte) (*Setup, SetupError) {
@@ -427,7 +455,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	if files && s.Prepared == "" {
 		return nil, badSetup
 	}
-	if take("startCommand") && s.Start == "" {
+	if take("startCommand") && s.Start == "" && s.Type != "docker" {
 		return nil, SetupError{Code: string(site.StartRequired), Field: FieldStart}
 	}
 	if take("writableFolders") {

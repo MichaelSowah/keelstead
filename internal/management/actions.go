@@ -79,10 +79,16 @@ type RollbackPlan struct {
 	Changed []string `json:"changedVariables,omitempty"`
 	// EmptyFolders offers a start without the commands that create files,
 	// because one of them failed when the site last went back to this release.
-	EmptyFolders bool   `json:"emptyFolders,omitempty"`
-	Eligible     bool   `json:"eligible"`
-	Refusal      string `json:"refusal"`
-	Digest       string `json:"planDigest"`
+	EmptyFolders bool `json:"emptyFolders,omitempty"`
+	// Interrupts and StartChange are there for a Docker site, as in a
+	// DeploymentPlan. Kept are the folders of the target. Their data stays as it
+	// is now.
+	Interrupts  bool         `json:"interrupts,omitempty"`
+	StartChange *StartChange `json:"startChange,omitempty"`
+	Kept        []string     `json:"keptFolders,omitempty"`
+	Eligible    bool         `json:"eligible"`
+	Refusal     string       `json:"refusal"`
+	Digest      string       `json:"planDigest"`
 }
 type Application struct {
 	Type   string `json:"type"`
