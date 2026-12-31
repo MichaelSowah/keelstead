@@ -1,3 +1,4 @@
+import {proxyModel,changeProxy} from './proxy.js'
 import {describeImage,setPaths} from './docker.js'
 import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
 import {fullCopy} from '../dashboard/wordpress.js'
@@ -84,6 +85,7 @@ export function reviewActions(ctx) {
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
       setupOperations(a,s,exists)
+      if(a.proxy)a.ops.proxy??=proxyModel(a,activate)
       if(a.wp)a.ops.wordpress??=wordpress(a,{flow,go,makeBackup,activate,clone})
       if(a.php) setupPhp(a,activate)
       s.ci.prepare(a)
@@ -609,6 +611,7 @@ export function reviewActions(ctx) {
       a.settings['Index file']=a.staticConfig.indexFile
       a.settings['SPA fallback']=a.staticConfig.spa?'Enabled':'Disabled'
     }
+    if(a.proxy)a.releases[0].proxy={...a.proxy}
     if(a.type===3)a.releases[0].image=a.settings.Source
     if(a.wp)a.releases[0].wp=wordpressCode(a.wp)
     if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
@@ -659,7 +662,7 @@ export function reviewActions(ctx) {
         phpReview: phpFacts(a,st.phpSettings),
         facts: [
           ['Production', a.name],
-          ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
+          ...(a.ops?.commands?.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
           ...servingChanges(current(a),st.serving),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
@@ -680,6 +683,7 @@ export function reviewActions(ctx) {
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
       if(a.type===1 && a.project) a.project.programs=r.programs
       if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,startFiles:r.startFiles,packageList:r.packageList})
+      if(a.proxy && r.proxy)changeProxy(a,r.proxy)
       if(r.image && a.type===3) {
         a.settings.Source=r.image
         a.ops.docker.image=describeImage(r.image)

@@ -1,3 +1,5 @@
+import {checkUpstream,proxyInfo,changeProxy} from './proxy.js'
+import {proxyProblem} from '../dashboard/proxy.js'
 import {describeImage,dockerSettings,setPaths} from './docker.js'
 import {addressChange} from '../dashboard/wordpress.js'
 import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
@@ -81,7 +83,12 @@ function buildSite(f) {
     a.runtime = f.engine
     a.settings['Build preset'] = f.preset
   }
-  if (f.type === 4) a.settings.Upstream = new URL(f.upstream).origin
+  if (f.type === 4) {
+    a.preserve=f.preserve
+    a.proxy=proxyInfo(new URL(f.upstream).origin,f.health,f.follow)
+    changeProxy(a,{})
+    a.releases[0].proxy={...a.proxy}
+  }
   else a.settings['Root directory'] = f.root
   if (f.type === 2) {
     a.staticConfig=staticVersion(f,f.checked)
@@ -124,19 +131,6 @@ function buildSite(f) {
 const secret = (name) => ({ name, value: null, secret: true, hidden: false, pending: false })
 
 export function walkthrough({ s, validDomain, exists, confirm, go, route, job, activate, makeBackup }) {
-  // Exposing a local service is a separate decision from normal site publication.
-  function localService(a, origin = a.settings.Upstream) {
-    return a.type === 4 && /^(127\.|localhost$|\[::1\]$)/.test(new URL(origin).hostname)
-  }
-  function expose(a, origin, proceed, domain = a.name) {
-    confirm(
-      'Publish local service?',
-      'Anyone visiting ' + domain + ' will reach this service on your server.',
-      'Put online',
-      proceed,
-      { facts: [['Destination', origin]], match: domain }
-    )
-  }
   function resolve(page, id) {
     flow.variable = null
     if (page !== 'new' && page !== 'configure') {
@@ -195,7 +189,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     )
   }
   function submit({password,prepared}={}) {
-    if(password==='wrong')return flow.error='The password is not correct.'
+    if(password==='wrong'||flow.form.type===4&&!password)return flow.error='The password is not correct.'
     const f = flow.form
     if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
@@ -204,6 +198,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
     if(f.source==='image' && !s.access.allowed(f.image))return
+    if(f.type===4){
+      flow.error=proxyProblem(checkUpstream(f.upstream,f.health))
+      if(flow.error)return
+    }
     const a = buildSite(f)
     const db = a.db[0]
     if (db) {
@@ -241,7 +239,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     }
     if(f.source==='wordpress')steps.push(['Installing WordPress',f.wpTitle])
     commandSteps(steps,commands,true)
-    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
+    steps.push(['Checking the site', 'GET ' + (a.container || a.type===4 ? f.health : '/')])
     commandSteps(steps,commands)
     steps.push([
       f.private ? 'Opening your private preview' : 'Putting the site online',
@@ -254,8 +252,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       flow.expanded = {}
       run({ a, steps, commands, daily, creating: true })
     }
-    if (!a.privatePreview && localService(a)) expose(a, a.settings.Upstream, start)
-    else start()
+    start()
   }
   function pending(a) {
     return flow.runs.find((r) => r.a.id === a.id && r.status !== 'done')
@@ -355,7 +352,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
     if (pending(a)) return progress(pending(a))
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
-    if (kind === 'proxy' && upstreamError(source)) return (p.error = upstreamError(source))
+    if(kind==='proxy'){
+      if(!password)return p.error='The password is not correct.'
+      p.error=proxyProblem(checkUpstream(source,p.serving.healthPath || a.proxy.health))
+      if(p.error)return
+    }
     if (kind === 'files' && !/\.zip$/i.test(source)) return (p.error = 'Choose the new ZIP archive.')
     if (!source.trim()) return (p.error = 'Choose the source for this release.')
     if (a.rev !== p.revision || a.stopped !== p.stopped || a.retired)
@@ -374,8 +375,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       flow.plan = null
       run({ ...p, backup, steps })
     }
-    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source)) expose(a, source, start)
-    else start()
+    start()
   }
 
   function result(a, text, page = s.page, operation) {
@@ -451,7 +451,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
           setPaths(a.ops.docker,r.kept)
           a.ops.docker.image=describeImage(r.source)
         }
-        if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
+        if(r.kind==='proxy')changeProxy(a,{upstream:new URL(r.source).origin,health:r.serving.healthPath || a.proxy.health})
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
         if(a.type===2 && r.project) {
@@ -515,7 +515,6 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function publish(a) {
     const revision = a.rev
     const temporary = a.name
-    const local = localService(a)
     function putOnline(domain) {
       if (!a.privatePreview || a.name !== temporary || a.rev !== revision || a.stopped || a.retired || pending(a))
         return result(a, 'The site changed. Review it again before publishing.')
@@ -540,11 +539,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       (a.wp?addressChange+' ':'')+
       'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. Put online runs no commands.'+
       (a.ops?.commands&&a.deployedSet!==a.ops.commands.set?' The new commands run with the next deployment.':''),
-      local ? 'Review public access' : 'Put online',
-      ({ Domain }) => {
-        if (local) expose(a, a.settings.Upstream, () => putOnline(Domain), Domain)
-        else putOnline(Domain)
-      },
+      'Put online',
+      ({ Domain }) => putOnline(Domain),
       {
         facts: [
           ['Private preview', temporary],
@@ -664,7 +660,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (!s.services.find((v) => v.name === 'MySQL')?.on) return { available: false, reason: 'Stopped' }
       return { available: true }
     },
-    describeImage,
+    describeImage,checkUpstream,
     wpLanguages:['English','Français','Deutsch','Español'],
     page: '',
     commands:{inspect},form: defaults(),

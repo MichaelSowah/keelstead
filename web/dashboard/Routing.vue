@@ -110,16 +110,7 @@ const fields = computed(() => {
               'Use the default unless the upstream needs buffering.'
             ]
           ]),
-      ...(a.type === 4
-        ? []
-        : [
-            [
-              'preserve',
-              'Preserve original Host',
-              'toggle',
-              'Send the requested hostname to the application.'
-            ]
-          ])
+      ['preserve','Preserve original Host','toggle','Send the requested hostname to the application.']
     ],
     [
       ['ip', 'Send X-Real-IP', 'toggle', 'Pass the client address determined by Caddy.'],
@@ -237,7 +228,8 @@ function showAdvanced(tab = 'Caddyfile') {
     )
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-const locked = (i, key) => i === 2 || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
+const notConnected = key => a.type===4 && key==='preserve' && !state.proxyHost
+const locked = (i, key) => notConnected(key) || (i === 2 && key!=='preserve') || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
 function send(e) {
   if (modal.value === 'Discard draft?') replace(active.value.data)
@@ -346,7 +338,7 @@ function replace(doc) {
                   <div class="rField" v-for="[key, name, options, help] in fields[i]" :key="key">
                     <div>
                       <strong>{{ name }}</strong>
-                      <small>{{ help }}</small>
+                      <small>{{ notConnected(key)?'Not connected yet':help }}</small>
                     </div>
                     <div v-if="key === 'limit'" class="taskRow">
                       <UCheckbox

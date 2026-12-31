@@ -211,7 +211,8 @@ const check = require('node:assert/strict')
         }
         if (name === 'Go') {
           check.equal(await p.getByLabel('Container port').inputValue(), '8081')
-          check.equal(await p.getByLabel('Health path').inputValue(), '/ping')
+          // A new type resets its health path. A preset change within PHP preserves it above.
+          check.equal(await p.getByLabel('Health path').inputValue(), '/health')
         }
         if (name === 'Static') {
           await tap('Upload files')
@@ -223,6 +224,7 @@ const check = require('node:assert/strict')
       await cards.filter({hasText: 'Reverse proxy'}).click()
       check.equal(await p.getByPlaceholder('shop.example.com').inputValue(), 'phone.example.test')
       await p.getByPlaceholder('https://origin.example.com').fill('https://origin.example.com')
+      await p.getByLabel('Your password',{exact:true}).fill('sample')
       await tap('Create site and put it online')
       await p.locator('.siteTitle').waitFor({ timeout: 10000 })
       await assertText('phone.example.test')

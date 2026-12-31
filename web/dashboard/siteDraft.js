@@ -15,7 +15,7 @@ export const choices = [
   ['Reverse proxy', 4, 'Forward to an existing service'],
   ['Python', 6, 'ASGI or WSGI application']
 ]
-const readiness = { 1: 'go', 2: 'static', 3: 'docker', 5: 'node', 6: 'python' }
+const readiness = { 1: 'go', 2: 'static', 3: 'docker', 4: 'proxy', 5: 'node', 6: 'python' }
 export function unavailableNote(flow, type) {
   const key = readiness[type]
   return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
@@ -230,11 +230,13 @@ export function selectType(f, name, version) {
     Object.assign(f,{customPreset:false,customRoot:false,customHealth:false,customCommands:false,customVersion:false,customFolders:false})
     delete f.commandSet
     delete f.savedFileCommands
+    if(type===4)Object.assign(f,{preserve:false,customPreserve:false,follow:false})
     if(type===3) Object.assign(f,{kept:[],customKept:false,customPort:false,startCommand:'',customStart:false})
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
     if(programFor(type)) Object.assign(f,{startCommand:'',customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
+    if(type===4)f.health='/'
   }
   return true
 }

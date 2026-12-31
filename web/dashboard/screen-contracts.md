@@ -394,3 +394,8 @@ to exercise the other states. File contents stay on the computer.
 
 - CreateSite and DeployUpdate consume describeImage(source) with platform, port, folders, startCommand and administrator. dockerReady gates creation. Manual overrides are kept until the type changes. Creation passes kept and startCommand. Deployment passes kept separately from the image.
 - DockerRuntime receives source, blocked and model (paths, image, startCommand, stopFirst, unused, busy, done, error). It emits reset and save with paths, startCommand, stopFirst or remove. Changing the command, disabling stopFirst or deleting unused data requires a password. FileManager reads the same paths. Rollback keeps them.
+
+### Reverse proxy
+
+- CreateSite and DeployUpdate take checkUpstream(origin, health). It returns local, private, canFollow, host and address, or a refusal (code, error, or status and path). Creation uses upstream, health, preserve and follow. The form clears its password when submitted. proxyReady gates the type.
+- ProxyRuntime takes info (upstream, address, host, health, next, follow, canFollow, previous and changed) and model (check, busy, error and done). It emits reset and save with the edited field and a password except when switching off following. A next address also appears in Needs attention. Routing needs proxyHost to edit preserve. These are display contracts. Only the server can approve a destination.

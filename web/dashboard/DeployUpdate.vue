@@ -1,4 +1,6 @@
 <script setup>
+import ProxyPassword from './ProxyPassword.vue'
+import {proxyProblem,privateWarning,upstreamHint} from './proxy.js'
 import DockerFolders from './DockerFolders.vue'
 import {missingFolders,administrator,interruption} from './docker.js'
 import { selectedProgram, programFor } from './programs.js'
@@ -24,6 +26,7 @@ const plan = flow.plan
 // Labels and migrations need the newer saved data on the server.
 const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+const upstream=computed(()=>a.type===4 && flow.checkUpstream?.(plan.source,plan.serving?.healthPath || a.proxy?.health))
 const description=computed(()=>a.type===3 && flow.describeImage?.(plan.source))
 const missing=computed(()=>!!description.value && missingFolders(plan.kept,description.value).length>0)
 const isStatic = a.type === 2
@@ -53,7 +56,7 @@ function deploy(event){
   if(missing.value || fileBlocked.value || plan.project && !plan.project.result)return
   const prepared=plan.project?.result?.id
   if(prepared&&!plan.commands&&!startChanged.value)return flow.deploy({prepared})
-  if(!plan.commands&&!startChanged.value)return flow.deploy()
+  if(!upstream.value&&!plan.commands&&!startChanged.value)return flow.deploy()
   const field=event.currentTarget.elements.password
   const password=field?.value
   if(field)field.value=''
@@ -160,6 +163,11 @@ function stage(event) {
           <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
             :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
+        <template v-if="upstream">
+          <small>{{upstreamHint}}</small>
+          <p v-if="proxyProblem(upstream)" class="red" role="alert">{{proxyProblem(upstream)}}</p>
+          <p v-else-if="upstream.private" class="banner">{{privateWarning}}</p>
+        </template>
         <template v-if="a.type===3">
           <p v-if="!plan.kept">Kept folders · Not connected yet</p>
           <template v-else>
@@ -225,8 +233,9 @@ function stage(event) {
        <p v-if="!startChanged" class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
        <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
+      <ProxyPassword v-if="upstream"/>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="!!proxyProblem(upstream) || missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
         <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="missing || startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">

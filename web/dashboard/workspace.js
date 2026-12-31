@@ -1,3 +1,4 @@
+import {newAddress} from './proxy.js'
 import { computed, reactive, nextTick, watch } from 'vue'
 import { failingJobs } from './cron.js'
 import { certificateIssues } from './domainReview.js'
@@ -112,7 +113,7 @@ export function workspace({
   function match(a, f) {
     if (f === 'Running' && markStatus(a) === 'Private preview') return true
     if (f === 'No backup') return a.age === null
-    if (f === 'Needs attention') return !!a.expiryAlert || a.age === null || markStatus(a) === 'Attention'
+    if (f === 'Needs attention') return !!a.proxy?.next || !!a.expiryAlert || a.age === null || markStatus(a) === 'Attention'
     return f === 'All sites' || markStatus(a) === f
   }
   const category = computed(() =>
@@ -149,6 +150,7 @@ export function workspace({
   }
   const issues = computed(() =>
     active.value.flatMap((a) => [
+      ...(a.proxy?.next?[{a,message:newAddress(a.proxy)+' · '+a.proxy.address+' → '+a.proxy.next,page:'Settings',icon:'network'}]:[]),
       ...certificateIssues(a).map(message=>({a,message,page:'Domains',icon:'shield-check'})),
       ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
       ...(a.expiryAlert ? [{a,message:a.expiryAlert==='renew'?'Staging expiry · Needs renewing':'Staging expiry · Review required',page:'Staging',icon:'clock'}] : []),

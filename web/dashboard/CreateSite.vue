@@ -1,4 +1,6 @@
 <script setup>
+import ProxyPassword from './ProxyPassword.vue'
+import {privateWarning,upstreamHint,proxyProblem} from './proxy.js'
 import DockerFolders from './DockerFolders.vue'
 import {missingFolders,folderInvalid,imageSummary,noPort,administrator} from './docker.js'
 import AdministratorPassword from './AdministratorPassword.vue'
@@ -32,6 +34,14 @@ const f = computed(() => flow.form)
 watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
+const upstream=computed(()=>f.value.type===4 && f.value.upstream && flow.checkUpstream?.(f.value.upstream,f.value.health))
+watch(upstream,info=>{
+  const d=f.value
+  if(d.type!==4)return
+  if(!d.customPreserve)d.preserve=!!info?.local
+  if(!info?.canFollow)d.follow=false
+  if(info?.status)flow.expanded.advanced=true
+},{immediate:true})
 const image=computed(()=>f.value.type===3 && flow.describeImage?.(f.value.image))
 const dockerInvalid=computed(()=>f.value.type===3 && (missingFolders(f.value.kept,image.value).length>0 ||
   f.value.kept.some(p=>folderInvalid(p,f.value.kept)) || !f.value.port))
@@ -234,7 +244,6 @@ async function submit(event) {
     <UButton variant="link" class="link backLink" @click="go()"><Icon name="arrow-left" /> Sites</UButton>
     <div class="between wrap">
       <h1>Add site</h1>
-      <slot name="registration" />
     </div>
     <p>{{ s.live ? typeIntroduction(flow) : 'What would you like to host?' }}</p>
     <div class="types" role="group" aria-label="Application type">
@@ -342,8 +351,10 @@ async function submit(event) {
               class="controlField"
               placeholder="https://origin.example.com"
             />
-            <small>Requests to this site will go to this service.</small>
+            <small>{{upstreamHint}}</small>
           </label>
+          <p v-if="proxyProblem(upstream)" class="red" role="alert">{{proxyProblem(upstream)}}</p>
+          <p v-else-if="upstream?.private" class="banner">{{privateWarning}}</p>
           <template v-if="image">
             <p role="status">{{imageSummary(image)}}</p>
             <p class="banner" v-if="image.administrator">{{administrator}}</p>
@@ -557,6 +568,11 @@ async function submit(event) {
               <small v-if="!flow.connected">Use a test key in this preview.</small>
             </label>
           </template>
+          <template v-if="f.type===4">
+            <label>Health path<UInput class="controlField" variant="none" v-model="f.health" required/></label>
+            <USwitch label="Preserve original Host" :model-value="f.preserve" @update:model-value="f.customPreserve=true;f.preserve=$event"/>
+            <USwitch label="Follow DNS changes" v-model="f.follow" :disabled="!upstream?.canFollow"/>
+          </template>
           <template v-if="f.type===3">
             <DockerFolders :paths="f.kept" :image="image || undefined" @change="f.customKept=true;f.kept=$event"/>
             <label>Start command
@@ -663,8 +679,9 @@ async function submit(event) {
         <p v-if="checkNote" role="status">{{checkNote}}</p>
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
+        <ProxyPassword v-if="f.type===4"/>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>
-        <UButton type="submit" variant="link" class="primary" :disabled="dockerInvalid || !!needCheck || !!commandError || unavailable || flow.busy || !!flow.locked">
+        <UButton type="submit" variant="link" class="primary" :disabled="!!proxyProblem(upstream) || dockerInvalid || !!needCheck || !!commandError || unavailable || flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
             unavailable

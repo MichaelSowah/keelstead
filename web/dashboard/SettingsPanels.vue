@@ -26,13 +26,14 @@ import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
 import StaticSettings from './StaticSettings.vue'
+import ProxyRuntime from './ProxyRuntime.vue'
 import DockerRuntime from './DockerRuntime.vue'
 import RuntimeSettings from './RuntimeSettings.vue'
 import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -171,7 +172,10 @@ export default {
     </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
-      <StaticSettings v-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
+      <ProxyRuntime v-if="title==='Runtime' && curr.type===4" :key="curr.id"
+        :info="curr.proxy || {upstream:curr.settings?.Upstream,address:curr.settings?.['Pinned address'],health:curr.settings?.['Health path']}"
+        :model="curr.ops?.proxy" :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.proxy.save($event)" @reset="curr.ops.proxy.reset()"/>
+      <StaticSettings v-else-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
         @edit="curr.ops.staticSettings.reset()" @save="curr.ops.staticSettings.save($event)"/>
       <RuntimeSettings :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
@@ -251,8 +255,8 @@ export default {
         </form>
       </template>
       <template v-else>
-        <p v-if="recs.tip && !(title==='Runtime' && (s.runtime||curr?.type===2))">{{ recs.tip }}</p>
-        <dl v-if="!(title==='Runtime' && (s.runtime||curr?.type===2))">
+        <p v-if="recs.tip && !(title==='Runtime' && (s.runtime||curr?.type===2||curr?.type===4))">{{ recs.tip }}</p>
+        <dl v-if="!(title==='Runtime' && (s.runtime||curr?.type===2||curr?.type===4))">
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
@@ -276,7 +280,7 @@ export default {
           <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
-      <div v-if="s.live && title==='Runtime' && !s.runtime && curr.type!==2" class="taskRow taskGap">
+      <div v-if="s.live && title==='Runtime' && !s.runtime && ![2,4].includes(curr.type)" class="taskRow taskGap">
         <UButton class="primary" variant="link" disabled title="Not connected yet">Save and restart</UButton>
         <UButton class="btn" variant="link" disabled title="Not connected yet">Save for later</UButton>
         <small>Not connected yet</small>

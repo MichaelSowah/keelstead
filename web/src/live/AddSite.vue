@@ -26,7 +26,7 @@ import {
   validateDraft
 } from '../../dashboard/siteDraft.js'
 
-const { s, active, confirm, go, registerOnly, validDomain } = useDashboard()
+const { s, active, confirm, go, validDomain } = useDashboard()
 const route = useRoute()
 const router = useRouter()
 const heading = ref(null)
@@ -199,9 +199,6 @@ function publish() {
 <template>
   <section ref="heading" tabindex="-1" class="guide addSiteDraft" aria-label="Add site">
     <CreateSite v-if="flow.page === 'new' || flow.page === 'configure'" :flow="flow">
-      <template #registration>
-        <UButton variant="link" class="btn" @click="registerOnly">Register only</UButton>
-      </template>
       <template v-if="connected || fromFiles(f)" #notice>{{ f.private
         ? 'Only you can open it, while you are signed in to Keelstead.'
         : 'Keelstead checks the site privately before visitors can reach it.' }}</template>

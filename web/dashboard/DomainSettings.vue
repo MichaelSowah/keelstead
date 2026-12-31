@@ -11,6 +11,15 @@ export default { setup: useDashboard }
     </dl>
     <p class="taskHint">Choose a different public folder with the next deployment.</p>
   </section>
+  <section v-else-if="s.page==='Settings' && curr.type===4" class="card pad bottom">
+    <h2>Domain settings</h2>
+    <dl>
+      <div><dt>Domain name</dt><dd>{{curr.name}}</dd></div>
+      <div><dt>Upstream URL</dt><dd>{{curr.proxy?.upstream || curr.settings?.Upstream || directory.draft || '—'}}</dd></div>
+    </dl>
+    <UButton class="link" variant="link" @click="go('Settings',curr,'Runtime')">Runtime settings</UButton>
+    <UButton v-if="s.live && curr.rev" class="link liveDestination" variant="link" @click="showDestination(curr)">Show live destination</UButton>
+  </section>
   <form
     v-else-if="s.page === 'Settings'"
     class="card domainSettings bottom"
@@ -21,7 +30,6 @@ export default { setup: useDashboard }
       <Icon name="globe" :size="17" />
       <h2>Domain settings</h2>
     </div>
-    <UButton v-if="s.live && curr.rev && curr.type === 4" class="link liveDestination" variant="link" @click="showDestination(curr)">Show live destination</UButton>
     <div class="domainFields" :class="{ withPort: directory.service }">
       <div>
         <label for="siteDomain">Domain name</label>
