@@ -46,18 +46,17 @@ var nodeImages = []OwnImage{
 }
 
 // Built by .github/workflows/python-images.yml from packaging/python, with the
-// same rules. The preferred version comes first. Not published yet: an entry
-// without a digest is not offered.
+// same rules. The preferred version comes first.
 var pythonImages = []OwnImage{
-	{Python: "3.14", Image: "ghcr.io/keelstead/python", Version: "3.14.11", Support: "2030-10-31", ABI: "cp314"},
-	{Python: "3.15", Image: "ghcr.io/keelstead/python", Version: "3.15.3", Support: "2031-10-31", ABI: "cp315"},
-	{Python: "3.13", Image: "ghcr.io/keelstead/python", Version: "3.13.18", Support: "2029-10-31", ABI: "cp313"},
+	{Python: "3.14", Image: "ghcr.io/keelstead/python@sha256:c8abfcb03406fede02a3f67b3caa4fe133f6d29edb28d14af5b90e976f4dc8a0", Version: "3.14.11", Built: "2026-12-31", Support: "2030-10-31", ABI: "cp314"},
+	{Python: "3.15", Image: "ghcr.io/keelstead/python@sha256:3184a507a5ec5e865ac0db4e92d776c6aa604ed8ea9578f094209ab981b3a9aa", Version: "3.15.3", Built: "2026-12-31", Support: "2031-10-31", ABI: "cp315"},
+	{Python: "3.13", Image: "ghcr.io/keelstead/python@sha256:60ab7ed3029b15d23983ca9c6f9e94ba7775b29719e41ad8117ae65323c418ac", Version: "3.13.18", Built: "2026-12-31", Support: "2029-10-31", ABI: "cp313"},
 }
 
 // Built by .github/workflows/go-image.yml from packaging/go. It has no Go: only
 // the C library, certificates and time zones of Debian.
 var goImages = []OwnImage{
-	{Go: true, Image: "ghcr.io/keelstead/go", Version: "13.8", Support: "2030-06-30"},
+	{Go: true, Image: "ghcr.io/keelstead/go@sha256:564b7b9a3db807000daaf2fc9d6726f0c90ae198d137e76007b77099b56b4465", Version: "13.8", Built: "2026-12-31", Support: "2030-06-30"},
 }
 
 // Types are those whose versions from files run in an image of Keelstead.
