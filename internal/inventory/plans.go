@@ -113,6 +113,14 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	if err = s.insertPlan(tx, c, "register"); err != nil {
 		return err
 	}
+	if spec.Type == "docker" {
+		if err = needsApps(tx); err != nil {
+			return err
+		}
+		if err = manageImage(tx, c.SiteID, true); err != nil {
+			return err
+		}
+	}
 	if c.Files && spec.Type == "go" {
 		if v < TypesSchemaVersion {
 			return tooOld(v, site.GoUpgrade)

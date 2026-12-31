@@ -387,6 +387,11 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 		columns += ",EXISTS(SELECT 1 FROM go_clients WHERE site_id=environments.id)"
 		fields = append(fields, &s.GoClients)
 	}
+	if version >= AppsSchemaVersion && s.Type == "docker" {
+		columns += `,EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id),
+ EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id AND overlap=1),EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id AND clients=1)`
+		fields = append(fields, &s.Managed, &s.Overlap, &s.OwnImage.Clients)
+	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err
 	}

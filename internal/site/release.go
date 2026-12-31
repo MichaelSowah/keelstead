@@ -42,6 +42,9 @@ func (c Candidate) Release() Release {
 	return Release{Image: c.Image, Folder: c.Folder, Label: c.Label, Names: c.Names, Serving: Serving{Port: c.Serving.Port, Health: c.Serving.Health}, Tree: c.Tree.Choice(), repeated: true}
 }
 
+// Repeats reports an earlier version again.
+func (r Release) Repeats() bool { return r.repeated }
+
 var (
 	SetupUpgrade = errors.New("this choice requires inventory schema 29; run keelstead inventory upgrade --to=29 first")
 	ErrPrivate   = errors.New("this site is private; put it online first")
@@ -107,6 +110,8 @@ const (
 	NodeClients
 	GoClients
 	PythonClients
+	// ImageClients get the usual address. Nobody knows what is in the image.
+	ImageClients
 )
 
 // Clients are those of this site.
@@ -118,6 +123,8 @@ func (s Site) Clients() Clients {
 		return GoClients
 	case s.Type == "python":
 		return PythonClients
+	case s.Type == "docker" && s.OwnImage.Clients:
+		return ImageClients
 	}
 	return UsualClients
 }

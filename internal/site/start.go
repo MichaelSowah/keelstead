@@ -596,7 +596,7 @@ func (c Candidate) LoadedByVariables(name, value string) (list []Loaded) {
 // TakesVariables refuses a variable that makes the next start load code from a
 // place that the site can write. The start command has the same rule.
 func (c Candidate) TakesVariables(values []string) error {
-	if c.Tree.Start == "" {
+	if c.Tree.Start == "" || !c.FromFiles() {
 		return nil
 	}
 	folders, err := c.WritableFolders()

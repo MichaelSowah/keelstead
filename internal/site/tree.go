@@ -29,7 +29,8 @@ const (
 // a finished image. Only text, so that two Candidates can still be compared.
 type Tree struct {
 	// Files is the digest of the prepared files in the private store. It is not
-	// Candidate.Files: those are public, and Caddy itself serves them.
+	// Candidate.Files: those are public, and Caddy itself serves them. It is
+	// empty for a finished image with kept folders, see Candidate.Listed.
 	Files string
 	// Folders are the writable folders and Commands those that create files,
 	// both as they were saved with the version.
@@ -158,7 +159,12 @@ func (f Folder) Name() string {
 }
 
 // Target is where the containers see it.
-func (f Folder) Target() string { return path.Join(ProjectFolder, f.Path) }
+func (f Folder) Target() string {
+	if path.IsAbs(f.Path) {
+		return f.Path // Of a finished image, which has no project.
+	}
+	return path.Join(ProjectFolder, f.Path)
+}
 
 // FoldersError says which rule a list of writable folders breaks.
 type FoldersError string
@@ -258,6 +264,8 @@ func (e FoldersError) Error() string {
 		return "the copy took longer than two hours"
 	case FoldersChanged:
 		return "this folder changed during the copy"
+	case VolumeUnknown:
+		return "this image keeps data in a folder that belongs to the system, so Keelstead cannot run it"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -282,7 +290,7 @@ func ValidFolders(list []Folder, root string) error {
 func FoldersFit(list []Folder, root string) error { return validFolders(list, root, validBuildFolder) }
 
 // ValidWritable checks the name of one such folder, for work on its data.
-func ValidWritable(name string) bool { return validBuildFolder(name) }
+func ValidWritable(name string) bool { return validBuildFolder(name) || validKeptPath(name) }
 
 // Served is the root folder that visitors see. Those of a version with a start
 // command see only what its program answers.
@@ -350,6 +358,9 @@ func (c Candidate) WritableFolders() ([]Folder, error) {
 
 // TakesFolders checks a list of writable folders against the code of a version.
 func (c Candidate) TakesFolders(list []Folder) error {
+	if c.Listed() {
+		return ValidKept(list)
+	}
 	if c.Tree.Start == "" {
 		return ValidFolders(list, c.Folder)
 	}
@@ -441,7 +452,7 @@ func (c Candidate) SavedContents() (list Contents, err error) {
 		}
 		seen[m.Target] = true
 	}
-	if !slices.ContainsFunc(list.Mounts, func(m Mount) bool { return m.Target == ProjectFolder && !m.Writable }) {
+	if c.FromFiles() && !slices.ContainsFunc(list.Mounts, func(m Mount) bool { return m.Target == ProjectFolder && !m.Writable }) {
 		return list, errors.New("the saved list of this version has no files")
 	}
 	return list, nil
@@ -453,7 +464,7 @@ type FilesError string
 // Upgrade reports a code that goes away with a newer inventory.
 func (e FilesError) Upgrade() bool {
 	switch e {
-	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade:
+	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade, ImageUpgrade:
 		return true
 	}
 	return false
@@ -479,6 +490,8 @@ const (
 	ProgramSetting FilesError = "program_setting"
 	// GoUpgrade is for a Go site from files.
 	GoUpgrade FilesError = "go_upgrade"
+	// ImageUpgrade is for a Docker site with the choices of OwnImage.
+	ImageUpgrade FilesError = "docker_upgrade"
 )
 
 func (e FilesError) Error() string {
@@ -505,6 +518,8 @@ func (e FilesError) Error() string {
 		return "this variable makes the program load code from a folder that the site can write; choose another place or remove it"
 	case GoUpgrade:
 		return "a Go site from files needs inventory schema 38"
+	case ImageUpgrade:
+		return "a Docker site with kept folders needs inventory schema 39"
 	case NodeUnclear:
 		return "write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs"
 	case PHPImage:
