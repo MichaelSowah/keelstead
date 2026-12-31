@@ -375,6 +375,7 @@ func TestCopyWhileEverythingMoves(t *testing.T) {
 	check(t, os.Symlink(base+"/other", x.root+"/link"))
 	stop := make(chan struct{})
 	ended := make(chan struct{})
+	began := time.Now()
 	go func() {
 		defer close(ended)
 		for i := 0; ; i++ {
@@ -388,14 +389,20 @@ func TestCopyWhileEverythingMoves(t *testing.T) {
 			_ = os.Rename(x.root+"/in/dir", x.root+"/link")
 			_ = os.Rename(x.root+"/aside", x.root+"/in/dir")
 			if i%2 == 0 {
-				time.Sleep(time.Millisecond)
+				// A copy on a slow disk can need more than a millisecond.
+				time.Sleep(max(time.Millisecond, (time.Since(began)-time.Second)/20))
 			}
 		}
 	}()
-	for until, i := time.Now().Add(time.Second), 0; time.Now().Before(until); i++ {
+	copied := false
+	for i := 0; time.Since(began) < time.Second || !copied && time.Since(began) < 30*time.Second; i++ {
 		_, _ = x.Copy(t.Context(), Batch{Paths: []string{"in"}, Names: []string{fmt.Sprint(i)}, Room: 1 << 20})
 		if _, data, err := x.Read(t.Context(), "in/dir/file", "", 0, 10); err == nil && string(data) != "own" {
 			t.Fatalf("read %q", data)
+		}
+		if !copied {
+			data, err := os.ReadFile(fmt.Sprintf("%s/%d/dir/file", x.made, i))
+			copied = err == nil && string(data) == "own"
 		}
 	}
 	close(stop)

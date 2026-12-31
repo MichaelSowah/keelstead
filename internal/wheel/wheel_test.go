@@ -26,15 +26,15 @@ func TestExplain(t *testing.T) {
 		"syntax":  {Code: Failed},
 		"giturl":  {Code: Failed},
 		"badhash": {Code: installer.ArchiveRefused, Package: "six"},
-		"index":   {Code: installer.HostBlocked, Host: "pkgs.example.com"},
-		"off":     {Code: installer.HostBlocked, Host: "pypi.org"},
+		"index":   {Code: installer.HostBlocked, Host: "pkgs.example.com", Reason: "only packages from PyPI are installed; send them with CI"},
+		"off":     {Code: installer.HostBlocked, Host: "pypi.org", Reason: "this server could not reach it"},
 	} {
 		data, err := os.ReadFile(filepath.Join("testdata", name+".txt"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		got := Explain(string(data))
-		if got.Code != want.Code || got.Host != want.Host || got.Package != want.Package || !slices.Equal(got.Packages, want.Packages) || got.Code == Failed && got.Reason == "" {
+		if got.Code != want.Code || got.Host != want.Host || got.Package != want.Package || !slices.Equal(got.Packages, want.Packages) || got.Code == Failed && got.Reason == "" || want.Reason != "" && got.Reason != want.Reason {
 			t.Errorf("%s: %+v, %s", name, *got, got.Error())
 		}
 	}

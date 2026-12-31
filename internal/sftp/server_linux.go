@@ -224,11 +224,19 @@ func ensure(ctx context.Context, a Account) error {
 		if err != nil {
 			return err
 		}
+		if group != "" && ourGroup(group) && strings.Split(group, ":")[2] != number {
+			// Left by a try that was cut off. Its number counted as used, so
+			// this one has another.
+			if _, err = run(ctx, "/usr/sbin/groupdel", a.Name); err != nil {
+				return err
+			}
+			group = ""
+		}
 		if group == "" {
 			if _, err = run(ctx, "/usr/sbin/groupadd", "-g", number, a.Name); err != nil {
 				return err
 			}
-		} else if f := strings.Split(group, ":"); !ourGroup(group) || f[2] != number {
+		} else if !ourGroup(group) {
 			return NameTaken
 		}
 		if _, err = run(ctx, "/usr/sbin/useradd", "-u", number, "-g", number, "-c", want.comment, "-d", want.home, "-M", "-N", "-l", "-s", noShell, "-p", "*", a.Name); err != nil {

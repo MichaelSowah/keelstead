@@ -221,7 +221,11 @@ export function fileRefusal(e = {}, type = e.type) {
       ' which our PHP image does not have. Use your own Docker image.',
     lock_missing: 'composer.lock is missing. Add it to the project, or send the vendor folder.',
     package_access: (host || 'This package host') + ' needs an access secret.',
-    host_blocked: 'A package is downloaded from ' + (host || 'a host') + ' which the project does not name.',
+    host_blocked: type !== 6
+      ? 'A package is downloaded from ' + (host || 'a host') + ' which the project does not name.'
+      : ['pypi.org', 'files.pythonhosted.org'].includes(host)
+        ? 'This server cannot reach ' + host + '. Try again later.'
+        : 'A package comes from ' + (host || 'another host') + '. Keelstead installs only from PyPI. Send it with CI.',
     package_needs_git: (e.package || 'This package') + ' can only be installed with Git.',
     package_harmful:
       [e.package || 'A package', e.packageVersion].filter(Boolean).join(' ') +
@@ -229,6 +233,7 @@ export function fileRefusal(e = {}, type = e.type) {
       (e.reason ? ': ' + e.reason : '.') +
       ' Nothing of it was downloaded.',
     composer_failed: ['Composer stopped.', e.package, e.reason].filter(Boolean).join(' · '),
+    packages_failed: ['The packages could not be installed.', e.reason].filter(Boolean).join(' · '),
     archive_refused: ['This file cannot be used.', e.entry, own(archiveReasons, e.reason)].filter(Boolean).join(' · '),
     token_refused: 'GitHub refused this token. Replace it and check repository access.',
     pending_approval: 'The organization has not approved this token yet.',

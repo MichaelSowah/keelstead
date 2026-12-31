@@ -297,9 +297,12 @@ func Explain(out string) *installer.Refusal {
 	case m != nil:
 		return &installer.Refusal{Code: installer.ArchiveRefused, Package: installer.Plain(m[1]), Reason: "the checksum of " + installer.Plain(m[1]) + " is not the one in the list"}
 	case strings.Contains(flat, "Failed to fetch") || strings.Contains(flat, "error sending request"):
-		r := &installer.Refusal{Code: installer.HostBlocked, Host: Hosts[0]}
+		r := &installer.Refusal{Code: installer.HostBlocked, Host: Hosts[0], Reason: "this server could not reach it"}
 		if m := host.FindStringSubmatch(flat); m != nil && installer.ValidHost(m[1]) {
 			r.Host = m[1]
+		}
+		if !slices.Contains(Hosts, r.Host) {
+			r.Reason = "only packages from PyPI are installed; send them with CI"
 		}
 		return r
 	}

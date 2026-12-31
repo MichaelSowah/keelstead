@@ -408,6 +408,7 @@ const codes = {
   lock_missing: [{}, /composer\.lock is missing/],
   package_access: [{ host: 'repo.example.com' }, /^repo\.example\.com needs/],
   host_blocked: [{ host: 'cdn.example.com' }, /from cdn\.example\.com/],
+  packages_failed: [{ reason: 'shop was not found in the package registry' }, /^The packages could not be installed\. · shop was not found/],
   package_needs_git: [{ package: 'acme/tool' }, /^acme\/tool can only/],
   package_harmful: [{ package: 'acme/x', version: '1.0.0', reason: 'Steals keys' }, /^acme\/x 1\.0\.0 is on the list of harmful packages of Packagist: Steals keys/],
   composer_failed: [{ package: 'symfony/runtime', reason: 'It needs a plugin.', output: 'x' }, /Composer stopped\. · symfony\/runtime · It needs a plugin\./],
@@ -644,6 +645,10 @@ test('what is wrong with a Python project or a program is said in words', () => 
   assert.equal(checkError({ code: 'package_list_missing', command: 'poetry export -f requirements.txt -o requirements.txt' }).command, 'poetry export -f requirements.txt -o requirements.txt')
   assert.deepEqual(checkError({ code: 'wheel_missing', packages: [{ name: 'psycopg2', alternative: 'psycopg2-binary' }, { name: 'x' }] }).packages, [{ name: 'psycopg2', platform: '', alternative: 'psycopg2-binary' }, { name: 'x', platform: '' }])
   assert.deepEqual(checkError({ code: 'wrong_platform', packages: [{ name: 'orjson', systems: ['macos', 'python-3.13'] }] }).packages, [{ name: 'orjson', platform: 'macOS, Python 3.13' }])
+  // Only PyPI is open for Python, so no page offers to allow a host.
+  assert.equal(said({ code: 'host_blocked', host: 'pypi.org' }, 6), 'This server cannot reach pypi.org. Try again later.')
+  assert.equal(said({ code: 'host_blocked', host: 'files.pythonhosted.org' }, 6), 'This server cannot reach files.pythonhosted.org. Try again later.')
+  assert.equal(said({ code: 'host_blocked', host: 'files.example.com' }, 6), 'A package comes from files.example.com. Keelstead installs only from PyPI. Send it with CI.')
   assert.equal(said({ code: 'python_required', needs: '>=3.15' }), 'This project needs Python 3.15 or newer.')
   assert.equal(said({ code: 'python_required', needs: '>=3.10,<3.13' }), 'This project needs Python >=3.10,<3.13.')
   for (const code of ['start_invalid', 'start_shell', 'start_package', 'start_required', 'program_setting', 'no_python_image', 'no_go_image', 'python_upgrade', 'go_upgrade']) {

@@ -49,7 +49,7 @@ const e = computed(() => props.model.error)
         >
         <p>Your site is unchanged.</p>
         <UButton
-          v-if="['package_access', 'host_blocked'].includes(e.code)"
+          v-if="type !== 6 && ['package_access', 'host_blocked'].includes(e.code)"
           variant="link"
           class="link"
           @click="$emit('addToken', 'composer', e.host, e.code === 'host_blocked')"

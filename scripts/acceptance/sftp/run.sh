@@ -34,10 +34,14 @@ t(){ # program, tests. The last line of a run says PASS, also if all were skippe
   local log mask=0077; log=$(mktemp) # The umask of the unit of the agent.
   [[ $1 != sitefiles ]] || mask=0022  # The file helper sets its own.
   echo "== $1 $2"
-  (umask $mask; exec timeout 900 "$here/$1.test" -test.count=1 -test.v -test.run "$2") >"$log" 2>&1 || { cat "$log"; exit 1; }
+  (umask $mask; exec timeout 900 "$here/$1.test" -test.count=1 -test.v -test.run "$2") >"$log" 2>&1 || { cat "$log"; accounts; exit 1; }
   # That one is a part of TestInstalledHelper and runs inside the unit.
   if grep -- '^--- SKIP' "$log" | grep -v TestInsideTheHelper; then echo 'FAILED: a test was left out'; exit 1; fi
   grep -E '^--- PASS| ms for |^PASS' "$log"; rm -f "$log"
+}
+accounts(){ # which users and groups there are, and who made them
+  echo '-- accounts'; grep -H '^ks-' /etc/passwd /etc/group || true
+  journalctl --no-pager -o short-precise -t useradd -t userdel -t groupadd -t groupdel | tail -40
 }
 normal(){ find /etc/ssh -type f -exec sha256sum {} + | sort; }
 if [[ $1 = first ]]; then
@@ -58,6 +62,7 @@ if [[ $1 = first ]]; then
 else
   [[ $(cat /proc/sys/kernel/random/boot_id) != "$(cat "$state/boot")" ]] || { echo 'the machine was not restarted' >&2; exit 1; }
   if systemctl is-active --quiet keelstead-sftp; then echo 'FAILED: it started without its folders'; exit 1; fi
+  accounts | sed '/^[A-Z]/d'
   KS_TEST_SFTP_REBOOT=after t sftp '^TestReboot$'
   t sftp '^TestAccount$'
   t host '^TestSFTP(Working)?Server$'
