@@ -25,6 +25,11 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
       <UButton v-else-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">
         <Icon name="arrow-up-right" /> {{ curr.staging || curr.privateRecovery ? 'Open preview' : 'Visit site' }}
       </UButton>
+      <template v-if="curr.wp && !curr.wp.project">
+        <UButton class="btn" variant="link" disabled>Open wp-admin</UButton>
+        <UButton class="btn" variant="link" disabled>Log in to WordPress</UButton>
+        <small>Not connected yet</small>
+      </template>
     </template>
   </div>
   <div v-if="unfinishedDatabase(curr)" class="reviewResults"><DatabaseNotice /></div>

@@ -382,3 +382,10 @@ simulated checks only.
 The review uses ARM64. A ZIP named multi.zip offers a choice. Try macos.zip,
 windows.zip, other-cpu.zip, empty.zip, libc.zip, rust.zip, old.zip or update.zip
 to exercise the other states. File contents stay on the computer.
+
+### WordPress
+
+- CreateSite uses source `wordpress`, wpTitle, wpAdmin, wpEmail, multi, wpMode and wpLanguage. Gate with wordpressReady. AdministratorPassword keeps the value in an unnamed form input only. Never include it in a draft, site, result or history entry.
+- FileCheck accepts wpConfig.reads (line number and variable name) and an optional passwordLine number. Don't send source text or values to the browser.
+- WordPressPanel consumes site.wp (project, mode, automatic, version, next, checked, changed, Title, Administrator, Email, Multisite, Plugins and Themes) and a model with changes, busy, done and error. It emits action, queue, open, review, stage, reset, remove and activate. Project code stays read-only. Overview login remains disabled.
+- WordPressPackages takes group, version, php, staging and model (results, busy, error, uploadError). It emits back, search, choose and upload. WordPressUpdate takes the queued changes and emits back, apply, stage, remove and activate. A change names its group, item, action and optional activate flag. A release can carry wpBackup for rollback.

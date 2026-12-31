@@ -1,4 +1,5 @@
 <script setup>
+import {addressChange} from './wordpress.js'
 import { ref, computed } from 'vue'
 import TaskDialog from './TaskDialog.vue'
 import ReloadNotice from './ReloadNotice.vue'
@@ -217,6 +218,7 @@ function send(e) {
           <label class="taskRow"><input type="radio" v-model="mode" value="serve" /> Serve this site</label>
         </template>
         <template v-if="kind === 'main'">
+          <p v-if="model.wordpress">{{addressChange}}</p>
           <p>{{ main.name }} → {{ row.name }}</p>
           <p>
             The site restarts. The old name keeps redirecting until you remove it. Staging copies become out

@@ -29,7 +29,7 @@ export function typeIntroduction(flow) {
     : new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(names)
   return 'Choose ' + ready + '. Unconnected site types are marked below.'
 }
-export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
+export const sources = { wordpress: 'New WordPress', git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
 export const databaseNames = [
   'DATABASE_URL',
   'DB_URL',
@@ -172,6 +172,8 @@ export function siteDraft(previewAddress) {
     scheduler: false,
     vars: [],
     spa: false,
+    wpMode: 'Standard',
+    wpLanguage: 'English',
     wpTitle: 'My site',
     wpAdmin: 'editor',
     wpEmail: '',
@@ -199,7 +201,7 @@ export function fillAgain(f, saved) {
 }
 
 export function sourceName(f) {
-  return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+  return { wordpress: sources.wordpress, git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 export function selectPreset(f, preset) {

@@ -1,3 +1,4 @@
+import {addressChange} from '../dashboard/wordpress.js'
 import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
 import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
@@ -49,7 +50,7 @@ function buildSite(f) {
   }
   a.sourceKind = f.source
   if(f.type===1) a.programRuntime=true
-  if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
+  if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
     a.initialSource = {
       type:f.type, source:f.source, repository:f.repository, branch:f.branch, projectFolder:f.projectFolder,
       ...(programFor(f.type) && {startCommand:f.startCommand, pack:f.checked.pack}),
@@ -67,9 +68,11 @@ function buildSite(f) {
   a.repo['Build method'] = sources[f.source]
   if (isWordPress(f))
     a.wp = {
-      Title: f.wpTitle,
-      Administrator: f.wpAdmin,
-      Email: f.wpEmail,
+      project: f.source!=='wordpress',
+      mode: f.wpMode, language:f.wpLanguage,
+      Title: f.source==='wordpress'?f.wpTitle:'—',
+      Administrator: f.source==='wordpress'?f.wpAdmin:'—',
+      Email: f.source==='wordpress'?f.wpEmail:'—',
       Multisite: f.multi ? 'Enabled' : 'Disabled'
     }
   if (a.php) {
@@ -143,6 +146,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (page === 'new') return page
     if (page === 'configure') return flow.form.type == null ? 'new' : page
     if (page === 'progress' && flow.run) return page
+    if (['packages','wp-update'].includes(page) && flow.target?.ops?.wordpress) return page
     if (page === 'visit' && flow.target) return page
     if (page === 'update' && flow.target && flow.plan?.a === flow.target) return page
     return ''
@@ -191,7 +195,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function submit({password,prepared}={}) {
     if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
-    if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
+    if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
     }
@@ -233,6 +237,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       a.initialCommands=f.commandSet
       a.deployedSet=1
     }
+    if(f.source==='wordpress')steps.push(['Installing WordPress',f.wpTitle])
     commandSteps(steps,commands,true)
     steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
     commandSteps(steps,commands)
@@ -265,6 +270,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
 
   function update(a,release,working) {
+    if(a.sourceKind==='wordpress') {
+      if(a.ops?.wordpress?.changes.length)return a.ops.wordpress.review()
+      return go('Settings',a,'WordPress')
+    }
     setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
@@ -505,6 +514,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         return result(a, 'The site changed. Review it again before publishing.')
       const error = checkDomain(domain)
       if (error) return result(a, error)
+      if(a.wp) makeBackup(a)
       a.name = domain
       a.domains[0] = { Domain: domain, ...certificate(74) }
       for (const schedule of s.schedules) {
@@ -520,6 +530,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     }
     confirm(
       'Put site online?',
+      (a.wp?addressChange+' ':'')+
       'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. Put online runs no commands.'+
       (a.ops?.commands&&a.deployedSet!==a.ops.commands.set?' The new commands run with the next deployment.':''),
       local ? 'Review public access' : 'Put online',
@@ -632,7 +643,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (!combined)
       job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name, 'Succeeded', 'restart')
   }
-  function visit(a) {
+  function visit(a,admin=false) {
+    flow.admin=admin
     show('visit', a.id)
   }
   const flow = reactive({
@@ -645,6 +657,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (!s.services.find((v) => v.name === 'MySQL')?.on) return { available: false, reason: 'Stopped' }
       return { available: true }
     },
+    wpLanguages:['English','Français','Deutsch','Español'],
     page: '',
     commands:{inspect},form: defaults(),
     expanded: {},

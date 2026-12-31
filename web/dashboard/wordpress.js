@@ -1,0 +1,17 @@
+export const modes = {
+  Standard: 'Install them in wp-admin or here. To undo a change, restore a backup.',
+  Managed: 'Install them only here. Each change is a version, and Roll back returns the code. The database does not go back.'
+}
+export const addressChange = 'Keelstead also changes the address inside the database. A backup runs first.'
+export const fullCopy = 'Copies the whole database, with customer data. Only you can open the copy. It cannot send mail, take payments or reach other services.'
+export const managedWarning = 'Keelstead makes a backup, copies your present plugins and themes into a new version and then locks them. Settings and active plugins stay.'
+export const standardWarning = 'WordPress can then change its plugins and themes. Somebody who gets into wp-admin can add code.'
+export function generatePassword() {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), n => alphabet[n & 63]).join('')
+}
+export function changeText(change) {
+  const {item, action} = change
+  return action === 'Update' ? item.name + ' ' + item.version + ' → ' + item.next :
+    action + ' · ' + item.name + ' ' + item.version
+}

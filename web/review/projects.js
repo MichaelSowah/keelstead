@@ -182,9 +182,15 @@ export function preparation(s, form, site, same = false) {
           Object.assign(m,answer)
           return
         }
-        const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
+        const source = form.source === 'git' ? form.repository : form.file
+        const wp = site?.wp?.project || ['WordPress','WooCommerce'].includes(form.preset) || /wordpress/i.test(source)
+        const plain = wp || /plain|docs/i.test(source)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
+          ...(wp && {wpConfig:{
+            reads:[{line:22,name:'DB_HOST'}, {line:23,name:'DB_DATABASE'}, {line:24,name:'DB_USERNAME'}],
+            passwordLine:/password/i.test(source)?25:null
+          }}),
           directories: directories(plain),
           id: crypto.randomUUID(),
           commit,
@@ -193,7 +199,7 @@ export function preparation(s, form, site, same = false) {
           bytes: 139250000,
           packages: 87,
           vendor,
-          migrations: ['2026_12_27_create_gift_cards.php'],
+          migrations: wp?[]:['2026_12_27_create_gift_cards.php'],
           starts: { folders: s.projects.warnings ? [] : [plain ? '.' : 'public'], levels: 8 },
           notices: {
             left_out: ['.git', 'node_modules', '.env'],
@@ -209,10 +215,10 @@ export function preparation(s, form, site, same = false) {
           suggestions: {
             folders: plain ? [] : laravelFolders(),
             fileCommands: plain ? [] : [discover()],
-            preset: plain ? 'Generic PHP' : 'Laravel',
+            preset: wp ? 'WordPress' : plain ? 'Generic PHP' : 'Laravel',
             root: plain ? '.' : 'public',
             version: '8.5',
-            health: plain ? '/health' : '/up'
+            health: wp ? '/' : plain ? '/health' : '/up'
           }
         }
       }, 330)

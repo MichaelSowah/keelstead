@@ -1,4 +1,5 @@
 <script>
+import WordPressPanel from './WordPressPanel.vue'
 import CloudflareReview from './CloudflareReview.vue'
 import TrafficRestrictions from './TrafficRestrictions.vue'
 import TrafficRules from './TrafficRules.vue'
@@ -30,7 +31,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -59,6 +60,12 @@ export default {
   </div>
   <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
+  <WordPressPanel v-if="s.area==='site' && curr?.wp && s.page==='Settings'" id="wordpress" :key="curr.id"
+    :model="curr.ops?.wordpress" :info="curr.wp" :sample="!s.live"
+    @action="(...args)=>curr.ops.wordpress.action(...args)" @queue="curr.ops.wordpress.queue($event)"
+    @reset="curr.ops.wordpress.reset()" @open="curr.ops.wordpress.open($event)"
+    @stage="curr.ops.wordpress.stage()" @review="curr.ops.wordpress.review($event)"
+    @activate="(...args)=>curr.ops.wordpress.activate(...args)" @remove="curr.ops.wordpress.remove($event)"/>
   <DashboardPanel
     v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
@@ -101,6 +108,7 @@ export default {
       <UButton class="btn" variant="link" disabled>Edit release source</UButton> {{ staticClosed(curr) }}
     </div>
     <div v-else-if="title==='Build settings' && (curr.type===5 || curr.type===1 && curr.project)" class="pad">{{curr.project?'Upload files · ZIP':'Docker image'}}</div>
+    <div v-else-if="title==='Build settings' && curr.sourceKind==='wordpress'" class="pad">New WordPress</div>
     <ReleaseSource v-else-if="title==='Build settings'&&(curr.type===0||curr.type===6||curr.type===2&&curr.project)&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="p==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
@@ -159,25 +167,6 @@ export default {
       </div>
       <p v-if="!s.captures.length">No manual snapshots yet. Set a schedule below or take a snapshot now.</p>
       <p v-for="cap in s.captures">Snapshot #{{ cap.id }} · {{ cap.time }} UTC · Completed</p>
-    </div>
-    <div v-if="curr?.wp && p === 'Settings'" class="card pad bottom">
-      <div class="between">
-        <h2>WordPress</h2>
-        <UButton
-          variant="link"
-          color="neutral"
-          class="btn"
-          @click="edit('WordPress', curr.wp, Object.keys(curr.wp))"
-        >
-          Edit
-        </UButton>
-      </div>
-      <dl>
-        <div v-for="(value, key) in curr.wp">
-          <dt>{{ key }}</dt>
-          <dd>{{ value }}</dd>
-        </div>
-      </dl>
     </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">

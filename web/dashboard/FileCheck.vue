@@ -105,6 +105,13 @@ const e = computed(() => props.model.error)
           PHP packages ·
           {{ r.vendor ? 'Sent with the files' : r.packages == null ? 'None' : 'Installed by Composer: ' + r.packages }}
         </p>
+        <div v-if="r.wpConfig">
+          <strong>wp-config.php</strong>
+          <p v-for="row in r.wpConfig.reads" :key="row.line"><code>{{row.line}} · {{row.name}}</code></p>
+          <p v-if="r.wpConfig.passwordLine" class="banner" role="alert">
+            <Icon name="triangle-alert"/> wp-config.php:{{r.wpConfig.passwordLine}} · DB_PASSWORD
+          </p>
+        </div>
         <details v-if="r.migrations?.length > 3">
           <summary>New migration files · {{ r.migrations.length }}{{ r.migrations.length >= 100 ? ' or more' : '' }}</summary>
           <ul><li v-for="name in r.migrations" :key="name">{{ name }}</li></ul>

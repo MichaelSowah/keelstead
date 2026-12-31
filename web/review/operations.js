@@ -30,6 +30,7 @@ import { pending } from './pending.js'
 export function domains(a, s, exists) {
   const d = reactive({
     rows: a.domains.map(({ Domain }, i) => automatic(Domain, !i, i === 2 ? 'serve' : 'redirect')),
+    wordpress:!!a.wp,
     changesURL: a.php && !a.vars.some((v) => v.name === 'APP_URL' && !v.hidden),
     dns: {},
     close() {
@@ -98,6 +99,7 @@ export function domains(a, s, exists) {
             d.rows.find((r) => r.main),
             { main: false, mode: 'redirect' }
           )
+          if(a.wp)a.ops.wordpress?.backup()
           row.main = true
           for (const schedule of s.schedules) if (schedule.Scope === a.name) schedule.Scope = row.name
           a.name = row.name

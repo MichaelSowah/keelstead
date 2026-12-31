@@ -1,4 +1,6 @@
 <script setup>
+import AdministratorPassword from './AdministratorPassword.vue'
+import WordPressModes from './WordPressModes.vue'
 import CopyCommand from './CopyCommand.vue'
 import { programFor, reserved, selectedProgram, goBuildCommand } from './programs.js'
 import StaticFolder from './StaticFolder.vue'
@@ -82,7 +84,20 @@ function importVariables({rows,connect}){
  }
  closeImport()
 }
+const newWordPress = computed(() => f.value.type === 0 && f.value.source === 'wordpress')
+const adminPassword = ref()
+watch(() => f.value.private, value => { if (value) f.value.multi = false })
 function switchSource(value){
+ if (value==='wordpress') {
+   f.value.customPreset=true
+   if (!isWordPress(f.value)) selectPreset(f.value,'WordPress')
+   f.value.database=true
+   if (!f.value.customHealth) f.value.health='/'
+   if (!f.value.customRoot) f.value.root='.'
+   if (!f.value.customVersion) f.value.version='8.5'
+   f.value.vars=[]
+   f.value.commandSet=blankSet()
+ }
  if(value!==f.value.source&&flow.project){
    if(program.value||f.value.type===2)flow.project.cancelUpload()
    else flow.project.reset()
@@ -101,6 +116,12 @@ function preset(value){
    if(!d.customCommands&&d.commandSet)d.commandSet.fileCommands=value==='Laravel'?[line('php artisan package:discover')]:[]
  }
  selectPreset(d,value)
+ if(isWordPress(d)) {
+   if(!(d.source==='git' && d.repository || d.source==='files' && d.file)) switchSource('wordpress')
+ } else if(newWordPress.value) {
+   switchSource('git')
+   if(!d.customRoot)d.root=value==='Laravel'?'public':'.'
+ }
 }
 watch(()=>project.value?.result,r=>{
  if(!r)return
@@ -131,7 +152,7 @@ const container = computed(() => ![2, 4].includes(f.value.type))
 const kind = computed(() => types[f.value.type]?.[0])
 const laravel = computed(() => isLaravel(f.value))
 const wordpress = computed(() => isWordPress(f.value))
-const unavailable = computed(() => s.live && wordpress.value)
+const unavailable = computed(() => s.live && wordpress.value && !flow.wordpressReady)
 // A finished image already decides these.
 const byImage = computed(() =>
   [0,5,6].includes(f.value.type)&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
@@ -182,7 +203,8 @@ function changeCommands(value){
   if(laravel.value)f.value.migrate=!!value.migration.text.trim()
 }
 async function submit(event) {
-  if(needCheck.value)return
+  if(needCheck.value || unavailable.value)return
+  adminPassword.value?.clear()
   if(flow.commands){
     const field=event.currentTarget.elements.password
     const password=field?.value
@@ -236,15 +258,15 @@ async function submit(event) {
           <h2>Where is your {{ f.type === 4 ? 'service' : 'site' }}?</h2>
           <div v-if="![3, 4].includes(f.type)" class="flowOptions" role="group" aria-label="Source">
             <UButton
-              v-for="key in node || f.type===1 ? ['files','image'] : f.type === 2 ? ['git', 'files'] : ['git', 'files', 'image']"
+              v-for="key in node || f.type===1 ? ['files','image'] : f.type === 2 ? ['git', 'files'] : f.type===0 ? ['git','files','image','wordpress'] : ['git', 'files', 'image']"
               :key="key"
               variant="link"
               :aria-pressed="f.source === key"
-              :disabled="(s.live && !flow.project && f.type===0 && key!=='image') || project?.busy"
+              :disabled="(s.live && key==='wordpress' && !flow.wordpressReady) || (s.live && !flow.project && f.type===0 && key!=='image') || project?.busy"
               @click="switchSource(key)"
             >
-              <Icon :name="{ git: 'git-branch', files: 'upload', image: 'container' }[key]" :size="16" />
-              {{ sources[key] }}{{s.live&&!flow.project&&f.type===0&&key!=='image'?' · Not connected yet':''}}
+              <Icon :name="{ git: 'git-branch', files: 'upload', image: 'container', wordpress: 'globe' }[key]" :size="16" />
+              {{ sources[key] }}{{s.live && (key==='wordpress' && !flow.wordpressReady || !flow.project&&f.type===0&&key!=='image') ?' · Not connected yet':''}}
             </UButton>
           </div>
           <p v-if="f.type===2 && f.source==='git'" class="taskHint">For finished files, such as a gh-pages branch. A project that must be built needs CI.</p>
@@ -252,7 +274,8 @@ async function submit(event) {
           <p v-if="f.type===1" class="taskHint">Send the finished program. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <p v-if="node" class="taskHint">Send the finished build. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
-          <template v-if="project">
+          <p v-if="newWordPress">Keelstead gets the newest WordPress from wordpress.org.</p>
+          <template v-else-if="project">
             <details v-if="f.type===1">
               <summary>Make a ZIP of the finished program</summary>
               <CopyCommand v-if="buildCommand" :command="buildCommand + '\nzip site.zip api'" />
@@ -353,14 +376,14 @@ async function submit(event) {
           <h2>Application</h2>
           <div class="formgrid">
             <FlowSelect
-              v-if="versions[kind]"
+              v-if="versions[kind] && !newWordPress"
               :label="kind + ' version'"
               v-model="f.version" @update:model-value="f.customVersion=true"
               :items="project && f.type===0 ? phpVersions : versions[kind]"
               v-bind="byImage"
             />
             <ProgramStart v-if="program" :program="program" v-model="f.startCommand" :image="f.source==='image'" :result="project?.result" @update:model-value="f.customStart=true" />
-            <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
+            <div v-if="f.type===0 && !newWordPress" class="taskField">Engine<strong>FrankenPHP</strong></div>
             <FlowSelect
               v-if="f.type === 0"
               label="Build preset"
@@ -368,7 +391,7 @@ async function submit(event) {
               :items="presets"
               @update:model-value="f.customPreset=true;preset($event)"
             />
-            <template v-if="wordpress">
+            <template v-if="newWordPress">
               <label
                 >Site title<UInput class="controlField" variant="none" v-model="f.wpTitle" :disabled="unavailable" required
               /></label>
@@ -384,14 +407,21 @@ async function submit(event) {
                   type="email"
                   required
               /></label>
+              <AdministratorPassword ref="adminPassword" :disabled="unavailable"/>
             </template>
           </div>
+          <p v-if="f.preset==='WooCommerce' && wordpress">Also installs the plugin WooCommerce.</p>
+          <p v-if="wordpress && project">Your project brings its own WordPress. Fill its database with your own tool through Connect.</p>
           <small v-if="unavailable">{{ f.preset }} setup, MySQL and multisite · Not connected yet</small>
-          <UCheckbox v-if="wordpress" v-model="f.multi" :disabled="unavailable" label="Enable multisite" />
+          <template v-if="newWordPress">
+            <UCheckbox v-model="f.multi" :disabled="unavailable || f.private" label="Enable multisite" />
+            <small>Sites are in folders, such as /shop/. You cannot change this later.</small>
+            <small v-if="f.private">A network needs a domain.</small>
+          </template>
           <UCheckbox
             :key="wordpress ? 'mysql' : 'postgres'"
             v-model="f.database"
-            :disabled="unavailable"
+            :disabled="unavailable || newWordPress"
             :label="'Create a private ' + (usingMysql ? 'MySQL' : 'PostgreSQL') + ' database'"
           />
           <DatabaseEngine v-if="chooseDatabase && f.database" v-model="f.databaseEngine" :mysql="flow.mysql" />
@@ -401,6 +431,7 @@ async function submit(event) {
             <small>Creates your tables before the site goes online.</small>
             <small v-if="usingMysql && f.migrate">MySQL may keep table changes if a migration fails.</small>
           </template>
+          <template v-if="!newWordPress">
           <details v-if="f.commandSet && flow.commands">
             <summary>Commands</summary>
             <fieldset :disabled="!!project?.locked"><CommandFields :program="program" :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
@@ -456,10 +487,16 @@ async function submit(event) {
               <UButton v-if="!importing" ref="importOpener" class="link" variant="link" @click="importing = true">Import .env</UButton>
             </div>
           </details>
+          </template>
         </section>
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
+          <template v-if="newWordPress">
+            <WordPressModes v-model="f.wpMode" :disabled="unavailable"/>
+            <FlowSelect label="Language" :disabled="unavailable" v-model="f.wpLanguage" :items="flow.wpLanguages || ['English']"/>
+            <FlowSelect label="PHP version" :disabled="unavailable" v-model="f.version" :items="phpVersions" @update:model-value="f.customVersion=true"/>
+          </template>
           <label v-if="f.type===6 && project">Package groups
             <UInput variant="none" class="controlField" v-model="f.packageGroups" :disabled="!!project.locked" />
             <small>Extras or groups from your project, separated by commas.</small>
@@ -503,11 +540,11 @@ async function submit(event) {
             </label>
           </template>
           <div v-if="container" class="formgrid">
-            <label
+            <label v-if="!newWordPress"
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
               <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
             </label>
-            <BrowseDirectory :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!project?.result||!!project.result.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
+            <BrowseDirectory v-if="!newWordPress" :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!project?.result||!!project.result.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
 <template v-if="container">
               <label
                 >Container port<UInput
