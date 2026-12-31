@@ -683,6 +683,10 @@ def upgrade():
         saved_data(38)
         expect('before.test', (200, 'before web'))
         ok('schema 38 keeps the sites')
+    if (LAB / 'schema-39').exists():
+        saved_data(39)
+        expect('before.test', (200, 'before web'))
+        ok('schema 39 keeps the sites')
     return site
 
 

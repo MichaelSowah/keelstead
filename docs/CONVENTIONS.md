@@ -38,6 +38,7 @@ Hosted Go applications keep their own module paths. The PHP images run the code 
 | CLI binary | `/usr/local/bin/keelstead` | v0.1 |
 | Composer program | `/usr/local/lib/keelstead/composer.phar` | v0.4.5 |
 | uv, which installs Python packages | `/usr/local/lib/keelstead/uv` | v0.6.1 |
+| WP-CLI, which manages WordPress | `/usr/local/lib/keelstead/wp-cli.phar` | v0.7.1 |
 | API service | `keelstead-api` | v0.3.4 Step A, systemd unit `keelstead-api.service` |
 | Server agent | `keelstead-agent` | Optional v0.3.1 host executable |
 | Agent service | `keelstead-agent` | Optional v0.3.1 systemd unit `keelstead-agent.service` |

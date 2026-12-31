@@ -25,12 +25,14 @@ BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
          "keelstead-archive@.service", "keelstead-api.socket", "keelstead-password.socket", "keelstead-archive.socket",
          "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service")
-COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE", "uv", "uv.LICENSE"}
+COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "wp-cli.phar", "wp-cli.LICENSE"}
 # The one place that names the Composer program. The agent has the same file.
 COMPOSER = json.loads((ROOT / "internal/composer/program.json").read_text())
 # The same for uv, which installs the packages of Python. It has one program for
 # each processor.
 UV = json.loads((ROOT / "internal/wheel/program.json").read_text())
+# The same for WP-CLI, which manages WordPress.
+WP_CLI = json.loads((ROOT / "internal/wordpress/program.json").read_text())
 
 
 def require(ok, message):
@@ -47,15 +49,23 @@ def metadata(rev, manifest):
     return f"{rev}\ndashboard-sha256={digest(manifest)}\n".encode()
 
 
-def composer(path):
-    """Return the pinned Composer program, from a file or from its address."""
+def pinned_file(name, program, path):
+    """Return a pinned program that is one file, from a file or from its address."""
     if path:
         data = Path(path).read_bytes()
     else:
-        with urllib.request.urlopen(COMPOSER["address"], timeout=60) as response:
+        with urllib.request.urlopen(program["address"], timeout=60) as response:
             data = response.read((16 << 20) + 1)
-    require(digest(data) == COMPOSER["sha256"], "this is not Composer " + COMPOSER["version"])
+    require(digest(data) == program["sha256"], f"this is not {name} " + program["version"])
     return data
+
+
+def composer(path):
+    return pinned_file("Composer", COMPOSER, path)
+
+
+def wp_cli(path):
+    return pinned_file("WP-CLI", WP_CLI, path)
 
 
 def uv(arch, path=None):
@@ -79,7 +89,7 @@ def check(archive, arch, rev, expected):
     require(digest(data) == expected, "archive checksum mismatch")
     names = COMMON | {"SHA256SUMS"}
     if rev in LEGACY:
-        names -= {"composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
+        names -= {"composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "wp-cli.phar", "wp-cli.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
                   "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service"}
         require(expected == LEGACY[rev].get(arch), "unknown legacy package")
     else:
@@ -97,6 +107,8 @@ def check(archive, arch, rev, expected):
         require(digest(files["composer.phar"]) == COMPOSER["sha256"], "unexpected Composer program")
     if "uv" in names:
         require(digest(files["uv"]) == UV[arch]["program"], "unexpected uv program")
+    if "wp-cli.phar" in names:
+        require(digest(files["wp-cli.phar"]) == WP_CLI["sha256"], "unexpected WP-CLI program")
     manifest = files.get("dashboard.json")
     require(files["REVISION"] == metadata(rev, manifest), "REVISION mismatch")
     with tempfile.TemporaryDirectory() as tmp:
@@ -112,7 +124,7 @@ def check(archive, arch, rev, expected):
     print(archive.name, expected, files["REVISION"].decode().strip().replace("\n", " "))
 
 
-def build(arch, program=None, python=None):
+def build(arch, program=None, python=None, wordpress=None):
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?", VERSION), "a development version is never packaged")
     rev = revision()
     raw = verify(rev)
@@ -121,6 +133,8 @@ def build(arch, program=None, python=None):
     files["composer.LICENSE"] = (ROOT / "packaging/composer/LICENSE").read_bytes()
     files["uv"] = uv(arch, python)
     files["uv.LICENSE"] = (ROOT / "packaging/uv/LICENSE").read_bytes()
+    files["wp-cli.phar"] = wp_cli(wordpress)
+    files["wp-cli.LICENSE"] = (ROOT / "packaging/wp-cli/LICENSE").read_bytes()
     for unit in UNITS:
         files[unit] = (ROOT / "packaging/systemd" / unit).read_bytes()
     for kind in ("sysusers", "tmpfiles"):
@@ -157,12 +171,13 @@ if __name__ == "__main__":
     maker = sub.add_parser("build")
     maker.add_argument("--composer", help="the pinned composer.phar, instead of downloading it")
     maker.add_argument("--uv", help="the pinned archive of uv for this processor, instead of downloading it")
+    maker.add_argument("--wp-cli", help="the pinned wp-cli.phar, instead of downloading it")
     reader = sub.add_parser("verify")
     reader.add_argument("archive", type=Path)
     reader.add_argument("revision")
     reader.add_argument("sha256")
     args = parser.parse_args()
     if args.action == "build":
-        build(args.arch, args.composer, args.uv)
+        build(args.arch, args.composer, args.uv, args.wp_cli)
     else:
         check(args.archive, args.arch, args.revision, args.sha256)

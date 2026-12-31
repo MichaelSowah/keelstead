@@ -54,6 +54,9 @@ func setupFixture(t *testing.T, version int) (*Store, string, site.Site) {
 	if version >= TypesSchemaVersion {
 		workerCheck(t, s.UpgradeTypesSchema(t.Context(), uuid.NewString()))
 	}
+	if version >= AppsSchemaVersion {
+		workerCheck(t, s.UpgradeAppsSchema(t.Context(), uuid.NewString()))
+	}
 	return s, path, old
 }
 

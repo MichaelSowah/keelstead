@@ -203,6 +203,7 @@ Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. All rights re
 | Original documentation, including this README and the guides in `docs/` | [Creative Commons Attribution 4.0 International](LICENSE-DOCS) (`CC-BY-4.0`) |
 | [Composer](https://getcomposer.org), the unchanged file `composer.phar` in the release packages | [MIT](packaging/composer/LICENSE), © Nils Adermann, Jordi Boggiano. The libraries inside keep their own licenses. |
 | [uv](https://docs.astral.sh/uv/), the unchanged program `uv` in the release packages | [MIT](packaging/uv/LICENSE), © Astral Software Inc. and OpenAI, or Apache-2.0. The libraries inside keep their own licenses. |
+| [WP-CLI](https://wp-cli.org), the unchanged file `wp-cli.phar` in the release packages | [MIT](packaging/wp-cli/LICENSE), © WP-CLI Development Group. The libraries inside keep their own licenses. |
 | Keelstead name, logo and official brand assets | All rights reserved. See the [trademark and branding policy](TRADEMARKS.md). |
 
 When sharing the documentation, credit Michael Tawiah Sowah and Keelstead contributors. See the [attribution example and contribution terms](docs/CONTRIBUTING.md#licensing-contributions).

@@ -146,6 +146,9 @@ func TestUVHealth(t *testing.T) {
 		if c := uvHealth(at); !errors.Is(c.Err, ErrPackageWarning) || !strings.Contains(c.Err.Error(), pythonMissing) {
 			t.Error(c)
 		}
+		if c := wordpressHealth(at); !errors.Is(c.Err, ErrPackageWarning) || !strings.Contains(c.Err.Error(), wordpressMissing) {
+			t.Error(c)
+		}
 	}
 }
 

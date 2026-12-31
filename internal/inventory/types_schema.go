@@ -11,9 +11,6 @@ import (
 
 const TypesSchemaVersion = 38
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = TypesSchemaVersion
-
 // The rebuilt table sites also takes Python. SQLite cannot change its list of
 // types in place.
 //

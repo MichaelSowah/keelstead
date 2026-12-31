@@ -75,7 +75,7 @@ func siteRows(t *testing.T, path, id string) map[string][]string {
 // What a site can have since v0.4.4, in the inventory and beside it. Schedules
 // and trash stay behind when a server is restored.
 var (
-	typeRows       = []string{"node_clients", "go_clients", "package_groups"}
+	typeRows       = []string{"node_clients", "go_clients", "package_groups", "wordpress", "image_sites", "proxy_sites", "site_news"}
 	protectionRows = []string{"backup_schedules", "sftp_accounts", "trash", "visitor_names"}
 
 	addedRows    = []string{"certificate_names", "certificates", "command_sets", "command_steps", "cron_jobs", "cron_pauses", "release_commands", "route_edits", "routing_versions", "shown_commands", "site_names", "site_routing"}
@@ -153,6 +153,14 @@ func fill(t *testing.T, m SiteManager, lab *routeLab, s site.Site) site.Site {
 	labSQL(t, m, "INSERT INTO go_clients(site_id) VALUES('"+s.ID+"')")
 	labSQL(t, m, "INSERT INTO package_groups(site_id,names) VALUES('"+s.ID+"','[\"web\"]')")
 	labSQL(t, m, `INSERT INTO release_start(job_id,command) VALUES('`+c.ID+`','["node","server.js"]')`)
+	// No real site has all of these. Each of them has to come and go with it.
+	labSQL(t, m, "INSERT INTO wordpress(site_id,mode,network,updates,administrator) VALUES('"+s.ID+"','managed',0,1,'owner')")
+	labSQL(t, m, `INSERT INTO release_wordpress(job_id,version,mode,parts) VALUES('`+c.ID+`','7.2','managed','[{"name":"shop"}]')`)
+	labSQL(t, m, "INSERT INTO image_sites(site_id,overlap,clients) VALUES('"+s.ID+"',0,1)")
+	labSQL(t, m, `INSERT INTO release_image(job_id,folders) VALUES('`+c.ID+`','["/data"]')`)
+	labSQL(t, m, "INSERT INTO proxy_sites(site_id) VALUES('"+s.ID+"')")
+	labSQL(t, m, "INSERT INTO release_proxy(job_id,keep_host) VALUES('"+c.ID+"',1)")
+	labSQL(t, m, `INSERT INTO site_news(site_id,found) VALUES('`+s.ID+`','{}')`)
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	return s
@@ -296,7 +304,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38} {
+	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38, 39} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -354,7 +362,7 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 38)
+	empty, _, _ := deploymentLabKey(t, 39)
 	empty.connect = m.connect
 	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
 		server.filledCopy(t, m, one.ID, path, shop, account)
