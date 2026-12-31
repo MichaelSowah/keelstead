@@ -3,7 +3,7 @@ import { computed, ref, nextTick } from 'vue'
 import Modal from '@nuxt/ui/components/Modal.vue'
 import { useDashboard } from './context.js'
 import FlowSelect from './FlowSelect.vue'
-import { nodeHint, reservedNodeName } from './nodeBuild.js'
+import { programFor, reserved } from './programs.js'
 import { keyError, valueError } from './siteDraft.js'
 
 const { s } = useDashboard()
@@ -34,7 +34,7 @@ async function save(restart) {
   }
   const key = name.value.trim()
   if (!removing) {
-    if (site.type === 5 && site.project && reservedNodeName(key)) return (error.value = nodeHint)
+    if (site.project && reserved(site.type, key)) return (error.value = programFor(site.type).hint)
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) {
       error.value = 'Use up to 128 letters, numbers and underscores. Start with a letter or underscore.'
       return

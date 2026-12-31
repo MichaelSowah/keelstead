@@ -16,10 +16,20 @@ function workflow(files, end = '', build) {
       'on: [push]',
       'jobs:',
       '  deploy:',
-      ...(build?.version ? ['    runs-on: ubuntu-24.04-arm','    container: node:'+build.version+'-bookworm'] : ['    runs-on: ubuntu-latest']),
+      ...(build?.python ? ['    runs-on: ubuntu-24.04-arm','    container: python:'+build.python+'-slim'] : build?.version ? ['    runs-on: ubuntu-24.04-arm','    container: node:'+build.version+'-bookworm'] : ['    runs-on: ubuntu-latest']),
       '    steps:',
       '      - uses: actions/checkout@v4',
-      ...(build?.output ? [
+      ...(build?.python ? [
+        '      - uses: astral-sh/setup-uv@v6',
+        '      - run: apt-get update && apt-get install -y zip',
+        '      - run: |',
+        '          if test -f uv.lock; then uv export --frozen --no-dev --no-emit-project -o requirements.txt; fi',
+        '          if test -f pylock.toml; then packages=pylock.toml; else packages=requirements.txt; fi',
+        '          uv pip install --target python_packages -r "$packages"',
+        '          export PYTHONPATH="$PWD/python_packages"',
+        '          if test -d python_packages/pytest; then python -m pytest; fi',
+        '          zip -qr release.zip . -x ".git/*" ".env*" ".venv/*"'
+      ] : build?.output ? [
         '      - run: |',
         '          if test -f package.json && node -e "process.exit(require(\'./package.json\').scripts?.build ? 0 : 1)"; then',
         '            npm ci && npm test --if-present && npm run build',
@@ -80,6 +90,7 @@ export function reviewCi(s, route) {
   function prepare(a) {
     if (a.ci) return
     const files = !!a.project
+    const python = files && a.type===6
     const node = files && a.type===5
     const isStatic = files && a.type===2
     const render=(end='')=>isStatic ? {previewWorkflow:paths=>workflow(true,end,{output:paths[0]})} : node ? {previewWorkflow:paths=>workflow(true,end,{paths,version:a.version})} : {}
@@ -106,6 +117,7 @@ export function reviewCi(s, route) {
       upgradeCommand: 'keelstead inventory upgrade --to=34 --backup="${ID:?Set the fresh full backup UUID}"',
       get outputFolder(){return isStatic?a.staticConfig.root:undefined},
       get pack(){return node?a.project.pack:null}, ...render(),
+      python,
       kind: files ? 'files' : 'image',
       keys,
       host: 'deploy.example.com',
@@ -134,7 +146,7 @@ export function reviewCi(s, route) {
       },
       environment: a.name,
       get repository() {
-        return { ...render(end), values: values(this, end), workflow: node || isStatic ? '' : workflow(files, end), workflowPath: path }
+        return { ...render(end), values: values(this, end), workflow: node || isStatic ? '' : workflow(files, end, python ? {python:a.version} : undefined), workflowPath: path }
       },
       get branch() {
         return a.project?.branch || ''
@@ -142,7 +154,7 @@ export function reviewCi(s, route) {
       get settings() {
         return githubPages(repository())
       },
-      workflow: node || isStatic ? '' : workflow(files),
+      get workflow(){return node || isStatic ? '' : workflow(files,'',python ? {python:a.version} : undefined)},
       workflowPath: path,
       noBackup: a.staging ? noBackup : '',
       runCommands: false,

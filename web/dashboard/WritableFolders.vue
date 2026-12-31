@@ -8,6 +8,7 @@ import { fileSize, folderErrors, folderProblem } from './project.js'
 const props = defineProps({
   modelValue: Array,
   root: String,
+  runtime: String,
   start: String,
   known: Object,
   settings: Boolean,
@@ -88,7 +89,7 @@ watch(
                     :aria-label="'Folder ' + (i + 1)"
                     class="taskInput"
                     :value="r.path"
-                    placeholder="storage"
+                    :placeholder="runtime==='Python'?'media':'storage'"
                     @input="change(i, { path: $event.target.value })"
                   /><code v-else>{{ r.path }}</code>
                   <p v-if="r.path && folderProblem(r, rows, root, known, start)" class="red" role="alert">
@@ -123,7 +124,7 @@ watch(
               <tr>
                 <td colspan="4">
                   <template v-if="r.kind === 'kept'">
-                    <small>Stays the same for all versions. In backups. Example: storage</small>
+                    <small>Stays the same for all versions. In backups.<template v-if="!runtime"> Example: storage</template><template v-else-if="runtime==='Python'"> Example: media</template></small>
                     <label class="taskField" v-if="editing || !settings"
                       >Leave out of backups<input
                         class="taskInput"
@@ -141,12 +142,11 @@ watch(
                     <small v-else-if="r.leaveOut?.length"
                       >Leave out of backups · {{ r.leaveOut.join(', ') }}</small
                     >
-                    <p v-if="r.public || root === '.' || r.path.startsWith(root + '/')" class="banner">
+                    <p v-if="!runtime && (r.public || root === '.' || r.path.startsWith(root + '/'))" class="banner">
                       Visitors can see these files. PHP files in it never run.
                     </p> </template
                   ><small v-else
-                    >Starts fresh with each version and each change of variables. Not in backups. Example:
-                    bootstrap/cache</small
+                    >Starts fresh with each version and each change of variables. Not in backups.<template v-if="!runtime"> Example: bootstrap/cache</template><template v-else-if="runtime==='Python'"> Example: staticfiles</template></small
                   >
                 </td>
               </tr>

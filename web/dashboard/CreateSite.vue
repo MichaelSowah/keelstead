@@ -1,8 +1,8 @@
 <script setup>
-import { newNodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
+import { programFor, reserved } from './programs.js'
 import StaticFolder from './StaticFolder.vue'
 import { publicFolder } from './staticSite.js'
-import NodeStart from './NodeStart.vue'
+import ProgramStart from './ProgramStart.vue'
 import ProjectFiles from './ProjectFiles.vue'
 import WritableFolders from './WritableFolders.vue'
 import BrowseDirectory from './BrowseDirectory.vue'
@@ -28,9 +28,10 @@ watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
 const node = computed(() => f.value.type === 5)
-const entry = computed(() => node.value ? startFile(f.value.startCommand) : undefined)
-const project=computed(()=>[0,2,5].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
-const unavailableType = type => s.live && ((type===5 && !flow.nodeReady) || (type===2 && !flow.staticReady))
+const program = computed(() => programFor(f.value.type))
+const entry = computed(() => program.value?.entry?.(f.value.startCommand))
+const project=computed(()=>[0,2,5,6].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
+const unavailableType = type => s.live && ((type===6 && !flow.pythonReady) || (type===5 && !flow.nodeReady) || (type===2 && !flow.staticReady))
 const checkNote = computed(() => {
   const p = project.value
   if (!p || p.locked) return ''
@@ -38,11 +39,11 @@ const checkNote = computed(() => {
   if (f.value.type === 2) return publicFolder(f.value, p.result) ? '' : 'Choose a public folder.'
   if (f.value.folders.some(r => folderProblem(r,f.value.folders,f.value.root,p.result.folders,entry.value)))
     return 'Check writable folders in Advanced settings.'
-  if (node.value && f.value.vars.some(v => reservedNodeName(v.name))) return newNodeHint
+  if (f.value.vars.some(v => reserved(f.value.type, v.name))) return program.value.createHint
   return ''
 })
 const needCheck = computed(() => !!(checkNote.value || project.value?.locked ||
-  (node.value && project.value && nodeCommandError(f.value.startCommand,project.value.result))))
+  (program.value && project.value && program.value.validate(f.value.startCommand,project.value.result))))
 function addVariables(names){
  for(const name of names)if(!f.value.vars.some(v=>v.name===name))f.value.vars.push({name,value:''})
  flow.expanded.variables=true
@@ -60,10 +61,10 @@ watch(()=>f.value.databaseEngine,engine=>{
  for(const v of f.value.vars)if(v.link&&linkFor(v.name,engine)!==v.link)delete v.link
 })
 const importContext=computed(()=>({
- managed: f.value.type===5 && project.value ? ['PORT','HOST','HOSTNAME'] : [],
+ managed: project.value ? program.value?.managed || [] : [],
  saved:f.value.vars.map(({name})=>({name})),
  supplied:suppliedNames({...f.value,vars:[]}),
- engine:[0,5].includes(f.value.type)&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
+ engine:[0,5,6].includes(f.value.type)&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
  laravel:laravel.value,adding:true
 }))
 function importVariables({rows,connect}){
@@ -80,10 +81,12 @@ function importVariables({rows,connect}){
 }
 function switchSource(value){
  if(value!==f.value.source&&flow.project){
-   if(node.value||f.value.type===2)flow.project.cancelUpload()
+   if(program.value||f.value.type===2)flow.project.cancelUpload()
    else flow.project.reset()
  }
- if(node.value && value!==f.value.source) f.value.memory=value==='image'?256:512
+ if(program.value && value!==f.value.source) f.value.memory=value==='image'?256:512
+ if(f.value.type===6 && value==='image' && !f.value.customCommands && f.value.commandSet)
+   f.value.commandSet.migration=line('',15)
  f.value.source=value
 }
 function preset(value){
@@ -99,7 +102,9 @@ watch(()=>project.value?.result,r=>{
  if(!r)return
  const d=f.value
  const hints=r.suggestions||{}
- if(node.value&&!d.customStart&&hints.startCommand)d.startCommand=hints.startCommand
+ if(program.value&&!d.customStart&&hints.startCommand)d.startCommand=hints.startCommand
+ if(d.type===6 && d.database && !d.customCommands && d.commandSet)
+   d.commandSet.migration=line(hints.migration || '',15)
  if(!d.customPreset&&hints.preset)preset(hints.preset)
  if(!d.customVersion&&hints.version)d.version=hints.version
  if(!d.customRoot&&!d.customPreset&&hints.root)d.root=hints.root
@@ -120,9 +125,9 @@ const wordpress = computed(() => isWordPress(f.value))
 const unavailable = computed(() => s.live && wordpress.value)
 // A finished image already decides these.
 const byImage = computed(() =>
-  [0,5].includes(f.value.type)&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
+  [0,5,6].includes(f.value.type)&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
 )
-const chooseDatabase = computed(()=>!!flow.mysql && [0,5].includes(f.value.type) && !wordpress.value)
+const chooseDatabase = computed(()=>!!flow.mysql && [0,5,6].includes(f.value.type) && !wordpress.value)
 const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
 const supplied = computed(() => suppliedNames(f.value))
 watch(
@@ -157,6 +162,8 @@ watch(()=>[f.value,laravel.value,f.value.database,f.value.migrate,f.value.type,f
   if(project.value)draft.commandSet.fileCommands??=[]
   const migration=draft.commandSet.migration
   if(!db||(!isLaravel&&migration.text===laravelMigration))draft.commandSet.migration=line('',15)
+  else if(draft.type===6 && !draft.customCommands && project.value?.result?.suggestions?.migration)
+    draft.commandSet.migration=line(project.value.result.suggestions.migration,15)
   else if(isLaravel&&migrate&&!migration.text)draft.commandSet.migration=line(laravelMigration,15)
   else if(isLaravel&&!migrate&&migration.text)draft.commandSet.migration=line('',15)
 },{immediate:true})
@@ -205,7 +212,7 @@ async function submit(event) {
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ unavailableType(type) ? (type===5 ? flow.nodeNote : flow.staticNote) || "Not connected yet" : description }}</small></span
+          ><small>{{ unavailableType(type) ? (type===5 ? flow.nodeNote : type===2 ? flow.staticNote : '') || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>
@@ -240,6 +247,7 @@ async function submit(event) {
             </UButton>
           </div>
           <p v-if="f.type===2 && f.source==='git'" class="taskHint">For finished files, such as a gh-pages branch. A project that must be built needs CI.</p>
+          <p v-if="f.type===6 && f.source==='git'" class="taskHint">Keelstead installs the packages from your list. Nothing is compiled on the server.</p>
           <p v-if="node" class="taskHint">Send the finished build. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
           <template v-if="project">
@@ -341,10 +349,10 @@ async function submit(event) {
               v-if="versions[kind]"
               :label="kind + ' version'"
               v-model="f.version" @update:model-value="f.customVersion=true"
-              :items="project && !node ? phpVersions : versions[kind]"
+              :items="project && f.type===0 ? phpVersions : versions[kind]"
               v-bind="byImage"
             />
-            <NodeStart v-if="node" v-model="f.startCommand" :image="f.source==='image'" :result="project?.result" @update:model-value="f.customStart=true" />
+            <ProgramStart v-if="program" :program="program" v-model="f.startCommand" :image="f.source==='image'" :result="project?.result" @update:model-value="f.customStart=true" />
             <div v-if="f.type===0" class="taskField">Engine<strong>FrankenPHP</strong></div>
             <FlowSelect
               v-if="f.type === 0"
@@ -380,6 +388,7 @@ async function submit(event) {
             :label="'Create a private ' + (usingMysql ? 'MySQL' : 'PostgreSQL') + ' database'"
           />
           <DatabaseEngine v-if="chooseDatabase && f.database" v-model="f.databaseEngine" :mysql="flow.mysql" />
+          <p v-if="f.type===6 && f.database" class="taskHint">SQLAlchemy · <code>{{ usingMysql ? 'mysql+pymysql://' : 'postgresql+psycopg://' }}</code></p>
           <template v-if="laravel && f.database">
             <UCheckbox v-model="f.migrate" label="Run database migrations" />
             <small>Creates your tables before the site goes online.</small>
@@ -387,7 +396,7 @@ async function submit(event) {
           </template>
           <details v-if="f.commandSet && flow.commands">
             <summary>Commands</summary>
-            <fieldset :disabled="!!project?.locked"><CommandFields :node="node" :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
+            <fieldset :disabled="!!project?.locked"><CommandFields :program="program" :model-value="f.commandSet" :inspect="flow.commands.inspect" :no-database="!f.database" @update:model-value="changeCommands"/></fieldset>
           </details>
           <template v-else>
             <UButton variant="link" class="btn" disabled :title="flow.commandsNote || 'Not connected yet'">Commands{{ flow.commandsNote ? '' : ' · Not connected yet' }}</UButton>
@@ -415,7 +424,7 @@ async function submit(event) {
                 v-model="v.name"
                 placeholder="MAIL_PASSWORD"
               />
-              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ newNodeHint }}</small>
+              <small v-if="project && reserved(f.type,v.name)" role="alert" class="red">{{ program.createHint }}</small>
               <span v-if="v.link" class="flowLinked">From the site’s database</span>
               <UInput
                 v-else
@@ -444,7 +453,11 @@ async function submit(event) {
 
         <details class="card" :open="flow.expanded.advanced" @toggle="flow.expanded.advanced = $event.target.open">
           <summary>Advanced settings</summary>
-          <WritableFolders v-if="project && container" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <label v-if="f.type===6 && project">Package groups
+            <UInput variant="none" class="controlField" v-model="f.packageGroups" :disabled="!!project.locked" />
+            <small>Extras or groups from your project, separated by commas.</small>
+          </label>
+          <WritableFolders :runtime="f.type===6 ? kind : undefined" v-if="project && container" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -508,7 +521,7 @@ async function submit(event) {
                   @input="f.customHealth = true"
               /></label>
               <label
-                >Memory limit ({{node?'MiB':'MB'}})<UInput
+                >Memory limit ({{program?'MiB':'MB'}})<UInput
                   class="controlField"
                   variant="none"
                   type="number"
@@ -545,10 +558,10 @@ async function submit(event) {
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
-            <dd>{{ kind }} {{ !project&&(flow.connected||[0,5].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
+            <dd>{{ kind }} {{ !project&&(flow.connected||[0,5,6].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
           <div v-if="f.type===2"><dt>Public folder</dt><dd>{{f.root || "Choose a folder"}}</dd></div>
-          <div v-if="node && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>
+          <div v-if="program && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>
           <div v-if="f.type === 0">
             <dt>Build preset</dt>
             <dd>{{ f.preset }}</dd>

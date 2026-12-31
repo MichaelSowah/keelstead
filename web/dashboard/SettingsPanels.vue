@@ -20,7 +20,7 @@ import Domains from './Domains.vue'
 import AccessSecrets from './AccessSecrets.vue'
 import WritableFolders from './WritableFolders.vue'
 import CiAccess from './CiAccess.vue'
-import {startFile} from './nodeBuild.js'
+import {programFor} from './programs.js'
 import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
@@ -34,7 +34,7 @@ export default {
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
-    startFile,
+    programFor,
     staticClosed,
     staticShort,
     liveRuntime(p) {
@@ -64,7 +64,7 @@ export default {
     :key="s.area + s.sid + s.page + title"
     :id="sl(title)"
     :title="title"
-    :count="title==='SSH & SFTP'?curr.ops?.sftp?.rows?.length:title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length+(s.projects.nodeRuntimes?.rows.length||0):closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
+    :count="title==='SSH & SFTP'?curr.ops?.sftp?.rows?.length:title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length+(s.projects.nodeRuntimes?.rows.length||0)+(s.projects.pythonRuntimes?.rows.length||0):closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
@@ -94,16 +94,17 @@ export default {
     <CiAccess v-else-if="title==='CI access'" :sites="active" :keys="s.ci?.keys" :model="s.ci" @open="s.ci.open($event)" @stop="(site,key)=>s.ci.confirm(site,'stop',key)" @allow="(site,key)=>s.ci.confirm(site,'allow',key)" @discard="(site,key)=>s.ci.discard(site,key)"/>
     <template v-else-if="title==='Runtimes' && s.projects?.runtimes">
     <PhpRuntimes :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
-    <PhpRuntimes runtime="Node.js" :model="s.projects.nodeRuntimes" @install="s.projects.nodeRuntimes.install" @use="s.projects.nodeRuntimes.use"/>
+    <PhpRuntimes runtime="Node.js" :model="s.projects.nodeRuntimes" @install="s.projects.nodeRuntimes.install($event)" @use="s.projects.nodeRuntimes.use"/>
+    <PhpRuntimes runtime="Python" :model="s.projects.pythonRuntimes" @install="s.projects.pythonRuntimes.install($event)" @use="s.projects.pythonRuntimes.use"/>
     </template>
     <div v-else-if="title==='Build settings' && curr.type===2 && !curr.project" class="pad">
       <UButton class="btn" variant="link" disabled>Edit release source</UButton> {{ staticClosed(curr) }}
     </div>
     <div v-else-if="title==='Build settings' && curr.type===5" class="pad">{{curr.project?'Upload files · ZIP':'Docker image'}}</div>
-    <ReleaseSource v-else-if="title==='Build settings'&&(curr.type===0||curr.type===2&&curr.project)&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
+    <ReleaseSource v-else-if="title==='Build settings'&&(curr.type===0||curr.type===6||curr.type===2&&curr.project)&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="p==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
-    <Commands :node="curr.type===5" v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
+    <Commands :program="programFor(curr.type)" v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
       @edit="curr.ops.commands.edit()" @save="curr.ops.commands.save($event)"/>
     <CronJobs v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.ops?.cron?.scheduler ?? curr.scheduler" :paused="curr.ops?.cron?.paused ?? s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
     <p v-else-if="closed" class="empty">Not connected yet</p>
@@ -182,7 +183,7 @@ export default {
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
       <StaticSettings v-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
         @edit="curr.ops.staticSettings.reset()" @save="curr.ops.staticSettings.save($event)"/>
-      <RuntimeSettings :node="curr.type===5" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
+      <RuntimeSettings :program="programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
         :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
@@ -201,7 +202,7 @@ export default {
           Edit
         </UButton>
       </div>
-      <WritableFolders v-if="title==='Runtime' && (curr.type===0 && (curr.project||!s.projects) || curr.type===5 && curr.project)" :start="curr.type===5?startFile(curr.project.startCommand):undefined" settings :sample="!s.live" :root="curr.ops?.folders?.root??curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
+      <WritableFolders :runtime="curr.type===6 ? curr.kind : undefined" v-if="title==='Runtime' && (curr.type===0 && (curr.project||!s.projects) || programFor(curr.type) && curr.project)" :start="programFor(curr.type)?.entry?.(curr.project.startCommand)" settings :sample="!s.live" :root="curr.ops?.folders?.root??curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
       <template v-if="editing?.key === title">
         <form class="editArea" @submit.prevent="saveEdit" @keydown.esc.stop="editing = null" autocomplete="off">
           <p v-if="editing.text">{{ editing.text }}</p>

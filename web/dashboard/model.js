@@ -965,7 +965,7 @@ export function createModel(source) {
       ? {
           Deployments: [
             ['Release history', 'Deployments', 'Releases'],
-            ['Build settings', 'Deployments', 'Build settings'],
+            ...(a.type===6 ? [] : [['Build settings', 'Deployments', 'Build settings']]),
             ...(a.container?[['Commands','Commands']]:[]),
             ...(a.type===2?[]:[['Migrations', 'Deployments', 'Migrations']])
           ],
@@ -989,6 +989,7 @@ export function createModel(source) {
           ],
           Settings: [
             ['Runtime', 'Settings'],
+            ...(a.type===6 ? [['Build settings', 'Deployments', 'Build settings']] : []),
             ['Cache', 'Cache'],
             ['Security', 'Security', 'Access rules'],
             ['IP and bot rules', 'Security', 'IP & bot rules']

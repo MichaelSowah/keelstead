@@ -529,6 +529,7 @@ function download() {
           <p class="red" role="alert" v-if="pathError">{{pathError}}</p>
           <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
         </template>
+        <p v-else-if="m.python">The packages are installed at GitHub and sent with the files.</p>
         <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
@@ -560,6 +561,7 @@ function download() {
             </li>
             <li v-if="staticFiles">Pack the finished output folder and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
             <li v-else-if="m.pack">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-else-if="m.python">Pack <code>python_packages</code> with the files and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
             <li v-else-if="m.kind === 'files'">
               Install dependencies, build assets, run tests and zip the files including vendor. Send the ZIP
               with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.

@@ -1,4 +1,5 @@
-import { nodeBuild, staticBuild } from './builds.js'
+import { programFor } from '../dashboard/programs.js'
+import { nodeBuild, pythonBuild, staticBuild } from './builds.js'
 import { versions as engines } from '../dashboard/data.js'
 import {directories} from './directory.js'
 import { reactive } from 'vue'
@@ -168,6 +169,12 @@ export function preparation(s, form, site, same = false) {
           Object.assign(m,staticBuild(form,commit,s.projects.warnings))
           return
         }
+        if (form.type === 6) {
+          const answer = pythonBuild(form,commit,s.projects.warnings,site, same)
+          if (answer.result) answer.result.identity = fileIdentity({...form,version:answer.result.version})
+          Object.assign(m,answer)
+          return
+        }
         const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
@@ -252,7 +259,7 @@ function folders(a) {
   return state
 }
 export function initProject(a, s) {
-  if ((!a.php && ![2,5].includes(a.type)) || a.project || !['files', 'git'].includes(a.sourceKind)) return
+  if ((!a.php && ![2,5,6].includes(a.type)) || a.project || !['files', 'git'].includes(a.sourceKind)) return
   const form = a.initialSource || {
     type:a.type,
     source: a.sourceKind,
@@ -301,9 +308,10 @@ export function initProject(a, s) {
   a.ops.folders = folders(a)
   if (a.id === 101) a.newerImage = { from: '8.4.9', to: '8.4.10' }
   a.ops.commands.fileCommands = a.initialCommands?.fileCommands || (a.php?[discover()]:[])
-  if(a.type===5) {
+  if(programFor(a.type)) {
     a.newerImage={from:a.version+'.0',to:a.version+'.1'}
     a.releases[0].startCommand=a.project.startCommand
+    if(a.type===6) Object.assign(a.releases[0],{modules:a.project.modules,packageList:a.project.packageList})
     a.ops.start={
       reset(){this.done=this.error=''},
       save({startCommand,password}){
@@ -319,6 +327,22 @@ export function initProject(a, s) {
   }
 }
 export function projects(s, { go, clone, activate, job }) {
+  function runtimeRows(type, name, installed) {
+    const sites = () => s.sites.filter(a => a.type === type && a.project && !a.retired)
+    return {
+      get sites(){ return sites() },
+      rows: engines[name].map(version => ({
+        version, state: version === installed ? 'installed' : 'available',
+        get sites(){ return sites().filter(a => a.version === version).map(a => a.name) }
+      })),
+      install(version) {
+        const row = this.rows.find(v => v.version === version)
+        row.state = 'installing'
+        setTimeout(() => row.state = 'installed', 850)
+      },
+      use(id,v){ p.runtimes.use(id,v) }
+    }
+  }
   const versions = new Map()
   const p = reactive({
     activateStatic(a){activate(a,'Changed static settings')},
@@ -405,7 +429,7 @@ export function projects(s, { go, clone, activate, job }) {
       }
 
       const f = reactive({ ...a.project, version: version || a.version, file: a.releases[0].file })
-      p.versionDialog = { a, versions:a.type===5?engines['Node.js']:undefined, revision: a.rev, form: f, model: preparation(s, f, a, true) }
+      p.versionDialog = { a, versions:programFor(a.type)?engines[a.kind]:undefined, revision: a.rev, form: f, model: preparation(s, f, a, true) }
       versions.set(a.id, p.versionDialog)
     },
     apply(stage, { prepared }) {
@@ -459,19 +483,8 @@ export function projects(s, { go, clone, activate, job }) {
         m.done = 'Rollback complete. The version started without its cache.'
       })
     },
-    nodeRuntimes: {
-      get sites(){return s.sites.filter(a=>a.type===5 && a.project && !a.retired)},
-      rows: engines['Node.js'].map((version,i)=>({
-        version,state:i?'available':'installed',
-        get sites(){return p.nodeRuntimes.sites.filter(a=>a.version===version).map(a=>a.name)}
-      })),
-      install(version){
-        const row=p.nodeRuntimes.rows.find(v=>v.version===version)
-        row.state='installing'
-        setTimeout(()=>row.state='installed',850)
-      },
-      use(id,v){p.runtimes.use(id,v)}
-    },
+    nodeRuntimes: runtimeRows(5, 'Node.js', '26'),
+    pythonRuntimes: runtimeRows(6, 'Python', '3.14'),
     runtimes: {
       get sites() {
         return s.sites.filter((a) => a.php && a.project && !a.retired)

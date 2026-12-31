@@ -299,3 +299,34 @@ are UTC. Send operator passwords only with the action that needs them.
   one, and fm.working (text, changed, problem) that it has one.
   fm.startEditing(), fm.publishEdits() and fm.discardEdits() act on it.
   Publishing opens Deploy update with source 'working', which has no ZIP field.
+
+## Python · v0.6.1
+
+1. **Add site** uses type 6 and the shared project, database, commands and
+   access forms. Set flow.pythonReady when connected. Sources are git, files
+   or image. Files take version (default 3.14), startCommand and packageGroups
+   (comma-separated in the draft, an array in the review). Setup passes
+   pythonVersion, startCommand and packageGroups only for files. The check
+   and create events use the existing check and prepared ID flow. PORT, HOST,
+   UVICORN_HOST and UVICORN_PORT are managed only for files.
+2. **Check files** uses the usual upload, cancel, stop and check events.
+   Results add framework, version, packageList, packages, modules, startFiles
+   and suggestions (version, startCommand, folders, fileCommands, migration,
+   pythonPath). If a check selects a version, return identity from fileIdentity
+   for that version. Changing the groups or version requires a fresh check.
+   Notices are unpinned, allowed_hosts, debug and sqlite. Errors include
+   package_list_missing (optional command), wheel_missing and outside_pypi
+   (packages with name and optional alternative), python_required (version)
+   and module_missing.
+3. **Settings, updates and Runtimes** use project.startCommand, ops.start
+   (reset and save with startCommand and password), newerImage, versionDialog,
+   ops.source and projects.pythonRuntimes (install and use) like Node.js or PHP.
+   Build settings edits the repository under Settings. The deploy check adds
+   changedPackages as a count. A changed start command needs confirmation.
+4. **CI** takes kind=files and python=true, plus workflow and workflowPath
+   for each key destination. The workflow packs python_packages. No pack
+   fields are sent. Key, command approval and download actions are unchanged.
+
+Review samples use the repository or ZIP name. Django is the default.
+Try fastapi315, flask313, debug-sqlite, unpinned, pylock, poetry, pipenv,
+compile, missing-start or outside-pypi. These are simulated checks only.

@@ -32,6 +32,10 @@ const e = computed(() => props.model.error)
           <ul><li v-for="pkg in e.packages" :key="pkg.name">{{pkg.name}} · {{pkg.platform}}</li></ul>
           <p>Build in CI, or on Linux with the same processor as the server.</p>
         </template>
+        <template v-if="e.code==='wheel_missing' || e.code==='outside_pypi'">
+          <ul><li v-for="pkg in e.packages" :key="pkg.name">{{pkg.name}}<template v-if="pkg.alternative"> → {{pkg.alternative}}</template></li></ul>
+          <p>{{e.code==='wheel_missing' ? 'Or build them in CI.' : 'Send them with CI.'}}</p>
+        </template>
         <p v-if="type===5 && e.code==='too_large'">Leave out development packages.</p>
         <CopyCommand v-if="e.command" :command="e.command" />
         <template v-if="e.output">
@@ -79,6 +83,14 @@ const e = computed(() => props.model.error)
           <p v-if="notices.possible_secret?.length" class="banner">These files may contain secrets: {{notices.possible_secret.join(', ')}}</p>
           <p v-if="notices.missing_scripts?.length" class="banner">Scripts missing from the build: {{notices.missing_scripts.join(', ')}}</p>
           <p v-if="notices.localhost" class="banner">The start page links to localhost.</p>
+        </template>
+        <template v-else-if="type===6">
+          <p><template v-if="r.framework">{{ r.framework }} · </template>Python {{ r.version }} · {{r.packages}} packages from {{r.packageList}}</p>
+          <p v-if="notices.unpinned" class="banner">requirements.txt has no exact versions. This version keeps what it gets now. The next one can get newer packages.</p>
+          <p v-if="notices.allowed_hosts" class="banner">Add your domain to ALLOWED_HOSTS, or the site answers 400.</p>
+          <p v-if="notices.debug" class="banner">DEBUG is on in the settings.</p>
+          <p v-if="notices.sqlite" class="banner">db.sqlite3 is in the project and cannot change there. Put it into a kept folder.</p>
+          <p v-if="r.suggestions?.pythonPath"><code>PYTHONPATH={{r.suggestions.pythonPath}}</code></p>
         </template>
         <p v-else-if="type!==5">
           PHP packages ·

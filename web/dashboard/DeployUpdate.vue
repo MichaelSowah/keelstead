@@ -1,8 +1,8 @@
 <script setup>
-import { nodeCommandError } from './nodeBuild.js'
+import { programFor } from './programs.js'
 import { staticVersion, removingVersions } from './staticSite.js'
 import StaticFolder from './StaticFolder.vue'
-import NodeStart from './NodeStart.vue'
+import ProgramStart from './ProgramStart.vue'
 import { computed } from 'vue'
 import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
@@ -27,9 +27,10 @@ const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.p
 // The server's own list, once a review gave one for these files.
 const removing = computed(()=>plan.removes?.digest===nextStatic.value?.digest && plan.removes?.rows || removingVersions(a.releases,nextStatic.value?.digest))
 const fileBlocked = computed(()=>!!plan.project && (plan.project.locked || (isStatic ? !nextStatic.value : !a.ops?.folders)))
-const nodeFiles = computed(()=>a.type===5 && plan.project)
-const startChanged = computed(()=>nodeFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
-const startInvalid = computed(()=>nodeFiles.value && !!nodeCommandError(plan.project.form.startCommand,plan.project.result))
+const program = programFor(a.type)
+const programFiles = computed(()=>program && plan.project)
+const startChanged = computed(()=>programFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
+const startInvalid = computed(()=>programFiles.value && !!program.validate(plan.project.form.startCommand,plan.project.result))
 const databaseIssue = computed(() => databaseBlock(a))
 const backupBlocked = computed(() => !!databaseIssue.value && (plan.migrate || plan.backup))
 // The server says whether the active image is a Laravel application, and why
@@ -61,7 +62,7 @@ function stage(event) {
   // It also passes the folder of a static site on.
   // The console checks another command first. The review of the staging copy
   // then asks for the password.
-  if(s.live && (nodeFiles.value || isStatic))return flow.stage()
+  if(s.live && (programFiles.value || isStatic))return flow.stage()
   if(startChanged.value){
     const field=event.currentTarget.form.elements.password
     if(!field?.reportValidity())return
@@ -98,7 +99,7 @@ function stage(event) {
     <form class="card" @submit.prevent="deploy" @input="plan.error = ''">
       <template v-if="plan.project">
         <ProjectFiles update :form="plan.project.form" :model="plan.project" @check="plan.project.check" @stop="plan.project.stop" @refresh="plan.project.refresh" @upload="plan.project.send" @cancel-upload="plan.project.cancelUpload" @reset="plan.project.reset" @add-token="s.projects.open" @add-variables="plan.project.addVariables($event)"/>
-        <div v-if="plan.project.result || nodeFiles && plan.project.error" class="taskReview">
+        <div v-if="plan.project.result || programFiles && plan.project.error" class="taskReview">
           <template v-if="isStatic">
             <StaticFolder :form="plan.project.form" :result="plan.project.result"/>
             <div v-if="removing.length" role="status" class="banner">
@@ -107,10 +108,11 @@ function stage(event) {
               <ul><li v-for="r in removing" :key="r.rev">r{{r.rev}} · {{r.title}}</li></ul>
             </div>
           </template>
-          <template v-else-if="nodeFiles">
-            <FlowSelect label="Node.js version" v-model="plan.version" :disabled="plan.retry" :items="a.ops?.source?.versions?.length ? a.ops.source.versions : versions['Node.js']"/>
-            <NodeStart v-model="plan.project.form.startCommand" :disabled="plan.retry" :result="plan.project.result" />
-            <p>Node.js {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
+          <template v-else-if="programFiles">
+            <FlowSelect :label="program.name+' version'" v-model="plan.version" @update:model-value="v => { if(a.type===6) plan.project.form.version=v }" :disabled="plan.retry" :items="a.ops?.source?.versions?.length ? a.ops.source.versions : versions[program.name]"/>
+            <ProgramStart :program="program" v-model="plan.project.form.startCommand" :disabled="plan.retry" :result="plan.project.result" />
+            <p>{{program.name}} {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
+            <p v-if="a.type===6 && plan.project.result?.changedPackages != null">Packages changed · {{plan.project.result.changedPackages}}</p>
             <p>Start command · {{a.project.startCommand}}<template v-if="startChanged"> → {{ plan.project.form.startCommand }}</template></p>
           </template>
           <strong v-else>PHP {{plan.version}} · {{a.ops?.folders?.root??a.settings['Root directory']}}</strong>
@@ -151,9 +153,9 @@ function stage(event) {
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
           v-if="versions[a.kind]"
-          v-bind="s.live || a.type===5 ? { disabled: true, placeholder: 'Set by the image' } : {}"
+          v-bind="s.live || program ? { disabled: true, placeholder: 'Set by the image' } : {}"
           label="Runtime version"
-          :model-value="a.type===5 ? undefined : plan.version" @update:model-value="plan.version=$event"
+          :model-value="program ? undefined : plan.version" @update:model-value="plan.version=$event"
           :items="versions[a.kind]"
         />
       </template>

@@ -47,7 +47,8 @@ export const fileIdentity = (f) =>
   JSON.stringify([
     f.source,
     f.source === 'git' ? [f.repository, f.branch, f.projectFolder, f.commit] : f.file,
-    f.version
+    f.version,
+    ...(f.type === 6 ? [f.packageGroups] : [])
   ])
 // For a new site: the folder in the form can change after the check, so the
 // server names all that have an index.php. Empty if it does not know.
@@ -160,6 +161,11 @@ function packageNames({ packages = [], total = 0 }) {
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
 export function fileRefusal(e = {}) {
+  if (e.code === 'package_list_missing') return 'There is no list of packages. Add uv.lock, pylock.toml or requirements.txt.'
+  if (e.code === 'wheel_missing') return 'These packages have no finished file for this server:'
+  if (e.code === 'python_required') return 'This project needs Python ' + e.version + ' or newer.'
+  if (e.code === 'outside_pypi') return 'These packages do not come from PyPI:'
+  if (e.code === 'module_missing') return 'The start command names a module that is not in the project.'
   if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')
   if(e.code==='static_project') return 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.'
   if(e.code==='static_program') return ['Programs such as .php files cannot run on a static site.', e.entry].filter(Boolean).join(' · ')
