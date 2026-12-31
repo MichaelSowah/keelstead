@@ -35,9 +35,11 @@ var phpImages = []OwnImage{
 }
 
 // Built by .github/workflows/node-images.yml from packaging/node, with the same
-// rules. The preferred version comes first. Until the first images are published
-// there are none, and no site can have files from a Node.js build.
-var nodeImages = []OwnImage{}
+// rules. The preferred version comes first.
+var nodeImages = []OwnImage{
+	{Node: "26", Image: "ghcr.io/keelstead/node@sha256:6d882d1b028f96588507a89913fdb7881a0c9f3bb3f027c137797e70c05435ca", Version: "26.15.1", Built: "2026-12-30", Support: "2029-04-30", ABI: "147"},
+	{Node: "24", Image: "ghcr.io/keelstead/node@sha256:3ca3d4ff26c72b40dcd3175bd0ea1f04efe775d8187187c0879ffc88ad7f4b62", Version: "24.24.0", Built: "2026-12-30", Support: "2028-04-30", ABI: "137"},
+}
 
 // PHPImages lists the published images of this release. The first one of a PHP
 // version is the newest. The later ones are only for what runs already.
