@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"io"
 	"runtime"
 	"strings"
 	"testing"
@@ -34,6 +35,7 @@ func elf64(kind uint16, segments ...segment) []byte {
 	for i, s := range segments {
 		h := out[64+56*i:]
 		le.PutUint32(h, s.kind)
+		le.PutUint32(h[4:], 6) // It can be read and written.
 		for _, at := range []int{8, 16} {
 			le.PutUint64(h[at:], uint64(len(out)))
 		}
@@ -119,6 +121,37 @@ func TestOldRecord(t *testing.T) {
 	}
 }
 
+// reads counts what is read.
+type reads struct {
+	io.ReaderAt
+	n int
+}
+
+func (r *reads) ReadAt(p []byte, at int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, at)
+	r.n += n
+	return n, err
+}
+
+// Many parts can name the same place of a file.
+func TestSamePart(t *testing.T) {
+	parts := make([]segment, 200)
+	for i := range parts {
+		parts[i].kind = 1
+	}
+	parts[199].data = make([]byte, 4<<20)
+	file := elf64(2, parts...)
+	for i := range parts {
+		h := file[64+56*i:]
+		binary.LittleEndian.PutUint64(h[8:], 0)
+		binary.LittleEndian.PutUint64(h[32:], uint64(len(file)))
+	}
+	r := &reads{ReaderAt: bytes.NewReader(file)}
+	if _, ok := Read(r); !ok || r.n > 3*len(file) {
+		t.Errorf("%v: read %d bytes of a file with %d", ok, r.n, len(file))
+	}
+}
+
 // What a stranger sends must not cost more memory or time than an ordinary
 // program. Go's own readers take a name again for everything that uses it, and
 // unpack parts of a file to the size that these declare.
@@ -162,8 +195,8 @@ func TestHostile(t *testing.T) {
 			return b
 		}(),
 		"needs that lead to itself": bytes.Replace(endless, numbers(0x6fffffff, 1), numbers(0x6fffffff, 1<<60), 1),
-		"many records of Go":        append(elf64(2), bytes.Repeat(record, 200000)...),
-		"many broken records":       append(elf64(2), bytes.Repeat(info[:32], 500000)...),
+		"many records of Go":        elf64(2, segment{1, bytes.Repeat(record, 200000)}),
+		"many broken records":       elf64(2, segment{1, bytes.Repeat(info[:32], 500000)}),
 		"Windows":                   append([]byte("MZ"+strings.Repeat("\x00", 14)), bytes.Repeat(record, 200000)...),
 	} {
 		var before, after runtime.MemStats

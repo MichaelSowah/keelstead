@@ -40,7 +40,16 @@ func TestPythonFiles(t *testing.T) {
 		"gunicorn --env A=b app:app":                  "app*",
 		"celery -A shop worker -c 2":                  "shop*",
 		"celery -Ashop worker":                        "shop*",
-		"bin/worker":                                  "bin/worker",
+		"celery -A shop --config shop.conf worker":    "shop* shop/conf*",
+		"gunicorn --bind 0.0.0.0:80 --access-logfile - --error-logfile - shop.wsgi:application": "shop/wsgi*",
+		"gunicorn -w2 -b0.0.0.0:80 data.app:app":                                                "data/app*",
+		"gunicorn --pre data.app:app":                                                           "data/app*",
+		"gunicorn -Rc conf/a.py shop.wsgi":                                                      "conf/a.py shop/wsgi*",
+		"gunicorn -RDcconf/a.py shop.wsgi":                                                      "conf/a.py shop/wsgi*",
+		"fastapi run main.py":                                                                   "main.py",
+		"flask --app app.py run":                                                                "app.py",
+		"flask --app data/app:create run":                                                       "data/app*",
+		"bin/worker":                                                                            "bin/worker",
 	} {
 		words, err := ParseStart(line)
 		if err != nil {
@@ -141,6 +150,10 @@ func TestProgramVariables(t *testing.T) {
 		"FLASK_APP=data/app.py":                              {true, false},
 		"FLASK_APP=data.app:create()":                        {true, false},
 		"FLASK_APP=shop":                                     {},
+		"FLASK_APP=data/app":                                 {true, false},
+		"DJANGO_SETTINGS_MODULE=data.settings":               {true, false},
+		"DJANGO_SETTINGS_MODULE=shop.settings":               {},
+		"CELERY_CONFIG_MODULE=data.conf":                     {true, false},
 		"FLASK_ENV_FILE=data/env":                            {true, false},
 		"PYTHONNOUSERSITE=":                                  {true, false},
 		"PYTHONNOUSERSITE=1":                                 {},

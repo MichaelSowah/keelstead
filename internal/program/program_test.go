@@ -39,16 +39,23 @@ func TestRead(t *testing.T) {
 		}
 		return data
 	}
+	// A program can have others inside, for example as downloads.
+	write("cmd/shop/main.go", "package main\nimport \"embed\"\n//go:embed files\nvar files embed.FS\n//go:embed files/one\nvar text string\n//go:embed files/one\nvar data []byte\nfunc main() { println(files.ReadDir, len(text), len(data)); data[0]++ }\n")
+	for name, system := range map[string]string{"one": "windows", "two": "linux"} {
+		write("cmd/shop/files/"+name, string(build(system, "386", ".")))
+	}
 	version := strings.TrimPrefix(strings.Fields(string(must(exec.Command("go", "env", "GOVERSION").Output())))[0], "go")
 	linux := build("linux", "arm64", "./cmd/api", "-ldflags=-s -w")
 	for name, c := range map[string]struct {
 		data []byte
 		want Program
 	}{
-		"stripped":   {linux, Program{System: Linux, Arch: "arm64", Go: version, Main: "./cmd/api"}},
-		"at the top": {build("linux", "amd64", "."), Program{System: Linux, Arch: "amd64", Go: version, Main: "."}},
-		"macOS":      {build("darwin", "arm64", "./cmd/api"), Program{System: MacOS, Arch: "arm64", Go: version, Main: "./cmd/api"}},
-		"Windows":    {build("windows", "amd64", "./cmd/api"), Program{System: Windows, Arch: "amd64", Go: version, Main: "./cmd/api"}},
+		"stripped":                {linux, Program{System: Linux, Arch: "arm64", Go: version, Main: "./cmd/api"}},
+		"at the top":              {build("linux", "amd64", "."), Program{System: Linux, Arch: "amd64", Go: version, Main: "."}},
+		"others inside":           {build("linux", "arm64", "./cmd/shop"), Program{System: Linux, Arch: "arm64", Go: version, Main: "./cmd/shop"}},
+		"others inside, stripped": {build("linux", "amd64", "./cmd/shop", "-ldflags=-s -w"), Program{System: Linux, Arch: "amd64", Go: version, Main: "./cmd/shop"}},
+		"macOS":                   {build("darwin", "arm64", "./cmd/api"), Program{System: MacOS, Arch: "arm64", Go: version, Main: "./cmd/api"}},
+		"Windows":                 {build("windows", "amd64", "./cmd/api"), Program{System: Windows, Arch: "amd64", Go: version, Main: "./cmd/api"}},
 	} {
 		if got, ok := Read(bytes.NewReader(c.data)); !ok || got != c.want {
 			t.Errorf("%s: %+v %v", name, got, ok)

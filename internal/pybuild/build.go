@@ -28,6 +28,8 @@ type Build struct {
 	// Anywhere says that a variable can name more folders with modules, so a
 	// module can be in any folder of the project.
 	Anywhere bool
+	// Writable are the writable folders. No variable can name one of these.
+	Writable []string
 }
 
 func New(files fs.FS, list tree.List) *Build {
@@ -400,7 +402,7 @@ func (b *Build) Find(l site.Loaded) string {
 	}
 	if b.Anywhere {
 		for _, e := range b.List.Entries {
-			if e.Kind == "" && !inside(e.Path, []string{site.PackagesFolder}) && (strings.HasSuffix(e.Path, "/"+at+".py") || strings.HasSuffix(e.Path, "/"+at+"/__init__.py")) {
+			if e.Kind == "" && !inside(e.Path, append([]string{site.PackagesFolder}, b.Writable...)) && (strings.HasSuffix(e.Path, "/"+at+".py") || strings.HasSuffix(e.Path, "/"+at+"/__init__.py")) {
 				return e.Path
 			}
 		}

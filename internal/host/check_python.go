@@ -120,7 +120,10 @@ func (r *checkRun) inspectPython(ctx context.Context, files fs.FS, list tree.Lis
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
 	b := pybuild.New(files, list)
-	b.Anywhere = slices.Contains(r.names, "PYTHONPATH")
+	b.Anywhere = slices.ContainsFunc(r.names, func(name string) bool {
+		return slices.Contains([]string{"PYTHONPATH", "GUNICORN_CMD_ARGS", "UVICORN_APP_DIR"}, name)
+	})
+	b.Writable = r.folders()
 	found := b.Look()
 	v := &r.rec.View
 	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/",

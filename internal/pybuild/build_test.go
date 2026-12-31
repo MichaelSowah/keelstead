@@ -167,8 +167,9 @@ func TestForeign(t *testing.T) {
 
 // With PYTHONPATH among the variables, a module can be in any folder.
 func TestFindAnywhere(t *testing.T) {
-	b := project(map[string]string{"backend/shop/wsgi.py": "", "backend/web/__init__.py": "", "python_packages/x/inner.py": ""})
-	for name, want := range map[string]string{"shop.wsgi": "backend/shop/wsgi.py", "web": "backend/web/__init__.py", "inner": "", "wsgi": "backend/shop/wsgi.py", "gone": ""} {
+	b := project(map[string]string{"backend/shop/wsgi.py": "", "backend/web/__init__.py": "", "python_packages/x/inner.py": "", "a/shop/wsgi.py": "", "a/only.py": ""})
+	b.Writable = []string{"a"} // A variable cannot name it.
+	for name, want := range map[string]string{"shop.wsgi": "backend/shop/wsgi.py", "web": "backend/web/__init__.py", "inner": "", "only": "", "wsgi": "backend/shop/wsgi.py", "gone": ""} {
 		l := site.Loaded{Name: name, Path: strings.ReplaceAll(name, ".", "/"), Dotted: true}
 		if b.Anywhere = false; b.Find(l) != "" {
 			t.Error(name, "is found without a variable")

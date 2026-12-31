@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -19,6 +20,7 @@ import (
 // never more than these numbers. Each is far above that of a real program.
 const (
 	maxSegments  = 256
+	maxSections  = 4096
 	maxDynamic   = 4096    // Entries of the list for the loader.
 	maxLibraries = 512     // That a program names.
 	maxVersions  = 4096    // Versions of symbols that it needs.
@@ -37,7 +39,10 @@ const (
 
 var le = binary.LittleEndian
 
-type loaded struct{ address, offset, size uint64 }
+type loaded struct {
+	address, offset, size uint64
+	writable              bool
+}
 
 // elfFile is what the loader of Linux reads first.
 type elfFile struct {
@@ -45,6 +50,7 @@ type elfFile struct {
 	program bool // And no library, which can have the same type.
 	loaded  []loaded
 	dynamic map[uint64][]uint64
+	record  *loaded // The section with the record of Go, if it has a name.
 }
 
 // bytesAt reads exactly n bytes, or nothing.
@@ -65,7 +71,7 @@ func readELF(r io.ReaderAt) (*elfFile, bool) {
 	if head == nil {
 		head = bytesAt(r, 0, 52)
 	}
-	if head == nil {
+	if head == nil || string(head[:4]) != "\x7fELF" || head[5] != 1 {
 		return nil, false
 	}
 	var at uint64
@@ -88,12 +94,13 @@ func readELF(r io.ReaderAt) (*elfFile, bool) {
 		return nil, false
 	}
 	f.program = kind == typeProgram
+	f.sections(head, wide)
 	for ; len(table) > 0; table = table[size:] {
 		var s loaded
 		if wide {
-			s = loaded{le.Uint64(table[16:]), le.Uint64(table[8:]), le.Uint64(table[32:])}
+			s = loaded{le.Uint64(table[16:]), le.Uint64(table[8:]), le.Uint64(table[32:]), table[4]&2 != 0}
 		} else {
-			s = loaded{uint64(le.Uint32(table[8:])), uint64(le.Uint32(table[4:])), uint64(le.Uint32(table[16:]))}
+			s = loaded{uint64(le.Uint32(table[8:])), uint64(le.Uint32(table[4:])), uint64(le.Uint32(table[16:])), table[24]&2 != 0}
 		}
 		switch le.Uint32(table) {
 		case segmentLoad:
@@ -108,6 +115,38 @@ func readELF(r io.ReaderAt) (*elfFile, bool) {
 		f.program = true
 	}
 	return f, true
+}
+
+// sections looks for the one of Go. The names are only there to help, and a
+// program runs without them.
+func (f *elfFile) sections(head []byte, wide bool) {
+	at, sizes, size := uint64(le.Uint32(head[32:])), head[46:], 40
+	if wide {
+		at, sizes, size = le.Uint64(head[40:]), head[58:], 64
+	}
+	count, names := int(le.Uint16(sizes[2:])), int(le.Uint16(sizes[4:]))
+	if int(le.Uint16(sizes)) != size || count > maxSections || names >= count {
+		return
+	}
+	table := bytesAt(f.r, at, count*size)
+	if table == nil {
+		return
+	}
+	place := func(i int) loaded {
+		s := table[i*size:]
+		if wide {
+			return loaded{offset: le.Uint64(s[24:]), size: le.Uint64(s[32:])}
+		}
+		return loaded{offset: uint64(le.Uint32(s[16:])), size: uint64(le.Uint32(s[20:]))}
+	}
+	const wanted = ".go.buildinfo\x00"
+	for i := range count {
+		if name := uint64(le.Uint32(table[i*size:])); string(bytesAt(f.r, place(names).offset+name, len(wanted))) == wanted {
+			s := place(i)
+			f.record = &s
+			return
+		}
+	}
 }
 
 // list reads the entries for the loader. The last one is empty.
@@ -225,11 +264,32 @@ const recordSize = 32
 
 // GoInfo is what Go wrote into a program. It is nil for any other file.
 func GoInfo(r io.ReaderAt) *debug.BuildInfo {
-	var file *elfFile // Only old programs need it.
-	block := make([]byte, 1<<20)
+	file, ok := readELF(r)
+	if !ok {
+		return (&elfFile{r: r}).info(loaded{size: math.MaxInt64})
+	}
+	// The program can have others among its data, and each has a record too. Its
+	// own one has a section, and is where the program can write.
+	if file.record != nil {
+		return file.info(*file.record)
+	}
+	for _, s := range file.loaded {
+		if s.writable { // Only the first, since all of them can be the same part.
+			return file.info(s)
+		}
+	}
+	return nil
+}
+
+// info reads the first record in this part of the file.
+func (f *elfFile) info(part loaded) *debug.BuildInfo {
+	r, block := f.r, make([]byte, min(1<<20, part.size/16*16+32))
 	records := 0
+	if int64(part.offset) < 0 || int64(part.size) < 0 || part.offset > math.MaxInt64-part.size {
+		return nil
+	}
 	// A record begins at a multiple of 16, so none is in two blocks.
-	for at := uint64(0); ; at += uint64(len(block)) {
+	for at := part.offset / 16 * 16; at < part.offset+part.size; at += uint64(len(block)) {
 		n, err := r.ReadAt(block, int64(at))
 		for from := 0; from < n; {
 			i := bytes.Index(block[from:n], record)
@@ -252,12 +312,7 @@ func GoInfo(r io.ReaderAt) *debug.BuildInfo {
 			if head[15]&2 != 0 {
 				version, modules = inline(r, at+uint64(i)+recordSize)
 			} else {
-				if file == nil {
-					if file, _ = readELF(r); file == nil {
-						file = &elfFile{r: r}
-					}
-				}
-				version, modules = file.pointed(head)
+				version, modules = f.pointed(head)
 			}
 			if !goRelease.MatchString(version) {
 				continue // The words are also in programs that look for them.
@@ -276,6 +331,7 @@ func GoInfo(r io.ReaderAt) *debug.BuildInfo {
 			return nil
 		}
 	}
+	return nil
 }
 
 // inline reads two texts, each after its length.
