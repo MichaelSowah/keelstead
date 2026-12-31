@@ -102,7 +102,8 @@ type WordPressState struct {
 }
 
 // WordPressItem is a plugin or a theme. Directory says that updates come from
-// wordpress.org. Otherwise only its owner has them.
+// wordpress.org, and Own that only its owner has them. Before the first look at
+// wordpress.org neither is known.
 type WordPressItem struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -110,6 +111,7 @@ type WordPressItem struct {
 	Next      string `json:"next,omitempty"`
 	Active    bool   `json:"active"`
 	Directory bool   `json:"directory"`
+	Own       bool   `json:"own,omitempty"`
 }
 
 // PackageSearch is a question for the directory.

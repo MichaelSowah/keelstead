@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {generatePassword,changeText,variableNames} from '../dashboard/wordpress.js'
+import {generatePassword,changeText,variableNames,wordpressRow} from '../dashboard/wordpress.js'
+import {publicNote} from '../dashboard/project.js'
 import {applyChanges,wordpressCode} from '../review/wordpress.js'
 
 test('Generated administrator passwords are 24 characters',()=>{
@@ -39,4 +40,14 @@ test('Identical titles never merge two plugin folders',()=>{
   assert(!first.active && second.active)
   applyChanges(wp,[change('Remove')])
   assert.deepEqual(wp.Plugins,[first])
+})
+
+test('Runtime settings and folders of WordPress say what is true for it', () => {
+  assert.deepEqual(wordpressRow(['Build preset', undefined], { project: false }), ['Build preset', 'WordPress'])
+  assert.deepEqual(wordpressRow(['Source', ''], { project: false }), ['Source', 'New WordPress'])
+  assert.deepEqual(wordpressRow(['Source', ''], { project: true }), ['Source', ''])
+  assert.deepEqual(wordpressRow(['Uploads', 'Disabled'], { project: false }), ['Uploads', 'Kept in wp-content/uploads'])
+  assert.deepEqual(wordpressRow(['Uploads', 'Disabled'], { project: true }), ['Uploads', 'Disabled'])
+  assert.match(publicNote('wp-content/plugins'), /only as part of WordPress/)
+  assert.match(publicNote('wp-content/uploads'), /never run/)
 })

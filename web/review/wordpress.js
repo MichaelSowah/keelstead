@@ -42,7 +42,7 @@ export function wordpress(site,{flow,go,makeBackup,activate,clone}) {
     checked:new Date().toISOString(),
     changed:journal?['plugins/studio/forms.php']:[],
     Plugins:journal?[{...woo,version:'11.4.1',next:'11.4.2',active:true},
-      {id:'studio-forms',name:'Studio Forms',version:'3.0',source:false,active:false}]:shop?[{...woo,active:true}]:[],
+      {id:'studio-forms',name:'Studio Forms',version:'3.0',source:false,own:true,active:false}]:shop?[{...woo,active:true}]:[],
     Themes:[{id:'twentytwentysix',name:'Twenty Twenty-Six',active:true,source:true,version:'1.1',next:'1.2'}]
   })
   site.releases[0].wp=wordpressCode(wp)
@@ -95,7 +95,7 @@ export function wordpress(site,{flow,go,makeBackup,activate,clone}) {
         m.uploadError='This ZIP has no plugin or theme.'
         return
       }
-      m.choose({id:name.slice(0,-4).toLowerCase().replaceAll(' ','-'),name:name.slice(0,-4).replaceAll('-',' '),version:'3.1',source:false})
+      m.choose({id:name.slice(0,-4).toLowerCase().replaceAll(' ','-'),name:name.slice(0,-4).replaceAll('-',' '),version:'3.1',source:false,own:true})
     },
     review(core) {
       if(core)m.queue({group:'WordPress',item:wp,action:'Update'})

@@ -17,7 +17,7 @@ export function refusedAccess(e, text) {
 export function describeImage(image, text) {
   text = (text || '').trim()
   if (!text || image.about !== text) return
-  if (image.found) return { platform: image.found.platform, port: image.found.port, folders: image.found.folders || [], startCommand: image.found.startCommand || '', administrator: !!image.found.administrator }
+  if (image.found) return { platform: image.found.platform, port: image.found.port, ...(image.found.ports && { ports: image.found.ports }), folders: image.found.folders || [], startCommand: image.found.startCommand || '', administrator: !!image.found.administrator }
   if (!image.problem) return image.waiting ? { checking: true } : undefined
   // It is read again when the image is used.
   return image.unread ? { unread: true, platform: '', folders: [], startCommand: '', administrator: false } : undefined

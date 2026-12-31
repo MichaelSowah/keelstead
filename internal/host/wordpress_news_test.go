@@ -115,7 +115,7 @@ func TestWordPressPanel(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			x, w, s, _ := liveWordPress(t, mode)
 			p := x.panel(t, s)
-			if p.Known || p.Mode != mode || p.Version != "7.2" || p.CheckedAt != "" || len(p.Plugins) == 0 || item(p.Plugins, "woocommerce").Active {
+			if p.Known || p.Mode != mode || p.Version != "7.2" || p.CheckedAt != "" || len(p.Plugins) == 0 || item(p.Plugins, "woocommerce").Active || item(p.Plugins, "woocommerce").Own {
 				t.Fatalf("%+v", p)
 			}
 			x.pg.facts = shopFacts
@@ -129,7 +129,7 @@ func TestWordPressPanel(t *testing.T) {
 			if !p.Known || p.Title != "Shop" || p.Email != "ama@example.test" || !slices.Equal(p.Administrators, []string{"ama", "kofi"}) || p.Next != "7.3" || p.Checking || p.CheckError != "" || p.CheckedAt == "" || len(p.Changed) != 0 {
 				t.Fatalf("%+v", p)
 			}
-			if shop := item(p.Plugins, "woocommerce"); !shop.Active || !shop.Directory || shop.Next != "11.5.0" {
+			if shop := item(p.Plugins, "woocommerce"); !shop.Active || !shop.Directory || shop.Own || shop.Next != "11.5.0" {
 				t.Fatalf("%+v", shop)
 			}
 		})
@@ -162,7 +162,7 @@ func TestWordPressChangedFiles(t *testing.T) {
 	if !slices.Equal(p.Changed, []string{"woocommerce/added.php", "woocommerce/link.php"}) {
 		t.Errorf("%q", p.Changed)
 	}
-	if own := item(p.Plugins, "ours"); own.Directory || own.Next != "" || own.Version != "1.0" {
+	if own := item(p.Plugins, "ours"); own.Directory || !own.Own || own.Next != "" || own.Version != "1.0" {
 		t.Errorf("%+v", own)
 	}
 	w.Broken["/core/version-check/1.7/"] = func(*http.Request) (*http.Response, error) { return nil, errors.New("no route") }

@@ -1,7 +1,9 @@
 export const stopLabel = 'Stop the old version before starting the new one'
 export const interruption = 'Brief interruption expected. This application uses persistent storage. Keelstead will stop the current version before starting the new one.'
 export const administrator = 'This image starts as administrator. Keelstead runs every site without these rights, so it may not start.'
-export const noPort = 'The image does not name a port. Enter the one it listens on.'
+export const portNote = image => image.ports?.length>1
+  ? 'The image names the ports '+image.ports.join(', ')+'. Enter the one for its web page.'
+  : 'The image does not name a port. Enter the one it listens on.'
 export const missingPath = path => 'This image keeps data in '+path+'. Add it as a kept folder.'
 export const dockerRollback = 'The old image comes back. The data in its folders stays as it is now.'
 export const stopFirstNotice = 'Keelstead stops the current version, then starts the new one. If the new one fails, the current version starts again.'
@@ -38,5 +40,6 @@ export function foldersInvalid(paths=[],image){
   return paths.some(p=>folderInvalid(p,paths)) || missingFolders(paths,image).length>0
 }
 export function imageSummary(image) {
-  return [image.platform,image.port && 'port '+image.port,image.folders?.length && 'keeps data in '+image.folders.join(', ')].filter(Boolean).join(' · ')
+  const text=[image.platform,image.port && 'port '+image.port,image.folders?.length && 'keeps data in '+image.folders.join(', ')].filter(Boolean).join(' · ')
+  return text.charAt(0).toUpperCase()+text.slice(1)
 }

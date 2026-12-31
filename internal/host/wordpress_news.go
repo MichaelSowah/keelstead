@@ -137,13 +137,15 @@ func (m SiteManager) lookWordPress(ctx context.Context, s site.Site) (n inventor
 	if err = ctx.Err(); err != nil {
 		return n, errors.Join(wordpress.Unreachable, err)
 	}
-	for _, a := range answers {
+	for i, a := range answers {
 		if a.err != nil {
 			return n, a.err
 		}
-		if a.found {
-			n.Parts = append(n.Parts, a.news)
+		if !a.found {
+			p := now.Parts[i]
+			a.news = inventory.WordPressPartNews{Kind: p.Kind, ID: p.ID, Version: p.Version, Own: true}
 		}
+		n.Parts = append(n.Parts, a.news)
 		room := min(len(a.changed), maxChanged-len(n.Changed))
 		n.Changed = append(n.Changed, a.changed[:room]...)
 		n.More += len(a.changed) - room + a.more
@@ -327,7 +329,7 @@ func (m SiteManager) ManagementWordPress(ctx context.Context, id string) (out ma
 		item := management.WordPressItem{ID: p.ID, Name: p.Title, Version: p.Version, Active: facts.Active(p)}
 		for _, v := range n.Parts {
 			if v.Kind == p.Kind && v.ID == p.ID && v.Version == p.Version {
-				item.Directory, item.Next = true, v.Next
+				item.Directory, item.Own, item.Next = !v.Own, v.Own, v.Next
 			}
 		}
 		if p.Kind == wordpress.Theme {

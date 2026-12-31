@@ -204,12 +204,14 @@ type WordPressNews struct {
 }
 
 // WordPressPartNews says about one plugin or theme that it is the one of the
-// directory, and its newer version there.
+// directory, and its newer version there. An own one is not from there. What the
+// site got later than the last look is missing.
 type WordPressPartNews struct {
 	Kind    string `json:"kind"`
 	ID      string `json:"id"`
 	Version string `json:"version"`
 	Next    string `json:"next,omitempty"`
+	Own     bool   `json:"own,omitempty"`
 }
 
 // WordPressNews returns them with their time, which is zero if there are none.

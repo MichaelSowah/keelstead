@@ -22,6 +22,7 @@ import AccessSecrets from './AccessSecrets.vue'
 import WritableFolders from './WritableFolders.vue'
 import CiAccess from './CiAccess.vue'
 import {programFor} from './programs.js'
+import {wordpressRow} from './wordpress.js'
 import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
@@ -38,6 +39,7 @@ export default {
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
     programFor,
+    wordpressRow,
     staticClosed,
     staticShort,
     liveRuntime(p) {
@@ -180,7 +182,7 @@ export default {
       <RuntimeSettings :stop-first="!!curr.ops?.docker?.stopFirst" :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
-        :extra="recs.fields.filter(([k])=>!(curr.type===3 && k==='Source') && !['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
+        :extra="recs.fields.filter(([k])=>!(curr.type===3 && k==='Source') && !['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k)).map(row=>curr.wp ? wordpressRow(row,curr.wp) : row)"
         v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)">
         <DockerRuntime v-if="curr.type===3" :source="curr.settings?.Source" :model="curr.ops?.docker" :sample="!s.live"
           :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.docker.save($event)" @reset="curr.ops.docker.reset()"/>
@@ -269,7 +271,7 @@ export default {
         </dl>
         <div class="row wrap taskGap" v-if="p === 'Settings' && curr">
           <UButton variant="link" color="neutral" class="btn" v-if="s.live && curr.container && curr.stored"
-            :disabled="curr.stored.uploads || curr.privateRecovery" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
+            :disabled="curr.stored.uploads || curr.privateRecovery || !!curr.wp && !curr.wp.project" :title="curr.wp && !curr.wp.project ? 'WordPress keeps its uploads already.' : undefined" @click="runtimeAction(curr,'uploads-enable')">Enable persistent uploads</UButton>
           <UButton v-if="s.live && curr.container && !curr.staging && !curr.stopped" variant="link" color="neutral" class="btn"
             :disabled="!curr.rev || curr.privateRecovery || s.update.results[curr.id]?.kind === 'working'" @click="restartSite(curr)">Restart</UButton>
           <UButton v-if="!s.live && s.flow && curr.container && !curr.stopped" variant="link" color="neutral" class="btn"

@@ -81,7 +81,7 @@ function choose(group,item,action) {
         <div v-for="item in info[group]" :key="item.id" class="between wrap wpItem">
           <div><strong>{{item.name}}</strong> {{item.version}} <span v-if="item.next">→ {{item.next}}</span>
             <small>{{item.active?'Active':'Inactive'}}</small>
-            <small v-if="!item.source">Send a new ZIP to update it.</small>
+            <small v-if="item.own">Send a new ZIP to update it.</small>
           </div>
           <div class="row wrap">
             <UButton class="link" variant="link" :disabled="locked || !item.next || !item.source" @click="choose(group,item,'Update')">Update</UButton>
@@ -124,7 +124,9 @@ function choose(group,item,action) {
 .wpPanel {display:grid; grid-template-columns:minmax(0,1fr); gap:16px; overflow-wrap:anywhere}
 .wpPanel small {display:block;color:var(--sub);margin-top:4px}
 .wpPanel button {justify-self:start}
-.wpGroup,.wpItem {border-top:1px solid var(--line);padding-top:14px}
+.wpGroup {max-width:none;margin:0;padding:14px 0 0}
+.wpItem {padding-top:14px}
+.wpGroup,.wpItem {border-top:1px solid var(--line)}
 .wpItem {margin-top:12px}
 .wpPanel .between {gap:12px}
 </style>

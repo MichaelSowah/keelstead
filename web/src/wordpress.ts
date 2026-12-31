@@ -3,12 +3,12 @@
 import { Failure } from './api.ts'
 import { asText } from './files.ts'
 
-interface Item { id: string; name: string; version: string; next?: string; active: boolean; directory: boolean }
+interface Item { id: string; name: string; version: string; next?: string; active: boolean; directory: boolean; own?: boolean }
 const text = (x: unknown): x is string => typeof x === 'string'
 const maybe = (x: unknown) => x === undefined || text(x)
-const validItem = (x: Item) => !!x && [x.id, x.name, x.version].every(text) && !!x.id && maybe(x.next) && typeof x.active === 'boolean' && typeof x.directory === 'boolean'
+const validItem = (x: Item) => !!x && [x.id, x.name, x.version].every(text) && !!x.id && maybe(x.next) && typeof x.active === 'boolean' && typeof x.directory === 'boolean' && (x.own === undefined || typeof x.own === 'boolean')
 // The id goes back to the server, so it stays as it is.
-const itemRow = (x: Item) => ({ id: x.id, name: asText(x.name, 200) || asText(x.id, 200), version: asText(x.version, 64), next: asText(x.next, 64), active: x.active, source: x.directory })
+const itemRow = (x: Item) => ({ id: x.id, name: asText(x.name, 200) || asText(x.id, 200), version: asText(x.version, 64), next: asText(x.next, 64), active: x.active, source: x.directory, own: !!x.own })
 
 export const modeNames: Record<string, string> = { standard: 'Standard', managed: 'Managed', project: '' }
 export const firstInfo = (mode: string) => ({ name: 'WordPress', project: mode === 'project', mode: modeNames[mode], automatic: false, unknown: false, version: '', next: '', checked: '',

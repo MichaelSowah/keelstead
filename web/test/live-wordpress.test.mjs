@@ -23,7 +23,7 @@ const until = async (check, what) => {
 }
 const item = (id, more) => ({ id, name: id, version: '1.0', active: true, directory: true, ...more })
 const present = (more) => ({ mode: 'managed', network: false, updates: true, version: '7.1.5', next: '7.2', phpVersion: '8.5', known: true, title: 'Shop', administrator: 'owner', administrators: ['owner', 'kofi'], email: 'owner@example.test',
-  plugins: [item('mail', { next: '1.1' }), item('own', { directory: false, active: false })], themes: [item('plain'), item('astra', { active: false })], changed: [], checkedAt: '2026-12-31T18:00:00Z', checking: false, ...more })
+  plugins: [item('mail', { next: '1.1' }), item('own', { directory: false, own: true, active: false }), item('new', { directory: false })], themes: [item('plain'), item('astra', { active: false })], changed: [], checkedAt: '2026-12-31T18:00:00Z', checking: false, ...more })
 const found = (id, more) => ({ id, name: id, version: '2.0', author: 'Someone', installed: false, tested: true, ...more })
 
 async function openConsole(t, { mode = 'managed', state = {}, area = 'site', stagingOf } = {}) {
@@ -79,7 +79,7 @@ test('the panel has the words of the screen', async (t) => {
   const x = await openConsole(t)
   const { wp } = x.curr.value
   assert.deepEqual([wp.mode, wp.project, wp.automatic, wp.version, wp.next, wp.Title, wp.Administrator, wp.Multisite], ['Managed', false, true, '7.1.5', '7.2', 'Shop', 'owner', 'Disabled'])
-  assert.deepEqual(wp.Plugins.map((p) => [p.id, p.next, p.active, p.source]), [['mail', '1.1', true, true], ['own', '', false, false]])
+  assert.deepEqual(wp.Plugins.map((p) => [p.id, p.next, p.active, p.source, p.own]), [['mail', '1.1', true, true, false], ['own', '', false, false, true], ['new', '', true, false, false]])
 })
 test('a project from GitHub shows its WordPress and has no mode', async (t) => {
   const x = await openConsole(t, { mode: 'project' })

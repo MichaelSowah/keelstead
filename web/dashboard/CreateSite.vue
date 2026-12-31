@@ -3,7 +3,7 @@ import ProxyPassword from './ProxyPassword.vue'
 import ProxyCheck from './ProxyCheck.vue'
 import {upstreamHint,proxyReady} from './proxy.js'
 import DockerFolders from './DockerFolders.vue'
-import {foldersInvalid,cleanPath,imageSummary,noPort,administrator} from './docker.js'
+import {foldersInvalid,cleanPath,imageSummary,portNote,administrator} from './docker.js'
 import AdministratorPassword from './AdministratorPassword.vue'
 import WordPressModes from './WordPressModes.vue'
 import CopyCommand from './CopyCommand.vue'
@@ -369,7 +369,7 @@ async function submit(event) {
           <template v-else-if="image">
             <p role="status">{{imageSummary(image)}}</p>
             <p class="banner" v-if="image.administrator">{{administrator}}</p>
-            <p class="banner" v-if="!image.unread && !image.port && !f.port">{{noPort}}</p>
+            <p class="banner" v-if="!image.unread && !image.port && !f.port">{{portNote(image)}}</p>
           </template>
           <ImageAccess v-if="f.source==='image'" :connected="!!s.access" :info="s.access?.image(f.image)" @action="(...args)=>s.access.open(...args)"/>
         </section>
@@ -653,13 +653,13 @@ async function submit(event) {
         }}</strong>
         <dl>
           <div>
-            <dt>{{ sources[f.source] }}</dt>
+            <dt>{{ newWordPress ? 'Source' : sources[f.source] }}</dt>
             <dd>{{ sourceName(f) || 'Choose a source' }}</dd>
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
             <dd v-if="f.type===1">Go {{project ? goVersion || '—' : '· set by the image'}}</dd>
-            <dd v-else>{{ kind }} {{ !project&&(flow.connected||[0,5,6].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
+            <dd v-else>{{ kind }} {{ !newWordPress&&!project&&(flow.connected||[0,5,6].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
           <div v-if="f.type===2"><dt>Public folder</dt><dd>{{f.root || "Choose a folder"}}</dd></div>
           <div v-if="program && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>

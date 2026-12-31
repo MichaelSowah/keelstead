@@ -23,3 +23,11 @@ export function variableNames(reads) {
   if (!Array.isArray(reads)) return []
   return [...new Set(reads.filter(name=>typeof name==='string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))]
 }
+
+// The runtime settings of a WordPress say where it comes from and that its
+// uploads are kept.
+export function wordpressRow([key, value], wp) {
+  if (!wp.project && key === 'Uploads' && value === 'Disabled') return [key, 'Kept in wp-content/uploads']
+  if (value || wp.project && key !== 'Build preset') return [key, value]
+  return [key, { 'Build preset': 'WordPress', Source: 'New WordPress' }[key] || value]
+}

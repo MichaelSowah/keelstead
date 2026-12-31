@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {cleanPath,folderProblem,folderInvalid,missingFolders,imageSummary} from '../dashboard/docker.js'
+import {portNote,cleanPath,folderProblem,folderInvalid,missingFolders,imageSummary} from '../dashboard/docker.js'
 import {describeImage,dockerSettings,setPaths} from '../review/docker.js'
 
 test('Kept folders are absolute, disjoint and outside the system',()=>{
@@ -19,6 +19,12 @@ test('Review of image storage and the stop-first default',()=>{
   m.stopFirst=false
   setPaths(m,['/data','/media'])
   assert(!m.stopFirst)
+})
+
+test('An image with several ports, or none, asks for the one to use',()=>{
+  assert.equal(portNote({ports:[2222,3000]}),'The image names the ports 2222, 3000. Enter the one for its web page.')
+  assert.equal(portNote({}),'The image does not name a port. Enter the one it listens on.')
+  assert.equal(imageSummary({platform:'',ports:[2222,3000],folders:['/data']}),'Keeps data in /data')
 })
 
 test('Docker kept paths follow the server boundaries',()=>{
