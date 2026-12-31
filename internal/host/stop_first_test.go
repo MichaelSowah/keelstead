@@ -303,12 +303,18 @@ func visitorsReachAll(t *testing.T, m SiteManager) {
 
 func (h *boxLab) do(t *testing.T, op string, in management.Selection) agent.Result {
 	t.Helper()
+	_, out := h.did(t, op, in)
+	return out
+}
+
+func (h *boxLab) did(t *testing.T, op string, in management.Selection) (agent.Job, agent.Result) {
+	t.Helper()
 	j, r := reviewDeployment(t, h.SiteManager, h.now(t), op, in)
 	out := h.Execute(t.Context(), j, r, func() bool { return true })
 	if again := h.Recover(j); again != out {
 		t.Fatal(out, again)
 	}
-	return out
+	return j, out
 }
 
 func quickStart(t *testing.T) {
@@ -604,6 +610,7 @@ func TestStopFirstCrash(t *testing.T) {
 		boxCrashChild(t, root)
 		return
 	}
+	ownFolders(t)
 	line := "node other.js"
 	for name, c := range map[string]struct {
 		op     string
@@ -682,8 +689,9 @@ func (h *boxLab) crash(t *testing.T, op string, in management.Selection, point i
 	}
 	// Nothing keeps the site from its next change.
 	h.box.change(func(v *boxState) { v.Dies = map[string]string{} })
-	if out := h.do(t, op, in); out.State != agent.Success {
-		t.Fatal(out)
+	if j, out := h.did(t, op, in); out.State != agent.Success {
+		stages, last := h.stages(t, j, out)
+		t.Fatalf("%v %v %+v", out, stages, last)
 	}
 	h.settled(t)
 	return "before is back"
