@@ -66,6 +66,11 @@ type Setup struct {
 	Groups []string `json:"packageGroups,omitempty"`
 	// SPA is the choice for a static site, whose Folder is the one to publish.
 	SPA *bool `json:"spa,omitempty"`
+	// Upstream is the address of the service behind a reverse proxy, which has
+	// nothing else besides these two.
+	Upstream string `json:"upstream,omitempty"`
+	KeepHost *bool  `json:"keepHost,omitempty"`
+	Follow   bool   `json:"follow,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -183,6 +188,9 @@ func (s Setup) Valid() SetupError {
 	if s.Type == "static" {
 		return s.validStatic()
 	}
+	if s.Type == "proxy" {
+		return s.validProxy()
+	}
 	laravel := s.Preset == Laravel
 	switch {
 	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
@@ -192,7 +200,7 @@ func (s Setup) Valid() SetupError {
 		s.Migrate && !(laravel && s.Database),
 		laravel != (s.Key != nil), !laravel && (s.Workers != 0 || s.Scheduler),
 		s.Workers < 0 || s.Workers > site.MaxReplicas,
-		s.Daily != "" && !dailyTime(s.Daily), s.SPA != nil:
+		s.Daily != "" && !dailyTime(s.Daily), s.SPA != nil, s.Upstream != "", s.KeepHost != nil, s.Follow:
 		return badSetup
 	}
 	if bad := s.validCode(); bad.Code != "" {
@@ -455,6 +463,13 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 			return nil, badSetup
 		}
 		s.Health = "/"
+		return &s, s.Valid()
+	}
+	if s.Type == "proxy" {
+		take("keepHost") // Without it, the kind of address decides.
+		if files || !take("type", "access", name, "upstream", "healthPath", "follow", "dailyBackup") || len(f) != 0 || wire.Variables != nil {
+			return nil, badSetup
+		}
 		return &s, s.Valid()
 	}
 	// A form from before MySQL has neither of them.

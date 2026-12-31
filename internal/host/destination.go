@@ -34,8 +34,9 @@ type networkInspector interface {
 }
 
 // checkDestination refuses what the rules of site.Origin cannot know: which
-// ports and networks this server uses itself, and the rules again. It connects to nothing. Call it
-// before each use, because a port can get another owner.
+// ports and networks this server uses itself. It applies the rules again too,
+// and connects to nothing. Call it before each use, because a port can get
+// another owner.
 func (m SiteManager) checkDestination(ctx context.Context, db *inventory.Store, o site.Origin) error {
 	if err := o.Validate(""); err != nil {
 		return err
@@ -49,7 +50,7 @@ func (m SiteManager) checkDestination(ctx context.Context, db *inventory.Store, 
 	// Another site of this server has its own rules and passwords for visitors.
 	if pin.Port() == 80 || pin.Port() == 443 {
 		if _, err := netip.ParseAddr(o.Name()); err != nil && o.Name() != "localhost" {
-			if taken, err := db.DomainTaken(ctx, o.Name()); err != nil {
+			if taken, err := db.Serves(o.Name()); err != nil {
 				return err
 			} else if taken {
 				return site.OriginForbidden
@@ -224,18 +225,5 @@ func (m SiteManager) checkUse(ctx context.Context, db *inventory.Store, c site.C
 	if c.Host == "" {
 		return m.checkLocalOrigin(ctx, db, c.Origin)
 	}
-	return m.checkDestination(ctx, db, c.Origin)
-}
-
-// upstreamRefusal gives a dashboard job the reason why a service did not pass.
-func upstreamRefusal(err error) error {
-	var status *site.StatusError
-	if errors.As(err, &status) {
-		return errors.Join(agent.Refusal(site.OriginStatus), err)
-	}
-	var code site.OriginError
-	if errors.As(err, &code) {
-		return errors.Join(agent.Refusal(code), err)
-	}
-	return err
+	return folderRefusal(m.checkDestination(ctx, db, c.Origin))
 }

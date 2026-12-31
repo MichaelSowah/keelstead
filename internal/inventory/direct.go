@@ -86,7 +86,7 @@ func (s *Store) checkOrigin(item site.Site, o site.Origin, restoring bool) error
 		return err
 	}
 	if conflict {
-		return errors.New("staging requires a dedicated test upstream with a separate URL and pinned address")
+		return site.OriginStaging
 	}
 	return nil
 }
@@ -119,6 +119,20 @@ func (s *Store) ApproveOrigin(item site.Site, o site.Origin) error {
 
 func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
 	return s.approved(item, url, false)
+}
+
+// Approves reports whether a version of this site may use its destination. What
+// is online was approved too, also after somebody approved another address for
+// a version that then did not go online.
+func (s *Store) Approves(item site.Site, c site.Candidate) error {
+	if c.Host != "" && item.Revision > 0 && item.Active.Origin == c.Origin {
+		return s.checkOrigin(item, c.Origin, false)
+	}
+	o, err := s.Approved(item, c.Origin.URL)
+	if err == nil && o != c.Origin {
+		err = errors.New("candidate differs from the approved upstream pin")
+	}
+	return err
 }
 
 // RecoveryOrigin checks only the previously committed endpoint. It cannot
@@ -223,12 +237,8 @@ func (s *Store) stagePushed(item site.Site, c site.Candidate, only string, promo
 		return c, err
 	}
 	if item.Type == "proxy" {
-		origin, err := s.Approved(item, c.Origin.URL)
-		if err != nil {
+		if err := s.Approves(item, c); err != nil {
 			return c, err
-		}
-		if origin != c.Origin {
-			return c, errors.New("candidate differs from the approved upstream pin")
 		}
 	}
 	if item.Candidate.Open() {

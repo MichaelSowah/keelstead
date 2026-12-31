@@ -61,6 +61,16 @@ func (s *Store) loadForwards(item *site.Site) error {
 	return err
 }
 
+// WantsFollow is the choice itself, also while a version is online that nothing
+// can follow.
+func (s *Store) WantsFollow(item site.Site) (on bool, err error) {
+	ready, err := s.AppsReady()
+	if err == nil && ready {
+		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM proxy_sites WHERE site_id=?)", item.ID).Scan(&on)
+	}
+	return on, err
+}
+
 func canFollow(item site.Site) bool {
 	return item.Active.Host != "" && item.Active.Origin.CanFollow()
 }
@@ -73,6 +83,9 @@ func (s *Store) Follow(item site.Site, on bool) error {
 	}
 	if ready, err := s.AppsReady(); err != nil || !ready {
 		return errors.Join(err, s.TooOld(site.OriginUpgrade))
+	}
+	if item.Revision == 0 {
+		item.Active = item.Candidate // Its first version goes online next.
 	}
 	if on && !canFollow(item) {
 		return site.OriginFollow
@@ -135,4 +148,49 @@ func (s *Store) SaveProxyNews(item site.Site, n ProxyNews) error {
 	_, err = s.db.Exec(`INSERT INTO site_news(site_id,found) VALUES(?,?)
  ON CONFLICT(site_id) DO UPDATE SET found=excluded.found,checked_at=CURRENT_TIMESTAMP`, item.ID, string(raw))
 	return err
+}
+
+// Serves reports whether a name belongs to a site of this server.
+func (s *Store) Serves(name string) (found bool, err error) {
+	query := "SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?1)"
+	ready, err := s.RoutingReady()
+	if err != nil {
+		return false, err
+	}
+	if ready {
+		query += " OR EXISTS(SELECT 1 FROM site_names WHERE name=?1 AND enabled=1)"
+	}
+	err = s.db.QueryRow(query, name).Scan(&found)
+	return found, err
+}
+
+// LastAddress finds the last time when the same upstream got another address,
+// and the one it had before. Both are empty if that never happened.
+func (s *Store) LastAddress(item site.Site) (before, at string, err error) {
+	rows, err := s.db.Query(`SELECT a.upstream,a.address,COALESCE(j.finished_at,j.started_at) FROM route_changes r
+ JOIN jobs j ON j.id=r.job_id JOIN route_artifacts a ON a.job_id=r.candidate_id
+ WHERE r.site_id=? AND r.committed=1 AND r.revision<=? ORDER BY r.revision DESC LIMIT 1000`, item.ID, item.Revision)
+	if err != nil {
+		return "", "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o site.Origin
+		var stamp string
+		if err = rows.Scan(&o.URL, &o.Address, &stamp); err != nil {
+			return "", "", err
+		}
+		when, err := time.Parse(time.DateTime, stamp)
+		if err != nil {
+			return "", "", err
+		}
+		if o.URL != item.Active.Origin.URL {
+			return "", "", nil
+		}
+		if o.Address != item.Active.Origin.Address {
+			return o.Address, at, nil
+		}
+		at = when.UTC().Format(time.RFC3339)
+	}
+	return "", "", rows.Err()
 }

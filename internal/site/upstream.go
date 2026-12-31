@@ -33,6 +33,8 @@ const (
 	OriginChanged     OriginError = "upstream_changed"
 	OriginTemporary   OriginError = "upstream_port"
 	OriginFollow      OriginError = "upstream_follow"
+	OriginAddress     OriginError = "upstream_address"
+	OriginStaging     OriginError = "upstream_shared"
 	// OriginUpgrade is for everything that an older inventory cannot hold.
 	OriginUpgrade OriginError = "proxy_upgrade"
 )
@@ -51,6 +53,8 @@ var originTexts = map[OriginError]string{
 	OriginChanged:     "the approved address of this service changed; approve the new one",
 	OriginTemporary:   "this server gives this port to other programs by itself; let the service use one below that range",
 	OriginFollow:      "only a public HTTPS name can be followed",
+	OriginAddress:     "DNS does not give this address for the upstream",
+	OriginStaging:     "staging requires a dedicated test upstream with a separate URL and pinned address",
 	OriginUpgrade:     "these settings of a reverse proxy need inventory schema 39",
 }
 

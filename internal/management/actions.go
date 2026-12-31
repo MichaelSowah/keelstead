@@ -46,6 +46,7 @@ type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
 	Publish         bool            `json:"publish,omitempty"`
+	Proxy           *ProxyReview    `json:"proxy,omitempty"`
 	Requires        []string        `json:"requires"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`

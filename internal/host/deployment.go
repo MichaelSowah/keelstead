@@ -273,6 +273,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs, source, s.MemoryLimit())
 	}
 	var o site.Origin
+	host := s.Active.Host
 	switch op {
 	case "memory":
 		if s.ValidateMemory(in.Memory) != nil {
@@ -286,6 +287,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "runtime":
+		if in.Proxy != nil {
+			return m.proxyReview(ctx, db, s, p, in, digest)
+		}
 		var e error
 		if o, e = m.runtimeReview(ctx, db, s, &p, in); e != nil {
 			return p, e
@@ -310,13 +314,16 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if p.CommandsChanged, e = commandsChanged(db, s); e != nil {
 			return p, e
 		}
+		if s.Type == "proxy" {
+			o, p.Exposes = s.Active.Origin, exposes(setupMode(in.Address), s.Active.Origin)
+		}
 	case "approve-origin":
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid
 		}
-		origins, e := site.ResolveOrigins(ctx, s.Domain, in.Origin)
+		origins, e := m.newUpstreams(ctx, db, s, in.Origin)
 		if e != nil {
-			return p, invalid
+			return p, folderRefusal(e)
 		}
 		p.Previous, e = db.PreviousOriginAddress(s, in.Origin)
 		if e != nil {
@@ -330,7 +337,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if db.ReviewOrigin(s, o) != nil {
 			return p, stale
 		}
-		return p, m.checkLocalOrigin(ctx, db, o)
+		if o.Plain() {
+			return p, m.checkLocalOrigin(ctx, db, o)
+		}
+		return p, nil
 	case "approve-repository":
 		if !s.Container() || site.Repository(in.Repository) != nil {
 			return p, invalid
@@ -413,7 +423,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, stale
 			}
 			next.Serving = site.Serving{Health: in.Health}
-			p.Release = o.Digest(s.As(next).Health)
+			if next.Host, e = forwardHost(db, s, o); e != nil {
+				return p, folderRefusal(e)
+			}
+			host, p.Release = next.Host, next.Forwards(o, s.As(next).Health).Digest
 		} else {
 			if !s.Container() || in.Digest == "" || s.Allows(s.Repository+"@"+in.Digest) != nil {
 				return p, invalid
@@ -544,8 +557,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		if s.Type == "proxy" {
-			o, e = db.Approved(s, next.Origin.URL)
-			if e != nil || o != next.Origin {
+			if o = next.Origin; db.Approves(s, next.Candidate) != nil {
 				return p, stale
 			}
 		}
@@ -588,21 +600,20 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 			if s.Type == "proxy" {
-				var e error
-				o, e = db.Approved(s, c.Origin.URL)
-				if e != nil || o != c.Origin {
+				o, host = c.Origin, c.Host
+				if db.Approves(s, c) != nil {
 					return p, stale
 				}
-				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
-					p.Publish = true
-				}
+				p.Publish = p.Publish || exposes(p.Visibility, o)
 			}
 		}
 	default:
 		return p, invalid
 	}
-	if e := m.checkLocalOrigin(ctx, db, o); e != nil {
-		return p, e
+	if o != (site.Origin{}) {
+		if e := m.checkUse(ctx, db, site.Candidate{Origin: o, Host: host}); e != nil {
+			return p, e
+		}
 	}
 	p.Origin, p.Address = o.URL, o.Address
 	p.Plan = digest(p)

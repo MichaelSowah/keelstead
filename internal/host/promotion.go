@@ -101,7 +101,14 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		if origin.URL == st.Active.Origin.URL || origin.Address == st.Active.Origin.Address {
 			return errors.New("cannot promote a test upstream")
 		}
-		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(st.Health)}
+		// Production sends the name that staging tested.
+		next := site.Candidate{Host: st.Active.Host}
+		if next.Host == "" {
+			if next.Host, err = forwardHost(db, prod, origin); err != nil {
+				return err
+			}
+		}
+		p.Target = next.Forwards(origin, st.Health)
 	case "static":
 		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash, Static: st.Active.Static}
 	default:

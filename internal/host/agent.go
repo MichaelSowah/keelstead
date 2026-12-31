@@ -35,7 +35,7 @@ var errInventory = errors.New("inventory unavailable")
 
 type writerKey struct{}
 
-func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
+func (m SiteManager) binding(ctx context.Context, db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
 	identity, err := db.InventoryID()
 	if err != nil {
 		return agent.Binding{}, fmt.Errorf("%w: %w", errInventory, err)
@@ -84,7 +84,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		}
 	}
 	if r.Operation == "rollback" && r.PlanDigest != "" {
-		plan, e := m.rollbackPlan(db, s, b)
+		plan, e := m.rollbackPlan(ctx, db, s, b)
 		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest || plan.Publish != r.Publish {
 			return b, errStaleBinding
 		}
@@ -149,8 +149,8 @@ var errStaleBinding = errors.New("stale target or inventory")
 
 // Apply the same revision and restore identity checks before signalling a
 // backup and again under the writer. Host failures must still hold dispatch.
-func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r agent.Request, expected *agent.Binding) (agent.Binding, error) {
-	b, err := m.binding(db, h, r)
+func (m SiteManager) checkBinding(ctx context.Context, db *inventory.Store, h inventory.Server, r agent.Request, expected *agent.Binding) (agent.Binding, error) {
+	b, err := m.binding(ctx, db, h, r)
 	if expected == nil || errors.Is(err, errInventory) {
 		return b, err
 	}
@@ -210,7 +210,7 @@ func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func
 func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected *agent.Binding, settled func(*inventory.Store) error) (b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		b, e = m.checkBinding(db, h, r, expected)
+		b, e = m.checkBinding(ctx, db, h, r, expected)
 		if e != nil || r.Operation != "rollback" {
 			return e
 		}
@@ -225,7 +225,7 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		if e != nil {
 			return e
 		}
-		prior, e := rollbackTarget(db, s)
+		prior, e := m.rollbackTarget(ctx, db, s)
 		if e != nil {
 			return e
 		}
@@ -247,11 +247,11 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if r.PlanDigest != "" {
-			if e = m.checkLocalOrigin(ctx, db, prior.Origin); e != nil {
+			if e = m.checkUse(ctx, db, prior); e != nil {
 				return e
 			}
 		}
-		return m.checkArtifact(ctx, db, s, prior)
+		return m.checkTarget(ctx, db, s, prior)
 	})
 	return
 }
@@ -298,7 +298,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
 		ctx = withPromotionOwner(ctx)
 	} else if r.Operation == "rollback" {
-		ctx = m.rollbackWait(ctx, r, &j.Binding)
+		ctx = m.rollbackWait(rememberTarget(ctx), r, &j.Binding)
 	}
 
 	if r.Operation == "setup" && r.Selection.Setup.Prepared != "" {
@@ -312,7 +312,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 		defer free()
 	}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
-		b, err := m.checkBinding(db, h, r, &j.Binding)
+		b, err := m.checkBinding(ctx, db, h, r, &j.Binding)
 		if err != nil {
 			return err
 		}
@@ -344,7 +344,10 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return nil
 			}
 		} else if r.Operation == "setup" {
-			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
+			selection := *r.Selection
+			selection.ReviewedPlan = r.PlanDigest
+			p, _, e := m.setupReview(ctx, db, h, b.Environment, selection)
+			approved = site.Origin{URL: p.Origin, Address: p.Address}
 			if e != nil || p.Plan != r.PlanDigest {
 				result = deploymentRefusal(e)
 				return nil
@@ -407,9 +410,9 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return e
 			}
 			if r.PlanDigest != "" && r.Operation == "rollback" && s.Type == "proxy" {
-				previous, e := rollbackTarget(db, s)
+				previous, e := m.rollbackTarget(ctx, db, s)
 				if e == nil {
-					e = m.checkLocalOrigin(ctx, db, previous.Origin)
+					e = m.checkUse(ctx, db, previous)
 				}
 				if e != nil {
 					result = deploymentRefusal(e)
@@ -657,6 +660,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
 			break
 		}
+		if v := r.Selection.Proxy; v != nil {
+			err = m.ChangeProxy(ctx, r.Domain, *v, approved, r.ExpectedRevision)
+			break
+		}
 		err = m.ChangeRuntime(ctx, r.Domain, r.Selection.Serving(), r.Selection.Restart, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
@@ -700,7 +707,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			info = c.ID
 		}
 	case "setup", "setup-continue":
-		return m.setupRequest(context.WithoutCancel(ctx), db, r)
+		return m.setupRequest(context.WithoutCancel(ctx), db, r, approved)
 	case "update":
 		// Only admission was bounded. A started update runs to its end.
 		err = m.updateStages(context.WithoutCancel(ctx), db, r)

@@ -89,6 +89,8 @@ func (s *Store) KnowsType(kind string, files bool) error {
 		return tooOld(v, site.PythonUpgrade)
 	case kind == "go" && files && v < TypesSchemaVersion:
 		return tooOld(v, site.GoUpgrade)
+	case kind == "proxy" && v < AppsSchemaVersion:
+		return tooOld(v, site.OriginUpgrade)
 	}
 	return nil
 }
