@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -250,10 +251,14 @@ func shownName(name string) string {
 
 var (
 	diskPictures = []string{".png", ".jpg", ".jpeg", ".gif", ".webp"}
-	diskTexts    = strings.Fields(`.txt .csv .tsv .js .mjs .cjs .ts .jsx .tsx .vue .css .scss .sass .less .md .php .phtml .inc .twig .json .log .xml .yml .yaml .toml .ini .conf .cfg
+	diskTexts    = strings.Fields(`.html .htm .xhtml .svg .webmanifest .rss .atom .txt .csv .tsv .js .mjs .cjs .ts .mts .cts .jsx .tsx .vue .css .scss .sass .less .md .markdown
+		.php .phtml .inc .twig .json .log .xml .yml .yaml .toml .ini .conf .cfg
 		.env .example .lock .sh .sql .po .htaccess .htpasswd .gitignore .gitattributes .gitkeep .editorconfig .map .neon .dist .stub .rst`)
-	diskNames = strings.Fields("license readme changelog makefile dockerfile artisan caddyfile procfile authors copying notice")
+	diskNames = strings.Fields("cname _headers _redirects license readme changelog makefile dockerfile artisan caddyfile procfile authors copying notice")
 )
+
+// phpVersion is a PHP file with its version, such as page.php8.
+var phpVersion = regexp.MustCompile(`\.php[0-9]$`)
 
 // diskKind goes by the name. What a file really is counts when it is opened.
 func diskKind(e sitefiles.Entry) string {
@@ -266,7 +271,7 @@ func diskKind(e sitefiles.Entry) string {
 		return "image"
 	case ext == ".zip":
 		return "archive"
-	case slices.Contains(diskTexts, ext) || slices.Contains(diskNames, name) || strings.HasPrefix(name, ".env"):
+	case slices.Contains(diskTexts, ext) || slices.Contains(diskNames, name) || phpVersion.MatchString(name) || strings.HasPrefix(name, ".env"):
 		return "text"
 	}
 	return "binary"

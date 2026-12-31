@@ -23,7 +23,7 @@ const languages = [
   ['YAML', /\.ya?ml$/i, yaml],
   ['Markdown', /\.(md|markdown)$/i, markdown],
   ['SQL', /\.sql$/i, sql],
-  ['XML', /\.(xml|svg)$/i, xml]
+  ['XML', /\.(xml|xhtml|svg|rss|atom)$/i, xml]
 ].map(([label, names, support]) => ({ label, names, support }))
 export const languageOf = (name = '') => languages.find((x) => x.names.test(name))
 

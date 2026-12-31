@@ -226,6 +226,22 @@ func TestDiskPlaces(t *testing.T) {
 	}
 }
 
+// Every name that the editor of the page knows opens there. A static site has
+// little else.
+func TestDiskKinds(t *testing.T) {
+	for kind, names := range map[string]string{
+		"text": `index.html INDEX.HTM about.xhtml site.webmanifest logo.svg feed.rss feed.atom robots.txt app.js app.mts app.cts a.php a.php8 a.phtml a.tsx a.vue a.twig
+			a.scss a.less a.json composer.lock a.yaml a.markdown a.md a.sql a.xml .env .env.local .htaccess LICENSE CNAME _headers _redirects`,
+		"image": "a.png a.JPG", "archive": "a.zip", "binary": "a.woff2 a.pdf a.wasm a.ico html",
+	} {
+		for _, name := range strings.Fields(names) {
+			if got := diskKind(sitefiles.Entry{Name: []byte(name), Kind: sitefiles.File}); got != kind {
+				t.Errorf("%s is %s, not %s", name, got, kind)
+			}
+		}
+	}
+}
+
 // What a page needs besides one folder: where files can go, what it remembered,
 // and the text of an earlier version.
 func TestDiskLookups(t *testing.T) {
