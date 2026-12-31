@@ -861,8 +861,11 @@ def replacement():
     before = reloads()
     site = Site('before.test')
     site.rev = int(field(ks('site', 'status', site.domain), 'Revision'))
+    # A version from before schema 37 gets the rules of today once.
     site.root('--default')
     expect(site.domain, (200, 'before'))
+    assert reloads() - before <= 1, 'a restored folder reloaded Caddy more than once'
+    before = reloads()
     site.root('web')
     expect(site.domain, (200, 'before web'))
     assert reloads() == before, 'a restored folder reloaded Caddy'
