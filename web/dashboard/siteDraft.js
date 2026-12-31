@@ -259,12 +259,12 @@ export function domainError(domain, validDomain, inUse) {
   return ''
 }
 export function validateDraft(f, checkDomain) {
-  f=submissionDraft(f)
   if (!f.private) {
     f.domain = f.domain.trim().toLowerCase()
     const error = checkDomain(f.domain)
     if (error) return error
   }
+  f = submissionDraft(f)
   if (!sourceName(f)) return 'Choose a source for your site.'
   if (f.source === 'proxy') return upstreamError(f.upstream)
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'

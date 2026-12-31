@@ -138,3 +138,9 @@ test('the temporary preview address cannot be published with or without its port
       /temporary preview/
     )
 })
+
+test('A domain is tidied for New WordPress too', () => {
+  const f = Object.assign(siteDraft('site-0a1b2c3d.localhost:9443'), { type: 0, source: 'wordpress', private: false, domain: ' Shop.Example.com ' })
+  validateDraft(f, () => '')
+  assert.equal(f.domain, 'shop.example.com')
+})
