@@ -225,6 +225,9 @@ esac`)
 			[]string{"release groups uv.lock web", "release uv export --frozen --no-dev --no-emit-project --no-editable --no-header --quiet --extra web --output-file .keelstead-packages.txt",
 				target + ".keelstead-packages.txt --no-deps", "tests uv sync --frozen --extra web", "tests .venv/bin/python -m pytest"}, ""},
 		{"pylock", "web", "", map[string]string{"pylock.toml": "x"}, []string{"release groups pylock.toml web", target + "pylock.toml --extra web"}, ""},
+		{"pylock with tests", "web", "", map[string]string{"pylock.toml": "x", "requirements-dev.txt": "pytest"},
+			[]string{"release groups pylock.toml web", target + "pylock.toml --extra web", "tests uv venv --clear .venv", "tests uv pip install --python .venv/bin/python -r pylock.toml --extra web",
+				"tests uv pip install --python .venv/bin/python -r requirements-dev.txt", "tests .venv/bin/python -m pytest"}, ""},
 		{"its own packages", "", "", map[string]string{"requirements.txt": "x", "python_packages/flask/__init__.py": "x"}, nil, "no packages were installed"},
 	} {
 		c.files["app.py"] = "x"

@@ -118,7 +118,13 @@ jobs:
               run tests uv sync --frozen ${options[@]+"${options[@]}"}
             else
               run tests uv venv --clear .venv
-              run tests uv pip install --python .venv/bin/python -r "$list" ${options[@]+"${options[@]}"} ${more[@]+"${more[@]}"}
+              # uv takes no other list beside pylock.toml.
+              if [[ $list == pylock.toml ]] && ((${#more[@]})); then
+                run tests uv pip install --python .venv/bin/python -r "$list" ${options[@]+"${options[@]}"}
+                run tests uv pip install --python .venv/bin/python "${more[@]}"
+              else
+                run tests uv pip install --python .venv/bin/python -r "$list" ${options[@]+"${options[@]}"} ${more[@]+"${more[@]}"}
+              fi
             fi
             code=0
             run tests .venv/bin/python -m pytest || code=$?
