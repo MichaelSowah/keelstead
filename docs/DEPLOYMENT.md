@@ -364,6 +364,8 @@ CANDIDATE=$(keelstead site status service.example.com | awk '/^Candidate:/ {prin
 keelstead site activate service.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
 
+**Its database.** A Docker site from **Add site** has all rights inside its own database, because many finished applications make their tables when they start. It reaches no other database. A site registered in the terminal keeps the usual login, which can change data but no tables.
+
 ### Reverse Proxy
 
 Use an existing application with a read-only readiness endpoint. Here a local app listens on port 18141. Replace that example with a service you control.
