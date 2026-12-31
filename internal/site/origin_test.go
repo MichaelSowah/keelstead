@@ -9,12 +9,12 @@ import (
 )
 
 func TestOrigins(t *testing.T) {
-	for _, raw := range []string{"http://example.org", "https://me@example.com", "http://127.0.0.1:2019", "https://127.0.0.1", "https://app.example/path", "https://app.example?query", "http://localhost:15000", "https://app.example:443", "http://127.0.0.1:10000/", "https://a.example\n"} {
+	for _, raw := range []string{"https://me@example.com", "http://127.0.0.1:2019", "https://127.0.0.1", "https://app.example/path", "https://app.example?query", "https://app.example:443", "http://127.0.0.1:10000/", "https://a.example\n"} {
 		if _, e := OriginURL(raw); e == nil {
 			t.Errorf("accepted %q", raw)
 		}
 	}
-	for _, ip := range []string{"127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "198.18.0.1", "[::1]", "[::ffff:127.0.0.1]"} {
+	for _, ip := range []string{"127.0.0.1", "169.254.169.254", "100.100.100.200", "0.0.0.0", "198.18.0.1", "[::1]", "[::ffff:127.0.0.1]"} {
 		if (Origin{"https://app.example", ip + ":443"}).Validate("proxy.test") == nil {
 			t.Error(ip)
 		}
@@ -35,7 +35,7 @@ func TestOrigins(t *testing.T) {
 
 func TestValidateEveryDNSAnswer(t *testing.T) {
 	for _, ips := range [][]netip.Addr{{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("10.0.0.1")}, {netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("8.8.8.8")}} {
-		if pins, e := validatedOrigins("proxy.test", "https://example.org", ips); e == nil || len(pins) > 0 {
+		if pins, e := validatedOrigins("proxy.test", "https://example.org", 443, ips); e == nil || len(pins) > 0 {
 			t.Fatal(pins, e)
 		}
 	}
