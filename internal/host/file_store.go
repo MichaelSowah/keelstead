@@ -116,6 +116,7 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 	if err != nil {
 		return out, err
 	}
+	var online site.Candidate
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, s site.Site) error {
 		versions, images := &out.PHP, m.images(s.Type)
 		switch s.Type {
@@ -130,6 +131,7 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 			out.Groups = groups
 		case "go":
 			images = nil // It has one, and nobody chooses it.
+			online = s.Active
 		case "static":
 			images = nil // Nothing runs there.
 		default:
@@ -172,6 +174,14 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 		}
 		return nil
 	})
+	if err == nil && online.FromFiles() && m.hasFiles(online.Tree) {
+		// Reading them takes a moment, and needs nothing of the inventory.
+		all, _, e := m.programsOf(ctx, online)
+		if e != nil {
+			return out, e
+		}
+		out.Programs = usable(all)
+	}
 	return out, err
 }
 

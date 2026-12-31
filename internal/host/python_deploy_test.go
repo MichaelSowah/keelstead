@@ -16,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 )
 
 func labGoImages() []engine.OwnImage {
@@ -123,10 +124,81 @@ func TestSetupProgramFromFiles(t *testing.T) {
 			if s.Revision != 1 || !s.GoClients || s.Active.Tree.StartLine() != "./api" || s.Active.Image != labGoImages()[0].Image {
 				t.Fatalf("%+v", s)
 			}
+			if page, err := x.ManagementFiles(t.Context(), id); err != nil || page.Start != "./api" || !slices.Equal(page.Programs, c.Programs) || len(page.Programs) != 1 {
+				t.Fatalf("%v %+v", err, page)
+			}
 			address := envValue(t, x.docker.env, "DATABASE_URL")
 			if engine == site.PostgreSQL && !strings.HasPrefix(address, "postgres://") || engine == site.MySQL && !strings.Contains(address, "@unix(/") {
 				t.Fatal("another address")
 			}
 		})
+	}
+}
+
+// Settings change the command or the version for the files that are online.
+// Another Python installs the packages again, and rollback brings back the old
+// ones.
+func TestPythonSettings(t *testing.T) {
+	x := newPythonCheckLab(t)
+	id := uuid.NewString()
+	if _, out := x.run(t, id, "setup", programForm("python", x.check(t, with(flask, map[string]string{".python-version": "gone"}), management.CheckInput{}))); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	first := x.made(t, id)
+	x.domain = first.Domain
+	online := func(in management.CheckInput) management.FileCheck {
+		t.Helper()
+		in.Source = "online"
+		c := x.checked(t, id, in)
+		if c.State != "ready" {
+			t.Fatalf("%+v", c.Refusal)
+		}
+		return c
+	}
+	deploy := func(c management.FileCheck) (management.DeploymentPlan, site.Site) {
+		t.Helper()
+		in := management.Selection{Prepared: c.ID}
+		p, _, err := x.ManagementDeployment(t.Context(), id, "update", in)
+		must(t, err)
+		j, r := reviewDeployment(t, x.SiteManager, x.made(t, id), "update", in)
+		if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+			t.Fatal(out)
+		}
+		return p, x.made(t, id)
+	}
+	// The same packages, so nothing is installed.
+	asked := len(x.asked)
+	p, s := deploy(online(management.CheckInput{Start: "gunicorn --threads 4 app:app"}))
+	if p.StartChange == nil || !slices.Contains(management.Requires(p), "password") || s.Active.Tree.Files != first.Active.Tree.Files || len(x.asked) != asked {
+		t.Fatalf("%+v %d", p, len(x.asked)-asked)
+	}
+	// A new writable folder needs other files, with the same packages.
+	c := online(management.CheckInput{Writable: []management.WritableFolder{{Path: "data", Kind: management.KeptFolder}}})
+	all, err := x.host.checks()
+	must(t, err)
+	at := slices.IndexFunc(all, func(o checkFile) bool { return o.rec.View.ID == c.ID })
+	list, err := tree.Read(x.host.treeRoot(), all[at].rec.Files)
+	if must(t, err); len(x.asked) != asked || !list.HasFolder("data") || !list.Installed || len(pythonPackages(list)) != 2 || c.Packages.State != "installed" || c.Packages.Count != 2 {
+		t.Fatalf("%+v %+v", c.Packages, list)
+	}
+	// Another version.
+	x.packages["flask-3.1.dist-info/METADATA"] = "for 3.15"
+	c = online(management.CheckInput{Python: "3.15"})
+	if len(x.asked) != asked+1 || x.asked[asked].Image.Python != "3.15" || c.Command != "gunicorn --threads 4 app:app" {
+		t.Fatalf("%+v %+v", c, x.asked)
+	}
+	x.docker.runtime = "Python 3.15.2"
+	p, s = deploy(c)
+	if p.CurrentPython != "3.14" || p.TargetCode.Python != "3.15" || p.StartChange != nil || s.Active.Tree.Files == first.Active.Tree.Files || s.Active.Image != labPythonImages()[2].Image {
+		t.Fatalf("%+v %+v", p, s.Active)
+	}
+	page, err := x.ManagementFiles(t.Context(), id)
+	if must(t, err); page.PythonVersion != "3.15" || !slices.Equal(page.Python, []string{"3.15", "3.14", "3.13"}) && !slices.Equal(page.Python, []string{"3.13", "3.14", "3.15"}) || page.Programs != nil {
+		t.Fatalf("%+v", page)
+	}
+	x.docker.runtime = "Python 3.14.2"
+	must(t, x.Rollback(t.Context(), s.Domain, s.Revision))
+	if got := x.made(t, id).Active; got.Tree.Files != first.Active.Tree.Files || got.Image != labPythonImages()[1].Image {
+		t.Fatalf("%+v", got)
 	}
 }

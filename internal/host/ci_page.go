@@ -102,6 +102,7 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	var rows []inventory.CIKey
 	var ended bool
 	var source site.Source
+	var groups []string
 	err := m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) error {
 		if s = found; !s.TakesCI() {
 			out.Reason = s.Type
@@ -126,6 +127,9 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 			if out.OutputFolder, err = db.OutputFolder(ctx, s.ID); err != nil {
 				return err
 			}
+		}
+		if groups, err = packageGroups(db, s); err != nil {
+			return err
 		}
 		if rows, err = db.CIKeys(s.ID); err != nil {
 			return err
@@ -189,11 +193,17 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 	out.Environment = s.Domain
 	if files {
 		out.Branch = source.Branch
-		if s.Type == "node" {
+		switch s.Type {
+		case "node":
 			err := m.nodeWorkflow(s, &out)
 			return out, err
-		}
-		if s.Type == "static" {
+		case "python":
+			err := m.pythonWorkflow(s, source, groups, &out)
+			return out, err
+		case "go":
+			err := m.goWorkflow(ctx, s, &out)
+			return out, err
+		case "static":
 			staticWorkflow(s, source, &out)
 			return out, nil
 		}
@@ -208,6 +218,10 @@ func (m SiteManager) ManagementCIAccess(ctx context.Context, id string) (managem
 		} else if s.Active.ID != "" {
 			out.WorkflowReason = management.CIProjectFolder
 		}
+		return out, nil
+	}
+	if s.Type == "python" {
+		out.WorkflowReason = management.CIOwnBuild
 		return out, nil
 	}
 	v := templates.Image{Domain: s.Domain, Runtime: ciRuntime(s), Health: s.Health, Port: s.Port}

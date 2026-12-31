@@ -589,7 +589,7 @@ func TestCIReasons(t *testing.T) {
 	for want, codes := range map[CIReason][]string{
 		CIBusy: {"busy", "check_running", "check_limit"}, CITooLarge: {"too_large"}, CIDiskFull: {"disk_full"},
 		CIVendorMissing: {"vendor_missing", "lock_missing"}, CIArchiveRefused: {"archive_refused", "wrong_size", "wrong_sum"},
-		CIWrongKind: {"files_image", "files_type"}, CIOldRevision: {"prepared_changed"}, CICheckFailed: {"time_limit"},
+		CIWrongKind: {"files_image", "files_type"}, CIOldRevision: {"prepared_changed"}, CICheckFailed: {"time_limit", "wrong_platform", "module_missing", "program_missing", "libc_missing", "packages_missing", "start_missing", "start_shell"},
 		CINeedsOperator: {"helper_missing", "no_php_image", "files_upgrade", "invalid", "unavailable"},
 	} {
 		for _, code := range codes {

@@ -1,0 +1,139 @@
+# Made by Keelstead for @DOMAIN@. Save it as
+# @PATH@. It contains no secret.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The branch that deploys.
+  BRANCH_REF: @REF@
+  # The project folder as it is saved in Keelstead. If you change it there, copy
+  # this file again.
+  APP_DIR: '@FOLDER@'
+  # Extras and groups of pyproject.toml that the site needs, with spaces between.
+  PACKAGE_GROUPS: '@GROUPS@'
+
+jobs:
+  build:
+    # If you save another branch in Keelstead, copy this file again.
+    if: github.ref == @BRANCH@
+    # The processor of your server, so compiled packages fit.
+    runs-on: @RUNNER@
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install the packages and test
+        env:
+          # Python @VERSION@ on the same system as your site. If you change the
+          # version in Keelstead, copy this file again.
+          PYTHON_IMAGE: docker.io/library/python@DIGEST@
+          UV_IMAGE: ghcr.io/astral-sh/uv@UV@
+          # Private packages: add the variables of uv for them here, such as
+          # UV_INDEX, with a secret of this repository as the value.
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          work=$(mktemp -d)
+          mkdir "$work/release" "$work/home"
+          # Only committed files are sent, and never those of the tests.
+          git archive HEAD | tar -xf - -C "$work/release"
+          cd "$work/release/$APP_DIR" || fail "The project folder $APP_DIR is not in this repository."
+          docker create --name uv "$UV_IMAGE" > /dev/null
+          docker cp uv:/uv "$work/uv"
+          docker rm uv > /dev/null
+          chmod 755 "$work/uv"
+          pass=()
+          for name in $(compgen -e | grep '^UV_' | grep -v '^UV_IMAGE$'); do pass+=(-e "$name"); done
+          # run COPY PROGRAM ARGUMENTS starts one program in the project.
+          run() {
+            local copy=$1 program=$2
+            shift 2
+            docker run --rm --user "$(id -u):$(id -g)" ${pass[@]+"${pass[@]}"} -e HOME=/home/build \
+              -e UV_PYTHON=/usr/local/bin/python3 -e UV_PYTHON_DOWNLOADS=never -e UV_LINK_MODE=copy -e PYTHONDONTWRITEBYTECODE=1 \
+              -v "$work/uv:/usr/local/bin/uv:ro" -v "$work/home:/home/build" -v "$work/$copy:/app" -w "/app/$APP_DIR" \
+              --entrypoint "$program" "$PYTHON_IMAGE" "$@"
+          }
+
+          # The same lists as in Keelstead, the best one first.
+          list=
+          for file in uv.lock pylock.toml requirements.txt; do
+            if [[ -z $list && -f $file ]]; then list=$file; fi
+          done
+          [[ $list ]] || fail "There is no list of packages. Commit uv.lock, pylock.toml or requirements.txt."
+          options=()
+          if [[ $PACKAGE_GROUPS ]]; then
+            [[ $list != requirements.txt ]] || fail "Only a project with uv.lock or pylock.toml has extras and groups. Empty PACKAGE_GROUPS."
+            # uv has one option for extras and one for groups.
+            run release python3 -c '
+          import re, sys, tomllib
+          def normal(name): return re.sub(r"[-_.]+", "-", name).lower()
+          data = tomllib.load(open("pyproject.toml" if sys.argv[1] == "uv.lock" else sys.argv[1], "rb"))
+          extras = data.get("extras") or data.get("project", {}).get("optional-dependencies") or []
+          groups = data.get("dependency-groups") or []
+          for name in sys.argv[2:]:
+              kind = "--extra" if normal(name) in map(normal, extras) else "--group" if normal(name) in map(normal, groups) else sys.exit("The project has no extra or group named " + name)
+              print(kind, name, sep="\n")
+          ' "$list" $PACKAGE_GROUPS > "$work/options" || fail "Correct PACKAGE_GROUPS at the top of this file."
+            while IFS= read -r line; do options+=("$line"); done < "$work/options"
+          fi
+          if [[ -e python_packages ]]; then
+            echo "::notice::The project brings its folder python_packages, so no packages were installed."
+          else
+            mkdir python_packages
+            flat=$list chosen=(${options[@]+"${options[@]}"}) deps=()
+            if [[ $list == uv.lock ]]; then
+              flat=.keelstead-packages.txt chosen=() deps=(--no-deps)
+              run release uv export --frozen --no-dev --no-emit-project --no-editable --no-header --quiet ${options[@]+"${options[@]}"} --output-file "$flat"
+            fi
+            # Your code finds them there without any setting.
+            run release uv pip install --target python_packages -r "$flat" ${deps[@]+"${deps[@]}"} ${chosen[@]+"${chosen[@]}"}
+            rm -f .keelstead-packages.txt python_packages/.lock
+          fi
+
+          more=()
+          for file in requirements-dev.txt requirements-test.txt requirements-tests.txt dev-requirements.txt test-requirements.txt requirements/dev.txt requirements/test.txt; do
+            if [[ -f $file ]] && grep -qi pytest "$file"; then more+=(-r "$file"); fi
+          done
+          if ((${#more[@]})) || grep -qsi pytest "$list"; then
+            # The tests run in a copy with the packages for development. What they
+            # write is not sent.
+            cp -a "$work/release" "$work/tests"
+            rm -rf "$work/tests/$APP_DIR/python_packages"
+            if [[ $list == uv.lock ]]; then
+              run tests uv sync --frozen ${options[@]+"${options[@]}"}
+            else
+              run tests uv venv --clear .venv
+              run tests uv pip install --python .venv/bin/python -r "$list" ${options[@]+"${options[@]}"} ${more[@]+"${more[@]}"}
+            fi
+            code=0
+            run tests .venv/bin/python -m pytest || code=$?
+            # pytest ends with 5 if it finds no test.
+            if ((code == 5)); then echo "::notice::pytest found no tests."; elif ((code)); then fail "The tests failed."; fi
+          else
+            echo "::notice::The project does not name pytest, so nothing was tested."
+          fi
+          # The same files always give the same archive, so Keelstead sees that
+          # they are online already.
+          cd "$work/release"
+          find "$APP_DIR" -exec touch -h -d @315532800 {} +
+          find "$APP_DIR" -print | LC_ALL=C sort | TZ=UTC zip -q -X -y "$GITHUB_WORKSPACE/release.zip" -@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+          path: release.zip
+          retention-days: 1

@@ -335,6 +335,8 @@ type SiteFiles struct {
 	Python        []string `json:"pythonVersions,omitempty"`
 	PythonVersion string   `json:"pythonVersion,omitempty"`
 	Groups        []string `json:"packageGroups,omitempty"`
+	// Programs are those of a Go site, in the version online.
+	Programs []Program `json:"programs,omitempty"`
 	// Start is the command of the version online.
 	Start string `json:"startCommand,omitempty"`
 	// Newer is there when this release has a newer image of the same version.

@@ -177,7 +177,9 @@ func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
 
 // reuse makes a new version of the files that are online. They stay as they are
 // unless Keelstead installed their packages, because these are for one version of
-// PHP or Python, or the site now needs a folder that they do not have.
+// PHP or Python, or the site now needs a folder that they do not have. Packages
+// that still fit are never installed again: a list without exact versions could
+// bring others although only the start command changed.
 func (r *checkRun) reuse(ctx context.Context) error {
 	root := r.m.host.treeRoot()
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
@@ -199,8 +201,11 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		}
 	}
 	v.Files, v.Bytes, v.Packages = len(names), list.Bytes, &management.Packages{State: "none"}
-	if !list.Installed {
-		if r.python() && list.HasFolder(site.PackagesFolder) {
+	keep := !list.Installed || r.python() && r.rec.Image == r.site.Active.Image && slices.Equal(r.rec.Groups, r.groups)
+	if keep {
+		if list.Installed {
+			v.Packages.State, v.Packages.Count = "installed", len(pythonPackages(list))
+		} else if r.python() && list.HasFolder(site.PackagesFolder) {
 			v.Packages.State, v.Packages.Count = "sent", len(pythonPackages(list))
 		} else if slices.ContainsFunc(names, inVendor) {
 			v.Packages.State, v.Packages.Count = "sent", packagesIn(names)
@@ -234,7 +239,7 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		return err
 	}
 	defer project.root.Close()
-	if err = copyProject(limit, root, r.rec.Again, list, r.python(), project); err != nil {
+	if err = copyProject(limit, root, r.rec.Again, list, r.python(), keep, project); err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
 	for _, name := range r.folders() {
@@ -245,9 +250,12 @@ func (r *checkRun) reuse(ctx context.Context) error {
 			return err
 		}
 	}
-	if !list.Installed {
-		r.skip("packages")
-	} else if err = r.install(ctx, draft); err != nil {
+	if !keep {
+		err = r.install(ctx, draft)
+	} else if r.skip("packages"); list.Installed {
+		draft.Installed()
+	}
+	if err != nil {
 		return err
 	}
 	return r.publish(ctx, draft)
@@ -261,9 +269,9 @@ func inPackages(name string) bool {
 	return name == site.PackagesFolder || strings.HasPrefix(name, site.PackagesFolder+"/")
 }
 
-// copyProject copies a verified tree without the packages that Keelstead
-// installed.
-func copyProject(ctx context.Context, root, name string, list tree.List, python bool, to *projectCopy) error {
+// copyProject copies a verified tree. The packages that Keelstead installed are
+// only in it if they stay.
+func copyProject(ctx context.Context, root, name string, list tree.List, python, keep bool, to *projectCopy) error {
 	app, err := tree.Dir(root, name)
 	if err != nil {
 		return err
@@ -278,7 +286,7 @@ func copyProject(ctx context.Context, root, name string, list tree.List, python 
 			return err
 		}
 		switch {
-		case list.Installed && (python && inPackages(e.Path) || !python && inVendor(e.Path)):
+		case !keep && (python && inPackages(e.Path) || !python && inVendor(e.Path)):
 		case e.Kind == tree.Folder:
 			err = to.Folder(e.Path)
 		case e.Kind == tree.Link:

@@ -92,6 +92,16 @@ func programAt(files fs.FS, name string) (p program.Program, ok bool, err error)
 	return p, ok, nil
 }
 
+// usable are the ones that run on this server.
+func usable(all []readyProgram) (list []management.Program) {
+	for _, p := range all {
+		if p.Fits(runtime.GOARCH) {
+			list = append(list, management.Program{Path: p.path, Go: p.Go, Arch: p.Arch, Main: p.Main, Unsupported: program.Old(p.Go)})
+		}
+	}
+	return list
+}
+
 // unfit says why a program does not run on this server.
 func unfit(name string, p program.Program) *management.CheckRefusal {
 	shown := archive.Shown(name)
@@ -134,14 +144,11 @@ func (r *checkRun) inspectPrograms(ctx context.Context, files fs.FS, list tree.L
 	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/"}
 	v.Detected, v.Programs = d, nil
 	folders := r.folders()
-	for _, p := range all {
-		if !p.Fits(runtime.GOARCH) {
-			continue
-		}
-		if slices.ContainsFunc(folders, func(f string) bool { return strings.HasPrefix(p.path, f+"/") }) {
+	v.Programs = usable(all)
+	for _, p := range v.Programs {
+		if slices.ContainsFunc(folders, func(f string) bool { return strings.HasPrefix(p.Path, f+"/") }) {
 			return folderRefusal(site.FoldersStart)
 		}
-		v.Programs = append(v.Programs, management.Program{Path: p.path, Go: p.Go, Arch: p.Arch, Main: p.Main, Unsupported: program.Old(p.Go)})
 	}
 	if len(v.Programs) == 0 {
 		return unfit(all[0].path, all[0].Program)
