@@ -923,7 +923,7 @@ func TestDeploymentKeepsItsFiles(t *testing.T) {
 	}
 	first := x.checked(t, env, check("one"))
 	x.checked(t, env, check("two"))
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	var used inventory.Prepared
 	var third management.FileCheck
@@ -1002,7 +1002,7 @@ func TestPreparedChanged(t *testing.T) {
 	x.source(t, first)
 	env := x.now().ID
 	c := x.checked(t, env, management.CheckInput{Source: "git"})
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	ask := func(id string, change func(*[]site.Folder)) (p inventory.Prepared, err error) {
 		folders, use := []site.Folder{{Path: "storage", Kept: true}}, image

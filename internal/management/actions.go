@@ -34,6 +34,8 @@ type Code struct {
 	PHP string `json:"phpVersion,omitempty"`
 	// Node is the same for a Node.js site.
 	Node string `json:"nodeVersion,omitempty"`
+	// Python is the same for a Python site.
+	Python string `json:"pythonVersion,omitempty"`
 	// Start is its start command.
 	Start string `json:"startCommand,omitempty"`
 	// Folder is the public folder that a static version was taken from. Files is

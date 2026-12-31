@@ -74,6 +74,11 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
 		return err
 	}
+	if r.Groups != nil {
+		if err := saveGroups(tx, v, item.ID, r.Groups); err != nil {
+			return err
+		}
+	}
 	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil {
 		return err

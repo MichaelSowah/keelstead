@@ -349,24 +349,33 @@ class PHPImages(unittest.TestCase):
         self.refused(self.check(), "is missing")
 
     def test_node(self):
-        """The Node.js images go the same way, and never as PHP or back."""
-        images, versions, kind = self.tmp / "node", {"24": "24.24.0", "26": "26.15.1"}, {"KIND": "node"}
-        self.repository = self.repository.replace("/php", "/node")
+        self.other("node", "Node.js", {"24": "24.24.0", "26": "26.15.1"}, "NODE_VERSION", 'Node: "%s"')
+
+    def test_python(self):
+        self.other("python", "Python", {"3.13": "3.13.18", "3.14": "3.14.11", "3.15": "3.15.3"}, "PYTHON_VERSION", 'Python: "%s"')
+
+    def test_go(self):
+        self.other("go", "Debian", {"13": "13.8"}, "DEBIAN_VERSION", "Go: true")
+
+    def other(self, name, shown, versions, variable, field):
+        """These images go the same way, and never as PHP or back."""
+        images, kind = self.tmp / name, {"KIND": name}
+        self.repository = self.repository.replace("/php", "/" + name)
         for node, version in versions.items():
             for processor in "amd64", "arm64":
                 labels = {"org.opencontainers.image." + k: v for k, v in (("source", SOURCE), ("revision", REVISION), ("licenses", "MIT"))}
-                config = {"Env": ["NODE_VERSION=" + version], "Labels": labels}
-                self.ok(self.save(images / ("node-%s-%s" % (node, processor)), node, processor, b"node", {**kind, "SAYS": version}, config=config))
+                config = {"Env": [variable + "=" + version], "Labels": labels}
+                self.ok(self.save(images / ("%s-%s-%s" % (name, node, processor)), node, processor, name.encode(), {**kind, "SAYS": version}, config=config))
         self.refused(self.push(images), "images.py")
         self.refused(self.push(**kind), "images.py")
-        place, self.repository = self.repository, self.repository.replace("/node", "/php")
-        self.refused(self.push(images, **kind), "is not the place of the Node.js images")
+        place, self.repository = self.repository, self.repository.replace("/" + name, "/php")
+        self.refused(self.push(images, **kind), "is not the place of the %s images" % shown)
         self.repository = place
         self.assertEqual(self.registry.writes, [])
         self.ok(self.push(images, **kind))
         out = self.ok(self.script("check", "published.json", cwd=self.tmp, env=kind))
         for node, version in versions.items():
-            self.assertIn('{Node: "%s", Image: "%s@%s", Version: "%s", Built: "2026-12-28"' % (node, self.repository, digest(self.get(node)), version), out)
+            self.assertIn('{%s, Image: "%s@%s", Version: "%s", Built: "2026-12-28"' % (field % node if "%" in field else field, self.repository, digest(self.get(node)), version), out)
         self.refused(self.check(), "expected PHP")
 
     def test_save_refuses(self):

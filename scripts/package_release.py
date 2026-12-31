@@ -25,9 +25,12 @@ BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
          "keelstead-archive@.service", "keelstead-api.socket", "keelstead-password.socket", "keelstead-archive.socket",
          "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service")
-COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE"}
+COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE", "uv", "uv.LICENSE"}
 # The one place that names the Composer program. The agent has the same file.
 COMPOSER = json.loads((ROOT / "internal/composer/program.json").read_text())
+# The same for uv, which installs the packages of Python. It has one program for
+# each processor.
+UV = json.loads((ROOT / "internal/wheel/program.json").read_text())
 
 
 def require(ok, message):
@@ -55,12 +58,28 @@ def composer(path):
     return data
 
 
+def uv(arch, path=None):
+    """Return the pinned uv program, from its archive in a file or at its address."""
+    pinned = UV[arch]
+    if path:
+        data = Path(path).read_bytes()
+    else:
+        with urllib.request.urlopen(pinned["address"], timeout=60) as response:
+            data = response.read((64 << 20) + 1)
+    require(digest(data) == pinned["sha256"], "this is not uv " + UV["version"])
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        [item] = [i for i in tf if i.isfile() and i.name.endswith("/uv")]
+        data = tf.extractfile(item).read()
+    require(digest(data) == pinned["program"], "unexpected uv program")
+    return data
+
+
 def check(archive, arch, rev, expected):
     data = archive.read_bytes()
     require(digest(data) == expected, "archive checksum mismatch")
     names = COMMON | {"SHA256SUMS"}
     if rev in LEGACY:
-        names -= {"composer.phar", "composer.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
+        names -= {"composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
                   "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service"}
         require(expected == LEGACY[rev].get(arch), "unknown legacy package")
     else:
@@ -76,6 +95,8 @@ def check(archive, arch, rev, expected):
     require(sorted(sums) == sorted(f"{digest(b)}  {n}" for n, b in files.items()), "payload checksum mismatch")
     if "composer.phar" in names:
         require(digest(files["composer.phar"]) == COMPOSER["sha256"], "unexpected Composer program")
+    if "uv" in names:
+        require(digest(files["uv"]) == UV[arch]["program"], "unexpected uv program")
     manifest = files.get("dashboard.json")
     require(files["REVISION"] == metadata(rev, manifest), "REVISION mismatch")
     with tempfile.TemporaryDirectory() as tmp:
@@ -91,13 +112,15 @@ def check(archive, arch, rev, expected):
     print(archive.name, expected, files["REVISION"].decode().strip().replace("\n", " "))
 
 
-def build(arch, program=None):
+def build(arch, program=None, python=None):
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?", VERSION), "a development version is never packaged")
     rev = revision()
     raw = verify(rev)
     files = {"dashboard.json": raw, "REVISION": metadata(rev, raw), "LICENSE": (ROOT / "LICENSE").read_bytes()}
     files["composer.phar"] = composer(program)
     files["composer.LICENSE"] = (ROOT / "packaging/composer/LICENSE").read_bytes()
+    files["uv"] = uv(arch, python)
+    files["uv.LICENSE"] = (ROOT / "packaging/uv/LICENSE").read_bytes()
     for unit in UNITS:
         files[unit] = (ROOT / "packaging/systemd" / unit).read_bytes()
     for kind in ("sysusers", "tmpfiles"):
@@ -120,7 +143,7 @@ def build(arch, program=None):
             for name, content in sorted(files.items()):
                 info = tarfile.TarInfo(name)
                 info.size = len(content)
-                info.mode = 0o755 if name in BINS else 0o644
+                info.mode = 0o755 if name in (*BINS, "uv") else 0o644
                 tf.addfile(info, io.BytesIO(content))
     checksum = digest(archive.read_bytes())
     check(archive, arch, rev, checksum)
@@ -133,12 +156,13 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="action", required=True)
     maker = sub.add_parser("build")
     maker.add_argument("--composer", help="the pinned composer.phar, instead of downloading it")
+    maker.add_argument("--uv", help="the pinned archive of uv for this processor, instead of downloading it")
     reader = sub.add_parser("verify")
     reader.add_argument("archive", type=Path)
     reader.add_argument("revision")
     reader.add_argument("sha256")
     args = parser.parse_args()
     if args.action == "build":
-        build(args.arch, args.composer)
+        build(args.arch, args.composer, args.uv)
     else:
         check(args.archive, args.arch, args.revision, args.sha256)

@@ -85,7 +85,7 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 		if e != nil {
 			return e
 		}
-		next.Image, next.Tree, next.Saved, chosen = f.image.Image, f.tree, true, f.nextSettings
+		next, chosen = f.release(next), f.nextSettings
 	}
 	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.

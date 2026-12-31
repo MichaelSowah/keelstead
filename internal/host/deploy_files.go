@@ -25,6 +25,15 @@ type newFiles struct {
 	prepared inventory.Prepared
 	image    engine.OwnImage
 	tree     site.Tree
+	// groups are the package groups that the files of a Python site were checked
+	// with. They are nil if Keelstead does not install its packages.
+	groups []string
+}
+
+// release is the version that these files make.
+func (f newFiles) release(r site.Release) site.Release {
+	r.Image, r.Tree, r.Saved, r.Groups = f.image.Image, f.tree, true, f.groups
+	return r
 }
 
 // nextSettings are the writable folders of a next version and its commands that
@@ -34,7 +43,7 @@ type nextSettings struct {
 	Approved bool
 	Folders  []management.WritableFolder
 	commands string
-	// start is the start command of a Node.js site, and root its folder.
+	// start is the start command of a site that needs one, and root its folder.
 	start, root string
 	// written says that somebody wrote the command for this review. It counts
 	// more than the one that the files were checked with.
@@ -144,8 +153,8 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 		return f, err
 	}
 	p := f.prepared
-	if s.Type == "node" {
-		if err = m.takeStart(&f); err != nil {
+	if s.OwnStart() {
+		if err = m.takeStart(s.Type, &f); err != nil {
 			return f, err
 		}
 	}
@@ -155,10 +164,13 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 
 // takeStart chooses the start command: what somebody wrote for these files, or
 // the one of the site. A site without any gets the one that the check found.
-func (m SiteManager) takeStart(f *newFiles) error {
+func (m SiteManager) takeStart(kind string, f *newFiles) error {
 	var r checkRecord
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return err
+	}
+	if kind == "python" && r.Origin != "ci" {
+		f.groups = append([]string{}, r.Groups...)
 	}
 	if r.Start != "" && !f.written {
 		f.start = r.Start
@@ -173,7 +185,7 @@ func (m SiteManager) takeStart(f *newFiles) error {
 		}
 		f.start = site.EncodeStart(words)
 	}
-	return m.startFits(f.prepared.Files, f.start, f.root, paths(f.folders()))
+	return m.startFits(kind, f.prepared.Files, f.start, f.root, paths(f.folders()))
 }
 
 func paths(folders []site.Folder) (list []string) {
@@ -214,7 +226,7 @@ func (m SiteManager) launchStaged(ctx context.Context, domain string, in managem
 		if e != nil {
 			return e
 		}
-		r := site.Release{Image: f.image.Image, Folder: stage.Active.Folder, Names: stage.Active.Names, Serving: in.Answers(), Tree: f.tree, Saved: true}
+		r := f.release(site.Release{Folder: stage.Active.Folder, Names: stage.Active.Names, Serving: in.Answers()})
 		if stage.Revision == 0 {
 			r.Folder, r.Names = prod.Active.Folder, prod.Active.Names
 		}
@@ -245,7 +257,7 @@ func (m SiteManager) LaunchPrepared(ctx context.Context, domain, id string, fold
 			e = f.verified(ctx, m)
 		}
 		if e == nil {
-			c, e = m.launchPrivate(ctx, db, s, site.Release{Image: f.image.Image, Folder: chosenFolder(s, folder), Names: s.Active.Names, Tree: f.tree, Saved: true, LeaveOut: leaveOut}, expected, "")
+			c, e = m.launchPrivate(ctx, db, s, f.release(site.Release{Folder: chosenFolder(s, folder), Names: s.Active.Names, LeaveOut: leaveOut}), expected, "")
 		}
 		return e
 	})
@@ -258,7 +270,7 @@ func (m SiteManager) firstFiles(ctx context.Context, db *inventory.Store, s site
 	if err := json.Unmarshal([]byte(f.prepared.Report), &r); err != nil {
 		return f, err
 	}
-	if _, err := management.WritableFolders(r.View.Writable, root, s.Type == "node"); err != nil {
+	if _, err := management.WritableFolders(r.View.Writable, root, s.OwnStart()); err != nil {
 		return f, folderRefusal(err)
 	}
 	f.Folders, f.root = r.View.Writable, root
@@ -355,6 +367,9 @@ func (m SiteManager) reviewFiles(s site.Site, names []string, f newFiles, p *man
 	case s.Active.ID == "":
 	case s.Type == "node":
 		p.CurrentNode = m.release(s)
+	case s.Type == "python":
+		p.CurrentPython = m.release(s)
+	case s.Type == "go":
 	default:
 		p.CurrentPHP = m.release(s)
 	}

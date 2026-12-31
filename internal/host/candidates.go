@@ -218,6 +218,9 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 		return site.Candidate{}, errors.New("active revision changed")
 	}
 	r = s.Inherit(r)
+	if err := db.TakeClients(&s, r); err != nil {
+		return site.Candidate{}, savedRefusal(err)
+	}
 	next := site.Candidate{Image: r.Image, Folder: r.Folder, Tree: r.Tree}
 	if err := checkFolderChoice(db, s, next); err != nil {
 		return site.Candidate{}, err
@@ -244,7 +247,7 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute+r.Tree.CommandTime())
 	defer cancel()
 	if c.Step == "ready" {
-		if s.Type == "node" && tested != "" && c.Runtime != tested {
+		if s.SameRuntime() && tested != "" && c.Runtime != tested {
 			return site.Candidate{}, errors.New("candidate runtime differs from the tested release")
 		}
 		if err = checkCandidateBridge(ctx, db, docker, s); err != nil {
@@ -333,13 +336,13 @@ func checkAnswer(ctx context.Context, docker candidateEngine, s site.Site, wait 
 	}
 	// A fresh probe is recorded by launch. Recheck persisted candidates
 	// and active releases before relying on an earlier probe.
-	if s.Type == "node" && s.Candidate.Step != "probing" {
+	if s.SameRuntime() && s.Candidate.Step != "probing" {
 		runtime, err := docker.Runtime(ctx, s)
 		if err != nil {
-			return fmt.Errorf("Node.js runtime check failed: %w", err)
+			return fmt.Errorf("%s runtime check failed: %w", languages[s.Type].name, err)
 		}
-		if runtime != s.Candidate.Runtime || !site.ValidNodeRuntime(runtime) {
-			return errors.New("Node.js runtime differs from the tested release")
+		if runtime != s.Candidate.Runtime || !s.ValidRuntime(runtime) {
+			return errors.New(languages[s.Type].name + " runtime differs from the tested release")
 		}
 	}
 	return nil
@@ -414,8 +417,8 @@ func (m SiteManager) start(ctx context.Context, db *inventory.Store, docker cand
 		if err != nil {
 			return failed("runtime check failed", err)
 		}
-		if s.Type == "node" && (!site.ValidNodeRuntime(c.Runtime) || tested != "" && c.Runtime != tested) {
-			return failed("runtime check failed", errors.New("Node.js runtime invalid or different from the tested release"))
+		if s.SameRuntime() && (!s.ValidRuntime(c.Runtime) || tested != "" && c.Runtime != tested) {
+			return failed("runtime check failed", errors.New(languages[s.Type].name+" runtime invalid or different from the tested release"))
 		}
 	}
 	if err = db.AdvanceCandidate(c, "ready", "", ""); err != nil {

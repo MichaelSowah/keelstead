@@ -160,7 +160,7 @@ func TestNodeCheckNeedsItsOwnFields(t *testing.T) {
 		in.Source, in.Upload = "files", id
 		_, err := x.ManagementCheckBegin(t.Context(), "", in)
 		var code agent.Refusal
-		if !errors.As(err, &code) || !slices.Contains([]string{"invalid", "no_node_image", string(site.FilesType), string(site.StartPackage)}, string(code)) {
+		if !errors.As(err, &code) || !slices.Contains([]string{"invalid", "no_node_image", string(site.FilesType), string(site.GoUpgrade), string(site.StartPackage)}, string(code)) {
 			t.Error(in, err)
 		}
 	}

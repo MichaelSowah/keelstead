@@ -160,6 +160,8 @@ func TestPackageWorld(t *testing.T) {
 		user, pass, basic := r.BasicAuth()
 		bearer := slices.Contains([]string{"Bearer " + labSecret, "token " + labSecret}, r.Header.Get("Authorization"))
 		switch {
+		case r.Host == "pypi.org" || r.Host == "files.pythonhosted.org":
+			labPyPI(w, r)
 		case r.Host == composer.ListHost:
 			labList(w, r)
 		case r.Host == "slow.example.com":

@@ -31,6 +31,11 @@ const (
 	packageAccess    = "package_access"
 	needsGit         = "package_needs_git"
 	composerFailed   = "composer_failed"
+
+	listMissing    = "package_list_missing"
+	wheelMissing   = "wheel_missing"
+	outsidePyPI    = "outside_pypi"
+	pythonRequired = "python_required"
 )
 
 // Refusal says why the packages of a project cannot be installed. Nothing of
@@ -103,12 +108,34 @@ func (r *Refusal) Error() string {
 		if text == "" {
 			text = program + " has no network rules on this server; run " + r.Command
 		}
+	case listMissing:
+		text = "there is no list of packages; add uv.lock, pylock.toml or requirements.txt"
+		if r.Command != "" {
+			text += ", for example with: " + r.Command
+		}
+	case wheelMissing:
+		text = "these packages have no finished file for this server: " + r.names() + "; or build them in CI"
+	case outsidePyPI:
+		text = "these packages do not come from PyPI: " + r.names() + "; send them with CI"
+	case pythonRequired:
+		text = "this project needs Python " + r.Needs
 	case composerFailed:
 		if text == "" {
 			text = "Composer stopped"
 		}
 	}
 	return r.Code + ": " + text
+}
+
+func (r *Refusal) names() string {
+	var list []string
+	for _, p := range r.Packages {
+		if p.Use != "" {
+			p.Name += " (use " + p.Use + ")"
+		}
+		list = append(list, p.Name)
+	}
+	return strings.Join(list, ", ")
 }
 
 // Plain makes text of a project fit for a message.

@@ -75,7 +75,7 @@ func TestAnotherPHPVersion(t *testing.T) {
 	// Another source for the next deployment does not matter for this one.
 	x.sql(t, "UPDATE file_sources SET repository='acme/other'")
 	next := applyDeployment(t, x.SiteManager, first, "update", management.Selection{Prepared: c.ID})
-	image, err := x.phpImage("8.4")
+	image, err := x.image("php", "8.4")
 	must(t, err)
 	v := next.Active.Tree
 	if next.Active.Image != image.Image || v.Files == first.Active.Tree.Files || v.Name != "acme/shop" || v.Revision != commit || v.Origin != "github" || v.Folders != first.Active.Tree.Folders {

@@ -29,6 +29,9 @@ type Release struct {
 	// path. Only the first version of a site brings it, see inventory.SaveFolders
 	// for the later ones.
 	LeaveOut map[string][]string
+	// Groups are the package groups that the files of a Python version were
+	// checked with. The site keeps them for the next time. Nil changes nothing.
+	Groups []string
 	// repeated says that this is an earlier version again. See Site.Inherit.
 	repeated bool
 }

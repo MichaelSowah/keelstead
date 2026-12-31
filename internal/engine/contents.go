@@ -49,7 +49,7 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 		return err
 	}
 	for _, v := range opts.Config.Env {
-		if name, _, _ := strings.Cut(v, "="); name != site.FolderVariable && s.Candidate.Reserves(name) {
+		if name, _, _ := strings.Cut(v, "="); name != site.FolderVariable && s.Reserves(s.Candidate, name) {
 			return site.SettingTaken(name)
 		}
 	}
@@ -60,8 +60,8 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 }
 
 // applyStart gives a version with a start command what its image does not have.
-// The init program passes the signal to stop on: Node.js ignores it as the
-// first process of a container, unless the application has code for it.
+// The init program passes the signal to stop on: Node.js and Python ignore it as
+// the first process of a container, unless the application has code for it.
 func applyStart(s site.Site, opts *client.ContainerCreateOptions) error {
 	if s.Candidate.Tree.Start == "" {
 		return nil
@@ -76,13 +76,11 @@ func applyStart(s site.Site, opts *client.ContainerCreateOptions) error {
 	}
 	// Your own value wins. It is not on the saved list, because the memory can
 	// change without a new version.
-	if !slices.ContainsFunc(opts.Config.Env, func(v string) bool { return strings.HasPrefix(v, nodeOptions) }) {
-		opts.Config.Env = append(opts.Config.Env, nodeOptions+site.NodeMemory(opts.HostConfig.Memory>>20))
+	if name, value := s.MemoryOption(opts.HostConfig.Memory >> 20); name != "" && !slices.ContainsFunc(opts.Config.Env, func(v string) bool { return strings.HasPrefix(v, name+"=") }) {
+		opts.Config.Env = append(opts.Config.Env, name+"="+value)
 	}
 	return nil
 }
-
-const nodeOptions = "NODE_OPTIONS="
 
 // serves tells the web container from a worker or a command.
 func serves(h *container.HostConfig) bool { return len(h.PortBindings) > 0 }

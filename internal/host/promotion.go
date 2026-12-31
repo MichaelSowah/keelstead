@@ -327,7 +327,7 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		return e
 	}
 	if plan.Target.FromFiles() {
-		if e = m.fitsForm(plan.Target.Tree, plan.Files.folders(), plan.Target.Folder); e != nil {
+		if e = m.fitsForm(prod.Type, plan.Target.Tree, plan.Files.folders(), plan.Target.Folder); e != nil {
 			return e
 		}
 		if o.Confirm != "" {

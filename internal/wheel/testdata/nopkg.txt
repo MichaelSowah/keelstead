@@ -1,0 +1,4 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because keelstead-does-not-exist-xyz was not found in the package registry and you require keelstead-does-not-exist-xyz, we can conclude that your requirements are unsatisfiable.
+exit 1

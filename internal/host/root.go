@@ -36,7 +36,7 @@ func (m SiteManager) changedFolder(db *inventory.Store, s site.Site, folder stri
 		if err != nil {
 			return out, err
 		}
-		return out, m.fitsForm(c.Tree, list, c.Folder)
+		return out, m.fitsForm(s.Type, c.Tree, list, c.Folder)
 	}
 	manifest, err := load(m.host.publicRoot(), s.ID, s.Bundle(*c))
 	if err != nil {

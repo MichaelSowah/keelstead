@@ -664,8 +664,8 @@ func restoreUsers(ctx context.Context, db *inventory.Store, key []byte, s site.S
 
 // Defer runtime probes for stopped copies until an operator starts them.
 func checkRecoveryRuntime(ctx context.Context, d candidateEngine, s site.Site) error {
-	// checkReady already verifies Node.js on every recorded release.
-	if !s.Recovery || s.Type == "docker" || s.Type == "node" {
+	// checkReady already verifies Node.js and Python on every recorded release.
+	if !s.Recovery || s.Type == "docker" || s.SameRuntime() {
 		return nil
 	}
 	runtime, err := d.Runtime(ctx, s)

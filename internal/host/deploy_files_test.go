@@ -52,7 +52,7 @@ func newDeployLab(t *testing.T, commands ...site.Command) *deployLab {
 	must(t, x.Authorize(x.domain, phpRepo))
 	c := x.zipped(t, page("one", nil))
 	r := commitOf(t, x.SiteManager, "unused")
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	r.Image, r.Tree.Files = image.Image, x.prepared(t)[0].Files
 	r.Tree.Name, r.Tree.Commands = c.File, site.EncodeCommands(commands)
@@ -132,7 +132,7 @@ func TestDeployFiles(t *testing.T) {
 		!slices.Equal(noticeOf(*v, "variables_missing"), []string{"APP_NAME", "MAIL_HOST"}) || !slices.Equal(noticeOf(*v, "left_out"), []string{".env"}) {
 		t.Fatalf("%+v", v)
 	}
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	want := x.prepared(t)[0]
 	if p.Release != strings.Split(image.Image, "@")[1] || p.CurrentPHP != "8.5" || v.PHP != "8.5" ||
@@ -371,7 +371,7 @@ func TestSetupFromFiles(t *testing.T) {
 	form.Domain = "shop.test"
 	id := uuid.NewString()
 	p, j, r := x.review(t, id, "setup", form)
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	repository, digest, _ := strings.Cut(image.Image, "@")
 	v := p.Project
@@ -806,7 +806,7 @@ func TestLaunchPreparedFirst(t *testing.T) {
 	x := newSourceLab(t)
 	_, err := x.Create(site.Spec{Domain: "shop.test", Type: "php", Health: "/", Port: 8080})
 	must(t, err)
-	image, err := x.phpImage("8.5")
+	image, err := x.image("php", "8.5")
 	must(t, err)
 	repository, _, _ := strings.Cut(image.Image, "@")
 	must(t, x.Authorize("shop.test", repository))

@@ -1,0 +1,4 @@
+# The official Debian 13 image (trixie-slim) for each processor, by digest, and
+# its version: docker.io/library/debian@<digest>
+arm64 sha256:ce37a7687975666b0c8a9df65d81d466f03c8bc7296f4e1d36ecc5e4a592e0e7 13.8
+amd64 sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea 13.8

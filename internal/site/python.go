@@ -86,7 +86,9 @@ func pythonFiles(words []string, dir string) (list []Loaded, err error) {
 			if !moduleName.MatchString(value) {
 				return list, FoldersUnclear
 			}
-			return append(list, loadedModule(value, dir)), nil
+			module := loadedModule(value, dir)
+			module.Optional = true // It can be a part of Python itself.
+			return append(list, module), nil
 		}
 	}
 	return list, FoldersUnclear

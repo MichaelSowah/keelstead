@@ -26,7 +26,7 @@ func Open(path string) (*os.File, error) {
 		return f, err
 	}
 	for _, name := range strings.Split(path[1:], "/") {
-		next, e := child(f, name, false)
+		next, e := child(f, name, false, false)
 		f.Close()
 		if e != nil {
 			return nil, e
@@ -36,9 +36,13 @@ func Open(path string) (*os.File, error) {
 	return f, nil
 }
 
-func Child(parent *os.File, name string) (*os.File, error) { return child(parent, name, true) }
+func Child(parent *os.File, name string) (*os.File, error) { return child(parent, name, true, false) }
 
-func child(parent *os.File, name string, sameFS bool) (*os.File, error) {
+// Linked is Child for a file that can have more than one name. Use it only for a
+// file system that holds nothing else of value.
+func Linked(parent *os.File, name string) (*os.File, error) { return child(parent, name, true, true) }
+
+func child(parent *os.File, name string, sameFS, linked bool) (*os.File, error) {
 	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 		return nil, errors.New("invalid path component")
 	}
@@ -48,7 +52,7 @@ func child(parent *os.File, name string, sameFS bool) (*os.File, error) {
 		return nil, err
 	}
 	typ := st.Mode & unix.S_IFMT
-	if typ != unix.S_IFDIR && (typ != unix.S_IFREG || st.Nlink != 1) {
+	if typ != unix.S_IFDIR && (typ != unix.S_IFREG || st.Nlink != 1 && !linked) {
 		return nil, errors.New("link or special file")
 	}
 	if sameFS {
@@ -69,8 +73,9 @@ func child(parent *os.File, name string, sameFS bool) (*os.File, error) {
 	}
 	f := os.NewFile(uintptr(n), filepath.Join(parent.Name(), name))
 	// Directory link counts change as unrelated siblings appear under
-	// shared ancestors. Regular files must still have exactly one link.
-	if unix.Fstat(n, &actual) != nil || st.Dev != actual.Dev || st.Ino != actual.Ino || st.Mode != actual.Mode || actual.Nlink == 0 || (typ == unix.S_IFREG && actual.Nlink != 1) || st.Uid != actual.Uid {
+	// shared ancestors. Regular files must still have exactly one link,
+	// unless the caller said otherwise.
+	if unix.Fstat(n, &actual) != nil || st.Dev != actual.Dev || st.Ino != actual.Ino || st.Mode != actual.Mode || actual.Nlink == 0 || (typ == unix.S_IFREG && actual.Nlink != 1 && !linked) || st.Uid != actual.Uid {
 		f.Close()
 		return nil, errors.New("file changed during inspection")
 	}

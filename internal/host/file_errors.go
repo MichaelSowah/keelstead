@@ -68,6 +68,9 @@ const shownOutput = 16 << 10
 func packagesRefusal(r *composer.Refusal) *management.CheckRefusal {
 	out := &management.CheckRefusal{Code: r.Code, Reason: r.Reason, Limit: r.Limit, Found: r.Measured, Command: r.Command, Host: r.Host, Package: r.Package, Version: r.Version,
 		Extension: r.Extension, Needs: r.Needs, PHP: r.PHP, Available: r.Available, Output: r.Output, OutputCut: r.Cut, Text: strings.TrimPrefix(r.Error(), r.Code+": ")}
+	for _, p := range r.Packages {
+		out.Packages = append(out.Packages, management.BuildPackage{Name: p.Name, Use: p.Use})
+	}
 	if r.What != "" {
 		out.Reason = r.What
 		if r.What == "bytes" {

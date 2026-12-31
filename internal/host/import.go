@@ -257,13 +257,16 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = site.CheckCustomerDomain(src.Domain); e != nil && !(hidden && site.PreviewHost(src.Domain)) {
 			return e
 		}
-		if src.Type == "node" {
+		if src.Type == "node" || src.Type == "python" {
 			v, e := live.BackupSchema()
 			if e != nil {
 				return e
 			}
 			if v < inventory.NodeSchemaVersion {
 				return inventory.ErrNodeSchema
+			}
+			if src.Type == "python" && v < inventory.TypesSchemaVersion {
+				return site.PythonUpgrade
 			}
 		}
 		if e = src.Spec.Validate(); e != nil {

@@ -40,10 +40,15 @@ func (s *Store) NodeFilesReady() (bool, error) {
 
 // startClients gives a new site the addresses for Node.js. A staging copy does
 // as its production site does, so that both are tested alike. A Go site gets
-// those for Go with its first files, see TakeClients.
+// those for Go with its first files, see TakeClients. A copy of a Python site
+// installs the same groups of packages.
 func startClients(tx *sql.Tx, version int, id, kind, parent string) error {
 	if kind == "go" && parent != "" && version >= TypesSchemaVersion {
 		_, err := tx.Exec("INSERT INTO go_clients(site_id) SELECT ?1 WHERE EXISTS(SELECT 1 FROM go_clients WHERE site_id=?2)", id, parent)
+		return err
+	}
+	if kind == "python" && parent != "" && version >= TypesSchemaVersion {
+		_, err := tx.Exec("INSERT INTO package_groups(site_id,names) SELECT ?1,names FROM package_groups WHERE site_id=?2", id, parent)
 		return err
 	}
 	if version < NodeFilesSchemaVersion || kind != "node" {

@@ -70,7 +70,7 @@ func (m SiteManager) checkView(ctx context.Context, db *inventory.Store, c check
 }
 
 func (m SiteManager) imageNames() (names []string) {
-	for _, p := range append(m.phpImages(), m.nodeImages()...) {
+	for _, p := range m.allImages() {
 		names = append(names, p.Image)
 	}
 	return names
@@ -94,7 +94,7 @@ func endedCheck(r checkRecord, ready []inventory.Prepared) checkRecord {
 	return r
 }
 
-// newerImage finds a newer image of the version of PHP or Node.js that a site
+// newerImage finds a newer image of the version of the language that a site
 // runs.
 func (m SiteManager) newerImage(s site.Site) *management.NewerImage {
 	all := m.images(s.Type)
@@ -109,7 +109,7 @@ func (m SiteManager) newerImage(s site.Site) *management.NewerImage {
 }
 
 // ManagementFiles is the page of a site: where files come from, which versions
-// of PHP or Node.js there are, and its checks.
+// of its language there are, and its checks.
 func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out management.SiteFiles, err error) {
 	out.PHP, out.Checks = []string{}, []management.FileCheck{}
 	checks, err := m.host.checks()
@@ -120,12 +120,22 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 		versions, images := &out.PHP, m.images(s.Type)
 		switch s.Type {
 		case "node":
-			versions, out.NodeVersion, out.Start = &out.Node, m.release(s), s.Active.Tree.StartLine()
+			versions, out.NodeVersion = &out.Node, m.release(s)
+		case "python":
+			versions, out.PythonVersion = &out.Python, m.release(s)
+			groups, e := db.PackageGroups(s.ID)
+			if e != nil {
+				return e
+			}
+			out.Groups = groups
+		case "go":
+			images = nil // It has one, and nobody chooses it.
 		case "static":
 			images = nil // Nothing runs there.
 		default:
 			out.Version = m.release(s)
 		}
+		out.Start = s.Active.Tree.StartLine()
 		for _, p := range images {
 			if !slices.Contains(*versions, p.Release()) {
 				*versions = append(*versions, p.Release())

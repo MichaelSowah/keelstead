@@ -6,7 +6,6 @@ package nodebuild
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
@@ -14,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/keelstead/keelstead/internal/program"
 )
 
 // Server is where the build is going to run. Every image has the usual C
@@ -81,7 +82,7 @@ func (b *Build) Foreign(ctx context.Context, server Server) ([]Foreign, error) {
 	}
 	groups := map[string]*group{}
 	elsewhere := map[string]bool{} // By the folder of a package.
-	for _, e := range b.list.Entries {
+	for _, e := range b.List.Entries {
 		if e.Kind != "" || path.Ext(e.Path) != ".node" {
 			continue
 		}
@@ -152,38 +153,26 @@ var errNoProgram = errors.New("not a compiled program")
 
 // system returns what does not fit, or nothing if the file fits this server.
 func (b *Build) system(name string, server Server) ([]string, error) {
-	f, err := b.files.Open(name)
+	f, err := b.Files.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	head := make([]byte, 20)
+	head := make([]byte, program.HeadSize)
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	head = head[:n]
-	switch {
-	case bytes.HasPrefix(head, []byte("\x7fELF")) && n == 20 && head[5] == 1:
-	case bytes.HasPrefix(head, []byte("MZ")):
-		return []string{"windows"}, nil
-	case n >= 4 && macho[binary.BigEndian.Uint32(head)]:
-		return []string{"macos"}, nil
-	default:
+	switch system, arch := program.Kind(head[:n]); {
+	case system == "":
 		return nil, errNoProgram
-	}
-	if arch := machines[binary.LittleEndian.Uint16(head[18:])]; arch != server.Arch {
-		if arch == "" {
-			arch = "unknown"
-		}
+	case system != program.Linux:
+		return []string{system}, nil
+	case arch != server.Arch:
 		return []string{arch}, nil
 	}
 	return scan(f, server)
 }
-
-var macho = map[uint32]bool{0xcffaedfe: true, 0xcefaedfe: true, 0xcafebabe: true, 0xcafebabf: true, 0xfeedfacf: true, 0xfeedface: true}
-
-var machines = map[uint16]string{0x3e: "amd64", 0xb7: "arm64", 0x28: "arm", 0x03: "386", 0x15: "ppc64le", 0x16: "s390x", 0xf3: "riscv64", 0x102: "loong64"}
 
 // scan looks for the names of the C library and of the function that Node.js
 // calls. One that has no version works with every newer Node.js.

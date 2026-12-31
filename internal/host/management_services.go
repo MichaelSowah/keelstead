@@ -62,12 +62,13 @@ var (
 
 // Template runtimes: versions the CI templates build. Go uses the project's
 // own toolchain, so it has no fixed version here.
-var templateRuntimes = [][2]string{{"php", "8.4"}, {"php", "8.5"}, {"node", "24"}, {"node", "26"}}
+var templateRuntimes = [][2]string{{"php", "8.4"}, {"php", "8.5"}, {"node", "24"}, {"node", "26"}, {"python", "3.13"}, {"python", "3.14"}, {"python", "3.15"}}
 
 var (
-	phpRuntime  = regexp.MustCompile(`^FrankenPHP v[0-9.]+ PHP (8\.[0-9]+)\.[0-9]+ `)
-	goRuntime   = regexp.MustCompile(`^go([0-9]+\.[0-9]+)(\.[0-9]+)?`)
-	nodeRuntime = regexp.MustCompile(`^Node[.]js v([0-9]+)\.`)
+	phpRuntime    = regexp.MustCompile(`^FrankenPHP v[0-9.]+ PHP (8\.[0-9]+)\.[0-9]+ `)
+	goRuntime     = regexp.MustCompile(`^go([0-9]+\.[0-9]+)(\.[0-9]+)?`)
+	nodeRuntime   = regexp.MustCompile(`^Node[.]js v([0-9]+)\.`)
+	pythonRuntime = regexp.MustCompile(`^Python (3\.[0-9]+)\.`)
 )
 
 // ManagementServices reads each service's state, memory and version, and the
@@ -135,6 +136,9 @@ func (m SiteManager) ManagementServices(ctx context.Context) (out management.Ser
 	}
 	if err == nil {
 		out.NodeVersions, err = m.Images(ctx, "node")
+	}
+	if err == nil {
+		out.PythonVersions, err = m.Images(ctx, "python")
 	}
 	return
 }
@@ -216,7 +220,7 @@ func (m SiteManager) runtimesInUse(ctx context.Context) ([]management.RuntimeUse
 			out = append(out, management.RuntimeUse{Runtime: key[0], Version: key[1], Template: true})
 		}
 	}
-	order := map[string]int{"php": 0, "go": 1, "node": 2}
+	order := map[string]int{"php": 0, "go": 1, "node": 2, "python": 3}
 	slices.SortFunc(out, func(a, b management.RuntimeUse) int {
 		if order[a.Runtime] != order[b.Runtime] {
 			return order[a.Runtime] - order[b.Runtime]
@@ -235,6 +239,8 @@ func runtimeKey(kind, runtime string) ([2]string, bool) {
 		match = goRuntime.FindStringSubmatch(runtime)
 	case "node":
 		match = nodeRuntime.FindStringSubmatch(runtime)
+	case "python":
+		match = pythonRuntime.FindStringSubmatch(runtime)
 	}
 	if match == nil {
 		return [2]string{}, false

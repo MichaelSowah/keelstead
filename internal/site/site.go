@@ -220,6 +220,25 @@ func (s Spec) Container() bool {
 
 var pythonVersion = regexp.MustCompile(`^Python 3\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
+// OtherProgram is recorded for a version of a Go site whose program was not made
+// with Go. It runs the same way.
+const OtherProgram = "program"
+
+// ValidRuntime checks what the engine found for a type whose version matters
+// again at every later start. A type without a rule takes anything.
+func (s Spec) ValidRuntime(runtime string) bool {
+	switch s.Type {
+	case "node":
+		return ValidNodeRuntime(runtime)
+	case "python":
+		return ValidPythonRuntime(runtime)
+	}
+	return true
+}
+
+// SameRuntime reports a type that must run exactly the version that was tested.
+func (s Spec) SameRuntime() bool { return s.Type == "node" || s.Type == "python" }
+
 // ValidPythonRuntime is ValidNodeRuntime for Python. Your own image can have
 // any stable version of it.
 func ValidPythonRuntime(runtime string) bool { return pythonVersion.MatchString(runtime) }

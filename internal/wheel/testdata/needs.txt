@@ -1,0 +1,6 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because numpy==1.26.4 has no usable wheels and you require numpy==1.26.4, we can conclude that your requirements are unsatisfiable.
+
+hint: Wheels are required for `numpy` because building from source is disabled for all packages (i.e., with `--no-build`)
+exit 1

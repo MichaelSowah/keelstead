@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
 
 import package_release
-from package_release import COMMON, COMPOSER, LEGACY, composer, digest, metadata
+from package_release import COMMON, COMPOSER, LEGACY, UV, composer, digest, metadata, uv
 
 
 class PackageMetadata(unittest.TestCase):
@@ -33,6 +35,29 @@ class PackageMetadata(unittest.TestCase):
                 composer(file)
             with mock.patch.dict(package_release.COMPOSER, sha256=digest(b"changed")):
                 self.assertEqual(composer(file), b"changed")
+
+    def test_uv(self):
+        self.assertLessEqual({"uv", "uv.LICENSE"}, COMMON)
+        for arch in "amd64", "arm64":
+            for key in "sha256", "program":
+                self.assertRegex(UV[arch][key], "^[0-9a-f]{64}$")
+            self.assertTrue(UV[arch]["address"].startswith("https://github.com/astral-sh/uv/releases/download/" + UV["version"] + "/"))
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as tf:
+            for name in "uvx", "uv":
+                item = tarfile.TarInfo("uv-x/" + name)
+                item.size = len(name)
+                tf.addfile(item, io.BytesIO(name.encode()))
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "uv.tar.gz"
+            file.write_bytes(out.getvalue())
+            with self.assertRaises(ValueError):
+                uv("arm64", file)
+            pinned = {**UV["arm64"], "sha256": digest(out.getvalue())}
+            with mock.patch.dict(package_release.UV, arm64=pinned), self.assertRaises(ValueError):
+                uv("arm64", file)
+            with mock.patch.dict(package_release.UV, arm64={**pinned, "program": digest(b"uv")}):
+                self.assertEqual(uv("arm64", file), b"uv")
 
 
 if __name__ == "__main__":

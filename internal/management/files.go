@@ -4,6 +4,7 @@
 package management
 
 import (
+	"cmp"
 	"encoding/hex"
 	"io"
 	"mime"
@@ -91,6 +92,10 @@ type CheckInput struct {
 	Type  string `json:"type"`
 	Node  string `json:"nodeVersion"`
 	Start string `json:"startCommand"`
+	// Python and Groups are for a Python site. Groups are the extras and groups
+	// of its project that are installed too.
+	Python string   `json:"pythonVersion"`
+	Groups []string `json:"packageGroups"`
 }
 
 // Commit is one commit at GitHub.
@@ -138,9 +143,13 @@ type CheckRefusal struct {
 	Needs     string   `json:"needs,omitempty"`
 	PHP       string   `json:"php,omitempty"`
 	Available []string `json:"available,omitempty"`
-	// Packages are those that a Node.js build lacks, or that were compiled for
-	// other systems.
+	// Packages are those that a build lacks, that were compiled for other
+	// systems, or that Keelstead does not install.
 	Packages []BuildPackage `json:"packages,omitempty"`
+	// Program is a finished program that does not run here, and Platform what it
+	// was made for: macos, windows or a processor.
+	Program  string `json:"program,omitempty"`
+	Platform string `json:"platform,omitempty"`
 	// Output is the end of what Composer wrote, without secrets.
 	Output    string `json:"output,omitempty"`
 	OutputCut bool   `json:"outputCut,omitempty"`
@@ -169,11 +178,24 @@ func (r *CheckRefusal) describe(body map[string]any) {
 	}
 }
 
-// BuildPackage is one of node_modules. Systems are those that it was compiled
-// for, such as macos, windows, alpine, amd64 or node-137.
+// BuildPackage is a package of the project. Use is what to take instead. Systems are those that it was compiled
+// for, such as macos, windows, alpine, amd64, node-137 or python-3.13.
 type BuildPackage struct {
 	Name    string   `json:"name"`
 	Systems []string `json:"systems,omitempty"`
+	Use     string   `json:"alternative,omitempty"`
+}
+
+// Program is a finished program in the files of a Go site. Path is below its
+// project folder. Go is the version that made it, and empty for another
+// language. Unsupported is this version, such as 1.25, if it gets no more
+// security fixes. Main is its main package, such as ./cmd/api.
+type Program struct {
+	Path        string `json:"path"`
+	Go          string `json:"version"`
+	Arch        string `json:"arch"`
+	Main        string `json:"mainPackage"`
+	Unsupported string `json:"unsupported,omitempty"`
 }
 
 // CheckStep is one line of the progress: "get", "unpack" or "packages". State is
@@ -191,10 +213,14 @@ type CheckNotice struct {
 	Total int      `json:"total"`
 }
 
-// Packages says where vendor came from: "sent", "installed" or "none".
+// Packages says where the packages came from: "sent", "installed" or "none".
+// List is the file that named those of a Python project. Changed counts those
+// that the version online has not, or has in another version.
 type Packages struct {
-	State string `json:"state"`
-	Count int    `json:"count"`
+	State   string `json:"state"`
+	Count   int    `json:"count"`
+	List    string `json:"list,omitempty"`
+	Changed *int   `json:"changed,omitempty"`
 }
 
 // Detected are values that the project suggests for the form. Commands are those
@@ -206,9 +232,15 @@ type Detected struct {
 	Commands  []CommandLine    `json:"fileCommands"`
 	Migration *CommandLine     `json:"migration"`
 	Health    string           `json:"healthPath"`
-	// Node and Start are for a Node.js build. Both can be empty.
-	Node  string `json:"nodeVersion,omitempty"`
-	Start string `json:"startCommand,omitempty"`
+	// Node, Python and Start are for a site with a start command. All can be
+	// empty.
+	Node   string `json:"nodeVersion,omitempty"`
+	Python string `json:"pythonVersion,omitempty"`
+	Start  string `json:"startCommand,omitempty"`
+	// Framework is django, fastapi or flask. PythonPath is a value for the
+	// variable PYTHONPATH that the project needs.
+	Framework  string `json:"framework,omitempty"`
+	PythonPath string `json:"pythonPath,omitempty"`
 }
 
 // StartFolders are the folders with an index.php, those with the fewest levels
@@ -233,6 +265,7 @@ type FileCheck struct {
 	ExpiresAt  string           `json:"expiresAt"`
 	PHP        string           `json:"phpVersion"`
 	Node       string           `json:"nodeVersion,omitempty"`
+	Python     string           `json:"pythonVersion,omitempty"`
 	Command    string           `json:"startCommand,omitempty"` // The one whose file was looked for.
 	Repository string           `json:"repository,omitempty"`
 	Branch     string           `json:"branch,omitempty"`
@@ -251,6 +284,10 @@ type FileCheck struct {
 	Start *StartFolders `json:"startFolders,omitempty"`
 	// Folders are those that a new site can write in: all but vendor.
 	Folders *StartFolders `json:"projectFolders,omitempty"`
+	// Programs are those of a Go site that run on this server.
+	Programs []Program `json:"programs,omitempty"`
+	// Groups are the package groups that were installed for a Python site.
+	Groups []string `json:"packageGroups,omitempty"`
 	// Directories are the folders that it can serve, "." first.
 	Directories []string `json:"directories,omitempty"`
 	// Public are the finished sites among the files, for a static site.
@@ -275,8 +312,9 @@ type ProjectReview struct {
 	Project *FileCheck `json:"project,omitempty"`
 	// CurrentPHP is the version that the site runs now.
 	CurrentPHP string `json:"currentPhpVersion,omitempty"`
-	// CurrentNode is the same for a Node.js site.
-	CurrentNode string `json:"currentNodeVersion,omitempty"`
+	// CurrentNode and CurrentPython are the same for those sites.
+	CurrentNode   string `json:"currentNodeVersion,omitempty"`
+	CurrentPython string `json:"currentPythonVersion,omitempty"`
 	// Writable are the writable folders of the new version.
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
 }
@@ -293,6 +331,10 @@ type SiteFiles struct {
 	// a site has none of PHP.
 	Node        []string `json:"nodeVersions,omitempty"`
 	NodeVersion string   `json:"nodeVersion,omitempty"`
+	// Python is the same for a Python site. Groups are its saved package groups.
+	Python        []string `json:"pythonVersions,omitempty"`
+	PythonVersion string   `json:"pythonVersion,omitempty"`
+	Groups        []string `json:"packageGroups,omitempty"`
 	// Start is the command of the version online.
 	Start string `json:"startCommand,omitempty"`
 	// Newer is there when this release has a newer image of the same version.
@@ -300,21 +342,22 @@ type SiteFiles struct {
 	Checks []FileCheck `json:"checks"`
 }
 
-// NewerImage has the exact versions of PHP or Node.js in both images. They can be the same,
-// because an image also has other programs.
+// NewerImage has the exact versions of the language in both images. They can be
+// the same, because an image also has other programs.
 type NewerImage struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 }
 
-// PHPImage is a version of PHP or Node.js in this release, and has one of the
-// two. State is "available", "installing"
+// PHPImage is a version of PHP, Node.js or Python in this release, and has one of
+// them. State is "available", "installing"
 // or "installed" for its newest image, or "unknown" if Docker does not answer.
 // Reason is "install_failed" if the last attempt since the start of the agent
 // did not work.
 type PHPImage struct {
 	PHP          string    `json:"phpVersion,omitempty"`
 	Node         string    `json:"nodeVersion,omitempty"`
+	Python       string    `json:"pythonVersion,omitempty"`
 	Version      string    `json:"version,omitempty"`
 	SupportUntil string    `json:"supportUntil,omitempty"`
 	ImageDate    string    `json:"imageDate,omitempty"`
@@ -322,6 +365,9 @@ type PHPImage struct {
 	Reason       string    `json:"reason,omitempty"`
 	Sites        []PHPSite `json:"sites"`
 }
+
+// Release is the version, whatever language it is of.
+func (p PHPImage) Release() string { return p.PHP + p.Node + p.Python }
 
 // PHPSite is a site or staging copy whose version from files runs on one of the
 // images. Newer says that there is a newer one of the same version.
@@ -332,8 +378,9 @@ type PHPSite struct {
 }
 
 var (
-	phpVersion  = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
-	nodeVersion = regexp.MustCompile(`^[1-9][0-9]$`)
+	phpVersion    = regexp.MustCompile(`^8\.[0-9]{1,2}$`)
+	nodeVersion   = regexp.MustCompile(`^[1-9][0-9]$`)
+	pythonVersion = regexp.MustCompile(`^3\.[0-9]{2}$`)
 )
 
 // PHPVersion reports a version such as 8.5.
@@ -341,6 +388,22 @@ func PHPVersion(v string) bool { return phpVersion.MatchString(v) }
 
 // NodeVersion reports a version such as 26.
 func NodeVersion(v string) bool { return nodeVersion.MatchString(v) }
+
+// PythonVersion reports a version such as 3.14.
+func PythonVersion(v string) bool { return pythonVersion.MatchString(v) }
+
+// LanguageOf says of which type of site a version is. It is empty for none.
+func LanguageOf(version string) string {
+	switch {
+	case PHPVersion(version):
+		return "php"
+	case NodeVersion(version):
+		return "node"
+	case PythonVersion(version):
+		return "python"
+	}
+	return ""
+}
 
 // ParseUpload reads the body of upload_begin and upload_finish.
 func ParseUpload(action string, raw []byte) (in UploadInput, ok bool) {
@@ -363,25 +426,37 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		return in, "", false
 	}
 	take := func(name string) bool { found := f[name]; delete(f, name); return found }
-	node := take("nodeVersion")
-	if node && !nodeVersion.MatchString(in.Node) {
+	node, python, start := take("nodeVersion"), take("pythonVersion"), take("startCommand")
+	if node && !NodeVersion(in.Node) {
 		return in, "nodeVersion", false
 	}
-	if take("startCommand") {
+	if python && !PythonVersion(in.Python) {
+		return in, "pythonVersion", false
+	}
+	if start {
 		if _, err := site.ParseStart(in.Start); err != nil {
 			return in, "startCommand", false
 		}
-		node = true
 	}
-	// Only the server knows the type of a site that exists.
-	if take("type") && (saved || in.Type != "node" && in.Type != "php" && in.Type != "static") || node && (!saved && in.Type != "node" || f["phpVersion"]) {
+	groups := take("packageGroups")
+	if groups && site.ValidGroups(in.Groups) != nil {
+		return in, "packageGroups", false
+	}
+	// Only the server knows the type of a site that exists, but none has two of
+	// these.
+	if node && (python || groups) || f["phpVersion"] && (node || python || groups || start) {
 		return in, "", false
 	}
-	if in.Type == "node" && (in.Source != "files" || f["phpVersion"]) {
-		return in, "", false // A repository has no finished build.
-	}
-	if in.Type == "static" && (f["phpVersion"] || f["writableFolders"]) {
-		return in, "", false
+	if take("type") || !saved {
+		spec := site.Spec{Type: cmp.Or(in.Type, "php")}
+		rules, known := spec.FileRules()
+		if saved || !known || start != rules.Start && start || node && spec.Type != "node" || (python || groups) && spec.Type != "python" ||
+			f["phpVersion"] && spec.Type != "php" || rules.Public && f["writableFolders"] {
+			return in, "", false
+		}
+		if in.Source == "git" && !rules.From("github") {
+			return in, "", false // A repository has no finished build.
+		}
 	}
 	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" && in.Source != SourceWorking {
 		return in, "", false
@@ -435,15 +510,15 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 	return in, "", true
 }
 
-// ParsePHPInstall reads which version of PHP or Node.js to bring to the server.
-// Only one of PHP has a dot.
+// ParsePHPInstall reads which version of a language to bring to the server.
 func ParsePHPInstall(raw []byte) (version string, ok bool) {
 	var in struct {
-		PHP  string `json:"phpVersion"`
-		Node string `json:"nodeVersion"`
+		PHP    string `json:"phpVersion"`
+		Node   string `json:"nodeVersion"`
+		Python string `json:"pythonVersion"`
 	}
 	f := exactObject(raw, &in)
-	return in.PHP + in.Node, len(f) == 1 && (phpVersion.MatchString(in.PHP) || nodeVersion.MatchString(in.Node))
+	return in.PHP + in.Node + in.Python, len(f) == 1 && (PHPVersion(in.PHP) || NodeVersion(in.Node) || PythonVersion(in.Python))
 }
 
 func validProject(folder string) bool { return folder != "." && site.ValidFolder(folder) == nil }

@@ -1,0 +1,9 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+error: Request failed after 3 retries in 30.7s
+  cause: Failed to fetch: https://pypi.org/simple/six/
+  cause: error sending request for url (https://pypi.org/simple/six/)
+  cause: client error (Connect)
+  cause: dns error
+  cause: error resolving DNS
+  cause: failed to lookup address information: Try again
+exit 2

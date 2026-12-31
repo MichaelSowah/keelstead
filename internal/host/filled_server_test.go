@@ -361,7 +361,7 @@ func TestFilledServer(t *testing.T) {
 	}
 	older, _, _ := deploymentLabKey(t, 34)
 	older.connect = m.connect
-	if _, err = older.RestoreSite(t.Context(), one.ID, path, "copy.test", "", bytes.NewReader(read(t, m.host.key()))); !errors.Is(err, inventory.ErrProtectionSchema) || !strings.Contains(err.Error(), "--to=35 first") {
+	if _, err = older.RestoreSite(t.Context(), one.ID, path, "copy.test", "", bytes.NewReader(read(t, m.host.key()))); !errors.Is(err, site.GoUpgrade) || !strings.Contains(err.Error(), "--to=35 first") {
 		t.Fatal(err)
 	}
 

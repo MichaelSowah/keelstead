@@ -55,7 +55,8 @@ var githubHosts = []string{"api.github.com", "codeload.github.com", "github.com"
 type packageTools struct {
 	// install takes the place of Composer. Only tests set it.
 	install func(context.Context, *tree.Draft, packageRequest, func(string)) (packageReport, error)
-	program string
+	program string // Composer.
+	python  string // uv.
 	lookup  lookup
 	nft     nftCommand
 	own     func() ([]netip.Addr, error)
@@ -70,6 +71,9 @@ type packageTools struct {
 func (t packageTools) real() packageTools {
 	if t.program == "" {
 		t.program = programPath
+	}
+	if t.python == "" {
+		t.python = pythonProgramPath
 	}
 	if t.lookup == nil {
 		t.lookup = lookupHost
@@ -136,7 +140,7 @@ func (m SiteManager) composerPackages(ctx context.Context, d *tree.Draft, in pac
 	if err = m.alone(ctx, base, len(j.project.Needed) > 0, step, func(limited context.Context) error { return j.install(limited, d, source, step) }); err != nil {
 		return report, err
 	}
-	return packageReport{j.project.Packages, j.project.Plugins, j.project.Scripts, j.notices}, nil
+	return packageReport{Count: j.project.Packages, Plugins: j.project.Plugins, Scripts: j.project.Scripts, Notices: j.notices}, nil
 }
 
 func (j *composerJob) read(source *os.File) error {

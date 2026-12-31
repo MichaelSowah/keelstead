@@ -47,6 +47,13 @@ func (s Spec) FileRules() (FileRules, bool) {
 	return FileRules{}, false
 }
 
+// OwnStart reports a type whose versions from files have a start command of their
+// own. Their program answers visitors itself, so no folder of them is served.
+func (s Spec) OwnStart() bool {
+	rules, _ := s.FileRules()
+	return rules.Start
+}
+
 // TakesCI reports a site with versions that CI can send. A proxy has none.
 func (s Spec) TakesCI() bool { return s.Type != "proxy" }
 

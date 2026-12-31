@@ -1,0 +1,6 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+   Updating https://github.com/benjaminp/six (HEAD)
+error: Failed to download and build `six @ git+https://github.com/benjaminp/six`
+  cause: Git operation failed
+  cause: Git executable not found. Ensure that Git is installed and available.
+exit 1

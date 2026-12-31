@@ -1,0 +1,13 @@
+{
+  "version": "0.14.0",
+  "amd64": {
+    "address": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08",
+    "program": "fa0da7c0e457a274625d0b25a6d843287049f9354434196ded3b863323ce50c5"
+  },
+  "arm64": {
+    "address": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-musl.tar.gz",
+    "sha256": "b2e6fd5c9810c7a510850c23d53b673c46c38cbdf88c20c20a4e2f2fcc6c699c",
+    "program": "f69a9cec30bd34806278ee798c4a4c7293b910d72b481e459301b4262998c3b2"
+  }
+}

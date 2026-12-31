@@ -55,10 +55,13 @@ type siteTools struct {
 	files func(...sitefiles.Place) (*sitefiles.Session, error)
 	// sftp works in place of the second SSH service.
 	sftp sftp.Service
-	// images are the PHP images of this release. Only tests set them.
-	images     func() []engine.OwnImage
-	nodeImages func() []engine.OwnImage
-	packages   packageTools
+	// images are the PHP images of this release, and the others those of their
+	// type. Only tests set them.
+	images       func() []engine.OwnImage
+	nodeImages   func() []engine.OwnImage
+	pythonImages func() []engine.OwnImage
+	goImages     func() []engine.OwnImage
+	packages     packageTools
 	// agent answers in place of the running one. Only tests set it.
 	agent func(agent.Message) (agent.Reply, error)
 }
@@ -666,6 +669,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			}
 			form = form.use(files)
 			c.Image, c.Source, c.Access, c.Folders = files.image.Image, from, files.prepared.Access, siteFolders(files.Folders)
+			c.Files, c.Groups = true, files.groups
 		}
 		options, e := json.Marshal(form)
 		if e != nil {
@@ -973,9 +977,9 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 }
 
 // driver looks for pdo_mysql in the image before there is any database. Only a
-// clear yes counts. The clients of Node.js are packages of the project.
+// clear yes counts. Every other type brings its client with the project.
 func (x setupRun) driver(ctx context.Context, s site.Site) error {
-	if s.Type == "node" {
+	if s.Type != "php" {
 		return nil
 	}
 	token := uuid.NewString()
