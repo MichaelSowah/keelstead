@@ -1,11 +1,13 @@
 <script setup>
 import LockNotice from './LockNotice.vue'
+import { selectedProgram } from './programs.js'
 import { computed } from 'vue'
 import { checkSteps, fileRefusal, fileSize, utcTime } from './project.js'
 import CopyCommand from './CopyCommand.vue'
-const props = defineProps({ model: Object, type: Number, warning: String })
+const props = defineProps({ model: Object, type: Number, startCommand: String, warning: String })
 defineEmits(['stop', 'addVariables', 'addToken', 'retry'])
 const r = computed(() => props.model.result)
+const binary = computed(() => selectedProgram(props.startCommand, r.value))
 const notices = computed(() => r.value?.notices || {})
 const e = computed(() => props.model.error)
 </script>
@@ -14,7 +16,7 @@ const e = computed(() => props.model.error)
     <LockNotice :model="model" />
     <fieldset :disabled="!!model.locked || model.applying">
       <div v-if="model.busy" class="taskReview" role="status">
-        <p class="taskRow" v-for="(name, i) in type===2 ? [checkSteps[0], checkSteps[1], 'Find public folders'] : type===5 ? [checkSteps[0],checkSteps[1],'Check packages and start file'] : checkSteps">
+        <p class="taskRow" v-for="(name, i) in type===2 ? [checkSteps[0], checkSteps[1], 'Find public folders'] : type===1 ? checkSteps.slice(0,2) : type===5 ? [checkSteps[0],checkSteps[1],'Check packages and start file'] : checkSteps">
           <Icon
             :name="model.step > i ? 'circle-check' : model.step === i ? 'loader' : 'circle'"
             :class="{ spin: model.step === i }"
@@ -28,7 +30,7 @@ const e = computed(() => props.model.error)
       </div>
       <div v-else-if="e" class="taskReview" role="alert">
         <p class="red">{{ fileRefusal(e) }}</p>
-        <template v-if="e.code==='wrong_platform'">
+        <template v-if="e.code==='wrong_platform' && type!==1">
           <ul><li v-for="pkg in e.packages" :key="pkg.name">{{pkg.name}} · {{pkg.platform}}</li></ul>
           <p>Build in CI, or on Linux with the same processor as the server.</p>
         </template>
@@ -83,6 +85,13 @@ const e = computed(() => props.model.error)
           <p v-if="notices.possible_secret?.length" class="banner">These files may contain secrets: {{notices.possible_secret.join(', ')}}</p>
           <p v-if="notices.missing_scripts?.length" class="banner">Scripts missing from the build: {{notices.missing_scripts.join(', ')}}</p>
           <p v-if="notices.localhost" class="banner">The start page links to localhost.</p>
+        </template>
+        <template v-else-if="type===1">
+          <template v-for="p in (binary ? [binary] : r.programs)" :key="p.path">
+            <p>{{p.path}} · <template v-if="p.version">Go {{p.version}} · </template>Linux {{p.arch.toUpperCase()}}</p>
+            <p v-if="!p.version">This program was not made with Go. It can run, but Keelstead cannot show its version.</p>
+            <p v-if="p.unsupported">Go {{p.unsupported}} gets no more security fixes.</p>
+          </template>
         </template>
         <template v-else-if="type===6">
           <p><template v-if="r.framework">{{ r.framework }} · </template>Python {{ r.version }} · {{r.packages}} packages from {{r.packageList}}</p>

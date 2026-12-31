@@ -17,7 +17,8 @@ function save(event) {
     <dt>{{label}}</dt>
     <dd>
       {{project ? (i ? project.startCommand : version) : 'Set by the image'}}
-      <UButton variant="link" class="link" :aria-label="'Change '+label" :disabled="!project||!state||!!project.locked||blocked"
+      <small v-if="program.built && !i && project">Set by your build.</small>
+      <UButton v-if="!program.built || i || !project" variant="link" class="link" :aria-label="'Change '+label" :disabled="!project||!state||!!project.locked||blocked"
         @click="i ? (emit('reset'),command=project.startCommand) : emit('version')">Change</UButton>
       <small v-if="!state && project">Not connected yet</small>
     </dd>

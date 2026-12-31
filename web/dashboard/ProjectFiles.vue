@@ -162,7 +162,7 @@ function choose(e) {
         >
       </fieldset>
       <FileCheck
-        :model="model" :type="form.type"
+        :model="model" :type="form.type" :start-command="form.startCommand"
         :warning="update ? '' : startWarning(model.result, form)"
         @stop="$emit('stop')"
         @add-token="(...args) => $emit('addToken', ...args)"

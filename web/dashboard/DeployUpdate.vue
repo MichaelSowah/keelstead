@@ -1,5 +1,5 @@
 <script setup>
-import { programFor } from './programs.js'
+import { selectedProgram, programFor } from './programs.js'
 import { staticVersion, removingVersions } from './staticSite.js'
 import StaticFolder from './StaticFolder.vue'
 import ProgramStart from './ProgramStart.vue'
@@ -27,7 +27,8 @@ const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.p
 // The server's own list, once a review gave one for these files.
 const removing = computed(()=>plan.removes?.digest===nextStatic.value?.digest && plan.removes?.rows || removingVersions(a.releases,nextStatic.value?.digest))
 const fileBlocked = computed(()=>!!plan.project && (plan.project.locked || (isStatic ? !nextStatic.value : !a.ops?.folders)))
-const program = programFor(a.type)
+const program = a.type===1 && !a.project ? undefined : programFor(a.type)
+const goProgram = computed(()=>selectedProgram(plan.project?.form.startCommand, plan.project?.result))
 const programFiles = computed(()=>program && plan.project)
 const startChanged = computed(()=>programFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
 const startInvalid = computed(()=>programFiles.value && !!program.validate(plan.project.form.startCommand,plan.project.result))
@@ -72,7 +73,7 @@ function stage(event) {
   }
   if(plan.project){
     const r=plan.project.result
-    if(r&&!fileBlocked.value)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:plan.version,startCommand:plan.project.form.startCommand,pack:r.pack,staticConfig:nextStatic.value||undefined})
+    if(r&&!fileBlocked.value)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:a.type===1?goProgram.value?.version:plan.version,programs:r.programs,startCommand:plan.project.form.startCommand,pack:r.pack,staticConfig:nextStatic.value||undefined})
     return
   }
   if(s.live)return flow.stage()
@@ -109,9 +110,10 @@ function stage(event) {
             </div>
           </template>
           <template v-else-if="programFiles">
-            <FlowSelect :label="program.name+' version'" v-model="plan.version" @update:model-value="v => { if(a.type===6) plan.project.form.version=v }" :disabled="plan.retry" :items="a.ops?.source?.versions?.length ? a.ops.source.versions : versions[program.name]"/>
+            <FlowSelect v-if="!program.built" :label="program.name+' version'" v-model="plan.version" @update:model-value="v => { if(a.type===6) plan.project.form.version=v }" :disabled="plan.retry" :items="a.ops?.source?.versions?.length ? a.ops.source.versions : versions[program.name]"/>
             <ProgramStart :program="program" v-model="plan.project.form.startCommand" :disabled="plan.retry" :result="plan.project.result" />
-            <p>{{program.name}} {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
+            <p v-if="program.built">Go {{a.version || '—'}}<template v-if="goProgram && goProgram.version!==a.version"> → {{goProgram.version || '—'}}</template></p>
+            <p v-else>{{program.name}} {{a.version}}<template v-if="plan.version!==a.version"> → {{ plan.version }}</template></p>
             <p v-if="a.type===6 && plan.project.result?.changedPackages != null">Packages changed · {{plan.project.result.changedPackages}}</p>
             <p>Start command · {{a.project.startCommand}}<template v-if="startChanged"> → {{ plan.project.form.startCommand }}</template></p>
           </template>

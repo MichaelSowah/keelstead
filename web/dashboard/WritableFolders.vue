@@ -9,7 +9,7 @@ const props = defineProps({
   modelValue: Array,
   root: String,
   runtime: String,
-  start: String,
+  start: [String, Array],
   known: Object,
   settings: Boolean,
   model: Object,

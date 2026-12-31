@@ -586,7 +586,16 @@ export function reviewActions(ctx) {
     a.rev++
     a.version = version
     a.stopped = false
-    a.releases.unshift({ ...(a.project?{file:a.releases[0]?.file,commit:a.releases[0]?.commit,folders:a.ops.folders?.rows,kept:true,...(programFor(a.type)?{startCommand:a.project.startCommand,pack:a.project.pack,...(a.type===6?{modules:a.project.modules,packageList:a.project.packageList}:{})}:{})}:{}),rev: a.rev, title, age: 0, version, by: source })
+    const previous = a.releases[0]
+    a.releases.unshift({
+      ...(a.project && {
+        file:previous?.file, commit:previous?.commit, folders:a.ops.folders?.rows, kept:true,
+        ...(programFor(a.type) && {startCommand:a.project.startCommand, pack:a.project.pack}),
+        ...(a.type===1 && {programs:a.project.programs}),
+        ...(a.type===6 && {modules:a.project.modules, packageList:a.project.packageList})
+      }),
+      rev:a.rev, title, age:0, version, by:source
+    })
     if(a.type===2 && a.staticConfig){
       a.releases[0].staticConfig=a.staticConfig
       a.settings['Root directory']=a.staticConfig.root
@@ -612,6 +621,7 @@ export function reviewActions(ctx) {
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
         if(st.prepared?.staticConfig) a.staticConfig=st.prepared.staticConfig
+        if(a.type===1 && a.project && st.prepared?.programs) a.project.programs=st.prepared.programs
         if(programFor(a.type) && a.project && st.prepared?.startCommand)Object.assign(a.project,{startCommand:st.prepared.startCommand,pack:st.prepared.pack})
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
@@ -645,6 +655,7 @@ export function reviewActions(ctx) {
     function restore(){
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
+      if(a.type===1 && a.project) a.project.programs=r.programs
       if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,packageList:r.packageList})
       if(r.staticConfig)a.staticConfig=r.staticConfig
       if(programFor(a.type) && a.project)Object.assign(a.project,{startCommand:r.startCommand,pack:r.pack})

@@ -330,3 +330,32 @@ are UTC. Send operator passwords only with the action that needs them.
 Review samples use the repository or ZIP name. Django is the default.
 Try fastapi315, flask313, debug-sqlite, unpinned, pylock, poetry, pipenv,
 compile, missing-start or outside-pypi. These are simulated checks only.
+
+## Go · v0.6.1
+
+5. **Add site** uses type 1 and flow.goReady. The checked ZIP uses the
+   shared project and start command form. The server supplies flow.arch
+   (amd64 or arm64) for the commands. There is no version input. Files
+   submit preparedId and startCommand. PORT and HOST are managed for files
+   only. GOMEMLIMIT can be overridden. Image sites keep their database names.
+6. **Check files** receives programs with path, version, arch, mainPackage
+   and optional unsupported (the unsupported version series). Empty version
+   means the program was made with another language. Return suggestions.startCommand
+   for one program. With several, require a choice. ProgramStart emits
+   update:modelValue with the command. All program paths are protected from
+   writable folders. Errors include wrong_platform (program, platform, command),
+   program_missing and libc_missing (program).
+7. **Settings and updates** take project.programs, project.startCommand,
+   version and ops.start. ProgramRuntime emits reset and save with startCommand
+   and password. Version comes from the selected program. Deploy and staging
+   use the shared prepared result and review. Set programRuntime on new
+   image sites to show the two disabled rows. Existing image sites keep
+   their settings and CI views.
+8. **CI** for files takes mainPackage and previewWorkflow(paths, mainPackage)
+   on both destinations. Paths are the optional extra files, one per line.
+   Editing these fields changes only the displayed and downloadable workflow.
+   CI key and command events are unchanged.
+
+The review uses ARM64. A ZIP named multi.zip offers a choice. Try macos.zip,
+windows.zip, other-cpu.zip, empty.zip, libc.zip, rust.zip, old.zip or update.zip
+to exercise the other states. File contents stay on the computer.

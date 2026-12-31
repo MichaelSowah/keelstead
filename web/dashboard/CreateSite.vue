@@ -1,5 +1,6 @@
 <script setup>
-import { programFor, reserved } from './programs.js'
+import CopyCommand from './CopyCommand.vue'
+import { programFor, reserved, selectedProgram, goBuildCommand } from './programs.js'
 import StaticFolder from './StaticFolder.vue'
 import { publicFolder } from './staticSite.js'
 import ProgramStart from './ProgramStart.vue'
@@ -11,7 +12,7 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { useDashboard } from './context.js'
 import { types, versions, presets } from './data.js'
 import { linkFor } from './envImport.js'
-import { choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
+import { namedDatabase, choices, isLaravel, isWordPress, selectPreset, sources, sourceName, suppliedNames } from './siteDraft.js'
 import CommandFields from './CommandFields.vue'
 import OperatorFields from './OperatorFields.vue'
 import {blankSet,laravelMigration,line,list,setError} from './commands.js'
@@ -29,9 +30,11 @@ watch(()=>f.value.type,type=>{
 },{immediate:true,flush:'post'})
 const node = computed(() => f.value.type === 5)
 const program = computed(() => programFor(f.value.type))
-const entry = computed(() => program.value?.entry?.(f.value.startCommand))
-const project=computed(()=>[0,2,5,6].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
-const unavailableType = type => s.live && ((type===6 && !flow.pythonReady) || (type===5 && !flow.nodeReady) || (type===2 && !flow.staticReady))
+const entry = computed(() => program.value?.entry?.(f.value.startCommand,project.value?.result))
+const project=computed(()=>[0,1,2,5,6].includes(f.value.type)&&['git','files'].includes(f.value.source)?flow.project:null)
+const goVersion = computed(() => selectedProgram(f.value.startCommand,project.value?.result)?.version)
+const buildCommand = computed(() => goBuildCommand(flow.arch))
+const unavailableType = type => s.live && ((type===1 && !flow.goReady) || (type===6 && !flow.pythonReady) || (type===5 && !flow.nodeReady) || (type===2 && !flow.staticReady))
 const checkNote = computed(() => {
   const p = project.value
   if (!p || p.locked) return ''
@@ -64,7 +67,7 @@ const importContext=computed(()=>({
  managed: project.value ? program.value?.managed || [] : [],
  saved:f.value.vars.map(({name})=>({name})),
  supplied:suppliedNames({...f.value,vars:[]}),
- engine:[0,5,6].includes(f.value.type)&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
+ engine:namedDatabase(f.value)&&f.value.database&&!wordpress.value?f.value.databaseEngine:'',
  laravel:laravel.value,adding:true
 }))
 function importVariables({rows,connect}){
@@ -84,7 +87,7 @@ function switchSource(value){
    if(program.value||f.value.type===2)flow.project.cancelUpload()
    else flow.project.reset()
  }
- if(program.value && value!==f.value.source) f.value.memory=value==='image'?256:512
+ if(program.value && value!==f.value.source) f.value.memory=value==='image'||f.value.type===1?256:512
  if(f.value.type===6 && value==='image' && !f.value.customCommands && f.value.commandSet)
    f.value.commandSet.migration=line('',15)
  f.value.source=value
@@ -102,7 +105,12 @@ watch(()=>project.value?.result,r=>{
  if(!r)return
  const d=f.value
  const hints=r.suggestions||{}
- if(program.value&&!d.customStart&&hints.startCommand)d.startCommand=hints.startCommand
+ if(d.type===1) {
+   if(!d.customStart || !selectedProgram(d.startCommand,r)) {
+     d.startCommand=hints.startCommand || ''
+     d.customStart=false
+   }
+ } else if(program.value&&!d.customStart&&hints.startCommand)d.startCommand=hints.startCommand
  if(d.type===6 && d.database && !d.customCommands && d.commandSet)
    d.commandSet.migration=line(hints.migration || '',15)
  if(!d.customPreset&&hints.preset)preset(hints.preset)
@@ -127,7 +135,7 @@ const unavailable = computed(() => s.live && wordpress.value)
 const byImage = computed(() =>
   [0,5,6].includes(f.value.type)&&f.value.source==='image'||flow.connected&&!project.value ? { disabled: true, modelValue: undefined, placeholder: 'Set by the image' } : {disabled:!!project.value?.locked}
 )
-const chooseDatabase = computed(()=>!!flow.mysql && [0,5,6].includes(f.value.type) && !wordpress.value)
+const chooseDatabase = computed(()=>!!flow.mysql && namedDatabase(f.value) && !wordpress.value)
 const usingMysql = computed(()=>wordpress.value || (chooseDatabase.value && f.value.databaseEngine==='mysql'))
 const supplied = computed(() => suppliedNames(f.value))
 watch(
@@ -235,7 +243,7 @@ async function submit(event) {
           <h2>Where is your {{ f.type === 4 ? 'service' : 'site' }}?</h2>
           <div v-if="![3, 4].includes(f.type)" class="flowOptions" role="group" aria-label="Source">
             <UButton
-              v-for="key in node ? ['files','image'] : f.type === 2 ? ['git', 'files'] : ['git', 'files', 'image']"
+              v-for="key in node || f.type===1 ? ['files','image'] : f.type === 2 ? ['git', 'files'] : ['git', 'files', 'image']"
               :key="key"
               variant="link"
               :aria-pressed="f.source === key"
@@ -248,9 +256,15 @@ async function submit(event) {
           </div>
           <p v-if="f.type===2 && f.source==='git'" class="taskHint">For finished files, such as a gh-pages branch. A project that must be built needs CI.</p>
           <p v-if="f.type===6 && f.source==='git'" class="taskHint">Keelstead installs the packages from your list. Nothing is compiled on the server.</p>
+          <p v-if="f.type===1" class="taskHint">Send the finished program. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <p v-if="node" class="taskHint">Send the finished build. To build from GitHub on every push, create the site first and then use Set up CI.</p>
           <small v-if="f.type===0&&s.live&&!flow.project">Check files · Not connected yet</small>
           <template v-if="project">
+            <details v-if="f.type===1">
+              <summary>Make a ZIP of the finished program</summary>
+              <CopyCommand v-if="buildCommand" :command="buildCommand + '\nzip site.zip api'" />
+              <small v-else>Not connected yet</small>
+            </details>
             <details v-if="node"><summary>Make a ZIP of the finished build</summary>
               <p>Inside the finished build folder, include the start file and production packages.</p>
               <code>zip -qr ../release.zip . -x ".git/*" ".env*" ".npmrc"</code>
@@ -457,7 +471,7 @@ async function submit(event) {
             <UInput variant="none" class="controlField" v-model="f.packageGroups" :disabled="!!project.locked" />
             <small>Extras or groups from your project, separated by commas.</small>
           </label>
-          <WritableFolders :runtime="f.type===6 ? kind : undefined" v-if="project && container" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
+          <WritableFolders :runtime="[1,6].includes(f.type) ? kind : undefined" v-if="project && container" :start="entry" :model="project" :model-value="f.folders" :root="f.root" :known="project.result?.folders" @update:model-value="f.customFolders=true;f.folders=$event"/>
           <template v-if="chooseDatabase && f.database">
             <label>Database name<UInput class="controlField" variant="none" v-model="f.databaseName" placeholder="Generate automatically" autocomplete="off" autocapitalize="off" /></label>
             <small>Optional. Use up to 31 lowercase letters, digits or underscores, starting with a letter.</small>
@@ -558,7 +572,8 @@ async function submit(event) {
           </div>
           <div v-if="container">
             <dt>Runtime</dt>
-            <dd>{{ kind }} {{ !project&&(flow.connected||[0,5,6].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
+            <dd v-if="f.type===1">Go {{project ? goVersion : '· set by the image'}}</dd>
+            <dd v-else>{{ kind }} {{ !project&&(flow.connected||[0,5,6].includes(f.type)&&f.source==='image') ? '· set by the image' : f.version }}</dd>
           </div>
           <div v-if="f.type===2"><dt>Public folder</dt><dd>{{f.root || "Choose a folder"}}</dd></div>
           <div v-if="program && project"><dt>Start command</dt><dd>{{ f.startCommand || "Required" }}</dd></div>

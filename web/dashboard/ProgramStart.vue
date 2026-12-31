@@ -1,4 +1,5 @@
 <script setup>
+import { selectedProgram } from './programs.js'
 import { computed } from 'vue'
 const props = defineProps({ program: Object, modelValue: String, result: Object, image: Boolean, disabled: Boolean })
 defineEmits(['update:modelValue'])
@@ -7,6 +8,14 @@ const suggestion = computed(() => props.program.suggest(props.result))
 </script>
 <template>
   <div class="taskField">
+    <label v-if="program.built && !image && result?.programs?.length > 1">Program
+      <select class="taskInput" aria-label="Program" :disabled="disabled"
+        :value="selectedProgram(modelValue,result)?.path || ''"
+        @change="$emit('update:modelValue', './' + $event.target.value)">
+        <option disabled value="">—</option>
+        <option v-for="p in result.programs" :key="p.path" :value="p.path">{{p.path}}</option>
+      </select>
+    </label>
     <label>Start command
       <UInput variant="none" class="controlField" :model-value="image ? '' : modelValue"
         :placeholder="image ? 'Set by the image' : program.placeholder" :disabled="image || disabled"

@@ -24,7 +24,38 @@ function pythonCommand(text = '', result) {
   return ''
 }
 
+export function goBuildCommand(arch) {
+  if (!['amd64','arm64'].includes(arch)) return ''
+  return 'CGO_ENABLED=0 GOOS=linux GOARCH=' + arch + ' go build -trimpath -o api ./cmd/api'
+}
+
+export function selectedProgram(text, result) {
+  const path = words(text || '')?.[0]?.replace(/^(?:\.\/|\/app\/)/, '')
+  return result?.programs?.find(p => p.path === path)
+}
+
+function goCommand(text = '', result) {
+  const example = 'Write the program itself, for example ./api.'
+  if (!text.trim()) return 'Enter a start command.'
+  const problem = lineError({text})
+  if (problem) return problem
+  const [program] = words(text)
+  if (!/^(?:\.\/|\/app\/)/.test(program) || program.split('/').includes('..') ||
+      /[;&|<>$`]/.test(text.replace(/\\.|'[^']*'|"(?:\\.|[^"\\])*"/g, ''))) return example
+  if (result?.programs && !selectedProgram(text,result)) return 'The start command names a file that is not in the build.'
+  return ''
+}
+
 const programs = {
+  1: {
+    name: 'Go', placeholder: './api', example: './api migrate', built: true,
+    help: 'One program and its arguments. No shell.',
+    commandHint: 'Run the program directly, for example ./api migrate.',
+    hint: 'Keelstead sets PORT and HOST. Change the port in Settings.',
+    createHint: 'Keelstead sets PORT and HOST. Change the port with Container port in Advanced settings.',
+    managed: ['PORT','HOST'], validate: goCommand, suggest: result => result?.suggestions?.startCommand,
+    entry: (text, result) => result?.programs?.map(p => p.path) || []
+  },
   5: {
     name: 'Node.js', placeholder: 'node server.js', example: 'node dist/migrate.js',
     help: 'One program and its arguments. No shell, npm or npx.',

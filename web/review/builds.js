@@ -1,3 +1,4 @@
+import { goBuildCommand } from '../dashboard/programs.js'
 // Review only. File names choose a fixture. No ZIP contents leave the browser.
 export function nodeBuild(file = '', warnings) {
   if (/missing-packages/i.test(file)) return {error:{code:'packages_missing'}}
@@ -80,5 +81,26 @@ export function pythonBuild(form, commit, warnings, site, same) {
     suggestions:{version, startCommand, folders, pythonPath:/src/i.test(name) ? '/app/src' : '',
       fileCommands:django ? [{text:'python manage.py collectstatic --noinput',limit:5}] : [],
       migration:django ? 'python manage.py migrate --noinput' : ''}
+  }}
+}
+
+
+export function goBuild(file, arch) {
+  const invalid = /macos|wrong-platform/i.test(file) ? 'macOS' : /windows/i.test(file) ? 'Windows'
+    : /other-cpu/i.test(file) ? (arch === 'arm64' ? 'Linux AMD64' : 'Linux ARM64') : ''
+  if (invalid) return {error:{code:'wrong_platform',program:'api',platform:invalid,command:goBuildCommand(arch)}}
+  if (/empty|no-program/i.test(file)) return {error:{code:'program_missing'}}
+  if (/libc/i.test(file)) return {error:{code:'libc_missing',program:'api'}}
+  const old = /old/i.test(file)
+  const programs = [{
+    path:'api', arch, mainPackage:'./cmd/api',
+    version:/rust|not-go/i.test(file) ? '' : old ? '1.25.1' : /update/i.test(file) ? '1.27.6' : '1.27.5',
+    unsupported:old ? '1.25' : ''
+  }]
+  if (/multi/i.test(file)) programs.push({path:'bin/web',version:'1.26.12',arch,mainPackage:'./cmd/web'})
+  return {result:{
+    id:crypto.randomUUID(),file,count:17,bytes:18210000,programs,
+    directories:['.','bin','templates','public'], notices:{left_out:['.git','.env']},
+    suggestions:{startCommand:programs.length===1?'./api':'',folders:[]}
   }}
 }

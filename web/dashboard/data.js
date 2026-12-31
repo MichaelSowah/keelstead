@@ -77,7 +77,6 @@ export const types = [
 export const marks = ['layers', 'braces', 'triangle', 'box', 'feather', 'orbit', 'hexagon', 'binary']
 export const versions = {
   PHP: ['8.5', '8.4', '8.3', '8.2'],
-  Go: ['1.26', '1.25'],
   'Node.js': ['26', '24'],
   Python: ['3.15', '3.14', '3.13']
 }

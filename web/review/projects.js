@@ -1,5 +1,5 @@
-import { programFor } from '../dashboard/programs.js'
-import { nodeBuild, pythonBuild, staticBuild } from './builds.js'
+import { programFor, selectedProgram } from '../dashboard/programs.js'
+import { goBuild, nodeBuild, pythonBuild, staticBuild } from './builds.js'
 import { versions as engines } from '../dashboard/data.js'
 import {directories} from './directory.js'
 import { reactive } from 'vue'
@@ -146,7 +146,7 @@ export function preparation(s, form, site, same = false) {
       m.step = 0
       timer = setInterval(() => {
         if (fileIdentity(form) !== id) return m.reset()
-        if (++m.step < 3) return
+        if (++m.step < (form.type===1 ? 2 : 3)) return
         clearInterval(timer)
         m.busy = false
         const owner = ownerOf(form.repository),
@@ -154,6 +154,13 @@ export function preparation(s, form, site, same = false) {
         if (code) {
           m.error = refusal(code, owner)
           s.projects.failure = ''
+          return
+        }
+        if (form.type===1) {
+          const answer = goBuild(form.file,s.flow.arch)
+          if (site && answer.result && !selectedProgram(form.startCommand,answer.result))
+            form.startCommand = answer.result.suggestions.startCommand
+          Object.assign(m,answer)
           return
         }
         if ((site?.type ?? form.type) === 5) {
@@ -259,7 +266,7 @@ function folders(a) {
   return state
 }
 export function initProject(a, s) {
-  if ((!a.php && ![2,5,6].includes(a.type)) || a.project || !['files', 'git'].includes(a.sourceKind)) return
+  if ((!a.php && ![1,2,5,6].includes(a.type)) || a.project || !['files', 'git'].includes(a.sourceKind)) return
   const form = a.initialSource || {
     type:a.type,
     source: a.sourceKind,
@@ -309,7 +316,8 @@ export function initProject(a, s) {
   if (a.id === 101) a.newerImage = { from: '8.4.9', to: '8.4.10' }
   a.ops.commands.fileCommands = a.initialCommands?.fileCommands || (a.php?[discover()]:[])
   if(programFor(a.type)) {
-    a.newerImage={from:a.version+'.0',to:a.version+'.1'}
+    if (a.type===1) a.releases[0].programs=a.project.programs
+    else a.newerImage={from:a.version+'.0',to:a.version+'.1'}
     a.releases[0].startCommand=a.project.startCommand
     if(a.type===6) Object.assign(a.releases[0],{modules:a.project.modules,packageList:a.project.packageList})
     a.ops.start={
@@ -318,6 +326,7 @@ export function initProject(a, s) {
         const wrong=password==='wrong'
         pending(this,()=>{
           if(wrong) return this.error='The password is not correct.'
+          if(a.type===1) a.version=selectedProgram(startCommand,a.project)?.version || ''
           a.project.startCommand=startCommand
           s.projects.activateStart(a)
           this.done='The new version is online.'

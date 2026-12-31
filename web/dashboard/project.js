@@ -62,6 +62,7 @@ export function startWarning(result, { source, root }) {
         (source === 'git' ? 'Check Project folder and Public folder.' : 'Check Public folder and your ZIP.')
 }
 export const folderErrors = {
+  program_protected: 'Keep programs outside writable folders.',
   node_protected: 'Keep node_modules and the start file outside writable folders.',
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
@@ -101,7 +102,8 @@ export const folderRefusal = (code) => (Object.hasOwn(folderCodes, code) ? folde
 export function folderProblem(r, rows, root, known, start) {
   const p = r.path
   if (!safePath(p) || p.split('/')[0] === 'vendor') return 'not_in_project'
-  if (start != null && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
+  if (Array.isArray(start) && start.some(file => file === p || file.startsWith(p + '/'))) return 'program_protected'
+  if (typeof start === 'string' && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
   if (p === root || root?.startsWith(p + '/')) return 'web_root'
   if (rows.some((v) => v !== r && (v.path === p || v.path.startsWith(p + '/') || p.startsWith(v.path + '/'))))
     return 'overlaps'
@@ -161,6 +163,9 @@ function packageNames({ packages = [], total = 0 }) {
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
 export function fileRefusal(e = {}) {
+  if (e.code === 'wrong_platform' && e.program) return e.program + ' was built for ' + e.platform + '. Build it for your server:'
+  if (e.code === 'program_missing') return 'There is no program in the ZIP. Build it first.'
+  if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'
   if (e.code === 'package_list_missing') return 'There is no list of packages. Add uv.lock, pylock.toml or requirements.txt.'
   if (e.code === 'wheel_missing') return 'These packages have no finished file for this server:'
   if (e.code === 'python_required') return 'This project needs Python ' + e.version + ' or newer.'
