@@ -169,8 +169,8 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 |---|---|---|
 | **[v0.5.1 · Node.js](milestones/v0.5.1.md)** · Released | Add site, databases, variables, domains, routing, cron jobs, workers, files, protection, logs, cache and **Set up CI** | Node.js versions and start command. The build happens in CI or on your computer. |
 | **[v0.5.2 · Static](milestones/v0.5.2.md)** · Released | Add site, ZIP upload of the finished build, **Set up CI**, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
-| **v0.6.1 · Python** | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
-| **v0.6.2 · Go** | Everything in Node.js | A finished program or image from CI or your computer, with its start command. |
+| **v0.6.1 · Python** · [Plan proposed](milestones/v0.6.1-plan.md) | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
+| **v0.6.2 · Go** · [Plan proposed](milestones/v0.6.2-plan.md) | Everything in Node.js | A finished program or image from CI or your computer, with its start command. |
 | **v0.7.1 · WordPress** | All of PHP, including MySQL | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
 | **v0.7.2 · Docker and reverse proxy** | All container features for Docker. Domains, routing, protection and logs for a proxy. | Edit the image for Docker. Edit the upstream, pinned address and health path for a proxy. |
 
