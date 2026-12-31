@@ -15,7 +15,7 @@ import { typeIndex } from '../../dashboard/data.js'
 import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
 import { errors } from './refusals.js'
-import { codeLabel, validCode } from '../files'
+import { codeRows } from '../files'
 import { retireText } from '../keptFiles'
 import { folderCopy } from './folderCopy.js'
 import { refusedAccess } from './image.js'
@@ -76,7 +76,8 @@ const folderLock = computed(() => !saved.value ? 'Could not read the folder. Thi
     : !stage && site.rev ? 'Production keeps this folder. Change it on staging, then promote it.' : '')
 const folderError = computed(() => places && !folderLock.value ? folderProblem(folder.value) : '')
 // The same goes for the port and health path. A proxy has only the path.
-const serves = action === 'launch'
+const still = site.type === 2
+const serves = action === 'launch' && !still
 // The first staging release has no choice here. It repeats production.
 const serving = ref(stage && !site.rev ? {} : { ...model.serving })
 const servingError = computed(() => servingChoice(serving.value).error)
@@ -152,12 +153,12 @@ const advice = {
   'stage-seed': 'Copy production database rows using the approved mask. Review the copy for sensitive data before deploying. Uploads stay empty.',
   'approve-repository': 'This repository is permanent for this site. To correct a mistake, delete the site using the CLI and register it again.',
   'approve-origin': 'Approve only this destination and pinned address. A changed pin can prevent rollback to an older release. The live route stays unchanged.',
-  launch: site.container ? 'The private container can use this site’s database, uploads and credentials. Traffic stays on the current release.' : 'Keelstead will check the pinned upstream without moving traffic.',
+  launch: still ? 'Keelstead checks these files in private. The staging copy keeps its current version.' : site.container ? 'The private container can use this site’s database, uploads and credentials. Traffic stays on the current release.' : 'Keelstead will check the pinned upstream without moving traffic.',
   discard: 'Remove this private candidate. Traffic and release history stay unchanged.',
   activate: site.rev ? 'Traffic will move to this release. Keelstead drains workers and the scheduler before switching.' : 'The first activation adds this hostname and reloads Caddy. Connections may briefly drop.',
   memory: 'Save the desired limit. Restart or deploy separately to apply it.',
-  stop: 'Visitors will receive HTTP 503. Workers and the scheduler will stop.',
-  start: 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
+  stop: 'Visitors will receive HTTP 503.' + (still ? '' : ' Workers and the scheduler will stop.'),
+  start: still ? 'Visitors get the site again.' : 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
   restart: 'The site stays online. Keelstead starts a new copy from the server’s own image, applies saved settings and switches after its health check.'
 }
 const input = computed(() => {
@@ -176,7 +177,7 @@ const input = computed(() => {
     case 'discard': return { candidateId: candidate.id }
     case 'root': return { folder: model.folder || null }
     case 'copy-uploads': return model.path ? { path: model.path } : {}
-    case 'launch': return given ? { preparedId: given.id, ...servingChoice(serving.value).values } : site.container ? { digest: value.value.trim(),
+    case 'launch': return given && still ? { preparedId: given.id, folder: given.folder, spa: given.spa } : given ? { preparedId: given.id, ...servingChoice(serving.value).values } : site.container ? { digest: value.value.trim(),
       ...(places && !folderLock.value && folder.value !== saved.value.active && { folder: folder.value || null }), ...servingChoice(serving.value).values }
       : { origin: value.value, ...servingChoice(serving.value).values }
     case 'approve-origin': return { origin: value.value.trim() }
@@ -198,8 +199,6 @@ const invalidRuntime=computed(()=>{
 })
 const copied = computed(() => copying && model.path ? folderCopy(review.value?.copy, model.path) : null)
 const placed = computed(() => review.value ? folderReview(review.value, type, verb, stage) : { facts: [], warnings: [] })
-// Versions from files have the same image, so its digest cannot tell them apart.
-const versions = (p, image) => validCode(p.targetCode) ? [['Current files', validCode(p.currentCode) && codeLabel(p.currentCode)], ['New files', codeLabel(p.targetCode)]] : [[image, p.release]]
 // A promotion always says what PHP needs. Other changes only if there is news.
 const php = computed(() => {
   const x = phpPlan(review.value?.php, site.ops?.php)
@@ -220,9 +219,9 @@ const facts = computed(() => {
     ['Free network addresses',p.headroom!=null && String(p.headroom)]
   ].filter(([,v])=>v)
   if (promotion) return [['Checked (UTC)', p.checkedAt], ['From staging', p.stageDomain + ' · r' + p.stageRevision],
-    ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ...versions(p, 'Release'),
-    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',migrating.value?'The saved migration runs':'No pending migrations'],
-    ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings','r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
+    ['To production', site.name + ' · r' + p.revision], ['Visibility', p.visibility], ...codeRows(p, 'Release'),
+    ['Runtime',p.runtime],['Upstream',p.origin],['Pinned address',p.address],...placed.value.facts,...servingChanges(p.running,p.next),['Schema',site.container && (migrating.value?'The saved migration runs':'No pending migrations')],
+    ['Only in staging',p.onlyStage?.join(', ')],['Only in production',p.onlyProduction?.join(', ')],['Production settings',site.container && 'r'+p.config], ['Memory',site.container ? p.memoryMiB+' MiB' : ''],
     ['Worker drain',site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']].filter(([,v])=>v)
   if (copying || policy) return [['Production',p.stageDomain],['Private copy',p.domain],['Baseline',p.baselineId],['Staging revision','r'+p.revision],...(copying ? [['Production revision','r'+p.stageRevision],...(model.path ? copied.value.facts : [['Maximum','1 GiB · 10,000 entries · 30 minutes']])] : [['Retirement',manual?'Manual':verb.slice(13)+' days after acceptance'], ...(!manual && p.ifAcceptedNow ? [['If accepted now',new Date(p.ifAcceptedNow*1000).toISOString().replace('T',' ').replace('.000Z',' UTC')]] : []), ['Data','Retained until permanent removal']])]
   if (retiring) return [['Environment ID',site.id],
@@ -235,7 +234,7 @@ const facts = computed(() => {
     ['Environment', (stage ? 'Staging · r' : 'Production · r') + p.revision],
     ['Visibility', p.visibility === 'public' ? 'Public internet' : p.visibility === 'local' ? 'Local only' : 'Not published'],
     ['Candidate', p.candidateId], ['Repository', p.repository], ['Destination', p.origin], ['Previous pin', p.previousAddress],
-    ['Pinned address', p.address], ...versions(p, 'Digest'), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
+    ['Pinned address', p.address], ...codeRows(p, 'Digest'), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']
@@ -361,6 +360,7 @@ onMounted(async () => {
   if (model.promoting && chooseOrigin) { value.value = site.stage.upstream; return submit() }
   if (!editable) return submit()
   if (!chooseOrigin && !['launch', 'approve-repository'].includes(action)) return
+  if (still && given) return (sourcesReady.value = true)
   busy.value = true
   try {
     const [sources, settings] = await Promise.all([readSources(site.id, signal),
@@ -423,7 +423,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <small v-if="places" id="folderNote" :class="{ red: folderError }" aria-live="polite">{{ busy ? 'Reading the current folder…' : folderError || folderLock ||
           (type === 'php' ? 'Where files are served from, such as public.' : 'Where the application starts, such as web.') + ' Leave it empty for the image’s own folder.' }}</small>
       <small v-else-if="action === 'launch' && site.container && (!stage || !site.rev)">The first staging release repeats production, including its folder.</small>
-      <label v-if="chooseOrigin || action === 'launch' && !site.container">Approved origin
+      <label v-if="chooseOrigin || action === 'launch' && !site.container && !still">Approved origin
         <USelect v-model="value" aria-label="Approved origin" class="ksSelect" :items="origins" placeholder="Choose origin" :ui="{content:'ksChoices'}" />
         <small v-if="truncated" role="status">Only the first 25 approved origins are shown. Use the CLI if yours is missing.</small>
       </label>

@@ -104,8 +104,8 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 			return p, e
 		}
 		defer d.Close()
-		p.Memory = 256
-		if d.CheckNewBridges(ctx, 1) != nil || processCapacity(ctx, db, d, s, 256) != nil {
+		p.Memory = s.CopyMemory()
+		if d.CheckNewBridges(ctx, 1) != nil || processCapacity(ctx, db, d, s, p.Memory) != nil {
 			return p, agent.Refusal("capacity")
 		}
 	}
@@ -223,6 +223,16 @@ func samePair(a, b *agent.Pair) bool {
 	return planHash(x) == planHash(y)
 }
 
+// startChange compares what two versions start. The same command starts another
+// file in another folder.
+func startChange(now, next site.Candidate) *management.StartChange {
+	current, then := now.Tree.StartLine(), next.Tree.StartLine()
+	if a, b := now.WorkDir(), next.WorkDir(); a != b && current != "" && then != "" {
+		current, then = current+" in "+a, then+" in "+b
+	}
+	return management.NewStart(current, then)
+}
+
 func promotionPair(ctx context.Context, db *inventory.Store, prod site.Site) (site.Site, *agent.Pair, error) {
 	stage, from, ok, e := db.StagingCopy(ctx, prod)
 	if e != nil || !ok || stage.ApplicationID != prod.ID || stage.ServerID != prod.ServerID || stage.Recovery || stage.BaselineID == "" {
@@ -273,6 +283,8 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		if e = plan.Files.review(&p); e != nil {
 			return p, e
 		}
+		// Whoever tried the command in staging gave the password for it.
+		p.StartChange = startChange(prod.Active, plan.Target)
 	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()
@@ -323,8 +335,14 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 	p.Runtime = a.Runtime
 	p.StageDomain, p.StageRevision, p.Baseline, p.Release = st.Domain, st.Revision, st.BaselineID, releaseDigest(plan.Target)
 	p.CurrentCode, p.TargetCode = m.codeOf(prod.Active), m.codeOf(plan.Target)
+	if prod.Type == "static" {
+		p.CurrentStatic, p.Static = staticAnswers(prod, prod.Active), staticAnswers(prod, plan.Target)
+	}
 	p.InternalConfirmation = plan.Confirmation
 	if e = m.reviewFolder(&p, db, prod, st, plan.Target); e != nil {
+		return p, e
+	}
+	if e = losesFiles(ctx, db, prod, plan.Target, &p); e != nil {
 		return p, e
 	}
 	at := st.Active

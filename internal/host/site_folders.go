@@ -64,7 +64,7 @@ func (m SiteManager) checkFolders(s site.Site, list []inventory.SiteFolder) (row
 		}
 		folders = append(folders, f.Folder)
 	}
-	if err = site.ValidFolders(folders, s.Active.Folder); err != nil {
+	if err = s.Active.TakesFolders(folders); err != nil {
 		return nil, err
 	}
 	files, err := m.activeFiles(s)
@@ -102,8 +102,9 @@ func folderRows(s site.Site, files tree.List, list []inventory.SiteFolder) []man
 		if s.Active.FromFiles() {
 			// An address that cannot be protected is public too. The next start
 			// refuses it.
-			addresses, err := files.Visitors(s.Active.Folder, []string{f.Path})
-			row.Public = err != nil || len(addresses) > 0 || strings.HasPrefix(f.Path, s.Active.Folder+"/") || s.Active.Folder == "."
+			root := s.Active.Served()
+			addresses, err := files.Visitors(root, []string{f.Path})
+			row.Public = err != nil || len(addresses) > 0 || strings.HasPrefix(f.Path, root+"/") || root == "."
 		}
 		rows = append(rows, row)
 	}
@@ -370,7 +371,7 @@ func (m SiteManager) ManagementFolders(ctx context.Context, id string) (out mana
 				return e
 			}
 			out.Reason, e = string(code), nil
-			if code == site.FilesUpgrade {
+			if code == site.FilesUpgrade || code == site.NodeUpgrade {
 				out.Upgrade, e = db.NextStep()
 			}
 			return e

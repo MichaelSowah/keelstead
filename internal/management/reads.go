@@ -491,7 +491,7 @@ var AuditEvents = map[string]bool{
 	"source-save.accepted": true, "source-save.transition": true,
 	"disk.create": true, "disk.rename": true, "disk.mode": true, "disk.move": true, "disk.copy": true, "disk.compress": true,
 	"disk.extract": true, "disk.trash": true, "disk.restore": true, "disk.delete": true, "disk.empty": true, "disk.upload": true,
-	"disk.open": true, "disk.download": true,
+	"disk.open": true, "disk.download": true, "disk.edit": true, "disk.reset": true,
 	"files.upload": true, "files.check": true, "files.stop": true, "files.cancel": true, "files.php": true,
 	"domain-add.accepted": true, "domain-add.transition": true,
 	"domain-edit.accepted": true, "domain-edit.transition": true,
@@ -601,7 +601,7 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs, the runtimes its sites use and
-// the PHP versions for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// the versions of PHP and Node.js for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
 // or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
@@ -609,6 +609,7 @@ type ServiceList struct {
 	Services        []Service        `json:"services"`
 	Runtimes        []RuntimeUse     `json:"runtimes"`
 	PHPVersions     []PHPImage       `json:"phpVersions"`
+	NodeVersions    []PHPImage       `json:"nodeVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
 }
 

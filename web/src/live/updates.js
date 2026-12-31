@@ -7,6 +7,8 @@ import { Failure, request, validID, validSummary } from '../api'
 import { finished } from '../backups'
 import { readSources } from '../deployments'
 import { pending } from '../presentation'
+import { removedVersions } from '../files'
+import { publicFolder, removingVersions } from '../../dashboard/staticSite.js'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
 import { leftCheck } from './leftChecks'
@@ -220,25 +222,34 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const flight = new AbortController()
     cleanup(() => flight.abort())
     if (job) return progressPage(job, site, flight.signal)
-    if (!site.container || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
+    if (!site.container && site.type !== 2 || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
     if (flow.plan?.a.id === site.id) { flow.plan.a = site; return }
     // Only the server knows whether this site runs files or an image.
     if (source()?.loading) return
     flow.problem = source()?.unread ? 'Could not read the source of this site. Refresh to try again.' : ''
     if (flow.problem) return
-    const { release, left } = wanted?.site === site.id ? wanted : {}
+    if (site.type === 2 && !site.project) return go('Deployments', site)
+    const asked = wanted?.site === site.id ? wanted : undefined
+    const { release, working, left = release || working ? null : leftCheck(site.id) } = asked || {}
     wanted = undefined
     dropPlan()
     flow.plan = {
-      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', version: '', title: 'Release r' + (site.rev + 1),
+      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', title: 'Release r' + (site.rev + 1),
       migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
       // Undefined until the server says which commands are saved.
       commands: undefined, approved: false, canSave: false, set: 0, commandNote: 'Reading the saved commands…', reading: true,
+      // For files the one that was chosen, and until then that of their check.
+      get version() { return this.project ? this.project.wanted || this.project.form.version : '' },
+      set version(v) { if (this.project) this.project.wanted = v },
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
-    if (site.project) prepare(plan, release, left || (release ? null : leftCheck(site.id)))
-    void savedCommands(plan, flight.signal)
+    if (site.project) prepare(plan, release, working,
+      // Deploy asks for new files. Only a reload goes on with the check of the edited ones.
+      asked && left?.form.source === 'working' && left !== asked.left ? null : left)
+    // Nothing runs for a static site, so it has no commands.
+    if (site.type === 2) Object.assign(plan, { reading: false, commandNote: '' })
+    else void savedCommands(plan, flight.signal)
     if (site.project) return
     try {
       const sources = await readSources(site.id, flight.signal)
@@ -250,17 +261,16 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       c.lookupFailure(e)
     }
   }, { immediate: true })
-  function prepare(plan, release, left) {
+  function prepare(plan, release, working, left) {
     const { a } = plan
     const { serving, backup, set, omit } = left?.form || {}
     if (serving && typeof serving === 'object') plan.serving = serving
     if (typeof backup === 'boolean') plan.backup = backup
     // The same set of commands with the same choice. Another one is shown anew.
     plan.omitted = Array.isArray(omit) ? { set, omit } : null
-    plan.project = updateFiles(c, a, { release, left, secret: s.projects.secret, kept: () => ({ serving: plan.serving, backup: plan.backup,
+    plan.project = updateFiles(c, a, { release, working, left, secret: s.projects.secret, current: () => plan.a.project.startCommand, kept: () => ({ serving: plan.serving, backup: plan.backup,
       ...(plan.commands ? { set: plan.set, omit: omitted(plan.commands) } : plan.omitted) }) })
     plan.project.addVariables = (names) => s.projects.addVariables(a, names)
-    plan.version = plan.project.form.version
     void s.projects.load()
   }
   const omitted = (commands) => (commands || []).filter((x) => !x.include && !x.fileCommand).map((x) => x.position)
@@ -313,11 +323,40 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     if (found.repository === plan.repository) return found.digest
     plan.error = 'This site only runs images from ' + plan.repository + '.'
   }
-  // Try in staging, for an image. It sends nothing: the review of the staging
-  // copy does. The files of a site come with their own check.
+  // A version and a start command belong to the check of the files. If one of
+  // them changed since, the same files are checked again first. Only then is
+  // there anything to wait for: a second click must find the first one busy.
+  async function fits(plan) {
+    if (plan.project.gone()) return void (plan.error = 'Choose the ZIP again to use another start command or version.')
+    flow.busy = true
+    try { await plan.project.check() } finally { flow.busy = false }
+    return flow.plan === plan && !!plan.project.result
+  }
+  // The folder and the choice of a static site, which are part of its version.
+  const still = ({ a, project }) => {
+    const found = a.type === 2 && publicFolder(project.form, project.result)
+    return found ? { folder: found.path, spa: !!project.form.spa } : null
+  }
+  // Versions whose files go. The page counts from the history it has read. The
+  // server knows more, and what it says is shown before anything is done.
+  function losesMore(plan, x) {
+    const rows = removedVersions(x), { digest } = publicFolder(plan.project.form, plan.project.result)
+    const shown = plan.removes?.digest === digest ? plan.removes.rows : removingVersions(plan.a.releases, digest)
+    if (rows.every((r) => shown.some((v) => v.rev === r.rev))) return false
+    plan.removes = { digest, rows: rows.map((r) => plan.a.releases.find((v) => v.rev === r.rev) || r) }
+    return true
+  }
+  // Try in staging, for an image or a build of Node.js. It sends nothing: the
+  // review of the staging copy does. Other files come with their own check.
   async function stage() {
     const plan = flow.plan
-    if (!plan || plan.project || flow.busy) return
+    if (!plan || flow.busy) return
+    if (plan.project) {
+      if (!plan.project.result || plan.project.stale() && !await fits(plan)) return
+      const { id, commit, file, version } = plan.project.result, chosen = still(plan)
+      if (plan.a.type === 2 && !chosen) return
+      return s.projects.tryInStaging(plan.a, { prepared: id, commit, file, version, type: plan.a.type, ...chosen }, plan.serving)
+    }
     const { digest, image, error } = releaseDigest(plan.source, plan.repository)
     plan.error = error || servingChoice(plan.serving).error || ''
     if (plan.error) return
@@ -338,9 +377,11 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   async function deploy({ password: entered } = {}) {
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
+    if (plan.project && !plan.project.result) return (plan.error = 'Check the files first.')
+    if (!plan.retry && plan.project?.stale() && !await fits(plan)) return
     const listed = plan.commands
-    const files = plan.project?.result
-    if (plan.project && !files) return (plan.error = 'Check the files first.')
+    const files = plan.project?.result, chosen = files ? still(plan) : null
+    if (files && plan.a.type === 2 && !chosen) return (plan.error = 'Choose a public folder.')
     const { digest, image, error } = files ? {} : releaseDigest(plan.source, plan.repository)
     // The history names a version by its commit or ZIP.
     const label = files ? releaseLabel(files.commit?.message || files.file) : flow.full ? plan.title.trim() : ''
@@ -366,7 +407,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         if (plan.unread) return (plan.error = unread('saved commands'))
         if (plan.commands?.length) return (plan.error = 'The saved commands are listed now. Check them and try again.')
       }
-      if (files && !plan.retry && (plan.a.ops.folders.loading || plan.a.ops.folders.locked)) {
+      if (files && !chosen && !plan.retry && (plan.a.ops.folders.loading || plan.a.ops.folders.locked)) {
         const read = await readFolders(plan.a, flight.signal)
         if (flight.signal.aborted) return
         if (!read) return (plan.error = unread('writable folders'))
@@ -375,10 +416,16 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       if (image && !plan.retry && !(resolved = await imageNow(plan, image, flight.signal))) return
       const password = plan.password || entered || ''
       plan.password = ''
-      const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id } : { digest: resolved }), ...(label && { label }), ...serving.values,
+      const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id, ...chosen } : { digest: resolved }), ...(label && { label }), ...serving.values,
         ...((plan.backup || migrate) && { backup: true }), ...(migrate && { migrate: true }), ...(omit.length && { omit }) }, flight.signal, plan.retry, password,
         // Nothing runs that this form does not show.
         { check(x) {
+          if (chosen) {
+            if (x.project?.id !== files.id || x.targetCode?.publicFolder !== chosen.folder || x.static?.spa !== chosen.spa) return false
+            if (losesMore(plan, x)) throw new Failure(409, 'files_listed')
+            return true
+          }
+          if (files && !plan.project.starts(x.startChange)) return false
           const same = (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set)
           if (same && repeats(listed, x.commands || [])) throw new Failure(409, 'commands_finished')
           return same
@@ -398,9 +445,10 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       // only reason why a saved command needs the password again.
       if (e.code === 'review_required' && e.plan?.retryMigration) return (plan.retryMigration = true)
       if (e.code === 'commands_finished') return
+      if (e.code === 'files_listed') return (plan.error = 'The versions that lose their files are listed now. Check them and try again.')
       if (files && !plan.retry && ['prepared_changed', 'files_missing', 'writable_missing'].includes(e.code)) return plan.project.expire(e.code)
       if (e.code === 'stale_plan' && !plan.retry) {
-        const [, read] = await Promise.all([savedCommands(plan, flight.signal), !files || readFolders(plan.a, flight.signal), c.refresh()])
+        const [, read] = await Promise.all([chosen ? undefined : savedCommands(plan, flight.signal), !files || !!chosen || readFolders(plan.a, flight.signal), c.refresh()])
         if (flight.signal.aborted) return
         return (plan.error = plan.unread ? unread('saved commands') : !read ? unread('writable folders') : 'This site or its commands changed. Nothing was done. Check the form and try again.')
       }

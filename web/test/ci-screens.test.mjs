@@ -61,6 +61,20 @@ test('CI says why there is no workflow file', async () => {
   assert.match(html, /Save another branch for this site, or remove its repository/)
   assert.doesNotMatch(html, /Download</)
   assert.match(await setup({ workflowReason: 'project_folder', workflow: '' }), /name of the project folder/)
+  assert.match(await setup({ workflowReason: 'pack_names', workflow: '' }), /name of a file or folder/)
+  assert.match(await setup({ workflowReason: 'node_version', workflow: '' }), /version of Node\.js/)
+})
+test('the page of CI takes every path that the server writes, and refuses the rest', async () => {
+  const previewWorkflow = (paths) => 'PACK ' + paths.join(' + ')
+  const html = await setup({ kind: 'files', pack: ['.output/', 'pages/[id].js'], previewWorkflow })
+  assert.match(html, /PACK \.output\/ \+ pages\/\[id\]\.js/)
+  assert.doesNotMatch(html, /Enter a relative path/)
+  assert.match(await setup({ kind: 'files', pack: ['../x'], previewWorkflow }), /Enter a relative path/)
+  const many = (n) => setup({ kind: 'files', pack: Array.from({ length: n }, (_, i) => 'f' + i), previewWorkflow })
+  assert.match(await many(200), /PACK f0/)
+  const over = await many(201)
+  assert.match(over, /up to 200 paths/)
+  assert.doesNotMatch(over, /PACK f0/)
 })
 test('the switch of CI names what cannot be undone, and a copy without a backup', async () => {
   assert.match(await setup(), /A migration of a MySQL database cannot be undone/)
@@ -117,4 +131,10 @@ test('Deployments shows a push that CI sent and that never became a job, as its 
   // A job has its own place on this page, and a good push needs none.
   assert.doesNotMatch(await deployments({ last: { ...last, jobId: 'b' } }), /The deployment by CI stopped/)
   assert.doesNotMatch(await deployments({ last: { ...last, state: 'done' } }), /Deployed by CI/)
+})
+
+test('a static site says which files a push removes', async () => {
+  const text = 'After a push, only the two newest versions keep their files. You can no longer roll back to older ones.'
+  assert((await setup({ outputFolder: 'dist' })).includes(text))
+  assert(!(await setup({})).includes(text))
 })

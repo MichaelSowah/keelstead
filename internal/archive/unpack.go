@@ -31,6 +31,9 @@ type Options struct {
 	Folder string
 	// Writable are folders that must exist in the project.
 	Writable []string
+	// Modules keeps node_modules, which a finished build of Node.js needs. Other
+	// projects have it only to build with.
+	Modules bool
 	// Read names small files of the project that the caller wants to see.
 	Read []string
 	// Begin is called once, when every name and size is known and good and
@@ -80,7 +83,7 @@ func Unpack(ctx context.Context, c io.ReadWriteCloser, src io.Reader, o Options)
 	if o.Commit != "" && commit != o.Commit {
 		return res, refuse(OtherCommit, commit)
 	}
-	if res.Plan, err = plan(entries, o.Folder, o.Writable); err != nil {
+	if res.Plan, err = plan(entries, o); err != nil {
 		return res, err
 	}
 	sink, err := o.Begin(res.Plan)

@@ -60,12 +60,20 @@ const (
 const CIAddressChanged = "address_changed"
 
 // CIProjectFolder is why a site has no workflow file: the name of its project
-// folder has characters with a meaning in a shell.
+// folder, or of the public folder of a static site, has characters with a meaning in a shell.
 const CIProjectFolder = "project_folder"
 
 // CIBranchName is why a site has no workflow file: the name of its saved branch
 // has characters with a meaning in a workflow, and no other branch may deploy.
 const CIBranchName = "branch_name"
+
+// CIPackNames is why a Node.js site has no workflow file: what lies at the top
+// of its version has a name that a workflow cannot hold, or is far too much.
+const CIPackNames = "pack_names"
+
+// CINodeVersion is why a Node.js site has no workflow file: this release does not
+// know the complete image that builds for its version of Node.js.
+const CINodeVersion = "node_version"
 
 // CINoLine is why an old key that deployed before cannot do it now: its line is
 // no longer in root's file. It works again if the line comes back.
@@ -129,8 +137,11 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // build reads it. Repository is the same for a repository without environments.
 //
 // Branch is the one that CI deploys. Empty is the default branch of the
-// repository. WorkflowReason says why there is no workflow: project_folder, or
-// branch_name for this branch.
+// repository. WorkflowReason says why there is no workflow: project_folder,
+// branch_name for this branch, or pack_names. Pack is what the workflow of a
+// Node.js site sends, as its lines for PACK. OutputFolder is the folder that the
+// workflow of a static site sends: the public folder of the newest version that
+// did not come from CI.
 type CIAccess struct {
 	Kind           string    `json:"kind"`
 	Host           string    `json:"host"`
@@ -143,6 +154,8 @@ type CIAccess struct {
 	Environment    string    `json:"environment,omitempty"`
 	Repository     *CIForm   `json:"repository,omitempty"`
 	Branch         string    `json:"branch"`
+	Pack           []string  `json:"pack,omitempty"`
+	OutputFolder   string    `json:"outputFolder,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
 	// NoBackup is the sentence that belongs beside RunCommands of a staging copy.

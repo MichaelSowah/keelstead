@@ -699,3 +699,234 @@ test('an update without an answer goes out again with the same image', async (t)
   assert.deepEqual([x.server.sent.length, x.server.lookups.length], [2, 1])
   assert(x.server.updates.every((body) => body.digest === image))
 })
+
+// A Node.js site gets a finished build. Its version and start command belong to
+// the check, so another one is checked again before anything is deployed.
+async function nodeConsole(t) {
+  const x = await filesConsole(t, { type: 5, project: { source: 'files', repository: '', branch: '', projectFolder: '', version: '26', startCommand: 'node server.js' } })
+  x.build = (more) => (x.check = checked({ source: 'files', commit: undefined, fileName: 'api.zip', phpVersion: '', nodeVersion: '26', startCommand: 'node server.js', ...more }))
+  x.build()
+  const plan = await x.open()
+  plan.project.upload = { id: zipID, size: 30, sent: 30, state: 'done', error: '' }
+  plan.project.form.file = 'api.zip'
+  return { ...x, x, plan, m: plan.project, checks: () => x.asked.filter(([action]) => action === 'check').map(([, body]) => body) }
+}
+test('a build is checked with the version and command of its site', async (t) => {
+  const { x, plan, m, checks } = await nodeConsole(t)
+  assert.deepEqual([m.form.type, m.form.source, m.form.startCommand, plan.version], [5, 'files', 'node server.js', '26'])
+  assert.deepEqual(x.asked, [])
+  await m.check()
+  assert.deepEqual(checks(), [{ source: 'files', uploadId: zipID, nodeVersion: '26' }])
+  await x.update.deploy()
+  assert.deepEqual(x.server.updates[0], { preparedId: checkID, label: 'api.zip' })
+  assert.equal(checks().length, 1)
+})
+test('another command and version are checked with one click, then deployed', async (t) => {
+  const { x, plan, m, checks } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  plan.version = '24'
+  assert.equal(plan.version, '24')
+  x.build({ id: b, nodeVersion: '24', startCommand: 'node worker.js' })
+  x.review = { requires: ['password'], startChange: { current: 'node server.js', next: 'node worker.js' } }
+  await x.update.deploy({ password: 'typed' })
+  assert.equal(plan.error, '')
+  assert.deepEqual(checks()[1], { source: 'files', uploadId: zipID, nodeVersion: '24', startCommand: 'node worker.js' })
+  assert.equal(x.server.updates[0].preparedId, b)
+  assert.equal(x.server.reauth[0].password, 'typed')
+})
+test('a command that does not fit stops before anything is deployed, and stays in the form', async (t) => {
+  const { x, plan, m, checks } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ state: 'failed', refusal: { code: 'start_missing', entry: 'worker.js' } })
+  await x.update.deploy({ password: 'typed' })
+  assert.deepEqual([x.server.updates, m.error.code, m.form.startCommand, x.update.busy], [[], 'start_missing', 'node worker.js', false])
+  // Check files asks with what the form has now.
+  m.form.startCommand = 'node main.js'
+  plan.version = '24'
+  x.build({ nodeVersion: '24', startCommand: 'node main.js' })
+  await m.check()
+  assert.deepEqual(checks().at(-1), { source: 'files', uploadId: zipID, nodeVersion: '24', startCommand: 'node main.js' })
+})
+test('a review that would start something else is not sent', async (t) => {
+  const { x, plan, m } = await nodeConsole(t)
+  await m.check()
+  x.review = { requires: ['password'], startChange: { current: 'node server.js', next: 'node other.js' } }
+  await x.update.deploy()
+  assert.deepEqual(x.server.sent, [])
+  assert.match(plan.error, /changed\. Nothing was done/)
+})
+test('Try in staging checks another command first and takes that build', async (t) => {
+  const { x, plan, m } = await nodeConsole(t), tried = []
+  x.s.projects.tryInStaging = (site, files, serving) => tried.push([site.id, files, serving])
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ id: b, startCommand: 'node worker.js' })
+  await x.update.stage()
+  assert.deepEqual(tried, [[shop, { prepared: b, commit: null, file: 'api.zip', version: '26', type: 5 }, {}]])
+  assert.deepEqual([x.server.updates, x.update.busy], [[], false])
+})
+test('a build that was left comes back with its version and command', async (t) => {
+  const { x, plan, m } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  await nextTick()
+  const kept = JSON.parse(x.store.get('keelstead.files.' + shop))
+  assert.equal(kept.form.startCommand, 'node worker.js')
+  await x.visit('site')
+  await x.router.push({ hash: '' })
+  x.flow.open(x.site, 'Overview')
+  await until(() => x.router.currentRoute.value.hash === '#deploy-update', 'not opened')
+  await x.visit('update')
+  await until(() => x.update.plan?.project?.result, 'not found again')
+  assert.equal(x.update.plan.project.form.startCommand, 'node worker.js')
+  x.build({ id: b, startCommand: 'node worker.js' })
+  x.review = { requires: ['password'], startChange: { current: 'node server.js', next: 'node worker.js' } }
+  await x.update.deploy({ password: 'typed' })
+  assert.equal(x.server.updates[0].preparedId, b)
+})
+test('two quick clicks deploy or check once, for an image and for a build', async (t) => {
+  const image1 = await form(t)
+  image1.plan.source = 'ghcr.io/team/shop@' + image
+  await Promise.all([image1.update.deploy(), image1.update.deploy()])
+  assert.deepEqual([image1.server.updates.length, image1.server.sent.length], [2, 1])
+  const { x, m, checks } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ id: b, startCommand: 'node worker.js' })
+  x.review = { requires: ['password'], startChange: { current: 'node server.js', next: 'node worker.js' } }
+  await Promise.all([x.update.deploy({ password: 'typed' }), x.update.deploy({ password: 'typed' })])
+  assert.deepEqual([checks().length, x.server.sent.length], [2, 1])
+})
+
+test('a command that changed in Settings meanwhile is checked and deployed as the page shows it', async (t) => {
+  const { x, plan, m, checks } = await nodeConsole(t)
+  await m.check()
+  await nextTick()
+  await x.visit('site')
+  await x.router.push({ hash: '' })
+  x.site.project = { ...x.site.project, startCommand: 'node worker.js' }
+  x.flow.open(x.site, 'Overview')
+  await until(() => x.router.currentRoute.value.hash === '#deploy-update', 'not opened')
+  await x.visit('update')
+  await until(() => x.update.plan?.project?.result, 'not found again')
+  assert.equal(x.update.plan.project.form.startCommand, 'node server.js')
+  x.build({ id: b })
+  x.review = { requires: ['password'], startChange: { current: 'node worker.js', next: 'node server.js' } }
+  await x.update.deploy({ password: 'typed' })
+  assert.deepEqual(checks()[1], { source: 'files', uploadId: zipID, nodeVersion: '26', startCommand: 'node server.js' })
+  assert.equal(x.server.updates[0].preparedId, b)
+})
+test('a review without the change that the page shows is not sent', async (t) => {
+  const { x, plan, m } = await nodeConsole(t)
+  await m.check()
+  m.form.startCommand = 'node worker.js'
+  x.build({ id: b, startCommand: 'node worker.js' })
+  await x.update.deploy({ password: 'typed' })
+  assert.deepEqual(x.server.sent, [])
+  assert.match(plan.error, /changed\. Nothing was done/)
+})
+test('trying again with another command asks for the ZIP that the server no longer has', async (t) => {
+  const { x, m, checks } = await nodeConsole(t)
+  await m.check()
+  await x.update.deploy()
+  x.job(restart, 'update', 'failed', { resultCode: 'readiness_failed' })
+  await x.update.choose('again')
+  await until(() => x.update.plan?.project?.result, 'not found again')
+  const again = x.update.plan
+  again.project.form.startCommand = 'node worker.js'
+  for (const act of [() => x.update.deploy({ password: 'typed' }), () => x.update.stage()]) {
+    again.error = ''
+    await act()
+    assert.match(again.error, /Choose the ZIP again/)
+    assert.deepEqual([checks().length, x.server.sent.length, !!again.project.result, x.update.busy], [1, 1, true, false])
+  }
+  await again.project.check()
+  assert.deepEqual([checks().length, !!again.project.result], [1, true])
+  // The same command and version need no other check.
+  again.project.form.startCommand = 'node server.js'
+  await x.update.deploy()
+  assert.deepEqual([checks().length, x.server.sent.length], [1, 2])
+})
+
+// A static site: one folder of the files, and no commands or writable folders.
+const sum = (c) => c.repeat(64)
+async function staticConsole(t) {
+  const live = { rev: 7, title: 'Now', staticConfig: { digest: sum('a'), root: 'dist' } }, old = { rev: 6, title: 'Before', staticConfig: { digest: sum('b'), root: 'dist' } }
+  const x = await filesConsole(t, { source: 'files', type: 2, container: false, releases: [live, old], staticConfig: live.staticConfig,
+    project: { source: 'files', repository: '', branch: '', projectFolder: '', version: '' }, stored: { runtime: { static: { htmlFiles: ['index.html'], indexFile: 'index.html', spa: true, notFound: '' } } },
+    ops: { source: { loading: false, unread: false } } })
+  x.folder = (path, c, more) => ({ path, htmlFiles: ['index.html'], spa: false, digest: sum(c), ...more })
+  x.check = checked({ source: 'files', commit: undefined, fileName: 'docs.zip', phpVersion: '', publicFolders: [x.folder('dist', 'c'), x.folder('docs', 'd')] })
+  x.gone = [{ revision: 6, publishedAt: '', files: sum('b') }]
+  x.server.plan = (action, body) => ({ project: { id: body.preparedId }, targetCode: { publicFolder: body.folder }, static: { indexFile: 'index.html', spa: body.spa, notFound: '' }, removesFiles: x.gone, ...x.review })
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => { (x.read ||= []).push(url); return given(url) }
+  x.ready = async () => {
+    const plan = await x.open()
+    plan.project.form.file = 'docs.zip'
+    plan.project.upload = { id: zipID, size: 30, sent: 30, state: 'done', error: '' }
+    await plan.project.check()
+    await until(() => plan.project.result, 'no result')
+    return plan
+  }
+  return x
+}
+test('a static site deploys its folder with the choice that it has', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  assert.deepEqual(x.asked.filter(([a]) => a === 'check').map(([, body]) => body), [{ source: 'files', uploadId: zipID }])
+  assert.deepEqual([plan.project.form.root, plan.project.form.spa], ['dist', true])
+  await x.update.deploy()
+  assert.equal(plan.error, '')
+  assert.deepEqual(x.server.updates[0], { preparedId: checkID, folder: 'dist', spa: true, label: 'docs.zip' })
+  assert.deepEqual(x.server.sent.map(([a]) => a), ['update'])
+  assert(!x.read.some((url) => /\/(commands|folders)$/.test(url)), x.read.join(' '))
+})
+test('nothing is sent without a folder, or for another folder or choice than the page shows', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  plan.project.form.root = 'gone'
+  await x.update.deploy()
+  assert.equal(plan.error, 'Choose a public folder.')
+  plan.project.form.root = 'docs'
+  for (const review of [{ project: { id: zipID } }, { targetCode: { publicFolder: 'dist' } }, { static: { spa: false } }]) {
+    Object.assign(x, { review })
+    plan.error = ''
+    await x.update.deploy()
+    assert.match(plan.error, /Nothing was done/, JSON.stringify(review))
+  }
+  assert.deepEqual(x.server.sent, [])
+})
+test('versions that only the server knows of are listed before their files go', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  x.gone = [{ revision: 2, publishedAt: '', label: 'First', files: sum('e') }, ...x.gone]
+  await x.update.deploy()
+  assert.match(plan.error, /are listed now/)
+  assert.deepEqual([x.server.sent.length, plan.removes.rows.map((r) => r.rev), plan.removes.rows.map((r) => r.title)], [0, [2, 6], ['First', 'Before']])
+  plan.error = ''
+  await x.update.deploy()
+  assert.deepEqual([plan.error, x.server.sent.length], ['', 1])
+})
+test('Try in staging takes the folder and choice of a static site along', async (t) => {
+  const x = await staticConsole(t), tried = []
+  x.s.projects.tryInStaging = async (site, files) => tried.push([site.id, files])
+  const plan = await x.ready()
+  Object.assign(plan.project.form, { root: 'docs', spa: false })
+  await x.update.stage()
+  assert.deepEqual(tried.map(([id, f]) => [id, f.prepared, f.type, f.folder, f.spa]), [[shop, checkID, 2, 'docs', false]])
+  assert.deepEqual(x.server.sent, [])
+})
+test('a static update that was left comes back with its folder and choice', async (t) => {
+  const x = await staticConsole(t)
+  const plan = await x.ready()
+  Object.assign(plan.project.form, { root: 'docs', spa: false })
+  await x.visit('site')
+  const given = globalThis.fetch
+  globalThis.fetch = async (url) => url.includes('/files/uploads/') ? Response.json({ id: zipID, name: 'docs.zip', size: 30, sent: 30, state: 'done', pieceSize: 30, next: 1, expiresAt: '2026-12-29T10:00:00Z' }) : given(url)
+  const again = await x.open()
+  await until(() => again.project.result, 'not found again')
+  assert.deepEqual([again.project.form.root, again.project.form.spa], ['docs', false])
+})

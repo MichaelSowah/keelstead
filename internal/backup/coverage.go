@@ -113,7 +113,7 @@ func (c *CoverageV1) project(m *Manifest, entries []Entry) error {
 			}
 		}
 		for _, r := range e.Revisions {
-			if digest := s.Bundle(r.Release); digest != "" {
+			if digest := s.Bundle(r.Release); digest != "" && !e.WithoutFiles(digest) {
 				if _, ok := slices.BinarySearch(t.Static, digest); !ok {
 					return bad
 				}

@@ -2140,6 +2140,10 @@ button.siteRow:hover {
 .path .treeToggle {
   display: none;
 }
+/* The words keep their room, and the buttons go below them on a phone. */
+.workingCopy > .grow {
+  flex: 1 1 260px;
+}
 .explorer .btn,
 .explorer .primary,
 .explorer .find {

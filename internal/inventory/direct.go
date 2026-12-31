@@ -150,9 +150,9 @@ func validArtifact(item site.Site, c site.Candidate) bool {
 	}
 	switch item.Type {
 	case "static":
-		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{})
+		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{}) && staticChoice(item, c) == nil
 	case "proxy":
-		return c.IndexHash == "" && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.As(c).Health)
+		return c.IndexHash == "" && !c.Static.Chosen() && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.As(c).Health)
 	}
 	return false
 }
@@ -165,11 +165,17 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 	if err = s.loadServing(item, c); err != nil {
 		return err
 	}
+	c.ReleaseID = c.Digest
+	if err = s.loadFolder(item, c); err != nil {
+		return err
+	}
+	if err = s.loadStatic(item, c); err != nil {
+		return err
+	}
 	if !validArtifact(item, *c) {
 		return errors.New("invalid route artifact")
 	}
-	c.ReleaseID = c.Digest
-	return s.loadFolder(item, c)
+	return s.loadDetails(c)
 }
 
 // A snapshot or probe completes before any route is touched. Publish the
@@ -178,12 +184,35 @@ func (s *Store) StageArtifact(item site.Site, c site.Candidate) (site.Candidate,
 	return s.stageArtifact(item, c, "", nil)
 }
 
+// StagePushed is the same for files that a key of CI sent.
+func (s *Store) StagePushed(item site.Site, c site.Candidate, actor, mode string) (site.Candidate, error) {
+	if actor == "" || item.Type != "static" {
+		return c, errors.New("expected files from CI for a static site")
+	}
+	return s.stagePushed(item, c, "", nil, actor, mode)
+}
+
+// BeginStatic repeats the files online with other choices, for one switch.
+func (s *Store) BeginStatic(item site.Site, c site.Candidate) (site.Candidate, error) {
+	if item.Type != "static" || item.Revision == 0 || item.Stopped || item.Candidate.Open() || c.Digest != item.Active.Digest || c.Folder != item.Active.Folder {
+		return c, errors.New("expected the files of a running static site")
+	}
+	return s.stageArtifact(item, c, RuntimeOp, nil)
+}
+
 func (s *Store) stageArtifact(item site.Site, c site.Candidate, only string, promotion *Promotion) (site.Candidate, error) {
+	return s.stagePushed(item, c, only, promotion, "", "")
+}
+
+func (s *Store) stagePushed(item site.Site, c site.Candidate, only string, promotion *Promotion, actor, mode string) (site.Candidate, error) {
 	serving, err := s.serve(item, c.Serving)
 	if err != nil {
 		return c, err
 	}
 	c.Serving = serving
+	if err := staticChoice(item, c); err != nil {
+		return c, err
+	}
 	if !validArtifact(item, c) {
 		return c, errors.New("invalid release")
 	}
@@ -225,6 +254,20 @@ func (s *Store) stageArtifact(item site.Site, c site.Candidate, only string, pro
 	}
 	if err = saveFolder(tx, item, c.ID, c); err != nil {
 		return c, err
+	}
+	if err = saveStatic(tx, item, c.ID, c); err != nil {
+		return c, err
+	}
+	if err = saveDetails(tx, c.ID, site.Release{Label: c.Label}); err != nil {
+		return c, err
+	}
+	if err = keepFiles(tx, item, c.Digest); err != nil {
+		return c, err
+	}
+	if actor != "" {
+		if err = s.recordPush(tx, item.ID, c.ID, actor, mode); err != nil {
+			return c, err
+		}
 	}
 	if err = saveServing(tx, c.ID, c.Serving); err != nil {
 		return c, err

@@ -8,6 +8,7 @@ import { sharedMessages, siteMessages } from '../siteMessages'
 // the general one of the answer.
 export const refusal = (e, action) => {
   const own = siteMessages(action)
+  if (e.variable && ['node_setting', 'node_setting_unclear'].includes(e.code)) return e.variable + ': ' + errors[e.code]
   if (e.code === 'upgrade_required' && e.details?.command) return 'Upgrade the server’s inventory first: ' + e.details.command
   return Object.hasOwn(own, e.code) ? own[e.code] : Object.hasOwn(errors, e.code) ? errors[e.code]
     : e.status === 429 && e.delay ? 'Please wait ' + e.delay + (e.delay === 1 ? ' second' : ' seconds') + ' before trying again.' : e.message

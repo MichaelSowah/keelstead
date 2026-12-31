@@ -89,6 +89,10 @@ func TestFilesCommand(t *testing.T) {
 		t.Fatalf("%+v", f.in)
 	}
 
+	if run(0, []string{"prepare", domain, "--zip=" + file, "--node=26", "--start=node dist/main.js"}); f.in.Node != "26" || f.in.Start != "node dist/main.js" {
+		t.Fatalf("%+v", f.in)
+	}
+
 	run(0, []string{"list", domain}, "ZIP files", "No checked files wait")
 	failed := management.FileCheck{ID: "two", State: "failed", File: "a.zip", Refusal: &management.CheckRefusal{Code: "archive_refused", Reason: "unsafe_name", Entry: "../a"}}
 	f.page = management.SiteFiles{Source: site.Source{Repository: "acme/shop", Branch: "main"}, Checks: []management.FileCheck{checkSample, failed}}
@@ -96,6 +100,12 @@ func TestFilesCommand(t *testing.T) {
 	run(0, []string{"show", domain, "two"}, "archive_refused unsafe_name", `"../a"`)
 	f.page.Checks[1].Refusal = &management.CheckRefusal{Code: "package_harmful", Host: "repo.example.com", Package: "acme/x", Version: "1.0.0", Reason: "it steals", Output: "one\n\x1b[31mtwo\n"}
 	run(0, []string{"show", domain, "two"}, "package_harmful it steals", `Host: "repo.example.com"`, `Package: "acme/x 1.0.0"`, "Composer wrote:", `"\x1b[31mtwo"`)
+	f.page.Checks[1].Refusal = &management.CheckRefusal{Code: "wrong_platform", Found: 1, Packages: []management.BuildPackage{{Name: "sharp", Systems: []string{"macos", "windows"}}}}
+	run(0, []string{"show", domain, "two"}, "wrong_platform", "sharp macos, windows")
+	f.page.Checks[1] = management.FileCheck{ID: "two", State: "ready", File: "a.zip", Node: "26", Command: "node dist/main.js", Packages: &management.Packages{State: "none"}}
+	if text := run(0, []string{"show", domain, "two"}, "Node.js: 26", "Start command: node dist/main.js"); strings.Contains(text, "PHP") {
+		t.Error(text)
+	}
 	run(1, []string{"show", domain, "three"}, "No such check")
 	f.page = management.SiteFiles{Reason: "files_upgrade", Upgrade: "keelstead inventory upgrade --to=33"}
 	run(1, []string{"list", domain}, "Run this first: keelstead inventory upgrade --to=33")

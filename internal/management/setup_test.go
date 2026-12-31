@@ -254,6 +254,10 @@ func TestSealedSetup(t *testing.T) {
 	if !values.Sealed(false, s.Domain) || values.Sealed(true, s.Domain) {
 		t.Fatal("values")
 	}
+	files := Setup{Prepared: s.Environment, Start: "node dist/main.js"}
+	if !files.Sealed(false, "") || files.Sealed(true, "") {
+		t.Fatal("other files with their command")
+	}
 	var none *Setup
 	if !none.Sealed(false, "") || none.Sealed(true, "") {
 		t.Fatal("no form")

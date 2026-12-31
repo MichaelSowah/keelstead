@@ -1,20 +1,20 @@
 // Checked files or an image that a site tries in its staging copy first.
 // Creating the copy takes several changes, so this tab remembers what is meant
 // until the copy has it.
-import { asText } from '../files'
+import { asText, programOf } from '../files'
 import { keepCheck, leftCheck } from './leftChecks'
 
 const slot = (id) => 'staging-' + id
 export const chosenFiles = (id) => {
   const x = leftCheck(slot(id))
-  return x && !('image' in x.form) ? { id: x.check, name: asText(x.form.name, 512) } : null
+  return x && !('image' in x.form) ? { id: x.check, name: asText(x.form.name, 512), ...(typeof x.form.folder === 'string' && { folder: x.form.folder, spa: x.form.spa === true }) } : null
 }
 export function chosenImage(id) {
   const image = leftCheck(slot(id))?.form.image
   return /^sha256:[a-f0-9]{64}$/.test(image) ? image : ''
 }
-export const chooseFiles = (id, { prepared, commit, file, version }) =>
-  keepCheck(slot(id), { check: prepared, form: { name: [commit?.shortId || file, 'PHP ' + version].filter(Boolean).join(' · ') } })
+export const chooseFiles = (id, { prepared, commit, file, version, type, folder, spa }) =>
+  keepCheck(slot(id), { check: prepared, form: { name: [commit?.shortId || file, programOf(type === 2 ? {} : type === 5 ? { nodeVersion: version } : { phpVersion: version })].filter(Boolean).join(' · '), ...(type === 2 && { folder, spa }) } })
 const chooseImage = (id, image) => keepCheck(slot(id), { check: id, form: { image } })
 export const forgetFiles = (id) => keepCheck(slot(id), null)
 

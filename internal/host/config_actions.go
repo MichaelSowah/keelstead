@@ -67,7 +67,7 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		if _, managed := s.StagingControls()[strings.ToUpper(in.Name)]; managed || site.Reserved(in.Name) {
 			return p, agent.Refusal("managed_setting")
 		}
-		if p.Action == "env-set" && s.Type == "php" && s.Active.Folder != "" && s.Active.Reserves(in.Name) {
+		if p.Action == "env-set" && s.Reserves(s.Active, in.Name) {
 			return p, folderRefusal(site.SettingTaken(in.Name))
 		}
 		batch := settingChange(in)
@@ -82,6 +82,9 @@ func (m SiteManager) configPlan(db *inventory.Store, s site.Site, b agent.Bindin
 		if p.Action == "env-set" {
 			if in.Value == nil || in.Draft == "" || (in.Mode == "replace") != exists || old.Secret && in.Kind != "secret" || !exists && len(current) >= 512 {
 				return p, agent.Refusal("setting_conflict")
+			}
+			if e = s.Active.TakesVariables([]string{in.Name + "=" + *in.Value}); e != nil {
+				return p, folderRefusal(e)
 			}
 			p.Draft = in.Draft
 		} else if !exists {
@@ -129,8 +132,11 @@ func (m SiteManager) variablesPlan(db *inventory.Store, s site.Site, b agent.Bin
 		if _, managed := controls[strings.ToUpper(v.Name)]; managed || site.Reserved(v.Name) {
 			return refuse("managed_setting")
 		}
-		if s.Type == "php" && s.Active.Folder != "" && s.Active.Reserves(v.Name) {
+		if s.Reserves(s.Active, v.Name) {
 			return p, site.InField(v.Name, folderRefusal(site.SettingTaken(v.Name)))
+		}
+		if e := s.Active.TakesVariables([]string{v.Name + "=" + v.Setting().Value}); e != nil {
+			return p, site.InField(v.Name, folderRefusal(e))
 		}
 		if v.Link != "" && (!s.Database.Links(v.Link) || s.Database.State != "complete") {
 			return refuse("link_unavailable")

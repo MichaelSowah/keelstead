@@ -467,7 +467,7 @@ A CI key cannot choose a folder. Its deployments keep the active one.
 
 ## Restricted CI deployment
 
-The operator registers a PHP, Go, Node.js or Docker Image site and authorizes its repository before granting access. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
+The operator registers a PHP, Go, Node.js or Docker Image site and authorizes its repository before granting access. A static site needs no repository, only its first version. Run `keelstead ci key DOMAIN --local < deploy.pub` or select `--public` for a public site. The command prints one restricted authorized_keys entry from a plain Ed25519 public key. It leaves SSH configuration untouched. Follow the [host setup instructions](CI-CD.md#prepare-the-host).
 
 The key can request `status` or `deploy REVISION IMAGE` over SSH. Deployment includes the private launch and HTTPS activation. The key fixes the target site and visibility. A mismatched image repository, open candidate, stopped site or stale revision blocks the request. After a disconnect, check [committed state](CI-CD.md#ssh-protocol-and-recovery) before retrying.
 
@@ -481,7 +481,7 @@ keelstead ci remove DOMAIN --key='SHA256:...'
 - `ci install` adds one restricted line to root's SSH file and activates the key. You can repeat it if it was interrupted.
 - `ci remove` blocks a key for good and takes out its line. It takes the public key or its SHA256 fingerprint, and also works for a key made with `ci key`. A line for this site goes in any case, also if the key ended before its installation was finished or if the list cannot be written. The command then says what is missing. It also says so if another line with the same key stays, for example one of your own.
 
-Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP files, see [Files over SSH](CI-CD.md#files-over-ssh).
+Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI requests as JSON. Each entry includes the UTC start time, SHA-256 fingerprint of the key in hex, image, expected revision, candidate job ID and step. A route attempt adds its latest step. A committed change includes the new revision. Rejections before a candidate job starts are outside this history. For files that CI sends to a site from PHP, Node.js or static files, see [Files over SSH](CI-CD.md#files-over-ssh).
 
 ## Static and proxy candidates
 
@@ -674,9 +674,9 @@ These commands work with all three container types. Status and list observe the 
 | Command | Behavior |
 |---|---|
 | `keelstead site logs DOMAIN [--tail=100] [--follow]` | Show the latest candidate failure if recorded, then the selected container's stdout and stderr. Tail accepts 0–10000 lines. Ctrl+C ends follow mode. Run again after replacement to follow the new instance. |
-| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. |
+| `keelstead site stop DOMAIN` | Disable forwarding, verify HTTPS 503, then stop the active container. It gets its [grace period](#port-health-path-and-grace-period), 15 seconds unless you changed it and restarted. The container, revision and release remain recorded. From v0.5.2 also for a static site, with inventory 37: visitors get 503, and its files stay. |
 | `keelstead site start DOMAIN [--empty-folders]` | Start the same container, check its binding and readiness, restore forwarding and verify HTTPS. If a restore of the server could not make the version of a site from files ready, this makes it ready first: it runs the commands that create files again and creates the container. `--empty-folders` skips those commands if one of them failed the last time. |
-| `keelstead site restart DOMAIN` | Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
+| `keelstead site restart DOMAIN` | Containers only. Launch a fresh instance at the active digest. Keep the original serving through readiness, switch and verify, then retire it. This advances the revision. It uses the image on this server if it is still the recorded one, and needs the registry only otherwise. |
 
 Start, stop and restart accept `--expected-revision=N` with a positive revision. Omit it to target the current deployment under the writer lock. Repeating a successful start or stop is safe. Start a stopped site before activation, restart or rollback. Resolve open candidates before restarting. After an interruption run `keelstead site reconcile` and check status again.
 
@@ -819,7 +819,8 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 | `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
-- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too.
+- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too. `keelstead node list` and `keelstead node install 26` do the same for Node.js.
+- **For a Node.js site,** `--zip` takes a [finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build). `--node=26` chooses the version and `--start="node dist/main.js"` the start command. Without them it takes what the check suggests for a new site, and what is online for an existing one.
 - `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
@@ -926,7 +927,7 @@ Use `not-applied` only when the change is absent. A reviewed attempt keeps its o
 | Backups and retained releases | Preserve under existing retention rules |
 | Deployment history and audit events | Archive |
 | Application secrets | Retain encrypted and inactive |
-| Static manifests and release directories | Retain under the archived ID |
+| Static manifests and release directories | Retain under the archived ID, except [old files](DEPLOYMENT.md#static-website) whose removal is already recorded |
 | External proxy destination | Leave untouched |
 
 ## Inspect retired environments
@@ -1109,6 +1110,42 @@ The upgrade restarts no site, reloads nothing and changes no routing settings. E
 
 After a restore from a backup, visitors keep their names and passwords. SFTP accounts are off and have no user on the new server. A site that is restored alone does not get an account whose name is taken there, and the command names it. Every schedule deletes nothing again, and the trash is empty. The accepted list of Cloudflare's networks comes back with a server, not with a single site.
 
+## Inventory schema 36
+
+**New in v0.5.1.** Installing v0.5.1 changes no data. A server on schema 35 keeps every feature of v0.4.8. Schema 36 adds the start command of each version from files, and which sites get their database address written for Node.js. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.4.8 cannot open schema 36.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 35 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.5.1 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=36 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site and reloads nothing. Node.js sites that exist already keep the address and the names of their database. An interrupted upgrade leaves 35 or 36 complete. Repeat the command to see which.
+
+## Inventory schema 37
+
+**New in v0.5.2.** Installing v0.5.2 changes no data. Keelstead then also removes folders of published files that no version of a static or proxy site records, which only an interrupted deployment leaves. A server on schema 36 keeps every feature of v0.5.1. Schema 37 adds how each version of a static site answers, where its files came from, and which old files Keelstead has removed. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.5.1 cannot open schema 37.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 36 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.5.2 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=37 --backup="$ID"
+keelstead doctor
+```
+
+**A stopped static site that you restore alone** comes back without a version, as every other type. The command says which files to deploy again.
+
+The upgrade restarts no site and reloads nothing. Versions that are online answer as before. The next version of a static site loads its rules once. An interrupted upgrade leaves 36 or 37 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -1119,7 +1156,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.4.7 accepts the inventory layouts 26 to 35 and queue layouts 6 and 7. v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.5.2 accepts the inventory layouts 26 to 37 and queue layouts 6 and 7. v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

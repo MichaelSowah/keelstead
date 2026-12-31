@@ -153,7 +153,7 @@ export function setupOperations(a, s, exists) {
   a.ops.schedule ??= schedules(s,a)
   a.ops.cache ??= cache(a)
   a.ops.logs ??= siteLogs(a)
-  if(a.type!==2)a.ops.sftp ??= sftp(a,s)
+  if(a.type!==2||!a.staging)a.ops.sftp ??= sftp(a,s)
   a.ops.trafficRules ??= trafficRules(a)
   initProject(a,s)
 }

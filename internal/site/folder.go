@@ -6,10 +6,23 @@ package site
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var folderPath = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,7}$`)
+
+// buildPath also takes hidden folders such as .next/cache.
+var buildPath = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}){0,7}$`)
+
+// validBuildFolder checks a folder that a program writes in and nobody serves.
+// An SFTP account has a link .home beside these folders.
+func validBuildFolder(value string) bool {
+	top, _, _ := strings.Cut(strings.ToLower(value), "/")
+	return len(value) <= 200 && top != ".home" && top != ".home.new" && buildPath.MatchString(value) && !slices.ContainsFunc(strings.Split(value, "/"), func(part string) bool {
+		return part == "." || part == ".." || strings.EqualFold(part, ".git")
+	})
+}
 
 // FolderDepth is the number of levels ValidFolder accepts. Routes contain
 // one lookup pattern per level.
@@ -30,7 +43,7 @@ func ValidFolder(value string) error {
 // SameRelease compares everything a visitor can receive. The deployment
 // identity, settings and container may differ.
 func (c Candidate) SameRelease(o Candidate) bool {
-	return c.Image == o.Image && c.Digest == o.Digest && c.Folder == o.Folder && c.Files == o.Files && c.Tree.same(o.Tree)
+	return c.Image == o.Image && c.Digest == o.Digest && c.Folder == o.Folder && c.Files == o.Files && c.Tree.same(o.Tree) && c.Static.served() == o.Static.served()
 }
 
 // Bundle is the digest of the published files a release of a direct site
@@ -125,10 +138,10 @@ func (e FolderError) Error() string {
 	return string(e)
 }
 
-// FolderCode reports whether a refusal code is one of FolderError, FoldersError
-// or FilesError. Every known code has its own message.
+// FolderCode reports whether a refusal code is one of FolderError, FoldersError,
+// FilesError or StaticError. Every known code has its own message.
 func FolderCode(code string) bool {
-	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code
+	return FolderError(code).Error() != code || FoldersError(code).known() || FilesError(code).Error() != code || StaticError(code).Error() != code || startCode(code)
 }
 
 // FolderVariable tells the standard FrankenPHP configuration what to serve.

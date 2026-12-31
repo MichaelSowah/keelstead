@@ -317,8 +317,8 @@ func TestSFTPOfAnotherSite(t *testing.T) {
 	}
 	static, err := x.Create(site.Spec{Domain: "static.test", Type: "static", Health: "/"})
 	must(t, err)
-	if _, _, err = x.ManagementDeployment(t.Context(), static.ID, management.AddSFTP, management.Selection{SFTP: &in}); codeOf(err) != "invalid" {
-		t.Fatal(err)
+	if _, _, err = x.ManagementDeployment(t.Context(), static.ID, management.AddSFTP, management.Selection{SFTP: &in}); codeOf(err) != "upgrade_needed" {
+		t.Fatal(err) // Its working copy needs inventory 37, see TestWorkingCopyNeedsUpgrade.
 	}
 	if x.f.sees("media") == "" {
 		t.Fatal("the account of the first site")

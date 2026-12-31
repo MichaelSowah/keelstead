@@ -50,6 +50,11 @@ type Site struct {
 	// Rooted is set once any published release had its own folder or files.
 	// The route then reads both for each release, also after a rollback.
 	Rooted bool `json:",omitzero"`
+	// Chosen is set once any published version of a static site had choices of
+	// its own. The route then reads them for each version, see Static.
+	Chosen bool `json:",omitzero"`
+	// NodeClients is set for a site whose database address Node.js clients read.
+	NodeClients bool `json:",omitzero"`
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.
@@ -77,6 +82,9 @@ func (s Site) Provisioning() bool {
 
 // HasFolders reports whether the route reads a folder for each release.
 func (s Site) HasFolders() bool { return s.Rooted || s.Active.Folder != "" || s.Active.Files != "" }
+
+// HasChoices reports whether the route reads the choices of each version.
+func (s Site) HasChoices() bool { return s.Chosen || s.Active.Static.Chosen() }
 
 // Runtime is observed from Docker and HTTP, never persisted in the inventory.
 type Runtime struct {
@@ -108,6 +116,8 @@ type Candidate struct {
 	Serving Serving `json:",omitzero"`
 	// Tree is set for a version from files.
 	Tree Tree `json:",omitzero"`
+	// Static is set for a version of a static site since inventory 37.
+	Static Static `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {
@@ -287,6 +297,18 @@ func (s Site) MemoryLimit() int64 {
 		return defaultMemory
 	}
 	return s.MemoryMiB
+}
+
+// nodeFilesMemory is for a new Node.js site from files. Node.js itself takes a
+// good part of the default.
+const nodeFilesMemory = 512
+
+// CopyMemory is what a new staging copy of this site gets.
+func (s Site) CopyMemory() int64 {
+	if s.Type == "node" && s.Active.FromFiles() {
+		return nodeFilesMemory
+	}
+	return defaultMemory
 }
 func (s Site) ValidateMemory(n int64) error {
 	if s.Direct() || n < 128 || n > 65536 || s.Type == "php" && n < 256 {

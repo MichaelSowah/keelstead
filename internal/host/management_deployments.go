@@ -41,7 +41,7 @@ func (m SiteManager) artifact(s site.Site, c site.Candidate) (management.Artifac
 		at := s.As(c)
 		a.Port, a.Health, a.RanWith = at.Port, at.Health, ranWith(s, c)
 	}
-	if c.FromFiles() && err == nil {
+	if s.Type == "php" && c.FromFiles() && err == nil {
 		var v site.PHPSettings
 		v, err = c.PHP()
 		a.PHP = &v

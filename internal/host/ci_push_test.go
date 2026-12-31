@@ -72,7 +72,7 @@ func TestPushPrintsNotices(t *testing.T) {
 		repository, _, _ := strings.Cut(list[i].Image, "@")
 		list[i].Image = repository + "@" + thirdDigest
 	}
-	x.tools.images = func() []engine.PHPImage { return list }
+	x.tools.images = func() []engine.OwnImage { return list }
 	withAgent(t, &x.SiteManager)
 	data := zipFiles(t, map[string]string{"public/index.php": "two", ".env": "SECRET=x", "storage/app/a": "a", "bootstrap/cache/b": "b"})
 	ctx, lines := heard(t.Context())

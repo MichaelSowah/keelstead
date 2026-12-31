@@ -482,8 +482,8 @@ func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (o
 // history is one row of the history, with the code of a version from files.
 func (m SiteManager) history(r inventory.Release, live int64) management.Release {
 	v := release(r, live)
-	if v.Code = m.codeOf(site.Candidate{Image: r.Image, Tree: r.Tree}); v.Code != nil {
-		kept := m.hasFiles(r.Tree)
+	if v.Code = m.codeOf(site.Candidate{Image: r.Image, Tree: r.Tree, Digest: r.Digest, Static: r.Static}); v.Code != nil || r.Digest != "" {
+		kept := m.hasFiles(r.Tree) && !r.Removed
 		v.Kept = &kept
 	}
 	return v

@@ -46,6 +46,11 @@ test('without a copy the Staging tab comes first, and the files wait for it', as
   forgetChecks()
   assert.equal(chosenFiles(shop), null)
 })
+test('a Node.js build is named by its own version', async () => {
+  const { tryIt } = open()
+  await tryIt({ id: shop, name: 'shop.test' }, { prepared: check, file: 'api.zip', version: '26', type: 5 })
+  assert.equal(chosenFiles(shop).name, 'api.zip · Node.js 26')
+})
 test('an image waits for the staging copy too, until files take its place', async () => {
   const { steps, tryIt } = open(), image = 'sha256:' + 'e'.repeat(64)
   await tryIt({ id: shop, name: 'shop.test', type: 0, container: true, stage: { id: stage, name: 'stage.shop.test', revision: 3 } }, { image }, { port: 9000 })
@@ -73,4 +78,10 @@ test('the review of a kept folder names its size and what is in the way', () => 
   const odd = text({ entries: null, bytes: null, refusal: 'some_new_code' })
   assert.deepEqual([odd.refusal, odd.facts[1][1], odd.facts[2][1]], ['This folder cannot be copied. Nothing was copied.', 'Unknown', 'Unknown'])
   assert.deepEqual(folderCopy(undefined, 'storage').facts, [['Folder', 'storage']])
+})
+
+test('the files of a static site keep their folder and choice', async () => {
+  const { tryIt } = open()
+  await tryIt({ id: shop, name: 'docs.test' }, { prepared: check, file: 'docs.zip', type: 2, folder: 'dist', spa: true })
+  assert.deepEqual(chosenFiles(shop), { id: check, name: 'docs.zip', folder: 'dist', spa: true })
 })

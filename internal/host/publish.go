@@ -42,6 +42,9 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 		if err = routing.CheckMode(address, next.Mode); err != nil {
 			return err
 		}
+		if s.Direct() {
+			return m.staticOnline(ctx, db, s, address, next.Mode)
+		}
 		if err = m.requireServices(); err != nil {
 			return err
 		}
@@ -67,6 +70,22 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 		}
 		return nil
 	})
+}
+
+// staticOnline does it for a static site: the same files, without a container.
+func (m SiteManager) staticOnline(ctx context.Context, db *inventory.Store, s site.Site, address, mode string) (err error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if err = m.checkArtifact(ctx, db, s, s.Active); err != nil {
+		return err
+	}
+	if s.Candidate, err = db.BeginPublish(s, address); err != nil {
+		return err
+	}
+	if err = m.publishAs(ctx, db, s, address, mode, publishOp, nil); err != nil {
+		return m.dropSwitch(db, nil, s, err)
+	}
+	return nil
 }
 
 // closePreview takes the temporary address away. It runs once the change is
@@ -128,7 +147,7 @@ func (m SiteManager) publishReview(ctx context.Context, db *inventory.Store, s s
 		return agent.Refusal("invalid")
 	}
 	switch {
-	case s.Revision == 0 || s.Allows(s.Active.Image) != nil:
+	case s.Revision == 0 || s.Container() && s.Allows(s.Active.Image) != nil:
 		return agent.Refusal("stale_plan")
 	case s.Stopped:
 		return agent.Refusal("site_stopped")

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-# Publishes Keelstead's PHP images. .github/workflows/php-images.yml runs all of
-# it. Only the last command is also for people:
-#   images.py save PHP-VERSION FOLDER       puts the image that build.sh has just
+# Publishes Keelstead's PHP and Node.js images. The workflows php-images.yml and
+# node-images.yml in .github/workflows run all of it. Only the last command is
+# also for people:
+#   images.py save VERSION FOLDER           puts the image that build.sh has just
 #                                           tested into a new folder
 #   images.py push REPOSITORY FOLDER...     publishes all of these folders. It
 #                                           needs no Docker and runs no image
@@ -10,7 +11,7 @@
 #                                           registry. It changes nothing
 # SOURCE and REVISION name the repository and its commit. REGISTRY_USER and
 # REGISTRY_TOKEN are the login of the registry. check needs none for a public
-# image.
+# image. KIND=node is for the Node.js images; without it they are for PHP.
 import base64
 import gzip
 import hashlib
@@ -29,7 +30,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PHP = ["8.4", "8.5", "8.6"]
+# What differs between the two. Ask prints the exact version inside an image.
+KINDS = {
+    "php": {"name": "PHP", "versions": ["8.4", "8.5", "8.6"], "variable": "PHP_VERSION", "field": "PHP", "list": "phpImages", "ask": ["php", "-r", "echo PHP_VERSION;"]},
+    "node": {"name": "Node.js", "versions": ["24", "26"], "variable": "NODE_VERSION", "field": "Node", "list": "nodeImages", "ask": ["node", "-p", "process.versions.node"]},
+}
+KIND = os.environ.get("KIND") or "php"
+OWN = KINDS[KIND]
+NAME, VERSIONS = OWN["name"], OWN["versions"]
 PROCESSORS = ["amd64", "arm64"]
 INDEX = "application/vnd.oci.image.index.v1+json"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -69,7 +77,7 @@ def facts(config):
     settings = config.get("config") or {}
     labels = settings.get("Labels") or {}
     values = dict(v.split("=", 1) for v in settings.get("Env") or [])
-    out = {"processor": config.get("architecture"), "version": values.get("PHP_VERSION", ""), "built": config.get("created", "")[:10],
+    out = {"processor": config.get("architecture"), "version": values.get(OWN["variable"], ""), "built": config.get("created", "")[:10],
            "source": labels.get(LABEL + "source", ""), "revision": labels.get(LABEL + "revision", ""), "licenses": labels.get(LABEL + "licenses", "")}
     for name, pattern in ("processor", "amd64|arm64"), ("version", r"\d+\.\d+\.\d+"), ("built", r"\d{4}-\d\d-\d\d"), \
             ("source", r"https://\S+"), ("revision", "[0-9a-f]{40}"), ("licenses", r"\S.*"):
@@ -93,8 +101,8 @@ def docker(*args):
     return subprocess.run([os.environ.get("DOCKER", "docker"), *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def save(php, folder):
-    name = "keelstead-php:" + php
+def save(release, folder):
+    name = "keelstead-%s:%s" % (KIND, release)
     ident = docker("image", "inspect", "--format", "{{.Id}}", name)
     folder = Path(folder)
     folder.mkdir(parents=True)
@@ -115,11 +123,11 @@ def save(php, folder):
             config = json.loads(raw)
             found = facts(config)
             expected(found)
-            if not found["version"].startswith(php + "."):
-                raise Refused("the image has PHP " + found["version"])
-            said = docker("run", "--rm", "--pull=never", "--network", "none", "--entrypoint", "php", ident, "-r", "echo PHP_VERSION;")
+            if not found["version"].startswith(release + "."):
+                raise Refused("the image has %s %s" % (NAME, found["version"]))
+            said = docker("run", "--rm", "--pull=never", "--network", "none", "--entrypoint", OWN["ask"][0], ident, *OWN["ask"][1:])
             if said != found["version"]:
-                raise Refused("the image says %s and has PHP %s" % (found["version"], said))
+                raise Refused("the image says %s and has %s %s" % (found["version"], NAME, said))
             blobs = tmp / "blobs/sha256"
             blobs.mkdir(parents=True)
             layers = []
@@ -152,7 +160,7 @@ def save(php, folder):
                 t.add(tmp / part, part)
     with open(folder / "image.tar", "rb") as f:
         total, size = sums(f)
-    record = {"php": php, "processor": found["processor"], "id": digest(raw), "sha256": total[7:]}
+    record = {KIND: release, "processor": found["processor"], "id": digest(raw), "sha256": total[7:]}
     (folder / "image.json").write_text(json.dumps(record, indent=1) + "\n")
     print("%s %s: %s, %d MiB" % (name, found["processor"], digest(raw), size >> 20))
 
@@ -164,7 +172,7 @@ class Saved:
 
     def __init__(self, folder):
         record = json.loads((Path(folder) / "image.json").read_text())
-        self.php, self.id = record["php"], record["id"]
+        self.release, self.id = record[KIND], record["id"]
         self.path = Path(folder) / "image.tar"
         with open(self.path, "rb") as f:
             if sums(f)[0] != "sha256:" + record["sha256"]:
@@ -178,8 +186,8 @@ class Saved:
             config = json.loads(self.blob(self.id))
             self.facts = facts(config)
             expected(self.facts)
-            if self.facts["processor"] != record["processor"] or not self.facts["version"].startswith(self.php + "."):
-                raise Refused("%s: the image is for another processor or PHP version" % folder)
+            if self.facts["processor"] != record["processor"] or not self.facts["version"].startswith(self.release + "."):
+                raise Refused("%s: the image is for another processor or %s version" % (folder, NAME))
             layers = self.parts["layers"]
             if len(layers) != len(config["rootfs"]["diff_ids"]):
                 raise Refused("%s: a layer too many or too few" % folder)
@@ -303,22 +311,24 @@ def index(pair):
 
 
 def push(repository, folders):
+    if repository.rpartition("/")[2] != KIND:
+        raise Refused("%s is not the place of the %s images, which ends in /%s" % (repository, NAME, KIND))
     registry = Registry(repository)
     saved = {}
     for folder in folders:
         s = Saved(folder)
-        if saved.setdefault((s.php, s.facts["processor"]), s) is not s:
-            raise Refused("%s: a second image for PHP %s on %s" % (folder, s.php, s.facts["processor"]))
-    wanted = [(p, a) for p in PHP for a in PROCESSORS]
+        if saved.setdefault((s.release, s.facts["processor"]), s) is not s:
+            raise Refused("%s: a second image for %s %s on %s" % (folder, NAME, s.release, s.facts["processor"]))
+    wanted = [(p, a) for p in VERSIONS for a in PROCESSORS]
     if sorted(saved) != sorted(wanted):
         raise Refused("expected one image for each of: %s" % ", ".join("%s on %s" % w for w in wanted))
     entries = []
-    for php in PHP:
-        pair = [saved[php, a] for a in PROCESSORS]
+    for release in VERSIONS:
+        pair = [saved[release, a] for a in PROCESSORS]
         if len({(s.facts["version"], s.facts["licenses"]) for s in pair}) != 1:
-            raise Refused("the two images for PHP %s are not the same version" % php)
+            raise Refused("the two images for %s %s are not the same version" % (NAME, release))
         built, version = max(s.facts["built"] for s in pair), pair[0].facts["version"]
-        entry = {"php": php, "version": version, "built": built, "tag": "%s-%s" % (version, built.replace("-", "")),
+        entry = {KIND: release, "version": version, "built": built, "tag": "%s-%s" % (version, built.replace("-", "")),
                  "image": "%s@%s" % (repository, digest(index(pair))), "ids": {s.facts["processor"]: s.id for s in pair},
                  "source": pair[0].facts["source"], "revision": pair[0].facts["revision"], "licenses": pair[0].facts["licenses"]}
         # Before anything is sent. The same content is the rest of a run that
@@ -337,7 +347,7 @@ def push(repository, folders):
         registry.put_manifest(entry["tag"], INDEX, data)
         compare(registry, entry)
         # People follow this tag, so it moves last and only to a whole image.
-        registry.put_manifest(entry["php"], INDEX, data)
+        registry.put_manifest(entry[KIND], INDEX, data)
         print("published %s:%s" % (repository, entry["tag"]), flush=True)
     Path("published.json").write_text(json.dumps([e for e, _ in entries], indent=1) + "\n")
 
@@ -345,7 +355,7 @@ def push(repository, folders):
 # check
 
 def compare(registry, entry):
-    where = "PHP %s: " % entry["php"]
+    where = "%s %s: " % (NAME, entry[KIND])
     name = entry["image"].partition("@")[2]
     if registry.manifest(entry["tag"]) != registry.manifest(name):
         raise Refused(where + "the tag %s has another image" % entry["tag"])
@@ -355,7 +365,7 @@ def compare(registry, entry):
         raise Refused(where + "expected exactly amd64 and arm64, not %s" % ", ".join(sorted(parts)))
     built = []
     for processor in PROCESSORS:
-        where = "PHP %s on %s: " % (entry["php"], processor)
+        where = "%s %s on %s: " % (NAME, entry[KIND], processor)
         manifest = json.loads(registry.manifest(parts["linux/" + processor]))
         ident = manifest["config"]["digest"]
         if ident != entry["ids"][processor]:
@@ -373,18 +383,18 @@ def compare(registry, entry):
         for layer in manifest["layers"]:
             if registry.size(layer["digest"]) != layer["size"]:
                 raise Refused(where + "the layer %s is missing" % layer["digest"])
-    if max(built) != entry["built"] or not entry["version"].startswith(entry["php"] + "."):
-        raise Refused(where + "wrong build date or PHP version")
+    if max(built) != entry["built"] or not entry["version"].startswith(entry[KIND] + "."):
+        raise Refused(where + "wrong build date or %s version" % NAME)
 
 
 def check(path):
     entries = json.loads(Path(path).read_text())
-    if [e["php"] for e in entries] != PHP:
-        raise Refused("expected PHP " + ", ".join(PHP))
+    if [e.get(KIND) for e in entries] != VERSIONS:
+        raise Refused("expected %s %s" % (NAME, ", ".join(VERSIONS)))
     for entry in entries:
         compare(Registry(entry["image"].partition("@")[0]), entry)
-    lines = ["Checked. For internal/engine/images.go, each with the Support that is there:", ""]
-    lines += ['\t{PHP: "%(php)s", Image: "%(image)s", Version: "%(version)s", Built: "%(built)s", Support: },' % e for e in entries]
+    lines = ["Checked. For %s in internal/engine/images.go, each with the %s that is there:" % (OWN["list"], "Support" if KIND == "php" else "Support and ABI"), ""]
+    lines += ['\t{%s: "%s", Image: "%s", Version: "%s", Built: "%s", Support: %s},' % (OWN["field"], e[KIND], e["image"], e["version"], e["built"], "" if KIND == "php" else ", ABI: ") for e in entries]
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
@@ -392,14 +402,14 @@ def check(path):
 
 
 def main(args):
-    if len(args) == 3 and args[0] == "save" and args[1] in PHP:
+    if len(args) == 3 and args[0] == "save" and args[1] in VERSIONS:
         save(*args[1:])
     elif len(args) > 2 and args[0] == "push":
         push(args[1], args[2:])
     elif len(args) == 2 and args[0] == "check":
         check(args[1])
     else:
-        raise Refused("usage: images.py save PHP-VERSION FOLDER | push REPOSITORY FOLDER... | check published.json")
+        raise Refused("usage: images.py save VERSION FOLDER | push REPOSITORY FOLDER... | check published.json")
 
 
 if __name__ == "__main__":

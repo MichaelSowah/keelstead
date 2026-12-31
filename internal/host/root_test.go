@@ -116,6 +116,7 @@ func TestChangeProxyFolder(t *testing.T) {
 		t.Fatal("ignored failed readiness")
 	}
 	l.down.Store(false)
+	must(t, m.cleanVersions(ctx)) // Keeps the files of a proxy.
 	c, err := m.ChangeFolder(ctx, name, "web", 2)
 	must(t, err)
 	if c.Files != s.Active.Files || c.Origin != s.Active.Origin || c.Digest != s.Active.Digest || c.Served != (static.Served{Files: 2, Bytes: 7}) {

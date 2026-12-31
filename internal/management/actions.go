@@ -32,6 +32,13 @@ type Code struct {
 	Name string `json:"name,omitempty"`
 	// PHP is empty if no release of Keelstead had this image.
 	PHP string `json:"phpVersion,omitempty"`
+	// Node is the same for a Node.js site.
+	Node string `json:"nodeVersion,omitempty"`
+	// Start is its start command.
+	Start string `json:"startCommand,omitempty"`
+	// Folder is the public folder that a static version was taken from. Files is
+	// then the digest of what is published.
+	Folder string `json:"publicFolder,omitempty"`
 }
 type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
@@ -53,6 +60,10 @@ type RollbackPlan struct {
 	TargetCode      *Code           `json:"targetCode,omitempty"`
 	CurrentServed   *Served         `json:"currentServed,omitempty"`
 	TargetServed    *Served         `json:"targetServed,omitempty"`
+	// CurrentStatic is how a static site answers now, and Static how the target
+	// does. Two versions can have the same files.
+	CurrentStatic *StaticAnswers `json:"currentStatic,omitempty"`
+	Static        *StaticAnswers `json:"static,omitempty"`
 	// Running is what the version online has. Next is what the target gets:
 	// its own port and health path, and the memory and grace period of today.
 	// RanWith are its limits from then.

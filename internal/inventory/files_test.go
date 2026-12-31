@@ -63,7 +63,7 @@ func TestVersionFromFiles(t *testing.T) {
 			t.Error("accepted:", name, err)
 		}
 	}
-	shop.Type = "node"
+	shop.Type = "go"
 	if _, err := s.BeginRelease(shop, commit("a"), 0); !errors.Is(err, site.FilesType) {
 		t.Fatal(err)
 	}

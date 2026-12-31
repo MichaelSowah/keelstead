@@ -108,7 +108,7 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 			return site.FoldersInvalid
 		}
 	}
-	if err := site.ValidFolders(folders, item.Active.Folder); err != nil {
+	if err := item.Active.TakesFolders(folders); err != nil {
 		return err
 	}
 	old, err := s.Folders(item.ID)
@@ -243,7 +243,7 @@ func firstFolders(tx *sql.Tx, siteID string, c site.Candidate, leaveOut map[stri
 		return err
 	}
 	if settled {
-		_, err = missingFolders(tx, siteID, c.Folder, list)
+		_, err = missingFolders(tx, siteID, c.Served(), list)
 		return err
 	}
 	if _, err = tx.Exec("UPDATE site_folders SET listed=0 WHERE site_id=?", siteID); err != nil {
@@ -318,7 +318,7 @@ func FitsWaiting(item site.Site, old, list []SiteFolder) error {
 	for _, f := range list {
 		known, listed = append(known, f.Folder), append(listed, f.Folder)
 	}
-	if _, err = placeFolders(known, listed, c.Folder, folders); errors.Is(err, site.FoldersConflict) {
+	if _, err = placeFolders(known, listed, c.Served(), folders); errors.Is(err, site.FoldersConflict) {
 		return site.FoldersWaiting
 	}
 	return err
@@ -331,7 +331,7 @@ func placeFolders(known, listed []site.Folder, root string, folders []site.Folde
 			if f.Kept != kept || slices.Contains(known, f) {
 				continue
 			}
-			if site.ValidFolders(append(slices.Clone(listed), f), root) == nil {
+			if site.FoldersFit(append(slices.Clone(listed), f), root) == nil {
 				missing, listed = append(missing, f), append(listed, f)
 			} else if kept {
 				return nil, site.FoldersConflict
@@ -385,7 +385,7 @@ func (s *Store) importFolders(item, source site.Site, records []folderRecord) er
 	for _, r := range records {
 		var leave []string
 		if r.Site != source.ID || json.Unmarshal([]byte(r.LeaveOut), &leave) != nil || site.ValidLeaveOut(leave) != nil ||
-			site.ValidFolders([]site.Folder{{Path: r.Path}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
+			site.FoldersFit([]site.Folder{{Path: r.Path}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
 			return bad
 		}
 		if r.Listed == 1 {
@@ -393,7 +393,7 @@ func (s *Store) importFolders(item, source site.Site, records []folderRecord) er
 		}
 	}
 	// Not against the folder that visitors see: it can have changed since.
-	if site.ValidFolders(listed, "") != nil {
+	if site.FoldersFit(listed, "") != nil {
 		return bad
 	}
 	save := func(tx *sql.Tx) error {

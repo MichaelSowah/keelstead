@@ -17,8 +17,11 @@ import (
 // TakesFiles reports a site whose next version comes from files. The version
 // that is online decides, and before the first one whatever was saved for it.
 func (s *Store) TakesFiles(item site.Site) (yes bool, err error) {
-	if ready, err := s.FilesReady(); err != nil || !ready || item.Type != "php" {
+	if ready, err := s.FilesReady(); err != nil || !ready {
 		return false, err
+	}
+	if rules, ok := item.FileRules(); !ok || rules.Public {
+		return false, nil
 	}
 	if item.Active.ID != "" {
 		return item.Active.FromFiles(), nil
@@ -34,16 +37,31 @@ func (s *Store) CanSaveFiles(item site.Site) error {
 	if err := checkTakesFiles(item); err != nil {
 		return err
 	}
-	if ready, err := s.FilesReady(); err != nil || ready {
+	return s.FilesReadyFor(item)
+}
+
+// FilesReadyFor refuses a site that needs a newer inventory for its files.
+func (s *Store) FilesReadyFor(item site.Site) error {
+	v, err := s.schemaVersion()
+	if err != nil {
 		return err
 	}
-	return s.TooOld(site.FilesUpgrade)
+	rules, _ := item.FileRules()
+	switch {
+	case v < FilesSchemaVersion:
+		return s.TooOld(site.FilesUpgrade)
+	case rules.Start && v < NodeFilesSchemaVersion:
+		return s.TooOld(site.NodeUpgrade)
+	case rules.Public && v < StaticFilesSchemaVersion:
+		return s.TooOld(site.StaticUpgrade)
+	}
+	return nil
 }
 
 // checkTakesFiles refuses to save them for a site that never uses them. A new
 // site can have them before its first files.
 func checkTakesFiles(item site.Site) error {
-	if item.Type != "php" {
+	if rules, ok := item.FileRules(); !ok || rules.Public {
 		return site.FilesType
 	}
 	if item.Active.ID != "" && !item.Active.FromFiles() {
@@ -73,6 +91,9 @@ func saveFileCommands(tx *sql.Tx, item site.Site, job string, list []site.Comman
 	}
 	if v < FilesSchemaVersion {
 		return site.FilesUpgrade
+	}
+	if rules, _ := item.FileRules(); rules.Start && v < NodeFilesSchemaVersion {
+		return tooOld(v, site.NodeUpgrade)
 	}
 	return change(tx, "INSERT INTO file_command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, number, job, site.EncodeCommands(list), approved)
 }

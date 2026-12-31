@@ -254,6 +254,16 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'files passed')
     }
+    if (process.env.KS_ONLY === 'node') {
+      await require('./node.cjs')({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'node passed')
+    }
+    if (process.env.KS_ONLY === 'static') {
+      await require('./static.cjs')({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'static passed')
+    }
     if (process.env.KS_ONLY === 'schedules') {
       await require('./schedules.cjs')({p,base,site,report,check,sizes,dialog})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -504,8 +514,10 @@ async function run(engine) {
     await choose(2,'100 lines')
     // A static site has no container output.
     await p.goto(base+'/environments/11111111-1111-4111-8111-000000000002#logs')
-    await choose(0,'Application')
-    await wait('text=This source is available for container sites only.')
+    await p.locator('main [role=combobox]').first().click()
+    await p.getByRole('option',{name:'Access',exact:true}).waitFor()
+    assert.deepEqual((await p.getByRole('option').allInnerTexts()).filter(n=>['All','Application','Worker','Cron jobs'].includes(n)),[])
+    await p.keyboard.press('Escape')
     await check('logs-static')
     // Restore blockers: a private recovery copy, then a cut-over site with a group still off.
     const recovered = '/environments/11111111-1111-4111-8111-000000000009'
@@ -1137,8 +1149,9 @@ async function run(engine) {
     // Every PHP version that Keelstead brings, and the sites that run on it.
     const phpRow = version => p.locator('tr').filter({hasText:'PHP '+version})
     await phpRow('8.6').waitFor()
-    assert.equal(await p.locator('.taskTable tbody tr').count(),3)
+    assert.equal(await p.locator('.taskTable tbody tr').count(),5)
     for (const version of ['8.4','8.5','8.6']) assert.match(squash(await phpRow(version).innerText()),/Security fixes until December 2029/)
+    for (const version of ['24','26']) assert.match(squash(await p.locator('tr').filter({hasText:'Node.js '+version}).innerText()),/Security fixes until April 2029.*Available/)
     assert.equal(await p.getByText('Not connected yet').count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
@@ -1243,7 +1256,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+35\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+37\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1386,6 +1399,8 @@ async function run(engine) {
     await require('./protection.cjs')({p,base,site,report,check,sizes,dialog})
     await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
+    await require('./node.cjs')({p,base,report,check,sizes})
+    await require('./static.cjs')({p,base,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.

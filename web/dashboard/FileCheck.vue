@@ -68,7 +68,12 @@ const e = computed(() => props.model.error)
         </p>
         <p v-else>{{ r.file }}</p>
         <p v-if="notices.styles_missing" class="banner">.next/static is not in the build. Pages would have no styles.</p>
+        <p v-if="notices.writable_code" class="banner">
+          The site can change these files and run them: {{ notices.writable_code.join(', ') }}{{ r.totals?.writable_code > notices.writable_code.length ? ' …' : '' }}.
+          Keep code outside writable folders.
+        </p>
         <template v-if="type===2">
+          <p v-if="notices.replaces_newer?.length" class="banner">{{notices.replaces_newer.join(', ')}} went online after these changes began. This version replaces its files.</p>
           <p v-if="notices.left_out?.length">Left out: {{ notices.left_out.join(', ') }}</p>
           <p v-if="notices.source_maps" class="banner">Source maps are in the build. Visitors can read your source.</p>
           <p v-if="notices.possible_secret?.length" class="banner">These files may contain secrets: {{notices.possible_secret.join(', ')}}</p>

@@ -68,10 +68,12 @@ func TestFileCommandsAreSavedWithTheSet(t *testing.T) {
 	if _, err = s.SaveCommands(image, first, 3); !errors.Is(err, site.FilesImage) {
 		t.Fatal(err)
 	}
-	node := item
-	node.Type = "node"
-	if _, err = s.SaveCommands(node, first, 3); !errors.Is(err, site.FilesType) {
-		t.Fatal(err)
+	for kind, want := range map[string]error{"go": site.FilesType, "node": site.NodeUpgrade} {
+		other := item
+		other.Type = kind
+		if _, err = s.SaveCommands(other, first, 3); !errors.Is(err, want) {
+			t.Fatal(kind, err)
+		}
 	}
 	want(3, true, site.CommandSet{Commands: []site.Command{}})
 }

@@ -271,7 +271,7 @@ export function filePath(action: string, id: string, piece = 0) {
   if (open ? id !== '' : !validID(id) && !(action === 'check' && id === '')) return ''
   return fileRequests[action](id, piece)
 }
-const diskEvents = ['create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
+const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
 export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
@@ -345,7 +345,10 @@ export interface RuntimeSettings {
   free: number | null
   // Only a PHP site has it.
   php?: PhpModel
+  // Only a static site with a version online.
+  static?: { htmlFiles: string[]; indexFile: string; spa: boolean; notFound: string }
 }
+const validStatic = (x: any) => !!x && Array.isArray(x.htmlFiles) && x.htmlFiles.every((s: unknown) => typeof s === 'string') && typeof x.indexFile === 'string' && typeof x.spa === 'boolean' && ['', '404.html'].includes(x.notFound)
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
 const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
 const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) => l === undefined || !!l &&
@@ -353,7 +356,7 @@ const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) =
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
 const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
   validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
-  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php))
+  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static))
 // Where a version answers and its limits. A missing value is unknown, or the
 // type of site has none.
 export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }
@@ -580,7 +583,7 @@ export function refusalDetails(data: any): Details {
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
 

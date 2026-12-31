@@ -103,7 +103,7 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		}
 		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(st.Health)}
 	case "static":
-		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash}
+		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash, Static: st.Active.Static}
 	default:
 		if !prod.Container() || prod.Repository != st.Repository || prod.Allows(st.Active.Image) != nil {
 			return errors.New("unapproved staged release")
@@ -118,7 +118,10 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		if p.Files, err = nextFiles(db, prod); err != nil {
 			return err
 		}
+		// The start command goes with the files that staging tested with it.
+		start := p.Target.Tree.Start
 		p.Target.Tree = p.Files.of(p.Target.Tree)
+		p.Target.Tree.Start = start
 	}
 	// The port and health path that staging tested go with it. The same image
 	// on another port is something else to put online.
@@ -324,7 +327,7 @@ func (m SiteManager) preparePromotion(ctx context.Context, db *inventory.Store, 
 		return e
 	}
 	if plan.Target.FromFiles() {
-		if e = m.fits(plan.Target.Tree.Files, plan.Files.folders(), plan.Target.Folder); e != nil {
+		if e = m.fitsForm(plan.Target.Tree, plan.Files.folders(), plan.Target.Folder); e != nil {
 			return e
 		}
 		if o.Confirm != "" {

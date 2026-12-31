@@ -58,9 +58,13 @@ func (r *CIReceived) tell(ctx context.Context, check management.FileCheck) {
 		if err != nil {
 			return err
 		}
-		next, err := r.m.phpImage(r.m.phpVersion(s))
+		next, err := r.m.image(s.Type, r.m.release(s))
 		if err == nil && s.Active.FromFiles() && next.Image != s.Active.Image {
-			reportPush(ctx, "The new version gets another PHP image than the one online: newer_php_image.")
+			if s.Type == "node" {
+				reportPush(ctx, "The new version gets another Node.js image than the one online: newer_node_image.")
+			} else {
+				reportPush(ctx, "The new version gets another PHP image than the one online: newer_php_image.")
+			}
 		}
 		return err
 	})
@@ -290,7 +294,7 @@ func (m SiteManager) pushesImage(ctx context.Context, g Grant, image string, exp
 			return err
 		}
 		// What it refuses is refused in the usual order.
-		if g.check(s) != nil || s.Revision == 0 || s.Active.FromFiles() {
+		if g.check(s) != nil || s.Revision == 0 || onlyFiles(s) {
 			return nil
 		}
 		if job, err = db.CICommands(s.ID); err != nil || !job {

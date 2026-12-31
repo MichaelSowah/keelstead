@@ -26,6 +26,7 @@ type folderRoot struct {
 	revision     int64
 	files        string // Bundle served before a proxy, if any.
 	folder       string
+	unread       bool // The loaded rules do not look for it yet.
 }
 
 // folderPatterns covers no folder and every depth a saved name may have.
@@ -121,7 +122,8 @@ var errFolderMarker = errors.New("unexpected folder marker")
 
 // checkRoot verifies or prepares the marker of one revision. An aborted
 // switch can leave another folder under a revision number that is used
-// again. Replace that only while the revision is not live.
+// again. Replace that only while the revision is not live, or while the site's
+// rules know no folder: such a version went online after the aborted switch.
 func (c Caddy) checkRoot(r folderRoot, create bool) error {
 	revision := strconv.FormatInt(r.revision, 10)
 	err := c.writeRoot(r, revision, create)
@@ -129,7 +131,7 @@ func (c Caddy) checkRoot(r folderRoot, create bool) error {
 		return err
 	}
 	live, e := c.liveRevision(r.domain)
-	if e != nil || live == revision {
+	if e != nil || live == revision && !r.unread {
 		return errors.Join(err, e)
 	}
 	dir := filepath.Join(filepath.Dir(c.path), "keelstead", ".roots", r.site, revision)
@@ -212,28 +214,43 @@ func (c Caddy) staleRoot(dir string, depth int) error {
 	return nil
 }
 
-// folderStep returns the state between two configurations when a live site
-// gets its first folder: the new rules with every current target. Moving the
-// marker first would let the old rules publish the whole new bundle.
-func folderStep(from, to Config) (Config, bool) {
+// markerStep returns the state between two configurations when a live site
+// gets its first folder or its first choices: the new rules with every current
+// target. Moving the marker first would let the old rules publish the whole new
+// bundle, or answer without the choices.
+func markerStep(from, to Config) (Config, bool) {
 	step := to
 	step.Targets, step.pins = from.Targets, from.pins
-	step.roots = maps.Clone(from.roots)
+	step.roots, step.choices = map[string]folderRoot{}, map[string]choiceMarker{}
+	maps.Copy(step.roots, from.roots)
+	maps.Copy(step.choices, from.choices)
 	needed := false
-	for domain, r := range to.roots {
+	// A host restore loads rules for releases that do not move.
+	moving := func(domain string) (int64, bool) {
 		current := from.Targets[domain]
-		if _, ok := from.roots[domain]; ok || current == "" || current == to.Targets[domain] {
-			continue // A host restore loads rules for releases that do not move.
+		if current == "" || current == to.Targets[domain] {
+			return 0, false
 		}
 		revision, err := strconv.ParseInt(markerRevision(current), 10, 64)
-		if err != nil {
+		return revision, err == nil
+	}
+	for domain, r := range to.roots {
+		if _, ok := from.roots[domain]; ok {
 			continue
 		}
-		if step.roots == nil {
-			step.roots = map[string]folderRoot{}
+		if revision, ok := moving(domain); ok {
+			step.roots[domain] = folderRoot{r.site, domain, revision, "", "", true}
+			needed = true
 		}
-		step.roots[domain] = folderRoot{r.site, domain, revision, "", ""}
-		needed = true
+	}
+	for domain, m := range to.choices {
+		if _, ok := from.choices[domain]; ok {
+			continue
+		}
+		if revision, ok := moving(domain); ok {
+			step.choices[domain] = choiceMarker{m.site, domain, revision, m.before, m.before, true}
+			needed = true
+		}
 	}
 	return step, needed
 }

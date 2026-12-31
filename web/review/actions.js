@@ -959,7 +959,7 @@ export function reviewActions(ctx) {
     note('Sample metrics refreshed')
     setTimeout(() => (s.updated = false), 2000)
   }
-  const {fm,fileSet,fileActions}=explorer({...ctx,record})
+  const {fm,fileSet,fileActions}=explorer({...ctx,record,publish:a=>flow.update(a,null,true)})
   // Only folders from the selected site's immutable release can be chosen.
   const rootPath = (folder) =>
     fm

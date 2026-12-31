@@ -56,8 +56,9 @@ type siteTools struct {
 	// sftp works in place of the second SSH service.
 	sftp sftp.Service
 	// images are the PHP images of this release. Only tests set them.
-	images   func() []engine.PHPImage
-	packages packageTools
+	images     func() []engine.OwnImage
+	nodeImages func() []engine.OwnImage
+	packages   packageTools
 	// agent answers in place of the running one. Only tests set it.
 	agent func(agent.Message) (agent.Reply, error)
 }
@@ -143,10 +144,10 @@ func setupNames(f management.Setup) (supplied, left []string) {
 		}
 	}
 	if f.Database {
-		if names := f.Spec().ConnectionNames(f.DatabaseEngine, set); names != nil {
+		if names := f.ConnectionNames(set); names != nil {
 			supplied = append(supplied, names...)
 		} else {
-			left = append(left, f.Spec().ConnectionNames(f.DatabaseEngine, nil)...)
+			left = append(left, f.ConnectionNames(nil)...)
 		}
 	}
 	return
@@ -197,7 +198,7 @@ func setupStages(f management.Setup) (stages []string) {
 		name string
 		want bool
 	}{
-		{"register", true}, {"repository", true}, {"database", f.Database},
+		{"register", true}, {"repository", f.Type != "static"}, {"database", f.Database},
 		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
@@ -336,6 +337,14 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 	if !ready {
 		return p, b, agent.Refusal("setup_upgrade")
 	}
+	// Before it, a database of this site would have other names than promised.
+	if f.Type == "node" {
+		if ready, err = db.NodeFilesReady(); err != nil {
+			return p, b, err
+		} else if !ready {
+			return p, b, folderRefusal(db.TooOld(site.NodeUpgrade))
+		}
+	}
 	if b.Inventory, err = db.InventoryID(); err != nil {
 		return p, b, err
 	}
@@ -350,14 +359,25 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 		return p, b, agent.Refusal("unavailable")
 	}
 	form, files := plannedForm{Setup: *f}, newFiles{}
-	if f.Prepared != "" {
+	var public publicFiles
+	if f.Type == "static" {
+		if public, _, err = m.checkedPublic(db, *f); err != nil {
+			return p, b, err
+		}
+		form = form.publish(public)
+	} else if f.Prepared != "" {
 		if files, _, err = m.checkedFiles(db, *f); err != nil {
 			return p, b, err
 		}
 		form = form.use(files)
+		if err = form.takes(f.Variables); err != nil {
+			return p, b, err
+		}
 	}
 	p = setupPlan("setup", form.Setup, id)
-	if f.Prepared != "" {
+	if f.Type == "static" {
+		m.reviewPublic(site.Site{Spec: f.Spec()}, public, &p)
+	} else if f.Prepared != "" {
 		if err = m.reviewFiles(site.Site{}, form.names(p), files, &p); err != nil {
 			return p, b, err
 		}
@@ -397,12 +417,13 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 	if !w.Open() || s.Revision > 0 || w.SameRelease(f.candidate(c.Image)) {
 		return c, f, false, nil
 	}
-	if w.Step != "ready" {
+	if w.Step != "ready" || s.Type == "static" {
+		// Nothing keeps the sent files of a waiting static version.
 		return c, f, false, agent.Refusal("candidate_pending")
 	}
 	_, digest, _ := strings.Cut(w.Image, "@")
 	f.Image, f.Digest, f.Folder = w.Image, digest, &w.Folder
-	f.Prepared, f.Writable, f.Tree = "", nil, nil
+	f.Prepared, f.Writable, f.Tree, f.Start = "", nil, nil, ""
 	if w.FromFiles() {
 		folders, e := w.WritableFolders()
 		if e != nil {
@@ -410,6 +431,7 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 		}
 		files := w.Tree.Choice()
 		f.Writable, f.Tree = management.FolderRows(folders), &files
+		f.Start = files.StartLine()
 	}
 	next, e := replan(c, f, w.Image)
 	return next, f, e == nil, e
@@ -439,6 +461,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	}
 	// Settings can have corrected them since the form, and so can this request.
 	if in.Setup != nil && in.Setup.Serving() != (site.Serving{}) {
+		if s.Type == "static" {
+			return p, agent.Refusal("invalid")
+		}
 		if s.Revision > 0 {
 			return p, agent.Refusal("stale_plan")
 		}
@@ -458,7 +483,12 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		return p, e
 	}
 	var files newFiles
-	if in.Setup != nil && in.Setup.Prepared != "" {
+	var public publicFiles
+	if s.Type == "static" && in.Setup != nil && in.Setup.Prepared != "" {
+		if c, f, public, e = m.otherPublic(ctx, db, s, c, f, in.Setup); e != nil {
+			return p, e
+		}
+	} else if in.Setup != nil && in.Setup.Prepared != "" {
 		if c, f, files, e = m.otherFiles(ctx, db, s, c, f, in.Setup); e != nil {
 			return p, e
 		}
@@ -495,7 +525,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	} else {
 		p.Supplied, p.LeftAlone = nil, nil
 	}
-	if files.prepared.ID != "" {
+	if public.prepared.ID != "" {
+		m.reviewPublic(s, public, &p)
+	} else if f.Static != nil {
+		p.Static = staticAnswers(s, f.candidate(""))
+	} else if files.prepared.ID != "" {
 		names, e := givenNames(db, s)
 		if e == nil {
 			e = m.reviewFiles(s, append(f.names(p), names...), files, &p)
@@ -510,6 +544,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	}
 	if given := in.Setup; given != nil {
 		names := []string{}
+		if e = f.takes(given.Variables); e != nil {
+			return p, e
+		}
 		for _, v := range given.Variables {
 			names = append(names, v.Name)
 		}
@@ -611,7 +648,17 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		form := plannedForm{Setup: f.WithoutValues()}
 		form.Commands = nil // They are saved as the first set of the site.
 		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Digest: r.PlanDigest}
-		if f.Prepared != "" {
+		if f.Type == "static" {
+			public, from, e := m.checkedPublic(db, f)
+			if e == nil {
+				e = m.verifiedTree(ctx, public.prepared.Files)
+			}
+			if e != nil {
+				return deploymentRefusal(e)
+			}
+			form = form.publish(public)
+			c.Image, c.Source, c.Access = "", from, public.prepared.Access
+		} else if f.Prepared != "" {
 			// The plan is the reviewed one, so these are the files it showed. From
 			// this record on, the site names them itself.
 			files, from, e := m.checkedFiles(db, f)
@@ -657,7 +704,13 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			return interrupted
 		}
 		next, form, replaced, e := adoptRelease(c, f, s)
-		if given := r.Selection.Setup; e == nil && given != nil && given.Prepared != "" {
+		if given := r.Selection.Setup; e == nil && given != nil && given.Prepared != "" && s.Type == "static" {
+			var files publicFiles
+			if next, _, files, e = m.otherPublic(ctx, db, s, next, form, given); e == nil {
+				e = m.verifiedTree(ctx, files.prepared.Files)
+			}
+			replaced = true
+		} else if e == nil && given != nil && given.Prepared != "" {
 			var files newFiles
 			if next, _, files, e = m.otherFiles(ctx, db, s, next, form, given); e == nil {
 				e = files.verified(ctx, m)
@@ -924,8 +977,11 @@ func (x setupRun) database(ctx context.Context, s site.Site) error {
 }
 
 // driver looks for pdo_mysql in the image before there is any database. Only a
-// clear yes counts.
+// clear yes counts. The clients of Node.js are packages of the project.
 func (x setupRun) driver(ctx context.Context, s site.Site) error {
+	if s.Type == "node" {
+		return nil
+	}
 	token := uuid.NewString()
 	sum := sha256.Sum256([]byte(token))
 	out := reply{want: hex.EncodeToString(sum[:])}
@@ -943,8 +999,13 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 	if s.Revision > 0 {
 		return s.Active, nil
 	}
+	if s.Type == "static" {
+		out, err := x.m.PrepareRelease(ctx, s.Domain, x.form.planned().release(0))
+		return out.Candidate, err
+	}
 	image, _ := site.ParseImage(x.form.Image)
-	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: *x.form.Folder, Label: image.Tag, Names: true, Tree: x.form.candidate(x.image).Tree, Saved: x.form.Tree != nil}, 0, "")
+	next := x.form.candidate(x.image)
+	return x.m.launchPrivate(ctx, x.db, s, site.Release{Image: x.image, Folder: next.Folder, Label: image.Tag, Names: true, Tree: next.Tree, Saved: x.form.Tree != nil}, 0, "")
 }
 
 func (x setupRun) migrate(ctx context.Context, s site.Site) error {

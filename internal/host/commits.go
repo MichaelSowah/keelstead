@@ -80,7 +80,7 @@ func (m SiteManager) ManagementCommits(ctx context.Context, id string, now bool)
 	var source site.Source
 	err = m.deploymentRead(ctx, id, func(db *inventory.Store, found site.Site) (e error) {
 		s = found
-		if e = takesFiles(db, s); e == nil {
+		if e = takesRepository(db, s); e == nil {
 			source, e = db.FileSource(s.ID)
 		}
 		return
@@ -121,7 +121,7 @@ func (m SiteManager) ManagementCommits(ctx context.Context, id string, now bool)
 		cache.mu.Unlock()
 	}
 	out = management.CommitList{Repository: source.Repository, Branch: source.Branch, Items: []management.Commit{}, CheckedAt: last.at.UTC().Format(time.RFC3339)}
-	online := slices.IndexFunc(last.commits, func(c github.Commit) bool { return c.ID == s.Active.Tree.Revision })
+	online := slices.IndexFunc(last.commits, func(c github.Commit) bool { return c.ID == s.Active.Revision() })
 	list := last.commits
 	if online >= 0 {
 		one := commitRow(source.Repository, list[online])
@@ -151,17 +151,18 @@ func commitRow(repository string, c github.Commit) management.Commit {
 
 // takesFiles refuses a site that cannot run files, and an older inventory.
 func takesFiles(db *inventory.Store, s site.Site) error {
+	rules, ok := s.FileRules()
 	switch ready, err := db.FilesReady(); {
 	case err != nil:
 		return err
 	case !ready:
 		return folderRefusal(site.FilesUpgrade)
-	case s.Type != "php":
+	case !ok:
 		return folderRefusal(site.FilesType)
-	case s.Active.ID != "" && !s.Active.FromFiles():
+	case s.Active.ID != "" && !s.Active.FromFiles() && !rules.Public:
 		return folderRefusal(site.FilesImage)
 	}
-	return nil
+	return folderRefusal(db.FilesReadyFor(s))
 }
 
 func (m SiteManager) filesReady(ctx context.Context) error {
@@ -175,12 +176,24 @@ func (m SiteManager) filesReady(ctx context.Context) error {
 	})
 }
 
+func takesRepository(db *inventory.Store, s site.Site) error { return takesFrom(db, s, "github") }
+
+func takesFrom(db *inventory.Store, s site.Site, origin string) error {
+	if err := takesFiles(db, s); err != nil {
+		return err
+	}
+	if rules, _ := s.FileRules(); !rules.From(origin) {
+		return folderRefusal(site.FilesType)
+	}
+	return nil
+}
+
 // sourcePlan is the review of another repository, branch or project folder.
 func sourcePlan(db *inventory.Store, s site.Site, b agent.Binding, p management.DeploymentPlan, in management.Selection) (management.DeploymentPlan, error) {
 	if in.Source == nil || s.EnvironmentName != "production" {
 		return p, agent.Refusal("invalid")
 	}
-	if err := takesFiles(db, s); err != nil {
+	if err := takesRepository(db, s); err != nil {
 		return p, err
 	}
 	old, err := db.FileSource(s.ID)

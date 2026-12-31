@@ -7,14 +7,14 @@ import { sftpMessages, upgradeNote } from '../siteMessages'
 import { makeKey } from '../sshKey'
 import { refusal } from './refusals.js'
 
-const needs = 35
+const needs = 35, needsStatic = 37 // A static site opens its working copy.
 const text = (x) => typeof x === 'string'
 const names = (x) => Array.isArray(x) && x.every(text)
 const print = (x) => text(x) && /^SHA256:[A-Za-z0-9+/]{43}$/.test(x)
 const problem = (code) => code ? sftpMessages[code] || sftpMessages.sftp_failed : ''
 
-export function sftpView(x) {
-  if (x?.upgradeCommand) return { locked: upgradeNote(x.upgradeCommand, needs), lockCommand: rootCommand(x.upgradeCommand) ? x.upgradeCommand : '', rows: [], homes: [], leftOut: [] }
+export function sftpView(x, still) {
+  if (x?.upgradeCommand) return { locked: upgradeNote(x.upgradeCommand, still ? needsStatic : needs), lockCommand: rootCommand(x.upgradeCommand) ? x.upgradeCommand : '', rows: [], homes: [], leftOut: [] }
   if (!text(x?.host) || !Number.isSafeInteger(x.port) || x.fingerprint && !print(x.fingerprint) || !names(x.homes) || !Array.isArray(x.rows) ||
     !x.rows.every((r) => text(r?.username) && text(r.label) && print(r.fingerprint) && text(r.home) && text(r.lastUsed) && typeof r.on === 'boolean')) throw new Failure()
   return {
@@ -26,7 +26,9 @@ export function sftpView(x) {
 
 export function siteSftp({ s, c, change, use, read }) {
   function create(site) {
-    if (site.type === 4) return
+    // Nothing to log in to. A staging copy of a static site gets its files from production.
+    if (site.type === 4 || site.type === 2 && site.staging) return
+    const still = site.type === 2
     const m = reactive({
       loading: true, readError: '', locked: '', lockCommand: '', host: '', port: 2222, fingerprint: '', suggested: '', first: false, homes: [], rows: [], leftOut: [], problem: '',
       busy: false, error: '', nameError: '', done: '',
@@ -53,7 +55,7 @@ export function siteSftp({ s, c, change, use, read }) {
         Object.assign(m, { busy: true, error: '', done: '' })
         try {
           const x = sftpView(await c.applicationRequest({ Edit: 'sftp/edit', 'Turn off': 'sftp/off', Remove: 'sftp/remove' }[action], site.id, new AbortController().signal,
-            action === 'Edit' ? { username, label, home } : { username }))
+            action === 'Edit' ? { username, label, home } : { username }), still)
           if (s.login) return
           Object.assign(m, x)
           if (mine()) m.done = done
@@ -69,7 +71,7 @@ export function siteSftp({ s, c, change, use, read }) {
   async function load(site, m) {
     try {
       const x = await read(site, 'sftp', 'sftp')
-      if (x) Object.assign(m, sftpView(x), { loading: false, readError: '' })
+      if (x) Object.assign(m, sftpView(x, site.type === 2), { loading: false, readError: '' })
     } catch { Object.assign(m, { loading: false, readError: 'Could not read the SFTP accounts. Refresh to try again.' }) }
   }
   return { create, load, follow(site, m) { m.site = { name: site.name, rev: site.rev } }, on: (area, page) => area === 'site' && page === 'Files & SSH' }

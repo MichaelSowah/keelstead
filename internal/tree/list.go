@@ -228,6 +228,13 @@ func (all index) resolve(name string, writable []string) (string, error) {
 	return at, nil
 }
 
+// Resolver returns a function that follows the links in a path. What does not
+// exist stays in the answer, and the path ends where it enters a writable
+// folder.
+func (l List) Resolver() func(name string, writable []string) (string, error) {
+	return l.index().resolve
+}
+
 // HasFolder reports a real folder, not a link to one.
 func (l List) HasFolder(name string) bool {
 	if name == "." {

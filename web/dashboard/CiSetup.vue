@@ -1,6 +1,6 @@
 <script setup>
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, ofRepository, addedKey, addressErrors } from './ci.js'
+import { ciReasons, ciClosed, ciWaits, ciPlaces, ciForm, ciBranch, ciWorkflowMessages, packPath, ofRepository, addedKey, addressErrors } from './ci.js'
 import { utcTime } from './project.js'
 import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
@@ -42,10 +42,9 @@ const packing=ref('')
 watch(()=>props.model.outputFolder, path=>{if(path!=null) packing.value=path},{immediate:true})
 watch(()=>props.model.pack, paths=>{if(paths)packing.value=paths.join('\n')},{immediate:true})
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
-const pathError=computed(()=>(props.model.pack || staticFiles.value) && (!paths.value.length ||
-  paths.value.some(p=>!/^([a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+$/.test(p) ||
-  p.startsWith('-') || p.split('/').some(x=>['..','.git','.env','.npmrc'].includes(x))))
-  ? 'Enter a relative path inside the project on each line.' : '')
+const pathError=computed(()=>staticFiles.value ? packing.value==='.' || packPath(packing.value) ? '' : 'Enter a folder inside the project, such as dist.' : props.model.pack && (!paths.value.length ||
+  !paths.value.every(packPath))
+  ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
 const form = computed(() => {
   const base=ciForm(props.model,place.value)
   if (!props.model.pack && !staticFiles.value) return base
@@ -508,19 +507,19 @@ function download() {
         </template>
         <p class="taskHint">
           Whoever can push to {{ ciBranch(m) }} can put a version online. <template v-if="!staticFiles">A version can read and change the data
-          and the variables of this site.</template>
+          and the variables of this site.</template><template v-else>After a push, only the two newest versions keep their files. You can no longer roll back to older ones.</template>
         </p>
       </section>
       <section class="card pad">
         <h2>3. Workflow file</h2>
         <p v-if="form.workflowPath">{{ form.workflowPath }}</p>
         <template v-if="staticFiles">
-          <p>A static site has no variables on the server. Addresses that the browser needs belong into the build.</p>
+          <p>A static site has no variables on the server. Addresses that the browser needs belong in the build.</p>
           <label class="taskField">Output folder
             <input class="taskInput" v-model.trim="packing" :disabled="!ciForm(m,place).previewWorkflow" />
           </label>
           <p v-if="pathError" class="red" role="alert">{{pathError}}</p>
-          <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
+          <p v-if="!ciForm(m,place).previewWorkflow && !m.workflowReason">Not connected yet</p>
         </template>
         <template v-else-if="m.pack">
           <label class="taskField">Folders to pack
@@ -533,7 +532,7 @@ function download() {
         <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
-        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[m.workflowReason] }}</p>
+        <p v-if="m.workflowReason" class="banner">{{ ciWorkflowMessages[staticFiles && m.workflowReason === 'project_folder' ? 'public_folder' : m.workflowReason] }}</p>
         <template v-else-if="form.workflow">
           <p>
             Add this file to {{ ciBranch(m) }}, because a push works only with the file on that branch.

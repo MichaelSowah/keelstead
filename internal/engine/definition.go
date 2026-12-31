@@ -24,30 +24,24 @@ const (
 	defaultProcessPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
-// CheckDefinition checks the command of a worker or scheduler. For php it finds
-// the program, and only a Laravel command also needs its artisan file.
+// CheckDefinition looks for the program of a worker or scheduler the way the
+// container does. Only a Laravel command also needs its artisan file.
 func (d *Docker) CheckDefinition(ctx context.Context, s site.Site, args []string) string {
 	s.Candidate = s.Active
 	c, ok := d.runningRelease(ctx, s)
 	if !ok || len(args) == 0 {
 		return unverified
 	}
-	check := func(file string, perm os.FileMode, missing string) string {
-		result := d.imageFile(ctx, c, file, perm)
-		if result == absent {
-			return missing
-		}
-		return result
-	}
-	if args[0] != "php" {
-		return check(args[0], 1, "definition_missing")
-	}
-	code := d.program(ctx, c, "php")
-	if code == absent {
+	code := d.program(ctx, c, args[0])
+	switch {
+	case code == absent && args[0] == "php":
 		return "php_missing"
-	}
-	if code == "" && len(args) > 1 && args[1] == "artisan" {
-		return check(c.Config.WorkingDir+"/artisan", 4, "artisan_missing")
+	case code == absent:
+		return "definition_missing"
+	case code == "" && len(args) > 1 && args[0] == "php" && args[1] == "artisan":
+		if code = d.imageFile(ctx, c, c.Config.WorkingDir+"/artisan", 4); code == absent {
+			return "artisan_missing"
+		}
 	}
 	return code
 }

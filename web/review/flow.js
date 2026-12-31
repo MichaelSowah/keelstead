@@ -2,6 +2,7 @@ import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
 import {preparation} from './projects.js'
+import { followWorking, publishWorking } from './workingCopy.js'
 import {setupOperations,domains} from './operations.js'
 import {execution,inspect,commandSteps,runCommand} from './commands.js'
 import { dataMessages } from '../src/dataMessages.ts'
@@ -256,7 +257,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       : 'Resolve the stopped update before rolling back.'
   }
 
-  function update(a,release) {
+  function update(a,release,working) {
     setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
@@ -293,7 +294,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if(a.project){
       const f=reactive({...a.project,type:a.type,file:'',version:a.version})
       if(a.type===2) Object.assign(f,{root:'',spa:a.staticConfig.spa})
-      if(release?.file)f.source='files'
+      if(working)Object.assign(f,{source:'working',file:'Edited files'})
+      else if(release?.file)f.source='files'
       else if(release?.commit)f.source='git'
       if(a.type===5) flow.plan.approveStart=({password})=>{
         if(!password || password==='wrong'){flow.plan.error='The password is not correct.';return false}
@@ -301,6 +303,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       }
       flow.plan.kind=f.source
       flow.plan.project=preparation(s,f,a)
+      if(working)flow.plan.project.check()
       if(release?.commit && !release.file){
         f.commit=release.commit.id
         const m=flow.plan.project
@@ -433,11 +436,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         }
         if(a.type===5 && r.project) Object.assign(a.project,{startCommand:r.project.form.startCommand,pack:r.project.result.pack})
         applyRuntime(a,r.serving)
+        const edited=r.project?.form.source==='working'
+        followWorking(a,()=>{if(edited)publishWorking(a)})
         activate(a, r.title, r.version, sources[r.kind], task, a.variableRevision === variableRevision)
         if (r.migrate) a.migrations = [...(a.migrations || []), 'Database migrations · r' + a.rev]
         if(r.project){
           const result=r.project.result
-          Object.assign(a.releases[0],{file:result.file,commit:result.commit})
+          Object.assign(a.releases[0],edited?{edited:result.file,file:undefined,commit:undefined}:{file:result.file,commit:result.commit})
           const kept=new Set()
           if(a.type!==2)for(const v of a.releases){kept.add(v.file||v.commit?.id);if(kept.size>2)v.kept=false}
         }

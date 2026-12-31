@@ -12,7 +12,7 @@ const store = new Map()
 globalThis.document = { hidden: false }
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) }
 const { siteDisk } = await vite.ssrLoadModule('/src/live/disk.js')
-const { diskPath, diskProblem, diskTasks } = await vite.ssrLoadModule('/src/disk.ts')
+const { diskPath, diskProblem, diskTasks, workingView } = await vite.ssrLoadModule('/src/disk.ts')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
 
 const [shop, blog, task] = [1, 2, 3].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
@@ -23,7 +23,7 @@ const until = async (check, what = 'timed out') => { for (let i = 0; i < 400 && 
 function server() {
   const files = new Map([['uploads', null], ['uploads/2026', null], ['uploads/2026/deep', null], ['uploads/a.txt', 'one\r\ntwo\r\n'], ['uploads/logo.png', 'PNG'], ['release', null], ['release/public', null], ['release/public/build', null], ['release/index.php', '<?php']])
   const versions = new Map()
-  const x = { files, asked: [], tasks: [], trash: [], pieces: {}, busy: '', fail: () => {}, size: 4, page: 200, image: false }
+  const x = { files, asked: [], tasks: [], trash: [], pieces: {}, busy: '', fail: () => {}, size: 4, page: 200, image: false, still: null }
   const top = (path) => path.split('/').slice(0, -1).join('/')
   const kids = (path) => [...files.keys()].filter((f) => top(f) === path)
   const version = (path) => 'v' + (versions.get(path) || 0)
@@ -32,14 +32,25 @@ function server() {
     kind: files.get(path) === null ? 'folder' : /png$/.test(path) ? 'image' : /zip$/.test(path) ? 'archive' : 'text', ...(files.get(path) === null && { items: kids(path).length }), ...(path.startsWith('release') && { owner: 'root' }), ...more })
   const at = (id) => { const path = id.slice(3); if (!files.has(path)) throw new Failure(404, 'not_found'); return path }
   const go = (from, to) => { for (const f of [...files.keys()]) if (f === from || f.startsWith(from + '/')) { files.set(to + f.slice(from.length), files.get(f)); files.delete(f) } return item(to) }
+  // A static site: files online and, once somebody wants one, a copy of them.
+  const online = () => [...files].filter(([f]) => f.startsWith('release')).map(([f, text]) => ['working' + f.slice(7), text])
+  const begin = () => { for (const f of [...files.keys()]) if (f.startsWith('working')) files.delete(f); for (const [f, text] of online()) files.set(f, text); x.still.copy = true }
+  const compared = () => {
+    const copy = [...files].filter(([f]) => f.startsWith('working')), same = JSON.stringify(copy.sort()) === JSON.stringify(online().sort())
+    return { state: !x.still.copy ? 'none' : same ? 'same' : x.still.online > 3 ? 'outdated' : 'changed', revision: 3, online: x.still.online, ...(copy.some(([f]) => f.endsWith('.php')) && { entry: 'x.php' }) }
+  }
   const verbs = {
-    places: () => ({ places: [{ id: 'id:uploads', kind: 'uploads', path: '', writable: true }, ...(x.image ? [] : [{ id: 'id:release', kind: 'release', path: '', writable: false }])], image: x.image, uploadsOff: false, trash: 0, trashDays: 30, maxFile: 1000, maxText: 200, pieceSize: x.size, readSize: 2, ...(x.busy && { busy: x.busy }) }),
+    working: () => compared(),
+    edit() { if (!x.still.copy) begin(); return compared() },
+    reset() { begin(); return compared() },
+    places: () => x.still ? { ...verbs.known(), editable: true, places: [...(x.still.copy ? [{ id: 'id:working', kind: 'working', path: '', writable: true }] : []), { id: 'id:release', kind: 'release', path: '', writable: false }] } : verbs.known(),
+    known: () => ({ places: [{ id: 'id:uploads', kind: 'uploads', path: '', writable: true }, ...(x.image ? [] : [{ id: 'id:release', kind: 'release', path: '', writable: false }])], image: x.image, uploadsOff: false, trash: 0, trashDays: 30, maxFile: 1000, maxText: 200, pieceSize: x.size, readSize: 2, ...(x.busy && { busy: x.busy }) }),
     list({ id, query, folders, from = 0, sort, descending }) {
       const path = at(id)
       let list = query ? [...files.keys()].filter((f) => f.startsWith(path + '/') && f.split('/').at(-1).includes(query)) : kids(path)
       if (folders) list = list.filter((f) => files.get(f) === null)
       list.sort((a, b) => (files.get(b) === null) - (files.get(a) === null) || (descending ? -1 : 1) * (sort === 'size' ? files.get(a)?.length - files.get(b)?.length : a.localeCompare(b)))
-      const crumbs = path.split('/').map((name, i, all) => ({ id: 'id:' + all.slice(0, i + 1).join('/'), name: i ? name : name === 'uploads' ? 'Uploads' : 'Release' }))
+      const crumbs = path.split('/').map((name, i, all) => ({ id: 'id:' + all.slice(0, i + 1).join('/'), name: i ? name : name === 'uploads' ? 'Uploads' : name === 'working' ? 'Working copy' : 'Release' }))
       return { items: list.slice(from, from + x.page).map((f) => item(f, query && { path: '/' + top(f) })), total: list.length, next: from + x.page < list.length ? from + x.page : null, truncated: false, path: crumbs, ...(x.busy && { busy: x.busy }) }
     },
     open({ id }) { const path = at(id); return { item: item(path), text: /png$/.test(path) ? null : files.get(path), ...(/png$/.test(path) && { picture: 'image/png' }) } },
@@ -84,9 +95,9 @@ function server() {
   x.count = (verb) => x.asked.filter(([v]) => v === verb).length
   return x
 }
-async function page(t, { files = server(), open: first = 'Files & SSH' } = {}) {
+async function page(t, { files = server(), type = 0, open: first = 'Files & SSH' } = {}) {
   const s = reactive({ login: false, area: 'site', page: first, sid: shop })
-  const curr = ref({ id: shop, type: 0, detailLoaded: true })
+  const curr = ref({ id: shop, type, detailLoaded: true }), published = []
   const fsUI = reactive({ picking: false, limit: 200, dir: 1, query: '', checked: [], sort: 'name', desc: false, expanded: [1], tree: false })
   const modal = shallowRef(null), openFile = shallowRef(null), editing = ref(null), notes = []
   const c = { diskRequest: files.ask }
@@ -95,10 +106,10 @@ async function page(t, { files = server(), open: first = 'Files & SSH' } = {}) {
   const confirm = (title, text, label, run) => open({ kind: 'confirm', title, run })
   const form = (title, fields, values, run, label, text) => open({ kind: 'form', title, fields, values: { ...values }, run, label, text })
   const send = async (values = {}) => { const m = modal.value; Object.assign(m.values, values); assert(!m.validate?.(m.values), m.validate?.(m.values)); dismiss(); await m.run(m.values) }
-  const x = siteDisk({ s, c, curr, fsUI, editing, note: (n) => notes.push(n), confirm, form, modal, open, openFile, dismiss, inlineAt: (key, fn) => fn() })
+  const x = siteDisk({ s, c, curr, fsUI, editing, note: (n) => notes.push(n), confirm, form, modal, open, openFile, dismiss, inlineAt: (key, fn) => fn(), publish: (site) => published.push(site.id) })
   t.after(async () => { s.login = true; await nextTick() })
   if (first === 'Files & SSH') await until(() => x.fm.list.length && !x.fm.loading)
-  return { ...x, s, curr, fsUI, modal, openFile, editing, notes, files, send, dismiss, names: () => x.fm.list.map((f) => f.name) }
+  return { ...x, s, curr, fsUI, modal, openFile, editing, notes, published, files, send, dismiss, names: () => x.fm.list.map((f) => f.name) }
 }
 const visit = async (p, id) => { p.fm.visit(id); await until(() => !p.fm.loading && p.fm.dir?.id === id && p.fm.list.every((f) => f.parent === id)) }
 
@@ -392,6 +403,81 @@ test('another site has its own files, and nothing stays after sign-out', async (
   assert.deepEqual([p.fsUI.checked, p.fm.path(p.fsUI.dir).map((x) => x.name)], [[], ['Uploads']])
   p.s.login = true
   assert.deepEqual([p.fm.list, p.fm.tree], [[], []])
+})
+const still = (files = server()) => {
+  for (const f of [...files.files.keys()]) if (!f.startsWith('release')) files.files.delete(f)
+  files.files.delete('release/index.php')
+  files.files.set('release/index.html', 'home')
+  files.still = { copy: false, online: 3 }
+  return files
+}
+test('the files of a static site change in a copy, and go online only with Publish changes', async (t) => {
+  const files = still(), p = await page(t, { files, type: 2 })
+  assert.deepEqual([p.fm.editable, p.fm.working, p.fm.write], [true, null, false])
+  assert.equal(files.count('working'), 0, 'there is nothing to compare')
+  await p.fm.startEditing()
+  await until(() => p.fm.dir?.name === 'Working copy' && p.fm.list.length && p.fm.list.every((f) => f.parent === 'id:working'))
+  assert.deepEqual([p.fm.dir.at, p.fm.write, p.fm.working.changed], ['/site', true, false])
+  assert.match(p.fm.working.text, /^The same files as r3\./)
+  assert.deepEqual(p.fm.tree.filter((x) => !x.depth).map((x) => x.f.name), ['Working copy', 'Release'])
+  assert.deepEqual(p.fm.places, ['/site'])
+
+  await p.fm.inspect(p.fm.list.find((f) => f.name === 'index.html'), true)
+  assert.deepEqual(await p.openFile.value.save({ content: 'new home' }), { saved: true })
+  await until(() => p.fm.working.changed, 'the page did not notice the change')
+  assert.equal(p.fm.working.text, 'Unpublished changes. Visitors still get r3.')
+  assert.equal(files.files.get('release/index.html'), 'home')
+  p.fm.publishEdits()
+  assert.deepEqual(p.published, [shop])
+
+  // Somebody deployed meanwhile, so publishing would replace that version.
+  files.still.online = 4
+  p.openFile.value = null
+  p.fm.create('file')
+  await p.send({ Name: 'x.php' })
+  await until(() => p.fm.working.problem)
+  assert.match(p.fm.working.text, /begun with r3\. Since then r4 went online\. Publishing replaces it\.$/)
+  assert.equal(p.fm.working.problem, 'This cannot be published: x.php. Rename or remove it.')
+
+  p.openFile.value = null
+  p.fm.discardEdits()
+  assert.equal(files.count('reset'), 0, 'it asks first')
+  await p.send()
+  await until(() => !p.fm.working.changed && !p.fm.loading && !p.names().includes('x.php'))
+  assert.equal(files.files.get('working/index.html'), 'home')
+})
+test('changes made with SFTP are seen when the window is used again', async (t) => {
+  const files = still(), before = globalThis.addEventListener, heard = {}
+  globalThis.addEventListener = (name, fn) => { heard[name] = fn }
+  t.after(() => { globalThis.addEventListener = before })
+  files.still.copy = true
+  files.files.set('working', null).set('working/index.html', 'home').set('working/public', null).set('working/public/build', null)
+  const p = await page(t, { files, type: 2 })
+  await until(() => p.fm.working?.state === 'same')
+  files.write('working/about.html', 'about')
+  heard.focus()
+  await until(() => p.fm.working.changed && p.names().includes('about.html'))
+  const asked = files.asked.length
+  p.s.page = 'Overview'
+  await nextTick()
+  heard.focus()
+  await wait(20)
+  assert.equal(files.asked.length, asked, 'another page asks for nothing')
+})
+test('a copy that cannot be compared or begun says why', async (t) => {
+  const files = still(), p = await page(t, { files, type: 2 })
+  files.fail = (verb) => verb === 'edit' && new Failure(409, 'files_busy', 0, { refusal: { reason: 'work' } })
+  await p.fm.startEditing()
+  assert.match(p.fm.error, /working with the files/)
+  assert.deepEqual([p.fm.working, p.fm.starting], [null, false])
+  files.fail = (verb) => verb === 'working' && new Failure(503, 'unavailable')
+  await p.fm.startEditing()
+  p.fm.create('folder')
+  await p.send({ Name: 'img' })
+  await until(() => /^Could not compare/.test(p.fm.working.problem))
+  assert.equal(p.fm.working.changed, false)
+  for (const bad of [{}, { state: 'new', online: 1 }, { state: 'same' }, { state: 'same', online: 1, revision: -1 }]) assert.throws(() => workingView(bad), Failure)
+  assert.doesNotMatch(workingView({ state: 'changed', online: 1, entry: 'a\u202eb' }).problem, /\u202e/)
 })
 test('answers and refusals become words', () => {
   assert.equal(diskPath('piece', shop, { task, number: 3 }), 'environments/' + shop + '/disk/pieces/' + task + '/3')

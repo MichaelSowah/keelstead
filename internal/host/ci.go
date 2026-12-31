@@ -59,10 +59,22 @@ type CILastFiles struct {
 }
 
 func (g Grant) check(s site.Site) error {
-	if s.Direct() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" && !s.Active.FromFiles() || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
-		return errors.New("grant does not match a registered container site and its visibility")
+	if !s.TakesCI() || s.ID != g.SiteID || s.Domain != g.Domain || g.Actor == "" || s.Repository == "" && !onlyFiles(s) || routing.CheckMode(s.Domain, g.Mode) != nil || (s.Mode != "" && s.Mode != g.Mode) {
+		return errors.New("grant does not match a registered site with versions and its visibility")
 	}
 	return nil
+}
+
+// onlyFiles reports a site that takes files from CI and no image.
+func onlyFiles(s site.Site) bool { return s.Type == "static" || s.Active.FromFiles() }
+
+// ciReady reports an inventory that has what CI needs for this site.
+func ciReady(db *inventory.Store, s site.Site) (bool, error) {
+	ready, err := db.CIReady()
+	if err == nil && ready && s.Type == "static" {
+		ready, err = db.StaticFilesReady()
+	}
+	return ready, err
 }
 
 func (m SiteManager) BindCI(domain, mode, actor string) (Grant, error) {
@@ -131,8 +143,8 @@ func (m SiteManager) CIStatus(g Grant) (CIResult, error) {
 }
 
 func (m SiteManager) ciFilesStatus(db *inventory.Store, s site.Site, g Grant, r *CIResult) (err error) {
-	if s.Active.FromFiles() {
-		r.Commit = s.Active.Tree.Revision
+	if onlyFiles(s) {
+		r.Commit = s.Active.Revision()
 		if r.SHA256, err = db.CIFilesOf(s.Active.ID); err != nil {
 			return err
 		}
@@ -158,7 +170,7 @@ func (m SiteManager) CIHistory(domain string) (history []inventory.CIEntry, err 
 	if err != nil {
 		return nil, err
 	}
-	if item.Direct() {
+	if !item.TakesCI() {
 		return nil, errContainerOnly
 	}
 	err = m.withInventory(false, func(db *inventory.Store, h inventory.Server) error {
@@ -187,7 +199,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 		if e := g.allowed(db); e != nil {
 			return e
 		}
-		if s.Active.FromFiles() {
+		if onlyFiles(s) {
 			return CIWrongKind
 		}
 		if e := s.Allows(image); e != nil {

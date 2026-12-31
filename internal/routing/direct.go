@@ -89,7 +89,12 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 		files := fmt.Sprintf(`            root * "%s/{vars.ks_digest}/public%s"
             header X-Keelstead-Revision {vars.ks_revision}
 `, filepath.Join(static.Root, s.ID), folder)
-		if s.SPA {
+		if s.HasChoices() {
+			files = choiceBlock(root, s.ID, files)
+			if !s.Stopped {
+				cfg.choices[s.Domain] = newChoices(s)
+			}
+		} else if s.SPA {
 			files += `            @navigation {
                 method GET HEAD
                 not path_regexp asset [.]|^/(assets|static|_next|_nuxt)(/|$)
@@ -98,12 +103,14 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
             rewrite @navigation {file_match.relative}
 `
 		}
-		files += "            file_server\n"
+		if !s.HasChoices() {
+			files += "            file_server\n"
+		}
 		if !s.HasFolders() {
 			return head + files + tail, nil
 		}
 		if !s.Stopped {
-			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, "", s.Active.Folder}
+			cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, "", s.Active.Folder, false}
 		}
 		return head + folderBlock(root, s.ID, indent(files)) + tail, nil
 	}
@@ -146,7 +153,7 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 		return head + forward + tail, nil
 	}
 	if !s.Stopped {
-		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder}
+		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder, false}
 	}
 	return head + filesBlock(root, s.ID, forward) + tail, nil
 }

@@ -27,16 +27,31 @@ const busyText = (code: unknown) => text(code) && code ? waiting[code] || waitin
 const next = (n: unknown) => n === null || count(n)
 
 export function diskPlaces(x: any) {
-  if (!Array.isArray(x?.places) || !x.places.every((p: any) => p && text(p.id) && p.id && ['uploads', 'kept', 'version', 'release'].includes(p.kind) && text(p.path) && typeof p.writable === 'boolean') ||
+  if (!Array.isArray(x?.places) || !x.places.every((p: any) => p && text(p.id) && p.id && ['uploads', 'kept', 'version', 'release', 'working'].includes(p.kind) && text(p.path) && typeof p.writable === 'boolean') ||
     ![x.maxFile, x.maxText, x.pieceSize, x.readSize].every((n) => count(n) && n > 0)) throw new Failure()
   return {
     places: x.places.map((p: any) => {
       const own = ['uploads', 'release'].includes(p.kind)
+      // SFTP calls the working copy of a static site by the same path.
+      if (p.kind === 'working') return { id: p.id as string, kind: p.kind as string, writable: p.writable as boolean, at: '/site', name: 'Working copy' }
       return { id: p.id as string, kind: p.kind as string, writable: p.writable as boolean, at: '/' + (own ? p.kind : shown(p.path)),
         name: p.kind === 'uploads' ? 'Uploads' : p.kind === 'release' ? 'Release' : shown(p.path) }
     }),
-    busy: busyText(x.busy), image: !!x.image, uploadsOff: !!x.uploadsOff, upgrade: text(x.upgradeCommand) ? x.upgradeCommand : '',
+    busy: busyText(x.busy), image: !!x.image, editable: !!x.editable, uploadsOff: !!x.uploadsOff, upgrade: text(x.upgradeCommand) ? x.upgradeCommand : '',
     maxFile: x.maxFile as number, maxText: x.maxText as number, pieceSize: x.pieceSize as number, readSize: x.readSize as number
+  }
+}
+// How the working copy of a static site compares with the version online. A copy
+// without changes follows a new version by itself.
+export function workingView(x: any) {
+  if (!['none', 'same', 'behind', 'changed', 'outdated'].includes(x?.state) || !count(x.online) || x.revision !== undefined && !count(x.revision)) throw new Failure()
+  const changed = ['changed', 'outdated'].includes(x.state), online = 'r' + x.online, entry = text(x.entry) ? shown(x.entry) : ''
+  return {
+    state: x.state as string, changed, entry,
+    text: x.state === 'outdated' ? 'Unpublished changes, begun with r' + (x.revision || 0) + '. Since then ' + online + ' went online. Publishing replaces it.'
+      : x.state === 'changed' ? 'Unpublished changes. Visitors still get ' + online + '.'
+        : x.state === 'behind' ? online + ' is online. This copy takes its files within a minute.' : 'The same files as ' + online + '. Visitors see a change after you publish it.',
+    problem: entry ? 'This cannot be published: ' + entry + '. Rename or remove it.' : ''
   }
 }
 export function diskPage(x: any) {
@@ -103,7 +118,7 @@ export function diskProblem(e: any): string {
   return e instanceof Failure ? e.message : new Failure().message
 }
 // Where a request goes, or '' if there is none.
-const verbs = ['places', 'list', 'open', 'read', 'trash-list', 'tasks', 'directories', 'targets', 'look', 'trash-open', 'create', 'rename', 'mode', 'move', 'trash', 'restore', 'delete', 'empty', 'copy', 'compress', 'extract', 'upload', 'finish', 'cancel', 'clear']
+const verbs = ['working', 'edit', 'reset', 'places', 'list', 'open', 'read', 'trash-list', 'tasks', 'directories', 'targets', 'look', 'trash-open', 'create', 'rename', 'mode', 'move', 'trash', 'restore', 'delete', 'empty', 'copy', 'compress', 'extract', 'upload', 'finish', 'cancel', 'clear']
 export function diskPath(verb: string, id: string, piece?: { task: string; number: number }) {
   if (!validID(id)) return ''
   if (verb === 'piece') return piece && validID(piece.task) && count(piece.number) ? 'environments/' + id + '/disk/pieces/' + piece.task + '/' + piece.number : ''

@@ -36,6 +36,7 @@ import { rollbackRecovery } from './recovery.js'
 import { keepRuntimeState, siteRuntime } from './runtimeSettings.js'
 import { siteUpdates, sleep } from './updates.js'
 import { domainError } from '../../dashboard/siteDraft.js'
+import { staticNow } from '../../dashboard/staticSite.js'
 import { addressOf, pageNamed, pageOf } from '../../dashboard/sitePages.js'
 
 const host = location.hostname
@@ -77,7 +78,7 @@ function releaseFrom(r, domain, type) {
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
       ...(r.code ? [['Files', codeLabel(r.code)]] : []),
       // A proxy's record does not say whether it had files.
-      ...(type === 'proxy' && !r.folder ? [] : [['Folder', folderName(r.folder, type)]]),
+      ...(type === 'proxy' && !r.folder || r.code?.origin === 'edited' ? [] : [r.code?.publicFolder ? ['Public folder', asText(r.code.publicFolder)] : ['Folder', folderName(r.folder, type)]]),
       ['Published', utc(r.publishedAt)],
       ['Live now', r.live ? 'Yes' : 'No']
     ]
@@ -513,13 +514,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
-  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon })
+  const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon,
+    publish: (site) => updates.open(site, 'Files & SSH', { working: true }) })
   ciPage({ s, router })
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
   const access = siteAccess({ s, c, changePassword: manageOperator })
-  const oneClick = site => site.container && !site.staging && !site.privateRecovery && site.rev > 0
+  const oneClick = site => (site.container || site.type === 2) && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
   const review = (site, verb, candidate, path, serving) => {
     const action = site.staging ? 'stage-' + verb : verb
@@ -943,6 +945,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     Object.assign(site, restoreFrom(site.name, detail.recovery, site.privatePreview))
     if (detail.recovery?.suspended?.some((g) => g.role === 'scheduler') && !site.scheduler) site.schedulerLabel = 'Suspended'
     site.releases = (c.releases.value || []).map((r) => releaseFrom(r, detail.domain, detail.type))
+    site.staticConfig = staticNow(site.releases)
     if (c.domains.value) site.domains = c.domains.value.map(domainFrom)
     site.db = (c.databases.value || []).map(databaseFrom)
     const kept = c.backupList.value
@@ -1254,7 +1257,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
       if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site, undefined, release ? { release } : undefined)
-      if (site.staging || data.recovery?.private || site.type === 2 || (power && !site.container) || (verb === 'restart' && site.stopped))
+      if (site.staging || data.recovery?.private || (power && !site.container && site.type !== 2) || (!power && site.type === 2 && !site.rev) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
       deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
     } catch (err) {
@@ -1302,7 +1305,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       const enabled = (!site.staging || site.stagingOf) && !site.privateRecovery && site.type !== 2
       return { config: 'Release source', fields: [['Source', site.container ? 'Approved image repository' :
         site.type === 2 ? 'Private static bundle' : 'Approved upstream']],
-        tip: site.type === 2 ? 'Prepare the static bundle in the CLI.' : 'Review approved sources in the deployment panel.',
+        tip: site.type === 2 ? 'Check a ZIP or a commit with Deploy.' : 'Review approved sources in the deployment panel.',
         attrs: enabled ? {} : { disabled:true, 'aria-disabled':'true', title:'Not connected yet' },
         edit: () => enabled && deployment(site, site.container ? 'approve-repository' : 'approve-origin') }
     },
@@ -1358,7 +1361,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       if (!a.staging && !a.stage) return go('Staging', a)
       const st = a.staging ? a : { ...a, id:a.stage.id, name:a.stage.name, rev:a.stage.revision, staging:true, memoryMiB:a.stageFacts?.memoryMiB }
       if (test === true && a.stageFacts?.candidate) return deployment(st, 'activate', a.stageFacts.candidate)
-      if (test === 'save' && a.type !== 2 && !a.stageFacts?.candidate) return deployment(st, 'launch')
+      if (test === 'save' && (a.type === 2 ? chosenFiles(a.staging ? a.stagingOf?.id : a.id) : !a.stageFacts?.candidate)) return deployment(st, 'launch')
       return go('Deployments', st)
     },
     retire(a) { if (!a.privateRecovery) deployment(a,'retire') },

@@ -58,7 +58,10 @@ type setupDocker struct {
 	deploy  commandLab
 }
 
-func (d *setupDocker) Runtime(context.Context, site.Site) (string, error) {
+func (d *setupDocker) Runtime(_ context.Context, s site.Site) (string, error) {
+	if s.Type == "node" {
+		return cmp.Or(d.runtime, node26), nil
+	}
 	return cmp.Or(d.runtime, frankenRuntime), nil
 }
 func (d *setupDocker) Pull(ctx context.Context, image string) (string, error) {

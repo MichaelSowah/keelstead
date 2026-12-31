@@ -83,7 +83,9 @@ export function siteLogs({ s, c, curr }) {
   }
   // Newer lines come first from the server. They are shown in the order of time.
   async function load(site, m, older = false) {
-    const query = { source: names[s.log] || 'all', day: dayOf(offset()), search: (s.search || '').trim().slice(0, 200), lines: +s.limit }
+    // A static site has only its visits, whatever another site showed before.
+    const source = site.type === 2 ? 'Access' : s.log
+    const query = { source: names[source] || 'all', day: dayOf(offset()), search: (s.search || '').trim().slice(0, 200), lines: +s.limit }
     if (older && (!shown?.cursor || shown.site !== site.id)) return
     reading?.abort()
     const flight = reading = new AbortController()
@@ -102,7 +104,7 @@ export function siteLogs({ s, c, curr }) {
         if (flight.signal.aborted) return
         if (!Array.isArray(x?.rows)) throw new Failure()
         if (x.sources) m.sources = { ...sourcesOf(x.sources), All: Math.max(1, ...Object.values(x.sources)) }
-        m.off = x.status === 'off' ? s.log : ''
+        m.off = x.status === 'off' ? source : ''
         note = notes[x.status] || ''
         m.rows = [...x.rows.map(row), ...m.rows]
         got += x.rows.length

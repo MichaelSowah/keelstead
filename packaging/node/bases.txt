@@ -1,0 +1,10 @@
+# The official Node.js image for each version and processor, by digest:
+# docker.io/library/node@<digest>
+# Each digest is for one processor. All four are the slim images on Debian 12,
+# with Node.js 24.24.0 and 26.15.1. The older Debian is on purpose: compiled
+# packages from newer systems do not run on older ones, but the other way round
+# they do.
+24 arm64 sha256:e373d4d34685f44f7e8882ac378dc02e897f0592653dfd0ae70f7a3a6eaf5ef6
+26 arm64 sha256:5f31ee025dbef94de4657c692a7e386bd71ddf544d4de636a8500d9449655fdd
+24 amd64 sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96
+26 amd64 sha256:e8b483b9045d45bb0d95136eadc43a0f95624b822ca3715df55ad0dfaf300707

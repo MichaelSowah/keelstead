@@ -5,10 +5,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
 import { commandResult } from '../commandResults'
-import { commandsReady, filesReady, setupProblem, setupsReady, setupUpgrade, setupView } from '../setup'
-import { filesStep, nextStep, upgradeNote } from '../siteMessages'
+import { commandsReady, filesReady, nodeReady, setupProblem, setupsReady, setupUpgrade, staticReady, setupView } from '../setup'
+import { filesStep, nextStep, nodeStep, staticStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
-import { fromFiles, harmless, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
+import { fromFiles, harmless, programNames, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
 import { preparation } from './files.js'
 import { imageLookup } from './image.js'
@@ -19,6 +19,7 @@ const isSetup = (operation) => operation === 'setup' || operation === 'setup-con
 const rows = (list) => JSON.stringify((list || []).map((r) => [r.path, r.kind, [...(r.leaveOut || [])].sort()]).sort())
 const same = (a, b) => [...(a || [])].sort().join() === [...b].sort().join()
 
+const notRead = 'Could not read this server. Reload the page to try again.'
 export function siteSetup({ s, c, go }) {
   const route = useRoute()
   const router = useRouter()
@@ -33,6 +34,9 @@ export function siteSetup({ s, c, go }) {
     commands: null, commandsNote: '',
     // The same for files. Null until the server said it.
     files: null, filesNote: '', filesCommand: '',
+    // And for sites with Node.js.
+    nodeReady: false, nodeNote: '',
+    staticReady: false, staticNote: '',
     // The files of a form, checked before the site exists.
     project: (f) => {
       void s.projects.load()
@@ -66,12 +70,21 @@ export function siteSetup({ s, c, go }) {
       flow.files = filesReady(x.inventorySchema)
       flow.filesCommand = flow.files ? '' : nextStep(x.inventorySchema)
       flow.filesNote = upgradeNote(flow.filesCommand, filesStep)
+      flow.nodeReady = nodeReady(x.inventorySchema)
+      flow.nodeNote = flow.nodeReady ? '' : upgradeNote(nextStep(x.inventorySchema), nodeStep)
+      flow.staticReady = staticReady(x.inventorySchema)
+      flow.staticNote = flow.staticReady ? '' : upgradeNote(nextStep(x.inventorySchema), staticStep)
     } catch (e) {
       // The server still refuses what it cannot save.
-      if (!flight.signal.aborted) c.lookupFailure(e)
+      if (flight.signal.aborted) return
+      if (!flow.nodeReady) flow.nodeNote = notRead
+      if (!flow.staticReady) flow.staticNote = notRead
+      c.lookupFailure(e)
     }
   }, { immediate: true })
 
+  // The job names only its site.
+  const kindOf = (id) => { const site = (s.sites || []).find((a) => a.id === id); return site && (site.type === 2 ? 'static' : site.type === 5) }
   // Leaving the page never cancels an accepted request, only this view of it.
   async function submit(work) {
     if (flow.busy) return
@@ -114,7 +127,7 @@ export function siteSetup({ s, c, go }) {
         if (f.private && !f.previewAddress) await reserve(f, signal)
         const name = f.private ? f.previewAddress.split(':')[0] : f.domain
         const files = fromFiles(f), found = files ? { digest: prepared } : await flow.image.resolve(sourceName(f), signal)
-        const names = suppliedNames(f)
+        const names = suppliedNames(f).filter((name) => f.type !== 5 || !programNames.includes(name))
         const selection = setupRequest(f, found.digest), set = selection.commandSet
         const texts = set ? [...(set.fileCommands || []), set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
         asked = {
@@ -122,6 +135,7 @@ export function siteSetup({ s, c, go }) {
           // A new site has no address yet, so its review names it.
           target: (p) => p.environmentId,
           accept: (p) => p.action === 'setup' && JSON.stringify((p.commands || []).map((x) => x.text)) === JSON.stringify(texts) && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
+            (f.type !== 2 || p.targetCode?.publicFolder === selection.folder && p.static?.spa === selection.spa) &&
             (files ? p.project?.id === prepared && rows(p.writableFolders) === rows(selection.writableFolders) : p.release === found.digest && p.repository === found.repository) && same(p.supplied, names),
           body: (p) => ({ draftId: p.draftId, planDigest: p.planDigest })
         }
@@ -154,7 +168,7 @@ export function siteSetup({ s, c, go }) {
     const flight = new AbortController()
     cleanup(() => flight.abort())
     try {
-      const view = await followJob(job, flight.signal, (j) => isSetup(j.operation), (j) => ({ ...setupView(j, j.domain || flow.name || 'your site'), commands: commandResult(j) }), (v, j) => {
+      const view = await followJob(job, flight.signal, (j) => isSetup(j.operation), (j) => ({ ...setupView(j, j.domain || flow.name || 'your site', kindOf(j.environmentId)), commands: commandResult(j) }), (v, j) => {
         if (j.domain) flow.name = j.domain
         flow.site = j.environmentId
         flow.registered ||= j.siteActive

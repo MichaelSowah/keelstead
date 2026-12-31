@@ -5,7 +5,9 @@ package agent
 
 import (
 	"archive/zip"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -62,14 +64,93 @@ func labDiskSetup() {
 
 // labDiskSite reports the lab site and the staging copy that can choose its
 // root folder. Both show the same files.
-func labDiskSite(id string) bool { return id == sample(0).ID || id == sample(13).ID }
+func labDiskSite(id string) bool {
+	return id == sample(0).ID || id == sample(13).ID || labStatic(id) != nil
+}
+
+// labStatic is a static site that was made in the lab. Its files are in the
+// folder pages, and the copy that somebody edits is in the folder working.
+func labStatic(id string) *labSite {
+	sent.Lock()
+	defer sent.Unlock()
+	if s := fileSites.m[id]; s != nil && s.still != nil && len(s.releases) > 0 {
+		return s
+	}
+	return nil
+}
+
+// labWorking says how the copy compares with the version online, as the server
+// does, and takes the files of that version if begin is set.
+func labWorking(s *labSite, begin bool) (out management.WorkingCopy, err error) {
+	working, online := filepath.Join(labDiskRoot, "working"), filepath.Join(labDiskRoot, "pages")
+	out.State, out.Online = management.WorkingNone, int64(len(s.releases))
+	if begin {
+		_ = os.RemoveAll(working)
+		if err = os.CopyFS(working, os.DirFS(online)); err != nil {
+			return out, err
+		}
+		s.begun = out.Online
+	} else if s.begun == 0 {
+		return out, nil
+	}
+	out.State, out.Revision = management.WorkingSame, s.begun
+	if labDigest("working") != labDigest("pages") {
+		out.State = management.WorkingChanged
+		if s.begun != out.Online {
+			out.State = management.WorkingOutdated
+		}
+	}
+	if found, _ := filepath.Glob(working + "/*.php"); len(found) > 0 {
+		out.Entry = filepath.Base(found[0])
+	}
+	return out, nil
+}
+
+// labPages are the files of a new static site.
+func labPages() {
+	_ = os.RemoveAll(filepath.Join(labDiskRoot, "pages"))
+	_ = os.MkdirAll(filepath.Join(labDiskRoot, "pages/css"), 0o750)
+	_ = os.WriteFile(filepath.Join(labDiskRoot, "pages/index.html"), []byte("<h1>Docs</h1>\n"), 0o640)
+	_ = os.WriteFile(filepath.Join(labDiskRoot, "pages/css/site.css"), []byte("h1 { color: teal }\n"), 0o640)
+}
+
+// follow puts the files of the newest version online. A copy without changes
+// goes along, and one with changes stays.
+func (s *labSite) follow() {
+	if s.begun == 0 {
+		return
+	}
+	code := s.releases[len(s.releases)-1].Code
+	same := labDigest("working") == labDigest("pages") || code.Origin == site.EditedOrigin
+	if code.Origin == site.EditedOrigin {
+		_ = os.RemoveAll(filepath.Join(labDiskRoot, "pages"))
+		_ = os.CopyFS(filepath.Join(labDiskRoot, "pages"), os.DirFS(filepath.Join(labDiskRoot, "working")))
+	} else {
+		_ = os.WriteFile(filepath.Join(labDiskRoot, "pages/index.html"), []byte("<h1>"+code.Name+"</h1>\n"), 0o640)
+	}
+	if same {
+		_, _ = labWorking(s, true)
+	}
+}
+
+func labDigest(place string) string {
+	all := sha256.New()
+	_ = filepath.WalkDir(filepath.Join(labDiskRoot, place), func(p string, e os.DirEntry, err error) error {
+		if err == nil && !e.IsDir() {
+			raw, _ := os.ReadFile(p)
+			fmt.Fprintf(all, "%s %d %s", strings.TrimPrefix(p, filepath.Join(labDiskRoot, place)), len(raw), raw)
+		}
+		return err
+	})
+	return fmt.Sprintf("%x", all.Sum(nil))
+}
 
 func labDiskID(path string) string { return hex.EncodeToString([]byte(path)) }
 
 func labDiskPath(id string) (string, error) {
 	raw, err := hex.DecodeString(id)
 	path := string(raw)
-	if err != nil || path != filepath.Clean(path) || !strings.HasPrefix(path+"/", "uploads/") && !strings.HasPrefix(path+"/", "release/") {
+	if err != nil || path != filepath.Clean(path) || !slices.Contains([]string{"uploads", "release", "pages", "working"}, strings.Split(path, "/")[0]) {
 		return "", Refusal("not_found")
 	}
 	if _, err = os.Lstat(filepath.Join(labDiskRoot, path)); err != nil {
@@ -94,13 +175,20 @@ func labDiskItem(path string, search bool) management.DiskItem {
 	case strings.HasSuffix(path, ".zip"):
 		x.Kind = "archive"
 	}
-	if strings.HasPrefix(path, "release") {
+	if strings.HasPrefix(path, "release") || strings.HasPrefix(path, "pages") {
 		x.Owner = "root"
 	}
 	if search {
-		x.Path = "/" + filepath.Dir(path)
+		x.Path = labDiskShown(filepath.Dir(path))
 	}
 	return x
+}
+
+// labDiskShown is what the page calls a folder.
+func labDiskShown(path string) string {
+	place, rest, _ := strings.Cut(path, "/")
+	place = cmp.Or(map[string]string{"pages": "release", "working": "site"}[place], place)
+	return strings.TrimSuffix("/"+place+"/"+rest, "/")
 }
 
 // labDiskNew is a new name in a folder. How is as for an upload.
@@ -126,7 +214,7 @@ func labDiskDrop(path, reason string) error {
 	_ = os.MkdirAll(labDiskRoot+"/trash", 0o700)
 	now := time.Now().UTC()
 	labDisk.from[id] = path
-	labDisk.trash = append([]management.TrashItem{{ID: id, Name: x.Name, Kind: x.Kind, Size: x.Size, OldPath: "/" + path, Reason: reason, DeletedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(30 * 24 * time.Hour).Format(time.RFC3339)}}, labDisk.trash...)
+	labDisk.trash = append([]management.TrashItem{{ID: id, Name: x.Name, Kind: x.Kind, Size: x.Size, OldPath: labDiskShown(path), Reason: reason, DeletedAt: now.Format(time.RFC3339), ExpiresAt: now.Add(30 * 24 * time.Hour).Format(time.RFC3339)}}, labDisk.trash...)
 	return os.Rename(filepath.Join(labDiskRoot, path), filepath.Join(labDiskRoot, "trash", id))
 }
 
@@ -150,7 +238,13 @@ func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in manageme
 	full := func(path string) string { return filepath.Join(labDiskRoot, path) }
 	if verb == management.DiskPlaces {
 		v := management.DiskState{Places: []management.DiskPlace{}, TrashDays: management.TrashDays, Trash: len(labDisk.trash), MaxFile: management.MaxDiskFile, MaxText: management.MaxDiskText, PieceSize: 64 << 10, ReadSize: management.DiskReadSize}
-		if labDiskSite(id) {
+		if labStatic(id) != nil {
+			v.Editable = true
+			if labStatic(id).begun > 0 {
+				v.Places = append(v.Places, management.DiskPlace{ID: labDiskID("working"), Kind: "working", Writable: true})
+			}
+			v.Places = append(v.Places, management.DiskPlace{ID: labDiskID("pages"), Kind: "release"})
+		} else if labDiskSite(id) {
 			v.Places = append(v.Places, management.DiskPlace{ID: labDiskID("uploads"), Kind: "uploads", Writable: true}, management.DiskPlace{ID: labDiskID("release"), Kind: "release"})
 		} else {
 			v.Image, v.UploadsOff = true, true
@@ -160,6 +254,10 @@ func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in manageme
 	}
 	if !labDiskSite(id) {
 		return out, Refusal("not_found")
+	}
+	if s := labStatic(id); s != nil && slices.Contains([]string{management.DiskWorking, management.DiskEdit, management.DiskReset}, verb) {
+		out.Value, err = labWorking(s, verb != management.DiskWorking)
+		return out, err
 	}
 	paths := []string{}
 	if verb != management.DiskLook && verb != management.DiskRestore && verb != management.DiskDelete && verb != management.DiskOld {
@@ -174,7 +272,7 @@ func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in manageme
 			if err != nil {
 				return out, err
 			}
-			if !management.DiskReads(verb) && strings.HasPrefix(path, "release") && (x == in.To || verb != management.DiskCopy && verb != management.DiskCompress) {
+			if !management.DiskReads(verb) && (strings.HasPrefix(path, "release") || strings.HasPrefix(path, "pages")) && (x == in.To || verb != management.DiskCopy && verb != management.DiskCompress) {
 				return out, Refusal("read_only")
 			}
 			paths = append(paths, path)
@@ -229,7 +327,7 @@ func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in manageme
 		parts := strings.Split(paths[0], "/")
 		for i, name := range parts {
 			if i == 0 {
-				name = map[string]string{"uploads": "Uploads", "release": "Release"}[name]
+				name = map[string]string{"uploads": "Uploads", "release": "Release", "pages": "Release", "working": "Working copy"}[name]
 			}
 			page.Path = append(page.Path, management.DiskCrumb{ID: labDiskID(strings.Join(parts[:i+1], "/")), Name: name})
 		}
@@ -256,9 +354,13 @@ func (h demoHost) ManagementDisk(_ context.Context, id, verb string, in manageme
 		return out, err
 	case management.DiskTargets:
 		v := management.DiskTargetList{Folders: []management.DiskTarget{}}
-		err = filepath.WalkDir(full("uploads"), func(p string, e os.DirEntry, err error) error {
+		root := "uploads"
+		if labStatic(id) != nil {
+			root = "working"
+		}
+		err = filepath.WalkDir(full(root), func(p string, e os.DirEntry, err error) error {
 			if path, _ := filepath.Rel(labDiskRoot, p); err == nil && e.IsDir() {
-				v.Folders = append(v.Folders, management.DiskTarget{ID: labDiskID(path), Path: "/" + path})
+				v.Folders = append(v.Folders, management.DiskTarget{ID: labDiskID(path), Path: labDiskShown(path)})
 			}
 			return err
 		})
@@ -495,7 +597,7 @@ func (h demoHost) ManagementDiskPiece(_ context.Context, id, task string, number
 	labDisk.Lock()
 	defer labDisk.Unlock()
 	i := slices.IndexFunc(labDisk.tasks, func(t *labTask) bool { return t.ID == task })
-	if i < 0 || id != sample(0).ID {
+	if i < 0 || !labDiskSite(id) {
 		return out, Refusal("not_found")
 	}
 	t := labDisk.tasks[i]
@@ -512,6 +614,9 @@ func (h demoHost) ManagementDiskPiece(_ context.Context, id, task string, number
 	return out, nil
 }
 
+// labAccountSite is a site of the lab that can have accounts. They share a list.
+func labAccountSite(id string) bool { return id == sample(0).ID || labStatic(id) != nil }
+
 var labAccounts = struct {
 	sync.Mutex
 	rows []management.SFTPAccount
@@ -521,8 +626,11 @@ func (h demoHost) ManagementSFTP(_ context.Context, id string) (management.SFTPA
 	labAccounts.Lock()
 	defer labAccounts.Unlock()
 	out := management.SFTPAccess{Host: "203.0.113.10", Port: 2222, Suggested: "northline-files", First: len(labAccounts.rows) == 0, Homes: []string{}, Rows: []management.SFTPAccount{}}
-	if id == sample(0).ID {
+	if labAccountSite(id) {
 		out.Homes, out.Rows = []string{"/uploads"}, slices.Clone(labAccounts.rows)
+		if labStatic(id) != nil {
+			out.Homes, out.Suggested = []string{"/site"}, "docs-files"
+		}
 		if !out.First {
 			out.Fingerprint = "SHA256:" + strings.Repeat("h", 43)
 		}
@@ -537,7 +645,7 @@ func (h demoHost) ManagementSFTPChange(_ context.Context, id, action string, in 
 	labAccounts.Lock()
 	defer labAccounts.Unlock()
 	i := slices.IndexFunc(labAccounts.rows, func(r management.SFTPAccount) bool { return r.Username == in.Username })
-	if i < 0 || id != sample(0).ID {
+	if i < 0 || !labAccountSite(id) {
 		return Refusal("account_missing")
 	}
 	switch action {
@@ -555,7 +663,7 @@ func labSFTPPlan(id, op string, in management.Selection, p *management.Deploymen
 	if !management.SFTPAction(op) {
 		return nil
 	}
-	if in.SFTP == nil || id != sample(0).ID {
+	if in.SFTP == nil || !labAccountSite(id) {
 		return Refusal("invalid")
 	}
 	x := *in.SFTP

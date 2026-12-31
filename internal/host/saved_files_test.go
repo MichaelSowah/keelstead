@@ -382,7 +382,7 @@ func TestBackupOfDamagedFiles(t *testing.T) {
 func TestCheckRepairsFilesForTheBackup(t *testing.T) {
 	x := newSourceLab(t)
 	laravel(t, x.docker)
-	x.tools.images = func() []engine.PHPImage { return []engine.PHPImage{{PHP: "8.5", Image: sourceImage}} }
+	x.tools.images = func() []engine.OwnImage { return []engine.OwnImage{{PHP: "8.5", Image: sourceImage}} }
 	data := laravelZip(t, "<?php", "<?php")
 	s := x.deploy(x.fromZip(t, data))
 	page := filepath.Join(x.host.treeRoot(), s.Active.Tree.Files, "app/public/index.php")

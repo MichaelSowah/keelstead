@@ -3,14 +3,12 @@ import { useDashboard } from './context.js'
 import { databaseBlock } from './database.js'
 import { backupsNeedAttention, iconTabs, siteSwitch, tabTarget } from './sitePages.js'
 import SectionTabs from './SectionTabs.vue'
+import { staticShort } from './staticSite.js'
 export default {
   components: { SectionTabs },
   setup: useDashboard,
   data: () => ({ iconTabs }),
   computed: {
-    currentTab() {
-      return this.curr.type===2 && this.s.page==='Files & SSH'?'Files':this.s.page
-    },
     sides() {
       return siteSwitch(this.curr, this.s.page)
     },
@@ -25,7 +23,7 @@ export default {
       return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
     }
   },
-  methods: { tabTarget }
+  methods: { tabTarget, staticShort }
 }
 </script>
 <template>
@@ -66,18 +64,18 @@ export default {
     <slot v-if="!unread" name="actions">
       <div class="row">
         <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
-        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')" :title="s.live && curr.type===2 && !curr.project?'Not connected yet':off('deploy').title" @click="deploy(curr)">
+        <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')"  @click="deploy(curr)">
           <Icon name="rocket" />
-          Deploy{{s.live && curr.type===2 && !curr.project?' · Not connected yet':''}}
+          Deploy{{s.live ? staticShort(curr) : ''}}
         </UButton>
       </div>
     </slot>
   </div>
-  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="currentTab" @change="go($event==='Files'?'Files & SSH':$event, tabTarget(curr, s.page))" />
+  <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>
-      <h2>{{ currentTab }}</h2>
-      <p v-if="currentTab==='Files'">Browse the published files.</p>
+      <h2>{{ s.page }}</h2>
+      <p v-if="curr.type===2 && s.page==='Files & SSH'">{{ curr.staging ? 'Browse the files of this copy. Change them on the production site, then choose Try in staging.' : 'Browse and edit the files of this site, here or with SFTP. Visitors see a change after you publish it.' }}</p>
       <p v-else-if="description">{{ description }}</p>
     </div>
     <UButton

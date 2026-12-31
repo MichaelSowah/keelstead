@@ -3,6 +3,7 @@
 import { reactive, watch } from 'vue'
 import { Failure, request } from '../api'
 import { askedError, checkError, checkResult, checkStep, sendZip, validCheck } from '../files'
+import { nodeCommandError } from '../../dashboard/nodeBuild.js'
 import { fileIdentity, fileRefusal, insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
 import { leftCheck, keepCheck } from './leftChecks'
 import { sleep } from './updates.js'
@@ -12,15 +13,20 @@ const unread = 'Could not read this check. It continues on the server. Check the
 
 // What the check of a new site is asked. A site that exists has its source saved.
 export function checkInput(f, upload) {
-  const zip = f.source === 'files'
+  const own = f.customFolders || f.customPreset ? { writableFolders: writableRows(f.folders) } : {}
+  // A finished build. What nobody chose, the server suggests.
+  if (f.type === 5) return { type: 'node', source: 'files', uploadId: upload.id, ...(f.customVersion && { nodeVersion: f.version }), ...ownStart(f), ...own }
+  const zip = f.source === 'files', still = f.type === 2
   // The form for a ZIP has no such field, but keeps what was typed for a repository.
   const folder = zip ? '' : insideProject(f.projectFolder)
   const from = zip ? { source: 'files', uploadId: upload.id }
     : { source: 'git', repository: repositoryName(f.repository), ...(f.branch && { branch: f.branch }) }
   // Without a list the server takes the one that it suggests.
-  return { ...from, ...(folder && { projectFolder: folder }), phpVersion: f.version,
-    ...((f.customFolders || f.customPreset) && { writableFolders: writableRows(f.folders) }) }
+  if (still) return { type: 'static', ...from, ...(folder && { projectFolder: folder }) }
+  return { ...from, ...(folder && { projectFolder: folder }), phpVersion: f.version, ...own }
 }
+// The form says itself what is wrong with another one.
+const ownStart = (f) => f.customStart && !nodeCommandError(f.startCommand) ? { startCommand: f.startCommand.trim() } : {}
 
 // input names what to check. known lists the variables that the site has.
 // While a check runs or is ready, slot is where this tab remembers it with the
@@ -138,6 +144,11 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     if (x.state === 'stopped') return (m.stopped = true)
     if (x.state === 'failed') return fail(checkError(x.refusal, x.repository ? x : form))
     if (x.changed) return fail({ code: 'prepared_changed' })
+    // A build is checked with one version. If the server chose it, the form takes it.
+    if (x.nodeVersion && form.version !== x.nodeVersion) {
+      form.version = x.nodeVersion
+      about = fileIdentity(form)
+    }
     const result = checkResult(x), missing = result.notices.variables_missing
     // The form can already have some of them.
     if (Array.isArray(missing)) Object.defineProperty(result.notices, 'variables_missing', { enumerable: true, get: () => missing.filter((name) => !known().includes(name)) })

@@ -1,5 +1,5 @@
 <script setup>
-import { nodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
+import { newNodeHint, reservedNodeName, nodeCommandError, startFile } from './nodeBuild.js'
 import StaticFolder from './StaticFolder.vue'
 import { publicFolder } from './staticSite.js'
 import NodeStart from './NodeStart.vue'
@@ -38,7 +38,7 @@ const checkNote = computed(() => {
   if (f.value.type === 2) return publicFolder(f.value, p.result) ? '' : 'Choose a public folder.'
   if (f.value.folders.some(r => folderProblem(r,f.value.folders,f.value.root,p.result.folders,entry.value)))
     return 'Check writable folders in Advanced settings.'
-  if (node.value && f.value.vars.some(v => reservedNodeName(v.name))) return nodeHint
+  if (node.value && f.value.vars.some(v => reservedNodeName(v.name))) return newNodeHint
   return ''
 })
 const needCheck = computed(() => !!(checkNote.value || project.value?.locked ||
@@ -188,7 +188,9 @@ async function submit(event) {
     <p>
       {{
         s.live
-          ? 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Unconnected site types are marked below.'
+          ? flow.nodeReady
+            ? 'Choose PHP or Node.js. Unconnected site types are marked below.'
+            : 'Choose PHP to deploy from GitHub, a ZIP or a Docker image. Unconnected site types are marked below.'
           : 'What would you like to host?'
       }}
     </p>
@@ -203,7 +205,7 @@ async function submit(event) {
         <span class="mark" :class="'mark' + type"><Icon :name="icon || types[type][1]" :size="22" /></span>
         <span class="grow"
           ><strong>{{ name }}</strong
-          ><small>{{ unavailableType(type) ? "Not connected yet" : description }}</small></span
+          ><small>{{ unavailableType(type) ? (type===5 ? flow.nodeNote : flow.staticNote) || "Not connected yet" : description }}</small></span
         >
         <Icon name="chevron-right" :size="16" />
       </UButton>
@@ -413,7 +415,7 @@ async function submit(event) {
                 v-model="v.name"
                 placeholder="MAIL_PASSWORD"
               />
-              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ nodeHint }}</small>
+              <small v-if="node && project && reservedNodeName(v.name)" role="alert" class="red">{{ newNodeHint }}</small>
               <span v-if="v.link" class="flowLinked">From the site’s database</span>
               <UInput
                 v-else

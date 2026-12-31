@@ -2,17 +2,21 @@
 // in which it can write. The server decides which sites these are.
 import { reactive } from 'vue'
 import { folderList, siteFiles } from '../files'
+import { fileMessages } from '../fileMessages'
+import { staticStep, upgradeNote } from '../siteMessages'
 import { insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
 
+// Sites with PHP, with Node.js and static ones. The last write in no folder.
+const takesFiles = (site) => [0, 2, 5].includes(site.type)
 const here = (area) => ['site', 'update'].includes(area)
 
 // Its project is what the screens ask to tell a site from files from one that
 // runs a finished image.
 export function siteSource({ change, use, read }) {
   function create(site) {
-    if (site.type !== 0) return
+    if (!takesFiles(site)) return
     const m = reactive({
-      loading: true, unread: false, project: undefined, newerImage: null, versions: [], pushed: [], locked: '', busy: false, error: '', done: '',
+      loading: true, unread: false, note: '', project: undefined, newerImage: null, versions: [], pushed: [], locked: '', busy: false, error: '', done: '',
       edit() { if (!m.busy) use(m); m.error = m.done = '' },
       async save({ source, repository, branch, projectFolder, password }) {
         // Without a repository the site takes files.
@@ -30,8 +34,8 @@ export function siteSource({ change, use, read }) {
     try {
       const x = await read(site, 'source', 'files')
       if (!x) return
-      const { reason, version, versions, newerImage, source, pushed } = siteFiles(x)
-      Object.assign(m, { loading: false, unread: false, versions, newerImage, pushed, project: reason ? undefined : { ...source, version } })
+      const { reason, upgrade, version, versions, newerImage, source, pushed } = siteFiles(x)
+      Object.assign(m, { loading: false, unread: false, note: upgrade ? upgradeNote(upgrade, staticStep) : fileMessages[reason] || '', versions, newerImage, pushed, project: reason ? undefined : { ...source, version } })
     } catch {
       // What is known about the site stays.
       Object.assign(m, { loading: false, unread: !m.project })
@@ -43,7 +47,7 @@ const follow = (site, m) => { m.site = { name: site.name, rev: site.rev } }
 
 export function siteFolders({ change, use, read }) {
   function create(site) {
-    if (site.type !== 0) return
+    if (!takesFiles(site) || site.type === 2) return
     const send = async (what) => {
       if (m.locked) return
       const ok = await change({ id: site.id, ...m.site }, m, what)

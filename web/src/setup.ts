@@ -5,15 +5,20 @@ import { jobResult, waitReasons } from './presentation.ts'
 import { validID, type Failure, type Job } from './api.ts'
 import { notes } from './update.ts'
 import { privateName } from './preview.ts'
+// @ts-ignore The dashboard's own words, in plain JavaScript.
+import { startErrors } from '../dashboard/project.js'
 
 export const setupUpgrade = 'keelstead inventory upgrade --to=29'
 export const setupsReady = (inventorySchema: number) => inventorySchema >= 29
 export const commandsReady = (inventorySchema: number) => inventorySchema >= 32
 export const filesReady = (inventorySchema: number) => inventorySchema >= 33
 
+export const nodeReady = (inventorySchema: number) => inventorySchema >= 36
+export const staticReady = (inventorySchema: number) => inventorySchema >= 37
+
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
-  f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
+  f.type === 5 ? ['image', 'files'].includes(f.source) : f.type === 2 ? ['git', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
@@ -48,6 +53,7 @@ export function setupProblem(e: Failure) {
   if (e.code === 'value_too_large') return (e.variable || 'A variable') + ' exceeds 16 KiB. Use the CLI for longer values.'
   if (e.variable && e.code === 'migration_target') return e.variable + ' connects the site to another database. Remove it, or turn off Run database migrations.'
   if (e.variable && e.code === 'managed_setting') return e.variable + ' is set by Keelstead. Remove it.'
+  if (e.variable && Object.hasOwn(startErrors, e.code)) return e.variable + ': ' + startErrors[e.code]
   if (e.variable && e.code === 'setting_conflict') return e.variable + ' is set twice. Keep one.'
   if (e.field === 'commandSet') return e.code === 'migration_target' ? 'A migration needs the database that Keelstead creates. Add it, or leave the migration out.' : 'Check each command and its time limit.'
   if (e.variable && e.code === 'invalid') return 'Check the value of ' + e.variable + '. It must be on one line.'
@@ -88,8 +94,13 @@ const imageHints = [
 
 // For a site from files. The image is Keelstead's own, so none of the others
 // can be the cause. Only the form for a repository has a Project folder.
-const fileHints = (from: string) => [
-  'The served folder must hold the start page, usually index.php.',
+type Kind = boolean | 'static' | undefined
+const fileHints = (from: string, node: Kind) => node === 'static' ? ['To change the files or the public folder, retire this site and create it again.'] : node ? [
+  'The application must listen on the port and the address in PORT and HOST.',
+  'The health path must answer without a sign-in or a redirect.',
+  'To change the build or the start command, retire this site and create it again.'
+] : [
+  ...(node === false ? ['The served folder must hold the start page, usually index.php.'] : []),
   ...(from === 'github' ? ['Project folder must name the folder that holds your project, if it is not at the top.'] : []),
   'The health path must answer without a sign-in or a redirect.',
   'To change the folders, retire this site and create it again.'
@@ -101,7 +112,9 @@ const answered = (status: number) => status >= 500 ? 'The application reported a
     : 'The health path must answer without a sign-in or a redirect.'
 
 export type SetupJob = Job & { stages?: unknown; next?: string; safetyBackup?: string; filesFrom?: string }
-export function setupView(job: SetupJob, name: string) {
+// Node says whether it is a Node.js site, or a static one. Unknown until the
+// sites are read.
+export function setupView(job: SetupJob, name: string, node: Kind = false) {
   const own = privateName(name)
   const all = validSetupStages(job.stages) ? job.stages : []
   const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))
@@ -126,5 +139,5 @@ export function setupView(job: SetupJob, name: string) {
   const checked = !!at && ['check', 'migrate', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode)
   const correct = checked && f?.healthPath && job.next === 'continue' ? { ...(!files && f.port && { port: f.port }), healthPath: f.healthPath } : undefined
   return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions,
-    !checked ? [] : f?.status ? [answered(f.status)] : files ? fileHints(files) : imageHints, correct)
+    !checked ? [] : f?.status ? [answered(f.status)] : files ? fileHints(files, node) : imageHints, correct)
 }

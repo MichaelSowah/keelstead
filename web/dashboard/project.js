@@ -65,6 +65,7 @@ export const folderErrors = {
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
   is_file: 'This path is a file. Choose a folder.',
+  unclear_start: 'With writable folders, the start command must name its file and write options as --name=value.',
   overlaps: 'A writable folder cannot be inside another one.',
   in_use: 'A version that can still start needs this folder.',
   too_many: 'A site can have up to 8 writable folders.',
@@ -80,6 +81,9 @@ export const folderErrors = {
 const folderCodes = {
   writable_invalid: 'not_in_project',
   writable_vendor: 'not_in_project',
+  writable_modules: 'node_protected',
+  writable_start: 'node_protected',
+  writable_unclear: 'unclear_start',
   writable_served: 'web_root',
   writable_file: 'is_file',
   writable_nested: 'overlaps',
@@ -138,13 +142,34 @@ const limits = {
   memory: ['Memory limit'],
   image: ['Time limit for the PHP image']
 }
+// The same words after a review and for the result of a job.
+export const startErrors = {
+  start_invalid: 'Write the start command in one line, for example node server.js.',
+  start_shell: 'Write the program itself, for example node dist/main.js. Keelstead starts it without a shell.',
+  start_package: 'This server has no npm, npx, yarn or pnpm. Write the command behind the script, for example node dist/main.js.',
+  start_required: 'Enter a start command, for example node server.js.',
+  start_missing: 'The start command names a file that is not in the build.',
+  start_address: 'Write a file that Node.js loads first as a plain path, for example --import=./instrument.mjs.',
+  node_setting: 'This variable lets Node.js load code from a folder that the site can write. Choose another place, or remove it.',
+  node_setting_unclear: 'Write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs.'
+}
 const own = (list, key) => (Object.hasOwn(list, key) ? list[key] : '')
+// The first ones by name, then how many more.
+function packageNames({ packages = [], total = 0 }) {
+  const names = packages.slice(0, 10).map((p) => p.name), more = Math.max(total, packages.length) - names.length
+  return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
+}
 export function fileRefusal(e = {}) {
-  if(e.code==='static_project') return 'This looks like a project, not a finished build. Choose the folder with the built files.'
-  if(e.code==='static_program') return 'Programs such as .php files cannot run on a static site.'
-  if(e.code==='packages_missing') return 'The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.'
+  if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')
+  if(e.code==='static_project') return 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.'
+  if(e.code==='static_program') return ['Programs such as .php files cannot run on a static site.', e.entry].filter(Boolean).join(' · ')
+  if(e.code==='static_link') return ['A static site cannot have links in its files.', e.entry].filter(Boolean).join(' · ')
+  if(e.code==='files_changing') return 'A file changed during this check. Wait until every upload has ended, then check again.'
+  if(e.code==='folder_gone') return 'There is no working copy any more. Choose Edit files on Files & SSH again.'
+  if(e.code==='files_busy') return 'Keelstead is working with the files of this site. Try again when it is done.'
+  if(e.code==='static_folder') return 'There is no finished site in these files. One folder needs an index.html.'
   if(e.code==='wrong_platform') return 'These packages were built for another system:'
-  if(e.code==='start_missing') return 'The start command names a file that is not in the build.'
+  if(e.code==='start_missing') return ['The start command names a file that is not in the build.', e.entry].filter(Boolean).join(' · ')
   const { code, host, limit, measured } = e
   const once = 'Run this once as root on the server:'
   const [counted, amount] = own(limits, e.reason) || []
@@ -180,10 +205,12 @@ export function fileRefusal(e = {}) {
     github_unreachable: 'GitHub did not answer. Try again.',
     network_policy: e.command ? once : e.reason ? e.reason[0].toUpperCase() + e.reason.slice(1) + '.' : 'Check the server network policy.',
     helper_missing: e.command ? once : 'A part of Keelstead that reads archives is not running on the server.',
+    ...startErrors,
+    no_node_image: 'This release of Keelstead has no image for this Node.js version.',
     no_php_image: 'This release of Keelstead has no image for this PHP version.',
     no_repository: 'This site has no repository. Change its release source first.',
     files_missing: 'The files of this version are no longer kept. Deploy the commit or ZIP again.',
-    prepared_changed: 'The branch or the settings changed since this check.',
+    prepared_changed: 'The site, the branch or the settings changed since this check.',
     check_running: 'Another check of this site is running. Wait until it ends.',
     check_limit: 'Other checks are running on this server. Try again when one ends.',
     upload_limit: 'Two other ZIP files are on their way to this server. Try again when one is done.',

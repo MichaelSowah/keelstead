@@ -33,7 +33,7 @@ type packageRequest struct {
 	// gets a copy, never the folder itself.
 	Project string
 	// Image is the PHP image that the site will use.
-	Image engine.PHPImage
+	Image engine.OwnImage
 	// Job is a new UUID.
 	Job string
 	// Hosts tells what the operator saved for a host as a secret of Composer. All

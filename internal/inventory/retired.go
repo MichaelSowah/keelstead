@@ -39,12 +39,29 @@ type RetirementPreview struct {
 }
 
 // StaticIndexes holds the index digest of each used folder by bundle digest.
-// Files in front of a proxy have no index.
+// Files in front of a proxy have no index. A version with another index file
+// than index.html has its name after a question mark, which no folder has.
 type StaticIndexes map[string]map[string]string
+
+func indexKey(c site.Candidate) string {
+	if name := site.IndexFile(c); name != site.StaticIndexFile {
+		return c.Folder + "?" + name
+	}
+	return c.Folder
+}
+
+// IndexPlace returns the folder and the file of a key of StaticIndexes.
+func IndexPlace(key string) (folder, name string) {
+	folder, name, other := strings.Cut(key, "?")
+	if !other {
+		name = site.StaticIndexFile
+	}
+	return folder, name
+}
 
 // Add refuses two different indexes for one folder of the same bundle.
 func (x StaticIndexes) Add(s site.Spec, c site.Candidate) error {
-	digest, folder, index := s.Bundle(c), c.Folder, c.IndexHash
+	digest, folder, index := s.Bundle(c), indexKey(c), c.IndexHash
 	if s.Type == "proxy" && digest == "" {
 		return nil
 	}
@@ -330,7 +347,12 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	if p.Schema >= FolderSchemaVersion {
 		folder, join = "coalesce(f.folder,''),coalesce(f.files,'')", " LEFT JOIN release_folders f ON f.job_id=c.job_id"
 	}
-	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,''),`+folder+` FROM candidates c
+	index, removed := "''", "0"
+	if p.Schema >= StaticFilesSchemaVersion {
+		index = "coalesce((SELECT index_file FROM release_static v WHERE v.job_id=c.job_id),'')"
+		removed = "EXISTS(SELECT 1 FROM removed_files g WHERE g.site_id=c.site_id AND g.digest=a.digest)"
+	}
+	rows, err := r.QueryContext(ctx, `SELECT c.job_id,coalesce(c.release_id,''),coalesce(a.digest,''),coalesce(a.index_hash,''),`+folder+`,`+index+`,`+removed+` FROM candidates c
  LEFT JOIN route_artifacts a ON a.job_id=c.job_id`+join+` WHERE c.site_id=? ORDER BY c.job_id`, p.ID)
 	if err != nil {
 		return err
@@ -340,7 +362,8 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 	for rows.Next() {
 		var job, release string
 		var c site.Candidate
-		if err = rows.Scan(&job, &release, &c.Digest, &c.IndexHash, &c.Folder, &c.Files); err != nil {
+		var gone bool
+		if err = rows.Scan(&job, &release, &c.Digest, &c.IndexHash, &c.Folder, &c.Files, &c.Static.Index, &gone); err != nil {
 			return err
 		}
 		if !canonicalID(job) {
@@ -355,7 +378,7 @@ func (p *RetirementPreview) resources(ctx context.Context, r inspect.Reader) err
 				p.Releases = append(p.Releases, release)
 			}
 		}
-		if spec := (site.Spec{Type: p.Type}); spec.Direct() {
+		if spec := (site.Spec{Type: p.Type}); spec.Direct() && !gone {
 			if err = p.Static.Add(spec, c); err != nil {
 				return err
 			}

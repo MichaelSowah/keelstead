@@ -108,12 +108,7 @@ func (v Files) Workflow() (string, bool) {
 	if !domains.MatchString(v.Domain) || v.Folder != "." && !folders.MatchString(v.Folder) || !phpImages.MatchString(v.PHP) || v.Branch != "" && !SafeBranch(v.Branch) {
 		return "", false
 	}
-	branch := "format('refs/heads/{0}', github.event.repository.default_branch)"
-	ref := "${{ " + branch + " }}"
-	if v.Branch != "" {
-		branch = "'refs/heads/" + v.Branch + "'"
-		ref = branch
-	}
+	branch, ref := branchOf(v.Branch)
 	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@REF@", ref, "@FOLDER@", v.Folder, "@PHP@", v.PHP).Replace(place(files, v.Domain, v.InRepository)), true
 }
 

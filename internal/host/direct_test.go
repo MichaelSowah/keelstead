@@ -110,7 +110,7 @@ func TestDirectLifecycle(t *testing.T) {
 	if string(r.file.File) != routing.Bootstrap {
 		t.Fatal("route survived retirement")
 	}
-	_, err = static.Verify(ctx, l.publicRoot(), s.ID, a.Digest)
+	_, err = static.Verify(ctx, l.publicRoot(), s.ID, a.Digest, "")
 	must(t, err)
 	proxy, err := m.Create(site.Spec{Domain: domain, Type: "proxy", Health: "/"})
 	must(t, err)

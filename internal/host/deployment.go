@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -112,13 +113,16 @@ func releaseDigest(c site.Candidate) string {
 
 // codeOf is nil for a finished image, whose digest says it all.
 func (m SiteManager) codeOf(c site.Candidate) *management.Code {
+	if v := c.Static; v.Rule == site.UploadRule {
+		return &management.Code{Files: c.Digest, Origin: v.Origin, Revision: v.Revision, Name: v.Name, Folder: cmp.Or(v.Folder, ".")}
+	}
 	if !c.FromFiles() {
 		return nil
 	}
-	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name}
-	for _, p := range m.phpImages() {
+	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name, Start: c.Tree.StartLine()}
+	for _, p := range append(m.phpImages(), m.nodeImages()...) {
 		if p.Image == c.Image {
-			code.PHP = p.PHP
+			code.PHP, code.Node = p.PHP, p.Node
 		}
 	}
 	return code
@@ -263,6 +267,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	b.Action = ""
 	digest := func(candidate management.DeploymentPlan) string {
+		// The rest of the plan decides which old files go. A clean-up in between
+		// only makes the list shorter.
+		candidate.RemovesFiles = nil
 		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs, source, s.MemoryLimit())
 	}
 	var o site.Origin
@@ -284,8 +291,13 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "stop", "start", "restart":
-		if !s.Container() {
+		if !s.Container() && (s.Type != "static" || op == "restart") {
 			return p, invalid
+		}
+		if s.Type == "static" && op == "stop" {
+			if e := stopsStatic(db); e != nil {
+				return p, folderRefusal(e)
+			}
 		}
 		if s.Revision == 0 || s.Stopped != (op == "start") || op == "restart" && (s.Candidate.Open() || s.Allows(s.Active.Image) != nil) {
 			return p, stale
@@ -328,6 +340,18 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		}
 		p.Repository = in.Repository
 	case "launch":
+		if s.Type == "static" {
+			if !stage {
+				return p, invalid
+			}
+			if e := m.staticStaging(ctx, db, source, s, in, &p); e != nil {
+				return p, e
+			}
+			break
+		}
+		if in.SPA != nil || in.Prepared != "" && in.Folder != nil {
+			return p, invalid
+		}
 		if s.Stopped || s.Candidate.Open() {
 			return p, stale
 		}
@@ -367,7 +391,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, e
 			}
+			// The first version of a copy is compared with production.
 			next.Image, next.Tree = f.image.Image, f.tree
+			p.StartChange = startChange(owner.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 			_, in.Digest, _ = strings.Cut(next.Image, "@")
 		}
@@ -401,6 +427,15 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "update":
+		if s.Type == "static" {
+			if e := m.staticUpdate(ctx, db, s, in, &p); e != nil {
+				return p, e
+			}
+			break
+		}
+		if in.Folder != nil || in.SPA != nil {
+			return p, invalid
+		}
 		if in.Prepared == "" && s.Active.FromFiles() {
 			return p, folderRefusal(site.FilesOnly)
 		}
@@ -419,6 +454,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
+			p.StartChange = startChange(s.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 		}
 		if e := updateReview(s, image); e != nil {
@@ -516,6 +552,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if e := m.reviewFolder(&p, db, s, s, next.Candidate); e != nil {
 			return p, e
 		}
+		p.StartChange = startChange(s.Active, next.Candidate)
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {
@@ -544,6 +581,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, invalid
 			}
 			p.Visibility = in.Visibility
+			if e := losesFiles(ctx, db, s, c, &p); e != nil {
+				return p, e
+			}
 			if e := reviewActivation(db, s, &p, in, stage); e != nil {
 				return p, e
 			}

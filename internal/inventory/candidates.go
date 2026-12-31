@@ -109,6 +109,19 @@ func (s *Store) BeginCI(item site.Site, image, actor, mode string) (site.Candida
 	return s.beginCandidate(item, site.Release{Image: image, Folder: item.Active.Folder, Names: item.Active.Names}, item.Revision, actor, mode, "", nil)
 }
 
+// recordPush names the key that sent a version. The switch asks for it again, see
+// keyStillWorks.
+func (s *Store) recordPush(tx *sql.Tx, siteID, job, actor, mode string) error {
+	if _, err := tx.Exec("INSERT INTO ci_requests(job_id,actor,mode) VALUES(?,?,?)", job, actor, mode); err != nil {
+		return err
+	}
+	if err := useCIKey(tx, siteID, actor); err != nil || s.request == "" {
+		return err
+	}
+	// Only a job of the agent has a request. It is what CI sent.
+	return change(tx, "UPDATE ci_files SET job_id=? WHERE id=? AND site_id=? AND fingerprint=? AND state='running'", job, s.request, siteID, actor)
+}
+
 // A release made for one switch names that switch in only. No other operation
 // may publish it.
 func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, actor, mode, only string, promotion *Promotion) (site.Candidate, error) {
@@ -161,17 +174,8 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 		return site.Candidate{}, err
 	}
 	if actor != "" {
-		if _, err = tx.Exec("INSERT INTO ci_requests(job_id,actor,mode) VALUES(?,?,?)", id, actor, mode); err != nil {
+		if err = s.recordPush(tx, item.ID, id, actor, mode); err != nil {
 			return c, err
-		}
-		if err = useCIKey(tx, item.ID, actor); err != nil {
-			return c, err
-		}
-		if s.request != "" {
-			// Only a job of the agent has a request. It is what CI sent.
-			if err = change(tx, "UPDATE ci_files SET job_id=? WHERE id=? AND site_id=? AND fingerprint=? AND state='running'", id, s.request, item.ID, actor); err != nil {
-				return c, err
-			}
 		}
 	}
 	if item.Config > 0 {

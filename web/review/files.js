@@ -1,7 +1,8 @@
 import { reactive, h } from 'vue'
 import { newID } from './fixture.js'
 import { snapshot, Icon } from '../dashboard/model.js'
-export function explorer({ curr, fsUI, editing, record, confirm, form, modal, open, dismiss, inlineAt }) {
+import { beginWorking, changedWorking, workingRoot } from './workingCopy.js'
+export function explorer({ curr, fsUI, editing, record, confirm, form, modal, open, dismiss, inlineAt, publish }) {
   function fileSet(a) {
     const items = []
     function add(id, parent, name, kind = 'folder', size = 0, age = 1, body = '') {
@@ -143,6 +144,35 @@ export function explorer({ curr, fsUI, editing, record, confirm, form, modal, op
     cancel(id) {
       const j = jobs.find((x) => x.id === id)
       if (j) j.state = 'Cancelled'
+    },
+    get editable() {
+      return curr.value.type === 2 && !curr.value.staging
+    },
+    get working() {
+      if (!this.by(workingRoot)) return null
+      const online = 'r' + curr.value.rev, changed = changedWorking(curr.value)
+      const program = this.items.find((x) => !x.trash && x.name.endsWith('.php') && this.path(x.id)[0].id === workingRoot)
+      return {
+        changed,
+        text: changed ? 'Unpublished changes. Visitors still get ' + online + '.' : 'The same files as ' + online + '. Visitors see a change after you publish it.',
+        problem: program ? 'This cannot be published: ' + program.name + '. Rename or remove it.' : ''
+      }
+    },
+    startEditing() {
+      beginWorking(curr.value)
+      this.visit(workingRoot)
+    },
+    publishEdits() {
+      publish(curr.value)
+    },
+    discardEdits() {
+      confirm(
+        'Discard unpublished changes?',
+        'The working copy gets the files of the version online again. Your changes since then are lost.',
+        'Discard changes',
+        () => this.startEditing(),
+        { danger: true }
+      )
     },
     get image() {
       return curr.value.type !== 2 && !this.by(2)

@@ -45,7 +45,7 @@ type named struct {
 }
 
 // plan applies every rule for names to the list of the helper.
-func plan(all []entry, folder string, writable []string) (Plan, error) {
+func plan(all []entry, o Options) (Plan, error) {
 	kept := make([]named, 0, len(all))
 	for i, e := range all {
 		name := e.name
@@ -70,7 +70,7 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 		e.name = name
 		kept = append(kept, named{e, i})
 	}
-	kept, err := inFolder(withoutTop(kept), folder)
+	kept, err := inFolder(withoutTop(kept), o.Folder)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -82,7 +82,7 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(n named) bool {
-		out := leftOut(n.name, composer)
+		out := leftOut(n.name, composer, o.Modules)
 		if out != "" && !gone[out] {
 			gone[out] = true
 			p.LeftOut = append(p.LeftOut, out)
@@ -100,7 +100,7 @@ func plan(all []entry, folder string, writable []string) (Plan, error) {
 	if len(p.Files) == 0 {
 		return Plan{}, refuse(NoFiles, "")
 	}
-	for _, name := range writable {
+	for _, name := range o.Writable {
 		if err = p.folder(name, name, FolderBlocked); err != nil {
 			return Plan{}, err
 		}
@@ -170,13 +170,13 @@ func inFolder(all []named, folder string) ([]named, error) {
 
 // leftOut returns what of this name stays behind: the entry itself or a folder
 // above it.
-func leftOut(name string, composer map[string]bool) string {
+func leftOut(name string, composer map[string]bool, modules bool) string {
 	at := 0
 	for part := range strings.SplitSeq(name, "/") {
 		end := at + len(part)
 		whole, small := name[:end], strings.ToLower(part)
 		switch {
-		case small == ".git", small == "node_modules":
+		case small == ".git", small == "node_modules" && !modules:
 			return whole
 		case end == len(name) && secretName(whole, small, composer):
 			return whole

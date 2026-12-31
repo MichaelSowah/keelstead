@@ -272,11 +272,15 @@ func (v PHPSettings) Addition() (Addition, error) {
 		Values: []string{"PHP_INI_SCAN_DIR=:" + phpFolder, "FRANKENPHP_CONFIG=num_threads " + strconv.Itoa(v.Threads)}}, nil
 }
 
-// Inherit gives new files on this site the PHP settings of the version online.
+// Inherit gives new files on this site the PHP settings of the version online,
+// or its start command.
 // A repeated version keeps its own, also if it has none.
 func (s Site) Inherit(r Release) Release {
 	if !r.repeated && r.Tree.Files != "" && r.Tree.PHP == "" {
 		r.Tree.PHP = s.Active.Tree.PHP
+	}
+	if !r.repeated && r.Tree.Files != "" && r.Tree.Start == "" {
+		r.Tree.Start = s.Active.Tree.Start
 	}
 	return r
 }

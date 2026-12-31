@@ -28,7 +28,7 @@ import (
 
 var ownImage = "registry.test/php@sha256:" + strings.Repeat("a", 64)
 
-func publishImages(t *testing.T, images ...PHPImage) {
+func publishImages(t *testing.T, images ...OwnImage) {
 	t.Helper()
 	real := phpImages
 	phpImages = images
@@ -434,6 +434,25 @@ func TestPublishedPHPImages(t *testing.T) {
 	if len(PHPImages()) != len(phpImages) || newest["8.4"] == "" || newest["8.5"] == "" || newest["8.6"] == "" {
 		t.Fatal("a PHP version has no image", PHPImages())
 	}
+	newest = map[string]string{}
+	node := regexp.MustCompile(`^ghcr\.io/keelstead/node@sha256:[0-9a-f]{64}$`)
+	for _, p := range NodeImages() {
+		if !node.MatchString(p.Image) || seen[p.Image] || p.PHP != "" || !strings.HasPrefix(p.Version, p.Node+".") || p.ABI == "" || ownPHP(p.Image) {
+			t.Error("wrong entry", p)
+		}
+		for _, day := range []string{p.Built, p.Support} {
+			if _, err := time.Parse(time.DateOnly, day); err != nil {
+				t.Error(p.Image, err)
+			}
+		}
+		if last := newest[p.Node]; last != "" && last < p.Built {
+			t.Error("an older image is in front of", p)
+		}
+		seen[p.Image], newest[p.Node] = true, p.Built
+	}
+	if len(NodeImages()) != 0 && (newest["24"] == "" || newest["26"] == "") {
+		t.Fatal("a Node.js version has no image", NodeImages())
+	}
 	if ownPHP("ghcr.io/keelstead/php:8.5") || ownPHP("ghcr.io/keelstead/php@sha256:"+strings.Repeat("a", 64)) {
 		t.Fatal("another image counts as published")
 	}
@@ -458,7 +477,7 @@ func TestOwnServerFile(t *testing.T) {
 		}
 	}
 	// An entry without a digest is no image, so nothing is accepted.
-	publishImages(t, PHPImage{PHP: "8.5"})
+	publishImages(t, OwnImage{PHP: "8.5"})
 	if len(PHPImages()) != 0 || ownPHP("") || ownPHP(ownImage) {
 		t.Fatal("a placeholder counts as an image")
 	}
@@ -476,7 +495,7 @@ func TestOwnServerFile(t *testing.T) {
 	if err := check(files, own); !errors.Is(err, site.FolderUnsupported) {
 		t.Fatal(err)
 	}
-	publishImages(t, PHPImage{PHP: "8.5", Image: ownImage})
+	publishImages(t, OwnImage{PHP: "8.5", Image: ownImage})
 	// public is not in the image. The host looks for it in the saved files.
 	if err := check(files, own); err != nil {
 		t.Fatal(err)

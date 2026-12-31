@@ -68,7 +68,15 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 	}
 	next := site.Release{Image: first.Repository + "@" + r.Selection.Digest, Folder: first.Active.Folder, Label: r.Selection.Label, Names: first.Active.Names, Serving: r.Selection.Answers()}
 	var chosen nextSettings
-	if r.Selection.Prepared != "" {
+	var public publicFiles
+	if first.Type == "static" {
+		if public, err = m.publicFor(ctx, db, first, r.Selection.Prepared, r.Selection.Folder, r.Selection.SPA); err == nil {
+			err = m.verifiedTree(ctx, public.prepared.Files)
+		}
+		if err != nil {
+			return err
+		}
+	} else if r.Selection.Prepared != "" {
 		// The plan is the reviewed one, so these are the files it showed.
 		f, e := m.chosenFiles(ctx, db, first, r.Selection.Prepared)
 		if e == nil {
@@ -157,6 +165,10 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 	var c site.Candidate
 	err = stage("check", func() error {
 		return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) (e error) {
+			if s.Type == "static" {
+				c, e = m.launchPublic(ctx, db, s, *r.Selection, public.next, r.ExpectedRevision)
+				return e
+			}
 			if next.Tree.Files != "" {
 				// Newer checks can have come during the backup, which gives the lock
 				// away. From here on it stays until the version is recorded.

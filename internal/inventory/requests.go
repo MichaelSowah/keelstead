@@ -501,7 +501,8 @@ type UpdateSteps struct {
 }
 
 func (s *Store) UpdateSteps(id string) (u UpdateSteps, err error) {
-	err = s.db.QueryRow(`SELECT id,step,EXISTS(SELECT 1 FROM local_images WHERE job_id=jobs.id) FROM jobs
+	// The version of a static site has its files as soon as it is recorded.
+	err = s.db.QueryRow(`SELECT id,step,EXISTS(SELECT 1 FROM local_images WHERE job_id=jobs.id) OR EXISTS(SELECT 1 FROM route_artifacts WHERE job_id=jobs.id) FROM jobs
  WHERE request_id=? AND operation='site.private' ORDER BY rowid DESC LIMIT 1`, id).Scan(&u.Candidate, &u.Step, &u.Pulled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, nil

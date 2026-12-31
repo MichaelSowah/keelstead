@@ -11,9 +11,6 @@ import (
 
 const ProtectionSchemaVersion = 35
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = ProtectionSchemaVersion
-
 // visitor_names are the names for basic authentication. The hash of each
 // password is in secrets, sealed for the site. See visitorScope. A routing
 // document never holds a name, so an earlier version cannot bring one back.

@@ -125,6 +125,9 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
 	p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(previous)
+	if s.Type == "static" {
+		p.CurrentStatic, p.Static = staticAnswers(s, s.Active), staticAnswers(s, previous)
+	}
 	p.TargetAt, e = db.Published(s.ID, rev)
 	if e != nil {
 		return p, e

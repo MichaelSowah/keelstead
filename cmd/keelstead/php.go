@@ -17,25 +17,30 @@ import (
 )
 
 type phpManager interface {
-	PHPImages(context.Context) ([]management.PHPImage, error)
-	InstallPHP(ctx context.Context, version string) error
+	Images(ctx context.Context, kind string) ([]management.PHPImage, error)
+	InstallImage(ctx context.Context, version string) error
 }
 
-func phpCommand(args []string, out, errs io.Writer, m phpManager) int {
+// imageCommand is for the versions of PHP, and of Node.js.
+func imageCommand(kind string, args []string, out, errs io.Writer, m phpManager) int {
+	name, valid := "PHP", management.PHPVersion
+	if kind == "node" {
+		name, valid = "Node.js", management.NodeVersion
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	switch {
 	case len(args) == 1 && args[0] == "list":
-		list, err := m.PHPImages(ctx)
+		list, err := m.Images(ctx, kind)
 		if err != nil {
 			return operationError(errs, err)
 		}
 		if len(list) == 0 {
-			fmt.Fprintln(out, "This release has no PHP images")
+			fmt.Fprintf(out, "This release has no %s images\n", name)
 			return 0
 		}
 		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "PHP\tIMAGE\tSECURITY FIXES UNTIL\tSITES")
+		fmt.Fprintln(w, strings.ToUpper(name)+"\tIMAGE\tSECURITY FIXES UNTIL\tSITES")
 		for _, p := range list {
 			var sites []string
 			for _, s := range p.Sites {
@@ -44,15 +49,15 @@ func phpCommand(args []string, out, errs io.Writer, m phpManager) int {
 				}
 				sites = append(sites, s.Domain)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.PHP, p.State, p.SupportUntil, strings.Join(sites, ", "))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.PHP+p.Node, p.State, p.SupportUntil, strings.Join(sites, ", "))
 		}
 		w.Flush()
 		return 0
-	case len(args) == 2 && args[0] == "install" && management.PHPVersion(args[1]):
-		if err := m.InstallPHP(ctx, args[1]); err != nil {
+	case len(args) == 2 && args[0] == "install" && valid(args[1]):
+		if err := m.InstallImage(ctx, args[1]); err != nil {
 			return operationError(errs, err)
 		}
-		fmt.Fprintf(out, "PHP %s is on this server. No site changed.\n", args[1])
+		fmt.Fprintf(out, "%s %s is on this server. No site changed.\n", name, args[1])
 		return 0
 	}
 	fmt.Fprintln(errs, usage)

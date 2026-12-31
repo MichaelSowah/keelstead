@@ -14,7 +14,7 @@ func TestConnection(t *testing.T) {
 	const password = `a@:/?#%&+ ="`
 	for _, migration := range []bool{false, true} {
 		got := map[string]string{}
-		for _, v := range d.Connection(d.Role(migration), password) {
+		for _, v := range d.Connection(false, d.Role(migration), password) {
 			name, value, _ := strings.Cut(v, "=")
 			got[name] = value
 		}

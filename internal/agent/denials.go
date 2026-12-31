@@ -31,7 +31,7 @@ func denialReason(reason string) string {
 		return reason
 	}
 	switch reason {
-	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "not_ready", "prepared_changed",
+	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "not_ready", "prepared_changed",
 		"upload_limit", "piece_order", "wrong_size", "wrong_sum", "too_large", "disk_full", "check_limit", "check_running", "lock_missing", "helper_missing", "commit_not_on_branch":
 		return reason
 	case "credential_refused", "credential_exists", "backup_list_full":

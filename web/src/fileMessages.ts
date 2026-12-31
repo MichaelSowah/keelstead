@@ -1,5 +1,7 @@
 // One sentence for each code about sites from files, in a review and as the
 // result of a job. The check of files has its own words in dashboard/project.js.
+// @ts-ignore The shared screens are plain JavaScript.
+import { folderRefusal, startErrors } from '../dashboard/project.js'
 const folder = 'Choose a folder inside the project, outside vendor.'
 export const fileMessages: Record<string, string> = {
   files_upgrade: 'Upgrade the server’s inventory first. Refresh to see the command.',
@@ -7,15 +9,19 @@ export const fileMessages: Record<string, string> = {
   php_image: 'The image of this site sets PHP. Only a site from files has these settings.',
   files_only: 'This site runs files on an image of Keelstead. Deploy files, not a finished image.',
   files_image: 'A site made from an image stays one. Create a new site to use files.',
-  files_type: 'Only a PHP site can run files, and it needs a root folder such as public.',
+  files_type: 'Only PHP, Node.js and static sites take files. A PHP site needs a root folder such as public.',
   files_missing: 'Files no longer kept. Deploy this commit again.',
   files_unavailable: 'This is not possible for a site from files yet.',
   files_setting: 'Keelstead sets this variable for a site from files. Remove it from the environment first.',
   file_command_failed: 'A command that creates files failed, so the new version did not start. The output says why.',
   removal_pending: 'Docker has not yet removed a version that failed. Keelstead tries again every 15 seconds; then you can go on.',
-  prepared_changed: 'The branch or the settings changed since this check. Check the files again.',
+  prepared_changed: 'The site, the branch or the settings changed since this check. Check the files again.',
   writable_invalid: folder,
   writable_vendor: folder,
+  writable_modules: folderRefusal('writable_modules'),
+  writable_start: folderRefusal('writable_start'),
+  writable_unclear: folderRefusal('writable_unclear'),
+  ...startErrors,
   writable_served: 'The web root cannot be writable.',
   writable_file: 'A writable folder is a file in the project. Choose a folder.',
   writable_nested: 'A writable folder cannot be inside another one.',
@@ -40,6 +46,17 @@ export const fileMessages: Record<string, string> = {
   writable_space: 'There is not enough free disk space for the copy and the reserve. Nothing was copied.',
   writable_time: 'The copy took longer than two hours and was stopped. Nothing was copied.',
   writable_changed: 'This folder changed during the copy. Nothing was copied. Try again.',
+  packages_missing: 'The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.',
+  no_node_image: 'This release of Keelstead has no image for this Node.js version.',
+  static_upgrade: 'Static sites need a newer inventory for this. Upgrade it on the server first. Refresh to see the command.',
+  static_program: 'Programs such as .php files cannot run on a static site.',
+  static_project: 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.',
+  static_link: 'A static site cannot have links in its files.',
+  static_folder: 'There is no finished site in this folder. It needs an index.html.',
+  static_index: 'This index file is not in the files of this version. Choose another one.',
+  static_missing_page: 'This version has no 404.html.',
+  static_removed: 'The files of this version were removed. Deploy them again.',
+  node_upgrade: 'Node.js sites from files need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
   no_php_image: 'This release of Keelstead has no image for this PHP version.',
   no_repository: 'This site has no repository. Change its release source first.',
   helper_missing: 'A part of Keelstead that reads archives is not running on the server. Run keelstead doctor there.'

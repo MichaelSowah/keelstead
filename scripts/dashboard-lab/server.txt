@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -114,7 +115,7 @@ func (h demoHost) ManagementList(_ context.Context, after string, limit int) (ou
 }
 func (h demoHost) ManagementEnvironment(_ context.Context, id string) (management.Environment, error) {
 	if f, ok := created[id]; ok {
-		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: "php"}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
+		e := management.Environment{Summary: management.Summary{ID: id, Domain: f.Domain, Type: cmp.Or(f.Type, "php")}, State: "registered", SchedulerState: "disabled", Workers: []management.Worker{}}
 		if b, _ := os.ReadFile(alone); finished[id] || string(b) == id {
 			e.Revision, e.State = 1, "public-active"
 			if f.Scheduler {
@@ -562,7 +563,7 @@ func (h demoHost) ManagementStorage(context.Context) (management.DiskUsage, erro
 func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	mb := func(n int64) *int64 { n <<= 20; return &n }
 	return management.ServiceList{
-		PHPVersions: labImages(),
+		PHPVersions: labImages(), NodeVersions: labNodes(),
 		Services: []management.Service{
 			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
 			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
@@ -621,7 +622,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 35, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 37, Recovery: "confirmed"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -776,7 +777,7 @@ func (h demoHost) runtimeSettings(id, kind string, revision int64) *management.R
 		out.PHP = labPHP(id, revision)
 	}
 	if kind == "static" {
-		out.Health = &management.Limit{Active: "", Saved: "", Reason: "fixed"}
+		out.Health, out.Static = &management.Limit{Active: "", Saved: "", Reason: "fixed"}, labStillModel(id)
 		return out
 	}
 	out.Health = limit(active.Health, saved.Health)
@@ -794,7 +795,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 35, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 37, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()
@@ -899,7 +900,7 @@ func (h demoHost) ManagementSettings(_ context.Context, id string) (management.S
 			if labFiles(own) != nil {
 				v.Type = "php"
 				if e, err := h.ManagementEnvironment(context.Background(), own); err == nil {
-					v.Revision = e.Revision
+					v.Type, v.Revision = e.Type, e.Revision
 				}
 			}
 			out.Runtime = h.runtimeSettings(own, v.Type, v.Revision)
@@ -921,7 +922,7 @@ func (h demoHost) ManagementRollback(ctx context.Context, id string) (management
 	}
 	p := management.RollbackPlan{Running: running, Next: next, RanWith: then, CurrentFolder: &from, TargetFolder: new(string), CurrentServed: proxied(id), Domain: e.Domain, CurrentRevision: e.Revision, TargetRevision: e.Revision - 1, CurrentRelease: uuid.NewString(), TargetRelease: uuid.NewString(), CurrentAt: "2026-12-20T11:00:00Z", TargetAt: "2026-12-19T12:00:00Z", Workers: []management.RollbackGroup{{Group: "imports", Replicas: 2}}, Scheduler: true, Eligible: true, Digest: strings.Repeat("a", 64)}
 	labRollback(id, &p)
-	if labFiles(id) != nil {
+	if s := labFiles(id); s != nil && s.still == nil {
 		ci.Lock()
 		defer ci.Unlock()
 		p.PHP = labPHPReview(id, site.DefaultPHP())
@@ -1215,7 +1216,9 @@ func (h demoHost) ManagementDeployment(ctx context.Context, id, op string, in ma
 			if strings.Contains(in.Health, "?") {
 				return p, b, site.InField("healthPath", Refusal("invalid"))
 			}
-			p.Running, p.Next, p.Restarts = management.ServingOf(active), management.ServingOf(next), in.Restart
+			if in.Static == nil {
+				p.Running, p.Next, p.Restarts = management.ServingOf(active), management.ServingOf(next), in.Restart
+			}
 		} else if in.Answers() != (site.Serving{}) {
 			p.Running, p.Next = &management.Serving{Port: active.Port, Health: active.Health}, &management.Serving{Port: next.Port, Health: next.Health}
 		}

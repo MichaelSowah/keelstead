@@ -129,7 +129,7 @@ func (m SiteManager) copyStatic(ctx context.Context, db *inventory.Store, prod s
 		return err
 	}
 	var err error
-	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash, Folder: prod.Active.Folder})
+	stage.Candidate, err = db.StageArtifact(*stage, site.Candidate{Digest: prod.Active.Digest, IndexHash: prod.Active.IndexHash, Folder: prod.Active.Folder, Static: prod.Active.Static})
 	return err
 }
 
@@ -142,7 +142,7 @@ func (m SiteManager) copySnapshot(ctx context.Context, source, target site.Site)
 	if err != nil {
 		return err
 	}
-	_, err = static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), bundleCheck(source, source.Active), false)
+	_, err = static.Publish(ctx, root, target.ID, filepath.Join(dir, "public"), staticRule(source.Active), bundleCheck(source, source.Active), false)
 	return err
 }
 
@@ -163,5 +163,5 @@ func (m SiteManager) approveOwnImage(db *inventory.Store, prod site.Site, stage 
 // runsOwnImage reports a site from files on an image that Keelstead brings.
 func (m SiteManager) runsOwnImage(s site.Site) bool {
 	return s.Active.FromFiles() && s.Allows(s.Active.Image) == nil &&
-		slices.ContainsFunc(m.phpImages(), func(p engine.PHPImage) bool { return p.Image == s.Active.Image })
+		slices.ContainsFunc(m.images(s.Type), func(p engine.OwnImage) bool { return p.Image == s.Active.Image })
 }

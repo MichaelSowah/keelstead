@@ -261,6 +261,10 @@ func checkSource(db *inventory.Store, b backup.Manifest, key []byte) error {
 			if e != nil || c != rev.Release || mode != rev.Mode {
 				return errors.New("release history mismatch")
 			}
+			// The archive says what is missing, and the inventory why.
+			if gone, e := withoutFiles(context.Background(), db, s, c); e != nil || gone != env.WithoutFiles(s.Bundle(c)) {
+				return errors.New("removed files mismatch")
+			}
 		}
 	}
 	return nil
@@ -331,25 +335,26 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 }
 
 func (m SiteManager) restoreStatic(ctx context.Context, tmp string, s site.Site, env backup.Environment, preview bool) error {
-	bundles := map[string]static.Manifest{}
+	bundles := map[bundleKey]static.Manifest{}
 	for _, r := range env.Revisions {
 		digest, check := s.Bundle(r.Release), bundleCheck(s, r.Release)
-		if digest == "" {
+		if digest == "" || env.WithoutFiles(digest) {
 			continue
 		}
 		// Releases can serve different folders of the same bundle.
-		if manifest, ok := bundles[digest]; ok {
+		key := bundleKey{digest, staticRule(r.Release)}
+		if manifest, ok := bundles[key]; ok {
 			if err := check(manifest); err != nil {
 				return err
 			}
 			continue
 		}
 		src := filepath.Join(sitePayload(tmp, s), "static", digest, "public")
-		manifest, err := static.Publish(ctx, m.host.publicRoot(), s.ID, src, check, preview)
+		manifest, err := static.Publish(ctx, m.host.publicRoot(), s.ID, src, key.rule, check, preview)
 		if err != nil {
 			return err
 		}
-		bundles[digest] = manifest
+		bundles[key] = manifest
 	}
 	return nil
 }

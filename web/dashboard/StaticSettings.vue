@@ -95,7 +95,7 @@ function submit() {
         </div>
         <p class="taskReview">A new version of the same files.</p>
         <p role="alert" class="red" v-if="model.error">{{ model.error }}</p>
-        <div class="taskRow">
+        <div class="taskRow taskGap">
           <UButton class="primary" variant="link" type="submit" :loading="model.busy" :disabled="!changed"
             >Save changes</UButton
           >

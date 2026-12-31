@@ -311,7 +311,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		}
 		if item.Direct() {
 			if item.Type == "static" {
-				fmt.Fprintln(out, "SPA fallback:", item.SPA)
+				fmt.Fprintln(out, "SPA fallback:", item.SinglePage(item.Active))
 			}
 			fmt.Fprintln(out, "Readiness:", value(item.Live.Health))
 		} else {

@@ -281,7 +281,7 @@ func chainBlock(s site.Site, r site.Routing, application string) string {
 		b.WriteString(access)
 		toApplication()
 	}
-	b.WriteString(atDepth(2, cacheLines(s)))
+	b.WriteString(atDepth(2, append(askLines(s), cacheLines(s)...)))
 	for _, x := range r.Redirects {
 		line("redir %s %s %d", x.From, x.To, x.Code)
 	}
