@@ -342,7 +342,7 @@ func checkReady(ctx context.Context, docker candidateEngine, s site.Site) error 
 func checkAnswer(ctx context.Context, docker candidateEngine, s site.Site, wait func(context.Context, uint16) error) error {
 	port, err := docker.Binding(ctx, s)
 	if err != nil || port != s.Candidate.Port {
-		return errors.Join(errors.New("candidate binding changed"), err)
+		return errors.Join(errors.New("candidate binding changed"), noPort(ctx, docker, s, err))
 	}
 	if s.StartTime() > site.ReadyTime {
 		err = waitRunning(ctx, docker, s, port, wait)
@@ -353,7 +353,7 @@ func checkAnswer(ctx context.Context, docker candidateEngine, s site.Site, wait 
 		return err
 	}
 	if current, err := docker.Binding(ctx, s); err != nil || current != port {
-		return errors.Join(errors.New("candidate changed during readiness check"), err)
+		return errors.Join(errors.New("candidate changed during readiness check"), noPort(ctx, docker, s, err))
 	}
 	// A fresh probe is recorded by launch. Recheck persisted candidates
 	// and active releases before relying on an earlier probe.
@@ -429,10 +429,7 @@ func (m SiteManager) start(ctx context.Context, db *inventory.Store, docker cand
 	}
 	c.Port, err = docker.Binding(ctx, s)
 	if err != nil {
-		if c.Listed() && hasEnded(ctx, docker, s, new(time.Time)) {
-			err = errors.Join(whyEnded(docker, s), err)
-		}
-		return failed("binding verification failed", err)
+		return failed("binding verification failed", noPort(ctx, docker, s, err))
 	}
 	if err = db.AdvanceCandidate(c, "probing", "", ""); err != nil {
 		return failed("port recording failed", err)

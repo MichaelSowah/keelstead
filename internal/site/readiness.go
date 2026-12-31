@@ -82,6 +82,11 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry, failing bool
 			return err
 		}
 		req.Host = s.Domain
+		if s.Managed || s.Candidate.Listed() {
+			// As Caddy tells it for every visitor. An application that knows its
+			// https address sends everybody else on, and would never be ready.
+			req.Header.Set("X-Forwarded-Proto", "https")
+		}
 		s.markPreview(req)
 		resp, err := client.Do(req)
 		if err == nil {

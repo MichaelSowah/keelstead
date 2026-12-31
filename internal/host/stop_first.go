@@ -356,6 +356,26 @@ func hasEnded(ctx context.Context, d candidateEngine, s site.Site, started *time
 	return again
 }
 
+// noPort is a version whose port could not be read. Usually its program ended at
+// once, and that says more.
+func noPort(ctx context.Context, d candidateEngine, s site.Site, err error) error {
+	if err == nil || !s.Candidate.Listed() {
+		return err
+	}
+	ended := false
+	if e, ok := d.(interface {
+		Ended(ctx context.Context, s site.Site) bool
+	}); ok {
+		ended = e.Ended(ctx, s)
+	} else {
+		ended = hasEnded(ctx, d, s, new(time.Time))
+	}
+	if ended {
+		return errors.Join(whyEnded(d, s), err)
+	}
+	return err
+}
+
 // whyEnded looks for a write outside the kept folders in the last lines.
 func whyEnded(d candidateEngine, s site.Site) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

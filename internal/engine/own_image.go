@@ -43,6 +43,18 @@ func keptIn(ctx context.Context) *keeps {
 	return k
 }
 
+// Ended reports a container of this version whose program ended, also if Docker
+// started it again. Unlike Inspect it needs no port, which such a container may
+// never have had.
+func (d *Docker) Ended(ctx context.Context, s site.Site) bool {
+	res, err := d.api.ContainerInspect(ctx, s.Candidate.ContainerID, client.ContainerInspectOptions{})
+	c := res.Container
+	if err != nil || c.ID != s.Candidate.ContainerID || c.Config == nil || !owned(s, c.Config.Labels) || c.State == nil {
+		return false
+	}
+	return !c.State.Running || c.State.Restarting || c.RestartCount > 0
+}
+
 // keptPlaces refuses a kept folder whose path has a link in the image. Docker
 // follows it and mounts the folder there, for example on /etc, while it still
 // reports the path that it was asked for. A path that is not in the image is

@@ -205,6 +205,9 @@ func (x *appLab) failing(t *testing.T, name, repository, folder string) {
 		list = append(list, trial{"link", "writable_image", "", x.changed(t, name, repository, "link", "USER 0", "RUN rm -rf "+folder+" && ln -s /etc "+folder)})
 	}
 	for _, c := range list {
+		if c.tag == "readonly" && online.Tree.Start != "" {
+			continue // The site has its own command, which hides that of the image.
+		}
 		j, r := reviewDeployment(t, x.SiteManager, x.now(), "update", management.Selection{Digest: c.digest})
 		begin := time.Now()
 		out := x.Execute(t.Context(), j, r, func() bool { return true })

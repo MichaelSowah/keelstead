@@ -167,7 +167,7 @@ So give each token read access to only what this server needs, choose a long pas
 
 From v0.7.2 a Docker site can have kept folders with complete paths, and its own start command.
 
-- **An image can only suggest.** Its description comes from a registry and is untrusted. Keelstead reads a limited part of it, shows it, and starts nothing for it. Every path is checked again when it is saved and before a container is made.
+- **An image can only suggest.** Its description comes from a registry and is untrusted. Keelstead reads a limited part of it, shows it, and starts nothing for it. Every path is checked again when it is saved and before a container starts.
 - **System folders are never mounted over,** and neither is a folder above one. A kept folder whose path is a link in the image is refused with `writable_image`, because Docker would follow the link and mount the folder at another place.
 - **No hidden volume.** An image that declares a data folder outside the kept folders is refused with `volume_missing`, one inside a kept folder with `volume_inside`. For both Docker would make a volume that is in no backup.
 - **One version at a time uses the data.** The version online, its workers and its cron jobs stop before the next one starts. After a failure or a crash of the agent the new container is removed before the old one starts again. Two versions at once need the password of the operator.

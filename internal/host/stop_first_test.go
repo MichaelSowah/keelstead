@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -149,6 +150,10 @@ func (d boxDocker) Remove(ctx context.Context, s site.Site) error {
 }
 func (d boxDocker) Binding(ctx context.Context, s site.Site) (uint16, error) {
 	d.hit()
+	// As in Docker, a container that ended has no port.
+	if b := d.change(nil).Boxes[s.Candidate.ID]; b != nil && b.State != "running" {
+		return 0, errors.New("missing loopback binding")
+	}
 	return d.setupDocker.Binding(ctx, s)
 }
 func (d boxDocker) Inspect(_ context.Context, s site.Site) (site.Runtime, error) {
@@ -388,6 +393,12 @@ func TestStopFirstFails(t *testing.T) {
 		"administrator":   {func(h *boxLab) { h.says(second, "setuid: Operation not permitted\n") }, "needs_administrator"},
 		"route refused":   {func(h *boxLab) { h.router = refusingRoutes{h.router.(*testRoutes), second} }, ""},
 		"folder is a way": {func(h *boxLab) { h.docker.folderErr = site.FoldersImage }, "writable_image"},
+		"another volume": {func(h *boxLab) {
+			h.docker.pull = func() error {
+				h.docker.pull = nil
+				return fmt.Errorf("%w: %w", engine.ErrImagePull, site.VolumeError{Path: "/elsewhere"})
+			}
+		}, "volume_missing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newBoxLab(t, "/data")
@@ -402,10 +413,10 @@ func TestStopFirstFails(t *testing.T) {
 			if after := h.settled(t); after.Active.ID != before.Active.ID || after.Revision != 1 {
 				t.Fatalf("%+v", after)
 			}
-			if c.code == "read_only_folder" {
+			if want := map[string]string{"read_only_folder": "/srv/cache", "volume_missing": "/elsewhere"}[c.code]; want != "" {
 				_, tried, err := h.ManagementRuntime(t.Context(), j.ID)
 				must(t, err)
-				if tried.Folder != "/srv/cache" {
+				if tried.Folder != want {
 					t.Fatalf("%+v", tried)
 				}
 			}

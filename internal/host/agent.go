@@ -799,6 +799,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				result.Info = string(errNotBack) // The site is off, whatever the first reason was.
 			case pullRefusal(err) != "":
 				result.Info = pullRefusal(err)
+			case errors.Is(err, engine.ErrImagePull) && errors.As(err, &code):
+				result.Info = string(code) // It was downloaded, and cannot run on this site.
 			case runtime && errors.As(err, &memory):
 				result.Info = management.CapacityResult(memory.Needed, memory.Free)
 			case runtime && errors.As(err, &code) && code == "readiness_failed":

@@ -5,6 +5,10 @@ package site
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -153,5 +157,31 @@ func TestNamesOfAnImageSite(t *testing.T) {
 	got, usual := d.Connection(s.Clients(), "u", "p"), d.Connection(UsualClients, "u", "p")
 	if strings.Join(got, "\n") != strings.Join(usual, "\n") {
 		t.Fatal("an image gets another address than the usual one")
+	}
+}
+
+// Ghost sends a visitor without https on, so its health page has to be asked as
+// Caddy asks it. Other sites are asked as before.
+func TestHealthOfAnImageSite(t *testing.T) {
+	asked := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked <- r.Header.Get("X-Forwarded-Proto") }))
+	defer server.Close()
+	at, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(at.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Site{Spec: Spec{Domain: "a.test", Type: "docker", Port: 8080, Health: "/"}}
+	for want, tree := range map[string]Tree{"": {}, "https": {Folders: "[]"}} {
+		s.Candidate = Candidate{Tree: tree}
+		if err := s.CheckHTTP(t.Context(), uint16(port)); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-asked; got != want {
+			t.Fatalf("%q instead of %q", got, want)
+		}
 	}
 }
