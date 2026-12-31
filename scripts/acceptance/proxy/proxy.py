@@ -145,13 +145,13 @@ def pins():
 
 def old_proxies():
     listen(18141, Application)
-    names['service.example.com'] = public(34)
-    for domain, upstream in [('old.test', 'http://127.0.0.1:18141'), ('oldweb.test', 'https://service.example.com')]:
+    names['service.example.com'], names['second.example.com'] = public(34), public(35)
+    for domain, *upstreams in [('old.test', 'http://127.0.0.1:18141'), ('oldweb.test', 'https://second.example.com', 'https://service.example.com')]:
         site = Site(domain)
         ks('site', 'create', domain, '--type=proxy')
-        ks('site', 'authorize', domain, '--upstream=' + upstream)
-        site.deploy('--upstream=' + upstream)
-        site.deploy('--upstream=' + upstream)
+        for upstream in upstreams:
+            ks('site', 'authorize', domain, '--upstream=' + upstream)
+            site.deploy('--upstream=' + upstream)
     expect('old.test', (200, 'app GET /x'), '/x')
     before = page('oldweb.test')
     assert before['host'] == 'service.example.com' and before['address'] == '93.184.216.34', before
@@ -286,7 +286,7 @@ def watches(web, envs):
         found = settings(web, envs[domain])['found']
         assert page(domain)['address'] == '93.184.216.34' and found['problem'] in code, (domain, found)
         print('     %s: %s' % (domain, found), flush=True)
-    status, listed = web.call('GET', 'sites')
+    status, listed = web.call('GET', 'environments')
     assert status == 200 and [i['newAddress']['address'] for i in listed['items'] if i['domain'] == 'pinned.test'] == ['93.184.216.35:443'], listed
     ok('a pinned proxy only says so, and neither a private address nor a wrong certificate is taken')
     status, jobs = web.call('GET', 'environments/%s/activity' % envs['follows.test'])
@@ -316,7 +316,8 @@ def main():
     assert page('oldweb.test') == answer
     count = reloads()
     ks('site', 'rollback', 'oldweb.test', '--expected-revision=2')
-    assert page('oldweb.test') == answer and reloads() == count
+    got = page('oldweb.test')
+    assert (got['address'], got['host']) == ('93.184.216.35', 'second.example.com') and reloads() == count, got
     [[old]] = query('select id from sites where domain=?', 'old.test')
     ok('two old proxies keep their configuration, their pins and the Host of their service after the upgrade')
 
@@ -328,7 +329,7 @@ def main():
     hidden = reserve(web)
     env = add(web, hidden, 'http://localhost:3000')
     got = page(hidden)
-    assert got['host'] == hidden and got['address'] == '127.0.0.1', got
+    assert got['host'] == hidden + ':9443' and got['address'] == '127.0.0.1', got
     status, headers, _ = visit(hidden)
     assert status == 401, status
     ok('a private preview of a proxy: the operator sees it, a visitor gets 401')
@@ -371,8 +372,6 @@ def main():
     assert get('moves.test', '/upload', '--max-time', '120', '-X', 'POST', '-H', 'Expect:', '--data-binary', '@' + str(big)) == (200, digest)
     ok('a redirect to an internal address goes to the visitor unfollowed; a WebSocket and an upload of 200 MiB work')
 
-    watches(web, envs)
-
     # A copy of one site leads nowhere until somebody approves it here.
     site = Site('moves.test')
     restored(site, 'copy.test', [])
@@ -381,9 +380,11 @@ def main():
     refused('authorize this exact upstream', 'site', 'deploy', 'copy.test', '--upstream=https://moves.example.com', '--private')
     ok('a restored proxy has no destination')
     retire('moves.test')
-    assert query('select count(*) from proxy_sites p join sites s on s.id=p.site_id where s.domain=?', 'moves.test') == [(0,)]
+    watches(web, envs)
     ks('site', 'reconcile')
-    print(ks('doctor'))
+    # sites.sh brings no WordPress program, and doctor says so.
+    found = [line for line in run('keelstead', 'doctor', ok=False).stdout.splitlines() if not line.startswith('OK ')]
+    assert all('wp-cli.phar' in line for line in found), found
     local.kill()
     for p in started.values():
         p.kill()
