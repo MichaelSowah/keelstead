@@ -563,7 +563,7 @@ var AuditEvents = map[string]bool{
 	"setup.accepted": true, "setup.transition": true,
 	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
-	"session.login": true, "session.logout": true, "preview.open": true, "backup.accepted": true, "backup.transition": true,
+	"session.login": true, "session.logout": true, "preview.open": true, "wordpress.login": true, "backup.accepted": true, "backup.transition": true,
 	"two_factor.on": true, "two_factor.off": true, "two_factor.remove": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,

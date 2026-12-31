@@ -67,6 +67,8 @@ func passwordRefused(op string, data []byte) SetupError {
 // Requests about a WordPress that change nothing which is online.
 const (
 	WordPressRead = "wordpress"
+	// WordPressLogin gives a pass for one login to wp-admin. See wordpress.NewLogin.
+	WordPressLogin = "wordpress_login"
 	// WordPressLook asks wordpress.org for newer versions now.
 	WordPressLook = "wordpress_check"
 	// WordPressSearch looks for a plugin or a theme.
@@ -76,18 +78,20 @@ const (
 // WordPressState is the panel of one site. Known says that its database answered:
 // without it Active, Title and Email say nothing.
 type WordPressState struct {
-	Mode          string          `json:"mode"`
-	Network       bool            `json:"network"`
-	Updates       bool            `json:"updates"`
-	Version       string          `json:"version"`
-	Next          string          `json:"next,omitempty"`
-	PHP           string          `json:"phpVersion"`
-	Known         bool            `json:"known"`
-	Title         string          `json:"title"`
-	Administrator string          `json:"administrator"`
-	Email         string          `json:"email"`
-	Plugins       []WordPressItem `json:"plugins"`
-	Themes        []WordPressItem `json:"themes"`
+	Mode          string `json:"mode"`
+	Network       bool   `json:"network"`
+	Updates       bool   `json:"updates"`
+	Version       string `json:"version"`
+	Next          string `json:"next,omitempty"`
+	PHP           string `json:"phpVersion"`
+	Known         bool   `json:"known"`
+	Title         string `json:"title"`
+	Administrator string `json:"administrator"`
+	// Administrators are the names that can log in from here.
+	Administrators []string        `json:"administrators"`
+	Email          string          `json:"email"`
+	Plugins        []WordPressItem `json:"plugins"`
+	Themes         []WordPressItem `json:"themes"`
 	// Changed are files that differ from those of wordpress.org.
 	Changed     []string `json:"changed"`
 	MoreChanged int      `json:"moreChanged,omitempty"`

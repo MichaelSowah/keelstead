@@ -198,6 +198,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Upstream)
 		case "preview_address", "preview_open":
 			_ = enc.Encode(map[string]string{"address": res.Address})
+		case WordPressLogin:
+			_ = enc.Encode(map[string]string{"pass": res.Pass})
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":

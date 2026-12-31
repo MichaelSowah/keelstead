@@ -71,8 +71,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
       </UButton>
       <template v-if="s.page==='Overview' && curr.wp && !curr.wp.project && !curr.stopped">
         <UButton variant="link" class="btn" @click="flow.visit(curr,true)">Open wp-admin</UButton>
-        <UButton variant="link" class="btn" disabled>Log in to WordPress</UButton>
-        <small>Not connected yet</small>
+        <UButton variant="link" class="btn" @click="flow.visit(curr,true)">Log in to WordPress</UButton>
       </template>
     </div>
     <ActionResults />

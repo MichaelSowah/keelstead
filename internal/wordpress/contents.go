@@ -94,9 +94,10 @@ func ReadContents(text string) (c Contents, err error) {
 	return c, nil
 }
 
-// ValidID says whether a plugin or a theme can have this name.
+// ValidID says whether a plugin or a theme can have this name. For WP-CLI one that
+// begins with a dash would be an option.
 func ValidID(id string) bool {
-	return id != "" && len(id) <= 200 && !strings.HasPrefix(id, ".") && !strings.ContainsAny(id, `/\`) && line(id, 200) == id
+	return id != "" && len(id) <= 200 && id[0] != '.' && id[0] != '-' && !strings.ContainsAny(id, `/\`) && line(id, 200) == id
 }
 
 func validPart(p Part) bool {

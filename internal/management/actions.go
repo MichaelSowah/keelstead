@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 type RollbackGroup struct {
@@ -295,6 +296,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if name == "open" {
 			verb = "preview_open"
+		} else if name == "wordpress/login" {
+			verb = WordPressLogin
 		} else if name == "routing/draft" {
 			verb = RoutingSaveAction
 		} else if logPaths[name] != "" {
@@ -329,7 +332,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	open := op == "preview_open" || op == "preview_address"
+	open := op == "preview_open" || op == "preview_address" || op == WordPressLogin
 	if open || op == "image_lookup" || op == UpstreamCheckAction || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
@@ -382,6 +385,26 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		if len(exactObject(data, &in)) == 1 && previewToken.MatchString(in.Challenge) {
 			q.Action, q.Target, q.Challenge = op, id, in.Challenge
+		}
+		return
+	}
+	if op == WordPressLogin {
+		// Only at a private address no browser is named: see ManagementWordPressLogin.
+		var in struct {
+			Challenge string `json:"challenge"`
+			User      string `json:"user"`
+		}
+		got := exactObject(data, &in)
+		known := len(got)
+		for name, ok := range map[string]bool{"challenge": previewToken.MatchString(in.Challenge), "user": wordpress.LoginName(in.User)} {
+			if got[name] {
+				if known--; !ok {
+					return
+				}
+			}
+		}
+		if got != nil && known == 0 {
+			q.Action, q.Target, q.Challenge, q.User = op, id, in.Challenge, in.User
 		}
 		return
 	}

@@ -59,3 +59,11 @@ func TestLook(t *testing.T) {
 		t.Error("found WordPress without its version", err)
 	}
 }
+
+func TestValidID(t *testing.T) {
+	for id, want := range map[string]bool{"woocommerce": true, "hello.php": true, "a-b": true, "": false, ".git": false, "-all": false, "--exec=x": false, "a/b": false, "a\nb": false} {
+		if ValidID(id) != want {
+			t.Error(id)
+		}
+	}
+}

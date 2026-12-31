@@ -104,6 +104,10 @@ func TestChangeStandardParts(t *testing.T) {
 
 func TestChangeManagedParts(t *testing.T) {
 	x, w, s := wordpressSite(t, wordpress.Managed)
+	// The site is from an older Keelstead.
+	config, guard := wordpress.Config, wordpress.Guard
+	defer func() { wordpress.Config, wordpress.Guard = config, guard }()
+	wordpress.Config, wordpress.Guard = append(slices.Clone(config), "// new"...), append(slices.Clone(guard), "// new"...)
 	w.Core("7.2.1", func() map[string]string {
 		files := wordpressCore("7.2.1")
 		files["wp-content/themes/newest/style.css"] = "/*\nTheme Name: Newest\n*/"
@@ -119,6 +123,13 @@ func TestChangeManagedParts(t *testing.T) {
 		t.Errorf("%+v %s", c.WordPress, c.File)
 	}
 	names, r := x.treeOf(t, s, c.ID)
+	for _, own := range []string{wordpress.ConfigPath, wordpress.GuardPath} {
+		dir, err := tree.Dir(x.host.treeRoot(), x.preparedFiles(t, c.ID))
+		must(t, err)
+		if raw, err := os.ReadFile(filepath.Join(dir, own)); err != nil || !strings.HasSuffix(string(raw), "// new") {
+			t.Error("still the old", own, err)
+		}
+	}
 	for _, want := range []string{"wp-config.php", "wp-content/mu-plugins/keelstead.php", "wp-content/plugins/woocommerce/node_modules/x.js", "wp-content/plugins/contact/contact.php", "wp-content/languages/de_DE.mo", "wp-content/uploads", "wp-content/cache", "wp-login.php"} {
 		if !slices.Contains(names, want) {
 			t.Error("missing", want)

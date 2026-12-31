@@ -126,6 +126,8 @@ type Request struct {
 	Target, Cursor, Key, View                       string        `json:",omitempty"`
 	Action, Host, Origin, Session, Challenge, Proof string
 	Password                                        []byte
+	// User is the administrator of a WordPress who logs in from the dashboard.
+	User string `json:",omitempty"`
 	// Code is the second factor.
 	Code []byte `json:",omitempty"`
 }
@@ -153,7 +155,9 @@ type Response struct {
 	Image          *ImageLookup    `json:",omitempty"`
 	Upstream       *UpstreamCheck  `json:",omitempty"`
 	// Address is the temporary address of a private site.
-	Address        string            `json:",omitempty"`
+	Address string `json:",omitempty"`
+	// Pass opens wp-admin once. It is a secret and goes into no log.
+	Pass           string            `json:",omitempty"`
 	Rollback       *RollbackPlan     `json:",omitempty"`
 	Registration   *RegistrationPlan `json:",omitempty"`
 	Submission     *Submission       `json:",omitempty"`

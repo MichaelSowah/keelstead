@@ -227,5 +227,5 @@ export function siteWordPress({ s, c, change, read }) {
       delete waiting[from]
     }
   }
-  return { create, load, follow, on: (area, page) => area === 'wordpress' || area === 'site' && page === 'Settings' }
+  return { create, load, follow, on: (area, page) => area === 'wordpress' || area === 'site' && ['Overview', 'Settings'].includes(page) }
 }

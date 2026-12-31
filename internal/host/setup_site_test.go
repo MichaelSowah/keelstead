@@ -200,7 +200,17 @@ type setupPostgres struct {
 	// Called right before every connection of a login ends.
 	ends func(login string)
 	// facts answers what the tables of a WordPress say.
-	facts func(prefix, administrator string, network bool) (wordpress.Facts, error)
+	facts   func(prefix, administrator string, network bool) (wordpress.Facts, error)
+	wpLogin wordpress.Login
+}
+
+// SaveLogin keeps the last one.
+func (p *setupPostgres) SaveLogin(_ context.Context, d site.Database, password, prefix string, l wordpress.Login, _ time.Time) error {
+	if p.down != nil || password == "" || prefix == "" || d.ID == "" {
+		return errors.New("the database is down")
+	}
+	p.wpLogin = l
+	return nil
 }
 
 func (p *setupPostgres) WordPress(_ context.Context, _ site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error) {

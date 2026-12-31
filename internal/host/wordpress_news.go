@@ -317,6 +317,7 @@ func (m SiteManager) ManagementWordPress(ctx context.Context, id string) (out ma
 	}
 	out.Mode, out.Network, out.Updates, out.Administrator = s.WordPress.Mode, s.WordPress.Network, s.WordPress.Updates, s.WordPress.Administrator
 	out.Version, out.PHP, out.Title, out.Email = now.Version, m.phpOf(s), facts.Title, facts.Email
+	out.Administrators = append([]string{}, facts.Administrators...)
 	out.Plugins, out.Themes, out.Changed = []management.WordPressItem{}, []management.WordPressItem{}, append([]string{}, n.Changed...)
 	out.MoreChanged = n.More
 	if n.Core == now.Version {
@@ -346,31 +347,37 @@ func (m SiteManager) ManagementWordPress(ctx context.Context, id string) (out ma
 	return out, nil
 }
 
-// wordpressFacts prepares a question to the database of the site, with its own
-// login. The caller asks it without the inventory.
-func (m SiteManager) wordpressFacts(db *inventory.Store, s site.Site) (func(context.Context) (wordpress.Facts, error), error) {
+// wordpressTables says how to reach the tables of a site, with its own login.
+func (m SiteManager) wordpressTables(db *inventory.Store, s site.Site) (server wordpressServer, password, prefix string, err error) {
 	d := s.Database
 	server, ok := m.tools.on(d.Engine).(wordpressServer)
 	if !ok || d.Engine != site.MySQL || d.State != "complete" {
-		return nil, errors.New("this site has no database of MySQL")
+		return nil, "", "", errors.New("this site has no database of MySQL")
 	}
 	key, err := os.ReadFile(m.host.key())
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
 	defer clear(key)
 	settings, err := db.Settings(s, s.Active.Config, key)
 	if err != nil {
-		return nil, err
+		return nil, "", "", err
 	}
-	password, err := db.DatabasePassword(key, s, d, false)
+	password, err = db.DatabasePassword(key, s, d, false)
+	return server, password, wordpress.TablePrefix(settings[wordpress.PrefixVariable].Value), err
+}
+
+// wordpressFacts prepares a question to the database of the site. The caller asks
+// it without the inventory.
+func (m SiteManager) wordpressFacts(db *inventory.Store, s site.Site) (func(context.Context) (wordpress.Facts, error), error) {
+	server, password, prefix, err := m.wordpressTables(db, s)
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) (wordpress.Facts, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return server.WordPress(ctx, d, password, wordpress.TablePrefix(settings[wordpress.PrefixVariable].Value), s.WordPress.Administrator, s.WordPress.Network)
+		return server.WordPress(ctx, s.Database, password, prefix, s.WordPress.Administrator, s.WordPress.Network)
 	}, nil
 }
 

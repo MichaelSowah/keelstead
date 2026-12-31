@@ -11,7 +11,7 @@ after(() => vite.close())
 globalThis.document = { hidden: false }
 const { keepOps, siteOps } = await vite.ssrLoadModule('/src/live/ops.js')
 const { Failure } = await vite.ssrLoadModule('/src/api.ts')
-const { packageRows, wordpressInfo } = await vite.ssrLoadModule('/src/wordpress.ts')
+const { loginAs, packageRows, wordpressInfo } = await vite.ssrLoadModule('/src/wordpress.ts')
 
 const [shop, job, one, copy, draft, other] = [1, 2, 3, 4, 5, 6].map((n) => String(n).repeat(8) + '-1111-4111-8111-' + String(n).repeat(12))
 const until = async (check, what) => {
@@ -22,7 +22,7 @@ const until = async (check, what) => {
   assert.fail(what)
 }
 const item = (id, more) => ({ id, name: id, version: '1.0', active: true, directory: true, ...more })
-const present = (more) => ({ mode: 'managed', network: false, updates: true, version: '7.1.5', next: '7.2', phpVersion: '8.5', known: true, title: 'Shop', administrator: 'owner', email: 'owner@example.test',
+const present = (more) => ({ mode: 'managed', network: false, updates: true, version: '7.1.5', next: '7.2', phpVersion: '8.5', known: true, title: 'Shop', administrator: 'owner', administrators: ['owner', 'kofi'], email: 'owner@example.test',
   plugins: [item('mail', { next: '1.1' }), item('own', { directory: false, active: false })], themes: [item('plain'), item('astra', { active: false })], changed: [], checkedAt: '2026-12-31T18:00:00Z', checking: false, ...more })
 const found = (id, more) => ({ id, name: id, version: '2.0', author: 'Someone', installed: false, tested: true, ...more })
 
@@ -259,4 +259,14 @@ test('signing out forgets the changes', async (t) => {
   x.s.login = true
   await nextTick()
   assert.equal(x.curr.value.wp, undefined)
+})
+
+test('a login asks which administrator only if nobody can know', async (t) => {
+  assert.equal(loginAs(['ama'], ''), 'ama')
+  assert.equal(loginAs(['ama', 'kofi'], ''), '')
+  assert.equal(loginAs(['ama', 'kofi'], 'kofi'), 'kofi')
+  assert.equal(loginAs(['ama', 'kofi'], 'esi'), '')
+  assert.equal(loginAs([], 'esi'), '')
+  assert.deepEqual(wordpressInfo(present({})).Administrators, ['owner', 'kofi'])
+  assert.throws(() => wordpressInfo(present({ administrators: undefined })))
 })

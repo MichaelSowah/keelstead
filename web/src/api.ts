@@ -249,13 +249,13 @@ export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-sa
 // reviews. The second has a key and submits.
 const logActions = ['sftp/edit', 'sftp/off', 'sftp/remove', 'logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'upstream/check', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'upstream/check', 'address', 'open', 'wordpress/login', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
   const server = /^(host|credential|access|cloudflare)-/.test(action)
   const noSite = server || ['setup', 'images/lookup', 'upstream/check', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || ['cron/run', 'cache/purge'].includes(action) && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
     : ['reauth', 'images/lookup', 'upstream/check'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'upstream/check', 'address', 'open', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'upstream/check', 'address', 'open', 'wordpress/login', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
 }
 // The direct requests about files. They are not in the queue and have no key.
 const fileRequests: Record<string, (id: string, piece: number) => string> = {
@@ -279,7 +279,7 @@ export function filePath(action: string, id: string, piece = 0) {
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&

@@ -55,7 +55,7 @@ async function run(b,width,colorScheme,screen) {
       await press('Create private preview')
       await see('Installing WordPress')
       await button('Open wp-admin').waitFor({timeout:15000})
-      assert(await button('Log in to WordPress').isDisabled())
+      assert(await button('Log in to WordPress').isEnabled())
       assert(!await p.evaluate(()=>[location.href,document.body.innerHTML,JSON.stringify(history.state),JSON.stringify(localStorage),JSON.stringify(sessionStorage)].join('').includes('sample-only-123456')))
       await press('Open wp-admin')
       await see('wp-admin')

@@ -524,8 +524,10 @@ func (r *checkRun) copyVersion(ctx context.Context, draft *tree.Draft, now wordp
 	if collect {
 		gone = append(gone, partFolders...)
 	}
-	own := append(slices.Clone(partFolders), wordpress.ConfigPath, wordpress.GuardPath)
-	own = append(own, wordpressEmpty...)
+	if err = addOwnFiles(draft); err != nil {
+		return err
+	}
+	own := append(slices.Clone(partFolders), wordpressEmpty...)
 	there := map[string]bool{}
 	for _, e := range draft.List().Entries {
 		there[e.Path] = true

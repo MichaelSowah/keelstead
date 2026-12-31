@@ -9,7 +9,7 @@ import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { keptFolders, keptLines } from '../keptFiles'
-import { openSite } from '../preview'
+import { openLogin, openSite } from '../preview'
 import { wordpressPage } from './wordpress.js'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
@@ -1478,6 +1478,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     },
     openAdmin: async (a) => {
       const problem = await openSite(c.applicationRequest, a, window, true)
+      if (problem && !s.login) note(problem)
+    },
+    openLogin: async (a, administrator) => {
+      const problem = await openLogin(c.applicationRequest, a, administrator)
       if (problem && !s.login) note(problem)
     },
     uuid: (id) => id

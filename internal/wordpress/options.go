@@ -19,6 +19,8 @@ type Facts struct {
 	// Plugins are the main files of those that are switched on, such as
 	// woocommerce/woocommerce.php.
 	Plugins []string
+	// Administrators are the login names of up to 50 people, the oldest first.
+	Administrators []string
 }
 
 // The names of the values that a Facts is made from.
@@ -29,6 +31,8 @@ const (
 	FactEmail   = "user_email"
 	FactTheme   = "stylesheet"
 	FactParent  = "template"
+	// FactAdministrator stands before each name, so there are many.
+	FactAdministrator = "administrator"
 )
 
 // ReadFacts takes the values as they are in the database.
@@ -37,6 +41,9 @@ func ReadFacts(values map[string]string) Facts {
 	f.Plugins = append(phpStrings(values[FactPlugins]), phpStrings(values[FactNetwork])...)
 	return f
 }
+
+// LoginName reports whether a name can be shown and sent back as it is.
+func LoginName(s string) bool { return s != "" && line(s, 60) == s }
 
 // Active says whether a plugin is switched on, or a theme in use.
 func (f Facts) Active(p Part) bool {

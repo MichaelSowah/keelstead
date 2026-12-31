@@ -12,19 +12,25 @@ const itemRow = (x: Item) => ({ id: x.id, name: asText(x.name, 200) || asText(x.
 
 export const modeNames: Record<string, string> = { standard: 'Standard', managed: 'Managed', project: '' }
 export const firstInfo = (mode: string) => ({ name: 'WordPress', project: mode === 'project', mode: modeNames[mode], automatic: false, unknown: false, version: '', next: '', checked: '',
-  changed: [] as string[], Title: '', Administrator: '', Email: '', Multisite: '', Plugins: [] as ReturnType<typeof itemRow>[], Themes: [] as ReturnType<typeof itemRow>[] })
+  changed: [] as string[], Title: '', Administrator: '', Administrators: [] as string[], Email: '', Multisite: '', Plugins: [] as ReturnType<typeof itemRow>[], Themes: [] as ReturnType<typeof itemRow>[] })
 export function wordpressInfo(x: any) {
   if (!x || !Object.hasOwn(modeNames, x.mode) || [x.network, x.updates, x.known, x.checking].some((v) => typeof v !== 'boolean') ||
     [x.version, x.phpVersion, x.title, x.administrator, x.email].some((v) => !text(v)) || !maybe(x.next) || !maybe(x.checkedAt) || !maybe(x.checkError) ||
-    ![x.plugins, x.themes].every((list) => Array.isArray(list) && list.every(validItem)) || !Array.isArray(x.changed) || !x.changed.every(text)) throw new Failure()
+    ![x.plugins, x.themes].every((list) => Array.isArray(list) && list.every(validItem)) || ![x.changed, x.administrators].every((list) => Array.isArray(list) && list.every(text))) throw new Failure()
   const more = Number.isSafeInteger(x.moreChanged) && x.moreChanged > 0 ? ['and ' + x.moreChanged + ' more'] : []
   return { ...firstInfo(x.mode), automatic: x.updates as boolean,
     // Without its database nobody knows what is active.
     unknown: !x.known, version: asText(x.version, 64), next: asText(x.next, 64), checked: Number.isNaN(Date.parse(x.checkedAt)) ? '' : x.checkedAt as string,
     changed: [...x.changed.map((path: string) => asText(path)), ...more],
-    Title: asText(x.title, 200), Administrator: asText(x.administrator, 200), Email: asText(x.email, 255), Multisite: x.network ? 'Enabled' : 'Disabled',
+    Title: asText(x.title, 200), Administrator: asText(x.administrator, 200),
+    // These go back to the server, so they stay as they are.
+    Administrators: x.administrators as string[], Email: asText(x.email, 255), Multisite: x.network ? 'Enabled' : 'Disabled',
     Plugins: x.plugins.map(itemRow), Themes: x.themes.map(itemRow) }
 }
+
+// Who logs in without a question: the only administrator, or the one that this
+// browser remembers, as long as that person is one.
+export const loginAs = (names: string[], saved: string) => names.length === 1 ? names[0] : names.includes(saved) ? saved : ''
 
 export function packageRows(x: any) {
   if (!Array.isArray(x?.items) || !x.items.every((p: any) => [p?.id, p?.name, p?.version, p?.author].every(text) && !!p.id && [p.installed, p.tested].every((v) => typeof v === 'boolean') &&

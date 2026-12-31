@@ -265,6 +265,11 @@ func (managedMySQL) AddUser(ctx context.Context, d site.Database, u site.Databas
 // wordpressServer knows the tables of a WordPress.
 type wordpressServer interface {
 	WordPress(ctx context.Context, d site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error)
+	SaveLogin(ctx context.Context, d site.Database, password, prefix string, l wordpress.Login, now time.Time) error
+}
+
+func (managedMySQL) SaveLogin(ctx context.Context, d site.Database, password, prefix string, l wordpress.Login, now time.Time) error {
+	return mysql.SaveLogin(ctx, d, password, prefix, l, now)
 }
 
 func (managedMySQL) WordPress(ctx context.Context, d site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error) {

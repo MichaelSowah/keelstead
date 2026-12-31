@@ -90,7 +90,7 @@ func shopFacts(prefix, administrator string, network bool) (wordpress.Facts, err
 	if prefix != "wp_" || administrator != "ama" || network {
 		return wordpress.Facts{}, errors.New("another question")
 	}
-	return wordpress.Facts{Title: "Shop", Email: "ama@example.test", Stylesheet: "dawn", Template: "dawn", Plugins: []string{"woocommerce/woocommerce.php"}}, nil
+	return wordpress.Facts{Title: "Shop", Email: "ama@example.test", Administrators: []string{"ama", "kofi"}, Stylesheet: "dawn", Template: "dawn", Plugins: []string{"woocommerce/woocommerce.php"}}, nil
 }
 
 func (x *sourceLab) panel(t *testing.T, s site.Site) management.WordPressState {
@@ -126,7 +126,7 @@ func TestWordPressPanel(t *testing.T) {
 				t.Fatalf("%+v %v", p, err)
 			}
 			p = x.panel(t, s)
-			if !p.Known || p.Title != "Shop" || p.Email != "ama@example.test" || p.Next != "7.3" || p.Checking || p.CheckError != "" || p.CheckedAt == "" || len(p.Changed) != 0 {
+			if !p.Known || p.Title != "Shop" || p.Email != "ama@example.test" || !slices.Equal(p.Administrators, []string{"ama", "kofi"}) || p.Next != "7.3" || p.Checking || p.CheckError != "" || p.CheckedAt == "" || len(p.Changed) != 0 {
 				t.Fatalf("%+v", p)
 			}
 			if shop := item(p.Plugins, "woocommerce"); !shop.Active || !shop.Directory || shop.Next != "11.5.0" {

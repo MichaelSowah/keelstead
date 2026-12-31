@@ -295,16 +295,25 @@ func wrongFile(name string) error {
 
 // addWordPress adds what Keelstead gives every WordPress of its own.
 func addWordPress(draft *tree.Draft) error {
+	if err := addOwnFiles(draft); err != nil {
+		return err
+	}
+	for _, name := range wordpressEmpty {
+		if err := draft.Folder(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addOwnFiles writes the settings file and the guard of this Keelstead. Every new
+// version of the files gets them, so a correction reaches every site.
+func addOwnFiles(draft *tree.Draft) error {
 	for _, f := range []struct {
 		name string
 		text []byte
 	}{{wordpress.ConfigPath, wordpress.Config}, {wordpress.GuardPath, wordpress.Guard}} {
 		if err := draft.File(f.name, false, int64(len(f.text)), bytes.NewReader(f.text)); err != nil {
-			return err
-		}
-	}
-	for _, name := range wordpressEmpty {
-		if err := draft.Folder(name); err != nil {
 			return err
 		}
 	}

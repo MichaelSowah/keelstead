@@ -1222,6 +1222,7 @@ export function createModel(source) {
     showDestination: provided.showDestination,
     openSite: provided.openSite,
     openAdmin: provided.openAdmin,
+    openLogin: provided.openLogin,
     publishSite: provided.publishSite,
     restartSite: provided.restartSite,
     siteProgress: provided.siteProgress,

@@ -4,10 +4,13 @@
 package mysql
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 func TestWordPressQuery(t *testing.T) {
@@ -21,8 +24,20 @@ func TestWordPressQuery(t *testing.T) {
 	if _, err := WordPress(t.Context(), site.Database{Name: "shop", Engine: site.MySQL}, "x", "a`b", "ama", false); err == nil {
 		t.Fatal("a strange prefix")
 	}
+	l := wordpress.Login{Name: "keelstead_login_ab", Value: "1800000060{'"}
+	want := "DELETE FROM `shop_options` WHERE option_name LIKE 'keelstead\\_login\\_%' AND LEFT(option_value,10)<'1800000000';\nINSERT INTO `shop_options` (option_name,option_value,autoload) VALUES (CONVERT(X'6b65656c73746561645f6c6f67696e5f6162' USING utf8mb4),CONVERT(X'313830303030303036307b27' USING utf8mb4),'no');\n"
+	if q = loginQuery("shop_", l, time.Unix(1_800_000_000, 0)); !strings.HasSuffix(q, want) {
+		t.Fatal(q)
+	}
+	if err := SaveLogin(t.Context(), site.Database{Name: "shop", Engine: site.MySQL}, "x", "a`b", l, time.Now()); err == nil {
+		t.Fatal("a strange prefix")
+	}
 	f, err := readFacts("blogname\t4F75722073686F700A\ntemplate\t6461776E\nstylesheet\t6368696C64\nactive_plugins\t\nuser_email\t61406578616D706C652E74657374")
 	if err != nil || f.Title != "Our shop" || f.Stylesheet != "child" || f.Email != "a@example.test" {
+		t.Fatalf("%+v %v", f, err)
+	}
+	f, err = readFacts("stylesheet\t6368696C64\nadministrator\t616D61\nadministrator\t6B6F666940612E74657374\nadministrator\t610A62\n")
+	if err != nil || !slices.Equal(f.Administrators, []string{"ama", "kofi@a.test"}) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	for _, out := range []string{"", "blogname\t41", "x", "stylesheet\tzz"} {

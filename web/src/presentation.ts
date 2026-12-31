@@ -264,6 +264,7 @@ const auditActions: Record<string, string> = {
   'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
   'preview.open': 'Private preview opened',
+  'wordpress.login': 'Logged in to WordPress from Keelstead',
   'cron.run': 'Cron job started by hand',
   'cron.stop': 'Cron job stopped',
   'files.upload': 'ZIP upload started',
