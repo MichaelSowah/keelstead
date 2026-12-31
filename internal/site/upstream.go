@@ -21,9 +21,9 @@ type OriginError string
 
 const (
 	OriginInvalid     OriginError = "upstream_invalid"
-	OriginInsecure    OriginError = "insecure"
-	OriginForbidden   OriginError = "forbidden"
-	OriginCertificate OriginError = "certificate"
+	OriginInsecure    OriginError = "upstream_insecure"
+	OriginForbidden   OriginError = "upstream_forbidden"
+	OriginCertificate OriginError = "upstream_certificate"
 	OriginIPv6        OriginError = "upstream_ipv6"
 	OriginUnknown     OriginError = "upstream_unknown"
 	OriginDNS         OriginError = "dns_unavailable"
@@ -31,7 +31,8 @@ const (
 	OriginUnreachable OriginError = "upstream_unreachable"
 	OriginStatus      OriginError = "upstream_status"
 	OriginChanged     OriginError = "upstream_changed"
-	OriginFollow      OriginError = "follow_unavailable"
+	OriginTemporary   OriginError = "upstream_port"
+	OriginFollow      OriginError = "upstream_follow"
 	// OriginUpgrade is for everything that an older inventory cannot hold.
 	OriginUpgrade OriginError = "proxy_upgrade"
 )
@@ -48,6 +49,7 @@ var originTexts = map[OriginError]string{
 	OriginUnreachable: "the service does not answer at this address",
 	OriginStatus:      "the health path of the service did not answer 200",
 	OriginChanged:     "the approved address of this service changed; approve the new one",
+	OriginTemporary:   "this server gives this port to other programs by itself; let the service use one below that range",
 	OriginFollow:      "only a public HTTPS name can be followed",
 	OriginUpgrade:     "these settings of a reverse proxy need inventory schema 39",
 }

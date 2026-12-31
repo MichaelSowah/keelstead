@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -46,13 +47,27 @@ func (o Origin) Probe(ctx context.Context, s Site) error {
 }
 
 func (c Candidate) ProbeForward(ctx context.Context, s Site) error {
+	return Prober{}.Ask(ctx, c, s)
+}
+
+// Prober asks a service the way Caddy will. Only tests set its fields, so an
+// address on the internet can lead to a server of theirs.
+type Prober struct {
+	Dial  func(ctx context.Context, network, address string) (net.Conn, error)
+	Roots *x509.CertPool
+}
+
+func (p Prober) Ask(ctx context.Context, c Candidate, s Site) error {
 	o := c.Origin
 	if err := o.Validate(s.Domain); err != nil {
 		return err
 	}
-	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10, TLSHandshakeTimeout: 4 * time.Second,
+	if p.Dial == nil {
+		p.Dial = (&net.Dialer{}).DialContext
+	}
+	tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: p.Roots, MinVersion: tls.VersionTLS12}, MaxResponseHeaderBytes: 64 << 10, TLSHandshakeTimeout: 4 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "tcp4", o.Address)
+			return p.Dial(ctx, "tcp4", o.Address)
 		}}
 	defer tr.CloseIdleConnections()
 	client := http.Client{Transport: tr, Timeout: 4 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

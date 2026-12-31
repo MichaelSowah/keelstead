@@ -43,8 +43,12 @@ type siteTools struct {
 	// lookup asks DNS, and cloudflare answers in place of Cloudflare.
 	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
 	cloudflare http.RoundTripper
-	ssh        func() sshkeys.Service
-	address    func() string
+	// upstream asks the service of a proxy, and reaches says what this server
+	// uses itself.
+	upstream site.Prober
+	reaches  ownPorts
+	ssh      func() sshkeys.Service
+	address  func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that

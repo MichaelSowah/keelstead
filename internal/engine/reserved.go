@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -18,6 +19,20 @@ func (d *Docker) EphemeralRange() (string, error) {
 	b, e := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
 	return string(b), e
 }
+
+// Networks are the ones of all containers on this server.
+func (d *Docker) Networks(ctx context.Context) (out []netip.Prefix, err error) {
+	nets, err := d.api.NetworkList(ctx, client.NetworkListOptions{})
+	for _, n := range nets.Items {
+		for _, cfg := range n.IPAM.Config {
+			if cfg.Subnet.IsValid() {
+				out = append(out, cfg.Subnet)
+			}
+		}
+	}
+	return out, err
+}
+
 func reserves(bindings network.PortMap, want uint16) (bool, error) {
 	for _, entries := range bindings {
 		for _, entry := range entries {
