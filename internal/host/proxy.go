@@ -235,6 +235,16 @@ func (m SiteManager) ChangeProxy(ctx context.Context, domain string, in manageme
 	})
 }
 
+// Follow switches whether a proxy takes a new address of its service itself.
+func (m SiteManager) Follow(ctx context.Context, domain string, on bool) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if s.Revision == 0 {
+			return errors.New("no active deployment")
+		}
+		return db.Follow(s, on)
+	})
+}
+
 // switchForward puts one version of a proxy online if its service answers. The
 // approval of the destination is part of the change, so it goes back with it.
 func (m SiteManager) switchForward(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) (err error) {
@@ -396,8 +406,11 @@ func (m SiteManager) proxySettings(db *inventory.Store, s site.Site) (*managemen
 // foundAddress is nil if DNS gave no other address for what is online.
 func foundAddress(db *inventory.Store, s site.Site) (*management.FoundAddress, error) {
 	n, err := db.ProxyNews(s)
-	if err != nil || n.Next == "" || s.Revision == 0 || s.Stopped || (site.Origin{URL: n.URL, Address: n.Address}) != s.Active.Origin {
+	if err != nil || n.Next == "" && n.Problem == "" || s.Revision == 0 || s.Stopped || (site.Origin{URL: n.URL, Address: n.Address}) != s.Active.Origin {
 		return nil, err
+	}
+	if s.Follows && n.Problem == "" {
+		return nil, nil // It takes the address itself at the next check.
 	}
 	return &management.FoundAddress{Host: s.Active.Origin.Name(), Current: n.Address, Address: n.Next, Since: n.Since.UTC().Format(time.RFC3339), Problem: n.Problem}, nil
 }

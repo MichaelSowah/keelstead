@@ -41,6 +41,8 @@ type SiteItem struct {
 	// When the first of the site's own certificates in use ends. Automatic
 	// ones renew themselves and do not count.
 	CertificateExpiresAt string `json:"certificateExpiresAt,omitempty"`
+	// NewAddress is what DNS gives now for the service of a proxy.
+	NewAddress *FoundAddress `json:"newAddress,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`

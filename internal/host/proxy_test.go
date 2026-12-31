@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -28,6 +29,7 @@ import (
 type proxyLab struct {
 	SiteManager
 	t      *testing.T
+	id     age.Identity // Reads its backups.
 	ports  *portLab
 	names  map[string][]string // What DNS says. No entry means no answer.
 	dialed []string
@@ -38,8 +40,8 @@ type proxyLab struct {
 
 func newProxyLab(t *testing.T) *proxyLab {
 	t.Helper()
-	m, d := deploymentLabAt(t, inventory.AppsSchemaVersion)
-	l := &proxyLab{t: t, ports: &portLab{testDocker: d, ports: "32768 60999"}, owner: "node",
+	m, d, id := deploymentLabKey(t, inventory.AppsSchemaVersion)
+	l := &proxyLab{t: t, id: id, ports: &portLab{testDocker: d, ports: "32768 60999"}, owner: "node",
 		names: map[string][]string{"example.com": {"93.184.216.34"}, "nas.home.arpa": {"10.0.0.5"}}}
 	l.status.Store(200)
 	answer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

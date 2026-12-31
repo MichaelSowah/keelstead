@@ -65,8 +65,13 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		if p.NoFiles != "" {
 			fmt.Fprintf(out, "Warning: the site was stopped, so the copy gets its data but no version and no files. Afterwards deploy %s. Until then only the archive has its files, so keep it.\n", p.NoFiles)
 		}
+		if p.Proxy != nil {
+			printProxy(out, p)
+		}
 		if *check {
 			fmt.Fprintln(out, "Confirmation:", p.Confirmation)
+		} else if p.Proxy != nil {
+			fmt.Fprintln(out, "Imported without a destination.")
 		} else if p.Stopped || p.Revision == 0 {
 			fmt.Fprintln(out, "Data imported without starting the application. Deploy explicitly to start it.")
 		} else {
@@ -97,4 +102,14 @@ func restoreCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 		fmt.Fprintln(out, "Restored and verified local routes in", time.Since(start).Round(time.Millisecond))
 	}
 	return 0
+}
+
+// printProxy says how a restored reverse proxy goes online again.
+func printProxy(out io.Writer, p host.ImportPlan) {
+	was := *p.Proxy
+	fmt.Fprintf(out, "Upstream before: %s at %s, health path %s\n", was.Origin.URL, was.Origin.Address, was.Health)
+	if was.Follows {
+		fmt.Fprintln(out, "It followed DNS changes. The copy does not until you switch that on again.")
+	}
+	fmt.Fprintf(out, "The copy forwards nowhere until you approve a destination on this server:\n  %s\n  %s\n", was.Authorize(p.Target), was.Deploy(p.Target))
 }

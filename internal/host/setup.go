@@ -44,9 +44,10 @@ type siteTools struct {
 	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
 	cloudflare http.RoundTripper
 	// upstream asks the service of a proxy, and reaches says what this server
-	// uses itself.
+	// uses itself. clock replaces the time of its changes.
 	upstream site.Prober
 	reaches  ownPorts
+	clock    func() time.Time
 	ssh      func() sshkeys.Service
 	address  func() string
 	// additions replaces phpAddition in a test.

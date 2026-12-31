@@ -150,6 +150,13 @@ func (s *Store) SaveProxyNews(item site.Site, n ProxyNews) error {
 	return err
 }
 
+// CopiedAlone reports a site that came from a backup of its own. No approval of
+// a destination came with it, unlike after the restore of a whole server.
+func (s *Store) CopiedAlone(item site.Site) (found bool, err error) {
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM jobs WHERE operation='site.restore' AND target=?)", item.ID).Scan(&found)
+	return found, err
+}
+
 // Serves reports whether a name belongs to a site of this server.
 func (s *Store) Serves(name string) (found bool, err error) {
 	query := "SELECT EXISTS(SELECT 1 FROM sites WHERE domain=?1)"

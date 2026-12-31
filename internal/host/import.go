@@ -157,6 +157,8 @@ type ImportPlan struct {
 	// NoFiles is set for a stopped site from files: the copy starts nothing, so
 	// it gets no version. The commit or the ZIP that it says must come again.
 	NoFiles string
+	// Proxy is set for a reverse proxy that had a version. The copy gets none.
+	Proxy *ImportedProxy
 }
 
 // sendAgain says which files a stopped site needs again after it was restored
@@ -272,6 +274,9 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = src.Spec.Validate(); e != nil {
 			return e
 		}
+		if e = takesProxy(live, src); e != nil {
+			return e
+		}
 		if b.OS != h.OS || b.Architecture != h.Architecture || src.Candidate.Open() || env.Retired || src.Recovery {
 			return errors.New("incompatible source site or platform")
 		}
@@ -282,6 +287,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			Kept:         keptWarnings(b.Environments),
 			Confirmation: fmt.Sprintf("%x", sha256.Sum256([]byte("site-restore-v1/"+h.ID+"/"+digest+"/"+domain)))}
 		plan.NoFiles = sendAgain(src)
+		plan.Proxy = importedProxy(src)
 		if confirm != "" && confirm != plan.Confirmation {
 			return errors.New("restore input or destination changed")
 		}
@@ -400,16 +406,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if src.Revision > 0 {
 			switch src.Type {
 			case "static":
-			case "proxy":
-				if !strings.HasPrefix(src.Active.Origin.URL, "http://127.0.0.1:") {
-					return errors.New("private proxy restore requires a loopback origin")
-				}
-				if e = db.ApproveOrigin(s, src.Active.Origin); e != nil {
-					return e
-				}
-				if e = m.checkOrigin(ctx, db, s, src.Active); e != nil {
-					return e
-				}
+			case "proxy": // See importedProxy.
 			default:
 				if e = m.checkBridgePool(ctx, 1); e != nil {
 					return e
@@ -421,7 +418,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			if digest := src.Bundle(src.Active); digest != "" {
 				// Checked also for a stopped site, which publishes nothing.
 				dir := filepath.Join(sitePayload(tmp, src), "static", digest, "public")
-				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, staticRule(src.Active), bundleCheck(src, src.Active), confirm == "" || src.Stopped); e != nil {
+				if _, e = static.Publish(ctx, l.publicRoot(), s.ID, dir, staticRule(src.Active), bundleCheck(src, src.Active), confirm == "" || src.Stopped || plan.Proxy != nil); e != nil {
 					return e
 				}
 			}
@@ -472,7 +469,7 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 			return e
 		}
 		// From here normal candidate and route journals handle interruption.
-		if src.Revision == 0 || src.Stopped {
+		if src.Revision == 0 || src.Stopped || plan.Proxy != nil {
 			return nil
 		}
 		current, e := inventory.Open(l.database(), false)

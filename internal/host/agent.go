@@ -719,6 +719,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			id = r.Selection.Candidate
 		}
 		err = m.discard(ctx, r.Domain, id)
+	case agent.FollowAddress:
+		err = m.followAddress(ctx, r.Domain, r.Upstream, r.ExpectedRevision)
 	case "deploy":
 		var c site.Candidate
 		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)
@@ -866,7 +868,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if rev > 0 {
 		return switched(rev)
 	}
-	if runtime := management.StageVerb(r.Operation) == "runtime"; runtime || r.Operation == "update" || r.Operation == "publish" {
+	if runtime := management.StageVerb(r.Operation) == "runtime" || r.Operation == agent.FollowAddress; runtime || r.Operation == "update" || r.Operation == "publish" {
 		outcome := db.UpdateOutcome
 		switch {
 		case runtime:
@@ -1158,7 +1160,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || j.Operation == agent.FollowAddress || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		out := m.recoverUpdate(j, 30*time.Second)
 		if j.Operation == "update" {
 			m.endPush(j.ID, out, "", true)
@@ -1359,6 +1361,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepUploadsShort(sweeping, tick.C)
 		}()
 		defer func() { stopSweeping(); <-swept }()
+		// The addresses of the services behind the proxies.
+		watching, stopWatching := context.WithCancel(ctx)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			tick := time.NewTicker(proxyPeriod)
+			defer tick.Stop()
+			m.watchProxies(watching, tick.C, q)
+		}()
+		defer func() { stopWatching(); <-watched }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

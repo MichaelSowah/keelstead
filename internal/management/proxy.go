@@ -116,7 +116,8 @@ type ProxySettings struct {
 }
 
 // FoundAddress waits for the operator, or could not be taken by itself. Problem
-// is the code of the reason.
+// is the code of the reason. Address is empty if DNS gives only what the rules
+// refuse.
 type FoundAddress struct {
 	Host    string `json:"host"`
 	Current string `json:"current"`

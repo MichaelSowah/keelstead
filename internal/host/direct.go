@@ -120,7 +120,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 				}
 			}
 		} else {
-			o, e := db.Approved(s, r.Input)
+			o, e := db.Approved(s, site.CleanOrigin(r.Input))
 			if e != nil {
 				return e
 			}
@@ -135,8 +135,8 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 				c.Host = sends(*r.KeepHost)
 			}
 			*c = c.Forwards(o, s.As(*c).Health)
-			if s.Recovery && !o.Local() {
-				return errRecoveryOrigin
+			if e = recoveryOrigin(db, s, o); e != nil {
+				return e
 			}
 			probe := func() error {
 				if r.Dry {
@@ -301,8 +301,8 @@ func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s s
 }
 
 func (m SiteManager) checkOrigin(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
-	if s.Recovery && !c.Origin.Local() {
-		return errRecoveryOrigin
+	if err := recoveryOrigin(db, s, c.Origin); err != nil {
+		return err
 	}
 	if db.Approves(s, c) != nil {
 		if o, err := db.Approved(s, c.Origin.URL); err != nil {

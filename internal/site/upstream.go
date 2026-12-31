@@ -35,6 +35,7 @@ const (
 	OriginFollow      OriginError = "upstream_follow"
 	OriginAddress     OriginError = "upstream_address"
 	OriginStaging     OriginError = "upstream_shared"
+	OriginUnsteady    OriginError = "upstream_unsteady"
 	// OriginUpgrade is for everything that an older inventory cannot hold.
 	OriginUpgrade OriginError = "proxy_upgrade"
 )
@@ -55,6 +56,7 @@ var originTexts = map[OriginError]string{
 	OriginFollow:      "only a public HTTPS name can be followed",
 	OriginAddress:     "DNS does not give this address for the upstream",
 	OriginStaging:     "staging requires a dedicated test upstream with a separate URL and pinned address",
+	OriginUnsteady:    "DNS keeps giving other addresses, so the address in use stays for now",
 	OriginUpgrade:     "these settings of a reverse proxy need inventory schema 39",
 }
 
