@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.5.2 to v0.6.1
 
-> v0.6.1 is not released yet, and these steps have run only on a local practice server. Keelstead has no stable public release yet.
+> [v0.6.1](milestones/v0.6.1.md#package-identity) was released on 31 December 2026. The upgrade and the way back before step 2 were tried that day on a local ARM64 server with v0.6.1-rc.2. The upgrade then ran on a public AMD64 server with v0.6.1-rc.2. The way back has not run on a public server. Keelstead has no stable public release yet.
 
 **Installing v0.6.1 and upgrading the inventory are separate decisions.** On inventory 37 you can run v0.6.1 as long as you like and still return to v0.5.2. Schema 38 is **one-way**. The queue stays at schema 7.
 
