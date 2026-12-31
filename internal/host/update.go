@@ -24,6 +24,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 func updateReview(s site.Site, image string) error {
@@ -69,6 +70,8 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 	next := site.Release{Image: first.Repository + "@" + r.Selection.Digest, Folder: first.Active.Folder, Label: r.Selection.Label, Names: first.Active.Names, Serving: r.Selection.Answers()}
 	var chosen nextSettings
 	var public publicFiles
+	direct, renews := false, false
+	var change checkRecord
 	if first.Type == "static" {
 		if public, err = m.publicFor(ctx, db, first, r.Selection.Prepared, r.Selection.Folder, r.Selection.SPA); err == nil {
 			err = m.verifiedTree(ctx, public.prepared.Files)
@@ -76,6 +79,10 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 		if err != nil {
 			return err
 		}
+	} else if rec, _, parts, e := m.preparedParts(ctx, db, first, r.Selection.Prepared); e != nil {
+		return e
+	} else if parts {
+		direct, change = true, rec
 	} else if r.Selection.Prepared != "" {
 		// The plan is the reviewed one, so these are the files it showed.
 		f, e := m.chosenFiles(ctx, db, first, r.Selection.Prepared)
@@ -85,7 +92,13 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 		if e != nil {
 			return e
 		}
-		next, chosen = f.release(next), f.nextSettings
+		next, chosen, change = f.release(next), f.nextSettings, f.record
+		renews = change.Mode != "" && (change.Kept != "" || slices.ContainsFunc(change.View.WordPress.Changes, func(c management.WordPressChange) bool { return c.Kind == wordpress.Core }))
+	}
+	if w := change.View.WordPress; w != nil {
+		if err = m.themesUnused(ctx, r.Domain, w.Changes); err != nil {
+			return err
+		}
 	}
 	// Only commands leave no record of their own that proves their place in
 	// the update. Every other update is read back from its steps.
@@ -97,14 +110,22 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 	if pushed != nil && !pushed.commands {
 		saved = inventory.SavedCommands{} // Left out, and the page says so.
 	}
-	changes := r.Selection.Migrate || !saved.Empty()
-	if changes {
+	changes := (r.Selection.Migrate || !saved.Empty()) && !direct
+	if changes || renews || direct {
 		options := "{}"
-		if !saved.Empty() {
+		if changes && !saved.Empty() {
 			options = inventory.CommandOptions
 		}
 		c := inventory.PlannedChange{SiteID: first.ID, Kind: "update", Image: next.Image, Options: options, Digest: r.PlanDigest,
 			Stages: []inventory.PlannedStage{{Name: "backup"}, {Name: "check"}, {Name: "migrate"}, {Name: "online"}}}
+		if direct {
+			c.Image, c.Stages = first.Active.Image, []inventory.PlannedStage{{Name: "backup"}, {Name: wordpressStage}}
+		} else if renews {
+			c.Stages = slices.Insert(c.Stages, 3, inventory.PlannedStage{Name: wordpressStage})
+			if !changes {
+				c.Stages = slices.Delete(c.Stages, 2, 3)
+			}
+		}
 		if pushed != nil && !r.Selection.Backup {
 			c.Stages = c.Stages[1:] // A staging copy has none.
 		}
@@ -162,6 +183,9 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 			return err
 		}
 	}
+	if direct {
+		return m.partsStages(ctx, db, r, first, stage)
+	}
 	var c site.Candidate
 	err = stage("check", func() error {
 		return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) (e error) {
@@ -181,6 +205,11 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 				}
 				if f.tree != next.Tree || f.image.Image != next.Image {
 					return agent.Refusal("prepared_changed")
+				}
+				if change.Mode == wordpress.Standard && s.WordPress.Mode == wordpress.Managed {
+					if e = m.dropOldParts(db, s); e != nil {
+						return e
+					}
 				}
 			}
 			c, e = m.launchPrivate(ctx, db, s, next, r.ExpectedRevision, "")
@@ -217,7 +246,28 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 			return err
 		}
 	}
-	return stage("online", func() error { return m.Activate(ctx, r.Domain, c.ID, first.Mode, r.ExpectedRevision) })
+	if renews {
+		err = stage(wordpressStage, func() error {
+			s, e := db.Site(r.Domain)
+			if e != nil {
+				return e
+			}
+			return m.settleWordPress(ctx, db, s, c, change)
+		})
+		if err == nil {
+			err = unchanged(c.ID)
+		}
+		if errors.Is(err, errLostHost) {
+			return err
+		} else if err != nil {
+			return errors.Join(m.dropUnmigrated(db, first.ServerID, r.ID, r.Domain), err)
+		}
+	}
+	err = stage("online", func() error { return m.Activate(ctx, r.Domain, c.ID, first.Mode, r.ExpectedRevision) })
+	if err != nil || change.Mode == "" {
+		return err
+	}
+	return m.switchedParts(ctx, r.Domain, change.View.WordPress.Changes)
 }
 
 var laravelMigrate = []string{"php", "artisan", "migrate", "--force"}
@@ -313,7 +363,7 @@ func (m SiteManager) confirmTarget(ctx context.Context, db *inventory.Store, s s
 // starts it again.
 func (m SiteManager) dropUnmigrated(db *inventory.Store, server, request, domain string) error {
 	c, err := db.RequestChange(request)
-	if err != nil || !c.Open || !stageOpen(c, "migrate") {
+	if err != nil || !c.Open || !stageOpen(c, "migrate") && !stageOpen(c, wordpressStage) {
 		return err
 	}
 	u, err := db.UpdateSteps(request)
@@ -521,7 +571,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	if reload {
 		err = m.reloadProtection(ctx)
 	}
-	err = errors.Join(err, m.reconcileCandidates(db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
+	err = errors.Join(err, m.reconcileCandidates(db, h, others), m.reconcileParts(ctx, db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err
@@ -576,8 +626,20 @@ func (m SiteManager) ManagementUpdate(ctx context.Context, id string, planned ma
 	tested := u.Step == "ready" || u.Step == "discarded" || u.Switched
 	stages := []management.Stage{{ID: "backup"}, {ID: "download"}, {ID: "test"}, {ID: "switch"}}
 	reached := []bool{saved, u.Pulled, tested, u.Switched}
+	has := func(name string) bool {
+		return slices.ContainsFunc(plan.Stages, func(v inventory.PlannedStage) bool { return v.Name == name })
+	}
+	if has(wordpressStage) && !has("check") {
+		stages, reached = []management.Stage{{ID: "backup"}, {ID: wordpressStage}}, []bool{saved, !stageOpen(plan, wordpressStage)}
+		stageStates(stages, reached, state, code)
+		return stages, "", "", nil
+	}
 	migrated := plan.ID != "" && !stageOpen(plan, "migrate")
-	if planned.Migrate || plan.ID != "" {
+	if has(wordpressStage) {
+		stages = slices.Insert(stages, 3, management.Stage{ID: wordpressStage})
+		reached = slices.Insert(reached, 3, !stageOpen(plan, wordpressStage))
+	}
+	if planned.Migrate || has("migrate") {
 		stages = slices.Insert(stages, 3, management.Stage{ID: "migrate"})
 		reached = slices.Insert(reached, 3, migrated)
 	}

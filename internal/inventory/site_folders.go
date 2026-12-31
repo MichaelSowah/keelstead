@@ -172,6 +172,10 @@ func checkSavedFiles(tx *sql.Tx, siteID string, t site.Tree) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	rows.Close()
+	if list, err = foldersOfMode(tx, siteID, t, list); err != nil {
+		return err
+	}
 	if settled && site.EncodeFolders(list) != t.Folders {
 		return ErrSavedFiles
 	}

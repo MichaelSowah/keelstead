@@ -571,7 +571,24 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 	if rev > 0 {
 		return review()
 	}
-	releases := 0
+	c, err := s.RequestChange(id)
+	if err != nil {
+		return "", "", err
+	}
+	stage := func(name string) string {
+		for _, v := range c.Stages {
+			if v.Name == name {
+				return v.State
+			}
+		}
+		return ""
+	}
+	// Plugins and themes that changed in the folders of the site have no version.
+	direct := stage("wordpress") != "" && stage("check") == ""
+	if direct && stage("wordpress") == "done" {
+		return "succeeded", "complete", nil
+	}
+	releases, quiet := 0, 0
 	result = UpdateNotSwitched
 	for _, j := range jobs {
 		if j.Open() {
@@ -585,18 +602,25 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" && !j.removing() {
 				return review()
 			}
-		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == DeleteFolderOp, j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":
 			// The planned stage below tells whether the migration finished.
+			if j.Operation == "site.run" || j.Operation == DeleteFolderOp {
+				quiet++ // These also come before a version.
+			}
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()
 		}
 	}
-	if releases > 1 || releases == 0 && len(jobs) > 0 {
+	if releases > 1 || releases == 0 && len(jobs) > quiet && !direct {
 		return review()
 	}
-	c, err := s.RequestChange(id)
-	if err != nil {
-		return "", "", err
+	if state := stage("wordpress"); state != "" && state != "done" && !direct {
+		if result == UpdateReady {
+			return review()
+		}
+		if state != "planned" {
+			result = WordPressDatabaseFailed
+		}
 	}
 	for _, v := range c.Stages {
 		if v.Name == "migrate" && v.State != "done" {

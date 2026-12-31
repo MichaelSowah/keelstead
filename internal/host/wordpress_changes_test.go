@@ -97,8 +97,8 @@ func TestChangeStandardParts(t *testing.T) {
 	if _, err := r.wordpressIn(wordpress.Standard); err != agent.Refusal("prepared_changed") {
 		t.Error(err)
 	}
-	if _, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", management.Selection{Prepared: c.ID}); planCode(err) != "prepared_changed" {
-		t.Error("a review of a version from parts", err)
+	if _, _, err := x.ManagementDeployment(t.Context(), s.ID, "update", management.Selection{Prepared: c.ID}); planCode(err) != "invalid" {
+		t.Error("a review without a backup", err)
 	}
 }
 

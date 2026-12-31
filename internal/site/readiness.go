@@ -65,11 +65,7 @@ func (s Site) probe(ctx context.Context, backendPort uint16, retry, failing bool
 	ctx, cancel := context.WithTimeout(ctx, ReadyTime)
 	defer cancel()
 	target := url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(int(backendPort)), Path: s.Health}
-	client := http.Client{
-		Timeout:       2 * time.Second,
-		Transport:     &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := asking(2 * time.Second)
 	defer client.CloseIdleConnections()
 	last := 0
 	for {
@@ -108,4 +104,31 @@ func (s Site) markPreview(req *http.Request) {
 		req.Header.Set("X-Keelstead-Environment", "staging")
 		req.Header.Set("X-Keelstead-Integrations", "disabled")
 	}
+}
+
+func asking(limit time.Duration) http.Client {
+	return http.Client{
+		Timeout:       limit,
+		Transport:     &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// Ask returns the status of one page of a version at its own port.
+func (s Site) Ask(ctx context.Context, port uint16, page string) (int, error) {
+	client := asking(20 * time.Second)
+	defer client.CloseIdleConnections()
+	target := url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(int(port)), Path: page}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Host = s.Domain
+	s.markPreview(req)
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }

@@ -7,13 +7,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // The finished jobs of WordPress.
-const WordPressUpdatesOp = "site.wordpress-updates"
+const (
+	WordPressUpdatesOp = "site.wordpress-updates"
+	// WordPressDatabaseFailed is the result of an update whose version did not get
+	// its tables ready.
+	WordPressDatabaseFailed = "wordpress_database_failed"
+)
 
 func loadWordPress(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.Site) error {
 	w := &s.WordPress
@@ -100,6 +106,34 @@ func (s *Store) ImportWordPress(item site.Site, w site.WordPress) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// foldersOfMode is the saved list of folders as a version with the other mode of
+// WordPress needs it. followWordPress saves the same when that version goes online.
+func foldersOfMode(tx *sql.Tx, siteID string, t site.Tree, list []site.Folder) ([]site.Folder, error) {
+	if t.WordPress == "" {
+		return list, nil
+	}
+	c, err := wordpress.ReadContents(t.WordPress)
+	if err != nil || c.Mode == wordpress.Project {
+		return list, err
+	}
+	var mode string
+	if err = tx.QueryRow("SELECT mode FROM wordpress WHERE site_id=?", siteID).Scan(&mode); err != nil || mode == c.Mode || mode == wordpress.Project {
+		return list, err
+	}
+	kept, made := wordpress.Folders(wordpress.Standard)
+	list = slices.DeleteFunc(slices.Clone(list), func(f site.Folder) bool {
+		return f.Kept && slices.Contains(kept, f.Path) || !f.Kept && slices.Contains(made, f.Path)
+	})
+	kept, made = wordpress.Folders(c.Mode)
+	for _, name := range kept {
+		list = append(list, site.Folder{Path: name, Kept: true})
+	}
+	for _, name := range made {
+		list = append(list, site.Folder{Path: name})
+	}
+	return list, nil
 }
 
 // followWordPress makes the mode of a version that went online the one of its site.

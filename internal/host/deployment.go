@@ -436,6 +436,14 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if in.Folder != nil || in.SPA != nil {
 			return p, invalid
 		}
+		if r, _, direct, e := m.preparedParts(ctx, db, s, in.Prepared); e != nil {
+			return p, e
+		} else if direct {
+			if e = m.reviewParts(db, s, in, r, &p); e != nil {
+				return p, e
+			}
+			break
+		}
 		if in.Prepared == "" && s.Active.FromFiles() {
 			return p, folderRefusal(site.FilesOnly)
 		}
@@ -452,6 +460,15 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 			if e != nil {
 				return p, e
+			}
+			if f.record.Mode != "" {
+				// Each of these can change the database as well.
+				if !in.Backup {
+					return p, invalid
+				}
+				if f.record.Mode != s.WordPress.Mode {
+					p.WordPressMode = f.record.Mode
+				}
 			}
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
 			p.StartChange = startChange(s.Active, next)

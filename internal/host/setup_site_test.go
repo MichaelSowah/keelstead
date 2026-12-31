@@ -57,6 +57,7 @@ type setupDocker struct {
 	running map[string][]string
 	crash   func()
 	deploy  commandLab
+	wp      fakeWordPress
 }
 
 func (d *setupDocker) Runtime(_ context.Context, s site.Site) (string, error) {
@@ -119,6 +120,9 @@ func (d *setupDocker) DrainProcess(ctx context.Context, s site.Site, p site.Proc
 	return e
 }
 func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
+	if len(args) > 3 && args[3] == "keelstead-wordpress" {
+		return d.wp.run(args, env, out)
+	}
 	if len(args) > 2 && args[1] == "-r" {
 		d.asked++
 		d.target = args[4:]

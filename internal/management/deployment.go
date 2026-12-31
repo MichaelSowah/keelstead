@@ -226,6 +226,9 @@ type DeploymentPlan struct {
 	DatabaseUser  string `json:"databaseUser,omitempty"`
 	Permission    string `json:"permission,omitempty"`
 
+	// WordPressMode is the mode that the site gets, if it is another one.
+	WordPressMode string `json:"wordPressMode,omitempty"`
+
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
 	Type       string `json:"type"`
@@ -474,7 +477,7 @@ func Requires(p DeploymentPlan) []string {
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
-		domain, password = false, p.Migrate || p.StartChange != nil
+		domain, password = false, p.Migrate || p.StartChange != nil || p.WordPressMode != ""
 	case "stage-launch", "stage-root":
 		// Production can take over this version later without another password.
 		domain, password = false, p.StartChange != nil

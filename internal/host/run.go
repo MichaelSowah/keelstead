@@ -34,6 +34,9 @@ type RunOptions struct {
 	// version is the version that Image belongs to. Its code can be beside the
 	// image, so one that comes from files must be named here.
 	version *site.Candidate
+	// plain leaves the output as it is. Like that of a probe, it must never be
+	// shown or kept.
+	plain bool
 	// input is a secret line that the command reads.
 	input []byte
 }
@@ -91,7 +94,7 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if err != nil {
 		return code, err
 	}
-	if o.probe {
+	if o.probe || o.plain {
 		env.Mask = nil
 	}
 	env.Input = o.input

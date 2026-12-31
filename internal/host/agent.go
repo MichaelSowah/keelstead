@@ -743,6 +743,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
+		if r.Operation == "update" && errors.Is(err, errPartsOpen) {
+			return interrupted
+		}
 		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
 			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
 		}

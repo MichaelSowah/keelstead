@@ -80,7 +80,10 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 		}
 	}
 	ctx = m.rollbackWait(ctx, r, nil)
-	return m.switchSite(ctx, domain, "", "", expected, "site.rollback")
+	if err = m.switchSite(ctx, domain, "", "", expected, "site.rollback"); err != nil {
+		return err
+	}
+	return m.settleRollback(ctx, domain)
 }
 
 // renewOp is a restart with the variables that are online now. A change saved
@@ -508,7 +511,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			if reload { // The files were lost or damaged. A change of a route loads them itself.
 				defer func() { err = errors.Join(err, m.reloadProtection(ctx)) }()
 			}
-			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileParts(ctx, db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")
