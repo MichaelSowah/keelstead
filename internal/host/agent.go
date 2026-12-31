@@ -362,6 +362,9 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 			selection := *r.Selection
 			selection.ReviewedPlan = r.PlanDigest
 			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, selection)
+			if e == nil && j.Actor == agent.OwnActor {
+				e = m.ownUpdate(ctx, db, s, r)
+			}
 			approved = site.Origin{URL: p.Origin, Address: p.Address}
 			if r.Operation == "stage-promote" {
 				r.Stage, r.StageRevision, r.Baseline = p.StageDomain, p.StageRevision, p.Baseline
@@ -545,7 +548,7 @@ func deploymentRefusal(err error) agent.Result {
 	}
 	var code agent.Refusal
 	if errors.As(err, &code) {
-		if site.FolderCode(string(code)) {
+		if site.FolderCode(string(code)) || strings.HasPrefix(string(code), "wordpress_") {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 		switch code {
@@ -591,6 +594,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.changeSFTP(ctx, r)
 	case management.ApplicationPassword:
 		return m.applicationRequest(ctx, db, r)
+	case management.WordPressPassword, management.WordPressUpdates:
+		return m.wordpressRequest(ctx, r)
 	case management.RoutingApply:
 		return m.routingRequest(ctx, db, r)
 	case management.SaveProtection:
@@ -1053,6 +1058,10 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
+	if jobs, e := db.RequestJobs(id); op == management.WordPressPassword && e == nil && len(jobs) == 0 {
+		// Nobody can tell which password counts now. Another one settles it.
+		return agent.Result{State: agent.Failed, Info: string(wordpressCommand)}, nil
+	}
 	if op == "update" {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
@@ -1114,7 +1123,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.WordPressUpdates && entry.Operation == inventory.WordPressUpdatesOp || op == management.WordPressPassword && entry.Operation == inventory.WordPressPasswordOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
@@ -1355,6 +1364,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepUploadsShort(sweeping, tick.C)
 		}()
 		defer func() { stopSweeping(); <-swept }()
+		// Newer versions at wordpress.org, and the security releases of WordPress.
+		watching, stopWatching := context.WithCancel(ctx)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			tick := time.NewTicker(10 * time.Minute)
+			defer tick.Stop()
+			m.watchWordPress(watching, tick.C, q)
+		}()
+		defer func() { stopWatching(); <-watched }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

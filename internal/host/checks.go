@@ -170,7 +170,9 @@ type fileWork struct {
 	base    context.Context
 	running map[string]*backgroundCheck
 	// php has the PHP versions whose image is on its way, and those that failed.
-	php     map[string]string
+	php map[string]string
+	// looks has the last look at wordpress.org for each site.
+	looks   map[string]siteLook
 	pending sync.WaitGroup
 	clean   chan struct{}
 }
@@ -183,7 +185,7 @@ type backgroundCheck struct {
 var fileWorks sync.Map
 
 func (m SiteManager) work() *fileWork {
-	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}, clean: make(chan struct{}, 1)})
+	v, _ := fileWorks.LoadOrStore(m.host.incoming(), &fileWork{running: map[string]*backgroundCheck{}, php: map[string]string{}, looks: map[string]siteLook{}, clean: make(chan struct{}, 1)})
 	return v.(*fileWork)
 }
 

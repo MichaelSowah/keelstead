@@ -78,6 +78,8 @@ func (h historyRow) summary(active bool) management.JobSummary {
 		s.Source = "terminal"
 	case CIActor:
 		s.Source = "ci"
+	case OwnActor:
+		s.Source = "keelstead"
 	}
 	s.State, s.ResultCode = resultCodes(h.state)
 	if h.state == Failed && h.storage {

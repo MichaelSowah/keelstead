@@ -86,7 +86,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 	}
 	token := management.CarriesToken(op)
-	held := op == management.InstallCertificate || management.EntersToken(op)
+	held := management.Holds(op)
 	protection := op == management.SaveProtection
 	drafts := op == "env-set" || setup || token || held || protection
 	if drafts {

@@ -39,10 +39,12 @@ type fakeWordPress struct {
 	calls   []string
 	hook    func(script string) int
 	renewed int
+	// password is all that the script for a new one got to read.
+	password string
 }
 
 func (w *fakeWordPress) run(args []string, env site.Environment, out io.Writer) (int, error) {
-	name := map[string]string{readState: "read", writeState: "write", switchParts: "switch", settleVersion: "settle"}[args[2]]
+	name := map[string]string{readState: "read", writeState: "write", switchParts: "switch", settleVersion: "settle", setPassword: "password"}[args[2]]
 	w.calls = append(w.calls, strings.TrimSpace(name+" "+strings.Join(args[4:], " ")))
 	if w.hook != nil {
 		if code := w.hook(name); code != 0 {
@@ -73,6 +75,8 @@ func (w *fakeWordPress) run(args []string, env site.Environment, out io.Writer) 
 		}
 	case "settle":
 		w.renewed++
+	case "password":
+		w.password = string(env.Input)
 	default:
 		return 99, nil
 	}

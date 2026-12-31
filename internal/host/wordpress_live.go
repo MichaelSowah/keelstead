@@ -159,9 +159,16 @@ func (m SiteManager) wordpressRun(ctx context.Context, db *inventory.Store, s si
 		return errors.Join(wordpressCommand, err)
 	}
 	if code != 0 {
-		return errors.Join(wordpressCommand, fmt.Errorf("the command of WordPress ended with status %d", code))
+		return errors.Join(wordpressCommand, commandStatus(code))
 	}
 	return nil
+}
+
+// commandStatus is how a command of WordPress ended.
+type commandStatus int
+
+func (s commandStatus) Error() string {
+	return fmt.Sprintf("the command of WordPress ended with status %d", int(s))
 }
 
 // partsState is what readState answers.

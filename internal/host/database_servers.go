@@ -16,6 +16,7 @@ import (
 	"github.com/keelstead/keelstead/internal/mysql"
 	"github.com/keelstead/keelstead/internal/postgres"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // errEngineMissing also tells an operator in the terminal what to do.
@@ -259,6 +260,15 @@ func (managedMySQL) FreeUser(ctx context.Context, d site.Database, u site.Databa
 
 func (managedMySQL) AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier string) error {
 	return mysql.AddUser(ctx, d, u, verifier)
+}
+
+// wordpressServer knows the tables of a WordPress.
+type wordpressServer interface {
+	WordPress(ctx context.Context, d site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error)
+}
+
+func (managedMySQL) WordPress(ctx context.Context, d site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error) {
+	return mysql.WordPress(ctx, d, password, prefix, administrator, network)
 }
 
 func (managedMySQL) SetApplicationPassword(ctx context.Context, d site.Database, password string) error {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/wordpress"
@@ -16,6 +17,9 @@ import (
 // The finished jobs of WordPress.
 const (
 	WordPressUpdatesOp = "site.wordpress-updates"
+	// WordPressPasswordOp says that the administrator has the new password. Without
+	// it nobody can tell which one counts, and another change settles it.
+	WordPressPasswordOp = "site.wordpress-password"
 	// WordPressDatabaseFailed is the result of an update whose version did not get
 	// its tables ready.
 	WordPressDatabaseFailed = "wordpress_database_failed"
@@ -177,6 +181,74 @@ func followWordPress(tx *sql.Tx, siteID, candidate string) error {
 	}
 	_, err = tx.Exec("DELETE FROM site_folders WHERE site_id=? AND listed=0 AND made_at IS NULL", siteID)
 	return err
+}
+
+// WordPressNews is what Keelstead last found out at wordpress.org about a site. It
+// speaks about the versions that were there, and means nothing for others.
+type WordPressNews struct {
+	Core string `json:"core"`
+	// Next is the newest WordPress that runs here, and Security the newest one of
+	// the same line. Each is empty if there is none after Core.
+	Next     string              `json:"next,omitempty"`
+	Security string              `json:"security,omitempty"`
+	Parts    []WordPressPartNews `json:"parts"`
+	// Changed are files of plugins that differ from those of wordpress.org, and
+	// More how many others there are.
+	Changed []string `json:"changed,omitempty"`
+	More    int      `json:"more,omitempty"`
+	// Tried is the security release that Keelstead has started to install, how
+	// often, and when for the last time.
+	Tried   string    `json:"tried,omitempty"`
+	Tries   int       `json:"tries,omitempty"`
+	TriedAt time.Time `json:"triedAt,omitzero"`
+}
+
+// WordPressPartNews says about one plugin or theme that it is the one of the
+// directory, and its newer version there.
+type WordPressPartNews struct {
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Next    string `json:"next,omitempty"`
+}
+
+// WordPressNews returns them with their time, which is zero if there are none.
+func (s *Store) WordPressNews(item site.Site) (n WordPressNews, checked time.Time, err error) {
+	ready, err := s.AppsReady()
+	if err != nil || !ready || item.WordPress.Mode == "" {
+		return n, checked, err
+	}
+	var raw, at string
+	err = s.db.QueryRow("SELECT found,checked_at FROM site_news WHERE site_id=?", item.ID).Scan(&raw, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return n, checked, nil
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &n)
+	}
+	if err == nil {
+		checked, err = time.Parse(time.DateTime, at)
+	}
+	return n, checked, err
+}
+
+// SaveWordPressNews replaces them. Looked says that wordpress.org was asked now.
+func (s *Store) SaveWordPressNews(item site.Site, n WordPressNews, looked bool) error {
+	if item.WordPress.Mode == "" {
+		return errors.New("expected a WordPress")
+	}
+	raw, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO site_news(site_id,found) VALUES(?,?)
+ ON CONFLICT(site_id) DO UPDATE SET found=excluded.found,checked_at=CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE checked_at END`, item.ID, string(raw), looked)
+	return err
+}
+
+// WordPressPassword records that the administrator has a new password.
+func (s *Store) WordPressPassword(item site.Site) error {
+	return s.folderJob(item, WordPressPasswordOp, func(*sql.Tx) error { return nil })
 }
 
 // SaveWordPressUpdates turns the security releases of WordPress on or off.

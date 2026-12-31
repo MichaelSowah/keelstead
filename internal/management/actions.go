@@ -465,6 +465,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
 			}
+			if bad := passwordRefused(op, data); bad.Code != "" {
+				refused = bad
+			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()
 				if field := site.RefusedField(err); field != "" {

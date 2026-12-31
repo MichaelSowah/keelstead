@@ -172,4 +172,4 @@ func siteFree(ctx context.Context, tx retryReader, op, environment, domain strin
 
 // endPushes ends what waited for an agent of another version. CI runs again, so
 // nobody has to cancel it by hand.
-const endPushes = `UPDATE requests SET state='cancelled',step='done',result='interrupted',finished=?,payload=NULL WHERE state='queued' AND actor='` + CIActor + `' AND version<>?`
+const endPushes = `UPDATE requests SET state='cancelled',step='done',result='interrupted',finished=?,payload=NULL WHERE state='queued' AND actor IN ('` + CIActor + `','` + OwnActor + `') AND version<>?`

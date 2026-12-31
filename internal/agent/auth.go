@@ -165,9 +165,9 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.submitBackup(ctx, r)
 		case management.Disk:
 			res, err = a.diskNow(ctx, r)
-		case management.UploadBegin, management.UploadPiece, management.UploadFinish, management.UploadCancel, management.CheckBegin, management.CheckStop, management.CommitsLookup, management.PHPInstall:
+		case management.UploadBegin, management.UploadPiece, management.UploadFinish, management.UploadCancel, management.CheckBegin, management.CheckStop, management.CommitsLookup, management.PHPInstall, management.WordPressLook, management.WordPressSearch:
 			res, err = a.filesNow(ctx, r)
-		case "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead:
+		case management.WordPressRead, "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead:
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)

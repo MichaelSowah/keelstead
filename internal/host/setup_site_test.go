@@ -30,6 +30,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 const setupPassword = "mail-<value>-private"
@@ -198,6 +199,15 @@ type setupPostgres struct {
 	content map[string]string
 	// Called right before every connection of a login ends.
 	ends func(login string)
+	// facts answers what the tables of a WordPress say.
+	facts func(prefix, administrator string, network bool) (wordpress.Facts, error)
+}
+
+func (p *setupPostgres) WordPress(_ context.Context, _ site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error) {
+	if p.facts == nil || password == "" {
+		return wordpress.Facts{}, errors.New("the database is down")
+	}
+	return p.facts(prefix, administrator, network)
 }
 
 func (p *setupPostgres) login(name, secret string) {

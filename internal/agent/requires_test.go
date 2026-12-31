@@ -48,6 +48,7 @@ func TestActionRequirements(t *testing.T) {
 		{op: "commands-save", body: M{"commandSet": M{"migration": M{"text": "php glueful migrate:run", "limit": 15}, "commands": []M{}}}, want: []string{"password"}},
 		{op: "folders-save", body: M{"folders": []M{{"path": "storage", "kind": "kept", "leaveOut": []string{"logs"}}}}},
 		{op: "folder-delete", body: M{"path": "storage"}, want: []string{"password"}},
+		{op: "wordpress-updates", body: M{"updates": false}, want: []string{"password"}},
 		{op: "cron-save", body: M{"cron": M{"name": "Reports", "schedule": "0 6 * * *", "command": M{"text": "php glueful reports:send", "limit": 60}, "on": true}}, want: []string{"password"}},
 		{op: "cron-remove", body: M{"jobId": id}}, {op: "cron-pause", body: M{"jobId": id}}, {op: "cron-resume", body: M{"jobId": id}},
 		{op: "ci-allow", body: M{"keyId": testDigest}, want: []string{"password"}}, {op: "ci-commands-on", want: []string{"password"}},

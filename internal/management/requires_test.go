@@ -32,6 +32,8 @@ var approvedRequirements = map[string]string{
 	"commands-save": "password",
 	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
 	"folders-save": "", "folder-delete": "password",
+	// v0.7.1: a way into wp-admin, and changes that nobody looks at.
+	"wordpress-password": "password", "wordpress-updates": "password",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	// v0.4.6: both give a machine a right that it does not have now.

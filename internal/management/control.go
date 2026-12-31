@@ -224,6 +224,9 @@ type Response struct {
 	Check      *FileCheck      `json:",omitempty"`
 	Files      *SiteFiles      `json:",omitempty"`
 	Commits    *CommitList     `json:",omitempty"`
+	// WordPress is the panel of a site, and Packages what the directory has.
+	WordPress *WordPressState    `json:",omitempty"`
+	Packages  *WordPressPackages `json:",omitempty"`
 	// Disk is an answer about the files of a site, and DiskData a piece of one.
 	Disk     json.RawMessage `json:",omitempty"`
 	DiskData *[]byte         `json:",omitempty"`

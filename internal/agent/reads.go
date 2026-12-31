@@ -232,7 +232,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		if reason != "" {
 			return a.deny(ctx, reason), nil
 		}
-	case "access", "files", "upload", "check":
+	case management.WordPressRead, "access", "files", "upload", "check":
 		res, err = a.filesRead(ctx, r)
 	case "credentials":
 		host, ok := a.queue.host.(loginHost)

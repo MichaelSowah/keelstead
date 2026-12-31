@@ -97,6 +97,17 @@ func (w *WordPress) listing(kind, slug, version string, more map[string]any) {
 	w.put("api.wordpress.org/"+kind+"s/info/1.2/?"+slug, answer)
 }
 
+// Found answers a search with these, which need a listing.
+func (w *WordPress) Found(kind, words string, slugs ...string) {
+	list := []json.RawMessage{}
+	w.mu.Lock()
+	for _, slug := range slugs {
+		list = append(list, w.files["api.wordpress.org/"+kind+"s/info/1.2/?"+slug])
+	}
+	w.mu.Unlock()
+	w.put("api.wordpress.org/"+kind+"s/info/1.2/?search="+words, map[string]any{"info": map[string]int{"results": len(list)}, kind + "s": list})
+}
+
 func sumMD5(text string) string { sum := md5.Sum([]byte(text)); return hex.EncodeToString(sum[:]) }
 
 // PackageZip has every file below one folder, or at the top.
@@ -126,6 +137,8 @@ func (w *WordPress) RoundTrip(r *http.Request) (*http.Response, error) {
 	q := r.URL.Query()
 	if slug := q.Get("request[slug]"); slug != "" {
 		where += "?" + slug
+	} else if words := q.Get("request[search]"); words != "" {
+		where += "?search=" + words
 	} else if r.URL.RawQuery != "" {
 		where += "?" + r.URL.RawQuery
 	}

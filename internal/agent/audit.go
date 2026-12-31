@@ -149,6 +149,8 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 				r.name()
 				if r.Actor == CIActor {
 					r.Actor = "ci"
+				} else if r.Actor == OwnActor {
+					r.Actor = "keelstead"
 				}
 				r.Time = time.Unix(stamp, 0).UTC().Format(time.RFC3339)
 				batch = append(batch, r)
@@ -212,7 +214,7 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 			continue
 		}
 		switch {
-		case actor == "local-root":
+		case actor == "local-root", actor == OwnActor:
 			e.Actor = "server"
 		case actor == "anonymous":
 			e.Actor = "anonymous"

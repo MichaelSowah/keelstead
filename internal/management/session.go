@@ -247,6 +247,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			writeDisk(w, res)
 		case CheckBegin, CheckStop, "check":
 			_ = enc.Encode(res.Check)
+		case WordPressRead, WordPressLook:
+			_ = enc.Encode(res.WordPress)
+		case WordPressSearch:
+			_ = enc.Encode(res.Packages)
 		case CommitsLookup:
 			_ = enc.Encode(res.Commits)
 		case PHPInstall:

@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -202,6 +204,49 @@ func (c Client) Newest(ctx context.Context, kind, name string) (Info, error) {
 		return Info{}, NotFound
 	}
 	return out, nil
+}
+
+// searchResults is how many a search gives.
+const searchResults = 20
+
+// Search finds plugins or themes by words, the best ones first. The address of a
+// page at wordpress.org finds exactly that one.
+func (c Client) Search(ctx context.Context, kind, words string) ([]Info, error) {
+	if kind != Plugin && kind != Theme || !ValidSearch(words) {
+		return nil, NotFound
+	}
+	if at := pageAddress.FindStringSubmatch(words); at != nil {
+		if at[1] != kind+"s" {
+			return nil, nil
+		}
+		one, err := c.Newest(ctx, kind, at[2])
+		if err == NotFound {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return []Info{one}, nil
+	}
+	query := url.Values{"action": {"query_" + kind + "s"}, "request[search]": {words}, "request[per_page]": {strconv.Itoa(searchResults)}, "request[page]": {"1"},
+		"request[fields][sections]": {"0"}, "request[fields][versions]": {"0"}, "request[fields][description]": {"0"}, "request[fields][requires]": {"1"}, "request[fields][requires_php]": {"1"}}
+	var answer struct{ Plugins, Themes []infoAnswer }
+	if err := c.read(ctx, apiHost, "/"+kind+"s/info/1.2/", query, &answer); err != nil {
+		return nil, err
+	}
+	var out []Info
+	for _, a := range append(answer.Plugins, answer.Themes...) {
+		if i, ok := a.info(kind); ok && len(out) < searchResults {
+			out = append(out, i)
+		}
+	}
+	return out, nil
+}
+
+var pageAddress = regexp.MustCompile(`^https://(?:[a-z-]{2,10}\.)?wordpress\.org/(plugins|themes)/([A-Za-z0-9][A-Za-z0-9_-]{0,99})/?$`)
+
+// ValidSearch accepts a few words or an address.
+func ValidSearch(words string) bool {
+	return strings.TrimSpace(words) == words && words != "" && len(words) <= 200 && utf8.ValidString(words) && !strings.ContainsFunc(words, unicode.IsControl)
 }
 
 // The directory writes false for a text that it does not have.

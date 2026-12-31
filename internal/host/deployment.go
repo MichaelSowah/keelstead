@@ -144,7 +144,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	const stale = agent.Refusal("stale_plan")
 	pushed := op == "update" && in.Pushed && isCopy(s)
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op) || management.SFTPAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op) || management.SFTPAction(op) || op == management.WordPressPassword) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -203,6 +203,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.SaveFolders {
 		return m.foldersPlan(ctx, db, s, b, p, in)
+	}
+	if management.WordPressAction(op) {
+		return m.wordpressPlan(db, s, b, p, op, in)
 	}
 	if op == management.DeleteFolder {
 		return m.deleteFolderPlan(ctx, db, s, b, p, in)

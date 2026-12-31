@@ -46,13 +46,13 @@ const (
 
 // FilesAction reports a direct request about files.
 func FilesAction(action string) bool {
-	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup, PHPInstall}, action)
+	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup, PHPInstall, WordPressLook, WordPressSearch}, action)
 }
 
 // FilesRead reports a read of an upload, a check, the files of a site or the
 // access secrets.
 func FilesRead(action string) bool {
-	return action == "upload" || action == "check" || action == "files" || action == "access"
+	return action == WordPressRead || action == "upload" || action == "check" || action == "files" || action == "access"
 }
 
 // Upload is a ZIP on its way. State is "sending" or "done". After a lost
@@ -654,6 +654,10 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 			action, id = CheckBegin, target
 		case "files/commits":
 			action, id = CommitsLookup, target
+		case "wordpress/check":
+			action, id = WordPressLook, target
+		case "wordpress/search":
+			action, id = WordPressSearch, target
 		}
 		mine = action != ""
 	}
@@ -676,8 +680,10 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 	switch action {
 	case UploadBegin, UploadFinish:
 		_, ok = ParseUpload(action, data)
-	case UploadCancel, CheckStop:
+	case UploadCancel, CheckStop, WordPressLook:
 		ok = EmptyBody(data)
+	case WordPressSearch:
+		_, ok = ParsePackageSearch(data)
 	case CommitsLookup:
 		_, ok = ParseCommits(data)
 	case PHPInstall:

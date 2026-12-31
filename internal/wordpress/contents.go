@@ -136,10 +136,10 @@ func Parts(files fs.FS) (parts []Part, err error) {
 			found := false
 			switch dir := path.Join(where.folder, e.Name()); {
 			case e.IsDir() && where.kind == Theme:
-				found, err = p.read(files, path.Join(dir, "style.css"))
+				found, err = p.readTheme(files, dir)
 			case e.IsDir():
 				found, err = p.readPlugin(files, dir)
-			case where.kind == Plugin && strings.HasSuffix(e.Name(), ".php"):
+			case where.kind == Plugin && phpFile(e):
 				found, err = p.read(files, dir)
 			}
 			if err != nil {
@@ -157,6 +157,19 @@ func Parts(files fs.FS) (parts []Part, err error) {
 	return parts, nil
 }
 
+// phpFile leaves out links. A site can point one at any place.
+func phpFile(e fs.DirEntry) bool {
+	return e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".php")
+}
+
+func (p *Part) readTheme(files fs.FS, dir string) (bool, error) {
+	list, err := fs.ReadDir(files, dir)
+	if err != nil || !slices.ContainsFunc(list, func(e fs.DirEntry) bool { return e.Name() == "style.css" && e.Type().IsRegular() }) {
+		return false, err
+	}
+	return p.read(files, path.Join(dir, "style.css"))
+}
+
 // readPlugin looks for the file with the header, as WordPress does: directly in
 // the folder of the plugin.
 func (p *Part) readPlugin(files fs.FS, dir string) (bool, error) {
@@ -165,7 +178,7 @@ func (p *Part) readPlugin(files fs.FS, dir string) (bool, error) {
 		return false, err
 	}
 	for _, e := range list {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".php") {
+		if !phpFile(e) {
 			continue
 		}
 		if found, err := p.read(files, path.Join(dir, e.Name())); found || err != nil {
@@ -190,7 +203,7 @@ func Main(files fs.FS, p Part) (name, updates string, err error) {
 		}
 		names = nil
 		for _, e := range list {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".php") {
+			if phpFile(e) {
 				names = append(names, e.Name())
 			}
 		}

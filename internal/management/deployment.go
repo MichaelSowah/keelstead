@@ -121,6 +121,10 @@ type Selection struct {
 	// queue that there is one, and only the agent sets it.
 	Secret    []byte `json:"-"`
 	WithToken bool   `json:"withToken,omitempty"`
+	// AdminPassword is a new one for WordPress. It becomes Secret when it is read,
+	// and Updates turns its security releases on or off.
+	AdminPassword *string `json:"adminPassword,omitempty"`
+	Updates       *bool   `json:"updates,omitempty"`
 	// Where the files of the site come from. An empty one means ZIP files.
 	Source *site.Source `json:"source,omitempty"`
 	// Where a version answers, and how long a container may finish its
@@ -481,7 +485,7 @@ func Requires(p DeploymentPlan) []string {
 	case "stage-launch", "stage-root":
 		// Production can take over this version later without another password.
 		domain, password = false, p.StartChange != nil
-	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP, WordPressPassword, WordPressUpdates:
 		domain = false
 	case RoutingApply, SaveProtection:
 		domain, password = false, len(p.Loosens) > 0
@@ -531,7 +535,7 @@ func CodeWhileOn(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) || WordPressAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -825,6 +829,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if ok = take("folders"); ok {
 			in.Folders, ok = parseFolders(raw, "folders")
 		}
+	case WordPressPassword, WordPressUpdates:
+		_, ok = parseWordPressAction(op, preview, &in, take)
 	case DeleteFolder:
 		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
