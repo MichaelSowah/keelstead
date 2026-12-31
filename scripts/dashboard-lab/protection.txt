@@ -202,7 +202,8 @@ func (h demoHost) protectionDone(id, op string, in management.Selection) {
 	}
 }
 
-// labLogRows has a line every five minutes, by the source of the turn.
+// labLogRows has a line every five minutes, by the source of the turn. In the
+// first hour of a day it has one every five seconds, so that no source is empty.
 func (h demoHost) labLogRows(id string, q management.LogQuery, until time.Time) (rows []management.LogRow) {
 	d, _ := h.labDocument(id)
 	kinds := []struct{ source, status, text string }{
@@ -210,8 +211,12 @@ func (h demoHost) labLogRows(id string, q management.LogQuery, until time.Time) 
 		{management.ApplicationLogs, "err", "slow query 812ms on orders"}, {management.CronSource, "err", "[Report] <i>No recipients</i>"},
 		{management.CaddyLogs, "info", "certificate is current"}, {management.ApplicationLogs, "out", "[redacted]"},
 	}
-	for t := q.Start(); t.Before(until); t = t.Add(5 * time.Minute) {
-		k := kinds[int(t.Unix()/300)%len(kinds)]
+	step := 5 * time.Minute
+	if until.Sub(q.Start()) < time.Hour {
+		step = 5 * time.Second
+	}
+	for t := q.Start(); t.Before(until); t = t.Add(step) {
+		k := kinds[int(t.Unix()/int64(step/time.Second))%len(kinds)]
 		if q.Source != management.AllLogs && q.Source != k.source || k.source == management.AccessLogs && !d.Access || !strings.Contains(strings.ToLower(k.text), strings.ToLower(q.Search)) {
 			continue
 		}
