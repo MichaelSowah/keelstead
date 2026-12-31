@@ -1,3 +1,4 @@
+import {dockerSettings} from './docker.js'
 // These simulations only change the in-memory review. Drop secrets before any delay.
 import {schedules} from './schedules.js'
 import {cache} from './cache.js'
@@ -147,6 +148,10 @@ export function setupOperations(a, s, exists) {
   a.ops ??= {
     routing: routes(a),
     ...(a.container ? { commands: savedCommands(a), cron: cronJobs(a), worker: workerGroups(a) } : {})
+  }
+  if(a.type===3 && !a.ops.docker) {
+    a.ops.docker=a.docker || dockerSettings(a)
+    if(a.releases.length)a.releases[0].image=a.settings.Source
   }
   a.ops.domains ??= domains(a, s, exists)
   s.cloudflare ??= networks()

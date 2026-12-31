@@ -26,12 +26,13 @@ import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
 import StaticSettings from './StaticSettings.vue'
+import DockerRuntime from './DockerRuntime.vue'
 import RuntimeSettings from './RuntimeSettings.vue'
 import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -175,8 +176,11 @@ export default {
       <RuntimeSettings :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
-        :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
-        v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)"/>
+        :extra="recs.fields.filter(([k])=>!(curr.type===3 && k==='Source') && !['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
+        v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)">
+        <DockerRuntime v-if="curr.type===3" :source="curr.settings?.Source" :model="curr.ops?.docker" :sample="!s.live"
+          :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.docker.save($event)" @reset="curr.ops.docker.reset()"/>
+      </RuntimeSettings>
       <div v-else class="between">
         <h2>{{ recs.config }}</h2>
         <UButton

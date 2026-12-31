@@ -1,3 +1,4 @@
+import {describeImage,dockerSettings,setPaths} from './docker.js'
 import {addressChange} from '../dashboard/wordpress.js'
 import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
 import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
@@ -63,6 +64,7 @@ function buildSite(f) {
   }
   a.version = a.releases[0].version = f.type===1 && f.source==='files' ? selectedProgram(f.startCommand,f.checked)?.version || '' : f.version
   a.settings.Source = sourceName(f)
+  if(f.type===3) a.docker=dockerSettings(a,f)
   a.repo.Repository = a.settings.Source
   a.repo.Branch = f.source === 'git' ? f.branch : '—'
   a.repo['Build method'] = sources[f.source]
@@ -282,6 +284,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.plan = {
       a,
       kind,
+      ...(a.type===3 && {kept:[...a.ops.docker.paths]}),
       active:current(a),serving:{},
       revision: a.rev,
       stopped: a.stopped,
@@ -444,6 +447,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
             Status: 'Enabled'
           })
       } else {
+        if(r.kept) {
+          setPaths(a.ops.docker,r.kept)
+          a.ops.docker.image=describeImage(r.source)
+        }
         if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
@@ -657,6 +664,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (!s.services.find((v) => v.name === 'MySQL')?.on) return { available: false, reason: 'Stopped' }
       return { available: true }
     },
+    describeImage,
     wpLanguages:['English','Français','Deutsch','Español'],
     page: '',
     commands:{inspect},form: defaults(),

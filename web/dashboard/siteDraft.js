@@ -15,7 +15,7 @@ export const choices = [
   ['Reverse proxy', 4, 'Forward to an existing service'],
   ['Python', 6, 'ASGI or WSGI application']
 ]
-const readiness = { 1: 'go', 2: 'static', 5: 'node', 6: 'python' }
+const readiness = { 1: 'go', 2: 'static', 3: 'docker', 5: 'node', 6: 'python' }
 export function unavailableNote(flow, type) {
   const key = readiness[type]
   return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
@@ -47,7 +47,7 @@ export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].i
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
 // The engine and name belong to sites whose database Keelstead creates.
-export const namedDatabase = f => [0,5,6].includes(f.type) || (f.type===1 && f.source==='files')
+export const namedDatabase = f => [0,3,5,6].includes(f.type) || (f.type===1 && f.source==='files')
 const choosesDatabase = (f) => namedDatabase(f) && f.database && !isWordPress(f)
 export function databaseNameProblem(f) {
   const name = choosesDatabase(f) ? f.databaseName.trim() : ''
@@ -230,6 +230,7 @@ export function selectType(f, name, version) {
     Object.assign(f,{customPreset:false,customRoot:false,customHealth:false,customCommands:false,customVersion:false,customFolders:false})
     delete f.commandSet
     delete f.savedFileCommands
+    if(type===3) Object.assign(f,{kept:[],customKept:false,customPort:false,startCommand:'',customStart:false})
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
     if(programFor(type)) Object.assign(f,{startCommand:'',customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080

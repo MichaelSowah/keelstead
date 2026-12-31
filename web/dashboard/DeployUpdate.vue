@@ -1,4 +1,6 @@
 <script setup>
+import DockerFolders from './DockerFolders.vue'
+import {missingFolders,administrator,interruption} from './docker.js'
 import { selectedProgram, programFor } from './programs.js'
 import { staticVersion, removingVersions } from './staticSite.js'
 import StaticFolder from './StaticFolder.vue'
@@ -22,6 +24,8 @@ const plan = flow.plan
 // Labels and migrations need the newer saved data on the server.
 const locked = computed(() => s.live && !flow.full)
 const a = plan.a
+const description=computed(()=>a.type===3 && flow.describeImage?.(plan.source))
+const missing=computed(()=>!!description.value && missingFolders(plan.kept,description.value).length>0)
 const isStatic = a.type === 2
 const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.project.form,plan.project.result,a.staticConfig))
 // The server's own list, once a review gave one for these files.
@@ -46,7 +50,7 @@ const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
   if(startInvalid.value)return
-  if(fileBlocked.value || plan.project && !plan.project.result)return
+  if(missing.value || fileBlocked.value || plan.project && !plan.project.result)return
   const prepared=plan.project?.result?.id
   if(prepared&&!plan.commands&&!startChanged.value)return flow.deploy({prepared})
   if(!plan.commands&&!startChanged.value)return flow.deploy()
@@ -84,7 +88,7 @@ function stage(event) {
   }
   if(s.live)return flow.stage()
   if(plan.kind==='image' && !s.access.allowed(plan.source))return
-  clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'')
+  clone(a, null, plan.source + ' · ' + plan.title, plan.migration,plan.serving,plan.kind==='image'?plan.source:'', plan.kept?{kept:[...plan.kept]}:null)
 }
 </script>
 <template>
@@ -156,6 +160,14 @@ function stage(event) {
           <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
             :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
+        <template v-if="a.type===3">
+          <p v-if="!plan.kept">Kept folders · Not connected yet</p>
+          <template v-else>
+            <p v-if="description?.administrator" class="banner">{{administrator}}</p>
+            <DockerFolders v-if="description" update :paths="plan.kept" :image="description" @change="plan.kept=$event"/>
+            <p v-if="plan.kept.length && (!a.ops.docker.paths.length || a.ops.docker.stopFirst)" class="banner">{{interruption}}</p>
+          </template>
+        </template>
         <ImageAccess v-if="plan.kind==='image'" :connected="!!s.access" :info="s.access?.image(plan.source)" @action="(...args)=>s.access.open(...args)"/>
         <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
@@ -170,7 +182,7 @@ function stage(event) {
       <template v-if="!plan.project||plan.project.result">
       <ServingFields v-if="a.container || a.type===4" :disabled="!plan.active" :note="plan.servingNote" :proxy="a.type===4" :active="plan.active||{}" :changes="plan.serving" @change="plan.serving=$event;plan.error=''"/>
       <template v-if="plan.commands">
-       <DeployCommands :commands="plan.commands" :approved="plan.approved" :database="database" :listed="!!main" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
+       <DeployCommands :docker="a.type===3" :commands="plan.commands" :approved="plan.approved" :database="database" :listed="!!main" :backup="plan.backup" @include="include" @backup="plan.backup=$event" @review="go('Deployments', a, 'Commands')"/>
        <p v-if="plan.migrate && database && main?.engine==='mysql-8.0'">MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.</p>
       </template>
       <template v-else>
@@ -214,10 +226,10 @@ function stage(event) {
        <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="missing || startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>

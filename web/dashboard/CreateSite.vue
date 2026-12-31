@@ -1,4 +1,6 @@
 <script setup>
+import DockerFolders from './DockerFolders.vue'
+import {missingFolders,folderInvalid,imageSummary,noPort,administrator} from './docker.js'
 import AdministratorPassword from './AdministratorPassword.vue'
 import WordPressModes from './WordPressModes.vue'
 import CopyCommand from './CopyCommand.vue'
@@ -30,6 +32,17 @@ const f = computed(() => flow.form)
 watch(()=>f.value.type,type=>{
   if(s.live&&type===0&&!flow.project)f.value.source='image'
 },{immediate:true,flush:'post'})
+const image=computed(()=>f.value.type===3 && flow.describeImage?.(f.value.image))
+const dockerInvalid=computed(()=>f.value.type===3 && (missingFolders(f.value.kept,image.value).length>0 ||
+  f.value.kept.some(p=>folderInvalid(p,f.value.kept)) || !f.value.port))
+watch(image,info=>{
+  if(!info)return
+  const d=f.value
+  if(!d.customPort)d.port=info.port || ''
+  if(!d.customKept)d.kept=[...info.folders]
+  if(!d.customStart)d.startCommand=info.startCommand
+  if(!d.port || dockerInvalid.value)flow.expanded.advanced=true
+},{immediate:true})
 const node = computed(() => f.value.type === 5)
 const program = computed(() => programFor(f.value.type))
 const entry = computed(() => program.value?.entry?.(f.value.startCommand,project.value?.result))
@@ -203,7 +216,7 @@ function changeCommands(value){
   if(laravel.value)f.value.migrate=!!value.migration.text.trim()
 }
 async function submit(event) {
-  if(needCheck.value || unavailable.value)return
+  if(dockerInvalid.value || needCheck.value || unavailable.value)return
   adminPassword.value?.clear()
   if(flow.commands){
     const field=event.currentTarget.elements.password
@@ -331,6 +344,11 @@ async function submit(event) {
             />
             <small>Requests to this site will go to this service.</small>
           </label>
+          <template v-if="image">
+            <p role="status">{{imageSummary(image)}}</p>
+            <p class="banner" v-if="image.administrator">{{administrator}}</p>
+            <p class="banner" v-if="!image.port && !f.port">{{noPort}}</p>
+          </template>
           <ImageAccess v-if="f.source==='image'" :connected="!!s.access" :info="s.access?.image(f.image)" @action="(...args)=>s.access.open(...args)"/>
         </section>
 
@@ -539,12 +557,18 @@ async function submit(event) {
               <small v-if="!flow.connected">Use a test key in this preview.</small>
             </label>
           </template>
+          <template v-if="f.type===3">
+            <DockerFolders :paths="f.kept" :image="image || undefined" @change="f.customKept=true;f.kept=$event"/>
+            <label>Start command
+              <UInput class="controlField" variant="none" v-model="f.startCommand" @input="f.customStart=true" placeholder="Set by the image"/>
+            </label>
+          </template>
           <div v-if="container" class="formgrid">
-            <label v-if="!newWordPress"
+            <label v-if="!newWordPress && f.type!==3"
               >{{ f.type === 2 || f.type === 0 ? 'Public folder' : 'Application folder' }}
               <UInput class="controlField" variant="none" v-model="f.root" @input="f.customRoot=true" />
             </label>
-            <BrowseDirectory v-if="!newWordPress" :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!project?.result||!!project.result.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
+            <BrowseDirectory v-if="!newWordPress && f.type!==3" :root="f.root" :folders="project?.result?.directories" :connected="!s.live||!project?.result||!!project.result.directories" :reason="f.source==='image'?'This site runs from an image. Type the folder.':!project?.result?'Send the files first.':''" @select="(v)=>{f.customRoot=true;f.root=v}"/>
 <template v-if="container">
               <label
                 >Container port<UInput
@@ -640,7 +664,7 @@ async function submit(event) {
         <p v-if="commandError" class="red" role="alert">Commands · {{commandError}}</p>
         <div v-if="savingCommands" class="taskHint taskGap">Approve these commands once. They run before each new version goes online.</div>
         <OperatorFields v-if="savingCommands && !(s.live && flow.retry)" :sample="!s.live"/>
-        <UButton type="submit" variant="link" class="primary" :disabled="!!needCheck || !!commandError || unavailable || flow.busy || !!flow.locked">
+        <UButton type="submit" variant="link" class="primary" :disabled="dockerInvalid || !!needCheck || !!commandError || unavailable || flow.busy || !!flow.locked">
           <Icon :name="f.private ? 'lock-keyhole' : 'rocket'" />
           {{
             unavailable

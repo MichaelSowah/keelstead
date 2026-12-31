@@ -93,6 +93,7 @@ function save(restart) {
           <dt>Engine</dt>
           <dd>FrankenPHP</dd>
         </div>
+        <slot/>
         <ProgramRuntime v-if="program" :program="program" :project="project" :version="version" :state="start" :blocked="!!(draft||blocked||busy)"
           :sample="sample" @version="emit('version')" @reset="emit('resetStart')" @save="emit('saveStart',$event)" />
         <div v-for="(row, k) in rows" :key="k">

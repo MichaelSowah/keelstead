@@ -389,3 +389,8 @@ to exercise the other states. File contents stay on the computer.
 - FileCheck accepts wpConfig.reads (line number and variable name) and an optional passwordLine number. Don't send source text or values to the browser.
 - WordPressPanel consumes site.wp (project, mode, automatic, version, next, checked, changed, Title, Administrator, Email, Multisite, Plugins and Themes) and a model with changes, busy, done and error. It emits action, queue, open, review, stage, reset, remove and activate. Project code stays read-only. Overview login remains disabled.
 - WordPressPackages takes group, version, php, staging and model (results, busy, error, uploadError). It emits back, search, choose and upload. WordPressUpdate takes the queued changes and emits back, apply, stage, remove and activate. A change names its group, item, action and optional activate flag. A release can carry wpBackup for rollback.
+
+### Docker
+
+- CreateSite and DeployUpdate consume describeImage(source) with platform, port, folders, startCommand and administrator. dockerReady gates creation. Manual overrides are kept until the type changes. Creation passes kept and startCommand. Deployment passes kept separately from the image.
+- DockerRuntime receives source, blocked and model (paths, image, startCommand, stopFirst, unused, busy, done, error). It emits reset and save with paths, startCommand, stopFirst or remove. Changing the command, disabling stopFirst or deleting unused data requires a password. FileManager reads the same paths. Rollback keeps them.

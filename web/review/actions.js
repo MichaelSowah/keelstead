@@ -1,3 +1,4 @@
+import {describeImage,setPaths} from './docker.js'
 import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
 import {fullCopy} from '../dashboard/wordpress.js'
 import { programFor } from '../dashboard/programs.js'
@@ -467,6 +468,7 @@ export function reviewActions(ctx) {
         Object.assign(stage, {
           phpSettings:a.ops?.php?phpValues(a.ops.php.rows):undefined,
           serving:{...current(a),...v.serving},image,prepared,
+          ...(a.ops?.docker && {kept:[...(prepared?.kept || a.ops.docker.paths)]}),
           uploads: v.Uploads,
           expires: v.Expiry,
           checks: false,
@@ -607,6 +609,7 @@ export function reviewActions(ctx) {
       a.settings['Index file']=a.staticConfig.indexFile
       a.settings['SPA fallback']=a.staticConfig.spa?'Enabled':'Disabled'
     }
+    if(a.type===3)a.releases[0].image=a.settings.Source
     if(a.wp)a.releases[0].wp=wordpressCode(a.wp)
     if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
@@ -641,6 +644,10 @@ export function reviewActions(ctx) {
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
+        if(a.type===3 && st.image) {
+          a.ops.docker.image=describeImage(st.image)
+          setPaths(a.ops.docker,[...new Set([...a.ops.docker.paths,...(st.prepared?.kept||[])])])
+        }
         activate(a, 'Promoted from staging', st.version)
         if(a.wp)a.releases[0].wpBackup=backup.id
         if(st.prepared)Object.assign(a.releases[0],{commit:st.prepared.commit,file:st.prepared.file})
@@ -673,6 +680,10 @@ export function reviewActions(ctx) {
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
       if(a.type===1 && a.project) a.project.programs=r.programs
       if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,startFiles:r.startFiles,packageList:r.packageList})
+      if(r.image && a.type===3) {
+        a.settings.Source=r.image
+        a.ops.docker.image=describeImage(r.image)
+      }
       if(r.wp && a.wp) {
         const code=snapshot(r.wp)
         if(a.wp.mode==='Standard'){delete code.Plugins;delete code.Themes}
@@ -688,6 +699,7 @@ export function reviewActions(ctx) {
     }
     confirm(
       'Roll back ' + a.name + '?',
+      (a.type===3?'The old image comes back. The data in its folders stays as it is now. ':'')+
       (a.wp?'The code goes back, the database does not. ':'')+
       (a.type===2?'The previous files and page settings will go online.':a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+(a.type===2?'':' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.'),
       'Roll back',
