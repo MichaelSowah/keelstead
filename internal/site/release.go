@@ -67,9 +67,9 @@ func (d Database) Links(name string) bool {
 }
 
 // Follow returns the values of linked settings, by the name of the setting.
-func (d Database) Follow(node bool, links map[string]string, role, password string) ([]string, error) {
+func (d Database) Follow(to Clients, links map[string]string, role, password string) ([]string, error) {
 	supplied := map[string]string{}
-	for _, v := range d.Connection(node, role, password) {
+	for _, v := range d.Connection(to, role, password) {
 		name, value, _ := strings.Cut(v, "=")
 		supplied[name] = value
 	}
@@ -95,13 +95,33 @@ func (s Spec) ConnectionNames(engine string, settings map[string]Setting) []stri
 	return unlessSet(engine, settings)
 }
 
-// NodeAddress reports a site whose database address is for the usual clients
-// of Node.js.
-func (s Site) NodeAddress() bool { return s.NodeClients && s.Type == "node" }
+// Clients are the programs that a database address is written for. Each language
+// has its own way to name the socket.
+type Clients int
 
-// ConnectionNames adds the Node.js sites that get them on both engines.
+const (
+	UsualClients Clients = iota
+	NodeClients
+	GoClients
+	PythonClients
+)
+
+// Clients are those of this site.
+func (s Site) Clients() Clients {
+	switch {
+	case s.Type == "node" && s.NodeClients:
+		return NodeClients
+	case s.Type == "go" && s.GoClients:
+		return GoClients
+	case s.Type == "python":
+		return PythonClients
+	}
+	return UsualClients
+}
+
+// ConnectionNames adds the sites that get them on both engines.
 func (s Site) ConnectionNames(engine string, settings map[string]Setting) []string {
-	if s.NodeAddress() {
+	if s.Clients() != UsualClients {
 		return unlessSet(engine, settings)
 	}
 	return s.Spec.ConnectionNames(engine, settings)
@@ -142,26 +162,39 @@ func (d Database) prefixed(list []string) []string {
 
 // FurtherConnection returns the values of DatabaseVariables for the
 // application's own login, for a database after the first.
-func (d Database) FurtherConnection(node bool, role, password string) []string {
-	return d.prefixed(d.Connection(node, role, password))
+func (d Database) FurtherConnection(to Clients, role, password string) []string {
+	return d.prefixed(d.Connection(to, role, password))
 }
 
 // Connection returns the values of ConnectionNames in the same order. The
 // host in the address itself is ignored. An empty one is refused by Laravel. In
 // an address for MySQL the clients of Node.js know the socket by another name,
-// see Site.NodeClients. They refuse names that they do not know.
-func (d Database) Connection(node bool, role, password string) []string {
+// see Site.NodeClients. They refuse names that they do not know. The driver of
+// Go reads no address at all, but a line of its own. For PostgreSQL, Go and
+// Python get an address without a computer, because Django would use that one
+// and not the socket.
+func (d Database) Connection(to Clients, role, password string) []string {
 	u := url.URL{Scheme: "postgresql", User: url.UserPassword(role, password), Host: "localhost:5432", Path: "/" + d.Physical(), RawQuery: url.Values{"host": {Socket}}.Encode()}
 	kind, host, port := "pgsql", Socket, "5432"
+	if to == GoClients || to == PythonClients {
+		u.Host = ""
+	}
+	if to == GoClients {
+		u.Scheme = "postgres"
+	}
 	if d.MySQL() {
 		// Every client takes localhost for the socket, never for a port.
 		kind, host, port = MySQL, "localhost", "3306"
 		u.Scheme, u.Host, u.RawQuery = MySQL, host+":"+port, "unix_socket="+MySQLSocketFile
-		if node {
+		if to == NodeClients {
 			u.RawQuery = "socketPath=" + MySQLSocketFile
 		}
 	}
-	values := []string{u.String(), u.String(), kind, host, port, d.Physical(), role, password}
+	address := u.String()
+	if d.MySQL() && to == GoClients {
+		address = role + ":" + password + "@unix(" + MySQLSocketFile + ")/" + url.PathEscape(d.Physical())
+	}
+	values := []string{address, address, kind, host, port, d.Physical(), role, password}
 	if d.MySQL() {
 		values = append(values, MySQLSocketFile)
 	}

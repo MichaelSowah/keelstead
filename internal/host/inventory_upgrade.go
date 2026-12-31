@@ -270,6 +270,8 @@ func (m SiteManager) UpgradeInventoryTo(ctx context.Context, target int, id stri
 					upgrade = db.UpgradeNodeFilesSchema
 				case inventory.StaticFilesSchemaVersion:
 					upgrade = db.UpgradeStaticFilesSchema
+				case inventory.TypesSchemaVersion:
+					upgrade = db.UpgradeTypesSchema
 				}
 				if e := upgrade(ctx, id); e != nil {
 					return e

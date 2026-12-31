@@ -63,11 +63,8 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v < FilesSchemaVersion {
-		return site.FilesUpgrade
-	}
-	if c.Tree.Start != "" && v < NodeFilesSchemaVersion {
-		return tooOld(v, site.NodeUpgrade)
+	if err := filesNeed(v, item); err != nil {
+		return err
 	}
 	if r.Saved {
 		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {

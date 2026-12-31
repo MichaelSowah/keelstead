@@ -68,7 +68,7 @@ func TestFileCommandsAreSavedWithTheSet(t *testing.T) {
 	if _, err = s.SaveCommands(image, first, 3); !errors.Is(err, site.FilesImage) {
 		t.Fatal(err)
 	}
-	for kind, want := range map[string]error{"go": site.FilesType, "node": site.NodeUpgrade} {
+	for kind, want := range map[string]error{"docker": site.FilesType, "node": site.NodeUpgrade, "go": site.GoUpgrade, "python": site.PythonUpgrade} {
 		other := item
 		other.Type = kind
 		if _, err = s.SaveCommands(other, first, 3); !errors.Is(err, want) {

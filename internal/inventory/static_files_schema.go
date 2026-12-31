@@ -14,9 +14,6 @@ import (
 
 const StaticFilesSchemaVersion = 37
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = StaticFilesSchemaVersion
-
 // release_static has the choices of one static version, see site.Static. A
 // version from before this schema has no row and keeps behaving as it did, also
 // after a rollback to it. Never backfill one.

@@ -72,6 +72,10 @@ type siteRecords struct {
 	Commands     []commandRecord `json:"command_sets"`
 	FileCommands []commandRecord `json:"file_command_sets"`
 	Cron         []cronRecord    `json:"cron_jobs"`
+	Groups       []struct {
+		Site  string `json:"site_id"`
+		Names string
+	} `json:"package_groups"`
 }
 
 // The caller owns an unpublished inventory. Credentials for managed
@@ -84,7 +88,7 @@ func (s *Store) ImportRecords(item, source site.Site, raw, oldKey, newKey []byte
 	if err := s.importRouting(item, source, records.savedRouting); err != nil {
 		return err
 	}
-	if err := s.importNodeClients(item, source); err != nil {
+	if err := s.importClients(item, source); err != nil {
 		return err
 	}
 	values := map[string]string{}
@@ -231,6 +235,19 @@ func (s *Store) importLimits(item, source site.Site, records siteRecords) error 
 // importSource keeps where the next files come from. The site needs an access
 // secret of this server for a private repository: a site backup has none.
 func (s *Store) importSource(item, source site.Site, records siteRecords) error {
+	for _, r := range records.Groups {
+		var names []string
+		if r.Site != source.ID || len(records.Groups) > 1 || json.Unmarshal([]byte(r.Names), &names) != nil {
+			return errors.New("foreign groups of packages")
+		}
+		v, err := s.schemaVersion()
+		if err == nil {
+			err = saveGroups(s.db, v, item.ID, names)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	for _, r := range records.Sources {
 		if r.Site != source.ID || len(records.Sources) > 1 {
 			return errors.New("foreign source of the files")

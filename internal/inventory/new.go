@@ -5,6 +5,7 @@ package inventory
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"runtime"
 
@@ -27,13 +28,17 @@ func (s *Store) Create(osName, recipient, dir string) error {
 	if err := s.UpgradeNodeSchema(ctx); err != nil {
 		return err
 	}
-	tx, err := s.db.Begin()
+	return rebuilding(ctx, s.db, func(conn *sql.Conn) error { return newest(ctx, conn, osName, recipient, dir) })
+}
+
+func newest(ctx context.Context, conn *sql.Conn, osName, recipient, dir string) error {
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	for v := PurgeSchemaVersion; v <= NewestVersion; v++ {
-		if _, err = tx.Exec(additiveSchemas[v]); err != nil {
+		if err = applySchema(ctx, tx, v); err != nil {
 			return err
 		}
 	}

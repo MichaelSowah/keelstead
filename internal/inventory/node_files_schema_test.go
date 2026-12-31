@@ -82,7 +82,7 @@ func TestNodeFilesUpgrade(t *testing.T) {
 	}
 	source := next
 	source.NodeClients = false
-	workerCheck(t, s.importNodeClients(next, source))
+	workerCheck(t, s.importClients(next, source))
 	if got, err := s.Site("next.test"); err != nil || got.NodeClients {
 		t.Fatal("a restored site changed its addresses", err)
 	}
@@ -127,9 +127,9 @@ func TestOldInventoryRefusesNodeClients(t *testing.T) {
 	item, err := s.Register(old.ServerID, nodeSpec("node.test"))
 	workerCheck(t, err)
 	source := item
-	workerCheck(t, s.importNodeClients(item, source))
+	workerCheck(t, s.importClients(item, source))
 	source.NodeClients = true
-	if err = s.importNodeClients(item, source); !errors.Is(err, site.NodeUpgrade) || !strings.Contains(err.Error(), "--to=36 first") {
+	if err = s.importClients(item, source); !errors.Is(err, site.NodeUpgrade) || !strings.Contains(err.Error(), "--to=36 first") {
 		t.Fatal(err)
 	}
 }
@@ -192,7 +192,13 @@ func TestTreeByType(t *testing.T) {
 		"php":                  {"php", "public", with(func(t *site.Tree) { t.Start = "" }), nil, false},
 		"php with a start":     {"php", "public", good, nil, true},
 		"php without a folder": {"php", "", with(func(t *site.Tree) { t.Start = "" }), site.FilesType, true},
-		"go":                   {"go", "", good, site.FilesType, true},
+		"go":                   {"go", "", with(func(t *site.Tree) { t.Start = `["./api"]` }), nil, false},
+		"go from GitHub":       {"go", "", with(func(t *site.Tree) { t.Start, t.Origin = `["./api"]`, "github" }), nil, true},
+		"go without a start":   {"go", "", with(func(t *site.Tree) { t.Start = "" }), site.StartRequired, true},
+		"python":               {"python", "", with(func(t *site.Tree) { t.Start = `["gunicorn","app:app"]` }), nil, false},
+		"python from GitHub":   {"python", "", with(func(t *site.Tree) { t.Start, t.Origin = `["gunicorn","app:app"]`, "github" }), nil, false},
+		"python with pip":      {"python", "", with(func(t *site.Tree) { t.Start = `["pip","install","x"]` }), nil, true},
+		"python with PHP":      {"python", "", with(func(t *site.Tree) { t.Start, t.PHP = `["gunicorn","app:app"]`, "{}" }), nil, true},
 		"docker":               {"docker", "", good, site.FilesType, true},
 		"static":               {"static", "", good, site.FilesType, true},
 	} {

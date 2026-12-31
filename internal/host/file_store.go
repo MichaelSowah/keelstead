@@ -136,7 +136,7 @@ func (m SiteManager) ManagementFiles(ctx context.Context, id string) (out manage
 			if !errors.As(e, &code) {
 				return e
 			}
-			if out.Reason = string(code); code == agent.Refusal(site.FilesUpgrade) || code == agent.Refusal(site.NodeUpgrade) || code == agent.Refusal(site.StaticUpgrade) {
+			if out.Reason = string(code); site.FilesError(code).Upgrade() {
 				out.Upgrade, e = db.NextStep()
 				return e
 			}

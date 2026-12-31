@@ -250,6 +250,9 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
 	if spec.Type == "node" && version < NodeSchemaVersion {
 		return site.Site{}, ErrNodeSchema
 	}
+	if spec.Type == "python" && version < TypesSchemaVersion {
+		return site.Site{}, tooOld(version, site.PythonUpgrade)
+	}
 	var empty site.Site
 	var err error
 	if version == 1 {
@@ -346,7 +349,7 @@ func insertSite(tx *sql.Tx, version int, serverID string, spec site.Spec, parent
         VALUES(?, 'site.create', ?, 'complete', CURRENT_TIMESTAMP)`, uuid.NewString(), id); err != nil {
 		return empty, err
 	}
-	if err = startNodeClients(tx, version, id, spec.Type, parent); err != nil {
+	if err = startClients(tx, version, id, spec.Type, parent); err != nil {
 		return empty, err
 	}
 	if version >= RoutingSchemaVersion && parent == "" {
@@ -379,6 +382,10 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 	if version >= NodeFilesSchemaVersion {
 		columns += ",EXISTS(SELECT 1 FROM node_clients WHERE site_id=environments.id)"
 		fields = append(fields, &s.NodeClients)
+	}
+	if version >= TypesSchemaVersion {
+		columns += ",EXISTS(SELECT 1 FROM go_clients WHERE site_id=environments.id)"
+		fields = append(fields, &s.GoClients)
 	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err

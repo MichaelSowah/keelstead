@@ -46,14 +46,23 @@ func (s *Store) FilesReadyFor(item site.Site) error {
 	if err != nil {
 		return err
 	}
+	return filesNeed(v, item)
+}
+
+// filesNeed refuses files for a type that this inventory does not know them for.
+func filesNeed(v int, item site.Site) error {
 	rules, _ := item.FileRules()
 	switch {
 	case v < FilesSchemaVersion:
-		return s.TooOld(site.FilesUpgrade)
+		return tooOld(v, site.FilesUpgrade)
+	case item.Type == "python" && v < TypesSchemaVersion:
+		return tooOld(v, site.PythonUpgrade)
+	case item.Type == "go" && v < TypesSchemaVersion:
+		return tooOld(v, site.GoUpgrade)
 	case rules.Start && v < NodeFilesSchemaVersion:
-		return s.TooOld(site.NodeUpgrade)
+		return tooOld(v, site.NodeUpgrade)
 	case rules.Public && v < StaticFilesSchemaVersion:
-		return s.TooOld(site.StaticUpgrade)
+		return tooOld(v, site.StaticUpgrade)
 	}
 	return nil
 }
@@ -89,11 +98,8 @@ func saveFileCommands(tx *sql.Tx, item site.Site, job string, list []site.Comman
 	if err := checkTakesFiles(item); err != nil {
 		return err
 	}
-	if v < FilesSchemaVersion {
-		return site.FilesUpgrade
-	}
-	if rules, _ := item.FileRules(); rules.Start && v < NodeFilesSchemaVersion {
-		return tooOld(v, site.NodeUpgrade)
+	if err := filesNeed(v, item); err != nil {
+		return err
 	}
 	return change(tx, "INSERT INTO file_command_sets(site_id,number,job_id,commands,approved) VALUES(?,?,?,?,?)", item.ID, number, job, site.EncodeCommands(list), approved)
 }

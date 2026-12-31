@@ -195,6 +195,9 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 		if version >= inventory.StaticFilesSchemaVersion {
 			orders = append(orders, "release_static ORDER BY job_id", "removed_files ORDER BY site_id,digest")
 		}
+		if version >= inventory.TypesSchemaVersion {
+			orders = append(orders, "go_clients ORDER BY site_id", "package_groups ORDER BY site_id")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

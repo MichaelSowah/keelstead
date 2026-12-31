@@ -191,9 +191,9 @@ func attachDatabase(db *inventory.Store, key []byte, s site.Site, env *site.Envi
 		env.Values = append(env.Values, "PGHOST="+site.Socket, "PGPORT=5432", "PGUSER="+role, "PGPASSWORD="+pw, "PGDATABASE="+d.Physical())
 	}
 	if names {
-		env.Values = append(env.Values, d.Connection(s.NodeAddress(), role, pw)...)
+		env.Values = append(env.Values, d.Connection(s.Clients(), role, pw)...)
 	}
-	linked, err := d.Follow(s.NodeAddress(), links, role, pw)
+	linked, err := d.Follow(s.Clients(), links, role, pw)
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func attachFurther(db *inventory.Store, key []byte, s site.Site, config int64, s
 		if err != nil {
 			return err
 		}
-		env.Values = append(env.Values, d.FurtherConnection(s.NodeAddress(), role, pw)...)
+		env.Values = append(env.Values, d.FurtherConnection(s.Clients(), role, pw)...)
 		env.Mask = append(env.Mask, pw)
 	}
 	return nil

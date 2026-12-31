@@ -76,8 +76,9 @@ const schema34Hash = "0f9eb1d4084fa079c7647d6a2c74fc894384fe640fa7bcdd36141bb778
 const schema35Hash = "73f8df85d322832570aa8f559264855265babd2fc83cd0742f8b3aeccca708af"
 const schema36Hash = "0fd74969793ba6a0d809cfbe2d2a2e69f2289e05287124186e7d042c25722772"
 const schema37Hash = "3622088c300ed5fdd7579422d13b83e5eb60de996bd3cc8a28b41f2b10df290a"
+const schema38Hash = "feaee9629019e89f134d00f144bb8af9ffe5054101c2aae1ab71f029bd90260d"
 
-var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash, NodeFilesSchemaVersion: schema36Hash, StaticFilesSchemaVersion: schema37Hash}
+var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash, NodeFilesSchemaVersion: schema36Hash, StaticFilesSchemaVersion: schema37Hash, TypesSchemaVersion: schema38Hash}
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
@@ -119,16 +120,37 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema, ProtectionSchemaVersion: protectionSchema, NodeFilesSchemaVersion: nodeFilesSchema, StaticFilesSchemaVersion: staticFilesSchema}
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema, ProtectionSchemaVersion: protectionSchema, NodeFilesSchemaVersion: nodeFilesSchema, StaticFilesSchemaVersion: staticFilesSchema, TypesSchemaVersion: typesSchema}
 
-// These opt-in upgrades only add tables, then record the archive that can
-// undo them. Each accepts exactly the schema before it.
+// These opt-in upgrades add tables, then record the archive that can undo
+// them. Each accepts exactly the schema before it. Schema 38 also replaces the
+// table sites, which needs a connection of its own.
 func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string, checkpoint func(*sql.Tx, string) error) error {
-	ddl := additiveSchemas[target]
-	if ddl == "" {
+	if additiveSchemas[target] == "" {
 		return errors.New("unsupported inventory upgrade")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	var err error
+	if target == TypesSchemaVersion {
+		// Both settings are for this connection, so look at the usual one first.
+		var enforced bool
+		if err = s.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enforced); err != nil {
+			return err
+		}
+		if !enforced {
+			return errors.New("foreign keys disabled")
+		}
+		err = rebuilding(ctx, s.db, func(conn *sql.Conn) error { return s.upgradeOn(ctx, conn, target, archive, false, checkpoint) })
+	} else {
+		err = s.upgradeOn(ctx, s.db, target, archive, true, checkpoint)
+	}
+	if err != nil {
+		return err
+	}
+	return validateUpgrade(ctx, inspect.Queries(s.db), target)
+}
+
+func (s *Store) upgradeOn(ctx context.Context, db beginner, target int, archive string, enforced bool, checkpoint func(*sql.Tx, string) error) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -148,9 +170,9 @@ func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string,
 		return errors.New("verified host archive ID required")
 	}
 	var safe bool
-	if err = tx.QueryRow(`SELECT (SELECT foreign_keys FROM pragma_foreign_keys)=1
+	if err = tx.QueryRow(`SELECT (SELECT foreign_keys FROM pragma_foreign_keys)=?1
  AND NOT EXISTS(SELECT 1 FROM jobs WHERE finished_at IS NULL)
- AND NOT EXISTS(SELECT 1 FROM request_journal WHERE state='started')`).Scan(&safe); err != nil {
+ AND NOT EXISTS(SELECT 1 FROM request_journal WHERE state='started')`, enforced).Scan(&safe); err != nil {
 		return err
 	}
 	if !safe {
@@ -159,7 +181,7 @@ func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string,
 	if _, err = retirementSchema(ctx, q, v); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, ddl); err != nil {
+	if err = applySchema(ctx, tx, target); err != nil {
 		return err
 	}
 	if checkpoint != nil {
@@ -182,11 +204,9 @@ func (s *Store) upgradeAdditive(ctx context.Context, target int, archive string,
 		return err
 	}
 	if checkpoint != nil {
-		if err = checkpoint(tx, "after commit"); err != nil {
-			return err
-		}
+		return checkpoint(tx, "after commit")
 	}
-	return validateUpgrade(ctx, inspect.Queries(s.db), target)
+	return nil
 }
 
 func validateUpgrade(ctx context.Context, q inspect.Reader, target int) error {
