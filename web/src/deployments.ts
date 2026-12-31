@@ -15,6 +15,9 @@ interface Artifact {
   healthPath?: string
   ranWith?: Pick<Serving, 'memory' | 'grace'>
   phpSettings?: PhpSettings
+  // Only a version of a Docker site has them.
+  keptFolders?: string[]
+  startCommand?: string
 }
 interface ReleaseDetail extends Release, Artifact { environmentId: string }
 const steps = ['pulling', 'creating', 'starting', 'probing', 'ready', 'removing'] as const
@@ -42,12 +45,13 @@ function fields(x: object, allowed: string[], optional: string[] = []) {
 const digest = (x: string) => typeof x === 'string' && /^sha256:[a-f0-9]{64}$/.test(x)
 const timestamp = (x: string) => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(x) &&
   Number.isFinite(Date.parse(x)) && new Date(x).toISOString() === x.replace('Z', '.000Z')
-const version = /^(PHP 8\.[45]\.\d+|Go \d+\.\d+(\.\d+)?(rc\d+)?|Node\.js v(24|26)\.\d+\.\d+)$/
+const version = /^(PHP 8\.\d+\.\d+|Go \d+\.\d+(\.\d+)?(rc\d+)?|Node\.js v\d+\.\d+\.\d+|Python 3\.\d+\.\d+)$/
 const artifactFields = ['kind', 'digest', 'runtime', 'folder', 'files']
-const servingFields = ['port', 'healthPath', 'ranWith', 'phpSettings']
+const servingFields = ['port', 'healthPath', 'ranWith', 'phpSettings', 'keptFolders', 'startCommand']
 const artifact = (x: Artifact) => validServing({ port: x.port ?? 0, healthPath: x.healthPath ?? '' }) &&
   (x.ranWith === undefined || fields(x.ranWith, [], ['memory', 'grace']) && validServing(x.ranWith)) &&
   (x.phpSettings === undefined || validPhpSettings(x.phpSettings)) &&
+  (x.keptFolders === undefined || Array.isArray(x.keptFolders) && x.keptFolders.every(s => typeof s === 'string')) && ['undefined', 'string'].includes(typeof x.startCommand) &&
   ['image', 'static', 'proxy'].includes(x.kind) && digest(x.digest) && validFolder(x.folder) && validServed(x.files) &&
   (x.runtime === '' || (x.kind === 'image' && typeof x.runtime === 'string' && x.runtime.length <= 64 && version.test(x.runtime)))
 

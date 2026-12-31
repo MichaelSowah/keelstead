@@ -26,6 +26,8 @@ export interface SiteItem extends Summary {
   restored?: boolean
   // Cron jobs that are on and whose last three runs failed.
   cronFailing?: string[]
+  // Another address of the service of a proxy. A wrong value counts as none.
+  newAddress?: FoundAddress
   // The end of the first own certificate in use. A wrong value counts as none.
   certificateExpiresAt?: string
 }
@@ -87,7 +89,7 @@ export interface Release {
   publishedAt: string
   action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'runtime' | 'other'
   visibility: 'public' | 'local'
-  source: 'ci' | 'operator'
+  source: 'ci' | 'operator' | 'keelstead'
   live: boolean
   folder: string
   // The operator's name for this version, or ''.
@@ -99,7 +101,7 @@ export interface Release {
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
-  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator', 'keelstead'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
   typeof r.label === 'string' && [...r.label].length <= 128 && (r.code === undefined || validCode(r.code)) && ['undefined', 'boolean'].includes(typeof r.kept)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
@@ -264,7 +266,10 @@ const fileRequests: Record<string, (id: string, piece: number) => string> = {
   check: (id) => id ? 'environments/' + id + '/files/check' : 'files/checks',
   stop: (id) => 'files/checks/' + id + '/stop',
   commits: (id) => 'environments/' + id + '/files/commits',
-  php: () => 'files/php'
+  php: () => 'files/php',
+  // What wordpress.org has for a site that runs it.
+  'wordpress/check': (id) => 'environments/' + id + '/wordpress/check',
+  'wordpress/search': (id) => 'environments/' + id + '/wordpress/search'
 }
 export function filePath(action: string, id: string, piece = 0) {
   if (!Object.hasOwn(fileRequests, action) || !Number.isSafeInteger(piece) || piece < 0) return ''
@@ -348,7 +353,26 @@ export interface RuntimeSettings {
   php?: PhpModel
   // Only a static site with a version online.
   static?: { htmlFiles: string[]; indexFile: string; spa: boolean; notFound: string }
+  // Only a site that runs WordPress has its mode.
+  wordpress?: 'standard' | 'managed' | 'project'
+  // Only a Docker site has it.
+  image?: { startCommand: string; overlap: boolean; stopsFirst: boolean; reason?: string }
+  // Only a reverse proxy with a version online.
+  proxy?: ProxySettings
 }
+// Another address that DNS gives now for the service of a proxy.
+export interface FoundAddress { host: string; current: string; address: string; since: string; problem?: string }
+export interface ProxySettings {
+  upstream: string; address: string; healthPath: string; host: string
+  keepHost: boolean; follow: boolean; local: boolean; private: boolean; canFollow: boolean; editable: boolean
+  previousAddress?: string; changedAt?: string; found?: FoundAddress
+}
+const texts = (x: any, names: string[]) => names.every((name) => typeof x[name] === 'string')
+const flags = (x: any, names: string[]) => names.every((name) => typeof x[name] === 'boolean')
+export const validFound = (x: any) => !!x && texts(x, ['host', 'current', 'address', 'since']) && ['undefined', 'string'].includes(typeof x.problem)
+const validProxy = (x: any) => !!x && texts(x, ['upstream', 'address', 'healthPath', 'host']) && flags(x, ['keepHost', 'follow', 'local', 'private', 'canFollow', 'editable']) &&
+  [x.previousAddress, x.changedAt].every((v) => ['undefined', 'string'].includes(typeof v)) && (x.found === undefined || validFound(x.found))
+const validImage = (x: any) => !!x && texts(x, ['startCommand']) && flags(x, ['overlap', 'stopsFirst'])
 const validStatic = (x: any) => !!x && Array.isArray(x.htmlFiles) && x.htmlFiles.every((s: unknown) => typeof s === 'string') && typeof x.indexFile === 'string' && typeof x.spa === 'boolean' && ['', '404.html'].includes(x.notFound)
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
 const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
@@ -357,7 +381,9 @@ const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) =
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
 const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
   validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
-  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static))
+  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static)) &&
+  (r.wordpress === undefined || ['standard', 'managed', 'project'].includes(r.wordpress)) &&
+  (r.image === undefined || validImage(r.image)) && (r.proxy === undefined || validProxy(r.proxy))
 // Where a version answers and its limits. A missing value is unknown, or the
 // type of site has none.
 export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }

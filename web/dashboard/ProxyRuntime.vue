@@ -11,7 +11,7 @@ const emit=defineEmits(['save','reset'])
 const labels={upstream:'Upstream URL',address:'Pinned address',health:'Health path',use:'Use the new address',follow:'Follow DNS changes'}
 const key=ref('')
 const value=ref('')
-const disabled=computed(()=>!props.model || props.blocked || props.model.busy)
+const disabled=computed(()=>!props.model || props.blocked || props.model.busy || !!props.model.locked)
 const changes=computed(()=>key.value==='use'?{address:props.info.next}:key.value==='follow'?{follow:true}:{[key.value]:value.value.trim()})
 const result=computed(()=>key.value ? props.model?.check(changes.value) : undefined)
 const ready=computed(()=>proxyReady(result.value) && (key.value!=='use' || result.value.address===props.info.next))
@@ -43,7 +43,9 @@ function save(event){
   <USwitch class="rSwitch" :model-value="!!info.follow" :label="labels.follow" :disabled="disabled || !info.canFollow"
     @update:model-value="on=>on?open('follow'):emit('save',{follow:false})"/>
   <p v-if="info.changed" class="taskHint">{{info.previous}} → {{info.address}} · {{utcTime(info.changed)}}</p>
+  <p v-if="info.problem" class="banner" role="status">{{info.problem}}</p>
   <p v-if="!model">Not connected yet</p>
+  <p v-else-if="model.locked" role="status">{{model.locked}}</p>
   <p v-else-if="!key" role="status">{{model.error || model.done}}</p>
   <TaskDialog v-if="key" :title="labels[key]" :busy="model.busy" :error="model.error"
     :disabled="!ready" :submit="key==='use'?labels.use:'Save changes'" @close="key='';emit('reset')" @submit="save">

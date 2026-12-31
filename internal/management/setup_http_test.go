@@ -113,6 +113,7 @@ func TestSetupPaths(t *testing.T) {
 		{"upstream/check", "", `{"upstream":"http://10.0.0.5:3000"}`, "upstream_check", ""},
 		{"upstream/check", "", `{"upstream":"https://a.test","healthPath":"/up","keepHost":true,"domain":"b.test"}`, "upstream_check", ""},
 		{"upstream/check", "", `{"upstream":"https://a.test","environmentId":"` + site + `"}`, "upstream_check", ""},
+		{"upstream/check", "", `{"upstream":"https://a.test","address":"10.0.0.5:443","environmentId":"` + site + `"}`, "upstream_check", ""},
 		{"upstream/check", setupKey, `{"upstream":"http://10.0.0.5:3000"}`, "invalid_post", ""},
 		{"upstream/check", "", `{"upstream":""}`, "invalid_post", ""},
 		{"upstream/check", "", `{"upstream":"https://a.test","environmentId":"1"}`, "invalid_post", ""},

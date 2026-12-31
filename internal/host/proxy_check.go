@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -49,9 +50,12 @@ func (m SiteManager) CheckUpstream(ctx context.Context, in management.UpstreamIn
 		return out, site.InField(fieldHealth, agent.Refusal("invalid"))
 	}
 	refused := func(err error) error { return site.InField(fieldUpstream, folderRefusal(err)) }
-	list, err := site.Lookup(m.tools.lookup).Resolve(ctx, s.Domain, site.CleanOrigin(in.Upstream))
-	if err != nil {
-		return out, refused(err)
+	// A change of something else keeps the address, also if DNS has left it.
+	list := []site.Origin{s.Active.Origin}
+	if url := site.CleanOrigin(in.Upstream); in.Address == "" || url != s.Active.Origin.URL || !sameAddress(s.Active.Origin, in.Address) {
+		if list, err = site.Lookup(m.tools.lookup).Resolve(ctx, s.Domain, url); err != nil {
+			return out, refused(err)
+		}
 	}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		for _, o := range list {
@@ -65,6 +69,13 @@ func (m SiteManager) CheckUpstream(ctx context.Context, in management.UpstreamIn
 		return out, refused(err)
 	}
 	o := preferred(list, s.Active.Origin)
+	if in.Address != "" {
+		i := slices.IndexFunc(list, func(o site.Origin) bool { return sameAddress(o, in.Address) })
+		if i < 0 {
+			return out, site.InField(fieldAddress, folderRefusal(site.OriginAddress))
+		}
+		o = list[i]
+	}
 	c := site.Candidate{Host: cmp.Or(host, o.UsualHost())}
 	if in.KeepHost != nil {
 		c.Host = sends(*in.KeepHost)

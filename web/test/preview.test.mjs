@@ -51,6 +51,9 @@ test('each site opens where it answers', async () => {
     assert.equal(await openSite(x.send, site, x.page), '')
     assert.deepEqual(x.did, [['open', url, '_blank', 'noopener,noreferrer']])
   }
+  const admin = lab()
+  assert.equal(await openSite(admin.send, { id, name: 'shop.example.com' }, admin.page, true), '')
+  assert.deepEqual(admin.did, [['open', 'https://shop.example.com/wp-admin/', '_blank', 'noopener,noreferrer']])
   const x = lab()
   x.tab.closed = true
   openSite(x.send, { id, name: 'stage.test', staging: true }, x.page)
@@ -66,6 +69,14 @@ test('the page approves the browser it opened, and nothing it can hand on', asyn
   assert.equal(await done, '')
   assert.deepEqual(x.did.slice(1), [['send', 'open', id, { challenge }], ['open', own]])
   assert.equal(x.listeners.size, 0)
+})
+
+test('wp-admin of a private site opens the same way', async () => {
+  const x = lab()
+  const done = openPreview(x.send, a, x.page, 5, true)
+  x.say({ challenge })
+  assert.equal(await done, '')
+  assert.deepEqual(x.did.at(-1), ['open wp-admin', own])
 })
 
 test('only that tab, at that address, is heard, and only once', async () => {

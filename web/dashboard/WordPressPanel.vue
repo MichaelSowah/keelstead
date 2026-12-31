@@ -56,7 +56,7 @@ function choose(group,item,action) {
     <template v-else>
       <p v-if="info.project" class="banner">Change plugins in your project. Otherwise the next deployment undoes it.</p>
       <div>
-        <USwitch class="rSwitch" :label="automatic" :model-value="info.automatic" :disabled="locked" @update:model-value="ask(automatic)"/>
+        <USwitch class="rSwitch" :label="automatic" :model-value="info.automatic" :disabled="locked || info.copy" @update:model-value="ask(automatic)"/>
         <small>After a backup, and only if the site still answers.</small>
       </div>
       <dl><div v-for="key in ['Title','Administrator','Email','Multisite']" :key="key"><dt>{{key}}</dt><dd>{{info[key] || '—'}}</dd></div></dl>
@@ -69,8 +69,8 @@ function choose(group,item,action) {
         <UButton class="btn" variant="link" :disabled="locked || mode===info.mode || !!m.changes.length" @click="ask('Change to '+mode)">Change</UButton>
       </template>
       <div class="between wrap">
-        <UButton variant="link" class="btn" :disabled="m.busy" @click="$emit('action','check')">Check for updates</UButton>
-        <small>{{utcTime(info.checked)}}</small>
+        <UButton variant="link" class="btn" :disabled="m.busy || m.checking" @click="$emit('action','check')">Check for updates</UButton>
+        <small>{{m.checking?'Checking…':m.checkProblem || (info.checked?utcTime(info.checked):'')}}</small>
       </div>
       <section v-for="group in ['Plugins','Themes']" :key="group" class="wpGroup" :aria-label="group">
         <div class="between wrap"><h3>{{group}}</h3><div class="row wrap">

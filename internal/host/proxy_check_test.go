@@ -62,6 +62,25 @@ func TestCheckUpstream(t *testing.T) {
 	if err != nil || got.Address != "93.184.216.34:443" || got.Health != "/ready" || got.KeepHost {
 		t.Fatal(got, err)
 	}
+	// One address is chosen before it is approved. The one in use may be old.
+	for typed, want := range map[string]string{"93.184.216.33": "93.184.216.33:443", "93.184.216.33:443": "93.184.216.33:443", "93.184.216.34": "93.184.216.34:443"} {
+		if got, err = l.CheckUpstream(t.Context(), management.UpstreamInput{Upstream: "https://example.com", Address: typed, Environment: s.ID}); err != nil || got.Address != want {
+			t.Fatal(typed, got, err)
+		}
+	}
+	l.names["example.com"] = []string{"93.184.216.33"}
+	if got, err = l.CheckUpstream(t.Context(), management.UpstreamInput{Upstream: "https://example.com", Address: "93.184.216.34:443", Environment: s.ID}); err != nil || got.Address != "93.184.216.34:443" {
+		t.Fatal(got, err)
+	}
+	dialed = len(l.dialed)
+	for _, in := range []management.UpstreamInput{{Upstream: "https://example.com", Address: "10.0.0.5", Environment: s.ID}} {
+		if _, err = l.CheckUpstream(t.Context(), in); !errors.Is(err, agent.Refusal(site.OriginAddress)) || site.RefusedField(err) != "address" {
+			t.Fatal(in, err)
+		}
+	}
+	if len(l.dialed) != dialed {
+		t.Fatal("asked an address that DNS does not give")
+	}
 	if _, err = l.CheckUpstream(t.Context(), management.UpstreamInput{Upstream: "https://shop.example.org", Environment: s.ID}); !errors.Is(err, agent.Refusal(site.OriginDNS)) {
 		t.Fatal(err)
 	}

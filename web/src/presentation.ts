@@ -110,7 +110,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (result === 'image_private') return 'This image is private, or its name is wrong.' + (registry ? ' Add a credential for ' + registry + '.' : '')
   if (result === 'registry_unreachable') return 'The registry could not be reached. Nothing was saved. Try again.'
   if (result === 'two_factor_required') return 'This was refused by an earlier version because two-factor login was off. Try again.'
-  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=35'
+  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first. Refresh to see the command.'
   if (result === 'restart_failed') return 'The site could not restart with the new settings. Check the site before trying again.'
   if (result === 'readiness_failed') return failure?.healthPath ? noAnswer(failure) : 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'

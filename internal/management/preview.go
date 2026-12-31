@@ -41,6 +41,7 @@ else {
   addEventListener('message', (e) => {
     if (e.source !== from) return
     if (e.data === 'open') location.replace('/')
+    if (e.data === 'open wp-admin') location.replace('/wp-admin/')
     if (e.data === 'close') window.close()
   })
   from.postMessage({ challenge: document.querySelector('p').dataset.challenge }, '*')

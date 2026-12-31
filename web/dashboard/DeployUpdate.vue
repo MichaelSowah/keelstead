@@ -175,8 +175,9 @@ function stage(event) {
         </template>
         <template v-if="a.type===3">
           <p v-if="description?.checking" role="status">Checking…</p>
-          <p v-else-if="!plan.kept">Kept folders · Not connected yet</p>
+          <p v-else-if="!plan.kept">Kept folders · {{a.ops?.docker?.locked || (a.ops?.docker?.loading ? 'Loading…' : 'Not connected yet')}}</p>
           <template v-else>
+            <p v-if="plan.kept.length">Kept folders · {{plan.kept.join(', ')}}</p>
             <p v-if="description?.administrator" class="banner">{{administrator}}</p>
             <DockerFolders v-if="description" update :paths="plan.kept" :image="description" @change="plan.kept=$event"/>
             <p v-if="stopFirst" class="banner">{{interruption}}</p>

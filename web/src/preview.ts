@@ -50,16 +50,16 @@ function heard(page: Page, tab: Tab, origin: string, every: number) {
 
 // The site itself, outside the console, without the console's address. A local
 // name answers on this port of the server and on no other.
-export async function openSite(send: Send, site: Site, page: Page = window) {
+export async function openSite(send: Send, site: Site, page: Page = window, admin = false) {
   const name = previewName(site)
-  if (name) return openPreview(send, { id: site.id, name }, page)
-  page.open(siteURL(site.name), '_blank', 'noopener,noreferrer')
+  if (name) return openPreview(send, { id: site.id, name }, page, 500, admin)
+  page.open(siteURL(site.name) + (admin ? '/wp-admin/' : ''), '_blank', 'noopener,noreferrer')
   return ''
 }
 
 // The tab opens during the click, or the browser would block it. It lets go of
 // this page before the site itself loads. Returns what went wrong.
-export async function openPreview(send: Send, site: { id: string; name: string }, page: Page = window, every = 500) {
+export async function openPreview(send: Send, site: { id: string; name: string }, page: Page = window, every = 500, admin = false) {
   if (!privateName(site.name) && site.name !== previewName({ ...site, privatePreview: false, staging: true })) return failed
   const origin = 'https://' + site.name + ':9443'
   const tab = page.open(origin + '/.well-known/keelstead-preview', '_blank')
@@ -71,7 +71,7 @@ export async function openPreview(send: Send, site: { id: string; name: string }
     if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw new Failure()
     const { address } = await send('open', site.id, AbortSignal.timeout(15000), { challenge }) || {}
     if (address !== site.name) throw new Failure()
-    tab.postMessage('open', origin)
+    tab.postMessage(admin ? 'open wp-admin' : 'open', origin)
     return ''
   } catch (e: any) {
     // The tab closes itself: not every browser lets this page do it any more.

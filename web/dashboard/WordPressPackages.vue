@@ -23,15 +23,16 @@ function upload(e) {
       <UButton class="btn taskGap" type="submit" variant="link" :loading="model.busy">Search</UButton>
       <p v-if="model.error" class="red" role="alert">{{model.error}}</p>
       <p v-else-if="model.busy" role="status">Loading…</p>
-      <p v-else-if="!model.results.length" class="empty">No results</p>
+      <p v-else-if="!model.results.length && model.searched !== false" class="empty">No results</p>
       <div v-else v-for="item in model.results" :key="item.id" class="packageLine">
         <div class="between wrap">
           <div><strong>{{item.name}}</strong> {{item.version}}<p>{{item.author}}</p></div>
-          <UButton class="btn" variant="link" :disabled="!!item.php" @click="$emit('choose',item)">{{item.dependency?.length?'Add both':'Choose'}}</UButton>
+          <UButton class="btn" variant="link" :disabled="!!item.php || !!item.wordpress" @click="$emit('choose',item)">{{item.dependency?.length?'Add both':'Choose'}}</UButton>
         </div>
         <small v-if="item.testedHere">Tested with {{version}}</small>
         <p v-else-if="item.testedHere===false" class="banner">Its author has not tested it with WordPress {{version}}.</p>
         <p v-if="item.php" class="red">It needs PHP {{item.php}} or newer. This site has {{php}}.</p>
+        <p v-if="item.wordpress" class="red">It needs WordPress {{item.wordpress}} or newer. This site has {{version}}.</p>
         <p v-if="item.dependency?.length">It also needs {{item.dependency.join(', ')}}.</p>
       </div>
       <label class="taskField packageLine">Upload a ZIP

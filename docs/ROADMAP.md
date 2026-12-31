@@ -261,7 +261,7 @@ Proposed for v0.4.2. See the [findings](milestones/v0.4.1.md#found-during-the-re
 
 - [ ] Show progress and the result where the action was started.
 - [ ] Offer Laravel and WordPress only as presets of PHP, with MySQL and multisite there.
-- [ ] Remove **Register only** once the other site types are connected.
+- [x] Remove **Register only** once the other site types are connected. Done in v0.7.1.
 - [ ] Turn on the Laravel scheduler from the form in a browser lab.
 
 ### v0.3.14 rehearsal follow-ups

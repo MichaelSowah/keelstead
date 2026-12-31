@@ -13,7 +13,7 @@ import { programFor } from '../../dashboard/programs.js'
 import { fromFiles, harmless, isWordPress, programNames, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost, sleep } from './updates.js'
 import { preparation } from './files.js'
-import { imageLookup } from './image.js'
+import { describeImage, imageLookup } from './image.js'
 import { startsItself } from './languages.js'
 import { upstreamCheck } from './upstream.js'
 import { wordpressLanguages } from './wordpressLanguages.js'
@@ -171,17 +171,7 @@ export function siteSetup({ s, c, go }) {
     fetched = { key, id: x.id }
     return x.id
   }
-  // What the image says about itself, for the form of a Docker site. Undefined
-  // until there is an answer that a site can be made with.
-  function describe(text) {
-    const image = flow.image
-    text = (text || '').trim()
-    if (!text || image.about !== text) return
-    if (image.found) return { platform: image.found.platform, port: image.found.port, folders: image.found.folders || [], startCommand: image.found.startCommand || '', administrator: !!image.found.administrator }
-    if (!image.problem) return image.waiting ? { checking: true } : undefined
-    // It is read again when the site is created.
-    return image.unread ? { unread: true, platform: '', folders: [], startCommand: '', administrator: false } : undefined
-  }
+  function describe(text) { return describeImage(flow.image, text) }
   // Prepared is the check of the files. Without it the image is looked up. The
   // administrator password of WordPress goes into one request and stays nowhere.
   function create(f, password = '', prepared = '', { adminPassword = '', approvedAddress = '' } = {}) {

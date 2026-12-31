@@ -20,6 +20,8 @@ type ProxyChange struct {
 	Health   string `json:"healthPath,omitempty"`
 	KeepHost *bool  `json:"keepHost,omitempty"`
 	Follow   *bool  `json:"follow,omitempty"`
+	// Label is the operator's name for a new version.
+	Label string `json:"label,omitempty"`
 }
 
 // OnlyFollow says that the version online can stay.
@@ -40,11 +42,12 @@ func selectedProxy(raw []byte, in *Selection) bool {
 	f := exactFields(wire.Proxy, len(raw), &v)
 	in.Proxy = &v
 	for name := range f {
-		if !slices.Contains([]string{"upstream", "address", "healthPath", "keepHost", "follow"}, name) {
+		if !slices.Contains([]string{"upstream", "address", "healthPath", "keepHost", "follow", "label"}, name) {
 			return false
 		}
 	}
 	return len(f) > 0 && f["upstream"] == (v.Upstream != "") && f["address"] == (v.Address != "") && f["healthPath"] == (v.Health != "") &&
+		(!f["label"] || v.Label != "" && site.ValidLabel(v.Label)) &&
 		len(v.Upstream) <= maxUpstream && len(v.Address) <= 60 && len(v.Health) <= maxHealthPath
 }
 
@@ -130,9 +133,12 @@ type FoundAddress struct {
 const UpstreamCheckAction = "upstream_check"
 
 // UpstreamInput is the address in a form. Environment names the site whose
-// settings are open, and Domain the one that a new site will have.
+// settings are open, and Domain the one that a new site will have. Only the
+// settings of a site can name an Address: one of those that DNS gives for the
+// upstream, or the one the site uses now.
 type UpstreamInput struct {
 	Upstream    string `json:"upstream"`
+	Address     string `json:"address,omitempty"`
 	Health      string `json:"healthPath,omitempty"`
 	KeepHost    *bool  `json:"keepHost,omitempty"`
 	Domain      string `json:"domain,omitempty"`
@@ -142,14 +148,14 @@ type UpstreamInput struct {
 func UpstreamBody(raw []byte) (in UpstreamInput, ok bool) {
 	f := exactObject(raw, &in)
 	for name := range f {
-		if !slices.Contains([]string{"upstream", "healthPath", "keepHost", "domain", "environmentId"}, name) {
+		if !slices.Contains([]string{"upstream", "address", "healthPath", "keepHost", "domain", "environmentId"}, name) {
 			return in, false
 		}
 	}
-	if _, err := site.Domain(in.Domain); in.Domain != "" && err != nil || f["environmentId"] && (!backup.ValidID(in.Environment) || in.Domain != "") {
+	if _, err := site.Domain(in.Domain); in.Domain != "" && err != nil || f["environmentId"] && (!backup.ValidID(in.Environment) || in.Domain != "") || in.Address != "" && in.Environment == "" {
 		return in, false
 	}
-	return in, in.Upstream != "" && len(in.Upstream) <= maxUpstream && len(in.Health) <= maxHealthPath
+	return in, in.Upstream != "" && len(in.Upstream) <= maxUpstream && len(in.Address) <= maxUpstream && len(in.Health) <= maxHealthPath
 }
 
 // UpstreamCheck is a destination that the rules allow. Code says why its service

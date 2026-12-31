@@ -154,6 +154,10 @@ func (x *sourceLab) preparedFiles(t *testing.T, id string) string {
 
 func TestChangeToManaged(t *testing.T) {
 	x, _, s := wordpressSite(t, wordpress.Standard)
+	settings, err := x.ManagementSettings(t.Context(), s.ID)
+	if must(t, err); settings.Runtime.WordPress != wordpress.Standard {
+		t.Fatal("the settings do not name the mode", settings.Runtime.WordPress)
+	}
 	plugins := x.keptPath(s, site.Folder{Path: wordpress.PluginFolder, Kept: true})
 	must(t, os.MkdirAll(filepath.Join(plugins, "by-hand"), 0700))
 	must(t, os.WriteFile(filepath.Join(plugins, "by-hand/by-hand.php"), []byte(pluginFile("By hand", "9")), 0600))

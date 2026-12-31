@@ -7,7 +7,7 @@ import { computed } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import '../../dashboard/styles/flow.css'
 
-const { curr, s, deploy, rollback, off, openSite, publishSite } = useDashboard()
+const { curr, s, deploy, rollback, off, openSite, openAdmin, publishSite } = useDashboard()
 const result = computed(() => s.update.results[curr.value.id])
 const working = computed(() => result.value?.kind === 'working')
 const reason = computed(() => (working.value ? 'Wait for the running change to finish.' : undefined))
@@ -26,8 +26,8 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
         <Icon name="arrow-up-right" /> {{ curr.staging || curr.privateRecovery ? 'Open preview' : 'Visit site' }}
       </UButton>
       <template v-if="curr.wp && !curr.wp.project">
-        <UButton class="btn" variant="link" disabled>Open wp-admin</UButton>
-        <UButton class="btn" variant="link" disabled>Log in to WordPress</UButton>
+        <UButton class="btn" variant="link" :disabled="curr.stopped || !curr.rev" @click="openAdmin(curr)">Open wp-admin</UButton>
+        <UButton class="btn" variant="link" disabled title="Not connected yet">Log in to WordPress</UButton>
         <small>Not connected yet</small>
       </template>
     </template>

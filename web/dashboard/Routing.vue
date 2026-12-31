@@ -228,11 +228,21 @@ function showAdvanced(tab = 'Caddyfile') {
     )
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-const notConnected = key => a.type===4 && key==='preserve' && !state.proxyHost
+// In the console the name that a proxy sends is a change of its version, with
+// the password. It is no part of the draft.
+const hostApart = computed(() => typeof state.keepHost === 'boolean')
+const notConnected = key => a.type===4 && (key==='preserve' ? !state.proxyHost && !hostApart.value : hostApart.value && fields.value[2].some(([k]) => k===key))
+const sendsHost = 'Preserve original Host'
+const nextHost = ref(false)
+function changeHost(on) {
+  nextHost.value = on
+  modal.value = sendsHost
+}
 const locked = (i, key) => notConnected(key) || (i === 2 && key!=='preserve') || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
 function send(e) {
   if (modal.value === 'Discard draft?') replace(active.value.data)
+  else if (modal.value === sendsHost) state.saveHost(nextHost.value, submitted(e).password)
   else emit('apply', state.number, submitted(e).password)
 }
 function older(h) {
@@ -318,7 +328,7 @@ function replace(doc) {
                     <Icon name="arrow-right" :size="14" />
                   </UButton>
                 </div>
-                <div class="rNote" v-if="i === 2">
+                <div class="rNote" v-if="i === 2 && !hostApart">
                   <Icon name="lock" :size="15" />
                   Not connected yet
                 </div>
@@ -361,8 +371,8 @@ function replace(doc) {
                       v-else-if="options === 'toggle'"
                       class="rSwitch"
                       :aria-label="name"
-                      :model-value="c[key]"
-                      @update:model-value="(v) => change(key, v)"
+                      :model-value="hostApart && key==='preserve' ? state.keepHost : c[key]"
+                      @update:model-value="(v) => hostApart && key==='preserve' ? changeHost(v) : change(key, v)"
                     />
                     <USelect
                       v-else-if="Array.isArray(options)"
@@ -581,11 +591,15 @@ function replace(doc) {
       :title="modal"
       :busy="state.busy"
       :error="routeMessage(state.error, health)"
-      :submit="modal === 'Discard draft?' ? 'Discard draft' : 'Apply'"
-      @close="modal = ''"
+      :submit="modal === 'Discard draft?' ? 'Discard draft' : modal === sendsHost ? 'Save changes' : 'Apply'"
+      @close="modal = ''; state.closeHost?.()"
       @submit="send"
     >
       <p v-if="modal === 'Discard draft?'">Return to active version #{{ active.id }}?</p>
+      <template v-else-if="modal === sendsHost">
+        <p>{{ nextHost ? 'The service gets the name that visitors open.' : 'The service gets its own name.' }}</p>
+        <OperatorFields :sample="sample" />
+      </template>
       <template v-else>
         <p v-for="text in details">{{ text }}</p>
         <pre

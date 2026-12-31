@@ -217,7 +217,7 @@ func (m SiteManager) ChangeProxy(ctx context.Context, domain string, in manageme
 			if in.KeepHost != nil {
 				c.Host = sends(*in.KeepHost)
 			}
-			if approved.URL == s.Active.Origin.URL && approved.Address != s.Active.Origin.Address {
+			if c.Label = in.Label; c.Label == "" && approved.URL == s.Active.Origin.URL && approved.Address != s.Active.Origin.Address {
 				c.Label = newAddressLabel(approved)
 			}
 			if err := m.switchForward(ctx, db, s, c.Forwards(approved, health)); err != nil {

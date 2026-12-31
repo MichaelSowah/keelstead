@@ -281,7 +281,7 @@ export function validateDraft(f, checkDomain) {
   if (f.source === 'proxy') return upstreamError(f.upstream)
   if (f.source === 'wordpress') {
     if (!f.wpTitle.trim()) return 'Enter a site title.'
-    if (!/^[A-Za-z0-9][A-Za-z0-9 _.@-]{0,59}$/.test(f.wpAdmin.trim())) return 'Use letters, digits, spaces and _ . @ - for the administrator, up to 60 characters.'
+    if (!/^(?=.*[A-Za-z])[A-Za-z0-9_][A-Za-z0-9 _.@-]{0,59}$/.test(f.wpAdmin.trim())) return 'Use a name with a letter in it, from letters, digits, spaces and _ . @ - for the administrator, up to 60 characters.'
   }
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))

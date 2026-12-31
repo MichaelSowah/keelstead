@@ -12,6 +12,16 @@ export function refusedAccess(e, text) {
   const registry = used?.registry || e.details?.registry || at.registry, owner = used?.owner ?? at.owner
   return { status: e.code, registry, owner, row: used || { registry, owner } }
 }
+// What the image says about itself, for the form of a Docker site. Undefined
+// until there is an answer that a site can be made with.
+export function describeImage(image, text) {
+  text = (text || '').trim()
+  if (!text || image.about !== text) return
+  if (image.found) return { platform: image.found.platform, port: image.found.port, folders: image.found.folders || [], startCommand: image.found.startCommand || '', administrator: !!image.found.administrator }
+  if (!image.problem) return image.waiting ? { checking: true } : undefined
+  // It is read again when the image is used.
+  return image.unread ? { unread: true, platform: '', folders: [], startCommand: '', administrator: false } : undefined
+}
 export function imageLookup(c) {
   let typed = '', timer, flight
   // About is the text that access belongs to: null for a public image, or how

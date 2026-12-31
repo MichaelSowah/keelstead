@@ -11,15 +11,18 @@ import { removedVersions } from '../files'
 import { selectedProgram } from '../../dashboard/programs.js'
 import { publicFolder, removingVersions } from '../../dashboard/staticSite.js'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
-import { imageLookup } from './image.js'
+import { samePaths } from './docker.js'
+import { describeImage, imageLookup } from './image.js'
 import { leftCheck } from './leftChecks'
 import { updateFiles } from './updateFiles.js'
 import { upgradeStep } from './inventory.js'
 import { publishDialog, publishProblem } from '../publish'
+import { stopFirstNotice } from '../../dashboard/docker.js'
 import { migrationNote, openRequests, releaseDigest, releaseLabel, updateView } from '../update'
 import { commandResult } from '../commandResults'
 import { commandMessages, upgradeNote } from '../siteMessages'
-import { errors } from './refusals.js'
+import { errors, refusal } from './refusals.js'
+import { checkAgain, nothingNew } from './proxy.js'
 import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
 
 const followed = ['setup', 'setup-continue', 'update', 'activate', 'discard', 'restart', 'start', 'publish', 'runtime']
@@ -72,7 +75,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   const acting = new Set()
   const flow = reactive({
     plan: null, view: null, job: '', from: '', problem: '', retry: '', busy: false, origin: 'Overview',
-    deploy, stage, choose, migrationNote, image: imageLookup(c), command: setupUpgrade,
+    deploy, stage, choose, migrationNote, imageText, describeImage: (text) => describeImage(flow.image, imageText(text)), checkUpstream, image: imageLookup(c), command: setupUpgrade,
     // Labels and migrations need the newer saved data on the server.
     get full() { return s.setup?.ready === true }, results: {}, recent: { site: '', items: [] }
   })
@@ -82,7 +85,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     : imageProblem(e.code) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
   const follow = (id, site, signal, show) => followJob(id, signal, (job) => job.environmentId === site.id,
-    (job) => ({ ...(job.operation.startsWith('setup') ? setupView(job, site.name) : updateView(job, site.name)), commands: commandResult(job) }), show)
+    (job) => ({ ...(job.operation.startsWith('setup') ? setupView(job, site.name) : updateView(job, site.name, stopsFirst(site) ? stopFirstNotice : '')), commands: commandResult(job) }), show)
 
   // The four latest jobs of the open site, and the one still running.
   watch(() => [s.login, s.area, s.sid, c.site.value, curr.value?.detailLoaded], async (_, __, cleanup) => {
@@ -165,7 +168,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const stop = watch(() => s.login, () => flight.abort(), { flush: 'sync' })
     try {
       say('working', { restart: 'Restarting…', start: 'Starting…', publish: 'Checking ' + selection.domain + '…' }[action] || 'Working…')
-      id = await send(site, action, selection, flight.signal, retry, '', more)
+      const { password = '', ...asked } = more
+      id = await send(site, action, selection, flight.signal, retry, password, asked)
       if (here()) {
         const inner = new AbortController()
         const leave = watch(() => [s.login, s.sid, s.area], () => inner.abort(), { flush: 'sync' })
@@ -196,8 +200,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
   // server finds a problem with that domain.
   function publish(site, domain, code) {
     const { title, text, label, ...more } = publishDialog(site, checkDomain, domain, code)
-    confirm(title, text, label, ({ Domain }) => act(site, 'publish', { domain: Domain }, false,
-      { elsewhere: code === 'dns_elsewhere' && Domain === domain }), more)
+    confirm(title, text, label, ({ Domain, 'Your password': password }) => act(site, 'publish', { domain: Domain }, false,
+      { password, elsewhere: code === 'dns_elsewhere' && Domain === domain }), more)
   }
 
   // The form. Leaving the page drops it. Nothing is sent before Deploy update.
@@ -223,7 +227,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const flight = new AbortController()
     cleanup(() => flight.abort())
     if (job) return progressPage(job, site, flight.signal)
-    if (!site.container && site.type !== 2 || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
+    if (!site.container && ![2, 4].includes(site.type) || site.staging || site.privateRecovery || !site.rev) return go('Deployments', site)
     if (flow.plan?.a.id === site.id) { flow.plan.a = site; return }
     // Only the server knows whether this site runs files or an image.
     if (source()?.loading) return
@@ -235,19 +239,25 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     wanted = undefined
     dropPlan()
     flow.plan = {
-      a: site, kind: site.project ? 'files' : 'image', origin: flow.origin, source: '', title: 'Release r' + (site.rev + 1),
+      a: site, kind: site.project ? 'files' : site.type === 4 ? 'proxy' : 'image', origin: flow.origin, source: '', title: 'Release r' + (site.rev + 1),
       migrate: false, migration: false, password: '', backup: !!site.db.length, error: '', repository: '', retry: false,
       // Undefined until the server says which commands are saved.
       commands: undefined, approved: false, canSave: false, set: 0, commandNote: 'Reading the saved commands…', reading: true,
       // For files the one that was chosen, and until then that of their check.
       get version() { return this.project ? this.project.wanted || this.project.form.version : '' },
       set version(v) { if (this.project) this.project.wanted = v },
+      // The kept folders of a Docker site, once they are read.
+      kept: undefined,
       active: servingNow(site.stored).active, servingNote: servingNow(site.stored).note, serving: {}
     }
     const plan = flow.plan
     if (site.project) prepare(plan, release, working,
       // Deploy asks for new files. Only a reload goes on with the check of the edited ones.
       asked && left?.form.source === 'working' && left !== asked.left ? null : left)
+    if (site.type === 4) {
+      const { info, locked } = site.ops.proxy
+      return Object.assign(plan, { reading: false, commandNote: '', source: info?.upstream || '', active: info && { healthPath: info.health }, error: locked })
+    }
     // Nothing runs for a static site, so it has no commands.
     if (site.type === 2) Object.assign(plan, { reading: false, commandNote: '' })
     else void savedCommands(plan, flight.signal)
@@ -262,6 +272,28 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       c.lookupFailure(e)
     }
   }, { immediate: true })
+  // The folders are read apart from the site. A choice in the form stays.
+  watch(() => {
+    const plan = flow.plan, docker = plan?.a.type === 3 && !plan.kept && plan.a.ops?.docker
+    return docker && !docker.loading && !docker.locked ? plan : undefined
+  }, (plan) => { if (plan) plan.kept = [...plan.a.ops.docker.paths] }, { flush: 'sync' })
+  function stopsFirst(site) { return site.type === 3 && !!site.ops?.docker?.stopFirst }
+  // What the registry is asked for. Only a Docker site needs to know what an
+  // image says about itself, so only there a digest is looked up too.
+  function imageText(text = flow.plan?.source || '') {
+    const plan = flow.plan
+    if (!plan || plan.kind !== 'image') return ''
+    const { image, digest } = releaseDigest(text, plan.repository)
+    return image || (digest && plan.a.type === 3 ? plan.repository + '@' + digest : '')
+  }
+  function checkUpstream(upstream, health) { return flow.plan?.a.ops?.proxy?.check({ upstream, health }) }
+  // The folders that the form names are saved before a version uses them.
+  async function saveKept(plan) {
+    const docker = plan.kept && plan.a.ops.docker
+    if (!docker || samePaths(plan.kept, docker.paths)) return true
+    if (await docker.save({ paths: plan.kept })) return true
+    plan.error = docker.error || 'Could not save the kept folders. Nothing was deployed.'
+  }
   function prepare(plan, release, working, left) {
     const { a } = plan
     const { serving, backup, set, omit } = left?.form || {}
@@ -367,6 +399,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     const stop = watch(() => [s.login, s.area, s.sid], () => flight.abort(), { flush: 'sync' })
     try {
       const resolved = image ? await imageNow(plan, image, flight.signal) : digest
+      if (resolved && !await saveKept(plan)) return
       stop()
       if (resolved && !flight.signal.aborted) await s.projects.tryInStaging(plan.a, { image: resolved }, plan.serving)
     } catch (e) {
@@ -376,9 +409,42 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       flow.busy = false
     }
   }
-  async function deploy({ password: entered } = {}) {
+  // A reverse proxy has no files and no image. Its new version is another
+  // destination or health path, and only the address that was shown is used.
+  async function forward(plan, { password = '', approvedAddress }) {
+    const { info, again } = plan.a.ops.proxy
+    const { error, values } = servingChoice(plan.serving), label = releaseLabel(plan.title)
+    plan.error = error || (plan.retry || label ? '' : 'Enter a release label.')
+    if (plan.error) return
+    const moved = plan.source !== info?.upstream
+    const proxy = { ...(moved && { upstream: plan.source, address: approvedAddress }), ...values, label }
+    flow.busy = true
+    const flight = new AbortController()
+    const stop = watch(() => [s.login, s.area, s.sid], () => flight.abort(), { flush: 'sync' })
+    try {
+      const id = await send(plan.a, 'runtime', { proxy }, flight.signal, plan.retry, password, {
+        check: ({ proxy: x }) => !!x && x.next?.address === approvedAddress && x.next.upstream === plan.source && x.newVersion === true })
+      stop()
+      await router.replace({ hash: '#deploy-update/' + id })
+    } catch (e) {
+      if (flight.signal.aborted) return
+      plan.retry = unanswered(plan.a, 'runtime')
+      if (!plan.retry) again()
+      if (e.code === 'stale_plan' && !plan.retry) {
+        await c.refresh()
+        if (flight.signal.aborted) return
+      }
+      plan.error = plan.retry ? lost : e.code === 'same_release' ? nothingNew : e.code === 'stale_plan' ? checkAgain
+        : e.code === 'review_required' ? 'Enter your operator password.' : refusal(e, 'runtime')
+    } finally {
+      stop()
+      flow.busy = false
+    }
+  }
+  async function deploy({ password: entered, approvedAddress } = {}) {
     const plan = flow.plan
     if (!plan || flow.busy || plan.reading) return
+    if (plan.kind === 'proxy') return forward(plan, { password: entered, approvedAddress })
     if (plan.project && !plan.project.result) return (plan.error = 'Check the files first.')
     if (!plan.retry && plan.project?.stale() && !await fits(plan)) return
     const listed = plan.commands
@@ -416,6 +482,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       }
       let resolved = digest
       if (image && !plan.retry && !(resolved = await imageNow(plan, image, flight.signal))) return
+      if (!plan.retry && !await saveKept(plan)) return
       const password = plan.password || entered || ''
       plan.password = ''
       const id = await send(plan.a, 'update', { ...(files ? { preparedId: files.id, ...chosen } : { digest: resolved }), ...(label && { label }), ...serving.values,
@@ -428,6 +495,8 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
             return true
           }
           if (files && !plan.project.starts(x.startChange)) return false
+          // The form lists the folders and says that the site stops first.
+          if (plan.kept && (!samePaths((x.folders || []).map((f) => f.path), plan.kept) || x.interrupts && !stopsFirst(plan.a))) return false
           const same = (!files || x.project?.id === files.id && folders(x.writableFolders) === folders(plan.a.ops.folders.rows)) && JSON.stringify((x.commands || []).map(lineOf)) === JSON.stringify((listed || []).map(lineOf)) && (!listed || !x.set || x.set === plan.set)
           if (same && repeats(listed, x.commands || [])) throw new Failure(409, 'commands_finished')
           return same

@@ -185,8 +185,8 @@ func TestProxySettings(t *testing.T) {
 	if !p.Exposes || !p.Proxy.Next.Private || p.Proxy.Next.Follow || p.Proxy.Next.Upstream != "http://nas.home.arpa:3000" || p.Address != "10.0.0.5:3000" {
 		t.Fatal(p.Exposes, p.Proxy.Next)
 	}
-	s = l.change(s, management.ProxyChange{Upstream: "http://nas.home.arpa:3000"})
-	if s.Follows || s.Active.Origin.Address != "10.0.0.5:3000" || s.Active.Host != site.SendsVisitor {
+	s = l.change(s, management.ProxyChange{Upstream: "http://nas.home.arpa:3000", Address: "10.0.0.5:3000", Label: "Own server"})
+	if s.Active.Label != "Own server" || s.Follows || s.Active.Origin.Address != "10.0.0.5:3000" || s.Active.Host != site.SendsVisitor {
 		t.Fatal(s)
 	}
 	if _, err = l.review(s, management.ProxyChange{Upstream: "http://nas.home.arpa:3000"}); !errors.Is(err, agent.Refusal("same_release")) {

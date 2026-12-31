@@ -23,7 +23,10 @@ export function siteRouting({ s, c, change, read }) {
       loading: true, unread: '', locked: '', managed: null, number: 0, draft: null, history: [], refresh: 0,
       savedLines: [], activeLines: [], saving: false, busy: false, error: null, done: '', errorLogs: true, cachePolicy: true, settingsNote: '', loosens: [],
       lines(doc) { return JSON.stringify(doc) === JSON.stringify(r.history[0]?.data) ? r.activeLines : r.savedLines },
-      save, load, reload: () => reload(), apply, version
+      save, load, reload: () => reload(), apply, version,
+      // The name that the service of a proxy sees belongs to its version, so it
+      // is no part of the draft.
+      keepHost: undefined, saveHost, closeHost() { if (!r.busy && r.error?.code === 'host') r.error = null }
     })
     Object.defineProperty(r, 'unsaved', { get: () => sending || known !== wanted })
     function show(x) {
@@ -38,7 +41,7 @@ export function siteRouting({ s, c, change, read }) {
       blocked = ''
       body = again = undefined
       Object.assign(r, {
-        loading: false, unread: '', managed: x.managed, number: x.draft?.number || 0, draft: same ? r.draft : copy(doc), activeLines: x.lines || [],
+        loading: false, unread: '', managed: x.managed, keepHost: site.type === 4 ? x.managed?.keepHost : undefined, number: x.draft?.number || 0, draft: same ? r.draft : copy(doc), activeLines: x.lines || [],
         savedLines: x.draft?.lines || x.lines || [], saving: false, error: x.draft?.error ? place(x.draft.error) : null,
         locked: upgradeNote(x.upgrade) || (site.privateRecovery ? 'Not available for this copy.' : ''),
         history: versions.map((v, i) => ({ id: v.number, when: when(v.appliedAt), label: v.label, ...(!i && { data: x.document }) })),
@@ -144,6 +147,14 @@ export function siteRouting({ s, c, change, read }) {
       const said = r.error
       await reload(true)
       r.error ||= said
+    }
+    async function saveHost(keepHost, password) {
+      if (r.busy || r.locked) return
+      const ok = await change({ id: site.id, name: r.site?.name ?? site.name, rev: r.site?.rev ?? site.rev }, r, {
+        action: site.staging ? 'stage-runtime' : 'runtime', selection: { proxy: { keepHost } }, password, done: 'The new version is online.',
+        accept: (plan) => plan.proxy?.next?.keepHost === keepHost, failed: (_, message) => ({ code: 'host', message })
+      })
+      if (ok) await reload()
     }
     // An older version becomes the draft, which the page then saves as usual.
     async function version(id) {

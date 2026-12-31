@@ -58,6 +58,8 @@ type RuntimeSettings struct {
 	Proxy *ProxySettings `json:"proxy,omitempty"`
 	// Image is there for every Docker site.
 	Image *ImageModel `json:"image,omitempty"`
+	// WordPress is the mode of a site that runs it. Its panel is read by itself.
+	WordPress string `json:"wordpress,omitempty"`
 }
 
 // Failure is why a new version did not go online: where it did not answer,

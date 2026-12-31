@@ -16,6 +16,7 @@ export const targetView = (x) => ({
   ...(x.code === 'upstream_status' ? { status: x.status, path: x.path } : x.code && { code: x.code, error: upstreamMessages[x.code] || unread })
 })
 export const upstreamRefusal = (e) => e.code === 'invalid' && e.field === 'healthPath' ? 'Check the health path. Use only letters, digits and . _ ~ / -'
+  : e.code === 'upstream_address' && e.field === 'address' ? 'DNS does not give this address for this name.'
   : e.code === 'dns_unavailable' ? 'DNS did not answer. Try again in a moment.' : e.code === 'unavailable' ? unread : upstreamMessages[e.code] || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
 export function upstreamCheck(c, wait = 600) {

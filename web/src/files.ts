@@ -76,10 +76,19 @@ export const programOf = (x: { phpVersion?: string; nodeVersion?: string; python
 export const codeLabel = (c: Code) => [c.origin === 'edited' ? editedFiles : asText(c.name), asText(c.revision, 7), programOf(c)].filter(Boolean).join(' · ')
 
 // The start command of a new version, if it is another one.
-export function startRow(p: any): [string, string][] {
+export function startRow(p: any, own = p?.type === 'docker'): [string, string][] {
   const { current = p?.currentCode?.startCommand, next = p?.targetCode?.startCommand } = p?.startChange || {}
-  if (typeof next !== 'string' || !next || current === next) return []
-  return [['Start command', [asText(current), asText(next)].filter(Boolean).join(' → ')]]
+  // Only a Docker site can go back to the command of its image.
+  const image = own && p?.startChange ? 'Set by the image' : ''
+  if (typeof next !== 'string' || !next && !image || current === next) return []
+  return [['Start command', [asText(current) || image, asText(next) || image].filter(Boolean).join(' → ')]]
+}
+// Where a reverse proxy sends its visitors now and afterwards.
+export function proxyRows(p: any): [string, string][] {
+  const { current, next } = p?.proxy || {}
+  if (!next) return []
+  const row = (label: string, key: string, show = asText): [string, string] => [label, [...new Set([current ? show(current[key]) : '', show(next[key])])].filter(Boolean).join(' → ')]
+  return [row('Upstream URL', 'upstream'), row('Pinned address', 'address'), row('Preserve original Host', 'keepHost', (v: any) => v ? 'On' : 'Off')]
 }
 
 // How a static site answers now and afterwards, and the versions whose files go.
@@ -136,6 +145,8 @@ export interface FileCheck {
   reportedCommit?: string; startedAt?: string
   // Which variables the project's wp-config.php reads. Never a value.
   wpConfig?: { reads: string[]; hasPassword: boolean }
+  // Changes of the WordPress that is online. Direct ones make no version.
+  wordPress?: { changes: { kind: string; action: string; title?: string; from?: string; version?: string }[]; mode?: string; direct?: boolean }
 }
 const texts = (x: unknown): x is string[] => Array.isArray(x) && x.every(s => typeof s === 'string')
 export const validFolderRow = (f: Folder) => !!f && typeof f.path === 'string' && ['kept', 'version'].includes(f.kind) && (f.leaveOut === undefined || texts(f.leaveOut))
@@ -153,6 +164,7 @@ export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'fil
   Array.isArray(x.writableFolders) && x.writableFolders.every(validFolderRow) && (x.commit === undefined || validCommit(x.commit)) &&
   (x.packages === undefined || ['sent', 'installed', 'none'].includes(x.packages?.state) && count(x.packages.count) && maybeText(x.packages.list) && (x.packages.changed === undefined || count(x.packages.changed))) &&
   (x.wpConfig === undefined || texts(x.wpConfig?.reads) && typeof x.wpConfig.hasPassword === 'boolean') &&
+  (x.wordPress === undefined || Array.isArray(x.wordPress?.changes) && maybeText(x.wordPress.mode) && ['undefined', 'boolean'].includes(typeof x.wordPress.direct)) &&
   (x.programs === undefined || Array.isArray(x.programs) && x.programs.every(validProgram)) &&
   (x.publicFolders === undefined || Array.isArray(x.publicFolders) && x.publicFolders.every(validPublic)) &&
   (x.detected === undefined || !!x.detected && typeof x.detected.rootFolder === 'string' && typeof x.detected.healthPath === 'string' &&
@@ -190,6 +202,7 @@ export function checkResult(x: FileCheck) {
     ...(x.programs && { programs: x.programs.map(programRow) }), commit: x.commit ? commitView(x.commit) : null, file: x.source === 'working' ? editedFiles : asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
     migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), folders: startFolders(x.projectFolders), ...(texts(x.directories) && { directories: x.directories }), ...(x.publicFolders && { publicFolders: x.publicFolders }),
+    ...(x.wordPress && { wordPress: { mode: asText(x.wordPress.mode, 16), direct: x.wordPress.direct === true } }),
     ...(x.wpConfig && { wpConfig: { reads: x.wpConfig.reads, hasPassword: x.wpConfig.hasPassword } }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),

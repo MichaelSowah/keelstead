@@ -12,7 +12,7 @@ const removing=ref(null)
 const dialog=ref('')
 const command=ref('')
 const paths=ref([])
-const locked=computed(()=>!props.model || props.blocked || props.model.busy)
+const locked=computed(()=>!props.model || props.blocked || props.model.busy || props.model.loading || !!props.model.locked)
 const invalid=computed(()=>dialog.value==='Kept folders' && foldersInvalid(paths.value,props.model.image))
 function open(title) {
   emit('reset')
@@ -48,6 +48,7 @@ watch(()=>props.model?.done,value=>{if(value)dialog.value=''})
       <USwitch class="rSwitch" :aria-label="stopLabel" :model-value="!!model?.stopFirst" :disabled="locked || !model.paths.length"
         @update:model-value="on=>on?emit('save',{stopFirst:true}):open(stopLabel)"/>
       <small v-if="!model">Not connected yet</small>
+      <small v-else-if="model.locked" role="status">{{model.locked}}</small>
       <small v-else-if="!dialog" role="status">{{model.error || model.done}}</small>
     </dd>
   </div>

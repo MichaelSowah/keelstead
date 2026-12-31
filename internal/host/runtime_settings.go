@@ -329,7 +329,7 @@ func runtimeSettings(db *inventory.Store, s site.Site) (*management.RuntimeSetti
 	if err != nil {
 		return nil, err
 	}
-	out := &management.RuntimeSettings{Free: freeMemory()}
+	out := &management.RuntimeSettings{Free: freeMemory(), WordPress: s.WordPress.Mode}
 	now, next := running(s), s.Serve(site.Serving{})
 	limit := func(active, saved any, known bool) *management.Limit {
 		v := &management.Limit{Saved: saved, Editable: ready && s.Type != "static"}

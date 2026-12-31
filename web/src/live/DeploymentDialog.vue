@@ -18,6 +18,8 @@ import { errors } from './refusals.js'
 import { codeRows } from '../files'
 import { retireText } from '../keptFiles'
 import { folderCopy } from './folderCopy.js'
+import { interruption, stopFirstNotice } from '../../dashboard/docker.js'
+import { wordpressPromotion } from '../../dashboard/wordpress.js'
 import { refusedAccess } from './image.js'
 import { servingChoice, servingNow, servingRefusal } from './runtimeSettings.js'
 import { servingChanges } from '../../dashboard/runtime.js'
@@ -131,6 +133,7 @@ const verifyOnly = archive && verb.endsWith('-verify')
 const asks = computed(() => review.value ? needs(review.value.requires) : null)
 const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
 const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
+const stops = site.type === 3 && !!site.ops?.docker?.stopFirst
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
   'expire-off':'Keep this copy until you remove it. A change that fails or is cancelled also stops the previous timer.',
@@ -159,7 +162,7 @@ const advice = {
   memory: 'Save the desired limit. Restart or deploy separately to apply it.',
   stop: 'Visitors will receive HTTP 503.' + (still ? '' : ' Workers and the scheduler will stop.'),
   start: still ? 'Visitors get the site again.' : 'Start the same container and resume traffic after health checks. Pending settings stay pending.',
-  restart: 'The site stays online. Keelstead starts a new copy from the server’s own image, applies saved settings and switches after its health check.'
+  restart: stops ? stopFirstNotice : 'The site stays online. Keelstead starts a new copy from the server’s own image, applies saved settings and switches after its health check.'
 }
 const input = computed(() => {
   const f=fields.value
@@ -237,6 +240,7 @@ const facts = computed(() => {
     ['Pinned address', p.address], ...codeRows(p, 'Digest'), ...placed.value.facts, ...servingChanges(p.running, p.next), ...(p.next?.healthPath && p.running?.healthPath !== p.next.healthPath ? [] : [['Health path', p.next?.healthPath || p.healthPath]]),
     ['Settings revision', site.container ? String(p.config) : ''],
     ['Memory', site.container ? p.memoryMiB + ' MiB' + (action === 'memory' ? ' → ' + selection.memoryMiB + ' MiB' : '') : ''],
+    ['Kept folders', site.type === 3 && p.folders?.map((f) => f.path).join(', ')],
     ['Processes', site.container ? p.workers + ' workers · Scheduler ' + (p.scheduler ? 'enabled' : 'disabled') : '']
   ].filter(([,v]) => v)
 })
@@ -440,6 +444,8 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <dl :class="{ retirementFacts: retiring }"><div v-for="[k,v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></div></dl>
       <PhpReview v-if="php" :facts="php" />
       <FolderNotes :notes="placed.warnings" />
+      <p v-if="review.interrupts" class="caution">{{ interruption }}</p>
+      <p v-if="promotion && site.wp">{{ wordpressPromotion }}</p>
       <p v-if="promotion && site.container">Production keeps its settings. Matching names may have different values. Staging-only settings could be required by this release.</p>
       <p v-if="copied?.note">{{ copied.note }}</p>
       <p v-if="copied?.refusal" class="red" role="alert">{{ copied.refusal }} <code v-if="copied.path">{{ copied.path }}</code></p>
