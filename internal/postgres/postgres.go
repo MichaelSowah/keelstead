@@ -230,6 +230,14 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 	if _, err = sql(ctx, name, "postgres", "", q); err != nil {
 		return errors.Join(errors.New("cannot grant application access"), err)
 	}
+	if d.Owns {
+		// It acts as the owner from the moment it connects, as an added migration
+		// user does. So every table belongs to the owner, who can copy it.
+		q = fmt.Sprintf("BEGIN;\nGRANT %s TO %s WITH INHERIT FALSE, SET TRUE;\nALTER ROLE %[2]s IN DATABASE %[3]s SET role=%[1]s;\nCOMMIT;", quoted(ddl), quoted(app), quoted(name))
+		if _, err = sql(ctx, "postgres", "postgres", "", q); err != nil {
+			return errors.Join(errors.New("cannot grant application access"), err)
+		}
+	}
 	for i := 0; i < 5; i++ {
 		if err = Check(ctx, d, appPassword, ddlPassword); err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			return err
@@ -270,7 +278,7 @@ func Check(ctx context.Context, d site.Database, appPassword, ddlPassword string
 	}
 	for migration, pw := range map[bool]string{false: appPassword, true: ddlPassword} {
 		expected := "f"
-		if migration {
+		if migration || d.Owns {
 			expected = "t"
 		}
 		out, err := sql(ctx, d.Physical(), d.Role(migration), pw, "SELECT has_schema_privilege('public','CREATE');")
@@ -296,6 +304,9 @@ func Disable(ctx context.Context, d site.Database) error {
 	q.WriteString("BEGIN;\n")
 	for _, name := range names {
 		q.WriteString("ALTER ROLE " + quoted(name) + " NOLOGIN;\n")
+	}
+	if d.Owns {
+		fmt.Fprintf(&q, "REVOKE %s FROM %s;\nALTER ROLE %[2]s IN DATABASE %[3]s RESET role;\n", quoted(d.Role(true)), quoted(d.Role(false)), quoted(d.Physical()))
 	}
 	q.WriteString("REVOKE CONNECT ON DATABASE " + quoted(d.Physical()) + " FROM " + quoted(d.Role(false)) + ";\nCOMMIT;")
 	if _, err = sql(ctx, "postgres", "postgres", "", q.String()); err == nil {

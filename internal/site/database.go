@@ -22,6 +22,10 @@ type Database struct {
 	Real            string `json:",omitzero"`
 	Owner           string `json:",omitzero"`
 	App             string `json:",omitzero"`
+	// Owns gives the login of the site itself the rights of the owner in this
+	// database. A finished image makes its own tables at its start. Every other
+	// site changes them only in a migration.
+	Owns bool `json:",omitzero"`
 }
 
 const (

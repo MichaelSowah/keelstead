@@ -226,3 +226,21 @@ func TestCopiesOfADockerSite(t *testing.T) {
 		}
 	}
 }
+
+// Only a new Docker site makes its own tables. The right follows from its
+// record, so every check of the database server knows it.
+func TestDatabaseOfADockerSite(t *testing.T) {
+	s, _, old := setupFixture(t, 39)
+	key := hostKey(t, s)
+	for domain, managed := range map[string]bool{"new.test": true, "old.test": false} {
+		item := dockerSite(t, s, old.ServerID, domain, managed)
+		d, err := s.PlanDatabase(item, "app", key)
+		workerCheck(t, err)
+		item.Database = d
+		workerCheck(t, s.FinishDatabase(item))
+		workerCheck(t, s.SaveFolders(item, []SiteFolder{{Folder: keptPaths("/data")[0]}}))
+		if got := reload(t, s, domain).Database; d.Owns != managed || got.Owns != managed {
+			t.Fatal(domain, d.Owns, got.Owns)
+		}
+	}
+}
