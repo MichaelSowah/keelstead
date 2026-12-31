@@ -171,8 +171,8 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 | **[v0.5.2 · Static](milestones/v0.5.2.md)** · Released | Add site, ZIP upload of the finished build, **Set up CI**, domains, routing, files, protection, logs and cache | Publish directory, index file and single-page fallback. No database, workers or restart. |
 | **[v0.6.1 · Python](milestones/v0.6.1.md)** · Released | Everything in Node.js | New site type. ASGI and WSGI servers, dependencies and versions. |
 | **[v0.6.2 · Go](milestones/v0.6.2-plan.md)** · Released with v0.6.1 | Everything in Node.js | A finished program or image from CI or your computer, with its start command. |
-| **v0.7.1 · WordPress** | All of PHP, including MySQL | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
-| **v0.7.2 · Docker and reverse proxy** | All container features for Docker. Domains, routing, protection and logs for a proxy. | Edit the image for Docker. Edit the upstream, pinned address and health path for a proxy. |
+| **v0.7.1 · WordPress** · [Plan proposed](milestones/v0.7.1-plan.md) | All of PHP, including MySQL | New site type. Setup with title, administrator and Multisite. Its own settings. `wp-cron` through cron jobs. Core, theme and plugin updates through staging. |
+| **v0.7.2 · Docker and reverse proxy** · [Plan proposed](milestones/v0.7.2-plan.md) | All container features for Docker. Domains, routing, protection and logs for a proxy. | Edit the image for Docker. Edit the upstream, pinned address and health path for a proxy. |
 
 ## v0.8 to v1.x · Beyond one site
 
