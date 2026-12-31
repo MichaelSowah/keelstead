@@ -19,6 +19,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
 
@@ -77,7 +78,7 @@ func (f *folderDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(data, &body); err != nil {
 			f.Error(err)
 		}
-		if body.WorkingDir != "" || len(body.Env) != 0 || body.HostConfig.NetworkMode != "none" || len(body.HostConfig.Mounts) != 0 || len(body.HostConfig.Binds) != 0 || len(body.HostConfig.PortBindings) != 0 || !body.HostConfig.ReadonlyRootfs {
+		if body.WorkingDir != "" || len(body.Env) != 0 || body.HostConfig.NetworkMode != "none" || slices.ContainsFunc(body.HostConfig.Mounts, func(m mount.Mount) bool { return m.Type != mount.TypeTmpfs || m.Source != "" }) || len(body.HostConfig.Binds) != 0 || len(body.HostConfig.PortBindings) != 0 || !body.HostConfig.ReadonlyRootfs {
 			f.Errorf("check container can hide a missing folder or reach the host: %s", data)
 		}
 		id := "check-" + string(rune('a'+len(f.created)))

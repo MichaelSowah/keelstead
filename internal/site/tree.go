@@ -183,6 +183,8 @@ const (
 	FoldersFile    FoldersError = "writable_file"
 	FoldersUsed    FoldersError = "writable_used"
 	FoldersUnsafe  FoldersError = "writable_unsafe"
+	// FoldersImage is for a path that a finished image has as a link or a file.
+	FoldersImage FoldersError = "writable_image"
 	// FoldersConflict is for a version of another site, such as staging.
 	FoldersConflict FoldersError = "writable_conflict"
 	// FoldersWaiting is the same for a new list while such a version waits.
@@ -230,6 +232,8 @@ func (e FoldersError) Error() string {
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
 	case FoldersFile:
 		return "the project has a file or a link at this path, not a folder"
+	case FoldersImage:
+		return "the image has a link or a file at this path or on the way to it; choose the real folder"
 	case FoldersUsed:
 		return "a version that can still start, a container or the list of writable folders needs this folder"
 	case FoldersUnsafe:

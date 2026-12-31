@@ -27,22 +27,31 @@ func TestImageIdentity(t *testing.T) {
 	res.ID = strings.TrimPrefix(digest, "@")
 	res.Os = "linux"
 	res.RepoDigests = []string{"team/demo" + digest}
-	if err := verifyImage(image, res); err != nil {
+	if err := verifyImage(image, res, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{"docker.io/other/demo" + digest, image[:len(image)-1] + "b"} {
-		if verifyImage(invalid, res) == nil {
+		if verifyImage(invalid, res, nil) == nil {
 			t.Fatal("accepted incorrect repository digest")
 		}
 	}
 	res.Architecture = "unknown"
-	if verifyImage(image, res) == nil {
+	if verifyImage(image, res, nil) == nil {
 		t.Fatal("accepted wrong architecture")
 	}
 	res.Architecture = target.Architecture
 	res.Config.Volumes = map[string]struct{}{"/data": {}}
-	if verifyImage(image, res) == nil {
+	if verifyImage(image, res, nil) == nil {
 		t.Fatal("allowed an anonymous volume")
+	}
+	kept := &keeps{folders: []site.Folder{{Path: "/data", Kept: true}}}
+	if err := verifyImage(image, res, kept); err != nil {
+		t.Fatal(err)
+	}
+	res.Config.Volumes["/data/x"] = struct{}{}
+	var wrong site.VolumeError
+	if err := verifyImage(image, res, kept); !errors.As(err, &wrong) || wrong.Path != "/data/x" {
+		t.Fatal(err)
 	}
 }
 

@@ -5,7 +5,6 @@ package site
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -105,19 +104,20 @@ func TestSavedContentsOfAnImage(t *testing.T) {
 	}
 }
 
-func TestUncoveredVolumes(t *testing.T) {
+func TestTakesVolumes(t *testing.T) {
 	list := []Folder{{Path: "/data", Kept: true}, {Path: "/home/node", Kept: true}}
-	for name, want := range map[string]string{"/data": "", "/data/x": "", "/home/node/.n8n": "", "/uploads": "", "/database": "/database", "/home": "/home", "/data/": "", "/data/../etc": "/etc", "data": "data"} {
-		if got := Uncovered([]string{"/data", name}, list); got != want {
-			t.Errorf("%q: %q", name, got)
+	for name, want := range map[string]error{
+		"/data": nil, "/data/": nil, "/uploads": nil,
+		"/data/x": VolumeError{"/data/x", "/data"}, "/home/node/.n8n": VolumeError{"/home/node/.n8n", "/home/node"},
+		"/database": VolumeError{Path: "/database"}, "/home": VolumeError{Path: "/home"},
+		"/data/../etc": VolumeUnknown, "/etc": VolumeUnknown, "data": VolumeUnknown, "/a\nb": VolumeUnknown, "": VolumeUnknown,
+	} {
+		if err := TakesVolumes([]string{"/data", name}, list, true); err != want {
+			t.Errorf("%q: %v", name, err)
 		}
 	}
-	if Uncovered([]string{"/z", "/a"}, nil) != "/a" || Uncovered(nil, nil) != "" {
-		t.Fatal("not the first one")
-	}
-	var bad VolumeError
-	if err := Volume("/srv/x"); !errors.As(err, &bad) || bad.Path != "/srv/x" || Volume("/etc") != VolumeUnknown || Volume("/a\nb") != VolumeUnknown {
-		t.Fatal(bad)
+	if TakesVolumes([]string{"/z", "/a"}, nil, false) != (VolumeError{Path: "/a"}) || TakesVolumes(nil, nil, false) != nil || TakesVolumes([]string{"/uploads"}, nil, false) != VolumeUnknown {
+		t.Fatal("not the first one, or a volume at /uploads")
 	}
 }
 

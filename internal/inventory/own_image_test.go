@@ -185,7 +185,9 @@ func TestDockerBeforeSchema39(t *testing.T) {
 		"setup": func() error {
 			return s.RegisterSetup(old.ServerID, site.Spec{Type: "docker", Domain: "b.test", Health: "/", Port: 80}, plannedSetup(uuid.NewString()))
 		},
-		"restore": func() error { return s.importClients(item, site.Site{Spec: item.Spec, OwnImage: site.OwnImage{Managed: true}}) },
+		"restore": func() error {
+			return s.importClients(item, site.Site{Spec: item.Spec, OwnImage: site.OwnImage{Managed: true}})
+		},
 	} {
 		if err := do(); !errors.Is(err, site.ImageUpgrade) || !strings.Contains(err.Error(), "--to=39 first") {
 			t.Error(name, err)

@@ -110,37 +110,51 @@ func KnownFolders(list []Folder, root string) error {
 	return FoldersFit(list, root)
 }
 
-// Uncovered returns the first folder an image declares for data that is not in
-// one of these. Docker would make a volume for it that nobody knows about.
-func Uncovered(declared []string, list []Folder) string {
+// VolumeError refuses an image that keeps data in a folder nobody named. Path
+// comes from the image. Inside is the kept folder that has it, if there is one:
+// Docker would still make a hidden volume for it, whose data no backup has.
+type VolumeError struct{ Path, Inside string }
+
+func (e VolumeError) Error() string {
+	if e.Inside != "" {
+		return "this image keeps data in " + e.Path + " and mounts it apart from " + e.Inside + "; name exactly this folder"
+	}
+	return "this image keeps data in " + e.Path + "; add it as a kept folder"
+}
+
+// Code is the refusal for the dashboard, which shows Path with it.
+func (e VolumeError) Code() string {
+	if e.Inside != "" {
+		return "volume_inside"
+	}
+	return "volume_missing"
+}
+
+// VolumeUnknown is VolumeError for a folder that can never be a kept one.
+const VolumeUnknown FoldersError = "volume_system"
+
+// TakesVolumes checks the folders that an image declares for data against the
+// kept ones. Uploads says that the site has a folder at /uploads.
+func TakesVolumes(declared []string, list []Folder, uploads bool) error {
 	declared = slices.Clone(declared)
 	slices.Sort(declared)
 	for _, name := range declared {
 		name = path.Clean(name) // As Docker does, so that /data/ is /data.
-		if name != "/uploads" && !slices.ContainsFunc(list, func(f Folder) bool { return inside(name, f.Path) }) {
-			return name
+		if name == "/uploads" && uploads || slices.ContainsFunc(list, func(f Folder) bool { return f.Path == name }) {
+			continue
 		}
+		if !validKeptPath(name) {
+			return VolumeUnknown
+		}
+		e := VolumeError{Path: name}
+		for _, f := range list {
+			if inside(name, f.Path) {
+				e.Inside = f.Path
+			}
+		}
+		return e
 	}
-	return ""
-}
-
-// VolumeError refuses an image that keeps data in a folder nobody named. Path
-// comes from the image.
-type VolumeError struct{ Path string }
-
-func (e VolumeError) Error() string {
-	return "this image keeps data in " + e.Path + "; add it as a kept folder"
-}
-
-// VolumeUnknown is VolumeError for a folder whose name cannot be a kept one.
-const VolumeUnknown FoldersError = "writable_volume"
-
-// Volume is the refusal for a folder that Uncovered returned.
-func Volume(name string) error {
-	if !validKeptPath(name) {
-		return VolumeUnknown
-	}
-	return VolumeError{name}
+	return nil
 }
 
 var readOnlyPath = regexp.MustCompile(`(?i)(?:read-only file system|EROFS)[^\n/]{0,120}(/[A-Za-z0-9_./-]{1,200})|(/[A-Za-z0-9_./-]{1,200})['":,) ]{0,8}(?:is )?[^\n/]{0,40}(?:read-only file system|EROFS)`)
