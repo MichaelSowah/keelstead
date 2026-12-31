@@ -1,3 +1,7 @@
+import {checkUpstream,proxyInfo,changeProxy} from './proxy.js'
+import {proxyProblem} from '../dashboard/proxy.js'
+import {describeImage,dockerSettings,setPaths} from './docker.js'
+import {addressChange,english} from '../dashboard/wordpress.js'
 import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
 import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
@@ -13,6 +17,7 @@ import {runtimeError} from '../dashboard/runtime.js'
 import { sampleDatabase, applySaved } from './databases.js'
 import { reactive, watch } from 'vue'
 import {
+  submissionDraft,
   namedDatabase,
   isLaravel,
   isWordPress,
@@ -49,7 +54,7 @@ function buildSite(f) {
   }
   a.sourceKind = f.source
   if(f.type===1) a.programRuntime=true
-  if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
+  if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
     a.initialSource = {
       type:f.type, source:f.source, repository:f.repository, branch:f.branch, projectFolder:f.projectFolder,
       ...(programFor(f.type) && {startCommand:f.startCommand, pack:f.checked.pack}),
@@ -62,21 +67,29 @@ function buildSite(f) {
   }
   a.version = a.releases[0].version = f.type===1 && f.source==='files' ? selectedProgram(f.startCommand,f.checked)?.version || '' : f.version
   a.settings.Source = sourceName(f)
+  if(f.type===3) a.docker=dockerSettings(a,f)
   a.repo.Repository = a.settings.Source
   a.repo.Branch = f.source === 'git' ? f.branch : '—'
   a.repo['Build method'] = sources[f.source]
   if (isWordPress(f))
     a.wp = {
-      Title: f.wpTitle,
-      Administrator: f.wpAdmin,
-      Email: f.wpEmail,
+      project: f.source!=='wordpress',
+      mode: f.wpMode, language:f.wpLanguage,
+      Title: f.source==='wordpress'?f.wpTitle:'—',
+      Administrator: f.source==='wordpress'?f.wpAdmin:'—',
+      Email: f.source==='wordpress'?f.wpEmail:'—',
       Multisite: f.multi ? 'Enabled' : 'Disabled'
     }
   if (a.php) {
     a.runtime = f.engine
     a.settings['Build preset'] = f.preset
   }
-  if (f.type === 4) a.settings.Upstream = new URL(f.upstream).origin
+  if (f.type === 4) {
+    a.preserve=f.preserve
+    a.proxy=proxyInfo(new URL(f.upstream).origin,f.health,f.follow)
+    changeProxy(a,{})
+    a.releases[0].proxy={...a.proxy}
+  }
   else a.settings['Root directory'] = f.root
   if (f.type === 2) {
     a.staticConfig=staticVersion(f,f.checked)
@@ -119,19 +132,6 @@ function buildSite(f) {
 const secret = (name) => ({ name, value: null, secret: true, hidden: false, pending: false })
 
 export function walkthrough({ s, validDomain, exists, confirm, go, route, job, activate, makeBackup }) {
-  // Exposing a local service is a separate decision from normal site publication.
-  function localService(a, origin = a.settings.Upstream) {
-    return a.type === 4 && /^(127\.|localhost$|\[::1\]$)/.test(new URL(origin).hostname)
-  }
-  function expose(a, origin, proceed, domain = a.name) {
-    confirm(
-      'Publish local service?',
-      'Anyone visiting ' + domain + ' will reach this service on your server.',
-      'Put online',
-      proceed,
-      { facts: [['Destination', origin]], match: domain }
-    )
-  }
   function resolve(page, id) {
     flow.variable = null
     if (page !== 'new' && page !== 'configure') {
@@ -143,6 +143,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (page === 'new') return page
     if (page === 'configure') return flow.form.type == null ? 'new' : page
     if (page === 'progress' && flow.run) return page
+    if (['packages','wp-update'].includes(page) && flow.target?.ops?.wordpress) return page
     if (page === 'visit' && flow.target) return page
     if (page === 'update' && flow.target && flow.plan?.a === flow.target) return page
     return ''
@@ -188,16 +189,23 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       (name) => exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
     )
   }
-  function submit({password,prepared}={}) {
-    if(password==='wrong')return flow.error='The password is not correct.'
-    const f = flow.form
-    if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
+  function submit({password,adminPassword,prepared,approvedAddress}={}) {
+    if(flow.form.source==='wordpress' && !(adminPassword?.length>=12))return flow.error='At least 12 characters.'
+    if(password==='wrong'||flow.form.type===4&&!password)return flow.error='The password is not correct.'
+    const f = submissionDraft(flow.form)
+    if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
     }
     flow.error = validateDraft(f, checkDomain)
     if (flow.error) return
     if(f.source==='image' && !s.access.allowed(f.image))return
+    if(f.type===4){
+      const answer=checkUpstream(f.upstream,f.health)
+      flow.error=proxyProblem(answer)
+      if(!flow.error && answer.address!==approvedAddress)flow.error='This site changed. Review your settings again.'
+      if(flow.error)return
+    }
     const a = buildSite(f)
     const db = a.db[0]
     if (db) {
@@ -233,8 +241,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       a.initialCommands=f.commandSet
       a.deployedSet=1
     }
+    if(f.source==='wordpress')steps.push(['Installing WordPress',f.wpTitle])
     commandSteps(steps,commands,true)
-    steps.push(['Checking the site', 'GET ' + (a.container ? f.health : a.settings.Upstream || '/')])
+    steps.push(['Checking the site', 'GET ' + (a.container || a.type===4 ? f.health : '/')])
     commandSteps(steps,commands)
     steps.push([
       f.private ? 'Opening your private preview' : 'Putting the site online',
@@ -247,8 +256,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       flow.expanded = {}
       run({ a, steps, commands, daily, creating: true })
     }
-    if (!a.privatePreview && localService(a)) expose(a, a.settings.Upstream, start)
-    else start()
+    start()
+    return true
   }
   function pending(a) {
     return flow.runs.find((r) => r.a.id === a.id && r.status !== 'done')
@@ -265,6 +274,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   }
 
   function update(a,release,working) {
+    if(a.sourceKind==='wordpress') {
+      if(a.ops?.wordpress?.changes.length)return a.ops.wordpress.review()
+      return go('Settings',a,'WordPress')
+    }
     setupOperations(a,s,exists)
     const existing = pending(a)
     if (existing) return progress(existing)
@@ -273,6 +286,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     flow.plan = {
       a,
       kind,
+      ...(a.type===3 && {kept:[...a.ops.docker.paths]}),
       active:current(a),serving:{},
       revision: a.rev,
       stopped: a.stopped,
@@ -320,7 +334,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     show('update', a.id)
   }
 
-  function deploy({password,prepared}={}) {
+  function deploy({password,prepared,approvedAddress}={}) {
     const p = flow.plan
     if(programFor(p.a.type) && p.project && p.project.form.startCommand!==p.a.project.startCommand && !password)
       return p.error='Confirm your password to change the start command.'
@@ -343,7 +357,13 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (a.php && flow.driverMissing && a.db.some((d) => d.engine === 'mysql-8.0')) return (p.error = driverMessage)
     if (pending(a)) return progress(pending(a))
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
-    if (kind === 'proxy' && upstreamError(source)) return (p.error = upstreamError(source))
+    if(kind==='proxy'){
+      if(!password)return p.error='The password is not correct.'
+      const answer=checkUpstream(source,p.serving.healthPath || a.proxy.health)
+      p.error=proxyProblem(answer)
+      if(!p.error && answer.address!==approvedAddress)p.error='This site changed. Review your settings again.'
+      if(p.error)return
+    }
     if (kind === 'files' && !/\.zip$/i.test(source)) return (p.error = 'Choose the new ZIP archive.')
     if (!source.trim()) return (p.error = 'Choose the source for this release.')
     if (a.rev !== p.revision || a.stopped !== p.stopped || a.retired)
@@ -362,8 +382,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       flow.plan = null
       run({ ...p, backup, steps })
     }
-    if (!a.privatePreview && source !== a.settings.Upstream && localService(a, source)) expose(a, source, start)
-    else start()
+    start()
   }
 
   function result(a, text, page = s.page, operation) {
@@ -435,7 +454,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
             Status: 'Enabled'
           })
       } else {
-        if (r.kind === 'proxy') a.settings.Upstream = new URL(r.source).origin
+        if(r.kept) {
+          setPaths(a.ops.docker,r.kept)
+          a.ops.docker.image=describeImage(r.source)
+        }
+        if(r.kind==='proxy')changeProxy(a,{upstream:new URL(r.source).origin,health:r.serving.healthPath || a.proxy.health})
         if (r.kind === 'files') a.settings.Bundle = r.source
         if (r.kind !== 'git') a.settings.Source = a.repo.Repository = r.source
         if(a.type===2 && r.project) {
@@ -499,12 +522,12 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function publish(a) {
     const revision = a.rev
     const temporary = a.name
-    const local = localService(a)
     function putOnline(domain) {
       if (!a.privatePreview || a.name !== temporary || a.rev !== revision || a.stopped || a.retired || pending(a))
         return result(a, 'The site changed. Review it again before publishing.')
       const error = checkDomain(domain)
       if (error) return result(a, error)
+      if(a.wp) makeBackup(a)
       a.name = domain
       a.domains[0] = { Domain: domain, ...certificate(74) }
       for (const schedule of s.schedules) {
@@ -520,13 +543,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     }
     confirm(
       'Put site online?',
+      (a.wp?addressChange+' ':'')+
       'Point your domain to this server. It will replace the temporary address and anyone can visit over HTTPS. Put online runs no commands.'+
       (a.ops?.commands&&a.deployedSet!==a.ops.commands.set?' The new commands run with the next deployment.':''),
-      local ? 'Review public access' : 'Put online',
-      ({ Domain }) => {
-        if (local) expose(a, a.settings.Upstream, () => putOnline(Domain), Domain)
-        else putOnline(Domain)
-      },
+      'Put online',
+      ({ Domain }) => putOnline(Domain),
       {
         facts: [
           ['Private preview', temporary],
@@ -632,7 +653,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (!combined)
       job(applying ? 'Restarted with saved variables' : 'Restart complete', a.name, 'Succeeded', 'restart')
   }
-  function visit(a) {
+  function visit(a,admin=false) {
+    flow.admin=admin
     show('visit', a.id)
   }
   const flow = reactive({
@@ -645,6 +667,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if (!s.services.find((v) => v.name === 'MySQL')?.on) return { available: false, reason: 'Stopped' }
       return { available: true }
     },
+    describeImage,checkUpstream,
+    wpLanguages:[english,{label:'Français',value:'fr_FR'},{label:'Deutsch',value:'de_DE'},{label:'Español',value:'es_ES'}],
     page: '',
     commands:{inspect},form: defaults(),
     expanded: {},

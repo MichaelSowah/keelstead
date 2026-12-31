@@ -1,4 +1,5 @@
 <script>
+import WordPressPanel from './WordPressPanel.vue'
 import CloudflareReview from './CloudflareReview.vue'
 import TrafficRestrictions from './TrafficRestrictions.vue'
 import TrafficRules from './TrafficRules.vue'
@@ -25,12 +26,14 @@ import { staticClosed, staticShort } from './staticSite.js'
 import PhpRuntimes from './PhpRuntimes.vue'
 import ReleaseSource from './ReleaseSource.vue'
 import StaticSettings from './StaticSettings.vue'
+import ProxyRuntime from './ProxyRuntime.vue'
+import DockerRuntime from './DockerRuntime.vue'
 import RuntimeSettings from './RuntimeSettings.vue'
 import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -59,6 +62,12 @@ export default {
   </div>
   <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
+  <WordPressPanel v-if="s.area==='site' && curr?.wp && s.page==='Settings'" id="wordpress" :key="curr.id"
+    :model="curr.ops?.wordpress" :info="curr.wp" :sample="!s.live"
+    @action="(...args)=>curr.ops.wordpress.action(...args)" @queue="curr.ops.wordpress.queue($event)"
+    @reset="curr.ops.wordpress.reset()" @open="curr.ops.wordpress.open($event)"
+    @stage="curr.ops.wordpress.stage()" @review="curr.ops.wordpress.review($event)"
+    @activate="(...args)=>curr.ops.wordpress.activate(...args)" @remove="curr.ops.wordpress.remove($event)"/>
   <DashboardPanel
     v-for="({ recs, title, p, t, off: closed }, i) in shownPanels"
     :key="s.area + s.sid + s.page + title"
@@ -101,6 +110,7 @@ export default {
       <UButton class="btn" variant="link" disabled>Edit release source</UButton> {{ staticClosed(curr) }}
     </div>
     <div v-else-if="title==='Build settings' && (curr.type===5 || curr.type===1 && curr.project)" class="pad">{{curr.project?'Upload files · ZIP':'Docker image'}}</div>
+    <div v-else-if="title==='Build settings' && curr.sourceKind==='wordpress'" class="pad">New WordPress</div>
     <ReleaseSource v-else-if="title==='Build settings'&&(curr.type===0||curr.type===6||curr.type===2&&curr.project)&&s.projects" :project="curr.project" :model="curr.ops?.source" :sample="!s.live" @edit="curr.ops.source.edit?.()" @save="s.projects.source(curr,$event)"/>
     <Domains v-else-if="p==='Domains' && curr.ops" :model="curr.ops.domains" :private-site="curr.privatePreview" :sample="!s.live"
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
@@ -160,34 +170,21 @@ export default {
       <p v-if="!s.captures.length">No manual snapshots yet. Set a schedule below or take a snapshot now.</p>
       <p v-for="cap in s.captures">Snapshot #{{ cap.id }} · {{ cap.time }} UTC · Completed</p>
     </div>
-    <div v-if="curr?.wp && p === 'Settings'" class="card pad bottom">
-      <div class="between">
-        <h2>WordPress</h2>
-        <UButton
-          variant="link"
-          color="neutral"
-          class="btn"
-          @click="edit('WordPress', curr.wp, Object.keys(curr.wp))"
-        >
-          Edit
-        </UButton>
-      </div>
-      <dl>
-        <div v-for="(value, key) in curr.wp">
-          <dt>{{ key }}</dt>
-          <dd>{{ value }}</dd>
-        </div>
-      </dl>
-    </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
-      <StaticSettings v-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
+      <ProxyRuntime v-if="title==='Runtime' && curr.type===4" :key="curr.id"
+        :info="curr.proxy || {upstream:curr.settings?.Upstream,address:curr.settings?.['Pinned address'],health:curr.settings?.['Health path']}"
+        :model="curr.ops?.proxy" :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.proxy.save($event)" @reset="curr.ops.proxy.reset()"/>
+      <StaticSettings v-else-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
         @edit="curr.ops.staticSettings.reset()" @save="curr.ops.staticSettings.save($event)"/>
-      <RuntimeSettings :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
+      <RuntimeSettings :stop-first="!!curr.ops?.docker?.stopFirst" :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
         :rows="s.runtime.rows(curr)" :free="s.runtime.free" :workers="curr.workers" :scheduler="curr.scheduler" :variables="!!(curr.restartRequired || curr.stored?.pending)" :php="curr.php || s.live && curr.type===0"
         :blocked="s.flow?.deploying(curr)?'Wait for the deployment to finish.':''"
-        :extra="recs.fields.filter(([k])=>!['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
-        v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)"/>
+        :extra="recs.fields.filter(([k])=>!(curr.type===3 && k==='Source') && !['HTTP port','Health path','Memory limit','Grace period','Engine'].includes(k))"
+        v-bind="curr.runtimeState||{}" @edit="curr.runtimeState={}" @save="s.runtime.save(curr,$event)">
+        <DockerRuntime v-if="curr.type===3" :source="curr.settings?.Source" :model="curr.ops?.docker" :sample="!s.live"
+          :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.docker.save($event)" @reset="curr.ops.docker.reset()"/>
+      </RuntimeSettings>
       <div v-else class="between">
         <h2>{{ recs.config }}</h2>
         <UButton
@@ -258,8 +255,8 @@ export default {
         </form>
       </template>
       <template v-else>
-        <p v-if="recs.tip && !(title==='Runtime' && (s.runtime||curr?.type===2))">{{ recs.tip }}</p>
-        <dl v-if="!(title==='Runtime' && (s.runtime||curr?.type===2))">
+        <p v-if="recs.tip && !(title==='Runtime' && (s.runtime||curr?.type===2||curr?.type===4))">{{ recs.tip }}</p>
+        <dl v-if="!(title==='Runtime' && (s.runtime||curr?.type===2||curr?.type===4))">
           <div v-for="[k, v] in recs.fields">
             <dt>
               {{ k }}
@@ -283,7 +280,7 @@ export default {
           <UButton variant="link" color="neutral" class="btn red" v-bind="off('retire')" :disabled="curr.privateRecovery || off('retire').disabled" @click="retire(curr)">Retire site</UButton>
         </div>
       </template>
-      <div v-if="s.live && title==='Runtime' && !s.runtime && curr.type!==2" class="taskRow taskGap">
+      <div v-if="s.live && title==='Runtime' && !s.runtime && ![2,4].includes(curr.type)" class="taskRow taskGap">
         <UButton class="primary" variant="link" disabled title="Not connected yet">Save and restart</UButton>
         <UButton class="btn" variant="link" disabled title="Not connected yet">Save for later</UButton>
         <small>Not connected yet</small>

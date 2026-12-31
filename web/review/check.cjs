@@ -195,7 +195,8 @@ const check = require('node:assert/strict')
             await tap('Build preset', 'combobox')
             await tap(preset, 'option')
             await role('Add ' + preset + ' site', 'heading').waitFor()
-            check(await role('Create a private MySQL database', 'checkbox').isEnabled())
+            check(await role('Create a private MySQL database', 'checkbox').isDisabled())
+            check(await role('Create a private MySQL database', 'checkbox').isChecked())
             check.equal(await p.getByRole('checkbox', { name: /PostgreSQL/ }).count(), 0)
             const multi = role('Enable multisite', 'checkbox')
             const wasChecked = await multi.isChecked()
@@ -210,7 +211,8 @@ const check = require('node:assert/strict')
         }
         if (name === 'Go') {
           check.equal(await p.getByLabel('Container port').inputValue(), '8081')
-          check.equal(await p.getByLabel('Health path').inputValue(), '/ping')
+          // A new type resets its health path. A preset change within PHP preserves it above.
+          check.equal(await p.getByLabel('Health path').inputValue(), '/health')
         }
         if (name === 'Static') {
           await tap('Upload files')
@@ -222,6 +224,7 @@ const check = require('node:assert/strict')
       await cards.filter({hasText: 'Reverse proxy'}).click()
       check.equal(await p.getByPlaceholder('shop.example.com').inputValue(), 'phone.example.test')
       await p.getByPlaceholder('https://origin.example.com').fill('https://origin.example.com')
+      await p.getByLabel('Your password',{exact:true}).fill('sample')
       await tap('Create site and put it online')
       await p.locator('.siteTitle').waitFor({ timeout: 10000 })
       await assertText('phone.example.test')

@@ -1,6 +1,6 @@
 <script setup>
 import { databaseNote, finishedNote } from './commands.js'
-defineProps({ commands: Array, approved: Boolean, backup: Boolean, database: String, listed: Boolean })
+defineProps({ docker:Boolean, commands: Array, approved: Boolean, backup: Boolean, database: String, listed: Boolean })
 defineEmits(['include', 'backup', 'review'])
 </script>
 <template>
@@ -25,7 +25,7 @@ defineEmits(['include', 'backup', 'review'])
     <small v-if="cmd.finished && cmd.include" role="status">{{ finishedNote(cmd.text, { choose: true }) }}</small>
     </template>
     <UCheckbox
-      label="Back up first"
+      :label="docker?'Back up the site before updating':'Back up first'"
       :disabled="commands.some((c) => c.migration && c.include)"
       :model-value="backup"
       @update:model-value="$emit('backup', $event)"

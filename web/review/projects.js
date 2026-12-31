@@ -5,7 +5,7 @@ import {directories} from './directory.js'
 import { reactive } from 'vue'
 import { pending } from './pending.js'
 import { line } from '../dashboard/commands.js'
-import { laravelFolders, ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
+import { wordpressFolders, laravelFolders, ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
 export const failures = [
   'php_unsupported',
   'extension_missing',
@@ -182,9 +182,15 @@ export function preparation(s, form, site, same = false) {
           Object.assign(m,answer)
           return
         }
-        const plain = /plain|docs/i.test(form.source === 'git' ? form.repository : form.file)
+        const source = form.source === 'git' ? form.repository : form.file
+        const wp = site?.wp?.project || ['WordPress','WooCommerce'].includes(form.preset) || /wordpress/i.test(source)
+        const plain = wp || /plain|docs/i.test(source)
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
+          ...(wp && {wpConfig:{
+            reads:['DB_HOST','DB_DATABASE','DB_USERNAME'],
+            hasPassword:/password/i.test(source)
+          }}),
           directories: directories(plain),
           id: crypto.randomUUID(),
           commit,
@@ -193,7 +199,7 @@ export function preparation(s, form, site, same = false) {
           bytes: 139250000,
           packages: 87,
           vendor,
-          migrations: ['2026_12_27_create_gift_cards.php'],
+          migrations: wp?[]:['2026_12_27_create_gift_cards.php'],
           starts: { folders: s.projects.warnings ? [] : [plain ? '.' : 'public'], levels: 8 },
           notices: {
             left_out: ['.git', 'node_modules', '.env'],
@@ -207,12 +213,12 @@ export function preparation(s, form, site, same = false) {
             )
           },
           suggestions: {
-            folders: plain ? [] : laravelFolders(),
+            folders: wp ? wordpressFolders() : plain ? [] : laravelFolders(),
             fileCommands: plain ? [] : [discover()],
-            preset: plain ? 'Generic PHP' : 'Laravel',
+            preset: wp ? 'WordPress' : plain ? 'Generic PHP' : 'Laravel',
             root: plain ? '.' : 'public',
             version: '8.5',
-            health: plain ? '/health' : '/up'
+            health: wp ? '/wp-login.php' : plain ? '/health' : '/up'
           }
         }
       }, 330)

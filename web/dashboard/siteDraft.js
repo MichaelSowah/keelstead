@@ -1,6 +1,7 @@
 import { programFor, reserved, packageGroups } from './programs.js'
 import { list } from './commands.js'
-import { writableRows } from './project.js'
+import {english} from './wordpress.js'
+import { writableRows, wordpressFolders } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
 import { nameProblem } from './database.js'
@@ -15,7 +16,7 @@ export const choices = [
   ['Reverse proxy', 4, 'Forward to an existing service'],
   ['Python', 6, 'ASGI or WSGI application']
 ]
-const readiness = { 1: 'go', 2: 'static', 5: 'node', 6: 'python' }
+const readiness = { 1: 'go', 2: 'static', 3: 'docker', 4: 'proxy', 5: 'node', 6: 'python' }
 export function unavailableNote(flow, type) {
   const key = readiness[type]
   return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
@@ -29,7 +30,7 @@ export function typeIntroduction(flow) {
     : new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(names)
   return 'Choose ' + ready + '. Unconnected site types are marked below.'
 }
-export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
+export const sources = { wordpress: 'New WordPress', git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
 export const databaseNames = [
   'DATABASE_URL',
   'DB_URL',
@@ -47,7 +48,7 @@ export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].i
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
 // The engine and name belong to sites whose database Keelstead creates.
-export const namedDatabase = f => [0,5,6].includes(f.type) || (f.type===1 && f.source==='files')
+export const namedDatabase = f => [0,3,5,6].includes(f.type) || (f.type===1 && f.source==='files')
 const choosesDatabase = (f) => namedDatabase(f) && f.database && !isWordPress(f)
 export function databaseNameProblem(f) {
   const name = choosesDatabase(f) ? f.databaseName.trim() : ''
@@ -92,9 +93,16 @@ export function valueError(name, value) {
 // A site whose files Keelstead checks and runs on its own image.
 export const fromFiles = (f) => ([0, 2, 6].includes(f.type) && ['git', 'files'].includes(f.source)) || ([1,5].includes(f.type) && f.source === 'files')
 
+// Keep the draft intact when switching back to a project. New WordPress
+// doesn't run the project's commands or accept its variable values.
+export function submissionDraft(form) {
+  return form.source==='wordpress' ? {...form,vars:[],commandSet:undefined} : form
+}
+
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.
 export function setupRequest(f, given) {
+  f=submissionDraft(f)
   if(f.type===2) return {
     type:'static', preparedId:given, folder:f.root, spa:f.spa,
     ...(f.private?{access:'private',address:f.previewAddress.split(':')[0]}:{access:'public',domain:f.domain}),
@@ -172,6 +180,8 @@ export function siteDraft(previewAddress) {
     scheduler: false,
     vars: [],
     spa: false,
+    wpMode: 'Standard',
+    wpLanguage: english.value,
     wpTitle: 'My site',
     wpAdmin: 'editor',
     wpEmail: '',
@@ -199,7 +209,7 @@ export function fillAgain(f, saved) {
 }
 
 export function sourceName(f) {
-  return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+  return { wordpress: sources.wordpress, git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 export function selectPreset(f, preset) {
@@ -208,7 +218,8 @@ export function selectPreset(f, preset) {
     f.keyMode = 'generate'
     f.keyValue = ''
   }
-  if (!f.customHealth) f.health = preset === 'Laravel' ? '/up' : '/health'
+  if (!f.customHealth) f.health = isWordPress(f) ? '/wp-login.php' : preset === 'Laravel' ? '/up' : '/health'
+  if (isWordPress(f) && fromFiles(f) && !f.customFolders) f.folders = wordpressFolders()
 }
 
 export function selectType(f, name, version) {
@@ -217,6 +228,7 @@ export function selectType(f, name, version) {
   if (f.choice !== name) {
     Object.assign(f, {
       choice: name,
+      multi: false,
       type,
       version: version || (type === 1 ? '' : types[type][3]),
       source: [1,5].includes(type) ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
@@ -228,10 +240,13 @@ export function selectType(f, name, version) {
     Object.assign(f,{customPreset:false,customRoot:false,customHealth:false,customCommands:false,customVersion:false,customFolders:false})
     delete f.commandSet
     delete f.savedFileCommands
+    if(type===4)Object.assign(f,{preserve:false,customPreserve:false,follow:false})
+    if(type===3) Object.assign(f,{kept:[],customKept:false,customPort:false,startCommand:'',customStart:false})
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
     if(programFor(type)) Object.assign(f,{startCommand:'',customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
+    if(type===4)f.health='/'
   }
   return true
 }
@@ -244,6 +259,7 @@ export function domainError(domain, validDomain, inUse) {
   return ''
 }
 export function validateDraft(f, checkDomain) {
+  f=submissionDraft(f)
   if (!f.private) {
     f.domain = f.domain.trim().toLowerCase()
     const error = checkDomain(f.domain)

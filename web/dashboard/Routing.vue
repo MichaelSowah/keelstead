@@ -69,7 +69,7 @@ const summary = computed(() => {
   return [
     a.name + ' · ' + (x.https ? 'HTTPS only' : 'HTTP + HTTPS'),
     n + ' ' + (n === 1 ? 'rule' : 'rules'),
-    (a.type === 2 ? 'Path proxies' : a.type === 4 ? 'Pinned origin' : 'Port ' + a.settings['HTTP port']) +
+    (a.type === 2 ? 'Path proxies' : a.type === 4 ? (a.proxy?.follow ? 'Follows DNS' : 'Pinned origin') : 'Port ' + a.settings['HTTP port']) +
       ' · ' +
       x.version,
     x.headers.length + ' custom · ' + (x.ip ? 'Real IP on' : 'Real IP off'),
@@ -110,16 +110,7 @@ const fields = computed(() => {
               'Use the default unless the upstream needs buffering.'
             ]
           ]),
-      ...(a.type === 4
-        ? []
-        : [
-            [
-              'preserve',
-              'Preserve original Host',
-              'toggle',
-              'Send the requested hostname to the application.'
-            ]
-          ])
+      ['preserve','Preserve original Host','toggle','Send the requested hostname to the application.']
     ],
     [
       ['ip', 'Send X-Real-IP', 'toggle', 'Pass the client address determined by Caddy.'],
@@ -237,7 +228,8 @@ function showAdvanced(tab = 'Caddyfile') {
     )
 }
 const ruleList = (i) => (i === 1 ? 'rules' : 'headers')
-const locked = (i, key) => i === 2 || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
+const notConnected = key => a.type===4 && key==='preserve' && !state.proxyHost
+const locked = (i, key) => notConnected(key) || (i === 2 && key!=='preserve') || key==='index'||(key==='cache'&&!state.cachePolicy) || (key==='errors'&&!state.errorLogs) || state.busy
 // A server lists its older versions without their documents.
 function send(e) {
   if (modal.value === 'Discard draft?') replace(active.value.data)
@@ -328,7 +320,7 @@ function replace(doc) {
                 </div>
                 <div class="rNote" v-if="i === 2">
                   <Icon name="lock" :size="15" />
-                  Comes with proxy sites
+                  Not connected yet
                 </div>
                 <div class="rNote" v-if="i === 3">
                   <Icon name="info" :size="15" />
@@ -346,7 +338,7 @@ function replace(doc) {
                   <div class="rField" v-for="[key, name, options, help] in fields[i]" :key="key">
                     <div>
                       <strong>{{ name }}</strong>
-                      <small>{{ help }}</small>
+                      <small>{{ notConnected(key)?'Not connected yet':help }}</small>
                     </div>
                     <div v-if="key === 'limit'" class="taskRow">
                       <UCheckbox

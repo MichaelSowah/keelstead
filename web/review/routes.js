@@ -15,7 +15,7 @@ export function initialise(a) {
     wait: 0,
     stream: 'Automatic',
     buffer: 'Automatic',
-    preserve: a.type !== 4,
+    preserve: a.type !== 4 || !!a.preserve,
     ip: true,
     forward: false,
     headers: [
@@ -50,7 +50,7 @@ export function initialise(a) {
 import { reactive } from 'vue'
 export function routes(site) {
   const r = reactive({
-    ...initialise(site),errorLogs:true,cachePolicy:true,
+    ...initialise(site),proxyHost:true,errorLogs:true,cachePolicy:true,
     save(doc, number) {
       if (r.error?.code === 'draft_changed') return
       if (number !== r.number || r.conflict) {

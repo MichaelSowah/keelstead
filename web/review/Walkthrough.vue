@@ -1,4 +1,6 @@
 <script setup>
+import WordPressPackages from '../dashboard/WordPressPackages.vue'
+import WordPressUpdate from '../dashboard/WordPressUpdate.vue'
 import { computed, ref, watch } from 'vue'
 import { useDashboard } from '../dashboard/context.js'
 import CommandResults from '../dashboard/CommandResults.vue'
@@ -14,6 +16,7 @@ const { s, go } = useDashboard()
 const flow = s.flow
 const r = computed(() => flow.run)
 const a = computed(() => flow.target)
+const wp = computed(()=>a.value?.ops?.wordpress)
 const sample = ref('')
 watch(
   () => flow.run,
@@ -140,6 +143,10 @@ function retry() {
         >
       </template>
     </div>
+    <WordPressPackages v-else-if="flow.page==='packages'" :model="wp" :group="wp.group" :version="a.wp.version" :php="a.version" :staging="!!(a.staging || a.stagingOf)"
+      @back="wp.back()" @search="wp.search($event)" @choose="wp.choose($event)" @upload="wp.upload($event)"/>
+    <WordPressUpdate v-else-if="flow.page==='wp-update'" :model="wp" :site="a"
+      @back="wp.back()" @apply="wp.action('apply')" @stage="wp.stage()" @remove="wp.remove($event)" @activate="(...args)=>wp.activate(...args)"/>
     <DeployUpdate v-else-if="flow.page === 'update'" :key="a.id">
       <template #password><ReviewPassword /></template>
     </DeployUpdate>
@@ -149,7 +156,7 @@ function retry() {
       >
       <div class="card flowVisit">
         <div class="row"><Icon :name="a.privatePreview ? 'lock-keyhole' : 'globe'" />{{ a.name }}</div>
-        <h1>{{ a.releases[0].title }}</h1>
+        <h1>{{ flow.admin ? 'wp-admin' : a.releases[0].title }}</h1>
         <p>{{ a.kind }} · r{{ a.rev }} · {{ a.privatePreview ? 'Private preview' : 'Online' }}</p>
         <small>Sample page for design review. No external site was opened.</small>
       </div>

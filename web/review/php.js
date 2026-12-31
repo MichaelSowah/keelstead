@@ -40,11 +40,11 @@ const allowed = [
 ].sort((a, b) => a.name.localeCompare(b.name))
 
 export function setupPhp(a, activate) {
-  if (!a.project || a.ops.php) return
+  if ((!a.project && a.sourceKind !== 'wordpress') || a.ops.php) return
   const m = reactive({
     rows: {
       threads: number(2, 1, 32),
-      scriptMemory: number(64, 32, 2048, 'MiB'),
+      scriptMemory: number(a.wp ? 128 : 64, 32, 2048, 'MiB'),
       executionTime: number(30, 1, 900, 's'),
       inputTime: number(60, 1, 900, 's'),
       inputVars: number(1000, 100, 100000),
