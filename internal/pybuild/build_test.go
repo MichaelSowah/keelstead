@@ -78,6 +78,11 @@ func TestLook(t *testing.T) {
 			Found{Framework: "FastAPI", Start: []string{"uvicorn", "app.main:api"}}},
 		"FastAPI in src": {map[string]string{"src/shop/main.py": "app = fastapi.FastAPI()\n", "FastAPI==": "", "uvicorn==": "uvicorn"},
 			Found{Framework: "FastAPI", Start: []string{"uvicorn", "shop.main:app"}, Path: "/app/src"}},
+		// Another package can bring the framework that the project does not use.
+		"Flask beside FastAPI": {map[string]string{"app.py": "app = Flask(__name__)\n", "FastAPI==": "", "uvicorn==": "uvicorn", "Flask==": "flask", "gunicorn==": "gunicorn"},
+			Found{Framework: "Flask", Start: []string{"gunicorn", "app:app"}}},
+		"FastAPI beside Flask": {map[string]string{"main.py": "app = FastAPI()\n", "FastAPI==": "", "uvicorn==": "uvicorn", "Flask==": "flask", "gunicorn==": "gunicorn"},
+			Found{Framework: "FastAPI", Start: []string{"uvicorn", "main:app"}}},
 		"FastAPI without a server": {map[string]string{"main.py": "app = FastAPI()\n", "FastAPI==": ""}, Found{Framework: "FastAPI"}},
 		"Flask":                    {map[string]string{"app.py": "app = Flask(__name__)\n", "Flask==": "flask", "gunicorn==": "gunicorn"}, Found{Framework: "Flask", Start: []string{"gunicorn", "app:app"}}},
 		"Flask with a factory": {map[string]string{"shop/__init__.py": "def create_app():\n    app = Flask(__name__)\n    return app\n", "Flask==": "flask", "gunicorn==": "gunicorn"},

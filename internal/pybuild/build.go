@@ -107,7 +107,7 @@ func (b *Build) Look() (f Found) {
 	case b.Has("manage.py") && b.packages["django"]:
 		f.Framework = "Django"
 		b.django(&f)
-	case b.packages["fastapi"]:
+	case b.packages["fastapi"] && !(b.packages["flask"] && b.onlyFlask()):
 		f.Framework = "FastAPI"
 		if module, name := b.application(fastAPI); module != "" && b.packages["uvicorn"] {
 			f.Start = []string{"uvicorn", module + ":" + name}
@@ -127,6 +127,16 @@ func (b *Build) Look() (f Found) {
 		}
 	}
 	return f
+}
+
+// onlyFlask decides for a project with both packages. Another package can bring
+// the one that the project does not use.
+func (b *Build) onlyFlask() bool {
+	if module, _ := b.application(fastAPI); module != "" {
+		return false
+	}
+	module, _ := b.application(flask)
+	return module != ""
 }
 
 var (

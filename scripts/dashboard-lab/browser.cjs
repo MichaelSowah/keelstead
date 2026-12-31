@@ -1154,9 +1154,10 @@ async function run(engine) {
     // Every PHP version that Keelstead brings, and the sites that run on it.
     const phpRow = version => p.locator('tr').filter({hasText:'PHP '+version})
     await phpRow('8.6').waitFor()
-    assert.equal(await p.locator('.taskTable tbody tr').count(),5)
+    assert.equal(await p.locator('.taskTable tbody tr').count(),8)
     for (const version of ['8.4','8.5','8.6']) assert.match(squash(await phpRow(version).innerText()),/Security fixes until December 2029/)
     for (const version of ['24','26']) assert.match(squash(await p.locator('tr').filter({hasText:'Node.js '+version}).innerText()),/Security fixes until April 2029.*Available/)
+    for (const version of ['3.13','3.14','3.15']) assert.match(squash(await p.locator('tr').filter({hasText:'Python '+version}).innerText()),/Security fixes until October 2030.*Available/)
     assert.equal(await p.getByText('Not connected yet').count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
