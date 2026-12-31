@@ -290,7 +290,7 @@ def watches(web, envs):
     assert status == 200 and [i['newAddress']['address'] for i in listed['items'] if i['domain'] == 'pinned.test'] == ['93.184.216.35:443'], listed
     ok('a pinned proxy only says so, and neither a private address nor a wrong certificate is taken')
     status, jobs = web.call('GET', 'environments/%s/activity' % envs['follows.test'])
-    assert status == 200 and [i['source'] for i in jobs['items'] if i['operation'] == 'proxy-address'] == ['server'], jobs
+    assert status == 200 and [i['source'] for i in jobs['items'] if i['operation'] == 'proxy-address'] == ['keelstead'], jobs
     # The operator takes it with the password, and goes back.
     change(web, envs['pinned.test'], address='93.184.216.35')
     assert page('pinned.test')['address'] == '93.184.216.35' and not settings(web, envs['pinned.test']).get('found')
