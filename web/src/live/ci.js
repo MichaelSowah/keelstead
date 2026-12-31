@@ -30,6 +30,11 @@ const previewOutput = ({ workflow }) => outputLine.test(workflow)
   ? { previewWorkflow: ([folder]) => workflow.replace(outputLine, (_, head, end) => head + folder + end) } : {}
 const preview = ({ workflow }) => packLines.test(workflow)
   ? { previewWorkflow: (paths) => workflow.replace(packLines, (_, head) => head + paths.map((name) => '    ' + name + '\n').join('')) } : {}
+// A Go program has its package too. Without other files the list keeps an empty line.
+const mainLine = /(\n  MAIN_PACKAGE: ')[^'\n]*('\n)/
+const previewProgram = ({ workflow }) => mainLine.test(workflow) && packLines.test(workflow)
+  ? { previewWorkflow: (paths, main) => workflow.replace(mainLine, (_, head, end) => head + main + end)
+    .replace(packLines, (_, head) => head + (paths.length ? paths : ['']).map((name) => '    ' + name + '\n').join('')) } : {}
 // A key from before the list has no name.
 const rows = (keys, site, manual) => keys.map((k) => ({ ...k, siteId: site.id, siteName: site.name, name: k.name || 'Key ' + k.fingerprint.slice(7, 15), manual: !!manual?.has(k.id) }))
 const lockOf = async (needs, signal) => {
@@ -77,10 +82,10 @@ export function siteCi({ s, c, curr, change, read }) {
     if (!open || models.get(id) !== open) return
     const { m, manual, site } = open
     // The same list stays the same object. The page would forget what was typed.
-    const forms = x.outputFolder !== undefined ? previewOutput : x.pack ? preview : () => ({})
+    const forms = x.outputFolder !== undefined ? previewOutput : x.mainPackage !== undefined ? previewProgram : x.pack ? preview : () => ({})
     const pack = JSON.stringify(m.pack) === JSON.stringify(x.pack) ? m.pack : x.pack
     Object.assign(m, {
-      previewWorkflow: undefined, ...forms(x), pack, outputFolder: x.outputFolder,
+      previewWorkflow: undefined, ...forms(x), pack, outputFolder: x.outputFolder, mainPackage: x.mainPackage, python: x.kind === 'files' && site.type === 6,
       kind: x.kind, host: x.host, port: x.port, values: x.values, workflow: x.workflow, workflowPath: x.workflowPath, workflowReason: x.workflowReason || '',
       environment: x.environment || '', repository: x.repository && { ...x.repository, ...forms(x.repository) }, branch: asText(x.branch), files: x.files || [], runCommands: x.runCommands, noBackup: x.noBackup || '',
       last: x.last ? pushView(x.last) : null, lastUse: x.lastUse || '', reason: x.reason || '', ssh: x.ssh || '',

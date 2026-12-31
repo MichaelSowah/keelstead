@@ -1,14 +1,15 @@
-// The version of PHP or Node.js of a site from files, and the images for them on
+// The version of PHP, Node.js or Python of a site from files, and the images for them on
 // the server.
 import { reactive, watch } from 'vue'
 import { request } from '../api'
-import { nodeImages, phpImages } from '../files'
+import { nodeImages, phpImages, pythonImages } from '../files'
 import { preparation } from './files.js'
+import { chosenVersion, languages } from './languages.js'
 import { refusal } from './refusals.js'
 import { deployAgain } from './sameFiles.js'
 import { sleep } from './updates.js'
 
-const program = (site) => site.type === 5 ? 'Node.js' : 'PHP'
+const program = (site) => languages[site.type]
 
 export function sitePhp({ s, c, curr, go, change }) {
   const p = s.projects
@@ -33,8 +34,8 @@ export function sitePhp({ s, c, curr, go, change }) {
     const before = dialogs.get(site.id)
     if (before && before.revision === site.rev && (!version || version === before.form.version) && !before.model.done) return (p.versionDialog = before)
     before?.model.close()
-    const form = reactive({ source: 'online', version: version || source.project.version })
-    const model = Object.assign(preparation(c, form, { id: site.id, input: (f) => ({ source: 'online', [site.type === 5 ? 'nodeVersion' : 'phpVersion']: f.version }), secret: p.secret }), { applying: false, applyError: '', done: '' })
+    const form = reactive({ source: 'online', type: site.type, version: version || source.project.version })
+    const model = Object.assign(preparation(c, form, { id: site.id, input: (f) => ({ source: 'online', ...chosenVersion(site.type, f.version) }), secret: p.secret }), { applying: false, applyError: '', done: '' })
     p.versionDialog = { a: site, revision: site.rev, versions: source.versions, form, model }
     dialogs.set(site.id, p.versionDialog)
   }
@@ -50,7 +51,7 @@ export function sitePhp({ s, c, curr, go, change }) {
     }
     if (stage) {
       p.versionDialog = null
-      return p.tryInStaging(site, { prepared, commit: model.result.commit, file: model.result.file, version: form.version, ...(a.type === 5 && { type: 5 }) })
+      return p.tryInStaging(site, { prepared, commit: model.result.commit, file: model.result.file, version: form.version, ...(a.type && { type: a.type }) })
     }
     await deployAgain({ c, change }, site, state, {
       prepared, label: 'Updated ' + program(a) + ' image', done: program(a) + ' ' + form.version + ' is online.', expired() { model.result = null }
@@ -84,14 +85,16 @@ export function sitePhp({ s, c, curr, go, change }) {
   }
   p.runtimes = list('phpVersion')
   p.nodeRuntimes = list('nodeVersion')
+  p.pythonRuntimes = list('pythonVersion')
+  const lists = [p.runtimes, p.nodeRuntimes, p.pythonRuntimes]
   watch(() => [curr.value?.id, curr.value?.ops?.source?.loading], ([id, loading]) => {
     if (!wanted || loading !== false || wanted.id !== id) return
     const { version } = wanted
     wanted = null
     p.version(curr.value, version)
   }, { flush: 'post' })
-  const rows = (x) => [[p.runtimes, () => phpImages(x.phpVersions), 'PHP'], [p.nodeRuntimes, () => nodeImages(x.nodeVersions), 'Node.js']]
-  const downloading = () => [p.runtimes, p.nodeRuntimes].some((m) => m.rows.some((r) => r.state === 'installing'))
+  const rows = (x) => [[p.runtimes, () => phpImages(x.phpVersions), 'PHP'], [p.nodeRuntimes, () => nodeImages(x.nodeVersions), 'Node.js'], [p.pythonRuntimes, () => pythonImages(x.pythonVersions), 'Python']]
+  const downloading = () => lists.some((m) => m.rows.some((r) => r.state === 'installing'))
   function show(x) {
     for (const [m, read, name] of rows(x)) try {
       Object.assign(m, { loading: false, error: '', rows: read() })

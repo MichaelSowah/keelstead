@@ -1,5 +1,5 @@
-// The files that are online once more, as a new version: on another image of PHP
-// or Node.js, or with another start command.
+// The files that are online once more, as a new version: on another image of
+// their language, or with another start command.
 import { request } from '../api'
 
 const checkAgain = 'The site or prepared files changed. Check the files again.'

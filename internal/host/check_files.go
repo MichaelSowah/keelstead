@@ -24,6 +24,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wheel"
 )
 
 // fileCost is about what an entry needs on the disk beside its bytes.
@@ -205,6 +206,7 @@ func (r *checkRun) reuse(ctx context.Context) error {
 	if keep {
 		if list.Installed {
 			v.Packages.State, v.Packages.Count = "installed", len(pythonPackages(list))
+			v.Packages.List, _ = wheel.List(func(name string) bool { return slices.Contains(names, name) })
 		} else if r.python() && list.HasFolder(site.PackagesFolder) {
 			v.Packages.State, v.Packages.Count = "sent", len(pythonPackages(list))
 		} else if slices.ContainsFunc(names, inVendor) {

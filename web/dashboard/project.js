@@ -188,7 +188,11 @@ export function fileRefusal(e = {}, type = e.type) {
   if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'
   if (e.code === 'package_list_missing') return 'There is no list of packages. Add uv.lock, pylock.toml or requirements.txt.'
   if (e.code === 'wheel_missing') return 'These packages have no finished file for this server:'
-  if (e.code === 'python_required') return 'This project needs Python ' + e.version + ' or newer.'
+  if (e.code === 'python_required') {
+    // The project writes a rule, such as >=3.15 or >=3.10,<3.13.
+    const [, least] = /^(?:>=\s*)?(\d+\.\d+)$/.exec(e.version) || []
+    return 'This project needs Python ' + (least ? least + ' or newer.' : e.version + '.')
+  }
   if (e.code === 'outside_pypi') return 'These packages do not come from PyPI:'
   if (e.code === 'module_missing') return 'The start command names a module that is not in the project.'
   if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')

@@ -6,7 +6,7 @@ import { validID, type Failure, type Job } from './api.ts'
 import { notes } from './update.ts'
 import { privateName } from './preview.ts'
 // @ts-ignore The dashboard's own words, in plain JavaScript.
-import { startErrors } from '../dashboard/project.js'
+import { startErrors, startErrorsFor } from '../dashboard/project.js'
 
 export const setupUpgrade = 'keelstead inventory upgrade --to=29'
 export const setupsReady = (inventorySchema: number) => inventorySchema >= 29
@@ -15,10 +15,12 @@ export const filesReady = (inventorySchema: number) => inventorySchema >= 33
 
 export const nodeReady = (inventorySchema: number) => inventorySchema >= 36
 export const staticReady = (inventorySchema: number) => inventorySchema >= 37
+// Python sites, and Go sites from files.
+export const typesReady = (inventorySchema: number) => inventorySchema >= 38
 
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
-  f.type === 5 ? ['image', 'files'].includes(f.source) : f.type === 2 ? ['git', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
+  [1, 5].includes(f.type) ? ['image', 'files'].includes(f.source) : f.type === 6 ? ['image', 'git', 'files'].includes(f.source) : f.type === 2 ? ['git', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
 
 const imageProblems: Record<string, string> = {
   image_not_found: 'The registry has no image with this name and tag. Check both.',
@@ -49,11 +51,13 @@ const problems: Record<string, string> = {
   folder_setting: 'A variable sets the same folder. Remove it or clear the folder.'
 }
 // Text for a refusal, or '' when a general message fits better.
-export function setupProblem(e: Failure) {
+// The type of the site gives the right example for a start command.
+export function setupProblem(e: Failure, type?: number) {
+  const starts: Record<string, string> = type === undefined ? startErrors : startErrorsFor(type)
   if (e.code === 'value_too_large') return (e.variable || 'A variable') + ' exceeds 16 KiB. Use the CLI for longer values.'
   if (e.variable && e.code === 'migration_target') return e.variable + ' connects the site to another database. Remove it, or turn off Run database migrations.'
   if (e.variable && e.code === 'managed_setting') return e.variable + ' is set by Keelstead. Remove it.'
-  if (e.variable && Object.hasOwn(startErrors, e.code)) return e.variable + ': ' + startErrors[e.code]
+  if (Object.hasOwn(starts, e.code) && (e.variable || type !== undefined)) return (e.variable ? e.variable + ': ' : '') + starts[e.code]
   if (e.variable && e.code === 'setting_conflict') return e.variable + ' is set twice. Keep one.'
   if (e.field === 'commandSet') return e.code === 'migration_target' ? 'A migration needs the database that Keelstead creates. Add it, or leave the migration out.' : 'Check each command and its time limit.'
   if (e.variable && e.code === 'invalid') return 'Check the value of ' + e.variable + '. It must be on one line.'

@@ -33,6 +33,10 @@ const heading = ref(null)
 const setup = s.setup
 const problem = ref('')
 const connected = computed(() => creates(flow.form))
+// What the form of a site from files begins with.
+const fromGit = () => ({ file: '', repository: '', branch: '', projectFolder: '', folders: [] })
+const fromZip = () => ({ file: '', folders: [] })
+const fileTypes = { 0: () => ({ ...fromGit(), version: '8.5' }), 1: fromZip, 2: () => ({ ...fromGit(), version: '' }), 5: fromZip, 6: fromGit }
 const flow = reactive({
   page: 'new',
   form: siteDraft(''),
@@ -56,6 +60,11 @@ const flow = reactive({
   nodeNote: computed(() => setup.nodeNote),
   staticReady: computed(() => setup.staticReady),
   staticNote: computed(() => setup.staticNote),
+  pythonReady: computed(() => setup.pythonReady),
+  pythonNote: computed(() => setup.pythonNote),
+  goReady: computed(() => setup.goReady),
+  goNote: computed(() => setup.goNote),
+  arch: computed(() => setup.arch),
   locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
@@ -63,9 +72,9 @@ const flow = reactive({
     if (!selectType(flow.form, name)) return
     const { type } = flow.form
     // The files of one type are of no use for another one.
-    if (type !== before || ![0, 2, 5].includes(type)) dropProject()
-    if ([0, 2, 5].includes(type) && !flow.project) {
-      Object.assign(flow.form, type === 2 ? { version: '', file: '', repository: '', branch: '', projectFolder: '', folders: [] } : type === 0 ? { version: '8.5', repository: '', branch: '', projectFolder: '', folders: [] } : { file: '', folders: [] })
+    if (type !== before || !fileTypes[type]) dropProject()
+    if (fileTypes[type] && !flow.project) {
+      Object.assign(flow.form, fileTypes[type]())
       flow.project = setup.project(flow.form)
     }
     show('configure')

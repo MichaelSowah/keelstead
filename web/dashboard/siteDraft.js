@@ -21,6 +21,8 @@ export function unavailableNote(flow, type) {
   return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
 }
 export function typeIntroduction(flow) {
+  const all = choices.every(([, type]) => !unavailableNote(flow, type))
+  if (all) return 'What would you like to host?'
   const names = choices.filter(([, type]) => type === 0 || (readiness[type] && !unavailableNote(flow, type)))
     .map(([name]) => name)
   const ready = names.length === 1 ? 'PHP to deploy from GitHub, a ZIP or a Docker image'

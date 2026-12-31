@@ -1,8 +1,9 @@
-// The start command of a Node.js site from files. Another one is a new version
+// The start command of a Node.js, Python or Go site from files. Another one is a new version
 // of the same files, so the server first looks for what it starts.
 import { reactive, watch } from 'vue'
 import { fileRefusal } from '../../dashboard/project.js'
 import { preparation } from './files.js'
+import { startsItself } from './languages.js'
 import { deployAgain } from './sameFiles.js'
 
 export function siteStart({ s, c, change, use }) {
@@ -13,7 +14,7 @@ export function siteStart({ s, c, change, use }) {
     open.clear()
   }, { flush: 'sync' })
   function create(site) {
-    if (site.type !== 5) return
+    if (!startsItself(site.type)) return
     // The check of a request whose answer was lost. The same request takes it again.
     let unsure
     const m = reactive({
@@ -25,12 +26,12 @@ export function siteStart({ s, c, change, use }) {
         let result = unsure?.command === startCommand && unsure.result
         unsure = undefined
         if (!result) {
-          const check = preparation(c, reactive({ source: 'online' }), { id: site.id, input: () => ({ source: 'online', startCommand }) })
+          const check = preparation(c, reactive({ source: 'online', type: site.type }), { id: site.id, input: () => ({ source: 'online', startCommand }) })
           open.add(check)
           await check.check()
           open.delete(check)
           if (s.login) return
-          if (!check.result) return Object.assign(m, { busy: false, error: fileRefusal(check.error || {}) })
+          if (!check.result) return Object.assign(m, { busy: false, error: fileRefusal(check.error || {}, site.type) })
           result = check.result
         }
         await deployAgain({ c, change }, { id: site.id, ...m.site }, m, {

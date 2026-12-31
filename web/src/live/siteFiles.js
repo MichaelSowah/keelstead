@@ -4,10 +4,11 @@ import { reactive } from 'vue'
 import { folderList, siteFiles } from '../files'
 import { fileMessages } from '../fileMessages'
 import { staticStep, upgradeNote } from '../siteMessages'
+import { selectedProgram } from '../../dashboard/programs.js'
 import { insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
 
-// Sites with PHP, with Node.js and static ones. The last write in no folder.
-const takesFiles = (site) => [0, 2, 5].includes(site.type)
+// All that are neither a finished image nor a proxy. Static ones write in no folder.
+const takesFiles = (site) => [0, 1, 2, 5, 6].includes(site.type)
 const here = (area) => ['site', 'update'].includes(area)
 
 // Its project is what the screens ask to tell a site from files from one that
@@ -34,8 +35,8 @@ export function siteSource({ change, use, read }) {
     try {
       const x = await read(site, 'source', 'files')
       if (!x) return
-      const { reason, upgrade, version, versions, newerImage, source, pushed } = siteFiles(x)
-      Object.assign(m, { loading: false, unread: false, note: upgrade ? upgradeNote(upgrade, staticStep) : fileMessages[reason] || '', versions, newerImage, pushed, project: reason ? undefined : { ...source, version } })
+      const { reason, upgrade, version, versions, newerImage, source, pushed, programs, groups } = siteFiles(x)
+      Object.assign(m, { loading: false, unread: false, note: upgrade ? upgradeNote(upgrade, staticStep) : fileMessages[reason] || '', versions, newerImage, pushed, project: reason ? undefined : { ...source, ...(site.type === 6 && { groups }), ...(programs && { programs }), version: programs ? selectedProgram(source.startCommand, { programs })?.version || '' : version } })
     } catch {
       // What is known about the site stays.
       Object.assign(m, { loading: false, unread: !m.project })

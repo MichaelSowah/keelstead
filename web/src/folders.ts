@@ -104,10 +104,10 @@ export function folderReview(p: FolderPlan, type: string, action: string, stagin
   const folder = action === 'rollback' ? p.targetFolder : p.folder
   const served = action === 'rollback' ? p.targetServed : p.served
   if (p.currentFolder === undefined || folder === undefined) return { facts, warnings }
-  // The image of a Node.js build has no folder to name. Its command starts in
+  // An image that starts a command has no folder to name. The command starts in
   // the project.
   const name = (at: string, files?: ServedFiles) =>
-    releaseFolder(at || (type === 'node' && (p.startChange || p.targetCode?.startCommand) ? '.' : ''), files, type)
+    releaseFolder(at || (['node', 'python', 'go'].includes(type) && (p.startChange || p.targetCode?.startCommand) ? '.' : ''), files, type)
   const next = name(folder, served)
   // Before the first version there is nothing to compare with.
   // The review names the public folder of a static site by itself.

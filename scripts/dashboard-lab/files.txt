@@ -29,6 +29,8 @@ type labCheck struct {
 	begun time.Time
 	// For a static site, which runs no program.
 	static bool
+	// For a site with finished programs.
+	built bool
 }
 
 var sent = struct {
@@ -118,6 +120,19 @@ func (h demoHost) ManagementCheckBegin(_ context.Context, id string, in manageme
 		if own != nil {
 			v.Command = cmp.Or(in.Start, own.start)
 		}
+	} else if in.Type == "python" || own != nil && own.python != "" {
+		if in.Python == "" && own != nil {
+			in.Python = own.python
+		}
+		v.Python, v.Command, c.in = cmp.Or(in.Python, "3.14"), in.Start, in
+		if own != nil {
+			v.Command = cmp.Or(in.Start, own.start)
+		}
+	} else if in.Type == "go" || own != nil && own.programs != nil {
+		v.PHP, v.Command, c.built = "", in.Start, true
+		if own != nil {
+			v.Command = cmp.Or(in.Start, own.start)
+		}
 	}
 	v.Migrations, v.Notices, v.Writable = []string{}, []management.CheckNotice{}, in.Writable
 	if v.Writable == nil {
@@ -179,6 +194,44 @@ func (c *labCheck) now() management.FileCheck {
 		v.Refusal = &management.CheckRefusal{Code: "package_access", Host: "repo.example.com"}
 	case strings.Contains(name, "helper"):
 		v.Refusal = &management.CheckRefusal{Code: "helper_missing", Command: "systemctl enable --now keelstead-archive.socket"}
+	case c.built && strings.Contains(name, "platform"):
+		v.Refusal = &management.CheckRefusal{Code: "wrong_platform", Program: "<b>api</b>", Platform: "macos", Command: "CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o api ./cmd/api"}
+	case c.built:
+		// Two programs. Only the second name says which version made it.
+		v.State, v.Files, v.Bytes = "ready", 17, 18210000
+		v.Directories, v.Notices = []string{".", "bin"}, []management.CheckNotice{}
+		v.Detected = &management.Detected{Root: ".", Health: "/", Commands: []management.CommandLine{}, Writable: []management.WritableFolder{}, Start: "./api"}
+		v.Programs = []management.Program{{Path: "api", Go: "1.27.5", Arch: "arm64", Main: "./cmd/api"}}
+		if strings.Contains(name, "two") {
+			v.Detected.Start = ""
+			v.Programs = append(v.Programs, management.Program{Path: "bin/web", Go: "1.25.1", Arch: "arm64", Main: "./cmd/web", Unsupported: "1.25"})
+		}
+		if own := fileSites.m[v.Site]; own != nil && v.Source == "online" {
+			v.Programs = own.programs
+		}
+		if program, _, _ := strings.Cut(strings.TrimPrefix(c.in.Start, "./"), " "); program != "" && !slices.ContainsFunc(v.Programs, func(p management.Program) bool { return p.Path == program }) {
+			v.State, v.Refusal = "failed", &management.CheckRefusal{Code: "start_missing", Entry: program}
+		}
+		v.Command = cmp.Or(c.in.Start, v.Command, v.Detected.Start)
+	case v.Python != "" && strings.Contains(name, "compile"):
+		v.Refusal = &management.CheckRefusal{Code: "wheel_missing", Found: 1, Packages: []management.BuildPackage{{Name: "psycopg2", Use: "psycopg2-binary"}}}
+	case v.Python != "" && strings.Contains(name, "poetry"):
+		v.Refusal = &management.CheckRefusal{Code: "package_list_missing", Command: "poetry export -f requirements.txt -o requirements.txt"}
+	case v.Python != "" && strings.Contains(c.in.Start, "gone"):
+		v.Refusal = &management.CheckRefusal{Code: "module_missing", Entry: "gone"}
+	case v.Python != "":
+		v.State, v.Files, v.Bytes, v.Command = "ready", 2610, 30912000, cmp.Or(c.in.Start, v.Command, "gunicorn mysite.wsgi --workers 2")
+		v.Packages = &management.Packages{State: "installed", Count: 48, List: "uv.lock"}
+		if v.Site != "" {
+			v.Packages.Changed = new(3)
+		}
+		v.Directories = []string{".", "mysite"}
+		v.Notices = []management.CheckNotice{{Code: "allowed_hosts", Items: []string{}, Total: 0}}
+		v.Detected = &management.Detected{Root: ".", Health: "/", Framework: "django", Start: "gunicorn mysite.wsgi --workers 2", Commands: []management.CommandLine{labCommand("python manage.py collectstatic --noinput", 5)},
+			Migration: new(labCommand("python manage.py migrate --noinput", 15)), Writable: []management.WritableFolder{management.NewFolder(site.Folder{Path: "media", Kept: true}, nil)}}
+		if len(c.in.Writable) == 0 {
+			v.Writable = v.Detected.Writable
+		}
 	case strings.Contains(name, "platform"):
 		v.Refusal = &management.CheckRefusal{Code: "wrong_platform", Found: 1, Packages: []management.BuildPackage{{Name: "@next/<b>swc</b>", Systems: []string{"macos"}}}}
 	case c.static && strings.Contains(name, "project"):
@@ -306,6 +359,9 @@ type labSite struct {
 	source   site.Source
 	php      string
 	node     string // Its version and command, for a build of Node.js.
+	python   string // The same for a Python project.
+	groups   []string
+	programs []management.Program // Those of a Go site.
 	start    string
 	still    labStill // Not nil for a static site.
 	begun    int64    // The version that its working copy began with.
@@ -324,7 +380,7 @@ type labSite struct {
 var fileSites = struct{ m map[string]*labSite }{m: map[string]*labSite{}}
 
 func newLabSite(c *labCheck, f management.Setup) *labSite {
-	s := &labSite{source: site.Source{Repository: c.Repository, Branch: c.Branch, Folder: c.Folder}, unused: []management.UnusedFolder{}}
+	s := &labSite{source: site.Source{Repository: c.Repository, Branch: c.Branch, Folder: c.Folder}, folders: []management.FolderRow{}, unused: []management.UnusedFolder{}, start: f.Start}
 	for _, w := range f.Writable {
 		s.folders = append(s.folders, labFolder(w))
 	}
@@ -340,7 +396,7 @@ func labFolder(w management.WritableFolder) management.FolderRow {
 }
 
 func (c *labCheck) code() *management.Code {
-	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP, Node: c.Node, Start: c.Command}
+	code := &management.Code{Files: strings.Repeat("7", 64), Origin: "zip", Name: c.File, PHP: c.PHP, Node: c.Node, Python: c.Python, Start: c.Command}
 	if c.Commit != nil {
 		code.Origin, code.Name, code.Revision = "github", c.Repository, c.Commit.ID
 	} else if c.Source == management.SourceWorking {
@@ -365,8 +421,11 @@ func labVersion(check string) string {
 func (s *labSite) add(c *labCheck, label string) {
 	code := c.code()
 	// Files that were checked without a command start with the one of the site.
-	code.Start = cmp.Or(c.in.Start, s.start, c.Command)
+	if code.Start = cmp.Or(c.in.Start, s.start, c.Command); c.Site == "" {
+		code.Start = cmp.Or(s.start, code.Start) // The form of a new site says it.
+	}
 	s.php, s.node, s.start, s.commit = c.PHP, c.Node, code.Start, code.Revision
+	s.python, s.programs = c.Python, c.Programs
 	for i := range s.releases {
 		s.releases[i].Live, s.releases[i].Kept = false, new(i == len(s.releases)-1)
 	}
@@ -767,12 +826,35 @@ func labNodes() []management.PHPImage {
 	}
 	return out
 }
+func labPythons() []management.PHPImage {
+	sent.Lock()
+	defer sent.Unlock()
+	out := []management.PHPImage{}
+	for _, v := range []string{"3.13", "3.14", "3.15"} {
+		i := management.PHPImage{Python: v, State: "available", SupportUntil: "2030-10-31T00:00:00Z", Sites: []management.PHPSite{}}
+		for id, s := range fileSites.m {
+			if s.python == v {
+				i.Sites = append(i.Sites, management.PHPSite{ID: id, Domain: created[id].Domain})
+			}
+		}
+		if at, ok := sent.images[v]; len(i.Sites) > 0 || ok && time.Since(at) > 2*time.Second {
+			i.State, i.Version, i.ImageDate = "installed", v+".1", "2026-12-31"
+		} else if ok {
+			i.State = "installing"
+		}
+		out = append(out, i)
+	}
+	return out
+}
 func (h demoHost) ManagementPHPInstall(_ context.Context, version string) (management.PHPImage, error) {
 	sent.Lock()
 	sent.images[version] = time.Now()
 	sent.Unlock()
 	if management.NodeVersion(version) {
 		return management.PHPImage{Node: version, State: "installing", Sites: []management.PHPSite{}}, nil
+	}
+	if management.PythonVersion(version) {
+		return management.PHPImage{Python: version, State: "installing", Sites: []management.PHPSite{}}, nil
 	}
 	return management.PHPImage{PHP: version, State: "installing", Sites: []management.PHPSite{}}, nil
 }
@@ -788,6 +870,12 @@ func (h demoHost) ManagementFiles(_ context.Context, id string) (management.Site
 		out.Source, out.Version = s.source, s.php
 		if s.node != "" {
 			out.PHP, out.Node, out.NodeVersion, out.Start = []string{}, []string{"24", "26"}, s.node, s.start
+		}
+		if s.python != "" {
+			out.PHP, out.Python, out.PythonVersion, out.Start = []string{}, []string{"3.13", "3.14", "3.15"}, s.python, s.start
+		}
+		if s.programs != nil {
+			out.PHP, out.Programs, out.Start = []string{}, s.programs, s.start
 		}
 		if s.php == "8.5" {
 			out.Newer = &management.NewerImage{From: "8.5.9", To: "8.5.10"}

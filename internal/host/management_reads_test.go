@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -958,7 +959,7 @@ func TestManagementServerSettings(t *testing.T) {
 	l, o, _ := sandbox(t)
 	_, err := initFirst(l, o)
 	must(t, err)
-	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 {
+	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 || got.Arch != runtime.GOARCH {
 		t.Fatalf("%+v", got)
 	}
 	// A downloaded export, refused until its checksum is confirmed.

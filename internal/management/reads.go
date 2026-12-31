@@ -423,6 +423,8 @@ type ServerSettings struct {
 	InventorySchema int    `json:"inventorySchema"`
 	QueueSchema     int    `json:"queueSchema"`
 	Recovery        string `json:"recovery"`
+	// Arch is what a program for this server is built for: amd64 or arm64.
+	Arch string `json:"arch,omitempty"`
 }
 
 // AuditList is the newest audit events, newest first: recorded events from

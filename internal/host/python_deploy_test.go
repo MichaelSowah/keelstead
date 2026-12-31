@@ -178,7 +178,7 @@ func TestPythonSettings(t *testing.T) {
 	must(t, err)
 	at := slices.IndexFunc(all, func(o checkFile) bool { return o.rec.View.ID == c.ID })
 	list, err := tree.Read(x.host.treeRoot(), all[at].rec.Files)
-	if must(t, err); len(x.asked) != asked || !list.HasFolder("data") || !list.Installed || len(pythonPackages(list)) != 2 || c.Packages.State != "installed" || c.Packages.Count != 2 {
+	if must(t, err); len(x.asked) != asked || !list.HasFolder("data") || !list.Installed || len(pythonPackages(list)) != 2 || c.Packages.State != "installed" || c.Packages.Count != 2 || c.Packages.List != "requirements.txt" {
 		t.Fatalf("%+v %+v", c.Packages, list)
 	}
 	// Another version.

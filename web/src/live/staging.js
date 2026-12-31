@@ -2,6 +2,7 @@
 // Creating the copy takes several changes, so this tab remembers what is meant
 // until the copy has it.
 import { asText, programOf } from '../files'
+import { versionKeys } from './languages.js'
 import { keepCheck, leftCheck } from './leftChecks'
 
 const slot = (id) => 'staging-' + id
@@ -14,7 +15,7 @@ export function chosenImage(id) {
   return /^sha256:[a-f0-9]{64}$/.test(image) ? image : ''
 }
 export const chooseFiles = (id, { prepared, commit, file, version, type, folder, spa }) =>
-  keepCheck(slot(id), { check: prepared, form: { name: [commit?.shortId || file, programOf(type === 2 ? {} : type === 5 ? { nodeVersion: version } : { phpVersion: version })].filter(Boolean).join(' · '), ...(type === 2 && { folder, spa }) } })
+  keepCheck(slot(id), { check: prepared, form: { name: [commit?.shortId || file, programOf(type === 2 ? {} : { [versionKeys[type || 0]]: version })].filter(Boolean).join(' · '), ...(type === 2 && { folder, spa }) } })
 const chooseImage = (id, image) => keepCheck(slot(id), { check: id, form: { image } })
 export const forgetFiles = (id) => keepCheck(slot(id), null)
 

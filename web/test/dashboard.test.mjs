@@ -192,7 +192,7 @@ test('accept services only as the known services and fixed runtime codes', () =>
   const x = {
     services: [svc('caddy', 'running', 100663296, '2.10.2'), svc('postgresql', 'failed', null, '16.11'), svc('docker', 'running', null, '29.1.3'),
       svc('agent', 'running', 42991616, '0.3.8'), svc('api', 'stopped', null, '0.3.8'), svc('network', 'active')],
-    runtimes: [{ runtime: 'php', version: '8.4', sites: 2, template: true }, { runtime: 'go', version: '1.26', sites: 1, template: false }],
+    runtimes: [{ runtime: 'php', version: '8.4', sites: 2, template: true }, { runtime: 'go', version: '1.26', sites: 1, template: false }, { runtime: 'python', version: '3.14', sites: 1, template: true }],
     databaseEngines: [{ name: 'postgresql', engine: 'postgresql-16', version: '16.11', available: true },
       { name: 'mysql', engine: 'mysql-8.0', version: '', available: false, reason: 'not_installed', command: 'keelstead database install mysql' }]
   }
@@ -210,7 +210,7 @@ test('accept services only as the known services and fixed runtime codes', () =>
     { services: [...x.services.slice(0, 5), svc('network', 'running')] },
     { services: [svc('caddy', 'running', null, 'v2 (beta)'), ...x.services.slice(1)] },
     { services: [svc('caddy', 'running', -1), ...x.services.slice(1)] },
-    { runtimes: [{ runtime: 'python', version: '3.14', sites: 0, template: true }] },
+    { runtimes: [{ runtime: 'ruby', version: '3.4', sites: 0, template: true }] },
     { runtimes: [{ runtime: 'go', version: '1.26', sites: 0, template: false }] }
   ]
   for (const b of bad) assert.equal(validServices({ ...x, ...b }), false, JSON.stringify(b).slice(0, 80))

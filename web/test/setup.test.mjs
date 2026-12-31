@@ -19,7 +19,7 @@ function form(type = 'Laravel') {
   return Object.assign(f, { source: 'image', image: ' ghcr.io/team/shop:1.0 ', domain: 'shop.test' })
 }
 
-test('only a PHP site is created on the server today', () => {
+test('only sites that the server can run are created', () => {
   assert(creates(form()) && creates(form('PHP')))
   assert(creates({ ...form(), private: true }))
   assert(creates({ ...form(), source: 'git' }) && creates({ ...form('PHP'), source: 'files' }))
@@ -27,7 +27,8 @@ test('only a PHP site is created on the server today', () => {
   assert(!creates({ ...form('PHP'), preset: 'Symfony' }))
   assert(!creates({ ...form('PHP'), preset: 'WordPress' }))
   assert(!creates({ ...form('PHP'), preset: 'WooCommerce' }))
-  assert(!creates(form('Go')))
+  assert(creates({ ...form('Go'), source: 'image' }) && creates({ ...form('Go'), source: 'files' }) && !creates({ ...form('Go'), source: 'git' }))
+  for (const source of ['image', 'git', 'files']) assert(creates({ ...form('Python'), source }), source)
 })
 
 test('the request holds exactly what the form shows', () => {
