@@ -6,7 +6,7 @@ import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
 import CopyCommand from './CopyCommand.vue'
 import CiPush from './CiPush.vue'
-const props = defineProps({ model: Object, generate: Function, switchFirst: Boolean, sample: Boolean })
+const props = defineProps({ model: Object, type: Number, generate: Function, switchFirst: Boolean, sample: Boolean })
 const emit = defineEmits([
   'guard',
   'close',
@@ -299,7 +299,7 @@ function download() {
       <section class="card pad">
         <h2 ref="keyHeading" tabindex="-1">1. Key</h2>
         <p class="taskHint">Last deployment by CI · {{ utcTime(m.lastUse) || 'Never' }}</p>
-        <CiPush v-if="m.last" :push="m.last" :check="m.check" />
+        <CiPush v-if="m.last" :push="m.last" :check="m.check" :type="type" />
         <p v-if="waits && !m.locked" class="banner taskGap">{{ waits }}</p>
         <CiKeys
           :keys="m.keys || []"
@@ -534,7 +534,7 @@ function download() {
           <label class="taskField">Main package
             <input class="taskInput" v-model.trim="mainPackage" spellcheck="false" :disabled="!ciForm(m,place).previewWorkflow" />
           </label>
-          <p v-if="mainError" class="red" role="alert">Enter a relative path inside the project on each line.</p>
+          <p v-if="mainError" class="red" role="alert">Enter a folder inside the project, such as ./cmd/api.</p>
           <label class="taskField">Other files to send
             <textarea class="taskInput" rows="4" spellcheck="false" v-model="packing" :disabled="!ciForm(m,place).previewWorkflow"></textarea>
           </label>

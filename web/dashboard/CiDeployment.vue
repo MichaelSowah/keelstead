@@ -18,7 +18,7 @@ async function submit(payload, failed, manual = false) {
   <CiSetup
     v-if="s.ci?.page && curr.ci"
     :key="curr.id"
-    :model="curr.ci"
+    :model="curr.ci" :type="curr.type"
     :sample="!s.live"
     :switch-first="s.ci.focus"
     :generate="s.ci.generate"
@@ -51,7 +51,7 @@ async function submit(payload, failed, manual = false) {
       v-if="curr.ci?.last?.state === 'failed' && !curr.ci.last.jobId"
       class="taskGap"
       :push="curr.ci.last"
-      :check="curr.ci.check"
+      :check="curr.ci.check" :type="curr.type"
     />
   </div>
 </template>

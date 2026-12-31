@@ -28,6 +28,7 @@ const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.p
 const removing = computed(()=>plan.removes?.digest===nextStatic.value?.digest && plan.removes?.rows || removingVersions(a.releases,nextStatic.value?.digest))
 const fileBlocked = computed(()=>!!plan.project && (plan.project.locked || (isStatic ? !nextStatic.value : !a.ops?.folders)))
 const program = a.type===1 && !a.project ? undefined : programFor(a.type)
+const versionFromImage = !!program || a.type === 1
 const goProgram = computed(()=>selectedProgram(plan.project?.form.startCommand, plan.project?.result))
 const programFiles = computed(()=>program && plan.project)
 const startChanged = computed(()=>programFiles.value && plan.project.form.startCommand.trim()!==a.project.startCommand)
@@ -73,7 +74,12 @@ function stage(event) {
   }
   if(plan.project){
     const r=plan.project.result
-    if(r&&!fileBlocked.value)clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{prepared:r.id,commit:r.commit,file:r.file,version:a.type===1?goProgram.value?.version:plan.version,programs:r.programs,startCommand:plan.project.form.startCommand,pack:r.pack,staticConfig:nextStatic.value||undefined})
+    if(r&&!fileBlocked.value) clone(a,null,r.commit?.shortId||r.file,plan.migrate,plan.serving,'',{
+      prepared:r.id, commit:r.commit, file:r.file, version:a.type===1 ? goProgram.value?.version : plan.version,
+      programs:r.programs, startCommand:plan.project.form.startCommand, pack:r.pack,
+      ...(a.type===6 && {modules:r.modules, startFiles:r.startFiles, packageList:r.packageList}),
+      staticConfig:nextStatic.value||undefined
+    })
     return
   }
   if(s.live)return flow.stage()
@@ -154,11 +160,11 @@ function stage(event) {
         <small v-if="flow.image?.text" :class="{ red: flow.image.problem }" role="status">{{ flow.image.text }}</small>
         <small v-if="plan.repository">Approved repository {{ plan.repository }}</small>
         <FlowSelect
-          v-if="versions[a.kind]"
-          v-bind="s.live || program ? { disabled: true, placeholder: 'Set by the image' } : {}"
+          v-if="versions[a.kind] || a.type===1"
+          v-bind="s.live || versionFromImage ? { disabled: true, placeholder: 'Set by the image' } : {}"
           label="Runtime version"
-          :model-value="program ? undefined : plan.version" @update:model-value="plan.version=$event"
-          :items="versions[a.kind]"
+          :model-value="versionFromImage ? undefined : plan.version" @update:model-value="plan.version=$event"
+          :items="versions[a.kind] || []"
         />
       </template>
       <template v-if="!plan.project||plan.project.result">

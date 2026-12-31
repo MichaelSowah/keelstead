@@ -15,6 +15,18 @@ export const choices = [
   ['Reverse proxy', 4, 'Forward to an existing service'],
   ['Python', 6, 'ASGI or WSGI application']
 ]
+const readiness = { 1: 'go', 2: 'static', 5: 'node', 6: 'python' }
+export function unavailableNote(flow, type) {
+  const key = readiness[type]
+  return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
+}
+export function typeIntroduction(flow) {
+  const names = choices.filter(([, type]) => type === 0 || (readiness[type] && !unavailableNote(flow, type)))
+    .map(([name]) => name)
+  const ready = names.length === 1 ? 'PHP to deploy from GitHub, a ZIP or a Docker image'
+    : new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(names)
+  return 'Choose ' + ready + '. Unconnected site types are marked below.'
+}
 export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
 export const databaseNames = [
   'DATABASE_URL',
@@ -206,6 +218,7 @@ export function selectType(f, name, version) {
       type,
       version: version || (type === 1 ? '' : types[type][3]),
       source: [1,5].includes(type) ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
+      memory: type === 1 ? 256 : 512,
       database: type === 0,
       root: type === 0 ? 'public' : '.'
     })
@@ -214,7 +227,7 @@ export function selectType(f, name, version) {
     delete f.commandSet
     delete f.savedFileCommands
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
-    if(programFor(type)) Object.assign(f,{startCommand:'',memory:type===1 ? 256 : 512,customStart:false,packageGroups:''})
+    if(programFor(type)) Object.assign(f,{startCommand:'',customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
   }

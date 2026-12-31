@@ -16,7 +16,7 @@ function save(event) {
   <div v-for="(label,i) in [program.name+' version','Start command']" :key="label">
     <dt>{{label}}</dt>
     <dd>
-      {{project ? (i ? project.startCommand : version) : 'Set by the image'}}
+      {{project ? (i ? project.startCommand : version || '—') : 'Set by the image'}}
       <small v-if="program.built && !i && project">Set by your build.</small>
       <UButton v-if="!program.built || i || !project" variant="link" class="link" :aria-label="'Change '+label" :disabled="!project||!state||!!project.locked||blocked"
         @click="i ? (emit('reset'),command=project.startCommand) : emit('version')">Change</UButton>
@@ -26,7 +26,7 @@ function save(event) {
   <TaskDialog v-if="command!==null" title="Change start command" submit="Deploy" :busy="state.busy"
     :disabled="blocked || command.trim()===project.startCommand || !!program.validate(command, project)"
     :done="state.done" :error="state.error" @submit="save" @close="command=null">
-    <ProgramStart :program="program" :result="project" v-model="command" :disabled="state.busy"/>
+    <ProgramStart :program="program" :result="program.name === 'Node.js' ? undefined : project" v-model="command" :disabled="state.busy"/>
     <div class="taskReview">
       <p>{{project.startCommand}} → {{command}}</p>
       <p>A new version of the same files. If it does not start, the current one stays online.</p>

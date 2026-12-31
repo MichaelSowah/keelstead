@@ -29,7 +29,7 @@ const e = computed(() => props.model.error)
         </div>
       </div>
       <div v-else-if="e" class="taskReview" role="alert">
-        <p class="red">{{ fileRefusal(e) }}</p>
+        <p class="red">{{ fileRefusal(e, type) }}</p>
         <template v-if="e.code==='wrong_platform' && type!==1">
           <ul><li v-for="pkg in e.packages" :key="pkg.name">{{pkg.name}} · {{pkg.platform}}</li></ul>
           <p>Build in CI, or on Linux with the same processor as the server.</p>
@@ -88,13 +88,13 @@ const e = computed(() => props.model.error)
         </template>
         <template v-else-if="type===1">
           <template v-for="p in (binary ? [binary] : r.programs)" :key="p.path">
-            <p>{{p.path}} · <template v-if="p.version">Go {{p.version}} · </template>Linux {{p.arch.toUpperCase()}}</p>
+            <p>{{p.path}} · {{ p.version ? 'Go ' + p.version : '—' }} · Linux {{p.arch.toUpperCase()}}</p>
             <p v-if="!p.version">This program was not made with Go. It can run, but Keelstead cannot show its version.</p>
             <p v-if="p.unsupported">Go {{p.unsupported}} gets no more security fixes.</p>
           </template>
         </template>
         <template v-else-if="type===6">
-          <p><template v-if="r.framework">{{ r.framework }} · </template>Python {{ r.version }} · {{r.packages}} packages from {{r.packageList}}</p>
+          <p><template v-if="r.framework">{{ r.framework }} · </template>Python {{ r.version }} · <template v-if="r.vendor">Sent with the files</template><template v-else>{{r.packages}} packages from {{r.packageList}}</template></p>
           <p v-if="notices.unpinned" class="banner">requirements.txt has no exact versions. This version keeps what it gets now. The next one can get newer packages.</p>
           <p v-if="notices.allowed_hosts" class="banner">Add your domain to ALLOWED_HOSTS, or the site answers 400.</p>
           <p v-if="notices.debug" class="banner">DEBUG is on in the settings.</p>

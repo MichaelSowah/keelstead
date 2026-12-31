@@ -453,7 +453,7 @@ export function reviewActions(ctx) {
       fields,
       {
         'Staging domain': existing?.name || 'stage.' + a.name,
-        'Runtime version': prepared?.version||existing?.version || a.version,
+        'Runtime version': prepared?.version ?? existing?.version ?? a.version,
         Database: a.db.length ? 'Masked copy' : 'None',
         Uploads: 'Private copy',
         Expiry: '7 days',
@@ -592,7 +592,7 @@ export function reviewActions(ctx) {
         file:previous?.file, commit:previous?.commit, folders:a.ops.folders?.rows, kept:true,
         ...(programFor(a.type) && {startCommand:a.project.startCommand, pack:a.project.pack}),
         ...(a.type===1 && {programs:a.project.programs}),
-        ...(a.type===6 && {modules:a.project.modules, packageList:a.project.packageList})
+        ...(a.type===6 && {modules:a.project.modules, startFiles:a.project.startFiles, packageList:a.project.packageList})
       }),
       rev:a.rev, title, age:0, version, by:source
     })
@@ -622,6 +622,10 @@ export function reviewActions(ctx) {
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
         if(st.prepared?.staticConfig) a.staticConfig=st.prepared.staticConfig
         if(a.type===1 && a.project && st.prepared?.programs) a.project.programs=st.prepared.programs
+        if(a.type===6 && a.project && st.prepared?.modules) {
+          const {modules,startFiles,packageList}=st.prepared
+          Object.assign(a.project,{modules,startFiles,packageList})
+        }
         if(programFor(a.type) && a.project && st.prepared?.startCommand)Object.assign(a.project,{startCommand:st.prepared.startCommand,pack:st.prepared.pack})
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
@@ -656,7 +660,7 @@ export function reviewActions(ctx) {
       if (flow.pending(a)) return flow.result(a, flow.rollbackReason(a))
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
       if(a.type===1 && a.project) a.project.programs=r.programs
-      if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,packageList:r.packageList})
+      if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,startFiles:r.startFiles,packageList:r.packageList})
       if(r.staticConfig)a.staticConfig=r.staticConfig
       if(programFor(a.type) && a.project)Object.assign(a.project,{startCommand:r.startCommand,pack:r.pack})
       applyPhp(a,r.phpSettings)

@@ -45,7 +45,9 @@ export function pythonBuild(form, commit, warnings, site, same) {
   const file = commit ? '' : same ? site.releases[0].file : form.file
   const name = file || form.repository || ''
   const refuse = (code, details) => ({ error: { code, ...details } })
-  if (/poetry|pipenv|missing-list/i.test(name))
+  const vendor = /vendor/i.test(file)
+  if (/wrong-platform/i.test(file)) return refuse('wrong_platform', {packages:[{name:'orjson', platform:'macOS'}]})
+  if (!vendor && /poetry|pipenv|missing-list/i.test(name))
     return refuse('package_list_missing', {
       command: /poetry/i.test(name) ? 'poetry export -f requirements.txt -o requirements.txt'
         : /pipenv/i.test(name) ? 'pipenv requirements > requirements.txt' : ''
@@ -69,7 +71,7 @@ export function pythonBuild(form, commit, warnings, site, same) {
   const folders = django ? [{path:'staticfiles', kind:'version'}, {path:'media', kind:'kept'}] : []
   return {result:{
     id:crypto.randomUUID(), file, commit, count:2610, bytes:30912000, framework, version,
-    packages:django ? 48 : 15, packageList, changedPackages:site && !same ? 3 : 0,
+    ...(vendor ? {vendor:true} : {packages:django ? 48 : 15, packageList}), changedPackages:site && !same ? 3 : 0,
     modules:django ? ['mysite.wsgi','mysite.asgi'] : [framework === 'FastAPI' ? 'main' : 'app'],
     startFiles:django ? ['manage.py'] : ['main.py','app.py'],
     directories:['.', 'python_packages', ...folders.map(r => r.path)],
