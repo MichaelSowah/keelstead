@@ -125,6 +125,10 @@ func TestReader(t *testing.T) {
 		}},
 		{name: "leaves the project", kind: "requirements.txt", files: map[string]string{"requirements.txt": "-r ../../etc/passwd"}, code: Failed},
 		{name: "is not there", kind: "requirements.txt", files: map[string]string{"requirements.txt": "-r other.txt"}, code: Failed},
+		// PowerShell writes the output of a command this way.
+		{name: "UTF-16", kind: "requirements.txt", files: map[string]string{"requirements.txt": "\xff\xfes\x00i\x00x\x00\r\x00\n\x00"}, code: Failed, check: func(a Answer) bool {
+			return strings.Contains(a.Reason, "requirements.txt") && strings.Contains(a.Reason, "UTF-8")
+		}},
 		{name: "groups", kind: "requirements.txt", files: map[string]string{"requirements.txt": "six"}, groups: []string{"web"}, code: Failed},
 		{name: "pylock", kind: "pylock.toml", files: map[string]string{"pylock.toml": "lock-version='1.0'\nrequires-python='>=3.13'\nextras=['s3']\n[[packages]]\nname='six'\nversion='1.17.0'\nwheels=[{url='https://files.pythonhosted.org/packages/six.whl',hashes={}}]\n"}, groups: []string{"S3"}, check: func(a Answer) bool {
 			return slices.Equal(a.Options, []string{"--extra", "s3"}) && a.Requires == ">=3.13" && a.Exact("pylock.toml")
@@ -164,8 +168,11 @@ func TestReader(t *testing.T) {
 			}
 		})
 	}
-	if _, refusal := Read([]byte(`{"options":["--index-url"]}`), "3.14.11"); refusal == nil {
-		t.Error("another option was accepted")
+	for options, good := range map[string]bool{`[]`: true, `["--extra","s3","--group","web"]`: true, `["--prerelease=allow"]`: true,
+		`["--index-url"]`: false, `["six"]`: false, `["--extra"]`: false, `["--extra","--group"]`: false, `["--group","web","six"]`: false, `["--extra","--prerelease=allow"]`: false} {
+		if _, refusal := Read([]byte(`{"options":`+options+`}`), "3.14.11"); (refusal == nil) != good {
+			t.Error(options, refusal)
+		}
 	}
 }
 

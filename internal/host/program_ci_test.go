@@ -62,7 +62,7 @@ func TestPythonCI(t *testing.T) {
 		t.Fatalf("a version without a build image: %+v", p)
 	}
 	images := labPythonImages()
-	images[1].Version = "3.14.11"
+	images[0].Version = "3.14.11"
 	c.tools.pythonImages = func() []engine.OwnImage { return images }
 	p = c.page(t, s)
 	want, _ = templates.Python{Domain: s.Domain, Version: "3.14.11", Processor: runtime.GOARCH, Groups: []string{"web"}}.Workflow()
@@ -82,7 +82,7 @@ func TestPythonCI(t *testing.T) {
 	if err := push.send(t, full); err != nil || len(x.asked) != asked {
 		t.Fatal(err, len(x.asked))
 	}
-	if n := x.made(t, s.ID); n.Revision != 2 || n.Active.Tree.Origin != "ci" || n.Active.Tree.StartLine() != "gunicorn app:app" {
+	if n := x.made(t, s.ID); n.Revision != 2 || n.Active.Tree.Origin != "ci" || n.Active.Tree.StartLine() != "gunicorn app:app --workers 2" {
 		t.Fatalf("%+v", n)
 	}
 }

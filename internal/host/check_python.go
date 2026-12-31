@@ -69,7 +69,6 @@ func (r *checkRun) bringPackages(ctx context.Context, res archive.Result, draft 
 func (r *checkRun) choosePython(ctx context.Context, res archive.Result, draft *tree.Draft, install bool) error {
 	// The one for new sites comes first, then the newest.
 	images := slices.Clone(r.m.images("python"))
-	slices.Reverse(images)
 	if at := slices.IndexFunc(images, func(i engine.OwnImage) bool { return i.Image == r.image.Image }); at > 0 {
 		images = slices.Insert(slices.Delete(images, at, at+1), 0, r.image)
 	}
@@ -121,6 +120,7 @@ func (r *checkRun) inspectPython(ctx context.Context, files fs.FS, list tree.Lis
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
 	b := pybuild.New(files, list)
+	b.Anywhere = slices.Contains(r.names, "PYTHONPATH")
 	found := b.Look()
 	v := &r.rec.View
 	d := &management.Detected{Preset: "other", Root: ".", Writable: []management.WritableFolder{}, Commands: []management.CommandLine{}, Health: "/",

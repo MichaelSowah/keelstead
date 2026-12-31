@@ -63,6 +63,14 @@ func labWheels() []labWheel {
 			"good-1.0.dist-info/entry_points.txt": "[console_scripts]\ngood = good:main\n",
 			"good-1.0.data/scripts/raw":           "#!python\nprint('raw')\n",
 		}},
+		// Its files are where the image of a site looks for packages and programs,
+		// if the result were shown there.
+		{name: "inside", version: "1.0", files: map[string]string{
+			"python_packages/inside.pth":       "import os; open('/work/app/python_packages/ran-inside', 'w')\n",
+			"python_packages/inside.py":        "x = 1\n",
+			"python_packages/usercustomize.py": "open('/work/app/python_packages/ran-user', 'w')\n",
+			"python_packages/bin/python3":      "#!/bin/sh\ntouch /work/app/python_packages/ran-program\n",
+		}},
 		{name: "good", version: "0.9", files: map[string]string{"good/__init__.py": ""}},
 		{name: "dep", version: "1.0", files: map[string]string{"dep.py": "x = 1\n"}},
 		{name: "source", version: "1.0", sdist: true},
@@ -348,6 +356,13 @@ func TestPythonLabInstall(t *testing.T) {
 			if asked := l.requests(); len(asked) == 0 {
 				t.Fatal("nobody was asked for newer versions")
 			}
+		}
+	})
+	l.part("a package that wants to run", func(t *testing.T) {
+		_, app, err := l.packages(t.Context(), l.python(map[string]string{"requirements.txt": "inside\n"}))
+		must(t, err)
+		if got := l.shell("cd " + app + "/python_packages && find . -name 'inside.pth' -o -name 'ran-*'; find / -xdev -name 'ran-*' -not -path '/proc/*' 2>/dev/null || true"); !strings.Contains(got, "inside.pth") || strings.Contains(got, "ran-") {
+			t.Fatal("code of a package ran, or it is not there: ", got)
 		}
 	})
 	l.part("no package", func(t *testing.T) {

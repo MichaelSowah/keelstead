@@ -7,7 +7,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
+	"github.com/keelstead/keelstead/internal/program"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -117,8 +117,8 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 // goProgram reads the version of Go that made a program. It is empty for any
 // other program.
 func goProgram(file io.ReaderAt) (string, error) {
-	bi, err := buildinfo.Read(file)
-	if err != nil || !goVersion.MatchString(bi.GoVersion) {
+	bi := program.GoInfo(file)
+	if bi == nil || !goVersion.MatchString(bi.GoVersion) {
 		return "", nil
 	}
 	for _, v := range bi.Settings {
@@ -137,9 +137,9 @@ func programRuntime(c container.InspectResponse) (string, error) {
 		name = path.Join(c.Config.WorkingDir, name)
 	}
 	name = path.Clean(name)
-	i, _, ok := projectFile(c, name)
-	if !ok || i == nil || !i.Mode().IsRegular() {
-		return "", errors.New("the start command does not name a program of these files")
+	missing := errors.New("the start command does not name a program of these files")
+	if i, _, ok := projectFile(c, name); !ok || i == nil {
+		return "", missing
 	}
 	at := slices.IndexFunc(c.Mounts, func(m container.MountPoint) bool { return m.Destination == site.ProjectFolder })
 	root, err := os.OpenRoot(c.Mounts[at].Source)
@@ -147,7 +147,12 @@ func programRuntime(c container.InspectResponse) (string, error) {
 		return "", errRuntime
 	}
 	defer root.Close()
-	f, err := root.Open(strings.TrimPrefix(name, site.ProjectFolder+"/"))
+	// It follows a link, but never out of the project.
+	name = strings.TrimPrefix(name, site.ProjectFolder+"/")
+	if i, err := root.Stat(name); err != nil || !i.Mode().IsRegular() {
+		return "", missing
+	}
+	f, err := root.Open(name)
 	if err != nil {
 		return "", errRuntime
 	}

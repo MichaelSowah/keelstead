@@ -22,7 +22,7 @@ import (
 )
 
 func labPythonImages() (all []engine.OwnImage) {
-	for i, v := range []string{"3.13", "3.14", "3.15"} {
+	for i, v := range []string{"3.14", "3.15", "3.13"} {
 		all = append(all, engine.OwnImage{Python: v, Version: v + ".2", Image: "ghcr.io/keelstead/python@sha256:" + strings.Repeat(string(rune('a'+i)), 64)})
 	}
 	return all
@@ -83,11 +83,11 @@ func with(files, more map[string]string) map[string]string {
 func TestPythonCheck(t *testing.T) {
 	x := newPythonCheckLab(t)
 	c := x.check(t, flask, management.CheckInput{Groups: []string{"web"}})
-	if c.State != "ready" || c.Refusal != nil || c.Python != "3.13" || c.Node != "" || c.PHP != "" || !slices.Equal(c.Groups, []string{"web"}) || c.Command != "gunicorn app:app" || c.Detected.Start != c.Command || c.Detected.Framework != "flask" || c.Detected.Python != "3.13" ||
+	if c.State != "ready" || c.Refusal != nil || c.Python != "3.13" || c.Node != "" || c.PHP != "" || !slices.Equal(c.Groups, []string{"web"}) || c.Command != "gunicorn app:app --workers 2" || c.Detected.Start != c.Command || c.Detected.Framework != "flask" || c.Detected.Python != "3.13" ||
 		c.Packages == nil || c.Packages.State != "installed" || c.Packages.Count != 2 || c.Packages.List != "requirements.txt" || states(c) != "get:done unpack:done packages:done" {
 		t.Fatalf("%+v %+v %+v", c, c.Refusal, c.Detected)
 	}
-	if len(x.asked) != 1 || x.asked[0].Image != labPythonImages()[0] || !slices.Equal(x.asked[0].Groups, []string{"web"}) {
+	if len(x.asked) != 1 || x.asked[0].Image != labPythonImages()[2] || !slices.Equal(x.asked[0].Groups, []string{"web"}) {
 		t.Fatalf("%+v", x.asked)
 	}
 	left := noticeOf(c, "left_out")
@@ -115,7 +115,7 @@ func TestDjangoCheck(t *testing.T) {
 	c := x.check(t, map[string]string{"manage.py": "import os\ndef main():\n    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'shop.settings')\n", "shop/settings.py": settings, "shop/__init__.py": "", "shop/wsgi.py": "", "requirements.txt": "django\ngunicorn",
 		"shop/migrations/__init__.py": "", "shop/migrations/0001_initial.py": ""}, management.CheckInput{})
 	d := c.Detected
-	if c.State != "ready" || d.Framework != "django" || c.Command != "gunicorn shop.wsgi" && c.Command != "gunicorn shop.wsgi:application" || d.Migration == nil || d.Migration.Text != "python manage.py migrate --noinput" || len(d.Commands) != 1 || d.Commands[0].Text != "python manage.py collectstatic --noinput" {
+	if c.State != "ready" || d.Framework != "django" || c.Command != "gunicorn shop.wsgi --workers 2" || d.Migration == nil || d.Migration.Text != "python manage.py migrate --noinput" || len(d.Commands) != 1 || d.Commands[0].Text != "python manage.py collectstatic --noinput" {
 		t.Fatalf("%+v %+v %+v", c, c.Refusal, d)
 	}
 	var folders []string

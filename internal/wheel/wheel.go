@@ -150,12 +150,27 @@ func (a Answer) Open(kind string) bool {
 	return kind == "requirements.txt" && len(a.Pinned) < all
 }
 
-var safeOption = regexp.MustCompile(`^(--extra|--group|--prerelease=allow|[A-Za-z0-9][A-Za-z0-9._-]*)$`)
+var groupName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// safeOptions accepts names of extras and groups, and packages before a release.
+func safeOptions(list []string) bool {
+	for len(list) > 0 {
+		switch {
+		case list[0] == "--prerelease=allow":
+			list = list[1:]
+		case (list[0] == "--extra" || list[0] == "--group") && len(list) > 1 && groupName.MatchString(list[1]):
+			list = list[2:]
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // Read checks the answer as the work of a stranger. Version is the exact one of
 // Python in the image.
 func Read(data []byte, version string) (a Answer, refusal *installer.Refusal) {
-	if json.Unmarshal(data, &a) != nil || slices.ContainsFunc(a.Options, func(o string) bool { return !safeOption.MatchString(o) }) {
+	if json.Unmarshal(data, &a) != nil || !safeOptions(a.Options) {
 		return a, &installer.Refusal{Code: Failed, Reason: "the list of packages cannot be read"}
 	}
 	switch {

@@ -25,6 +25,9 @@ const maxText = 2 << 20
 type Build struct {
 	*tree.View
 	packages map[string]bool // By their normal name.
+	// Anywhere says that a variable can name more folders with modules, so a
+	// module can be in any folder of the project.
+	Anywhere bool
 }
 
 func New(files fs.FS, list tree.List) *Build {
@@ -122,12 +125,15 @@ func (b *Build) Look() (f Found) {
 			}
 		}
 		if module != "" && b.packages["gunicorn"] {
-			f.Start = []string{"gunicorn", module + ":" + name}
+			f.Start = gunicorn(module + ":" + name)
 			f.Path = b.sourceFolder(module)
 		}
 	}
 	return f
 }
+
+// gunicorn has one process by default, so one slow page would stop all others.
+func gunicorn(app string) []string { return []string{"gunicorn", app, "--workers", "2"} }
 
 // onlyFlask decides for a project with both packages. Another package can bring
 // the one that the project does not use.
@@ -213,7 +219,7 @@ func (b *Build) django(f *Found) {
 	for dir := path.Dir(strings.ReplaceAll(m[1], ".", "/")); dir != "."; dir = path.Dir(dir) {
 		name := strings.ReplaceAll(dir, "/", ".")
 		if b.Has(dir+"/wsgi.py") && b.packages["gunicorn"] {
-			f.Start = []string{"gunicorn", name + ".wsgi"}
+			f.Start = gunicorn(name + ".wsgi")
 		} else if b.Has(dir+"/asgi.py") && b.packages["uvicorn"] {
 			f.Start = []string{"uvicorn", name + ".asgi:application"}
 		}
@@ -390,6 +396,13 @@ func (b *Build) Find(l site.Loaded) string {
 		if b.HasFolder(at) {
 			real, _ := b.Resolve(at, nil)
 			return real
+		}
+	}
+	if b.Anywhere {
+		for _, e := range b.List.Entries {
+			if e.Kind == "" && !inside(e.Path, []string{site.PackagesFolder}) && (strings.HasSuffix(e.Path, "/"+at+".py") || strings.HasSuffix(e.Path, "/"+at+"/__init__.py")) {
+				return e.Path
+			}
 		}
 	}
 	return ""

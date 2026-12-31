@@ -34,7 +34,13 @@ func TestPythonFiles(t *testing.T) {
 		"fastapi run web/main.py":                                       "web/main.py",
 		"waitress-serve --port 80 shop.wsgi:application":                "shop/wsgi*",
 		"./api --config data/a.json":                                    "api",
-		"bin/worker":                                                    "bin/worker",
+		// argparse also takes the beginning of an option, and a value without a space.
+		"gunicorn --conf conf/a.py --chd src app:app": "src/ src/conf/a.py src/app*",
+		"gunicorn -cconf/a.py app:app":                "conf/a.py app*",
+		"gunicorn --env A=b app:app":                  "app*",
+		"celery -A shop worker -c 2":                  "shop*",
+		"celery -Ashop worker":                        "shop*",
+		"bin/worker":                                  "bin/worker",
 	} {
 		words, err := ParseStart(line)
 		if err != nil {
@@ -121,6 +127,23 @@ func TestProgramVariables(t *testing.T) {
 		"OPENSSL_CONF=/uploads/a":    {true, true},
 		"NODE_OPTIONS=-r /uploads/a": {},
 		"MEDIA_ROOT=/app/data":       {},
+		// These are options of the servers.
+		"GUNICORN_CMD_ARGS=--workers 2 --config 'data/a.py'": {true, false},
+		"GUNICORN_CMD_ARGS=--workers 2 --config conf/a.py":   {},
+		"GUNICORN_CMD_ARGS=--chdir=/uploads":                 {true, false},
+		"GUNICORN_CMD_ARGS=--pythonpath src,data":            {true, false},
+		"GUNICORN_CMD_ARGS=--config 'data/a.py":              {true, false},
+		"GUNICORN_CMD_ARGS=":                                 {},
+		"UVICORN_APP_DIR=data":                               {true, false},
+		"UVICORN_ENV_FILE=/uploads/env":                      {true, false},
+		"UVICORN_LOG_CONFIG=data/log.yaml":                   {true, false},
+		"UVICORN_LOG_LEVEL=debug":                            {},
+		"FLASK_APP=data/app.py":                              {true, false},
+		"FLASK_APP=data.app:create()":                        {true, false},
+		"FLASK_APP=shop":                                     {},
+		"FLASK_ENV_FILE=data/env":                            {true, false},
+		"PYTHONNOUSERSITE=":                                  {true, false},
+		"PYTHONNOUSERSITE=1":                                 {},
 	} {
 		for i, s := range []Spec{python, golang} {
 			if err := s.TakesVariables(c, []string{"A=b", value}); errors.Is(err, ProgramSetting) != want[i] || !want[i] && err != nil {

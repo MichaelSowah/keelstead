@@ -5,6 +5,7 @@ package backup
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -168,5 +169,34 @@ func TestNodeRecordServing(t *testing.T) {
 	}
 	if _, err := record(s, version{"", site.Serving{Port: 3000, Health: "up"}}, version{"", now}); err == nil {
 		t.Error("accepted a bad path")
+	}
+}
+
+// Before schema 38 no server had a Python site, so a backup that says so is not
+// what it seems to be.
+func TestPythonSchema(t *testing.T) {
+	const repo, server = "registry.example.org/team/app", "11111111-1111-4111-8111-111111111111"
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for schema, want := range map[int]error{37: site.PythonUpgrade, 38: nil} {
+		s := site.Site{ID: "22222222-2222-4222-8222-222222222222", ServerID: server, Repository: repo,
+			Spec: site.Spec{Domain: "python.example.org", Type: "python", Port: 8000, Health: "/"}, Revision: 1, Config: 1, Mode: "public",
+			Active: site.Candidate{ID: "33333333-3333-4333-8333-333333333333", ReleaseID: "44444444-4444-4444-8444-444444444444", Image: repo + "@sha256:" + strings.Repeat("a", 64),
+				ImageID: "sha256:" + strings.Repeat("b", 64), Config: 1, Runtime: "Python 3.14.11", ContainerID: "container-1", Port: 20001}}
+		m := Manifest{ID: "55555555-5555-4555-8555-555555555555", ServerID: server, Scope: s.ID, Schema: schema, KeyVersion: 1, Started: time.Now(),
+			Environments: []Environment{{Site: s, Revisions: []Revision{{Number: 1, Mode: s.Mode, Release: s.Active}}}}}
+		var buf bytes.Buffer
+		if err = Encrypt(t.Context(), &buf, key.Recipient(), &m, func(w *Writer) error { return w.Bytes("sites/"+s.ID+"/records.json", []byte("{}")) }); err != nil {
+			t.Fatal(err)
+		}
+		plain, err := age.Decrypt(&buf, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = Verify(plain, m.ID); !errors.Is(err, want) {
+			t.Errorf("schema %d: %v", schema, err)
+		}
 	}
 }

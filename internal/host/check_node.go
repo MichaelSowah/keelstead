@@ -196,7 +196,10 @@ func (m SiteManager) startFits(kind, files, start, dir string, folders []string)
 	defer done()
 	switch kind {
 	case "python":
-		err = pythonStarts(pybuild.New(b.Files, list), words, dir, folders)
+		// The check knew the variables of the site, and refused what is missing.
+		project := pybuild.New(b.Files, list)
+		project.Anywhere = true
+		err = pythonStarts(project, words, dir, folders)
 	case "go":
 		err = programStarts(b.View, words, dir, folders)
 	default:

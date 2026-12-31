@@ -49,7 +49,7 @@ func TestSetupPythonFromFiles(t *testing.T) {
 			form.Commands = &site.CommandSet{Migration: &site.Command{Text: "flask db upgrade", Limit: 5}}
 			id := uuid.NewString()
 			p, j, r := x.review(t, id, "setup", form)
-			if p.Project == nil || p.Project.Python != "3.14" || p.TargetCode == nil || p.TargetCode.Python != "3.14" || p.TargetCode.Start != "gunicorn app:app" || !slices.Contains(p.Supplied, "DATABASE_URL") {
+			if p.Project == nil || p.Project.Python != "3.14" || p.TargetCode == nil || p.TargetCode.Python != "3.14" || p.TargetCode.Start != "gunicorn app:app --workers 2" || !slices.Contains(p.Supplied, "DATABASE_URL") {
 				t.Fatalf("%+v %+v", p, p.TargetCode)
 			}
 			out := x.Execute(t.Context(), j, r, func() bool { return true })
@@ -57,7 +57,7 @@ func TestSetupPythonFromFiles(t *testing.T) {
 				t.Fatal(out, x.Recover(j))
 			}
 			s := x.made(t, id)
-			if s.Revision != 1 || s.Active.Folder != "" || s.Active.Tree.StartLine() != "gunicorn app:app" || s.MemoryLimit() != 256 || s.Active.Image != labPythonImages()[1].Image {
+			if s.Revision != 1 || s.Active.Folder != "" || s.Active.Tree.StartLine() != "gunicorn app:app --workers 2" || s.MemoryLimit() != 256 || s.Active.Image != labPythonImages()[0].Image {
 				t.Fatalf("%+v", s)
 			}
 			list, err := s.Active.SavedContents()
@@ -149,6 +149,33 @@ func TestUVHealth(t *testing.T) {
 	}
 }
 
+// Only a site with PYTHONPATH can have its code in any folder.
+func TestPythonPath(t *testing.T) {
+	moved := with(flask, map[string]string{".python-version": "gone", "app.py": "gone", "backend/app.py": flask["app.py"]})
+	for name, state := range map[string]string{"PYTHONPATH": "ready", "OTHER": "failed"} {
+		x := newPythonCheckLab(t)
+		id := uuid.NewString()
+		form := programForm("python", x.check(t, with(flask, map[string]string{".python-version": "gone"}), management.CheckInput{}))
+		form.Variables = append(form.Variables, management.SetupVariable{Name: name, Value: "/app/backend"})
+		if _, out := x.run(t, id, "setup", form); out.State != agent.Success {
+			t.Fatal(out)
+		}
+		s := x.made(t, id)
+		x.domain = s.Domain
+		c := x.checked(t, id, management.CheckInput{Source: "files", Upload: x.upload(t, zipFiles(t, moved))})
+		if c.State != state || state == "failed" && c.Refusal.Code != moduleMissing {
+			t.Fatalf("%s: %+v %+v", name, c, c.Refusal)
+		}
+		if state == "failed" {
+			continue
+		}
+		j, r := reviewDeployment(t, x.SiteManager, s, "update", management.Selection{Prepared: c.ID})
+		if out := x.Execute(t.Context(), j, r, func() bool { return true }); out.State != agent.Success {
+			t.Fatal(out)
+		}
+	}
+}
+
 // Settings change the command or the version for the files that are online.
 // Another Python installs the packages again, and rollback brings back the old
 // ones.
@@ -203,16 +230,16 @@ func TestPythonSettings(t *testing.T) {
 	}
 	x.docker.runtime = "Python 3.15.2"
 	p, s = deploy(c)
-	if p.CurrentPython != "3.14" || p.TargetCode.Python != "3.15" || p.StartChange != nil || s.Active.Tree.Files == first.Active.Tree.Files || s.Active.Image != labPythonImages()[2].Image {
+	if p.CurrentPython != "3.14" || p.TargetCode.Python != "3.15" || p.StartChange != nil || s.Active.Tree.Files == first.Active.Tree.Files || s.Active.Image != labPythonImages()[1].Image {
 		t.Fatalf("%+v %+v", p, s.Active)
 	}
 	page, err := x.ManagementFiles(t.Context(), id)
-	if must(t, err); page.PythonVersion != "3.15" || !slices.Equal(page.Python, []string{"3.15", "3.14", "3.13"}) && !slices.Equal(page.Python, []string{"3.13", "3.14", "3.15"}) || page.Programs != nil {
+	if must(t, err); page.PythonVersion != "3.15" || !slices.Equal(page.Python, []string{"3.14", "3.15", "3.13"}) || page.Programs != nil {
 		t.Fatalf("%+v", page)
 	}
 	x.docker.runtime = "Python 3.14.2"
 	must(t, x.Rollback(t.Context(), s.Domain, s.Revision))
-	if got := x.made(t, id).Active; got.Tree.Files != first.Active.Tree.Files || got.Image != labPythonImages()[1].Image {
+	if got := x.made(t, id).Active; got.Tree.Files != first.Active.Tree.Files || got.Image != labPythonImages()[0].Image {
 		t.Fatalf("%+v", got)
 	}
 }

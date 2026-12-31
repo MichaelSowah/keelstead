@@ -7,14 +7,11 @@ package program
 
 import (
 	"bytes"
-	"debug/buildinfo"
-	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"io"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -80,14 +77,8 @@ func Kind(head []byte) (system, arch string) {
 var goVersion = regexp.MustCompile(`^go([0-9]+\.[0-9]+(?:\.[0-9]+)?)(?:rc[0-9]+)?(?:[ -].*)?$`)
 
 // Read describes a program. Known is false for every other file, also for a
-// library. The readers of Go are not made for hostile files, so whatever they
-// do with one, it is no program that runs here.
+// library.
 func Read(f io.ReaderAt) (p Program, known bool) {
-	defer func() {
-		if recover() != nil {
-			p, known = Program{}, false
-		}
-	}()
 	head := make([]byte, HeadSize)
 	n, err := f.ReadAt(head, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -97,14 +88,14 @@ func Read(f io.ReaderAt) (p Program, known bool) {
 		return p, false
 	}
 	if p.System == Linux {
-		e, err := elf.NewFile(f)
-		if err != nil || !starts(e) {
+		e, ok := readELF(f)
+		if !ok || !e.program {
 			return Program{}, false
 		}
-		p.Libraries = foreign(e)
+		p.Libraries = e.foreign()
 	}
-	b, err := buildinfo.Read(f)
-	if err != nil {
+	b := GoInfo(f)
+	if b == nil {
 		return p, true
 	}
 	if m := goVersion.FindStringSubmatch(b.GoVersion); m != nil {
@@ -117,49 +108,6 @@ func Read(f io.ReaderAt) (p Program, known bool) {
 	}
 	p.Main = below(b.Path, b.Main.Path)
 	return p, true
-}
-
-// starts tells a program from a library, which can have the same type.
-func starts(e *elf.File) bool {
-	if e.Type == elf.ET_EXEC {
-		return true
-	}
-	if e.Type != elf.ET_DYN {
-		return false
-	}
-	if slices.ContainsFunc(e.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
-		return true
-	}
-	flags, err := e.DynValue(elf.DT_FLAGS_1)
-	return err == nil && slices.ContainsFunc(flags, func(v uint64) bool { return elf.DynFlag1(v)&elf.DF_1_PIE != 0 })
-}
-
-// foreign reports a program that cannot find its libraries in our image.
-func foreign(e *elf.File) bool {
-	names, err := e.ImportedLibraries()
-	if err != nil || len(names) == 0 {
-		return false // It brings everything.
-	}
-	if slices.ContainsFunc(names, func(name string) bool { return !slices.Contains(libraries, name) }) {
-		// It can bring some beside itself, and say so.
-		if own, err := e.DynString(elf.DT_RUNPATH); err != nil || len(own) == 0 {
-			if own, err = e.DynString(elf.DT_RPATH); err != nil || len(own) == 0 {
-				return true
-			}
-		}
-	}
-	needs, err := e.DynamicVersionNeeds()
-	if err != nil {
-		return false
-	}
-	for _, n := range needs {
-		for _, v := range n.Needs {
-			if version, ok := strings.CutPrefix(v.Dep, "GLIBC_"); ok && newer(version, glibc) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // newer compares versions such as 2.41 by their numbers.

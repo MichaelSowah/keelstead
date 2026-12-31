@@ -639,24 +639,14 @@ func (s Spec) LoadedByVariables(c Candidate, name, value string) (list []Loaded)
 	if s.Type != "go" && s.Type != "python" {
 		return c.LoadedByVariables(name, value)
 	}
-	places := []string{value}
 	switch name {
-	case "PATH", "GCONV_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT":
+	case "PATH", "GCONV_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT", "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES":
 		return c.LoadedByVariables(name, value)
-	case "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES":
-	default:
-		if places = pythonLoads(name, value); s.Type != "python" {
-			places = nil
-		}
 	}
-	for _, at := range places {
-		if at != "" {
-			l := loadedFile(at, c.WorkDir())
-			l.Name = at
-			list = append(list, l)
-		}
+	if s.Type != "python" {
+		return nil
 	}
-	return list
+	return pythonLoads(name, value, c.WorkDir())
 }
 
 // TakesVariables does so for each type of site.

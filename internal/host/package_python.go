@@ -297,9 +297,12 @@ func (j *pythonJob) uv(ctx context.Context, offline bool, hosts map[string][]net
 	if err := errors.Join(os.RemoveAll(filepath.Join(work, "app")), os.Mkdir(filepath.Join(work, "app"), 0755), os.Chmod(filepath.Join(work, "app"), 0755), os.Mkdir(result, 0755), os.Chmod(result, 0755), os.Lchown(result, siteUser, siteGroup)); err != nil {
 		return engine.PackageResult{}, err
 	}
+	// uv starts the Python of the image, which reads the .pth files in
+	// /app/python_packages. So nothing of a package may be below /app, which only
+	// has to be there.
 	return j.run(ctx, packageStep{
 		args: wheel.Install(uvAt, j.list, inLists, inWork+"/app/"+j.result, j.answer, offline), env: wheel.Environment(inWork + "/" + uvCache), hosts: hosts,
-		folders: []site.Mount{{Source: work, Target: inWork, Writable: true}, {Source: filepath.Join(work, "lists"), Target: inLists}, j.tool(), {Source: result, Target: inApp}},
+		folders: []site.Mount{{Source: work, Target: inWork, Writable: true}, {Source: filepath.Join(work, "lists"), Target: inLists}, j.tool(), {Source: filepath.Join(work, "lists"), Target: inApp}},
 	})
 }
 

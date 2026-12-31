@@ -118,11 +118,18 @@ func serverLoads(program string, words []string, dir string) (list []Loaded) {
 	var options []option
 	var plain []string
 	for i := 0; i < len(words); i++ {
-		if !strings.HasPrefix(words[i], "-") {
-			plain = append(plain, words[i])
+		word := words[i]
+		if !strings.HasPrefix(word, "-") {
+			plain = append(plain, word)
 			continue
 		}
-		name, value, joined := strings.Cut(words[i], "=")
+		// -cconf.py is the same as -c conf.py.
+		if len(word) > 2 && (word[:2] == "-c" || word[:2] == "-A") && word[2] != '=' {
+			options = append(options, option{word[:2], word[2:]})
+			continue
+		}
+		name, value, joined := strings.Cut(word, "=")
+		name = wholeOption(name)
 		if !joined && !slices.Contains(serverFlags, name) && i+1 < len(words) && !strings.HasPrefix(words[i+1], "-") {
 			i++
 			value = words[i]
@@ -158,6 +165,7 @@ func serverLoads(program string, words []string, dir string) (list []Loaded) {
 		switch {
 		case o.name == "-A" || o.name == "--app":
 			module(o.value)
+		case o.name == "-c" && program == "celery": // How many tasks run at once.
 		case !slices.Contains(serverFiles, o.name) || o.value == "":
 		case program == "gunicorn" && strings.HasPrefix(o.value, "python:"):
 			module(strings.TrimPrefix(o.value, "python:"))
@@ -180,15 +188,51 @@ func serverLoads(program string, words []string, dir string) (list []Loaded) {
 	return list
 }
 
-// pythonLoads lists what these variables make Python load by name.
-func pythonLoads(name, value string) []string {
+// wholeOption completes the beginning of an option that names code, as argparse
+// does.
+func wholeOption(name string) string {
+	if len(name) < 4 || !strings.HasPrefix(name, "--") || slices.Contains([]string{"--app", "--env", "--log"}, name) {
+		return name // Or an option of its own.
+	}
+	for _, list := range [][]string{serverFiles, serverFolders} {
+		for _, whole := range list {
+			if strings.HasPrefix(whole, name) {
+				return whole
+			}
+		}
+	}
+	return name
+}
+
+// pythonLoads lists what these variables make Python and the usual servers load
+// by name.
+func pythonLoads(name, value, dir string) (list []Loaded) {
 	switch name {
 	case "PYTHONPATH":
-		return strings.Split(value, ":")
-	case "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX":
-		return []string{value}
+		for _, at := range strings.Split(value, ":") {
+			if at != "" {
+				list = append(list, loadedFile(at, dir))
+			}
+		}
+	case "PYTHONNOUSERSITE":
+		if value == "" {
+			// Then Python also looks in the home folder, which the site can write.
+			list = append(list, loadedFile("/tmp/.local", dir))
+		}
+	case "GUNICORN_CMD_ARGS":
+		words, err := CommandWords(value)
+		if err != nil && strings.TrimSpace(value) != "" {
+			return []Loaded{loadedFile("/", dir)} // Nobody knows what it loads.
+		}
+		return serverLoads("gunicorn", words, dir)
+	case "FLASK_APP":
+		return serverLoads("flask", []string{"--app", value}, dir)
+	case "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONPYCACHEPREFIX", "UVICORN_APP_DIR", "UVICORN_ENV_FILE", "UVICORN_LOG_CONFIG", "FLASK_ENV_FILE":
+		if value != "" {
+			list = append(list, loadedFile(value, dir))
+		}
 	}
-	return nil
+	return list
 }
 
 // maxGroups is far more than a project has.

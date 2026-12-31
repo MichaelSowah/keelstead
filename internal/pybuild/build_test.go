@@ -62,31 +62,31 @@ func TestLook(t *testing.T) {
 	}{
 		"nothing": {map[string]string{"main.py": "print(1)"}, Found{}},
 		"Django, as it starts": {django("DEBUG = True\n\nALLOWED_HOSTS = []\n", nil),
-			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi"}, Migrate: "python manage.py migrate --noinput", AsksHosts: true, Debug: "shop/settings.py"}},
+			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi", "--workers", "2"}, Migrate: "python manage.py migrate --noinput", AsksHosts: true, Debug: "shop/settings.py"}},
 		"Django, ready": {django("DEBUG = env('DEBUG') # True\nALLOWED_HOSTS = os.environ['HOSTS'].split(',')\nSTATIC_ROOT = BASE_DIR / 'staticfiles'\nMEDIA_ROOT = os.path.join(BASE_DIR, 'data', 'media')\n", nil),
-			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi"}, Migrate: "python manage.py migrate --noinput",
+			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi", "--workers", "2"}, Migrate: "python manage.py migrate --noinput",
 				Collect: "python manage.py collectstatic --noinput", Folders: []Folder{{"staticfiles", false}, {"data/media", true}}}},
 		"names over several lines": {django("ALLOWED_HOSTS: list[str] = [\n    'shop.test',\n    \"www.shop.test\",\n]\nNAME = 'x'\n", nil),
-			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi"}, Migrate: "python manage.py migrate --noinput", AsksHosts: true, Hosts: []string{"shop.test", "www.shop.test"}}},
+			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi", "--workers", "2"}, Migrate: "python manage.py migrate --noinput", AsksHosts: true, Hosts: []string{"shop.test", "www.shop.test"}}},
 		"settings in parts": {map[string]string{"manage.py": strings.ReplaceAll(manage, "<name>", "config.settings.production"), "config/settings/__init__.py": "", "config/asgi.py": "",
 			"config/settings/base.py": "DEBUG = True\nALLOWED_HOSTS = []\nSTATIC_ROOT = BASE_DIR / 'public' / 'static'\n", "config/settings/production.py": "from .base import *\nDEBUG = False\nALLOWED_HOSTS = ['*']\n",
 			"Django==": "", "uvicorn==": "uvicorn"},
 			Found{Framework: "Django", Start: []string{"uvicorn", "config.asgi:application"}, Migrate: "python manage.py migrate --noinput", Collect: "python manage.py collectstatic --noinput", Folders: []Folder{{"public/static", false}}}},
 		"a folder outside": {django("STATIC_ROOT = '/var/www/static'\nMEDIA_ROOT = BASE_DIR / '../media'\nSTATIC_ROOTS = BASE_DIR / 'x'\nALLOWED_HOSTS=['*']", nil),
-			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi"}, Migrate: "python manage.py migrate --noinput"}},
+			Found{Framework: "Django", Start: []string{"gunicorn", "shop.wsgi", "--workers", "2"}, Migrate: "python manage.py migrate --noinput"}},
 		"FastAPI": {map[string]string{"app/main.py": "from fastapi import FastAPI\n\napi: FastAPI = FastAPI(title='x')\n", "FastAPI==": "", "uvicorn==": "uvicorn"},
 			Found{Framework: "FastAPI", Start: []string{"uvicorn", "app.main:api"}}},
 		"FastAPI in src": {map[string]string{"src/shop/main.py": "app = fastapi.FastAPI()\n", "FastAPI==": "", "uvicorn==": "uvicorn"},
 			Found{Framework: "FastAPI", Start: []string{"uvicorn", "shop.main:app"}, Path: "/app/src"}},
 		// Another package can bring the framework that the project does not use.
 		"Flask beside FastAPI": {map[string]string{"app.py": "app = Flask(__name__)\n", "FastAPI==": "", "uvicorn==": "uvicorn", "Flask==": "flask", "gunicorn==": "gunicorn"},
-			Found{Framework: "Flask", Start: []string{"gunicorn", "app:app"}}},
+			Found{Framework: "Flask", Start: []string{"gunicorn", "app:app", "--workers", "2"}}},
 		"FastAPI beside Flask": {map[string]string{"main.py": "app = FastAPI()\n", "FastAPI==": "", "uvicorn==": "uvicorn", "Flask==": "flask", "gunicorn==": "gunicorn"},
 			Found{Framework: "FastAPI", Start: []string{"uvicorn", "main:app"}}},
 		"FastAPI without a server": {map[string]string{"main.py": "app = FastAPI()\n", "FastAPI==": ""}, Found{Framework: "FastAPI"}},
-		"Flask":                    {map[string]string{"app.py": "app = Flask(__name__)\n", "Flask==": "flask", "gunicorn==": "gunicorn"}, Found{Framework: "Flask", Start: []string{"gunicorn", "app:app"}}},
+		"Flask":                    {map[string]string{"app.py": "app = Flask(__name__)\n", "Flask==": "flask", "gunicorn==": "gunicorn"}, Found{Framework: "Flask", Start: []string{"gunicorn", "app:app", "--workers", "2"}}},
 		"Flask with a factory": {map[string]string{"shop/__init__.py": "def create_app():\n    app = Flask(__name__)\n    return app\n", "Flask==": "flask", "gunicorn==": "gunicorn"},
-			Found{Framework: "Flask", Start: []string{"gunicorn", "shop:create_app()"}}},
+			Found{Framework: "Flask", Start: []string{"gunicorn", "shop:create_app()", "--workers", "2"}}},
 	} {
 		if got := project(c.files).Look(); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, c.want)
@@ -162,5 +162,19 @@ func TestForeign(t *testing.T) {
 		{"own/_x.cpython-313-aarch64-linux-gnu.so", []string{"python-3.13"}}, {"win", []string{"windows"}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v %v", got, err)
+	}
+}
+
+// With PYTHONPATH among the variables, a module can be in any folder.
+func TestFindAnywhere(t *testing.T) {
+	b := project(map[string]string{"backend/shop/wsgi.py": "", "backend/web/__init__.py": "", "python_packages/x/inner.py": ""})
+	for name, want := range map[string]string{"shop.wsgi": "backend/shop/wsgi.py", "web": "backend/web/__init__.py", "inner": "", "wsgi": "backend/shop/wsgi.py", "gone": ""} {
+		l := site.Loaded{Name: name, Path: strings.ReplaceAll(name, ".", "/"), Dotted: true}
+		if b.Anywhere = false; b.Find(l) != "" {
+			t.Error(name, "is found without a variable")
+		}
+		if b.Anywhere = true; b.Find(l) != want {
+			t.Errorf("%s: %q", name, b.Find(l))
+		}
 	}
 }

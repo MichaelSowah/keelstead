@@ -422,6 +422,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
 				}
+				if s.Type == "python" && m.Schema < inventory.TypesSchemaVersion {
+					return m, fmt.Errorf("invalid backup site specification: %w", site.PythonUpgrade)
+				}
 				if err := s.Spec.Validate(); err != nil {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}

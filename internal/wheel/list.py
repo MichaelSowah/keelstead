@@ -78,6 +78,8 @@ def requirements(name, into, seen, constraint=False):
     try:
         with open(at, encoding="utf-8-sig") as f:
             data = f.read(LIMIT + 1)
+    except UnicodeDecodeError:
+        end(f"{at} is not saved as UTF-8; save it again as UTF-8")
     except (OSError, ValueError):
         end(f"{at} cannot be read")
     if len(data) > LIMIT:

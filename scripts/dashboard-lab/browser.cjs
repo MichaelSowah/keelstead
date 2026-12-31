@@ -883,7 +883,7 @@ async function run(engine) {
     await p.evaluate(()=>window.scrollTo(0,0))
     await check('phone-list')
     await p.setViewportSize({width:1366,height:886})
-    for (const label of ['PHP', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Node.js']) {
+    for (const label of ['PHP', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'Node.js']) {
       const row = p.locator('.siteItem',{has:p.locator('.sType',{hasText:new RegExp('^\\s*'+label.replace('.','\\.')+'\\b')})}).first()
       assert(await row.locator('.sDomain svg.iconify > *').count() > 0,label)
       const stoppedRow = await row.locator('.stateLabel.off').count()
@@ -1427,8 +1427,7 @@ async function run(engine) {
       assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
       assert.equal(cards.filter(c=>c.selected).length,1)
       assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
-      assert(await card('Python').isDisabled())
-      assert.match(await card('Python').innerText(),/Not connected yet/)
+      assert.equal(await picker.getByText('Not connected yet').count(),0)
       assert.equal(await card('WordPress').count(),0)
     })
     const domain = dialog().getByLabel('Domain',{exact:true})
@@ -1459,7 +1458,7 @@ async function run(engine) {
     await click('Back')
     await domain.fill('fresh.test')
     await p.setViewportSize({width:1366,height:886})
-    for(const choice of ['Go','PHP','Docker','Static','Reverse proxy','Node.js']) {
+    for(const choice of ['Go','PHP','Docker','Static','Python','Reverse proxy','Node.js']) {
       await click('Change type')
       if(choice==='Go') assert.equal(await card('Docker').getAttribute('aria-pressed'),'true')
       await card(choice).click()
