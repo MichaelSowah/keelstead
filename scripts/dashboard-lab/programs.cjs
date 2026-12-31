@@ -101,6 +101,9 @@ async function createPython(lab) {
   for (const name of ['version', 'preset', 'image', 'digest']) assert.equal(body[name], undefined, name)
   const at = await online()
   await check('python-online')
+  await p.goto(lab.base + at + '#overview')
+  await p.locator('.overview dl').filter({ hasText: /Application\s*Python/ }).first().waitFor()
+  await check('python-overview')
   return at
 }
 

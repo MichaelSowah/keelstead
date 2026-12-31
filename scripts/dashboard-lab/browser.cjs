@@ -883,7 +883,7 @@ async function run(engine) {
     await p.evaluate(()=>window.scrollTo(0,0))
     await check('phone-list')
     await p.setViewportSize({width:1366,height:886})
-    for (const label of ['PHP', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'Node.js']) {
+    for (const label of ['PHP', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Node.js']) {
       const row = p.locator('.siteItem',{has:p.locator('.sType',{hasText:new RegExp('^\\s*'+label.replace('.','\\.')+'\\b')})}).first()
       assert(await row.locator('.sDomain svg.iconify > *').count() > 0,label)
       const stoppedRow = await row.locator('.stateLabel.off').count()
