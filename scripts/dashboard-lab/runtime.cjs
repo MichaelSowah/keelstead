@@ -10,6 +10,8 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
   const sent = verb => report.writes.filter(path => path.endsWith('/'+verb)).length
   const panel = p.locator('.runtimeForm')
   const field = name => panel.getByLabel(name,{exact:true})
+  // A Docker site has a second one, for its start command.
+  const edit = button('Edit',panel.locator('.between').first())
   const open = async (i,hash='#settings') => {
     await p.goto('about:blank')
     await p.goto(base+page(i)+hash)
@@ -29,7 +31,7 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
 
   await open(1)
   assert.match(await facts(),/HTTP port .*8080 Health path .*\/health Memory limit .*512 MiB Grace period .*10 s/)
-  await button('Edit',panel).click()
+  await edit.click()
   await sizes('runtime-form',async () => {})
   assert(await button('Save and restart',panel).isDisabled())
   await field('HTTP port').fill('10080')
@@ -68,12 +70,12 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
   assert.match(await facts(),/HTTP port .*3000 Health path .*\/up Memory limit .*640 MiB/)
   await check('runtime-done')
   // Saved for later, then taken back.
-  await button('Edit',panel).click()
+  await edit.click()
   await field('Grace period').fill('30')
   await button('Save for later',panel).click()
   await panel.getByRole('status').filter({hasText:'applies at the next restart'}).waitFor({timeout:12000})
   assert.match(await facts(),/Grace period .*10 s 30 s · Saved · applies at the next restart/)
-  await button('Edit',panel).click()
+  await edit.click()
   await field('Grace period').fill('10')
   await panel.getByText('The saved change to 30 s will be cancelled.').waitFor()
   await check('runtime-cancel-saved')
@@ -83,21 +85,24 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
 
   // A stopped site can save limits, but not restart.
   await open(5)
-  await button('Edit',panel).click()
+  await edit.click()
   await field('Memory limit').fill('300')
   await button('Save and restart',panel).click()
   await alert(/stopped/i)
-  // A proxy has only a health path. Static files have a start page instead.
-  await open(4)
-  assert.match(await facts(),/HTTP port Set by the upstream .*Health path .*\/health.*Memory limit Set by the upstream/)
+  // A proxy has its service. Static files have a start page instead.
+  await p.goto('about:blank')
+  await p.goto(base+page(4)+'#settings')
+  const service = p.locator('.config').filter({has:p.getByRole('heading',{name:'Runtime settings',exact:true})})
+  await service.getByRole('button',{name:'Use the new address',exact:true}).waitFor()
+  assert.match(squash(await service.locator('dl').first().innerText()),/Upstream URL https:\/\/origin\.example\.com.*Pinned address 93\.184\.216\.34:443.*Health path \/health/)
   await check('runtime-proxy')
   await open(2)
   assert.equal(await facts(),'Index file index.html SPA fallback On Page for missing addresses None')
-  assert(await button('Edit',panel).isEnabled())
+  assert(await edit.isEnabled())
   await check('runtime-static')
   await open(3)
   assert.match(await facts(),/keelstead inventory upgrade --to=31/)
-  assert(await button('Edit',panel).isDisabled())
+  assert(await edit.isDisabled())
   await check('runtime-upgrade')
 
   // Deploy update: a new version may answer elsewhere.
@@ -139,7 +144,7 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
 
   // A staging copy has the same form and its own request.
   await open(6)
-  await button('Edit',panel).click()
+  await edit.click()
   await field('Memory limit').fill('320')
   await button('Save for later',panel).click()
   await panel.getByRole('status').filter({hasText:'applies at the next restart'}).waitFor({timeout:12000})

@@ -622,7 +622,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 38, Recovery: "confirmed", Arch: "arm64"}, nil
+	return management.ServerSettings{InventorySchema: 39, Recovery: "confirmed", Arch: "arm64"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -781,6 +781,9 @@ func (h demoHost) runtimeSettings(id, kind string, revision int64) *management.R
 		return out
 	}
 	out.Health = limit(active.Health, saved.Health)
+	if kind == "proxy" {
+		out.Proxy = labProxy(id, active.Health)
+	}
 	if kind != "proxy" {
 		out.Port, out.Memory, out.Grace = limit(active.Port, saved.Port), limit(active.MemoryMiB, saved.MemoryMiB), limit(active.GraceSeconds, saved.GraceSeconds)
 		out.Workers, out.Scheduler = 3, true
@@ -795,7 +798,35 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 38, nil }
+// labProxy is a service of this server, except that of site 4.
+func labProxy(id, health string) *management.ProxySettings {
+	v := management.ProxySettings{ProxyTarget: management.ProxyTarget{Upstream: "http://127.0.0.1:3000", Address: "127.0.0.1:3000", Health: health, KeepHost: true, Local: true}, Host: "127.0.0.1", Editable: true}
+	if id == sample(4).ID {
+		v.ProxyTarget = management.ProxyTarget{Upstream: "https://origin.example.com", Address: "93.184.216.34:443", Health: health, CanFollow: true}
+		v.Host = "origin.example.com"
+		v.Found = &management.FoundAddress{Host: v.Host, Current: v.Address, Address: "93.184.216.35:443", Since: "2026-12-20T11:00:00Z"}
+	}
+	return &v
+}
+
+// CheckUpstream finds every service but the one at down.example.com.
+func (h demoHost) CheckUpstream(_ context.Context, in management.UpstreamInput) (out management.UpstreamCheck, err error) {
+	u, err := site.OriginURL(in.Upstream)
+	if err != nil {
+		return out, err
+	}
+	out.ProxyTarget = management.ProxyTarget{Upstream: u.String(), Address: "93.184.216.35:443", Health: in.Health, CanFollow: true}
+	if in.Address != "" {
+		out.Address = in.Address
+	}
+	out.Host = u.Host
+	if strings.HasPrefix(out.Host, "down.") {
+		out.Code = "upstream_unreachable"
+	}
+	return out, nil
+}
+
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 39, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()

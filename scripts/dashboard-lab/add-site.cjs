@@ -35,7 +35,7 @@ module.exports = async function addSiteDraft(page, check) {
       for (const name of ['Node.js', 'Go', 'Static', 'Docker', 'Reverse proxy', 'Python', 'PHP']) {
         await types.getByText(name, { exact: true }).click()
         await draft.locator('.flowSummary').waitFor()
-        // Docker has no commands yet. Files need their check first, and
+        // Files need their check first, and
         // Browse directory needs files. Nothing else may be off, also in a part
         // that is folded.
         // Without a database there is no migration command.
@@ -47,18 +47,21 @@ module.exports = async function addSiteDraft(page, check) {
           Python: program,
           // The list of public folders is empty until the check.
           Static: ['Check files', 'Check files first', 'Check files first', 'Create site and put it online'],
-          'Reverse proxy': [],
-        }[name] ?? ['Commands · Not connected yet', 'Browse directory'], name)
+          Docker: ['Migration command Limit (minutes)Use Laravel preset', '', '', 'Use Laravel preset', 'Create site and put it online'],
+          // Following DNS needs an address that can be followed.
+          'Reverse proxy': ['', 'Create site and put it online'],
+        }[name], name)
         if (name !== 'PHP') await click('Change type')
       }
       assert.equal(await health.inputValue(), '/health')
       for (const choice of ['WordPress', 'WooCommerce']) {
-        await preset(choice, '/health')
+        await preset(choice, '/wp-login.php')
         await draft.getByRole('heading', { name: 'Add ' + choice + ' site' }).waitFor()
-        for (const name of ['Create a private MySQL database', 'Enable multisite'])
-          assert(await draft.getByRole('checkbox', { name }).isDisabled())
+        // WordPress always has a database of its own.
+        assert(await draft.getByRole('checkbox', { name: 'Create a private MySQL database' }).isDisabled())
         assert.equal(await draft.getByText(/PostgreSQL/).count(), 0)
-        assert(await button('Not connected yet', draft).isDisabled())
+        for (const name of ['Site title', 'Administrator', 'Admin email', 'Administrator password'])
+          await draft.getByLabel(name, { exact: true }).first().waitFor()
         await check(choice.toLowerCase() + '-preset-' + width)
       }
       await preset('Laravel', '/up')
@@ -67,7 +70,7 @@ module.exports = async function addSiteDraft(page, check) {
       await preset('Laravel', '/up')
       // Files of the other presets wait for their milestone. The way back stays.
       await preset('Symfony', '/health')
-      await draft.getByText('Symfony · Not connected yet. Choose Laravel or Generic PHP.').waitFor()
+      await draft.getByText('Symfony · Not connected yet. Choose another preset.').waitFor()
       assert(await draft.getByPlaceholder('owner/name').isDisabled())
       assert(await button('Create site and put it online', draft).isDisabled())
       await check('draft-symfony-files-' + width)
