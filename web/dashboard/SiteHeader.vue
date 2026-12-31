@@ -57,7 +57,7 @@ export default {
             >Production</UButton>
             <UButton variant="link" color="neutral" :aria-pressed="sides.staging" @click="go(...sides.copy)">Staging</UButton>
           </div>
-          <p>{{ curr.kind }} {{ (curr.php || curr.type === 0 || curr.type===5 && curr.project) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
+          <p>{{ curr.kind }} {{ (curr.php || curr.type === 0 || [1,5,6].includes(curr.type) && curr.project) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
         </div>
       </div>
     </div>

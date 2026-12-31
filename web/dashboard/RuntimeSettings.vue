@@ -1,13 +1,13 @@
 <script setup>
 import LockNotice from './LockNotice.vue'
-import NodeRuntime from './NodeRuntime.vue'
+import ProgramRuntime from './ProgramRuntime.vue'
 import PhpSettings from './PhpSettings.vue'
 import {phpLabels, memoryLine, phpValues} from './php.js'
 import { ref, computed, watch } from 'vue'
 import { followRows, neverOnline, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
   rows: Object,project:Object,version:String,
-  node: Boolean, start: Object, sample:Boolean, php: Boolean, phpModel:Object,
+  program: Object, start: Object, sample:Boolean, php: Boolean, phpModel:Object,
   workers: Array,
   scheduler: Boolean,
   variables: Boolean,
@@ -93,7 +93,7 @@ function save(restart) {
           <dt>Engine</dt>
           <dd>FrankenPHP</dd>
         </div>
-        <NodeRuntime v-if="node" :project="project" :version="version" :state="start" :blocked="!!(draft||blocked||busy)"
+        <ProgramRuntime v-if="program" :program="program" :project="project" :version="version" :state="start" :blocked="!!(draft||blocked||busy)"
           :sample="sample" @version="emit('version')" @reset="emit('resetStart')" @save="emit('saveStart',$event)" />
         <div v-for="(row, k) in rows" :key="k">
           <dt>

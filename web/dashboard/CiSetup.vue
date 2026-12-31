@@ -38,17 +38,26 @@ const heading = ref(),
 // Where the key will be kept at GitHub. Each place has its own values and file.
 const place = ref('environment')
 const staticFiles = computed(()=>props.model.outputFolder!=null)
+const goFiles = computed(()=>props.model.mainPackage!=null)
+const mainPackage = ref('')
+watch(()=>props.model.mainPackage, value=>{ mainPackage.value=value || '' },{immediate:true})
+const mainError = computed(()=> goFiles.value && mainPackage.value!=='.' && !packPath(mainPackage.value.replace(/^\.\//,'')))
 const packing=ref('')
 watch(()=>props.model.outputFolder, path=>{if(path!=null) packing.value=path},{immediate:true})
 watch(()=>props.model.pack, paths=>{if(paths)packing.value=paths.join('\n')},{immediate:true})
 const paths=computed(()=>packing.value.split(/\r?\n/).map(p=>p.trim()).filter(Boolean))
-const pathError=computed(()=>staticFiles.value ? packing.value==='.' || packPath(packing.value) ? '' : 'Enter a folder inside the project, such as dist.' : props.model.pack && (!paths.value.length ||
-  !paths.value.every(packPath))
-  ? 'Enter a relative path inside the project on each line.' : paths.value.length>200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : '')
+const pathError = computed(() => {
+  if (staticFiles.value)
+    return packing.value === '.' || packPath(packing.value) ? '' : 'Enter a folder inside the project, such as dist.'
+  if (!goFiles.value && !props.model.pack) return ''
+  if ((!goFiles.value && !paths.value.length) || !paths.value.every(packPath))
+    return 'Enter a relative path inside the project on each line.'
+  return paths.value.length > 200 ? 'Enter up to 200 paths. Name a folder instead of its files.' : ''
+})
 const form = computed(() => {
   const base=ciForm(props.model,place.value)
-  if (!props.model.pack && !staticFiles.value) return base
-  return {...base, workflow: pathError.value?'':base.previewWorkflow?.(paths.value)}
+  if (!props.model.pack && !staticFiles.value && !goFiles.value) return base
+  return {...base, workflow: pathError.value || mainError.value ? '' : base.previewWorkflow?.(paths.value,mainPackage.value)}
 })
 const groups = computed(() => {
   const environment = place.value === 'environment'
@@ -521,6 +530,18 @@ function download() {
           <p v-if="pathError" class="red" role="alert">{{pathError}}</p>
           <p v-if="!ciForm(m,place).previewWorkflow && !m.workflowReason">Not connected yet</p>
         </template>
+        <template v-else-if="goFiles">
+          <label class="taskField">Main package
+            <input class="taskInput" v-model.trim="mainPackage" spellcheck="false" :disabled="!ciForm(m,place).previewWorkflow" />
+          </label>
+          <p v-if="mainError" class="red" role="alert">Enter a relative path inside the project on each line.</p>
+          <label class="taskField">Other files to send
+            <textarea class="taskInput" rows="4" spellcheck="false" v-model="packing" :disabled="!ciForm(m,place).previewWorkflow"></textarea>
+          </label>
+          <small>One path per line. This only changes the workflow shown here.</small>
+          <p v-if="pathError" class="red" role="alert">{{pathError}}</p>
+          <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
+        </template>
         <template v-else-if="m.pack">
           <label class="taskField">Folders to pack
             <textarea class="taskInput" rows="5" spellcheck="false" v-model="packing" :disabled="!ciForm(m,place).previewWorkflow"></textarea>
@@ -529,6 +550,7 @@ function download() {
           <p class="red" role="alert" v-if="pathError">{{pathError}}</p>
           <p v-if="!ciForm(m,place).previewWorkflow">Not connected yet</p>
         </template>
+        <p v-else-if="m.python">The packages are installed at GitHub and sent with the files.</p>
         <p v-else-if="m.kind === 'files'">
           It installs the Composer packages at GitHub. This server does not run Composer for CI.
         </p>
@@ -559,7 +581,8 @@ function download() {
               Use the address, port and known hosts line above. Ask for status to get the current revision.
             </li>
             <li v-if="staticFiles">Pack the finished output folder and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
-            <li v-else-if="m.pack">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-else-if="m.pack || goFiles">Build and test for the server’s platform. Pack the selected paths and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
+            <li v-else-if="m.python">Pack <code>python_packages</code> with the files and send the ZIP with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.</li>
             <li v-else-if="m.kind === 'files'">
               Install dependencies, build assets, run tests and zip the files including vendor. Send the ZIP
               with <code>deploy-files REVISION COMMIT SIZE SHA256</code>.

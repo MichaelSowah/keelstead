@@ -1,4 +1,4 @@
-import { newNodeHint, reservedNodeName, nodeCommandError } from './nodeBuild.js'
+import { programFor, reserved, packageGroups } from './programs.js'
 import { list } from './commands.js'
 import { writableRows } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
@@ -33,7 +33,8 @@ export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].i
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
 // The engine and name belong to sites whose database Keelstead creates.
-const choosesDatabase = (f) => [0,5].includes(f.type) && f.database && !isWordPress(f)
+export const namedDatabase = f => [0,5,6].includes(f.type) || (f.type===1 && f.source==='files')
+const choosesDatabase = (f) => namedDatabase(f) && f.database && !isWordPress(f)
 export function databaseNameProblem(f) {
   const name = choosesDatabase(f) ? f.databaseName.trim() : ''
   const problem = name && nameProblem(name, true)
@@ -50,9 +51,11 @@ export function suppliedNames(f) {
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
   if (f.type === 5 && f.source === 'files') result.push(...programNames)
-  const keys = [0,5].includes(f.type) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
+  if (f.type === 1 && fromFiles(f)) result.push('PORT','HOST','GOMEMLIMIT')
+  if (f.type === 6 && fromFiles(f)) result.push(...programFor(f.type).managed, 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE')
+  const keys = namedDatabase(f) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
   if (f.database && !keys.some((name) => names.has(name)))
-    result.push(...([0,5].includes(f.type) ? keys : ['DATABASE_URL']))
+    result.push(...(namedDatabase(f) ? keys : ['DATABASE_URL']))
   return result.filter((name) => !names.has(name))
 }
 
@@ -73,7 +76,7 @@ export function valueError(name, value) {
 }
 
 // A site whose files Keelstead checks and runs on its own image.
-export const fromFiles = (f) => ([0, 2].includes(f.type) && ['git', 'files'].includes(f.source)) || (f.type === 5 && f.source === 'files')
+export const fromFiles = (f) => ([0, 2, 6].includes(f.type) && ['git', 'files'].includes(f.source)) || ([1,5].includes(f.type) && f.source === 'files')
 
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.
@@ -88,7 +91,8 @@ export function setupRequest(f, given) {
   const saved = f.commandSet && list(f.commandSet)
   return {
     type: f.type === 5 ? 'node' : types[f.type][0].toLowerCase(),
-    ...(f.type === 5 ? (fromFiles(f) ? { startCommand:f.startCommand.trim() } : {}) : {preset: f.preset.toLowerCase()}),
+    ...(programFor(f.type) ? (fromFiles(f) ? { startCommand:f.startCommand.trim() } : {}) : {preset: f.preset.toLowerCase()}),
+    ...(f.type === 6 && fromFiles(f) && { packageGroups: packageGroups(f.packageGroups), pythonVersion: f.version }),
     ...(f.private
       ? { access: 'private', address: f.previewAddress.split(':')[0] }
       : { access: 'public', domain: f.domain }),
@@ -163,7 +167,7 @@ export function siteDraft(previewAddress) {
 
 // What a form may leave in the browser: no key and no value of a variable.
 const extras = { choice: '', repository: '', projectFolder: '', version: '', customPort: false, customHealth: false, customRoot: false, customVersion: false,
-  customPreset: false, customFolders: false, customCommands: false, customSpa: false, startCommand: '', customStart: false }
+  customPreset: false, customFolders: false, customCommands: false, customSpa: false, startCommand: '', customStart: false, packageGroups: '' }
 export function harmless(f) {
   const { keyValue, vars, ...rest } = siteDraft('')
   const out = Object.fromEntries(Object.keys({ ...rest, ...extras }).map((key) => [key, f[key]]))
@@ -172,7 +176,7 @@ export function harmless(f) {
 export function fillAgain(f, saved) {
   const known = { ...siteDraft(''), ...extras }
   for (const [key, value] of Object.entries(known))
-    if (key === 'type' ? [0, 2, 5].includes(saved.type) : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
+    if (key === 'type' ? [0, 1, 2, 5, 6].includes(saved.type) : key !== 'keyValue' && key !== 'vars' && typeof saved[key] === typeof value) f[key] = saved[key]
   f.vars = (Array.isArray(saved.vars) ? saved.vars : []).flatMap((v) =>
     typeof v === 'string' ? [{ name: v, value: '' }]
       : typeof v?.name === 'string' && databaseNames.includes(v.link) ? [{ name: v.name, value: '', link: v.link }] : [])
@@ -200,8 +204,8 @@ export function selectType(f, name, version) {
     Object.assign(f, {
       choice: name,
       type,
-      version: version || (type === 5 ? '26' : types[type][3]),
-      source: type === 5 ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
+      version: version || (type === 1 ? '' : types[type][3]),
+      source: [1,5].includes(type) ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
       database: type === 0,
       root: type === 0 ? 'public' : '.'
     })
@@ -210,7 +214,7 @@ export function selectType(f, name, version) {
     delete f.commandSet
     delete f.savedFileCommands
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
-    if(type===5) Object.assign(f,{startCommand:'',memory:512,customStart:false})
+    if(programFor(type)) Object.assign(f,{startCommand:'',memory:type===1 ? 256 : 512,customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
   }
@@ -235,19 +239,21 @@ export function validateDraft(f, checkDomain) {
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'
-  if (f.source === 'git' && ![0,2].includes(f.type) && !f.branch.trim()) return 'Enter a branch to deploy.'
+  if (f.source === 'git' && ![0,2,6].includes(f.type) && !f.branch.trim()) return 'Enter a branch to deploy.'
   if (f.source === 'image' && !/^[\w./:-]+(:[\w.-]+|@sha256:[a-f0-9]{64})$/.test(sourceName(f)))
     return 'Include an image tag or SHA-256 digest.'
   if (!f.root || f.root.startsWith('/') || f.root.split('/').includes('..'))
     return 'Choose a folder inside the release.'
   if (f.type === 2) return ''
-  if (f.type === 5 && fromFiles(f) && nodeCommandError(f.startCommand, f.checked)) return nodeCommandError(f.startCommand, f.checked)
+  const program = fromFiles(f) && programFor(f.type)
+  const startProblem = program && program.validate(f.startCommand, f.checked)
+  if (startProblem) return startProblem
   if (databaseNameProblem(f)) return databaseNameProblem(f)
   if (!f.health.startsWith('/')) return 'Start the health path with /.'
   if (f.vars.length > 500) return 'Add up to 500 variables when creating a site.'
   const names = new Set()
   for (const v of f.vars) {
-    if (f.type === 5 && fromFiles(f) && reservedNodeName(v.name)) return newNodeHint
+    if (program && reserved(f.type, v.name)) return program.createHint
     if (v.link && !choosesDatabase(f)) return v.name + ' is filled from the site’s database. Create the database, or remove this variable.'
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name) || (!v.value && !v.link && !v.empty))
       return 'Give each variable a name and a value.'

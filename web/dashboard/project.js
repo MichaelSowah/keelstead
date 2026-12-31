@@ -47,7 +47,8 @@ export const fileIdentity = (f) =>
   JSON.stringify([
     f.source,
     f.source === 'git' ? [f.repository, f.branch, f.projectFolder, f.commit] : f.file,
-    f.version
+    f.version,
+    ...(f.type === 6 ? [f.packageGroups] : [])
   ])
 // For a new site: the folder in the form can change after the check, so the
 // server names all that have an index.php. Empty if it does not know.
@@ -61,6 +62,7 @@ export function startWarning(result, { source, root }) {
         (source === 'git' ? 'Check Project folder and Public folder.' : 'Check Public folder and your ZIP.')
 }
 export const folderErrors = {
+  program_protected: 'Keep programs outside writable folders.',
   node_protected: 'Keep node_modules and the start file outside writable folders.',
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
@@ -100,7 +102,8 @@ export const folderRefusal = (code) => (Object.hasOwn(folderCodes, code) ? folde
 export function folderProblem(r, rows, root, known, start) {
   const p = r.path
   if (!safePath(p) || p.split('/')[0] === 'vendor') return 'not_in_project'
-  if (start != null && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
+  if (Array.isArray(start) && start.some(file => file === p || file.startsWith(p + '/'))) return 'program_protected'
+  if (typeof start === 'string' && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
   if (p === root || root?.startsWith(p + '/')) return 'web_root'
   if (rows.some((v) => v !== r && (v.path === p || v.path.startsWith(p + '/') || p.startsWith(v.path + '/'))))
     return 'overlaps'
@@ -160,6 +163,14 @@ function packageNames({ packages = [], total = 0 }) {
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
 export function fileRefusal(e = {}) {
+  if (e.code === 'wrong_platform' && e.program) return e.program + ' was built for ' + e.platform + '. Build it for your server:'
+  if (e.code === 'program_missing') return 'There is no program in the ZIP. Build it first.'
+  if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'
+  if (e.code === 'package_list_missing') return 'There is no list of packages. Add uv.lock, pylock.toml or requirements.txt.'
+  if (e.code === 'wheel_missing') return 'These packages have no finished file for this server:'
+  if (e.code === 'python_required') return 'This project needs Python ' + e.version + ' or newer.'
+  if (e.code === 'outside_pypi') return 'These packages do not come from PyPI:'
+  if (e.code === 'module_missing') return 'The start command names a module that is not in the project.'
   if(e.code==='packages_missing') return ['The build needs packages that are not in the ZIP. Add node_modules without development packages, or bundle them.', packageNames(e)].filter(Boolean).join(' · ')
   if(e.code==='static_project') return 'This looks like a project, not a finished build. Build it first, on your computer or in CI, and send the finished files.'
   if(e.code==='static_program') return ['Programs such as .php files cannot run on a static site.', e.entry].filter(Boolean).join(' · ')

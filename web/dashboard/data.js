@@ -64,7 +64,7 @@ export const siteSections = [
     ]
   ]
 ]
-export const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5 }
+export const typeIndex = { php: 0, go: 1, static: 2, docker: 3, proxy: 4, node: 5, python: 6 }
 export const types = [
   ['PHP', 'code-xml', 'FrankenPHP', '8.4'],
   ['Go', 'braces', 'Compiled HTTP service', '1.26'],
@@ -77,9 +77,8 @@ export const types = [
 export const marks = ['layers', 'braces', 'triangle', 'box', 'feather', 'orbit', 'hexagon', 'binary']
 export const versions = {
   PHP: ['8.5', '8.4', '8.3', '8.2'],
-  Go: ['1.26', '1.25'],
   'Node.js': ['26', '24'],
-  Python: ['3.14', '3.13']
+  Python: ['3.15', '3.14', '3.13']
 }
 export const rows = [
   ['northline.app', 0, 36, 14, 4, 'Checkout improvements'],

@@ -53,7 +53,11 @@ watch(
 )
 watch(
   () => fileIdentity(props.form),
-  () => emit('reset')
+  () => {
+    // A detected Python version belongs to this result. Editing the inputs invalidates it.
+    if (props.form.type === 6 && props.model.result?.identity === fileIdentity(props.form)) return
+    emit('reset')
+  }
 )
 function choose(e) {
   const file = e.target.files[0]
@@ -158,7 +162,7 @@ function choose(e) {
         >
       </fieldset>
       <FileCheck
-        :model="model" :type="form.type"
+        :model="model" :type="form.type" :start-command="form.startCommand"
         :warning="update ? '' : startWarning(model.result, form)"
         @stop="$emit('stop')"
         @add-token="(...args) => $emit('addToken', ...args)"
