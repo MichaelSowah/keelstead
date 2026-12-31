@@ -5,7 +5,7 @@ export const wordpressFolders = () => [
   {path:'wp-content/uploads',kind:'kept',leaveOut:[],bytes:0,used:true,public:true}
 ]
 // What visitors can do with the files of a kept folder inside the public one.
-export const publicNote = path => 'Visitors can see these files. ' + (/^wp-content\/(plugins|themes)(\/|$)/.test(path)
+export const publicNote = path => 'Visitors can see these files. ' + (/^wp-content\/(plugins|themes|languages)(\/|$)/.test(path)
   ? 'PHP files in it run only as part of WordPress.' : 'PHP files in it never run.')
 export const laravelFolders = () => [
   {

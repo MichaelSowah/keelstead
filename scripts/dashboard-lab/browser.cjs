@@ -743,6 +743,8 @@ async function run(engine) {
     await p.keyboard.press('Escape')
     await click('Overview','tab')
     await wait('.overview')
+    // A proxy has no workers and no page for them.
+    assert.equal(await p.locator('.overview').getByText(/^(Worker groups|Workers & Cron|Scheduler)$/).count(),0)
     assert.doesNotMatch(await p.locator('body').innerText(),/127\.0\.0\.1:12000|Live limit|Configured memory/)
     await click('Show live destination')
     await dialog().getByText('http://127.0.0.1:12000',{exact:true}).waitFor()

@@ -28,6 +28,6 @@ export function variableNames(reads) {
 // uploads are kept.
 export function wordpressRow([key, value], wp) {
   if (!wp.project && key === 'Uploads' && value === 'Disabled') return [key, 'Kept in wp-content/uploads']
-  if (value || wp.project && key !== 'Build preset') return [key, value]
+  if (value && value !== '—' || wp.project && key !== 'Build preset') return [key, value]
   return [key, { 'Build preset': 'WordPress', Source: 'New WordPress' }[key] || value]
 }

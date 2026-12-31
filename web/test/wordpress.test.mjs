@@ -46,8 +46,12 @@ test('Runtime settings and folders of WordPress say what is true for it', () => 
   assert.deepEqual(wordpressRow(['Build preset', undefined], { project: false }), ['Build preset', 'WordPress'])
   assert.deepEqual(wordpressRow(['Source', ''], { project: false }), ['Source', 'New WordPress'])
   assert.deepEqual(wordpressRow(['Source', ''], { project: true }), ['Source', ''])
+  // Both pages fill what they do not know with a dash.
+  assert.deepEqual(wordpressRow(['Build preset', '—'], { project: false }), ['Build preset', 'WordPress'])
+  assert.deepEqual(wordpressRow(['Source', '—'], { project: false }), ['Source', 'New WordPress'])
+  assert.deepEqual(wordpressRow(['Source', '—'], { project: true }), ['Source', '—'])
   assert.deepEqual(wordpressRow(['Uploads', 'Disabled'], { project: false }), ['Uploads', 'Kept in wp-content/uploads'])
   assert.deepEqual(wordpressRow(['Uploads', 'Disabled'], { project: true }), ['Uploads', 'Disabled'])
-  assert.match(publicNote('wp-content/plugins'), /only as part of WordPress/)
+  for (const name of ['plugins', 'themes', 'languages']) assert.match(publicNote('wp-content/' + name), /only as part of WordPress/)
   assert.match(publicNote('wp-content/uploads'), /never run/)
 })
