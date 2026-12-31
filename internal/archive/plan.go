@@ -65,13 +65,18 @@ func plan(all []entry, o Options) (Plan, error) {
 		switch {
 		case e.kind != kindFile && e.kind != kindFolder && e.kind != kindLink:
 			return Plan{}, refuse(Special, e.name)
-		case unwanted(name):
+		case o.Package == "" && unwanted(name):
 			continue
 		}
 		e.name = name
 		kept = append(kept, named{e, i})
 	}
-	kept, err := inFolder(withoutTop(kept), o.Folder)
+	var err error
+	if o.Package == "" {
+		kept, err = inFolder(withoutTop(kept), o.Folder)
+	} else {
+		kept, err = inPackage(kept, o.Package)
+	}
 	if err != nil {
 		return Plan{}, err
 	}
@@ -83,6 +88,9 @@ func plan(all []entry, o Options) (Plan, error) {
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(n named) bool {
+		if o.Package != "" {
+			return false
+		}
 		out := leftOut(n.name, composer, o)
 		if out != "" && !gone[out] {
 			gone[out] = true
@@ -167,6 +175,19 @@ func inFolder(all []named, folder string) ([]named, error) {
 		return nil, refuse(NoProject, folder)
 	}
 	return all, nil
+}
+
+// inPackage refuses anything beside the folder of a package.
+func inPackage(all []named, folder string) ([]named, error) {
+	if folder == "." {
+		return all, nil
+	}
+	for _, n := range all {
+		if first, _, below := strings.Cut(n.name, "/"); first != folder || !below && n.kind != kindFolder {
+			return nil, refuse(NoProject, n.name)
+		}
+	}
+	return below(all, folder), nil
 }
 
 // leftOut returns what of this name stays behind: the entry itself or a folder

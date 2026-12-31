@@ -425,6 +425,12 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				if s.Type == "python" && m.Schema < inventory.TypesSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", site.PythonUpgrade)
 				}
+				if err := s.WordPress.Validate(); err != nil {
+					return m, err
+				}
+				if s.WordPress.Mode != "" && m.Schema < inventory.AppsSchemaVersion {
+					return m, fmt.Errorf("invalid backup site specification: %w", site.AppsUpgrade)
+				}
 				if err := s.Spec.Validate(); err != nil {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}

@@ -28,6 +28,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // A check gets the files, unpacks them, installs packages and says what it
@@ -82,6 +83,13 @@ type checkRecord struct {
 	Working bool `json:",omitempty"`
 	// Groups are the extras and groups of a Python project for its packages.
 	Groups []string `json:",omitempty"`
+	// WordPress is what these files have of it, or empty. Its mode is not decided
+	// yet: the form of the site or the version online has it.
+	WordPress string `json:",omitempty"`
+	// Fetched says that Keelstead brought these files itself, and Language is that
+	// of the translation with them.
+	Fetched  bool   `json:",omitempty"`
+	Language string `json:",omitempty"`
 	// Online is the digest of the version that was online at that check. Its
 	// review said whether the edited files replace a newer one.
 	Online string `json:",omitempty"`
@@ -129,6 +137,8 @@ type checkOrder struct {
 	report func(management.FileCheck)
 	// groups are the saved package groups of a Python site.
 	groups []string
+	// preset and language are for a new WordPress.
+	preset, language string
 }
 
 type checkRun struct {
@@ -218,6 +228,11 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 		if find == nil {
 			if o.site.ServerID, o.site.Type = h.ID, "php"; in.Type != "" {
 				o.site.Type = in.Type
+			}
+			if in.Source == management.SourceWordPress {
+				if e = appsReady(db); e != nil {
+					return e
+				}
 			}
 			return takesFiles(db, o.site)
 		}
@@ -344,6 +359,13 @@ func (m SiteManager) asked(ctx context.Context, find func(*inventory.Store) (sit
 	if in.Source == management.SourceWorking {
 		return o, o.useWorking()
 	}
+	if in.Source == management.SourceWordPress {
+		if find != nil || o.site.Type != "php" {
+			return o, agent.Refusal("invalid")
+		}
+		o.rec.Origin, o.preset, o.language = "zip", in.Preset, in.Language
+		return o, nil
+	}
 	if in.Source == "git" {
 		if rules, _ := o.site.FileRules(); !rules.From("github") {
 			return o, folderRefusal(site.FilesType)
@@ -384,6 +406,7 @@ func (m SiteManager) sameFiles(o checkOrder) (checkOrder, error) {
 	}
 	r := &o.rec
 	r.Again, r.Origin, r.Revision, r.Name = v.Files, v.Origin, v.Revision, v.Name
+	r.WordPress, r.Fetched = v.WordPress, o.site.WordPress.Mode != "" && o.site.WordPress.Mode != wordpress.Project
 	if v.Origin == "zip" {
 		r.View.File = v.Name
 	} else {
@@ -621,6 +644,9 @@ func (r *checkRun) steps(ctx context.Context) error {
 	if r.rec.Working {
 		r.skip("get")
 		return r.takeWorking(ctx)
+	}
+	if r.preset != "" {
+		return r.takeWordPress(ctx)
 	}
 	limit, cancel := context.WithTimeout(ctx, getTime)
 	defer cancel()

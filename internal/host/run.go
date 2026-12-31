@@ -34,6 +34,8 @@ type RunOptions struct {
 	// version is the version that Image belongs to. Its code can be beside the
 	// image, so one that comes from files must be named here.
 	version *site.Candidate
+	// input is a secret line that the command reads.
+	input []byte
 }
 
 func (m SiteManager) Run(ctx context.Context, domain string, o RunOptions, out io.Writer) (int, error) {
@@ -92,6 +94,7 @@ func (m SiteManager) runLocked(ctx context.Context, db *inventory.Store, s site.
 	if o.probe {
 		env.Mask = nil
 	}
+	env.Input = o.input
 	d, err := m.connect()
 	if err != nil {
 		return code, err

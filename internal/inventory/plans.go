@@ -28,6 +28,8 @@ type PlannedChange struct {
 	// Groups are the extras and groups of its packages.
 	Files  bool
 	Groups []string
+	// WordPress is for a new site that runs it.
+	WordPress site.WordPress
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -120,6 +122,9 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 		if err = change(tx, "INSERT INTO go_clients(site_id) VALUES(?)", c.SiteID); err != nil {
 			return err
 		}
+	}
+	if err = saveWordPress(tx, v, c.SiteID, spec.Type, c.WordPress); err != nil {
+		return err
 	}
 	if err = saveGroups(tx, v, c.SiteID, c.Groups); err != nil {
 		return err

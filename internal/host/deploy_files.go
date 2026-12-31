@@ -159,7 +159,8 @@ func (m SiteManager) filesFor(ctx context.Context, db *inventory.Store, s site.S
 		}
 	}
 	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
-	return f, nil
+	f.tree.WordPress, err = wordpressOf(p.Report, s.WordPress.Mode)
+	return f, err
 }
 
 // takeStart chooses the start command: what somebody wrote for these files, or

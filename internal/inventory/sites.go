@@ -390,6 +390,11 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err
 	}
+	if version >= AppsSchemaVersion {
+		if err := loadWordPress(q, s); err != nil {
+			return err
+		}
+	}
 	// The zero value represents the same default on pre-policy inventories.
 	if s.MemoryMiB == 256 {
 		s.MemoryMiB = 0

@@ -108,6 +108,9 @@ func runOptions(s site.Site, run CommandRun, env site.Environment, bridge string
 	// handle. Behind a small init the stop signal ends any program.
 	opts.HostConfig.Init = new(true)
 	opts.Config.StopSignal = "SIGTERM"
+	if len(env.Input) > 0 {
+		opts.Config.AttachStdin, opts.Config.OpenStdin, opts.Config.StdinOnce = true, true, true
+	}
 	opts.HostConfig.NetworkMode = container.NetworkMode(bridge)
 	if s.Isolated() && bridge != "none" {
 		opts.HostConfig.DNS = append(opts.HostConfig.DNS, loopback)
@@ -168,8 +171,22 @@ func (d *Docker) StartCommand(ctx context.Context, s site.Site, env site.Environ
 	if err = checkAvailable(s); err != nil {
 		return err
 	}
+	var in client.ContainerAttachResult
+	if len(env.Input) > 0 {
+		if in, err = d.api.ContainerAttach(ctx, result.ID, client.ContainerAttachOptions{Stream: true, Stdin: true}); err != nil {
+			return errors.New("cannot reach the input of a one-off command")
+		}
+		defer in.Close()
+	}
 	if _, err = d.api.ContainerStart(ctx, result.ID, client.ContainerStartOptions{}); err != nil {
 		return containerError(err, "cannot start one-off command")
+	}
+	if len(env.Input) > 0 {
+		// Without all of its input the command fails by itself.
+		_ = in.Conn.SetDeadline(time.Now().Add(30 * time.Second))
+		if _, err = in.Conn.Write(env.Input); err == nil {
+			_ = in.CloseWrite()
+		}
 	}
 	return nil
 }

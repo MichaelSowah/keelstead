@@ -755,3 +755,24 @@ func TestShown(t *testing.T) {
 		t.Fatal("no archive belongs in the repository")
 	}
 }
+
+func TestPackage(t *testing.T) {
+	x := newLab(t)
+	whole := []item{{name: "shop/"}, {name: "shop/shop.php", text: "a"}, {name: "shop/.env", text: "b"}, {name: "shop/node_modules/x.js", text: "c"},
+		{name: "shop/.DS_Store", text: "d"}, {name: "shop/test.pem", text: "-----BEGIN PRIVATE KEY-----\n"}}
+	_, _, err := x.unpack(t.Context(), zipOf(t, whole...), Options{Format: ZIP, Package: "shop"})
+	check(t, err)
+	res, _, err := x.unpack(t.Context(), zipOf(t, whole...), Options{Format: ZIP, Package: "shop"})
+	check(t, err)
+	if len(res.Files) != 5 || len(res.LeftOut) != 0 || !res.Has(".env") || !res.Has("node_modules/x.js") {
+		t.Fatal(res.Files, res.LeftOut)
+	}
+	if res, _, err = x.unpack(t.Context(), zipOf(t, item{name: "de_DE.mo", text: "x"}), Options{Format: ZIP, Package: "."}); err != nil || !res.Has("de_DE.mo") {
+		t.Fatal(err)
+	}
+	for _, beside := range []string{"other/x.php", "shop"} {
+		if _, _, err = x.unpack(t.Context(), zipOf(t, item{name: "shop/shop.php", text: "a"}, item{name: beside, text: "b"}), Options{Format: ZIP, Package: "shop"}); err == nil {
+			t.Error("accepted", beside)
+		}
+	}
+}

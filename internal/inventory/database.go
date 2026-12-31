@@ -40,6 +40,7 @@ func (s *Store) loadDatabase(item *site.Site) error {
 			return err
 		}
 	}
+	d.Tables = item.WordPress.Mode != ""
 	return nil
 }
 func dbScope(item site.Site, d site.Database, migration bool) vault.Scope {
@@ -163,6 +164,7 @@ func (s *Store) reserveDatabase(item site.Site, d site.Database, key []byte) (si
 			return site.Database{}, e
 		}
 	}
+	d.Tables = table == "databases" && item.WordPress.Mode != ""
 	return d, tx.Commit()
 }
 

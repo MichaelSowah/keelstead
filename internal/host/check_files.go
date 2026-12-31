@@ -144,6 +144,9 @@ func (r *checkRun) unpack(ctx context.Context) error {
 }
 
 func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
+	if err := r.lookWordPress(draft); err != nil {
+		return err
+	}
 	if look := r.look(); look != nil {
 		root, err := draft.Open()
 		if err != nil {

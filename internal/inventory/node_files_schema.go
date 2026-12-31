@@ -43,6 +43,10 @@ func (s *Store) NodeFilesReady() (bool, error) {
 // those for Go with its first files, see TakeClients. A copy of a Python site
 // installs the same groups of packages.
 func startClients(tx *sql.Tx, version int, id, kind, parent string) error {
+	if kind == "php" && parent != "" && version >= AppsSchemaVersion {
+		_, err := tx.Exec("INSERT INTO wordpress(site_id,mode,network,updates,administrator) SELECT ?1,mode,network,updates,administrator FROM wordpress WHERE site_id=?2", id, parent)
+		return err
+	}
 	if kind == "go" && parent != "" && version >= TypesSchemaVersion {
 		_, err := tx.Exec("INSERT INTO go_clients(site_id) SELECT ?1 WHERE EXISTS(SELECT 1 FROM go_clients WHERE site_id=?2)", id, parent)
 		return err
@@ -60,6 +64,9 @@ func startClients(tx *sql.Tx, version int, id, kind, parent string) error {
 
 // importClients keeps what the site had where its backup was made.
 func (s *Store) importClients(item, source site.Site) error {
+	if source.WordPress.Mode != "" {
+		return s.ImportWordPress(item, source.WordPress)
+	}
 	if source.GoClients {
 		if ready, err := s.TypesReady(); err != nil {
 			return err

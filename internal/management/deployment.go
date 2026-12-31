@@ -277,6 +277,8 @@ type DeploymentPlan struct {
 	// Values that were never saved, so Continue needs them again.
 	Missing    []string `json:"missing,omitempty"`
 	MissingKey bool     `json:"missingKey,omitempty"`
+	// MissingAdmin says the same about the password of the WordPress administrator.
+	MissingAdmin bool `json:"missingAdminPassword,omitempty"`
 
 	// The saved login this plan is about or needs, and the sites that use it.
 	Credential *CredentialUse `json:"credential,omitempty"`

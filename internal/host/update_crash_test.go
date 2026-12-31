@@ -165,7 +165,7 @@ func updateCrashChild(t *testing.T, root string) {
 		m.tools.additions = func(s site.Site, c site.Candidate) (site.Addition, error) {
 			at.hit()
 			if s.Type == "node" {
-				return ownAddition(s, c)
+				return SiteManager{}.ownAddition(s, c)
 			}
 			return site.Addition{Name: "limits.ini", Folder: "/keelstead/limits", Text: []byte("a")}, nil
 		}

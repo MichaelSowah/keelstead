@@ -50,6 +50,9 @@ func validTree(item site.Site, c site.Candidate) error {
 	if _, err := c.PHP(); err != nil {
 		return err
 	}
+	if err := item.CheckWordPress(c.Tree); err != nil {
+		return err
+	}
 	_, err := c.WritableFolders()
 	return err
 }
@@ -83,6 +86,9 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil {
 		return err
 	}
+	if err := wordpressRow(tx, v, c); err != nil {
+		return err
+	}
 	if c.Tree.Start != "" {
 		return change(tx, "INSERT INTO release_start(job_id,command) VALUES(?,?)", c.ID, c.Tree.Start)
 	}
@@ -114,6 +120,9 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	}
 	if err == nil && v >= NodeFilesSchemaVersion {
 		err = s.db.QueryRow("SELECT COALESCE((SELECT command FROM release_start WHERE job_id=?),'')", c.ID).Scan(&t.Start)
+	}
+	if err == nil && v >= AppsSchemaVersion {
+		t.WordPress, err = s.wordpressOf(c.ID)
 	}
 	if err == nil && validTree(item, *c) != nil {
 		return errors.New("invalid record of a version from files")

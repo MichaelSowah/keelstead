@@ -18,6 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // Direct requests about files. None of them is in the job queue, and nothing
@@ -77,7 +78,7 @@ type UploadInput struct {
 // CheckInput asks for a check. A site that exists has its source saved, so only
 // the form for a new site names one here.
 type CheckInput struct {
-	// Source is git, files, online or SourceWorking.
+	// Source is git, files, online, SourceWorking or SourceWordPress.
 	Source     string           `json:"source"`
 	Repository string           `json:"repository"`
 	Branch     string           `json:"branch"`
@@ -96,7 +97,14 @@ type CheckInput struct {
 	// of its project that are installed too.
 	Python string   `json:"pythonVersion"`
 	Groups []string `json:"packageGroups"`
+	// Preset and Language are for a new WordPress. The preset woocommerce brings
+	// that plugin too. No language means English.
+	Preset   string `json:"preset"`
+	Language string `json:"language"`
 }
+
+// SourceWordPress is for a new site with the newest WordPress of wordpress.org.
+const SourceWordPress = "wordpress"
 
 // Commit is one commit at GitHub.
 type Commit struct {
@@ -280,6 +288,8 @@ type FileCheck struct {
 	Notices    []CheckNotice    `json:"notices"`
 	Writable   []WritableFolder `json:"writableFolders"`
 	Detected   *Detected        `json:"detected,omitempty"`
+	// Config is wp-config.php of a project.
+	Config *ConfigReview `json:"wpConfig,omitempty"`
 	// Start is only there for a new site, whose form has the folder to serve.
 	Start *StartFolders `json:"startFolders,omitempty"`
 	// Folders are those that a new site can write in: all but vendor.
@@ -294,6 +304,13 @@ type FileCheck struct {
 	Public  []PublicFolder `json:"publicFolders,omitempty"`
 	Refusal *CheckRefusal  `json:"refusal,omitempty"`
 	Changed string         `json:"changed,omitempty"`
+}
+
+// ConfigReview has the variables that wp-config.php reads, and whether a password
+// is written in it. It never has a value.
+type ConfigReview struct {
+	Reads       []string `json:"reads"`
+	HasPassword bool     `json:"hasPassword"`
 }
 
 // PublicFolder is one of them. SPA is a suggestion, and Digest names the files
@@ -459,6 +476,17 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 		if in.Source == "git" && !rules.From("github") {
 			return in, "", false // A repository has no finished build.
 		}
+	}
+	if in.Source == SourceWordPress {
+		take("source")
+		version, preset, language := take("phpVersion"), take("preset"), take("language")
+		if saved || cmp.Or(in.Type, "php") != "php" || !preset || in.Preset != WordPress && in.Preset != WooCommerce || len(f) != 0 {
+			return in, "", false
+		}
+		if version && !phpVersion.MatchString(in.PHP) {
+			return in, "phpVersion", false
+		}
+		return in, "language", !language || wordpress.ValidLanguage(in.Language)
 	}
 	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" && in.Source != SourceWorking {
 		return in, "", false

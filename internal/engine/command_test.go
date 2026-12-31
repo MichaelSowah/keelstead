@@ -42,6 +42,7 @@ type commandDocker struct {
 	run      time.Duration
 	code     int
 	output   []byte
+	input    chan string // What the attached command read, whole.
 	signals  []string
 }
 
@@ -118,6 +119,22 @@ func (f *commandDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		raw, _ := json.Marshal(map[string]any{"mode": mode})
 		w.Header().Set("X-Docker-Container-Path-Stat", base64.StdEncoding.EncodeToString(raw))
+	case op == "attach":
+		q := r.URL.Query()
+		if q.Get("stdin") != "1" || q.Get("stdout") == "1" || c.State.Running || !c.Config.OpenStdin || !c.Config.StdinOnce {
+			f.Error("attached in another way", q, c.State.Status)
+		}
+		conn, in, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			f.Error(err)
+			return
+		}
+		_, _ = conn.Write([]byte("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
+		go func() {
+			raw, _ := io.ReadAll(in)
+			conn.Close()
+			f.input <- string(raw)
+		}()
 	case op == "start":
 		c.State = &container.State{Status: "running", Running: true, StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		if f.run > 0 {
@@ -182,7 +199,7 @@ func newCommandDocker(t *testing.T) (*commandDocker, *Docker, site.Site) {
 	}
 	meminfo = memory
 	t.Cleanup(func() { meminfo = real })
-	api, err := client.New(client.WithHost(srv.URL), client.WithAPIVersion("1.52"))
+	api, err := client.New(client.WithHost("tcp://"+srv.Listener.Addr().String()), client.WithAPIVersion("1.52"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +255,38 @@ func TestCommandContainer(t *testing.T) {
 	f.bridge.Labels["dev.keelstead.candidate"] = "other"
 	if err := d.StartCommand(t.Context(), s, pathOnly, oneRun()); err == nil || len(f.live) != 4 {
 		t.Error("joined another network", err)
+	}
+}
+
+// The input reaches the command and is nowhere in the description of its container.
+func TestCommandInput(t *testing.T) {
+	f, d, s := newCommandDocker(t)
+	f.input = make(chan string, 1)
+	env := pathOnly
+	env.Input = []byte("a secret line\n")
+	run := oneRun()
+	if err := d.StartCommand(t.Context(), s, env, run); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-f.input:
+		if got != "a secret line\n" {
+			t.Fatalf("%q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the input never ended")
+	}
+	raw, err := json.Marshal(f.live["id-keelstead-"+run.ID])
+	if err != nil || strings.Contains(string(raw), "secret line") {
+		t.Fatal(string(raw), err)
+	}
+	// Every other command has none.
+	other := oneRun()
+	if err = d.StartCommand(t.Context(), s, pathOnly, other); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.live["id-keelstead-"+other.ID].Config; c.OpenStdin || c.AttachStdin || c.StdinOnce {
+		t.Fatalf("%+v", c)
 	}
 }
 

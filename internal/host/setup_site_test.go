@@ -43,6 +43,7 @@ type setupDocker struct {
 	args                    []string
 	mounts                  []string // Folders that some container has.
 	migrations              int
+	status                  int // Of the next one, after it ran.
 	// What the image check answers, and whether migrations miss our database.
 	definition string
 	elsewhere  bool
@@ -148,7 +149,7 @@ func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environme
 		}
 	}
 	d.pg.tables = d.pg.tables || !d.elsewhere
-	return 0, nil
+	return d.status, nil
 }
 func (d *setupDocker) Start(ctx context.Context, s site.Site) error {
 	if d.starting != nil {

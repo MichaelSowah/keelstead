@@ -77,7 +77,7 @@ const schema35Hash = "73f8df85d322832570aa8f559264855265babd2fc83cd0742f8b3aeccc
 const schema36Hash = "0fd74969793ba6a0d809cfbe2d2a2e69f2289e05287124186e7d042c25722772"
 const schema37Hash = "3622088c300ed5fdd7579422d13b83e5eb60de996bd3cc8a28b41f2b10df290a"
 const schema38Hash = "feaee9629019e89f134d00f144bb8af9ffe5054101c2aae1ab71f029bd90260d"
-const schema39Hash = "49c7abf5f703f0f0daa29f1921e2bd5e6af82b62b0a11dd08ca6d313248a1e0e"
+const schema39Hash = "11f105bff1e2c1e08d880090d2444b0c902a33f8fa5beaebe990b58f75024f45"
 
 var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash, NodeFilesSchemaVersion: schema36Hash, StaticFilesSchemaVersion: schema37Hash, TypesSchemaVersion: schema38Hash, AppsSchemaVersion: schema39Hash}
 

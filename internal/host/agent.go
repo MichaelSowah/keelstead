@@ -370,7 +370,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 					r.Schema = "unchanged"
 				}
 			}
-			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey {
+			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey || p.MissingAdmin {
 				result = deploymentRefusal(e)
 				return nil
 			}

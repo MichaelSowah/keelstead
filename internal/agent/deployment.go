@@ -177,7 +177,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = planError(err)
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
-	case !preview && (len(p.Missing) > 0 || p.MissingKey):
+	case !preview && (len(p.Missing) > 0 || p.MissingKey || p.MissingAdmin):
 		refusal = "invalid"
 	case !preview && p.DNS == "missing":
 		refusal = "dns_missing"

@@ -22,6 +22,9 @@ type Database struct {
 	Real            string `json:",omitzero"`
 	Owner           string `json:",omitzero"`
 	App             string `json:",omitzero"`
+	// Tables lets the site itself create and change its tables, as WordPress and
+	// its plugins do. Every other site does so only in a migration.
+	Tables bool `json:",omitzero"`
 }
 
 const (

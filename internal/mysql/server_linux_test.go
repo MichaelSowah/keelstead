@@ -331,6 +331,27 @@ func TestUserRights(t *testing.T) {
 	l.healthy(other)
 }
 
+// The login of a WordPress site changes the tables of its own database, and makes
+// nothing that would later run with the rights of somebody else.
+func TestTablesRights(t *testing.T) {
+	l := newLab(t)
+	d := named("blog")
+	d.Tables = true
+	other := l.database(named("shop"))
+	l.database(d)
+	l.healthy(d)
+	app := d.Role(false)
+	l.allowed(d, app, l.app, "CREATE TABLE posts(id int AUTO_INCREMENT PRIMARY KEY, t varchar(20)); ALTER TABLE posts ADD KEY(t); INSERT INTO posts(t) VALUES ('a'); CREATE TEMPORARY TABLE x AS SELECT * FROM posts; TRUNCATE posts; DROP TABLE posts; SHOW TABLES LIKE 'posts'", "")
+	l.refused(d, app, l.app, "CREATE VIEW v AS SELECT 1", "CREATE PROCEDURE p() SELECT 1", "CREATE FUNCTION f() RETURNS int DETERMINISTIC RETURN 1", "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO SELECT 1",
+		"CREATE TRIGGER t BEFORE INSERT ON facts FOR EACH ROW SET NEW.n=1", "CREATE USER other", "SELECT * FROM mysql.user", "CREATE DATABASE other", "GRANT SELECT ON *.* TO CURRENT_USER()")
+	l.refused(other, app, l.app, "SELECT 1")
+	// Without the record of WordPress the same rights are somebody's change.
+	d.Tables = false
+	if err := InspectManaged(l.ctx, d, true); err == nil {
+		t.Fatal("accepted rights that Keelstead did not give")
+	}
+}
+
 func TestAddUserRefusals(t *testing.T) {
 	l := newLab(t)
 	d, other := l.database(named("shop")), l.database(named("store"))

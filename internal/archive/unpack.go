@@ -37,6 +37,11 @@ type Options struct {
 	// Environments leaves out what Python makes on the computer of the
 	// developer. Its packages for the server have a folder of their own.
 	Environments bool
+	// Package is the folder that a package of somebody known has around all its
+	// files, or "." for none. Such a package is unpacked whole, so that it can be
+	// compared with its checksums. It is no project of a developer, so it has no
+	// secrets that could have come along by accident.
+	Package string
 	// Read names small files of the project that the caller wants to see.
 	Read []string
 	// Begin is called once, when every name and size is known and good and
@@ -119,7 +124,7 @@ func Unpack(ctx context.Context, c io.ReadWriteCloser, src io.Reader, o Options)
 			if err != nil {
 				return res, err
 			}
-			if privateKey(f.Name, data) {
+			if o.Package == "" && privateKey(f.Name, data) {
 				res.LeftOut = append(res.LeftOut, f.Name)
 				res.Bytes -= f.Size
 				delete(res.kinds, f.Name)

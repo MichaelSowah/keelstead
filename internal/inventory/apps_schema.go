@@ -10,8 +10,9 @@ const AppsSchemaVersion = 39
 // NewestVersion is the last schema this build can read or write.
 const NewestVersion = AppsSchemaVersion
 
-// Everything here is new. A site from an older schema has no row in any of
-// these tables and keeps working as it always did.
+// A site from an older schema has no row in any of the new tables and keeps
+// working as it always did. planned_stages is made again with one more stage, the
+// installation of WordPress. No other table refers to it.
 //
 // wordpress are the PHP sites that run WordPress. In the mode standard it may
 // change its own plugins and themes, in managed only Keelstead does. The code of
@@ -77,6 +78,17 @@ CREATE TABLE site_news(
  found TEXT NOT NULL CHECK(json_valid(found) AND length(CAST(found AS BLOB))<=1048576),
  checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) STRICT;
+CREATE TABLE planned_stages_next(
+ change_id TEXT NOT NULL REFERENCES planned_changes(id),
+ ordinal INTEGER NOT NULL CHECK(ordinal>=0),
+ stage TEXT NOT NULL CHECK(stage IN ('register','repository','backup','database','variables','wordpress','check','migrate','online','workers','schedule')),
+ state TEXT NOT NULL CHECK(state IN ('planned','started','done','failed')),
+ request_id TEXT NOT NULL,
+ PRIMARY KEY(change_id,ordinal), UNIQUE(change_id,stage)
+) STRICT;
+INSERT INTO planned_stages_next(change_id,ordinal,stage,state,request_id) SELECT change_id,ordinal,stage,state,request_id FROM planned_stages ORDER BY rowid;
+DROP TABLE planned_stages;
+ALTER TABLE planned_stages_next RENAME TO planned_stages;
 PRAGMA user_version=39;`
 
 // UpgradeAppsSchema runs under the same admission as schema 27.

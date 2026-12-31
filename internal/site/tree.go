@@ -41,6 +41,8 @@ type Tree struct {
 	// Start is the command of a version whose image does not know what to run,
 	// as EncodeStart writes it.
 	Start string `json:",omitzero"`
+	// WordPress is what the version has of it, as wordpress.Contents writes it.
+	WordPress string `json:",omitzero"`
 	// Origin and Revision say where the files came from, such as a commit. Name
 	// is the ZIP, or the repository of the commit. They do not make another
 	// version.
@@ -60,7 +62,7 @@ func (t Tree) Choice() Tree {
 }
 
 func (t Tree) same(o Tree) bool {
-	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP && t.Start == o.Start
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP && t.Start == o.Start && t.WordPress == o.WordPress
 }
 
 // EncodeCommands returns the one text for the commands that create files.
@@ -395,21 +397,49 @@ type Addition struct {
 	// Temporary is where they see a writable folder on the disk, such as
 	// /keelstead/tmp. It is empty when the version starts, and belongs to it.
 	Temporary string
+	// Files are more read-only files, each one in a folder of its own.
+	Files []AddedFile
+}
+
+// AddedFile is one more file of an Addition. A program can be started by its name
+// if Values has its folder in PATH.
+type AddedFile struct {
+	Name, Folder string
+	Text         []byte
+	Program      bool
+}
+
+// All lists every file of an addition.
+func (a Addition) All() []AddedFile {
+	if a.Name == "" {
+		return a.Files
+	}
+	return append([]AddedFile{{Name: a.Name, Folder: a.Folder, Text: a.Text}}, a.Files...)
 }
 
 // Validate refuses what would hide another folder of the container.
 func (a Addition) Validate() error {
 	bad := errors.New("invalid addition to the containers of a version")
-	if (a.Name == "") != (a.Folder == "") || a.Name == "" && len(a.Text) > 0 || path.Base(a.Name) != a.Name && a.Name != "" || strings.HasPrefix(a.Name, ".") || strings.HasPrefix(a.Name, "/") {
+	if (a.Name == "") != (a.Folder == "") || a.Name == "" && len(a.Text) > 0 {
 		return bad
 	}
-	for _, p := range []string{a.Folder, a.Temporary} {
-		if p != "" && (path.Clean(p) != p || !strings.HasPrefix(p, "/keelstead/")) {
+	var places []string
+	if a.Temporary != "" {
+		places = append(places, a.Temporary)
+	}
+	for _, f := range a.All() {
+		if f.Name == "" || path.Base(f.Name) != f.Name || strings.HasPrefix(f.Name, ".") || strings.HasPrefix(f.Name, "/") {
 			return bad
 		}
+		places = append(places, f.Folder)
 	}
-	if a.Folder != "" && a.Temporary != "" && (inside(a.Folder, a.Temporary) || inside(a.Temporary, a.Folder)) {
-		return bad
+	for i, p := range places {
+		if path.Clean(p) != p || !strings.HasPrefix(p, "/keelstead/") {
+			return bad
+		}
+		if slices.ContainsFunc(places[:i], func(o string) bool { return inside(p, o) || inside(o, p) }) {
+			return bad
+		}
 	}
 	for _, v := range a.Values {
 		if name, _, ok := strings.Cut(v, "="); !ok || name == "" || name == VisitorVariable || name == FolderVariable {
@@ -453,7 +483,7 @@ type FilesError string
 // Upgrade reports a code that goes away with a newer inventory.
 func (e FilesError) Upgrade() bool {
 	switch e {
-	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade:
+	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade, AppsUpgrade:
 		return true
 	}
 	return false
@@ -479,6 +509,8 @@ const (
 	ProgramSetting FilesError = "program_setting"
 	// GoUpgrade is for a Go site from files.
 	GoUpgrade FilesError = "go_upgrade"
+	// AppsUpgrade is for WordPress.
+	AppsUpgrade FilesError = "apps_upgrade"
 )
 
 func (e FilesError) Error() string {
@@ -505,6 +537,8 @@ func (e FilesError) Error() string {
 		return "this variable makes the program load code from a folder that the site can write; choose another place or remove it"
 	case GoUpgrade:
 		return "a Go site from files needs inventory schema 38"
+	case AppsUpgrade:
+		return "WordPress needs inventory schema 39"
 	case NodeUnclear:
 		return "write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs"
 	case PHPImage:

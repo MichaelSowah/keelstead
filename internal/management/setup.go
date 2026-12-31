@@ -23,6 +23,8 @@ const (
 	maxSetupVariables = 500 // A site can have 512, and Laravel gets five.
 	Laravel           = "laravel"
 	GenericPHP        = "generic php"
+	WordPress         = "wordpress"
+	WooCommerce       = "woocommerce"
 )
 
 // Setup is the one-page creation form. Its values are sealed in the queue
@@ -66,6 +68,8 @@ type Setup struct {
 	Groups []string `json:"packageGroups,omitempty"`
 	// SPA is the choice for a static site, whose Folder is the one to publish.
 	SPA *bool `json:"spa,omitempty"`
+	// WordPress is for a new one. A project with this preset has none.
+	WordPress *SetupWordPress `json:"wordpress,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -185,7 +189,7 @@ func (s Setup) Valid() SetupError {
 	}
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
+	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP && !isWordPress(s.Preset), s.Type != "php" && s.Preset != "",
 		s.Spec().Validate() != nil, !s.validAddress(),
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
@@ -202,6 +206,9 @@ func (s Setup) Valid() SetupError {
 		return bad
 	}
 	if bad := s.validDatabase(); bad.Code != "" {
+		return bad
+	}
+	if bad := s.validWordPress(); bad.Code != "" {
 		return bad
 	}
 	if c := s.Commands; c != nil && (s.Migrate || c.Empty() && len(c.Files) == 0 || c.Files != nil && s.Prepared == "" || c.Valid() != nil) {
@@ -258,7 +265,7 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 	}
 	rest := v
 	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health, rest.Start = nil, nil, "", nil, 0, "", ""
-	rest.Folder, rest.SPA = nil, nil
+	rest.Folder, rest.SPA, rest.WordPress = nil, nil, nil
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 
@@ -281,6 +288,14 @@ func (s Setup) again() SetupError {
 	if _, err := site.ParseStart(s.Start); s.Start != "" && (s.Prepared == "" || err != nil) {
 		return SetupError{Code: startCode(err), Field: FieldStart}
 	}
+	if w := s.WordPress; w != nil {
+		if *w != (SetupWordPress{Password: w.Password}) {
+			return badSetup
+		}
+		if bad := w.validPassword(); bad.Code != "" {
+			return bad
+		}
+	}
 	// The agent knows the type of the site, and which folders it can have.
 	if bad := foldersError(WritableFolders(s.Writable, "", true)); bad.Code != "" {
 		return bad
@@ -297,6 +312,11 @@ func (s Setup) WithoutValues() Setup {
 	}
 	if s.Key != nil {
 		s.Key = &SetupKey{Mode: s.Key.Mode}
+	}
+	if s.WordPress != nil {
+		w := *s.WordPress
+		w.Password = ""
+		s.WordPress = &w
 	}
 	return s
 }
@@ -388,6 +408,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		Key       json.RawMessage   `json:"encryptionKey"`
 		Variables []json.RawMessage `json:"variables"`
 		Commands  json.RawMessage   `json:"commandSet"`
+		WordPress json.RawMessage   `json:"wordpress"`
 	}
 	f := exactFields(raw, MaxSetup, &wire, "folder")
 	if f == nil {
@@ -407,6 +428,11 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		s.Key = &SetupKey{}
 		k := exactFields(wire.Key, MaxSetup, s.Key)
 		if !k["mode"] || len(k) > 2 || len(k) == 2 && !k["value"] {
+			return nil, badSetup
+		}
+	}
+	if take(FieldWordPress) {
+		if s.WordPress = parseWordPress(wire.WordPress, action == "setup-continue_preview"); s.WordPress == nil {
 			return nil, badSetup
 		}
 	}
@@ -440,7 +466,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || take("folder") && s.Folder == nil || take("spa") && s.SPA == nil || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Folder == nil && s.SPA == nil && s.Serving() == (site.Serving{}) {
+		if s.Key == nil && s.WordPress == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Folder == nil && s.SPA == nil && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()

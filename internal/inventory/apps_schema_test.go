@@ -30,7 +30,15 @@ func appsFixture(t *testing.T) (*Store, string, site.Site) {
 }
 
 func TestAppsUpgrade(t *testing.T) {
-	s, path, _ := appsFixture(t)
+	s, path, old := appsFixture(t)
+	// A setup that somebody can still continue keeps its place.
+	change := uuid.NewString()
+	_, err := s.db.Exec(`INSERT INTO planned_changes(id,site_id,kind,image,options,plan_sha256,finished_at) VALUES(?,?,'setup','','{}',?,CURRENT_TIMESTAMP)`, change, old.ID, strings.Repeat("a", 64))
+	workerCheck(t, err)
+	for i, stage := range []string{"register", "database", "check"} {
+		_, err = s.db.Exec("INSERT INTO planned_stages VALUES(?,?,?,?,?)", change, i, stage, []string{"done", "failed", "planned"}[i], change)
+		workerCheck(t, err)
+	}
 	sites, err := s.Sites()
 	workerCheck(t, err)
 	if ready, err := s.AppsReady(); err != nil || ready {
@@ -50,7 +58,7 @@ func TestAppsUpgrade(t *testing.T) {
 		}
 	}
 	for key, ddl := range before.objects {
-		if after.objects[key] != ddl {
+		if after.objects[key] != ddl && !strings.HasSuffix(key, "planned_stages") {
 			t.Fatal(key, after.objects[key])
 		}
 	}

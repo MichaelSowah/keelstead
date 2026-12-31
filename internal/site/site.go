@@ -57,6 +57,8 @@ type Site struct {
 	NodeClients bool `json:",omitzero"`
 	// GoClients is the same for Go. A Python site always has its own.
 	GoClients bool `json:",omitzero"`
+	// WordPress is set for a site that runs it.
+	WordPress WordPress `json:",omitzero"`
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.

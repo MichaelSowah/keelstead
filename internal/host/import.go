@@ -315,6 +315,14 @@ func (m SiteManager) RestoreSite(ctx context.Context, id, path, domain, confirm 
 		if e = db.CheckSetupChoice(src); e != nil {
 			return e
 		}
+		if src.WordPress.Mode != "" {
+			if e = db.ImportWordPress(s, src.WordPress); e != nil {
+				return e
+			}
+			if s, e = db.Site(domain); e != nil {
+				return e
+			}
+		}
 		if src.Database.ID != "" && !src.Database.MySQL() && (env.PostgreSQLMajor != 16 || env.Database != src.Database.Physical()) {
 			return errors.New("invalid source database")
 		}
