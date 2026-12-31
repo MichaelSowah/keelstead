@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -318,7 +319,10 @@ func TestWorkingCopyTrash(t *testing.T) {
 func TestWorkingCopyGoesWithTheSite(t *testing.T) {
 	x := newWorkingLab(t)
 	x.do(management.AddSFTP, account("web", "Laptop", workingHome, 0))
-	x.write("index.html", "mine")
+	x.write("index.html", "nobody has saved this")
+	if _, _, plain := openBackup(t, x.SiteManager, x.key, ""); bytes.Contains(plain, []byte("nobody has saved this")) || !bytes.Contains(plain, []byte("gone")) {
+		t.Fatal("the backup has the working copy, or not the version online")
+	}
 	must(t, x.Delete(t.Context(), "one.test", Confirmation(x.now())))
 	if !slices.Contains(x.f.ended, "web") {
 		t.Fatal("still connected")
@@ -471,6 +475,15 @@ func TestWorkingCopyThatNeverWas(t *testing.T) {
 		t.Fatal("made a copy of nothing")
 	}
 	must(t, os.Rename(release+"x", release))
+	x.followAll(t.Context())
+	x.state(management.WorkingNone)
+	// The same if it fails once some files are there.
+	page := filepath.Join(release, "public/index.html")
+	must(t, errors.Join(os.Chmod(page, 0600), os.WriteFile(page, []byte("two"), 0600)))
+	if err := x.ask(management.DiskEdit, management.DiskInput{}, nil); err == nil {
+		t.Fatal("made a copy of other files")
+	}
+	must(t, os.WriteFile(page, []byte("one"), 0600))
 	x.followAll(t.Context())
 	x.state(management.WorkingNone)
 }

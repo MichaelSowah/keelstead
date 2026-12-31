@@ -164,7 +164,7 @@ func (m SiteManager) startWorking(ctx context.Context, s site.Site) error {
 	}
 	if err = m.newWorking(ctx, s); err != nil {
 		if parent, e := m.host.siteStore(s, workingFolder); e == nil {
-			_ = os.Remove(parent) // Only an empty one goes.
+			_ = os.RemoveAll(parent) // Nobody else has reached it yet.
 		}
 	}
 	return err
