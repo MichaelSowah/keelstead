@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,7 @@ func TestPrivateCandidateAlongsideActive(t *testing.T) {
 	}
 	prev, err := m.ManagementRelease(ctx, prod.ID, 1)
 	must(t, err)
-	if prev.Live || prev.Artifact != live.Artifact {
+	if prev.Live || !reflect.DeepEqual(prev.Artifact, live.Artifact) {
 		t.Fatal(prev)
 	}
 }

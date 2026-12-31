@@ -66,6 +66,9 @@ func deleteCommand(args []string, out, errs io.Writer, m host.SiteManager) int {
 // retained says what stays of a retired site. The clean-up takes the files that
 // only an earlier version or a check had.
 func retained(s site.Site) string {
+	if s.Type == "docker" && s.Managed {
+		return "Retain kept folders, uploads, databases, encrypted settings, backups, releases and history under the original ID.\n"
+	}
 	if !s.Active.FromFiles() && !s.Candidate.FromFiles() {
 		return "Retain encrypted settings, storage, backups, releases and history under the original ID.\n"
 	}

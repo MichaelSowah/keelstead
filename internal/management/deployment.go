@@ -142,6 +142,12 @@ type Selection struct {
 	Static *StaticAnswers `json:"static,omitempty"`
 	// Proxy has the changed settings of a reverse proxy.
 	Proxy *ProxyChange `json:"proxy,omitempty"`
+	// The start command of a Docker site. It restarts the site and comes alone,
+	// and an empty one is that of the image.
+	Start *string `json:"startCommand,omitempty"`
+	// Overlap lets the version online of a Docker site run until the next one is
+	// online.
+	Overlap *bool `json:"overlap,omitempty"`
 	// The rules on visitors to save. Passwords are only in the body of a review,
 	// and Logins, their hashes, only in the review and sealed in the queue payload.
 	Protection *Protection       `json:"protection,omitempty"`
@@ -329,6 +335,11 @@ type DeploymentPlan struct {
 	Earlier []string `json:"savedEarlier,omitempty"`
 	// The site restarts for this change of its runtime or of its main name.
 	Restarts bool `json:"restarts,omitempty"`
+	// Interrupts says that the version online stops before the next one starts,
+	// because both would write in the same kept folders.
+	Interrupts bool `json:"interrupts,omitempty"`
+	// Overlap is the new answer of a Docker site to whether both may run at once.
+	Overlap *bool `json:"overlap,omitempty"`
 	// MemorySum is what the site and its workers and scheduler may use
 	// together afterwards. FreeMemory is what the server has now.
 	MemorySum  int64  `json:"memorySumMiB,omitempty"`
@@ -358,6 +369,8 @@ type DeploymentPlan struct {
 	// StartChange is there if the version starts with another command than the
 	// one that runs now. It needs the password then.
 	StartChange *StartChange `json:"startChange,omitempty"`
+	// Start is the own start command of a new version of a Docker site.
+	Start string `json:"startCommand,omitempty"`
 	// Loosens says how the draft lets in visitors who are kept out now. It
 	// needs the password then.
 	Loosens      []string `json:"loosens,omitempty"`
@@ -492,7 +505,10 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, p.Migrate || p.StartChange != nil || p.WordPressMode != "" || p.Action == "setup-continue" && p.Type == "proxy"
 	case "stage-launch", "stage-root":
 		// Production can take over this version later without another password.
-		domain, password = false, p.StartChange != nil
+		// On a site that stops first the same request puts it online.
+		domain, password = false, p.StartChange != nil || p.Migrate
+	case SaveOverlap:
+		domain, password = false, p.Overlap != nil && *p.Overlap
 	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP, WordPressPassword, WordPressUpdates:
 		domain = false
 	case RoutingApply, SaveProtection:
@@ -514,7 +530,7 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, len(p.Commands) > 0 || p.Type == "proxy"
 	case "runtime", "stage-runtime":
 		// The destination of a proxy decides where visitors' passwords go.
-		domain, password = false, p.Type == "proxy" && !p.Proxy.unfollows()
+		domain, password = false, p.Type == "proxy" && !p.Proxy.unfollows() || p.StartChange != nil
 	case "publish":
 		// Visitors from the internet reach a service that is not on it.
 		domain, password = false, p.Exposes
@@ -845,6 +861,8 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 	case WordPressPassword, WordPressUpdates:
 		_, ok = parseWordPressAction(op, preview, &in, take)
+	case SaveOverlap:
+		ok = take("overlap")
 	case DeleteFolder:
 		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
@@ -936,6 +954,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			ok = selectedProxy(raw, &in.Selection)
 			break
 		}
+		if take("startCommand") {
+			// The review says what is wrong with the command.
+			ok = take("restart") && in.Restart
+			break
+		}
 		ok = answers()
 		if take("memoryMiB") {
 			ok = ok && in.Memory >= 128 && in.Memory <= 65536
@@ -1007,7 +1030,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Type: "proxy", Exposes: true, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, StartChange: &StartChange{}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Type: "proxy", Exposes: true, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, StartChange: &StartChange{}, Overlap: new(true), Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

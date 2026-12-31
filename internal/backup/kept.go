@@ -420,7 +420,7 @@ func (m *Manifest) checkKept(entries []Entry) error {
 		}
 		for _, f := range e.Kept {
 			root := KeptMember(e.Site.ID, f.Path)
-			if site.FoldersFit([]site.Folder{{Path: f.Path}}, "") != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || f.wrong() {
+			if (e.Site.Type == "docker") != path.IsAbs(f.Path) || site.KnownFolders([]site.Folder{{Path: f.Path, Kept: true}}, "") != nil || site.ValidLeaveOut(f.LeaveOut) != nil || roots[root] || f.wrong() {
 				return bad
 			}
 			roots[root] = true

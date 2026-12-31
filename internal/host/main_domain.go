@@ -188,7 +188,7 @@ func (m SiteManager) repairMainName(ctx context.Context, db *inventory.Store, e 
 		return err
 	}
 	if !e.Committed {
-		return m.restore(db, p, s, before, kept)
+		return errors.Join(m.restore(db, p, s, before, kept), m.closeNext(db, s))
 	}
 	restore, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()

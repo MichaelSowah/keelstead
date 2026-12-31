@@ -48,11 +48,15 @@ func rights(role string) string {
 	return strings.Join(list, ", ")
 }
 
-// appRights are those of the login that the site itself has. With Tables it can
-// change the tables of its own database, but make nothing that later runs with
-// the rights of somebody else.
+// appRights are those of the login that the site itself has. The login of a
+// finished image has all rights of the owner, because Ghost makes views too. With
+// Tables it can change the tables of its own database, but make nothing that later
+// runs with the rights of somebody else.
 func appRights(d site.Database) string {
-	if !d.Tables {
+	switch {
+	case d.Owns:
+		return rights("")
+	case !d.Tables:
 		return rights(site.UserSecond)
 	}
 	list := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "EXECUTE", "CREATE", "DROP", "INDEX", "ALTER", "REFERENCES", "CREATE TEMPORARY TABLES", "LOCK TABLES"}

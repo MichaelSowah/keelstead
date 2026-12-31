@@ -89,9 +89,12 @@ func (l layout) siteStore(s site.Site, parts ...string) (string, error) {
 
 // openVersion checks the files of the version in s.Candidate, gets its folders
 // ready and saves what its containers get. Every start of a version goes
-// through here. It does nothing for a finished image.
+// through here. It does nothing for a finished image without choices of its own.
 func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *site.Site, env site.Environment) error {
 	c := &s.Candidate
+	if c.Listed() {
+		return m.openImage(ctx, db, s, env)
+	}
 	if !c.FromFiles() {
 		return nil
 	}
@@ -135,14 +138,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if contents.Values, err = versionValues(list, *c, writable, added); err != nil {
 		return err
 	}
-	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {
-		if wanted {
-			contents.Mounts = append(contents.Mounts, site.Mount{Source: folder, Target: folder})
-		}
-	}
-	if env.UploadDir != "" {
-		contents.Mounts = append(contents.Mounts, site.Mount{Source: env.UploadDir, Target: "/uploads", Writable: true})
-	}
+	contents.Mounts = append(contents.Mounts, databaseMounts(env)...)
 	if err = m.addToVersion(*s, *c, added, &contents); err != nil {
 		return err
 	}
@@ -295,7 +291,7 @@ func WithEmptyFolders(ctx context.Context) context.Context {
 func (m SiteManager) openCommands(ctx context.Context, db *inventory.Store, d candidateEngine, s *site.Site) (done func(), err error) {
 	done = func() {}
 	c := s.Candidate
-	if !c.FromFiles() {
+	if !c.HasContents() {
 		return done, nil
 	}
 	if _, err = d.CheckFolder(ctx, *s); err != nil {

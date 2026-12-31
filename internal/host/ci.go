@@ -221,7 +221,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 			return e
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.MoreTime())
 		defer cancel()
 		if e = checkNewRelease(ctx, db, docker, s); e != nil {
 			return e
@@ -256,7 +256,7 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 			}
 			return errors.Join(e, m.removeCandidate(db, docker, s, "failed"))
 		} else if e != nil {
-			return e
+			return m.settleFirst(db, docker, s, e)
 		}
 		result = CIResult{Revision: expected + 1, Image: image, Job: s.Candidate.ID, State: g.Mode + "-active", Domain: s.Domain}
 		// The version is online. A failed look at the commands changes nothing.

@@ -6,8 +6,8 @@
 # Arguments choose the parts, each in a guest of its own. ARCH=amd64 needs a
 # native host and a GUEST_IMAGE that already contains nftables.
 # PKG and PKG_SHA256 choose a release package. Otherwise the source is built, and
-# COMPOSER_PHAR is the pinned composer.phar and UV the pinned uv for ARCH. A
-# package contains both.
+# COMPOSER_PHAR is the pinned composer.phar, UV the pinned uv for ARCH and WP_CLI
+# the pinned wp-cli.phar. A package contains all three.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 src=$PWD/scripts/acceptance/folder
@@ -32,7 +32,7 @@ if [[ -n ${PKG:-} ]]; then
   (cd "$g/pkg" && shasum -a 256 -c SHA256SUMS >/dev/null)
   echo "package $(head -1 "$g/pkg/REVISION")"
   for name in keelstead keelstead-agent keelstead-api; do cp "$g/pkg/$name" "$g/lab/$name"; done
-  for name in composer.phar uv; do
+  for name in composer.phar uv wp-cli.phar; do
     if [[ -f $g/pkg/$name ]]; then cp "$g/pkg/$name" "$g/lab/"; fi
   done
   # The units come from packaging/, so they must be those of the package.
@@ -41,6 +41,7 @@ if [[ -n ${PKG:-} ]]; then
 else
   cp "${COMPOSER_PHAR:?Supply the pinned composer.phar}" "$g/lab/composer.phar"
   cp "${UV:?Supply the pinned uv}" "$g/lab/uv"
+  cp "${WP_CLI:?Supply the pinned wp-cli.phar}" "$g/lab/wp-cli.phar"
   for name in keelstead keelstead-agent keelstead-api; do go build -trimpath -o "$g/lab/$name" "./cmd/$name"; done
 fi
 cp "$src/web.txt" "$g/web.go"

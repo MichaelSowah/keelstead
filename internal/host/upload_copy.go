@@ -175,7 +175,7 @@ func (m SiteManager) openKeptFolders(db *inventory.Store, st site.Site, path str
 	if e != nil {
 		return e
 	}
-	if !r.production.Active.FromFiles() || !live.Made || empty.Made {
+	if !r.production.Active.HasContents() || !live.Made || empty.Made {
 		return agent.Refusal("unavailable")
 	}
 	const storage = agent.Refusal("storage")

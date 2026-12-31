@@ -540,6 +540,7 @@ var AuditEvents = map[string]bool{
 	"folder-delete.accepted": true, "folder-delete.transition": true,
 	"wordpress-password.accepted": true, "wordpress-password.transition": true,
 	"wordpress-updates.accepted": true, "wordpress-updates.transition": true,
+	"overlap-save.accepted": true, "overlap-save.transition": true,
 	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
 	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
 	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,

@@ -382,9 +382,7 @@ def main():
     retire('moves.test')
     watches(web, envs)
     ks('site', 'reconcile')
-    # sites.sh brings no WordPress program, and doctor says so.
-    found = [line for line in run('keelstead', 'doctor', ok=False).stdout.splitlines() if not line.startswith('OK ')]
-    assert all('wp-cli.phar' in line for line in found), found
+    ks('doctor')
     local.kill()
     for p in started.values():
         p.kill()

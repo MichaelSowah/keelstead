@@ -194,7 +194,7 @@ func AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier
 		// it they have no rights, and what they make belongs to that role.
 		as := owner
 		if u.Role == site.UserSecond {
-			as = quoted(d.Role(false))
+			as = quoted(d.Role(d.Owns))
 			// It serves the site for a moment, so it has the same room.
 			fmt.Fprintf(&q, "ALTER ROLE %s CONNECTION LIMIT -1;\n", name)
 		}
@@ -217,7 +217,7 @@ func CheckUser(ctx context.Context, d site.Database, u site.DatabaseUser, passwo
 	case site.UserMigration:
 		want = d.Role(true)
 	case site.UserSecond:
-		want = d.Role(false)
+		want = d.Role(d.Owns)
 	}
 	for range 5 {
 		out, err := sql(ctx, d.Physical(), u.Name, password, "SELECT pg_catalog.concat(session_user,' ',current_user);")

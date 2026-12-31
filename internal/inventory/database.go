@@ -41,6 +41,10 @@ func (s *Store) loadDatabase(item *site.Site) error {
 		}
 	}
 	d.Tables = item.WordPress.Mode != ""
+	item.Database.Owns = item.OwnImage.Clients
+	for i := range item.Further {
+		item.Further[i].Owns = item.OwnImage.Clients
+	}
 	return nil
 }
 func dbScope(item site.Site, d site.Database, migration bool) vault.Scope {
@@ -165,6 +169,7 @@ func (s *Store) reserveDatabase(item site.Site, d site.Database, key []byte) (si
 		}
 	}
 	d.Tables = table == "databases" && item.WordPress.Mode != ""
+	d.Owns = item.OwnImage.Clients
 	return d, tx.Commit()
 }
 

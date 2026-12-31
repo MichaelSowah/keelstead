@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -36,6 +37,7 @@ func (s *testSites) PrepareRelease(_ context.Context, domain string, r host.Dire
 }
 
 type testSites struct {
+	online      string
 	release     host.DirectRelease
 	item        site.Site
 	databaseErr error
@@ -80,6 +82,10 @@ func (s *testSites) Authorize(domain, repo string) error {
 	return nil
 }
 
+func (s *testSites) DeployImage(_ context.Context, domain, image string, folder *string, expected int64) error {
+	s.online = fmt.Sprint(domain, " ", image, " ", folder != nil, " ", expected)
+	return s.databaseErr
+}
 func (s *testSites) LaunchFolder(ctx context.Context, domain, image string, folder *string, expected int64) (site.Candidate, error) {
 	if err := s.item.Allows(image); err != nil {
 		return site.Candidate{}, err

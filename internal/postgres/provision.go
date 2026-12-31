@@ -44,9 +44,11 @@ func InspectManaged(ctx context.Context, d site.Database, ready bool) error {
    rolname=ANY('{%[6]s}'::name[]) AS known, substr(shobj_description(oid,'pg_authid'),%[7]d) AS kind
    FROM pg_roles WHERE starts_with(shobj_description(oid,'pg_authid'),'Keelstead %[5]s ')),
  db AS (SELECT * FROM pg_database WHERE datname='%[3]s'),
- -- What an added user may be a member of: the role that it acts as.
+ -- What a login may be a member of: the role that it acts as.
  allowed AS (SELECT m.oid FROM pg_auth_members m, added a, roles r WHERE m.member=a.oid AND m.roleid=r.oid
-   AND NOT m.admin_option AND NOT m.inherit_option AND r.rolname=CASE a.kind WHEN 'migration' THEN '%[2]s' WHEN 'second' THEN '%[1]s' END),
+   AND NOT m.admin_option AND NOT m.inherit_option AND r.rolname=CASE a.kind WHEN 'migration' THEN '%[2]s' WHEN 'second' THEN '%[8]s' END
+  UNION ALL SELECT m.oid FROM pg_auth_members m, roles a, roles r WHERE %[9]t AND m.member=a.oid AND m.roleid=r.oid
+   AND NOT m.admin_option AND NOT m.inherit_option AND a.rolname='%[1]s' AND r.rolname='%[2]s'),
  ours AS (SELECT oid FROM roles UNION ALL SELECT oid FROM added)
  SELECT CASE
  WHEN current_setting('hba_file')<>'%[4]s' OR EXISTS(SELECT FROM pg_hba_file_rules WHERE error IS NOT NULL) THEN 'invalid'
@@ -69,7 +71,7 @@ func InspectManaged(ctx context.Context, d site.Database, ready bool) error {
      AND EXISTS(SELECT FROM db,aclexplode(datacl) WHERE grantee=(SELECT oid FROM roles WHERE rolname='%[1]s') AND privilege_type='CONNECT') THEN 'ready'
    ELSE 'invalid' END
  ELSE 'invalid' END;
- ROLLBACK;`, d.Role(false), d.Role(true), d.Physical(), hba, d.ID, strings.Join(users, ","), len(userComment(d, ""))+1)
+ ROLLBACK;`, d.Role(false), d.Role(true), d.Physical(), hba, d.ID, strings.Join(users, ","), len(userComment(d, ""))+1, d.Role(d.Owns), d.Owns)
 	state, err := sql(ctx, "postgres", "postgres", "", query)
 	if err != nil || state == "invalid" || ready && state != "ready" || !block && state != "new" {
 		return fail

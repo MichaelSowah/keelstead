@@ -39,6 +39,7 @@ type siteManager interface {
 	Preview(string, string, *string) (site.Plan, error)
 	Authorize(string, string) error
 	LaunchFolder(context.Context, string, string, *string, int64) (site.Candidate, error)
+	DeployImage(context.Context, string, string, *string, int64) error
 	LaunchPrepared(context.Context, string, string, *string, int64) (site.Candidate, error)
 	ChangeFolder(context.Context, string, string, int64) (host.Prepared, error)
 	Discard(string, string) error
@@ -354,6 +355,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if item.Active.Folder != "" && item.Active.Files == "" {
 			fmt.Fprintln(out, "Active folder:", item.Active.Folder)
 		}
+		showImage(out, item.Active)
 		if item.Active.Runtime != "" {
 			fmt.Fprintln(out, "Runtime:", item.Active.Runtime)
 		}
@@ -466,11 +468,15 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		prepared := flags.String("prepared", "", "ID of checked files")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
+		online := flags.Bool("online", false, "put the image online at once")
 		expected := flags.Int64("expected-revision", 0, "expected active revision")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
 			return invalid()
 		}
-		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
+		if *online && (*dry || *private || *expected < 1 || !has("image") || has("prepared") || has("dir") || has("upstream") || has("files") || has("no-files")) {
+			return invalid()
+		}
+		if *dry == *private && !*online || *expected < 0 || (*dry && *expected != 0) {
 			fmt.Fprintln(errs, "Choose --dry-run or --private. Use site activate after a private launch.")
 			return 2
 		}
@@ -548,6 +554,16 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if err = site.Image(*image); err != nil {
 			fmt.Fprintln(errs, err)
 			return 2
+		}
+		if *online {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			fmt.Fprintln(out, noBackup)
+			if err := manager.DeployImage(ctx, domain, *image, root, *expected); err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *expected+1)
+			return 0
 		}
 		if *private {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -652,6 +668,23 @@ func showServed(out io.Writer, c site.Candidate, n static.Served, removed bool) 
 // noBackup stands before what a terminal does with checked files.
 const noBackup = "No backup is made, and no migration or data command runs."
 
+// showImage prints what a version of a Docker site has beside its image.
+func showImage(out io.Writer, c site.Candidate) {
+	if !c.Listed() {
+		return
+	}
+	if folders, err := c.WritableFolders(); err == nil && len(folders) > 0 {
+		var paths []string
+		for _, f := range folders {
+			paths = append(paths, f.Path)
+		}
+		fmt.Fprintln(out, "Kept folders:", strings.Join(paths, ", "))
+	}
+	if line := c.Tree.StartLine(); line != "" {
+		fmt.Fprintln(out, "Start command:", line)
+	}
+}
+
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
 	if c.Digest != "" {
@@ -665,6 +698,7 @@ func showCandidate(out io.Writer, c site.Candidate) {
 		return
 	}
 	fmt.Fprintln(out, "Image:", c.Image)
+	showImage(out, c)
 	if c.FromFiles() {
 		fmt.Fprintln(out, "Prepared files:", c.Tree.Files)
 		if c.Tree.Revision != "" {

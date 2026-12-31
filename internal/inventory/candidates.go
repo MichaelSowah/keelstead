@@ -139,6 +139,9 @@ func (s *Store) beginCandidate(item site.Site, r site.Release, expected int64, a
 	}
 	r.Names = r.Names || names
 	r = item.Inherit(r)
+	if r, err = s.NextRelease(item, r); err != nil {
+		return c, err
+	}
 	if r.Serving, err = s.serve(item, r.Serving); err != nil {
 		return c, err
 	}

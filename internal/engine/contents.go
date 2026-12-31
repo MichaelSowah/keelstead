@@ -25,7 +25,8 @@ import (
 // from the list saved with its version, in every kind of container, and every
 // place that starts, adopts or checks a container compares them again. What
 // only stops a container, or reads how it ended, checks its owner alone. A
-// finished image has no such list, and nothing here applies to it.
+// finished image has such a list only on a Docker site with its own choices.
+// Nothing here applies to any other.
 
 // ErrContents is a container that does not match its version.
 var ErrContents = errors.New("the container does not have exactly the folders that were saved with its version; deploy the version again")
@@ -41,7 +42,7 @@ func binds(list site.Contents) []mount.Mount {
 // applyContents replaces the folders of the environment. The list has those of
 // the databases and uploads too, as they were when the version started.
 func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
-	if !s.Candidate.FromFiles() {
+	if !s.Candidate.HasContents() {
 		return nil
 	}
 	list, err := s.Candidate.SavedContents()
@@ -55,7 +56,9 @@ func applyContents(s site.Site, opts *client.ContainerCreateOptions) error {
 	}
 	opts.HostConfig.Mounts = binds(list)
 	opts.Config.Env = append(slices.Clone(opts.Config.Env), list.Values...)
-	opts.Config.WorkingDir = s.Candidate.WorkDir()
+	if s.Candidate.FromFiles() {
+		opts.Config.WorkingDir = s.Candidate.WorkDir()
+	}
 	return applyStart(s, opts)
 }
 
@@ -101,14 +104,14 @@ func verifyStart(s site.Site, c container.InspectResponse) error {
 
 // verifyContents compares both what Docker was asked for and what it mounted.
 func verifyContents(s site.Site, c container.InspectResponse) error {
-	if !s.Candidate.FromFiles() {
+	if !s.Candidate.HasContents() {
 		return nil
 	}
 	list, err := s.Candidate.SavedContents()
 	if err != nil {
 		return err
 	}
-	if c.Config == nil || c.HostConfig == nil || c.Config.WorkingDir != s.Candidate.WorkDir() {
+	if c.Config == nil || c.HostConfig == nil || s.Candidate.FromFiles() && c.Config.WorkingDir != s.Candidate.WorkDir() {
 		return ErrContents
 	}
 	h, want := c.HostConfig, binds(list)
@@ -140,9 +143,9 @@ func verifyContents(s site.Site, c container.InspectResponse) error {
 	return verifyStart(s, c)
 }
 
-// checkContents inspects a container of a version from files before it starts.
+// checkContents inspects a container with a saved list before it starts.
 func (d *Docker) checkContents(ctx context.Context, s site.Site, id string) error {
-	if !s.Candidate.FromFiles() {
+	if !s.Candidate.HasContents() {
 		return nil
 	}
 	r, err := d.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{})

@@ -27,7 +27,7 @@ type denialBuffer struct {
 }
 
 func denialReason(reason string) string {
-	if site.FolderCode(reason) || management.DiskRefusal(reason) {
+	if site.FolderCode(reason) || management.DiskRefusal(reason) || management.ImageResult(reason) {
 		return reason
 	}
 	switch reason {

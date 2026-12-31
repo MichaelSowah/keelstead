@@ -189,7 +189,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "restart" || op == "rollback" || op == "stage-promote" {
+		if op == "restart" || op == "rollback" || op == "stage-promote" || op == "stage-launch" || op == "stage-root" {
 			st, info, e := s.RestartOutcome(id)
 			if e != nil {
 				return e
@@ -228,7 +228,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "folders-save", "source-save", "wordpress-password", "wordpress-updates", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "folders-save", "folder-delete", "overlap-save", "source-save", "wordpress-password", "wordpress-updates", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
@@ -257,8 +257,8 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					if j.Operation == saveCommandsOp && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
-				case "folders-save", "wordpress-password", "wordpress-updates":
-					want := map[string]string{"folders-save": SaveFoldersOp, "wordpress-password": WordPressPasswordOp, "wordpress-updates": WordPressUpdatesOp}[op]
+				case "folders-save", "folder-delete", "overlap-save", "wordpress-password", "wordpress-updates":
+					want := map[string]string{"folders-save": SaveFoldersOp, "folder-delete": DeleteFolderOp, "overlap-save": OverlapOp, "wordpress-password": WordPressPasswordOp, "wordpress-updates": WordPressUpdatesOp}[op]
 					if j.Operation == want && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}

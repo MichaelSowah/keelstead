@@ -8,7 +8,7 @@
 #   PHP_ARCHIVES a folder with php-8.4.tar, php-8.5.tar and php-8.6.tar, each from
 #                skopeo copy --all --preserve-digests docker://IMAGE oci-archive:FILE
 #                IMAGE is the name with its digest in internal/engine/images.go
-#   NFT_DEB (arm64 only), COMPOSER_PHAR and UV, as in sites.sh
+#   NFT_DEB (arm64 only), COMPOSER_PHAR, UV and WP_CLI, as in sites.sh
 #   LAB_CADDY    the Caddy of a real installation
 #   APP_IMAGE    a local image with a Laravel application in /app, with vendor
 #   PHP_IMAGES   the name of the images of packaging/php, tags 8.4, 8.5 and 8.6
@@ -19,10 +19,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # Checked before the trap: the bash of macOS ends with 0 when an input is
 # missing and a trap runs, as if the lab had passed.
-: "${LAB_CADDY:?Supply the Caddy of a real installation}" "${COMPOSER_PHAR:?Supply the pinned composer.phar}" "${UV:?Supply the pinned uv}"
+: "${LAB_CADDY:?Supply the Caddy of a real installation}" "${COMPOSER_PHAR:?Supply the pinned composer.phar}" "${UV:?Supply the pinned uv}" "${WP_CLI:?Supply the pinned wp-cli.phar}"
 [[ ${ARCH:-arm64} != arm64 ]] || : "${NFT_DEB:?Supply the lab Ubuntu ARM64 nftables package}"
 app=${APP_IMAGE:-localhost/ks-setup:one} php=${PHP_IMAGES:-localhost/keelstead-php}
-for f in ${NFT_DEB:+"$NFT_DEB"} "$LAB_CADDY" "$COMPOSER_PHAR" "$UV"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
+for f in ${NFT_DEB:+"$NFT_DEB"} "$LAB_CADDY" "$COMPOSER_PHAR" "$UV" "$WP_CLI"; do [[ -f $f ]] || { echo "FAIL no file $f"; exit 1; }; done
 needed=("$app")
 if [[ ${FILES_PACKAGE:-} = 1 ]]; then
   : "${PKG:?Supply the package}" "${PKG_SHA256:?Supply its checksum}" "${PHP_ARCHIVES:?Supply the published PHP images}"

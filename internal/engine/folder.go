@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -49,12 +51,18 @@ type imageFolder struct {
 	base string // The image's own working directory.
 	args []string
 	env  []string
+	// volumes are the folders that the image declares for data.
+	volumes []string
 }
 
 func (d *Docker) imageFolder(ctx context.Context, s site.Site) (f imageFolder, err error) {
 	r, err := d.api.ImageInspect(ctx, s.Candidate.ImageID)
 	if err != nil || r.ID == "" || r.ID != s.Candidate.ImageID || r.Config == nil {
 		return f, errFolderCheck
+	}
+	f.volumes = slices.Sorted(maps.Keys(r.Config.Volumes))
+	if s.Candidate.Folder == "" && s.Candidate.Listed() {
+		return f, nil // Nobody asks for the working directory.
 	}
 	f.base = path.Clean(r.Config.WorkingDir)
 	if !path.IsAbs(r.Config.WorkingDir) || f.base == "/" {
@@ -102,7 +110,7 @@ func (d *Docker) folderPath(ctx context.Context, s site.Site) (string, error) {
 func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, err error) {
 	// A type with a start command has no root folder to choose. The command says
 	// what is served.
-	starts := s.OwnStart() && s.Candidate.FromFiles()
+	starts := s.OwnStart() && s.Candidate.FromFiles() || s.Candidate.Listed()
 	if !starts || s.Candidate.Folder != "" {
 		if err = site.ValidFolder(s.Candidate.Folder); err != nil {
 			return "", err
@@ -123,12 +131,18 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 	if err = d.removeFolderCheck(ctx, name, owner); err != nil {
 		return "", err
 	}
+	// Docker makes a volume at once for each folder that the image declares,
+	// unless something else is mounted there.
+	var covered []mount.Mount
+	for _, name := range image.volumes {
+		covered = append(covered, mount.Mount{Type: mount.TypeTmpfs, Target: name})
+	}
 	// An image without a command cannot be created. This one never runs.
 	r, err := d.api.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name, Platform: &target,
 		Config: &container.Config{Image: s.Candidate.Image, User: "65532:65532", Labels: owner, Entrypoint: []string{"/never-started"},
 			Healthcheck: &container.HealthConfig{Test: []string{"NONE"}}},
-		HostConfig: &container.HostConfig{NetworkMode: "none", ReadonlyRootfs: true, CapDrop: []string{"ALL"},
+		HostConfig: &container.HostConfig{NetworkMode: "none", ReadonlyRootfs: true, CapDrop: []string{"ALL"}, Mounts: covered,
 			SecurityOpt: []string{"no-new-privileges=true"}, Resources: container.Resources{Memory: 16 << 20, MemorySwap: 16 << 20}},
 	})
 	defer func() {
@@ -146,6 +160,11 @@ func (d *Docker) CheckFolder(ctx context.Context, s site.Site) (result string, e
 	c := inspected.Container
 	if err != nil || c.HostConfig == nil || c.Image != s.Candidate.ImageID {
 		return "", errFolderCheck
+	}
+	if s.Candidate.Listed() {
+		if err = d.keptPlaces(ctx, c, s.Candidate); err != nil || s.Candidate.Folder == "" {
+			return "", err
+		}
 	}
 	if err = d.imageDirectory(ctx, c, "/", image.base, 1); err != nil {
 		if errors.Is(err, site.FolderMissing) || errors.Is(err, site.FolderLink) {
@@ -320,7 +339,7 @@ func (d *Docker) removeFolderCheck(ctx context.Context, id string, owner map[str
 			return errors.New("folder check container belongs to another owner; inspect it before retrying")
 		}
 	}
-	if _, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
+	if _, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		return errors.New("cannot remove the folder check container; run keelstead site reconcile")
 	}
 	return nil
@@ -380,7 +399,9 @@ func (d *Docker) workerOptions(ctx context.Context, s site.Site, p site.Process,
 		return opts, "", err
 	}
 	applyCommandFolder(s, &opts, dir)
-	err = applyContents(s, &opts)
+	if err = applyContents(s, &opts); err == nil {
+		err = d.applyHome(ctx, s, &opts)
+	}
 	return opts, opts.Config.WorkingDir, err
 }
 

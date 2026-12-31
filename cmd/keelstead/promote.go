@@ -79,6 +79,10 @@ func promoteCommand(args []string, in io.Reader, out, errs io.Writer, m host.Sit
 				fmt.Fprintln(out, strings.TrimSpace("From: "+v.Origin+" "+v.Revision))
 				fmt.Fprintln(out, "The backup before it does not hold the files of the site and its kept folders yet.")
 			}
+			showImage(out, plan.Target)
+			if plan.Production.StopsFirst(plan.Target) {
+				fmt.Fprintln(out, "The version online stops before this one starts, because the site has kept folders.")
+			}
 			showPromotedFolder(out, plan)
 		}
 		showPromotedServing(out, plan)

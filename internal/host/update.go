@@ -61,7 +61,7 @@ func (m SiteManager) updateStages(ctx context.Context, db *inventory.Store, r ag
 	return errors.Join(keyError(err), e)
 }
 
-func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent.Request) error {
+func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent.Request) (err error) {
 	guard, pushed := ctx.Value(captureKey{}).(*captureOwner).guard, pushOf(ctx)
 	first, err := db.Site(r.Domain)
 	if err != nil {
@@ -212,13 +212,18 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 					}
 				}
 			}
-			c, e = m.launchPrivate(ctx, db, s, next, r.ExpectedRevision, "")
+			c, e = m.launchPrivate(inOneGo(ctx), db, s, next, r.ExpectedRevision, "")
 			return e
 		})
 	})
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil && !errors.Is(err, errLostHost) && guard.writer != nil {
+			err = m.dropWaiting(db, r.Domain, c.ID, err)
+		}
+	}()
 	if err = unchanged(c.ID); errors.Is(err, errLostHost) {
 		return err
 	} else if err != nil {

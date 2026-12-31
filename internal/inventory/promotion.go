@@ -52,7 +52,7 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 	// So are its limits. Port and health path are those staging tested.
 	r.Serving = target.Serving
 	// And its folders and commands. The files are those of staging.
-	r.Tree, r.Saved = target.Tree, target.FromFiles()
+	r.Tree, r.Saved = target.Tree, target.HasContents()
 	if r.Tree.Files != stage.Active.Tree.Files {
 		return site.Candidate{}, errors.New("untested files")
 	}

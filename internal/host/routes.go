@@ -148,7 +148,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		}
 		defer docker.Close()
 		starts, target := op == "site.restart" || op == "site.rollback", s.Active
-		limit := 7 * time.Minute
+		limit := 7*time.Minute + s.MoreTime()
 		if starts {
 			if op == "site.rollback" {
 				prior, e := m.rollbackTarget(ctx, db, s)
@@ -182,9 +182,9 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 			}
 		}
 		if err = checkReady(ctx, docker, s); err != nil {
-			return err
+			return m.settleFirst(db, docker, s, err)
 		}
-		err = m.publish(ctx, db, s, mode, op, docker)
+		err = m.settleFirst(db, docker, s, m.publish(ctx, db, s, mode, op, docker))
 		if op == "site.rollback" && err == nil {
 			warnRollbackCapacity(ctx, db, docker, s)
 		}
@@ -371,13 +371,15 @@ func (m SiteManager) verify(ctx context.Context, s site.Site) error {
 }
 
 func (m SiteManager) restore(db *inventory.Store, p inventory.Change, s site.Site, before, after routing.Config) error {
+	// Whatever happens to the route, the version online runs again.
+	back := m.swapBack(db, s)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	err := m.router.Restore(ctx, after, before, s)
 	if err != nil {
-		return fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err)
+		return errors.Join(fmt.Errorf("route recovery incomplete; run keelstead site reconcile: %w", err), back)
 	}
-	return m.abortSwitch(db, p, s, false)
+	return errors.Join(m.abortSwitch(db, p, s, false), back)
 }
 
 func (m SiteManager) abortSwitch(db *inventory.Store, p inventory.Change, s site.Site, partial bool) error {
@@ -538,7 +540,7 @@ func (m SiteManager) repairRoute(ctx context.Context, db *inventory.Store, h inv
 		if err != nil {
 			return err
 		}
-		return m.restore(db, p, s, before, after)
+		return errors.Join(m.restore(db, p, s, before, after), m.closeNext(db, s))
 	}
 	if p.Step != "draining" || s.Active.ID != p.CandidateID || s.Revision != p.Revision {
 		return errors.New("inconsistent route journal")

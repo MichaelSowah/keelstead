@@ -98,7 +98,7 @@ func ListedFolders(list []SiteFolder) (out []site.Folder) {
 // changes, so a kept folder that leaves the list keeps its row and its data. The
 // caller has compared the old list with the one that was reviewed.
 func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
-	if err := s.CanSaveFiles(item); err != nil {
+	if err := s.CanSaveFolders(item); err != nil {
 		return err
 	}
 	var folders []site.Folder
@@ -108,7 +108,7 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 			return site.FoldersInvalid
 		}
 	}
-	if err := item.Active.TakesFolders(folders); err != nil {
+	if err := item.TakesFolders(folders); err != nil {
 		return err
 	}
 	old, err := s.Folders(item.ID)
@@ -118,7 +118,26 @@ func (s *Store) SaveFolders(item site.Site, list []SiteFolder) error {
 	if err = FitsWaiting(item, old, list); err != nil {
 		return err
 	}
-	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error { return listFolders(tx, item.ID, append([]SiteFolder{}, list...)) })
+	return s.folderJob(item, SaveFoldersOp, func(tx *sql.Tx) error {
+		if item.Type == "docker" {
+			if err := manageImage(tx, item.ID, false); err != nil {
+				return err
+			}
+		}
+		return listFolders(tx, item.ID, append([]SiteFolder{}, list...))
+	})
+}
+
+// CanSaveFolders is CanSaveFiles also for a Docker site, which has folders but
+// never files.
+func (s *Store) CanSaveFolders(item site.Site) error {
+	if item.Type != "docker" {
+		return s.CanSaveFiles(item)
+	}
+	if ready, err := s.AppsReady(); err != nil || ready {
+		return err
+	}
+	return s.TooOld(site.ImageUpgrade)
 }
 
 // listFolders does nothing for a nil list.
@@ -308,7 +327,7 @@ func missingFolders(tx *sql.Tx, siteID, root string, folders []site.Folder) (mis
 // commands have run. old is the list that is saved now.
 func FitsWaiting(item site.Site, old, list []SiteFolder) error {
 	c := item.Candidate
-	if !c.Open() || !c.FromFiles() {
+	if !c.Open() || !c.HasContents() {
 		return nil
 	}
 	folders, err := c.WritableFolders()
@@ -335,7 +354,7 @@ func placeFolders(known, listed []site.Folder, root string, folders []site.Folde
 			if f.Kept != kept || slices.Contains(known, f) {
 				continue
 			}
-			if site.FoldersFit(append(slices.Clone(listed), f), root) == nil {
+			if site.KnownFolders(append(slices.Clone(listed), f), root) == nil {
 				missing, listed = append(missing, f), append(listed, f)
 			} else if kept {
 				return nil, site.FoldersConflict
@@ -389,7 +408,7 @@ func (s *Store) importFolders(item, source site.Site, records []folderRecord) er
 	for _, r := range records {
 		var leave []string
 		if r.Site != source.ID || json.Unmarshal([]byte(r.LeaveOut), &leave) != nil || site.ValidLeaveOut(leave) != nil ||
-			site.FoldersFit([]site.Folder{{Path: r.Path}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
+			site.KnownFolders([]site.Folder{{Path: r.Path, Kept: r.Kept == 1}}, "") != nil || r.Kept == 0 && (len(leave) > 0 || r.Made != nil) {
 			return bad
 		}
 		if r.Listed == 1 {
@@ -397,7 +416,7 @@ func (s *Store) importFolders(item, source site.Site, records []folderRecord) er
 		}
 	}
 	// Not against the folder that visitors see: it can have changed since.
-	if site.FoldersFit(listed, "") != nil {
+	if site.KnownFolders(listed, "") != nil {
 		return bad
 	}
 	save := func(tx *sql.Tx) error {

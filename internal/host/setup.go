@@ -113,6 +113,9 @@ func (m SiteManager) ManagementImage(ctx context.Context, image string) (out man
 		if use, e := m.ImageCredential(ctx, image); e == nil && use.ID != "" {
 			out.Credential = &use
 		}
+		if out.ImageDescription, err = describeImage(ctx, d, out); err != nil {
+			return management.ImageLookup{}, err
+		}
 		return out, nil
 	case errors.Is(err, engine.ErrCredential):
 		err = agent.Refusal("credential_refused")
@@ -399,6 +402,11 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 			return p, b, err
 		}
 		p.TargetCode = m.codeOf(form.candidate(files.image.Image))
+	} else if f.Type == "docker" {
+		if form, err = form.ownImage(); err != nil {
+			return p, b, err
+		}
+		reviewImage(site.Site{}, form.candidate(""), form.Writable, &p)
 	}
 	if f.Type == "proxy" {
 		return p, b, m.reviewForward(ctx, db, site.Site{Spec: f.Spec(), ID: id, EnvironmentName: "production"}, form, &p, in.ReviewedPlan, func(p management.DeploymentPlan) string {
@@ -446,7 +454,7 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 	_, digest, _ := strings.Cut(w.Image, "@")
 	f.Image, f.Digest, f.Folder = w.Image, digest, &w.Folder
 	f.Prepared, f.Writable, f.Tree, f.Start = "", nil, nil, ""
-	if w.FromFiles() {
+	if w.HasContents() {
 		folders, e := w.WritableFolders()
 		if e != nil {
 			return c, f, false, e
@@ -504,6 +512,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	if c, f, _, e = adoptRelease(c, f, s); e != nil {
 		return p, e
 	}
+	if in.Setup != nil && in.Setup.Prepared == "" && (in.Setup.Writable != nil || in.Setup.Start != "") && s.Type != "docker" {
+		return p, agent.Refusal("invalid") // The files of other types come with them.
+	}
 	var files newFiles
 	var public publicFiles
 	if s.Type == "static" && in.Setup != nil && in.Setup.Prepared != "" {
@@ -512,6 +523,10 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		}
 	} else if in.Setup != nil && in.Setup.Prepared != "" {
 		if c, f, files, e = m.otherFiles(ctx, db, s, c, f, in.Setup); e != nil {
+			return p, e
+		}
+	} else if s.Type == "docker" {
+		if c, f, _, e = m.otherImage(db, s, c, f, in.Setup); e != nil {
 			return p, e
 		}
 	} else if f.Tree != nil {
@@ -559,6 +574,10 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		}
 		if e != nil {
 			return p, e
+		}
+	} else if s.Type == "docker" {
+		if s.Revision == 0 {
+			reviewImage(s, f.candidate(c.Image), f.Writable, &p)
 		}
 	} else if f.Tree != nil && s.Revision == 0 {
 		if e = files.review(&p); e != nil {
@@ -702,6 +721,12 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			form = form.use(files)
 			c.Image, c.Source, c.Access, c.Folders = files.image.Image, from, files.prepared.Access, siteFolders(files.Folders)
 			c.Files, c.Groups = true, files.groups
+		} else if f.Type == "docker" {
+			own, e := form.ownImage()
+			if e != nil {
+				return deploymentRefusal(e)
+			}
+			form, c.Folders = own, siteFolders(own.Writable)
 		}
 		options, e := json.Marshal(form)
 		if e != nil {
@@ -754,7 +779,11 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			replaced = true
 		} else if e == nil {
 			changed := false
-			next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			if s.Type == "docker" {
+				next, _, changed, e = m.otherImage(db, s, next, form, given)
+			} else {
+				next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			}
 			replaced = replaced || changed
 		}
 		if e == nil && replaced {

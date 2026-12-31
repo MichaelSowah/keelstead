@@ -46,6 +46,11 @@ func (m SiteManager) artifact(s site.Site, c site.Candidate) (management.Artifac
 		v, err = c.PHP()
 		a.PHP = &v
 	}
+	if c.Listed() && err == nil {
+		var folders []site.Folder
+		folders, err = c.WritableFolders()
+		a.Kept, a.Start = paths(folders), c.Tree.StartLine()
+	}
 	return a, err
 }
 

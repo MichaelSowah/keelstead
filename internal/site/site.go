@@ -64,6 +64,7 @@ type Site struct {
 	GoClients bool `json:",omitzero"`
 	// WordPress is set for a site that runs it.
 	WordPress WordPress `json:",omitzero"`
+	OwnImage
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.
@@ -343,6 +344,10 @@ const nodeFilesMemory = 512
 
 // CopyMemory is what a new staging copy of this site gets.
 func (s Site) CopyMemory() int64 {
+	if s.Managed {
+		// Only the image knows what it needs, and production has shown it.
+		return max(nodeFilesMemory, s.MemoryLimit())
+	}
 	if (s.Type == "node" || s.Type == "python") && s.Active.FromFiles() {
 		return nodeFilesMemory
 	}

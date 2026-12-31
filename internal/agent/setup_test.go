@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -224,7 +225,7 @@ func TestImageLookupAccess(t *testing.T) {
 		}
 		return want, fail
 	}
-	if got := l.check(r, "image_lookup"); *got.Image != want {
+	if got := l.check(r, "image_lookup"); !reflect.DeepEqual(*got.Image, want) {
 		t.Fatal(got.Image)
 	}
 	for _, code := range []string{"image_not_found", "image_private", "wrong_platform", "registry_unreachable"} {
@@ -236,6 +237,12 @@ func TestImageLookupAccess(t *testing.T) {
 	}
 	// v0.5.1: the record names these too.
 	for _, code := range []string{"no_node_image", "packages_missing", "node_upgrade", "node_setting", "start_missing", "start_invalid"} {
+		if denialReason(code) != code {
+			t.Error("not counted", code)
+		}
+	}
+	// So do those of a finished image with kept folders.
+	for _, code := range []string{"stops_first", "volume_missing", "volume_inside"} {
 		if denialReason(code) != code {
 			t.Error("not counted", code)
 		}

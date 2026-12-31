@@ -25,6 +25,10 @@ type Database struct {
 	// Tables lets the site itself create and change its tables, as WordPress and
 	// its plugins do. Every other site does so only in a migration.
 	Tables bool `json:",omitzero"`
+	// Owns gives the login of the site itself the rights of the owner in this
+	// database. A finished image makes its own tables at its start. Every other
+	// site changes them only in a migration.
+	Owns bool `json:",omitzero"`
 }
 
 const (

@@ -495,7 +495,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			if code, path := folderResult(h.operation, reason); code != "" {
 				out.ResultCode, out.ResultPath = code, path
 			}
-			if wordpressReason.MatchString(reason) {
+			if wordpressReason.MatchString(reason) || management.ImageResult(reason) {
 				out.ResultCode = reason
 			}
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
@@ -539,7 +539,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			}
 		}
 	}
-	if lookup, ok := reader.(RuntimeReader); ok && active && h.finished != "" && (runtimeAction(h.operation) || startsVersion(h.operation)) {
+	if lookup, ok := reader.(RuntimeReader); ok && active && h.finished != "" && (runtimeAction(h.operation) || startsVersion(h.operation) || management.NamesFolder(out.ResultCode) || management.NamesFolder(out.Cause)) {
 		revision, tried, err := lookup.ManagementRuntime(ctx, id)
 		if err != nil {
 			return nil, err
@@ -550,7 +550,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}
 		}
-		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" || out.ResultCode == string(site.OriginStatus) || out.Cause == "readiness_failed" {
+		if out.ResultCode == "checks_failed" || out.ResultCode == string(site.OriginStatus) || management.HasFailure(out.ResultCode) || management.HasFailure(out.Cause) {
 			out.Failure = &tried
 		}
 	}

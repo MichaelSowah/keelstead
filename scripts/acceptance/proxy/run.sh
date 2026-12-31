@@ -4,7 +4,7 @@
 # disposable guest without a network. The services that it leads to live in a
 # second network inside the guest, with a DNS server and a certificate authority
 # of their own. It takes about 15 minutes, because the agent asks DNS every 5.
-# NFT_DEB, COMPOSER_PHAR, UV, PKG and LAB_CADDY are as in ../folder/sites.sh.
+# NFT_DEB, COMPOSER_PHAR, UV, WP_CLI, PKG and LAB_CADDY are as in ../folder/sites.sh.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${LAB_CADDY:?Supply the Caddy of a real installation}"

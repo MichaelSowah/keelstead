@@ -56,17 +56,24 @@ type RuntimeSettings struct {
 	Static *StaticModel `json:"static,omitempty"`
 	// Proxy is there for a reverse proxy with a version online.
 	Proxy *ProxySettings `json:"proxy,omitempty"`
+	// Image is there for every Docker site.
+	Image *ImageModel `json:"image,omitempty"`
 }
 
 // Failure is why a new version did not go online: where it did not answer,
-// or how much memory was missing, in MiB.
+// which folder it needs, or how much memory was missing, in MiB.
 type Failure struct {
 	Port   int    `json:"port,omitempty"`
 	Health string `json:"healthPath,omitempty"`
 	Status int    `json:"status,omitempty"` // What the page answered instead of 200.
+	// Folder is the path that the image or its program needs.
+	Folder string `json:"folder,omitempty"`
 	Needed int64  `json:"needed,omitempty"`
 	Free   *int64 `json:"free,omitempty"`
 }
+
+// HasFailure reports a code that Failure says more about.
+func HasFailure(code string) bool { return code == "readiness_failed" || NamesFolder(code) }
 
 const capacityResult = "capacity: %d MiB needed, %d MiB free"
 

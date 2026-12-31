@@ -305,7 +305,7 @@ func (m SiteManager) copyMoves(ctx context.Context, db *inventory.Store, s site.
 // moveTime is how long a site may take to start again under another name. In a
 // large shop the change of the database takes most of it.
 func moveTime(s site.Site) time.Duration {
-	t := 7*time.Minute + s.Active.Tree.CommandTime()
+	t := 7*time.Minute + s.Active.Tree.CommandTime() + s.MoreTime()
 	if s.WordPress.Mode != "" {
 		t += 20 * time.Minute
 	}
