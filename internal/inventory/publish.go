@@ -63,6 +63,9 @@ func (s *Store) PublishTarget(item site.Site, domain string) (site.Site, error) 
 	if taken {
 		return site.Site{}, site.ErrConflict
 	}
+	if item.Type == "proxy" && item.Active.Origin.Validate(domain) != nil {
+		return site.Site{}, errors.New("this proxy would forward to itself")
+	}
 	item.Private, item.Recovery, item.Domain = false, false, domain
 	return item, item.Spec.Validate()
 }

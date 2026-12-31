@@ -32,6 +32,8 @@ const (
 	OriginStatus      OriginError = "upstream_status"
 	OriginChanged     OriginError = "upstream_changed"
 	OriginFollow      OriginError = "follow_unavailable"
+	// OriginUpgrade is for everything that an older inventory cannot hold.
+	OriginUpgrade OriginError = "proxy_upgrade"
 )
 
 var originTexts = map[OriginError]string{
@@ -47,6 +49,7 @@ var originTexts = map[OriginError]string{
 	OriginStatus:      "the health path of the service did not answer 200",
 	OriginChanged:     "the approved address of this service changed; approve the new one",
 	OriginFollow:      "only a public HTTPS name can be followed",
+	OriginUpgrade:     "these settings of a reverse proxy need inventory schema 39",
 }
 
 func (e OriginError) Error() string {

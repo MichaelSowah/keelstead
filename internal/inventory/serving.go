@@ -249,7 +249,7 @@ func (s *Store) BeginRuntime(item site.Site, v site.Serving) (site.Candidate, er
 		c := item.Active
 		c.Serving = v
 		if item.Type == "proxy" {
-			c.Digest = c.Origin.Digest(item.As(c).Health)
+			c.Digest = c.ForwardDigest(item.As(c).Health)
 		}
 		return s.stageArtifact(item, c, RuntimeOp, nil)
 	}
