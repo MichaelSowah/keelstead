@@ -232,6 +232,61 @@ Add `--database=postgresql` at creation if needed. If provisioning fails after r
 - **A database** gives the site `DATABASE_URL` and the `DB_` names, also with PostgreSQL, with an address that Node.js clients read. Sites that existed before keep their names and their address.
 - **A version** is the files, the Node.js image, the start command, the folders, the port and the health path. A rollback brings all of them back together and does not ask for the password again.
 
+#### A Go site from a finished program
+
+**New in v0.6.1.** Send the finished program as a ZIP, or let [CI](CI-CD.md#a-site-from-a-go-program) build and send it. You need no Docker image. It needs [inventory schema 38](CLI.md#inventory-schema-38). Go sites from images work as before, and none of them can change to files.
+
+**Your server builds nothing.** Build for Linux and the processor of your server. This works on any computer, also on a Mac. The page shows the command with the right processor:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o api ./cmd/api
+zip -r site.zip api templates
+```
+
+- **The check reads the program and does not run it.** It names the Go version, the system and the processor. A program for macOS, Windows or another processor is refused with the build command for your server.
+- **There is no Go version to choose,** because it is inside the program. The page says if a version gets no more security fixes.
+- **The start command** is filled in, for example `./api`. With several programs in the ZIP you choose one. Another command needs your password.
+- **Your program must listen on `PORT` and `HOST`.** Keelstead sets both, so you cannot set them yourself.
+- **Memory:** a site that you add in the dashboard gets 256 MiB. Keelstead sets `GOMEMLIMIT` to 90 % of the limit, so that Go cleans up in time. Your own value wins.
+- **Certificates and time zones are there.** Set `CGO_ENABLED=0`. A program that uses C needs a C library that is not newer than that of Debian 13.
+- **The code is read-only.** Only `/tmp`, `/uploads` if you turn uploads on, and the writable folders can change. A folder with a program cannot be writable.
+- **A database** gives the site `DATABASE_URL` and the `DB_` names. `pgx`, `lib/pq` and `go-sql-driver/mysql` take `DATABASE_URL` as it is. For MySQL it is the line that this driver reads, not an address that begins with `mysql://`.
+- **Workers, cron jobs and saved commands** start a program of the build, such as `./api migrate`.
+- **A finished program that was not made with Go** runs too. The page then shows no version.
+
+### Python HTTP service
+
+**New in v0.6.1.** Django, FastAPI, Flask or another HTTP service, from GitHub, a ZIP or [CI](CI-CD.md#a-site-from-a-python-project). It needs [inventory schema 38](CLI.md#inventory-schema-38) and [uv from the release package](INSTALLATION.md#upgrading-to-v061).
+
+**Keelstead installs the packages of your project,** in a locked container and only as finished files. Nothing is compiled, and no code of a package runs meanwhile.
+
+| List of packages | What is installed |
+| --- | --- |
+| `uv.lock` | Exactly these versions |
+| `pylock.toml` | Exactly these versions |
+| `requirements.txt` | What fits. Without exact versions the page warns, because another day can bring others. A version of the site keeps the packages that it got. |
+
+For Poetry and Pipenv the page shows the command that writes one of these.
+
+- **A package without a finished file is refused by name,** with what usually helps: `psycopg2-binary` or `psycopg[binary]` for `psycopg2`, and `PyMySQL` for `mysqlclient`. CI can also compile it.
+- **Packages come only from PyPI.** Send private ones from CI, or put the folder `python_packages` into the ZIP. Keelstead does not touch a folder that the project brings.
+- **Packages for development stay out.** Name extras and groups under **Package groups** when you add the site.
+- **Your project itself is not installed.** If its code is in `src`, the check suggests the variable `PYTHONPATH=/app/src`.
+- **Choose Python 3.13, 3.14 or 3.15.** A new site gets what the project asks for, otherwise 3.14. Another version installs the packages again, as a new version of the site. After CI, whose packages came with the files, the check names those that do not fit.
+- **The start command is one program with its arguments, without a shell,** such as `gunicorn mysite.wsgi` or `uvicorn main:app`. `uv run`, `poetry run` and `pip` are refused. Another command needs your password.
+- **Your program must listen on `PORT` and `HOST`.** gunicorn and uvicorn do so by themselves. Keelstead sets these two, `UVICORN_HOST` and `UVICORN_PORT`, so you cannot set them yourself.
+- **Memory:** a site that you add in the dashboard gets 512 MiB. Each worker of gunicorn is a process with your whole application.
+- **The code is read-only.** Only `/tmp`, `/uploads` if you turn uploads on, and the writable folders can change. `python_packages` cannot be writable, and `PYTHONPATH` cannot name a writable folder.
+- **A database** gives the site `DATABASE_URL` and the `DB_` names. psycopg and Django read them as they are. SQLAlchemy needs its driver in the address: `postgresql+psycopg://` or `mysql+pymysql://`.
+- **A database file of SQLite in the project cannot change.** Put it into a kept folder.
+
+**Django:**
+
+- The check suggests the migration, `collectstatic` and the folders `staticfiles` and `media`, if your project has them. You can change everything.
+- **Add your domain to `ALLOWED_HOSTS`.** Otherwise Django answers 400, and the site does not go online. The page warns.
+- `DB_HOST` is the folder of the socket. Use it as `HOST` in `DATABASES`.
+- Visitors do not get `media` by themselves. Your application or an object store sends these files.
+
 ### Static Website
 
 Run on the server from a directory containing a finished `dist/` build. The example uses local HTTPS. Omit `--spa` for a conventional multi-page site.

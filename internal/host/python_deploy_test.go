@@ -4,6 +4,9 @@
 package host
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -132,6 +135,17 @@ func TestSetupProgramFromFiles(t *testing.T) {
 				t.Fatal("another address")
 			}
 		})
+	}
+}
+
+// The program that installs packages is missing after an upgrade without it.
+func TestUVHealth(t *testing.T) {
+	at := filepath.Join(t.TempDir(), "uv")
+	for _, make := range []func(){func() {}, func() { must(t, os.WriteFile(at, []byte("another"), 0o755)) }} {
+		make()
+		if c := uvHealth(at); !errors.Is(c.Err, ErrPackageWarning) || !strings.Contains(c.Err.Error(), pythonMissing) {
+			t.Error(c)
+		}
 	}
 }
 

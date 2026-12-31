@@ -53,6 +53,18 @@ keelstead doctor
 
 This writes `/etc/keelstead-composer.nft` and `keelstead-composer.service`. The rules of the sites stay as they are, and nothing restarts. The new service also loads the rules of the sites again after a restart or reload of `nftables.service`. Until you run this, `keelstead doctor` warns. Repeat the first `install` with every release that brings another Composer: Keelstead accepts only the exact file of its own release.
 
+## Upgrading to v0.6.1
+
+Keelstead installs the packages of Python projects with [uv](https://docs.astral.sh/uv/). It is one more file of the release package. Without it everything else keeps working, `keelstead doctor` warns, and only Python packages are refused. In the unpacked package:
+
+```bash
+sha256sum --strict -c SHA256SUMS
+install -D -o root -g root -m 0755 uv /usr/local/lib/keelstead/uv
+keelstead doctor
+```
+
+It uses the network rules of [v0.4.5](#upgrading-to-v045), which stay as they are. Repeat the `install` with every release that brings another uv: Keelstead accepts only the exact file of its own release.
+
 ## Upgrading a v0.1.6 test host
 
 Save a [compatible backup and binary](BACKUP-RECOVERY.md#choose-the-operation) first. The development CLI requires a new staging rule even if you only deploy production containers. Install the new binary, review the proposed policy, then apply and check it.
@@ -101,7 +113,7 @@ PACKAGE=keelstead-v0.5.2-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
-ssh "$TARGET" 'cd keelstead-package && install -D -m 0644 composer.phar /usr/local/lib/keelstead/composer.phar'
+ssh "$TARGET" 'cd keelstead-package && install -D -m 0644 composer.phar /usr/local/lib/keelstead/composer.phar && install -D -m 0755 uv /usr/local/lib/keelstead/uv'
 ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
 ```
 
@@ -125,7 +137,7 @@ ssh "$TARGET" 'test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead.n
 ssh "$TARGET" 'keelstead version && keelstead install --dry-run'
 ```
 
-To install Composer packages for PHP projects, also copy `composer.phar` to `/usr/local/lib/keelstead/`, owned by root. [This file](../internal/composer/program.json) names its version, address and SHA-256.
+To install Composer packages for PHP projects, also copy `composer.phar` to `/usr/local/lib/keelstead/`, owned by root. [This file](../internal/composer/program.json) names its version, address and SHA-256. For Python projects do the same with `uv`, executable, from the archive that [this file](../internal/wheel/program.json) names.
 
 The preview checks the OS, installation prerequisites, known packages and paths, and local TCP listeners on ports 80, 443, 2019, 5432 and 8080. It does not write a journal, fetch keys, run APT or start services. APT resolves exact package versions and dependency upgrades during installation. Package removals are disabled. Use a clean VM if existing software is detected.
 
@@ -174,10 +186,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 37. Node.js sites, [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33), [CI set up in the dashboard](CLI.md#inventory-schema-34), [Node.js sites from a finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build) and [static sites from finished files](DEPLOYMENT.md#a-static-site-from-finished-files) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 38. Node.js sites, [Python sites](DEPLOYMENT.md#python-http-service), [Go sites from a finished program](DEPLOYMENT.md#a-go-site-from-a-finished-program), [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33), [CI set up in the dashboard](CLI.md#inventory-schema-34), [Node.js sites from a finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build) and [static sites from finished files](DEPLOYMENT.md#a-static-site-from-finished-files) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.5.2.** Older programs refuse inventory 37. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md) and then [to v0.5.2](UPGRADE-v0.5.2.md).
+- **A new server cannot run a release older than v0.6.1.** Older programs refuse inventory 38. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md), then [to v0.5.2](UPGRADE-v0.5.2.md) and then [to v0.6.1](UPGRADE-v0.6.1.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup

@@ -175,6 +175,29 @@ A path that the build does not have stops the workflow and is named. The cache o
 
 `APP_DIR` is the folder with `package.json`. In a repository with several projects, keep it at the folder with the lock file, let `build` build the right one, and write the paths in `PACK` from there, such as `apps/web/.next/standalone/`.
 
+### A site from a Python project
+
+**New in v0.6.1.** This needs [inventory schema 38](CLI.md#inventory-schema-38). The page of such a site also has `kind` `files`, and its own workflow. The environment, the values, the branch and the file name are those of [PHP files](#a-site-from-php-files).
+
+On every push to the branch it does this:
+
+1. **Installs the packages** with uv from `uv.lock`, `pylock.toml` or `requirements.txt` into the folder `python_packages`. It does so in the Python image of your site, for the processor of your server. Here packages may also be compiled, because it is not your server.
+2. **Tests** a copy with pytest, if the project has it.
+3. **Packs the project with `python_packages`** and sends it. The server installs nothing.
+
+If you choose another Python version or move to a server with another processor, copy the workflow again.
+
+### A site from a Go program
+
+**New in v0.6.1.** This needs [inventory schema 38](CLI.md#inventory-schema-38), and the site must have been added from files. The page of such a site also has `kind` `files`, and its own workflow. The environment, the values, the branch and the file name are those of [PHP files](#a-site-from-php-files). A site from an image keeps the [workflow for images](#choose-a-template).
+
+On every push to the branch it takes the Go version from `go.mod`, tests, builds `MAIN_PACKAGE` with `CGO_ENABLED=0` for the processor of your server, packs and sends.
+
+- **`MAIN_PACKAGE`** is the folder of the program, such as `./cmd/api`. The page fills it in from the last checked program.
+- **`PACK`** names other files and folders to send, one on each line, such as `templates`. The program itself is always sent.
+
+Both fields on the page change only the workflow that it shows.
+
 ### A static site
 
 **New in v0.5.2.** This needs [inventory schema 37](CLI.md#inventory-schema-37). The page of such a site also has `kind` `files`, and its own workflow. The environment, the values, the branch and the file name are those of [PHP files](#a-site-from-php-files).

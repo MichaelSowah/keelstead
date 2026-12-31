@@ -819,8 +819,10 @@ Neither `site deploy --prepared` nor `site activate` makes a backup or runs a mi
 | `keelstead site deploy DOMAIN --prepared=ID --private` | Start the files of a finished check privately, with the variables and folders of the site. The first version needs `--root` and gets the folders that `prepare` was given. **It makes no backup and runs no migration or data command. Commands that create files do run**, because the version needs their files. |
 
 - `--keep` names a folder that stays the same for all versions, `--writable` one that starts fresh with each version. Both make the folder if the project does not have it. Without them the saved list of the site counts, and that of its staging copy too.
-- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too. `keelstead node list` and `keelstead node install 26` do the same for Node.js.
+- `keelstead php list` shows the PHP versions of this release and the sites on them. `keelstead php install 8.6` downloads an image ahead of time. A deployment downloads a missing one too. `keelstead node list` and `keelstead node install 26` do the same for Node.js, and `keelstead python list` and `keelstead python install 3.14` for Python.
 - **For a Node.js site,** `--zip` takes a [finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build). `--node=26` chooses the version and `--start="node dist/main.js"` the start command. Without them it takes what the check suggests for a new site, and what is online for an existing one.
+- **For a Python site,** `--zip` or GitHub brings the [project](DEPLOYMENT.md#python-http-service). `--python=3.14` chooses the version, `--groups=web,postgres` the extras and groups of packages, and `--start="gunicorn mysite.wsgi"` the start command.
+- **For a Go site,** `--zip` takes a [finished program](DEPLOYMENT.md#a-go-site-from-a-finished-program) and `--start="./api"` the start command.
 - `--online` uses the files of the version that is online again. It asks GitHub for nothing. It adds a folder that the site needs since then. If Composer made `vendor`, it installs the packages again for the chosen PHP version. Without `--php` it takes the newest image of the present version.
 - For a Laravel project the check adds the link `public/storage`, unless the project has something there. `php artisan storage:link` cannot do it, because the code is read-only. The link is part of the checked files.
 - A check ends after 24 hours. A site keeps its two newest finished ones.
@@ -852,6 +854,7 @@ For PHP, Go, Node.js and Docker Image, register the domain, authorize a reposito
 | `php` | Explicit `--port` and `--health` for FrankenPHP, optional `--database=postgresql` | `--image` with a verified PHP image reference |
 | `node` | [Schema 26](#inventory-schema-26), explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with Node.js 24 or 26 and a pinned digest |
 | `go` | Explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with the compiled Go service |
+| `python` | [Schema 38](#inventory-schema-38), explicit `--port` and `--health`, optional `--database=postgresql` | [Files](DEPLOYMENT.md#python-http-service) from GitHub, a ZIP or CI, or `--image` with a pinned digest |
 | `docker` | Explicit `--port` and `--health`, optional `--database=postgresql` | `--image` with a prebuilt HTTP service |
 | `static` | Optional `--spa` for client-side routing | `--dir` pointing to the built files on the server |
 | `proxy` | Optional `--health` path for an approved upstream | `--upstream` with the destination URL |
@@ -1146,6 +1149,23 @@ keelstead doctor
 
 The upgrade restarts no site and reloads nothing. Versions that are online answer as before. The next version of a static site loads its rules once. An interrupted upgrade leaves 36 or 37 complete. Repeat the command to see which.
 
+## Inventory schema 38
+
+**New in v0.6.1.** Installing v0.6.1 changes no data. A server on schema 37 keeps every feature of v0.5.2. Schema 38 adds the type Python, Go sites from files with the form of their database address, and the package groups of a site. The queue stays at schema 7. Until then the dashboard shows this command instead.
+
+**This upgrade is one-way. v0.5.2 cannot open schema 38.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 37 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.6.1 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=38 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site and reloads nothing. Go sites that exist already keep the names of their database. An interrupted upgrade leaves 37 or 38 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -1156,7 +1176,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.5.2 accepts the inventory layouts 26 to 37 and queue layouts 6 and 7. v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.6.1 accepts the inventory layouts 26 to 38 and queue layouts 6 and 7. v0.5.2 stops at inventory 37, v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

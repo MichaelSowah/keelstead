@@ -154,6 +154,7 @@ Use [Static Website](docs/DEPLOYMENT.md#static-website) to publish a build direc
 | PHP | `php` | A prebuilt FrankenPHP image with verified PHP version, extensions, port and readiness path |
 | Go | `go` | A Go HTTP service compiled in CI and packaged in a container, with a configurable port and health check |
 | Static Website | `static` | HTML, CSS, JavaScript and assets served directly by Caddy from a versioned directory |
+| Python | `python` | A Django, FastAPI, Flask or other HTTP project on schema 38 |
 | Node.js | `node` | A digest-pinned HTTP service or server-rendered app on schema 26 |
 | Docker Image | `docker` | A prebuilt HTTP service image with a configured port and health check |
 | Reverse Proxy | `proxy` | A Caddy route to an existing upstream service |
@@ -199,6 +200,7 @@ Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. All rights re
 | Keelstead Core, API, CLI, Agent and Dashboard | [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`) |
 | Original documentation, including this README and the guides in `docs/` | [Creative Commons Attribution 4.0 International](LICENSE-DOCS) (`CC-BY-4.0`) |
 | [Composer](https://getcomposer.org), the unchanged file `composer.phar` in the release packages | [MIT](packaging/composer/LICENSE), © Nils Adermann, Jordi Boggiano. The libraries inside keep their own licenses. |
+| [uv](https://docs.astral.sh/uv/), the unchanged program `uv` in the release packages | [MIT](packaging/uv/LICENSE), © Astral Software Inc. and OpenAI, or Apache-2.0. The libraries inside keep their own licenses. |
 | Keelstead name, logo and official brand assets | All rights reserved. See the [trademark and branding policy](TRADEMARKS.md). |
 
 When sharing the documentation, credit Michael Tawiah Sowah and Keelstead contributors. See the [attribution example and contribution terms](docs/CONTRIBUTING.md#licensing-contributions).

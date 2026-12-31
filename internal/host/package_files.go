@@ -249,6 +249,16 @@ func bundledProgram(file string, limit int64, sum, name string) ([]byte, error) 
 
 const programMissing = "the Composer program of this server is missing or was changed; install composer.phar of this Keelstead release again"
 
+// uvHealth looks at the program alone. Its network rules are those of Composer,
+// see composerHealth.
+func uvHealth(file string) Check {
+	_, err := pythonProgram(file)
+	if err != nil {
+		err = fmt.Errorf("%w; %s: %v", ErrPackageWarning, pythonMissing, err)
+	}
+	return Check{"uv for Python projects", err}
+}
+
 func composerHealth() Check {
 	_, err := composerProgram(programPath)
 	if err != nil {
