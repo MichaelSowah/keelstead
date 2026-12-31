@@ -9,6 +9,11 @@ export default {
   setup: useDashboard,
   data: () => ({ iconTabs }),
   computed: {
+    runtimeVersion() {
+      const { type, project, version, php } = this.curr
+      if (type === 1 && project) return version || '—'
+      return php || type === 0 || ([5,6].includes(type) && project) ? version : ''
+    },
     sides() {
       return siteSwitch(this.curr, this.s.page)
     },
@@ -57,7 +62,7 @@ export default {
             >Production</UButton>
             <UButton variant="link" color="neutral" :aria-pressed="sides.staging" @click="go(...sides.copy)">Staging</UButton>
           </div>
-          <p>{{ curr.kind }} {{ (curr.php || curr.type === 0 || [1,5,6].includes(curr.type) && curr.project) ? curr.version : '' }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
+          <p>{{ curr.kind }} {{ runtimeVersion }} · {{ curr.registered ? 'Not deployed yet' : (curr.privatePreview ? 'Preview r' : 'Live revision r') + curr.rev }}</p>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { versions } from '../dashboard/data.js'
 import { programFor, selectedProgram, goBuildCommand } from '../dashboard/programs.js'
-import { siteDraft, selectType, validateDraft, setupRequest, suppliedNames } from '../dashboard/siteDraft.js'
+import { siteDraft, selectType, typeIntroduction, unavailableNote, validateDraft, setupRequest, suppliedNames } from '../dashboard/siteDraft.js'
 import { fileRefusal, folderProblem } from '../dashboard/project.js'
 import { siteTabs } from '../dashboard/sitePages.js'
 import { goBuild } from '../review/builds.js'
@@ -64,4 +64,29 @@ test('Go listener settings and database names apply to file builds only',()=>{
   assert.deepEqual(suppliedNames(f),['DATABASE_URL'])
   const image=setupRequest(f,'digest')
   for(const key of ['startCommand','databaseEngine','databaseName','version','preparedId']) assert(!(key in image))
+})
+
+test('selecting another type restores its default memory, reselecting preserves edits', () => {
+  const form = siteDraft('')
+  for (const type of ['PHP','Docker','Python','Node.js']) {
+    selectType(form,'Go')
+    assert.equal(form.memory,256)
+    selectType(form,type)
+    assert.equal(form.memory,512)
+    form.memory=768
+    selectType(form,type)
+    assert.equal(form.memory,768)
+  }
+})
+
+test('Add site names the ready types and gives individual reasons for the others', () => {
+  const flow={nodeReady:true,staticReady:true,goNote:'Go upgrade',pythonNote:'Python upgrade'}
+  assert.match(typeIntroduction(flow),/^Choose PHP, Node.js or Static\./)
+  assert.equal(unavailableNote(flow,1),flow.goNote)
+  assert.equal(unavailableNote(flow,6),flow.pythonNote)
+  assert.equal(unavailableNote({},6),'Not connected yet')
+  Object.assign(flow,{goReady:true,pythonReady:true})
+  assert.match(typeIntroduction(flow),/^Choose PHP, Node.js, Go, Static or Python\./)
+  assert.equal(unavailableNote(flow,1),'')
+  assert.equal(unavailableNote(flow,6),'')
 })

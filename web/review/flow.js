@@ -54,7 +54,7 @@ function buildSite(f) {
       type:f.type, source:f.source, repository:f.repository, branch:f.branch, projectFolder:f.projectFolder,
       ...(programFor(f.type) && {startCommand:f.startCommand, pack:f.checked.pack}),
       ...(f.type===1 && {programs:f.checked.programs}),
-      ...(f.type===6 && {packageGroups:f.packageGroups, packageList:f.checked.packageList, modules:f.checked.modules})
+      ...(f.type===6 && {packageGroups:f.packageGroups, packageList:f.checked.packageList, modules:f.checked.modules, startFiles:f.checked.startFiles})
     }
     a.initialFolders=f.folders
     a.initialCommit=f.checked?.commit
@@ -165,7 +165,6 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if(previous!==flow.form.type && (programFor(flow.form.type)||programFor(previous))) {
       delete flow.form.commandSet
       delete flow.form.savedFileCommands
-      flow.form.memory=flow.form.type===1?256:512
     }
     if(previous!==flow.form.type&&flow.project){
       flow.project.cancelUpload()
@@ -445,7 +444,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
         }
         if(a.type===1 && r.project) a.project.programs=r.project.result.programs
         if(a.type===6 && r.project) Object.assign(a.project,{
-          modules:r.project.result.modules, packageList:r.project.result.packageList
+          modules:r.project.result.modules, startFiles:r.project.result.startFiles, packageList:r.project.result.packageList
         })
         if(programFor(a.type) && r.project) Object.assign(a.project,{startCommand:r.project.form.startCommand,pack:r.project.result.pack})
         applyRuntime(a,r.serving)

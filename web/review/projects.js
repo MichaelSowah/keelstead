@@ -319,7 +319,7 @@ export function initProject(a, s) {
     if (a.type===1) a.releases[0].programs=a.project.programs
     else a.newerImage={from:a.version+'.0',to:a.version+'.1'}
     a.releases[0].startCommand=a.project.startCommand
-    if(a.type===6) Object.assign(a.releases[0],{modules:a.project.modules,packageList:a.project.packageList})
+    if(a.type===6) Object.assign(a.releases[0],{modules:a.project.modules,startFiles:a.project.startFiles,packageList:a.project.packageList})
     a.ops.start={
       reset(){this.done=this.error=''},
       save({startCommand,password}){

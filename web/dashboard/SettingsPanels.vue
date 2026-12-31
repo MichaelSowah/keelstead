@@ -95,7 +95,7 @@ export default {
     <template v-else-if="title==='Runtimes' && s.projects?.runtimes">
     <PhpRuntimes :model="s.projects?.runtimes" @install="s.projects?.runtimes.install" @use="s.projects?.runtimes.use"/>
     <PhpRuntimes runtime="Node.js" :model="s.projects.nodeRuntimes" @install="s.projects.nodeRuntimes.install($event)" @use="s.projects.nodeRuntimes.use"/>
-    <PhpRuntimes runtime="Python" :model="s.projects.pythonRuntimes" @install="s.projects.pythonRuntimes.install($event)" @use="s.projects.pythonRuntimes.use"/>
+    <PhpRuntimes runtime="Python" :model="s.projects.pythonRuntimes" @install="(...x) => s.projects.pythonRuntimes.install(...x)" @use="(...x) => s.projects.pythonRuntimes.use(...x)"/>
     </template>
     <div v-else-if="title==='Build settings' && curr.type===2 && !curr.project" class="pad">
       <UButton class="btn" variant="link" disabled>Edit release source</UButton> {{ staticClosed(curr) }}
@@ -202,7 +202,7 @@ export default {
           Edit
         </UButton>
       </div>
-      <WritableFolders :runtime="[1,6].includes(curr.type) ? curr.kind : undefined" v-if="title==='Runtime' && (curr.type===0 && (curr.project||!s.projects) || programFor(curr.type) && curr.project)" :start="programFor(curr.type)?.entry?.(curr.project.startCommand,curr.project)" settings :sample="!s.live" :root="curr.ops?.folders?.root??curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
+      <WritableFolders :type="curr.type" v-if="title==='Runtime' && (curr.type===0 && (curr.project||!s.projects) || programFor(curr.type) && curr.project)" :start="programFor(curr.type)?.entry?.(curr.project.startCommand,curr.project)" settings :sample="!s.live" :root="curr.ops?.folders?.root??curr.settings['Root directory']" :model-value="curr.ops?.folders?.rows" :model="curr.ops?.folders" @save="curr.ops?.folders?.save" @close="curr.ops?.folders?.close" @delete-data="curr.ops?.folders?.deleteData"/>
       <template v-if="editing?.key === title">
         <form class="editArea" @submit.prevent="saveEdit" @keydown.esc.stop="editing = null" autocomplete="off">
           <p v-if="editing.text">{{ editing.text }}</p>

@@ -1,3 +1,5 @@
+import { programFor } from './programs.js'
+
 export const laravelFolders = () => [
   {
     path: 'storage',
@@ -63,6 +65,7 @@ export function startWarning(result, { source, root }) {
 }
 export const folderErrors = {
   program_protected: 'Keep programs outside writable folders.',
+  python_protected: 'python_packages belongs to Keelstead and cannot be writable.',
   node_protected: 'Keep node_modules and the start file outside writable folders.',
   not_in_project: 'Choose a folder inside the project, outside vendor.',
   web_root: 'The web root cannot be writable.',
@@ -97,11 +100,15 @@ const folderCodes = {
   writable_waiting: 'waiting_folder',
   writable_conflict: 'other_folders'
 }
-export const folderRefusal = (code) => (Object.hasOwn(folderCodes, code) ? folderErrors[folderCodes[code]] : '')
+export function folderRefusal(code, type) {
+  if (code === 'writable_modules' && type === 6) return folderErrors.python_protected
+  return Object.hasOwn(folderCodes, code) ? folderErrors[folderCodes[code]] : ''
+}
 // Known are the folders of the checked files, down to so many levels.
-export function folderProblem(r, rows, root, known, start) {
+export function folderProblem(r, rows, root, known, start, type) {
   const p = r.path
   if (!safePath(p) || p.split('/')[0] === 'vendor') return 'not_in_project'
+  if (type === 6 && p.split('/')[0] === 'python_packages') return 'python_protected'
   if (Array.isArray(start) && start.some(file => file === p || file.startsWith(p + '/'))) return 'program_protected'
   if (typeof start === 'string' && (p.split('/').includes('node_modules') || p === start || start.startsWith(p + '/'))) return 'node_protected'
   if (p === root || root?.startsWith(p + '/')) return 'web_root'
@@ -146,23 +153,36 @@ const limits = {
   image: ['Time limit for the PHP image']
 }
 // The same words after a review and for the result of a job.
-export const startErrors = {
-  start_invalid: 'Write the start command in one line, for example node server.js.',
-  start_shell: 'Write the program itself, for example node dist/main.js. Keelstead starts it without a shell.',
-  start_package: 'This server has no npm, npx, yarn or pnpm. Write the command behind the script, for example node dist/main.js.',
-  start_required: 'Enter a start command, for example node server.js.',
-  start_missing: 'The start command names a file that is not in the build.',
-  start_address: 'Write a file that Node.js loads first as a plain path, for example --import=./instrument.mjs.',
-  node_setting: 'This variable lets Node.js load code from a folder that the site can write. Choose another place, or remove it.',
-  node_setting_unclear: 'Write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs.'
+export function startErrorsFor(type) {
+  const program = programFor(type) || programFor(5)
+  const example = program.startExample || program.placeholder
+  const setting = 'This variable lets ' + program.name + ' load code from a folder that the site can write. Choose another place, or remove it.'
+  return {
+    start_invalid: 'Write the start command in one line, for example ' + program.placeholder + '.',
+    start_shell: 'Write the program itself, for example ' + example + '. Keelstead starts it without a shell.',
+    start_package: type === 6
+      ? 'This server has no pip, uv or poetry. Write the command behind it, for example ' + example + '.'
+      : program.built ? 'Write the program itself, for example ' + example + '.'
+        : 'This server has no npm, npx, yarn or pnpm. Write the command behind the script, for example ' + example + '.',
+    start_required: 'Enter a start command, for example ' + program.placeholder + '.',
+    start_missing: 'The start command names a file that is not in the build.',
+    program_setting: setting,
+    start_address: type === 1 || type === 6
+      ? 'Write the program itself, for example ' + example + '.'
+      : 'Write a file that Node.js loads first as a plain path, for example --import=./instrument.mjs.',
+    node_setting: setting,
+    node_setting_unclear: 'Write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs.'
+  }
 }
+// Existing Node.js callers read the messages as a table.
+export const startErrors = startErrorsFor(5)
 const own = (list, key) => (Object.hasOwn(list, key) ? list[key] : '')
 // The first ones by name, then how many more.
 function packageNames({ packages = [], total = 0 }) {
   const names = packages.slice(0, 10).map((p) => p.name), more = Math.max(total, packages.length) - names.length
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
-export function fileRefusal(e = {}) {
+export function fileRefusal(e = {}, type = e.type) {
   if (e.code === 'wrong_platform' && e.program) return e.program + ' was built for ' + e.platform + '. Build it for your server:'
   if (e.code === 'program_missing') return 'There is no program in the ZIP. Build it first.'
   if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'
@@ -216,7 +236,11 @@ export function fileRefusal(e = {}) {
     github_unreachable: 'GitHub did not answer. Try again.',
     network_policy: e.command ? once : e.reason ? e.reason[0].toUpperCase() + e.reason.slice(1) + '.' : 'Check the server network policy.',
     helper_missing: e.command ? once : 'A part of Keelstead that reads archives is not running on the server.',
-    ...startErrors,
+    ...startErrorsFor(type),
+    no_python_image: 'This release of Keelstead has no image for this Python version.',
+    no_go_image: 'This release of Keelstead has no image for Go programs.',
+    python_upgrade: 'Python sites from files need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
+    go_upgrade: 'Go sites from files need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
     no_node_image: 'This release of Keelstead has no image for this Node.js version.',
     no_php_image: 'This release of Keelstead has no image for this PHP version.',
     no_repository: 'This site has no repository. Change its release source first.',
@@ -238,9 +262,10 @@ export function fileRefusal(e = {}) {
     disk_full: 'Free disk space',
     time_limit: counted || 'Time limit'
   }
+  const folder = folderRefusal(code, type)
   const reason =
     own(messages, code) ||
-    [folderRefusal(code), folderRefusal(code) && e.entry].filter(Boolean).join(' · ') ||
+    [folder, folder && e.entry].filter(Boolean).join(' · ') ||
     e.message ||
     (typeof e === 'string' && e) ||
     'The file check failed. Try again.'
