@@ -258,6 +258,9 @@ type partMove struct {
 type partsRecordFile struct {
 	Moves []partMove
 	State string
+	// Alone is for a change that no stage of its request records. Then it counts as
+	// not finished for as long as this journal is there.
+	Alone bool
 }
 
 // partsWork is one such change of one site.
@@ -348,10 +351,11 @@ func (w *partsWork) prepare(ctx context.Context, files string, changes []managem
 	if err != nil {
 		return err
 	}
-	w.dir = filepath.Join(parent, w.id)
-	if err = os.Mkdir(w.dir, 0700); err != nil {
+	dir := filepath.Join(parent, w.id)
+	if err = os.Mkdir(dir, 0700); err != nil {
 		return err
 	}
+	w.dir = dir // From here on it is ours to remove.
 	app, err := tree.Dir(w.m.host.treeRoot(), files)
 	if err != nil {
 		return err
@@ -450,8 +454,8 @@ func (m SiteManager) unchangedParts(s site.Site, changes []management.WordPressC
 }
 
 // changeParts makes the change that a check has prepared. The caller has made the
-// backup and holds the site.
-func (m SiteManager) changeParts(ctx context.Context, db *inventory.Store, s site.Site, id, files string, changes []management.WordPressChange) (err error) {
+// backup and holds the site. Alone is explained in partsRecordFile.
+func (m SiteManager) changeParts(ctx context.Context, db *inventory.Store, s site.Site, id, files string, changes []management.WordPressChange, alone bool) (err error) {
 	docker, err := m.connect()
 	if err != nil {
 		return err
@@ -460,7 +464,7 @@ func (m SiteManager) changeParts(ctx context.Context, db *inventory.Store, s sit
 	if err = m.unchangedParts(s, changes); err != nil {
 		return err
 	}
-	w := &partsWork{m: m, db: db, site: s, id: id}
+	w := &partsWork{m: m, db: db, site: s, id: id, partsRecordFile: partsRecordFile{Alone: alone}}
 	if err = w.prepare(ctx, files, changes); err != nil {
 		if w.dir != "" {
 			err = errors.Join(err, w.clean())
@@ -619,7 +623,7 @@ func (m SiteManager) partsStages(ctx context.Context, db *inventory.Store, r age
 			if err = m.verifiedTree(ctx, files); err != nil {
 				return err
 			}
-			return m.changeParts(ctx, db, s, r.ID, files, rec.View.WordPress.Changes)
+			return m.changeParts(ctx, db, s, r.ID, files, rec.View.WordPress.Changes, false)
 		})
 	})
 	if err != nil {
@@ -658,8 +662,13 @@ func (m SiteManager) reconcileParts(ctx context.Context, db *inventory.Store, h 
 			if err != nil {
 				return err
 			}
-			if c.ID == "" || stageOpen(c, wordpressStage) {
-				if err = w.repair(ctx); err != nil {
+			found, err := w.journal()
+			if err != nil {
+				return err
+			}
+			// Without a journal nothing was moved.
+			if found && (w.Alone || c.ID == "" || stageOpen(c, wordpressStage)) {
+				if err = w.restore(ctx); err != nil {
 					return errors.Join(errPartsOpen, err)
 				}
 			}
@@ -671,18 +680,15 @@ func (m SiteManager) reconcileParts(ctx context.Context, db *inventory.Store, h 
 	return nil
 }
 
-// repair takes the change back. Without a journal nothing was moved.
-func (w *partsWork) repair(ctx context.Context) error {
+// journal reads what record wrote.
+func (w *partsWork) journal() (bool, error) {
 	raw, err := os.ReadFile(filepath.Join(w.dir, partsJournal))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
-	if err = json.Unmarshal(raw, &w.partsRecordFile); err != nil {
-		return err
-	}
-	return w.restore(ctx)
+	return true, json.Unmarshal(raw, &w.partsRecordFile)
 }
 
 // settleWordPress is the work between the checks of a version and its way online.
@@ -703,13 +709,26 @@ func (m SiteManager) settleWordPress(ctx context.Context, db *inventory.Store, s
 	return err
 }
 
-// switchedParts switches plugins and themes after their version went online.
-func (m SiteManager) switchedParts(ctx context.Context, domain string, changes []management.WordPressChange) error {
+// switchedParts does the rest after a version went online. In the mode managed it
+// has the plugins and themes, and they are switched. In standard they belong in the
+// folders of the site, and the version only brought them along.
+func (m SiteManager) switchedParts(ctx context.Context, domain, id string, changes []management.WordPressChange) error {
+	changes = slices.DeleteFunc(slices.Clone(changes), func(c management.WordPressChange) bool { return c.Kind == wordpress.Core })
 	off, on := partSwitches(changes)
-	if len(off)+len(on) == 0 {
+	if len(changes) == 0 {
 		return nil
 	}
 	err := m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+		if s.WordPress.Mode == wordpress.Standard {
+			if err := m.changeParts(ctx, db, s, id, s.Active.Tree.Files, changes, true); err != nil {
+				return err
+			}
+			// This ends it. A stop before takes it back.
+			return (&partsWork{dir: filepath.Join(m.host.sites, s.ApplicationID, s.ID, partsFolder, id)}).clean()
+		}
+		if len(off)+len(on) == 0 {
+			return nil
+		}
 		docker, err := m.connect()
 		if err != nil {
 			return err

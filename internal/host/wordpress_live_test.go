@@ -6,6 +6,7 @@ package host
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -364,8 +365,13 @@ func TestPartsBack(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(x.keptPath(s, site.Folder{Path: wordpress.PluginFolder, Kept: true}), "hello.php"), []byte("again"), 0600))
 		}
 		again := &partsWork{m: x.SiteManager, site: s, id: p.id, dir: p.dir}
-		must(t, again.repair(t.Context()))
-		must(t, again.repair(t.Context()))
+		for range 2 {
+			found, err := again.journal()
+			must(t, errors.Join(err, again.restore(t.Context())))
+			if !found {
+				t.Fatal("no journal")
+			}
+		}
 		must(t, again.clean())
 		if got := x.filesOf(t, s); !sameFiles(got, before) {
 			t.Error(done, got)
@@ -458,6 +464,72 @@ func TestWordPressCoreUpdate(t *testing.T) {
 		if back.Active.Tree.Choice() != s.Active.Tree.Choice() || x.docker.wp.renewed != 2 {
 			t.Error("rollback", back.Active.Tree.Choice(), x.docker.wp.renewed)
 		}
+	}
+}
+
+// A new WordPress together with plugins and themes of the mode standard: the new
+// version goes online first, and then its files go into the folders of the site.
+func TestWordPressCoreWithParts(t *testing.T) {
+	for _, how := range []string{"", "broken page", "killed"} {
+		t.Run(how, func(t *testing.T) {
+			x, w, s, status := liveWordPress(t, wordpress.Standard)
+			before := x.filesOf(t, s)
+			w.Core("7.2.1", wordpressCore("7.2.1"))
+			w.Language("7.2.1", "de_DE", "Deutsch", map[string]string{"de_DE.mo": "Hallo again"})
+			w.Plugin("woocommerce", "11.5.0", map[string]string{"woocommerce.php": pluginFile("WooCommerce", "11.5.0")}, nil)
+			w.Theme("dusk", "2.0", map[string]string{"style.css": "/*\nTheme Name: Dusk\nVersion: 2.0\n*/"}, nil)
+			own := x.upload(t, testutil.PackageZip("own-plugin", map[string]string{"own.php": pluginFile("Our own", "0.1")}))
+			c := x.checked(t, s.ID, wordpressChanges(partChange("core", "", "update"), partChange("plugin", "woocommerce", "update"), partChange("theme", "dusk", "add"),
+				management.WordPressChange{Kind: "plugin", Upload: own, Action: "add", Activate: true}, partChange("plugin", "hello.php", "remove")))
+			if c.State != "ready" {
+				t.Fatalf("%+v", c.Refusal)
+			}
+			j, r := reviewDeployment(t, x.SiteManager, s, "update", management.Selection{Prepared: c.ID, Backup: true})
+			x.docker.wp.hook = func(script string) int {
+				switch {
+				case how == "broken page" && script == "switch":
+					status.Store(500)
+				case how == "broken page" && script == "write":
+					status.Store(200)
+				case how == "killed" && slices.Contains(x.docker.wp.calls, "switch on own-plugin"):
+					panic("killed")
+				}
+				return 0
+			}
+			var out agent.Result
+			func() {
+				defer func() { _ = recover() }()
+				out = x.Execute(t.Context(), j, r, func() bool { return true })
+			}()
+			x.docker.wp.hook = nil
+			if how == "killed" {
+				if sameFiles(x.filesOf(t, s), before) {
+					t.Fatal("killed too early")
+				}
+				out = x.Recover(j)
+			}
+			// WordPress itself is new in every case.
+			if now := x.made(t, s.ID); now.Revision != s.Revision+1 || !strings.Contains(now.Active.Tree.WordPress, `"7.2.1"`) {
+				t.Fatalf("%+v %+v", out, now.Active.Tree)
+			}
+			x.noParts(t, s)
+			files, d := x.filesOf(t, s), x.docker.wp
+			if how != "" {
+				if out.State == agent.Success || !sameFiles(files, before) || !slices.Equal(d.plugins, []string{"woocommerce", "hello.php"}) {
+					t.Error(out, files, d.plugins)
+				}
+				return
+			}
+			if out.State != agent.Success || x.Recover(j) != out {
+				t.Fatal(out)
+			}
+			if !strings.Contains(files["wp-content/plugins/woocommerce/woocommerce.php"], "11.5.0") || files["wp-content/themes/dusk/style.css"] == "" || files["wp-content/plugins/own-plugin/own.php"] == "" || files["wp-content/plugins/hello.php"] != "" {
+				t.Error(files)
+			}
+			if !slices.Equal(d.plugins, []string{"woocommerce", "own-plugin"}) || !slices.Equal(d.calls, []string{"settle", "read", "switch off hello.php", "switch on own-plugin"}) {
+				t.Error(d.plugins, d.calls)
+			}
+		})
 	}
 }
 

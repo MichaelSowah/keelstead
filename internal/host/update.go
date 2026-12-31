@@ -272,7 +272,7 @@ func (m SiteManager) runStages(ctx context.Context, db *inventory.Store, r agent
 	if err != nil || change.Mode == "" {
 		return err
 	}
-	return m.switchedParts(ctx, r.Domain, change.View.WordPress.Changes)
+	return m.switchedParts(ctx, r.Domain, r.ID, change.View.WordPress.Changes)
 }
 
 var laravelMigrate = []string{"php", "artisan", "migrate", "--force"}
