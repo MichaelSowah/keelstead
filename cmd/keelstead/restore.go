@@ -111,5 +111,8 @@ func printProxy(out io.Writer, p host.ImportPlan) {
 	if was.Follows {
 		fmt.Fprintln(out, "It followed DNS changes. The copy does not until you switch that on again.")
 	}
+	if was.Files != "" {
+		fmt.Fprintf(out, "Only the archive has the files that it served before the service, so keep it. Unpack them first:\n  tar -xf ARCHIVE %s\n", was.Files)
+	}
 	fmt.Fprintf(out, "The copy forwards nowhere until you approve a destination on this server:\n  %s\n  %s\n", was.Authorize(p.Target), was.Deploy(p.Target))
 }

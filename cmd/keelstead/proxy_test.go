@@ -75,8 +75,8 @@ func TestProxyFlags(t *testing.T) {
 
 func TestRestoredProxyText(t *testing.T) {
 	var out bytes.Buffer
-	printProxy(&out, host.ImportPlan{Target: "copy.test", Proxy: &host.ImportedProxy{Origin: site.Origin{URL: "http://10.0.0.5:3000", Address: "10.0.0.5:3000"}, Health: "/up", KeepHost: true, Follows: true}})
-	for _, want := range []string{"http://10.0.0.5:3000 at 10.0.0.5:3000, health path /up", "keelstead site authorize copy.test --upstream=http://10.0.0.5:3000 --allow-private\n", "keelstead site deploy copy.test --upstream=http://10.0.0.5:3000 --keep-host=on --private\n", "followed"} {
+	printProxy(&out, host.ImportPlan{Target: "copy.test", Proxy: &host.ImportedProxy{Origin: site.Origin{URL: "http://10.0.0.5:3000", Address: "10.0.0.5:3000"}, Health: "/up", KeepHost: true, Follows: true, Files: "sites/one/static/two/public", Folder: "web"}})
+	for _, want := range []string{"http://10.0.0.5:3000 at 10.0.0.5:3000, health path /up", "keelstead site authorize copy.test --upstream=http://10.0.0.5:3000 --allow-private\n", "keelstead site deploy copy.test --upstream=http://10.0.0.5:3000 --files=sites/one/static/two/public --root=web --keep-host=on --private\n", "tar -xf ARCHIVE sites/one/static/two/public\n", "followed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %s", want, out.String())
 		}

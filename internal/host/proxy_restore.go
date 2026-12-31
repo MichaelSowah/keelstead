@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"path"
 
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/site"
@@ -18,15 +19,21 @@ type ImportedProxy struct {
 	Health   string
 	KeepHost bool
 	Follows  bool
-	// Files means that the site also served files of its own.
-	Files bool
+	// Files is the folder of the archive with the files that the site served
+	// before the service, and Folder the part of them that visitors got.
+	Files  string
+	Folder string
 }
 
 func importedProxy(s site.Site) *ImportedProxy {
 	if s.Type != "proxy" || s.Revision == 0 {
 		return nil
 	}
-	return &ImportedProxy{Origin: s.Active.Origin, Health: s.Health, KeepHost: s.Active.Host == site.SendsVisitor, Follows: s.Follows, Files: s.Active.Files != ""}
+	out := &ImportedProxy{Origin: s.Active.Origin, Health: s.Health, KeepHost: s.Active.Host == site.SendsVisitor, Follows: s.Follows}
+	if s.Active.Files != "" {
+		out.Files, out.Folder = path.Join("sites", s.ID, "static", s.Active.Files, "public"), s.Active.Folder
+	}
+	return out
 }
 
 // takesProxy refuses a proxy with choices that this inventory cannot save.
@@ -64,8 +71,11 @@ func (p ImportedProxy) Authorize(domain string) string {
 
 func (p ImportedProxy) Deploy(domain string) string {
 	out := "keelstead site deploy " + domain + " --upstream=" + p.Origin.URL
-	if p.Files {
-		out += " --files=FOLDER"
+	if p.Files != "" {
+		out += " --files=" + p.Files
+	}
+	if p.Folder != "" {
+		out += " --root=" + p.Folder
 	}
 	if p.KeepHost {
 		out += " --keep-host=on"
