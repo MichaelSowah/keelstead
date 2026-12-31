@@ -115,6 +115,11 @@ func (l layout) unmountWork(ctx context.Context) error {
 }
 
 func (l layout) makeWork(ctx context.Context, t packageTools) error {
+	return l.makeWorkFor(ctx, t, "vendor")
+}
+
+// makeWorkFor makes the work folder with an empty folder for the packages.
+func (l layout) makeWorkFor(ctx context.Context, t packageTools, result string) error {
 	if err := closedFolder(l.packageHome()); err != nil {
 		return err
 	}
@@ -132,21 +137,21 @@ func (l layout) makeWork(ctx context.Context, t packageTools) error {
 	if err = t.mount(ctx, l.packageImage(), work); err != nil {
 		return err
 	}
-	// Only the folder vendor of the project belongs to the container.
+	// Only the folder for the packages belongs to the container.
 	app, cache := filepath.Join(work, "app"), filepath.Join(work, "cache")
 	if err = errors.Join(os.Mkdir(app, 0755), os.Chmod(app, 0755), os.Mkdir(cache, 0700)); err != nil {
 		return err
 	}
-	return errors.Join(os.Lchown(cache, siteUser, siteGroup), l.emptyVendor())
+	return errors.Join(os.Lchown(cache, siteUser, siteGroup), l.emptyResult(result))
 }
 
 // vendorKeeper makes sure that vendor is never empty. After a failure Composer
 // removes empty folders, cannot remove this one, and would hide the cause.
 const vendorKeeper = ".keelstead"
 
-func (l layout) emptyVendor() error {
-	vendor := filepath.Join(l.packageWork(), "app", "vendor")
-	return errors.Join(os.RemoveAll(vendor), os.Mkdir(vendor, 0755), os.Chmod(vendor, 0755), os.Lchown(vendor, siteUser, siteGroup), os.WriteFile(filepath.Join(vendor, vendorKeeper), nil, 0600))
+func (l layout) emptyResult(name string) error {
+	dir := filepath.Join(l.packageWork(), "app", name)
+	return errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0755), os.Chmod(dir, 0755), os.Lchown(dir, siteUser, siteGroup), os.WriteFile(filepath.Join(dir, vendorKeeper), nil, 0600))
 }
 
 // clearPackages removes everything of a run. The file of the work folder goes
@@ -484,7 +489,7 @@ func readKept(dir string) (l keptList) {
 
 // useKept gives the run copies of the kept downloads that it may use. Each is
 // checked while it is copied. Without them Composer only takes longer.
-func (j *packageJob) useKept(ctx context.Context, inputs string) error {
+func (j *composerJob) useKept(ctx context.Context, inputs string) error {
 	files := filepath.Join(j.host.packageWork(), "cache", "files")
 	made := func(dir string) error {
 		if err := os.Mkdir(dir, 0700); err != nil {
@@ -549,7 +554,7 @@ func sums(k keptFile, all, one hash.Hash) bool {
 
 // keep saves the downloads of a run that was good to the end, for this site
 // alone. They replace those before.
-func (j *packageJob) keep(ctx context.Context, inputs string) error {
+func (j *composerJob) keep(ctx context.Context, inputs string) error {
 	files, err := inspect.Open(filepath.Join(j.host.packageWork(), "cache", "files"))
 	if err != nil {
 		return err
