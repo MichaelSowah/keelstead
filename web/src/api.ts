@@ -242,18 +242,18 @@ export interface AuditEvent {
   account?: string
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
+export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on', 'overlap-save', 'wordpress-password', 'wordpress-updates']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 const logActions = ['sftp/edit', 'sftp/off', 'sftp/remove', 'logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'upstream/check', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
   const server = /^(host|credential|access|cloudflare)-/.test(action)
-  const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
+  const noSite = server || ['setup', 'images/lookup', 'upstream/check', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || ['cron/run', 'cache/purge'].includes(action) && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
-    : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
+    : ['reauth', 'images/lookup', 'upstream/check'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'upstream/check', 'address', 'open', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
 }
 // The direct requests about files. They are not in the queue and have no key.
 const fileRequests: Record<string, (id: string, piece: number) => string> = {
@@ -519,7 +519,9 @@ export interface JobSummary {
   failure?: JobFailure
 }
 // Where a new version did not answer, or how much memory in MiB was missing.
-export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number }
+export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number
+  // The folder that the image or its program needs.
+  folder?: string }
 export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]

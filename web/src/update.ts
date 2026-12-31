@@ -147,7 +147,7 @@ export function reviewed(send: Send, ask: Ask) {
         // Only a plan for a domain says where it points.
         if (plan.dns === 'missing') throw new Failure(409, 'dns_missing')
         if (plan.dns === 'elsewhere' && !ask.elsewhere) throw new Failure(409, 'dns_elsewhere')
-        if (!asks || asks.domain || asks.password && !ask.password || asks.code && !ask.code || plan.publish !== false || plan.missing?.length || plan.missingKey)
+        if (!asks || asks.domain || asks.password && !ask.password || asks.code && !ask.code || plan.publish !== false || plan.missing?.length || plan.missingKey || plan.missingAdminPassword)
           throw new ReviewRequired(plan)
         const next = { key: crypto.randomUUID(), body: ask.body(plan) }
         const target = ask.target?.(plan) ?? ask.id

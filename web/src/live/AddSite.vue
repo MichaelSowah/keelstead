@@ -1,9 +1,7 @@
 <script setup>
 // Drafts live only in this authenticated view. Leaving it discards all input,
 // except the check of files that runs or is ready, with harmless values.
-// A PHP or Node.js site from an image or from files is created on the server. Other
-// choices stay a local draft until their milestone.
-// The separate registration dialog keeps its existing admission and retry path.
+// Every type is created on the server, once its saved data is new enough.
 import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDashboard } from '../../dashboard/context.js'
@@ -65,6 +63,18 @@ const flow = reactive({
   goReady: computed(() => setup.goReady),
   goNote: computed(() => setup.goNote),
   arch: computed(() => setup.arch),
+  wordpressReady: computed(() => setup.wordpressReady),
+  wpLanguages: setup.wpLanguages,
+  dockerReady: computed(() => setup.dockerReady),
+  dockerNote: computed(() => setup.dockerNote),
+  proxyReady: computed(() => setup.proxyReady),
+  proxyNote: computed(() => setup.proxyNote),
+  note: computed(() => setup.note),
+  describeImage: setup.describe,
+  // The service sees the name of the site only if that is sent on.
+  checkUpstream: (upstream, health) => setup.upstream.check(upstream, health, {
+    ...(flow.form.customPreserve && { keepHost: !!flow.form.preserve }), ...(!flow.form.private && !checkDomain(flow.form.domain.trim().toLowerCase()) && { domain: flow.form.domain.trim().toLowerCase() })
+  }),
   locked: computed(() => (connected.value && setup.ready === false ? setup.command : '')),
   show,
   choose(name) {
@@ -79,15 +89,14 @@ const flow = reactive({
     }
     show('configure')
   },
-  async submit({ password, prepared } = {}) {
-    if (isWordPress(flow.form)) return
+  async submit({ password, prepared, ...given } = {}) {
     const wrong = validateDraft(flow.form, checkDomain)
     if (wrong) {
       if (wrong === databaseNameProblem(flow.form)) flow.expanded.advanced = true
       flow.error = wrong
     }
     else if (connected.value) {
-      await setup.create(flow.form, password, prepared)
+      await setup.create(flow.form, password, prepared, given)
       // These files no longer fit the form. It asks for another check.
       if (prepared && ['prepared_changed', 'writable_missing', 'files_missing'].includes(setup.code)) flow.project?.expire(setup.code)
     }
@@ -97,7 +106,7 @@ const flow = reactive({
 const f = flow.form
 // Files need a newer inventory. The other sources do not. Presets that are
 // not connected send nothing.
-const filesNote = computed(() => setup.filesNote || (connected.value ? '' : flow.form.preset + ' · Not connected yet. Choose Laravel or Generic PHP.'))
+const filesNote = computed(() => setup.filesNote || (connected.value ? '' : flow.form.preset + ' · Not connected yet. Choose another preset.'))
 watch(() => [flow.project, filesNote.value], ([project, note]) => {
   if (project) Object.assign(project, { locked: note, lockCommand: setup.filesCommand })
 }, { immediate: true })
@@ -156,6 +165,7 @@ watch(() => route.hash, syncStep, { immediate: true })
 watch(() => (connected.value && f.source === 'image' ? sourceName(f) : ''), (image) => setup.image.type(image), { immediate: true })
 onUnmounted(() => {
   setup.image.type('')
+  setup.upstream.stop()
   flow.project?.close()
 })
 // Show the field the server refused.
@@ -171,7 +181,7 @@ watch(() => flow.page === 'configure' && f.private && !f.previewAddress, (need, 
 watch(() => setup.registered, (registered) => {
   if (!registered) return
   dropProject()
-  const mine = ['Port', 'Health', 'Root', 'Version', 'Preset', 'Folders', 'Commands'].map((name) => ['custom' + name, false])
+  const mine = ['Port', 'Health', 'Root', 'Version', 'Preset', 'Folders', 'Commands', 'Kept', 'Start', 'Preserve', 'Spa'].map((name) => ['custom' + name, false])
   Object.assign(f, siteDraft(''), { choice: undefined, commandSet: undefined, savedFileCommands: undefined, ...Object.fromEntries(mine) })
 })
 function publish() {

@@ -632,7 +632,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   // session, and a pause after a wrong code stops only that form.
   const formAnswers = ['reauth_denied', 'reauth_required', 'code_required', 'code_used', 'code_wrong', 'code_throttled', 'clock_wrong']
   const formAnswer = (e: unknown, path: string) => e instanceof Failure && (formAnswers.includes(e.code) ||
-    e.status === 429 && (['images/lookup', 'reauth'].includes(path) || path.startsWith('two-factor/')))
+    e.status === 429 && (['images/lookup', 'upstream/check', 'reauth'].includes(path) || path.startsWith('two-factor/')))
   // Keep the CSRF proof inside the console. No general-purpose POST handler.
   async function applicationRequest(action: string, id: string, signal: AbortSignal, body: object, key?: string) {
     const path = actionPath(action, id, key)

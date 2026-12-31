@@ -116,7 +116,7 @@ const programRow = (p: Program) => ({ path: p.path, version: asText(p.version, 3
 export interface PublicFolder { path: string; htmlFiles: string[]; spa: boolean; digest: string }
 const validPublic = (f: PublicFolder) => !!f && typeof f.path === 'string' && !!f.path && shown(f.path) === f.path && texts(f.htmlFiles) && typeof f.spa === 'boolean' && /^[0-9a-f]{64}$/.test(f.digest)
 export interface FileCheck {
-  id: string; environmentId?: string; source: 'git' | 'files' | 'online' | 'working'; state: 'running' | 'ready' | 'failed' | 'stopped'
+  id: string; environmentId?: string; source: 'git' | 'files' | 'online' | 'working' | 'wordpress'; state: 'running' | 'ready' | 'failed' | 'stopped'
   steps: { id: string; state: string }[]; expiresAt: string; phpVersion: string; nodeVersion?: string; pythonVersion?: string
   // The command whose file was looked for.
   startCommand?: string; repository?: string; branch?: string; projectFolder?: string
@@ -134,6 +134,8 @@ export interface FileCheck {
   refusal?: { code: string }; changed?: string
   // What CI says about its ZIP. Nobody can prove it.
   reportedCommit?: string; startedAt?: string
+  // Which variables the project's wp-config.php reads. Never a value.
+  wpConfig?: { reads: string[]; hasPassword: boolean }
 }
 const texts = (x: unknown): x is string[] => Array.isArray(x) && x.every(s => typeof s === 'string')
 export const validFolderRow = (f: Folder) => !!f && typeof f.path === 'string' && ['kept', 'version'].includes(f.kind) && (f.leaveOut === undefined || texts(f.leaveOut))
@@ -144,12 +146,13 @@ const oneVersion = (x: FileCheck) => x.nodeVersion !== undefined ? nodeVersion.t
     : x.phpVersion === '' ? x.state !== 'ready' || !!x.publicFolders || !!x.programs : phpVersion.test(x.phpVersion)
 const maybeText = (s: unknown) => s === undefined || typeof s === 'string'
 const validLine = (c: Line) => !!c && typeof c.text === 'string' && Number.isSafeInteger(c.limit)
-export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'files', 'online', 'working'].includes(x.source) &&
+export const validCheck = (x: FileCheck) => !!x && validID(x.id) && ['git', 'files', 'online', 'working', 'wordpress'].includes(x.source) &&
   ['running', 'ready', 'failed', 'stopped'].includes(x.state) && Array.isArray(x.steps) && x.steps.every(s => typeof s?.state === 'string') &&
   oneVersion(x) && maybeText(x.startCommand) && count(x.files) && count(x.bytes) && texts(x.migrations) && Array.isArray(x.notices) &&
   x.notices.every(n => typeof n?.code === 'string' && texts(n.items) && count(n.total)) &&
   Array.isArray(x.writableFolders) && x.writableFolders.every(validFolderRow) && (x.commit === undefined || validCommit(x.commit)) &&
   (x.packages === undefined || ['sent', 'installed', 'none'].includes(x.packages?.state) && count(x.packages.count) && maybeText(x.packages.list) && (x.packages.changed === undefined || count(x.packages.changed))) &&
+  (x.wpConfig === undefined || texts(x.wpConfig?.reads) && typeof x.wpConfig.hasPassword === 'boolean') &&
   (x.programs === undefined || Array.isArray(x.programs) && x.programs.every(validProgram)) &&
   (x.publicFolders === undefined || Array.isArray(x.publicFolders) && x.publicFolders.every(validPublic)) &&
   (x.detected === undefined || !!x.detected && typeof x.detected.rootFolder === 'string' && typeof x.detected.healthPath === 'string' &&
@@ -176,6 +179,7 @@ export function checkError(r: { code: string; command?: string } | undefined, ab
 // Only a warning depends on it, so a wrong one is the same as none.
 // The server checks a writable folder again before it creates the site.
 const startFolders = (s: FileCheck['startFolders']) => s && texts(s.folders) && count(s.levels) ? s : null
+const presets: Record<string, string> = { laravel: 'Laravel', wordpress: 'WordPress' }
 const frameworks: Record<string, string> = { django: 'Django', fastapi: 'FastAPI', flask: 'Flask' }
 export function checkResult(x: FileCheck) {
   const d = x.detected, node = x.nodeVersion, python = x.pythonVersion, own = node || python || x.programs
@@ -186,12 +190,13 @@ export function checkResult(x: FileCheck) {
     ...(x.programs && { programs: x.programs.map(programRow) }), commit: x.commit ? commitView(x.commit) : null, file: x.source === 'working' ? editedFiles : asText(x.fileName, 255),
     vendor: x.packages?.state === 'sent', packages: x.packages?.state === 'installed' ? x.packages.count : null,
     migrations: x.migrations.map(s => shown(s)), starts: startFolders(x.startFolders), folders: startFolders(x.projectFolders), ...(texts(x.directories) && { directories: x.directories }), ...(x.publicFolders && { publicFolders: x.publicFolders }),
+    ...(x.wpConfig && { wpConfig: { reads: x.wpConfig.reads, hasPassword: x.wpConfig.hasPassword } }),
     notices: Object.fromEntries(x.notices.map(n => [n.code, n.items.length ? n.items.map(s => shown(s)) : true])) as Record<string, any>,
     totals: Object.fromEntries(x.notices.map(n => [n.code, n.total])),
     suggestions: d && {
       ...(node ? { version: node, startCommand: asText(d.startCommand) }
         : python ? { version: python, startCommand: asText(d.startCommand), fileCommands: lines, migration: asText(d.migration?.text), pythonPath: asText(d.pythonPath) }
-          : x.programs ? { startCommand: asText(d.startCommand) } : { preset: d.preset === 'laravel' ? 'Laravel' : 'Generic PHP', fileCommands: lines }),
+          : x.programs ? { startCommand: asText(d.startCommand) } : { preset: Object.hasOwn(presets, d.preset) ? presets[d.preset] : 'Generic PHP', fileCommands: lines }),
       root: d.rootFolder, health: d.healthPath, folders: d.writableFolders.map(folderRow)
     }
   }

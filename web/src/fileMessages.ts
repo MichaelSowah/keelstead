@@ -2,8 +2,10 @@
 // result of a job. The check of files has its own words in dashboard/project.js.
 // @ts-ignore The shared screens are plain JavaScript.
 import { folderRefusal, startErrors } from '../dashboard/project.js'
+import { appMessages } from './appMessages.ts'
 const folder = 'Choose a folder inside the project, outside vendor.'
 export const fileMessages: Record<string, string> = {
+  ...appMessages,
   files_upgrade: 'Upgrade the server’s inventory first. Refresh to see the command.',
   php_upgrade: 'These PHP settings need a newer inventory. Upgrade it on the server first. Refresh to see the command.',
   php_image: 'The image of this site sets PHP. Only a site from files has these settings.',

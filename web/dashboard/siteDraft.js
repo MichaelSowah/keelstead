@@ -60,13 +60,14 @@ export function databaseNameProblem(f) {
 export const programNames = ['NODE_ENV', 'PORT', 'HOST', 'HOSTNAME']
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
-  if (f.type === 2) return []
+  if ([2, 4].includes(f.type)) return []
   const names = new Set(f.vars.map((v) => v.name))
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
   if (f.type === 5 && f.source === 'files') result.push(...programNames)
   if (f.type === 1 && fromFiles(f)) result.push('PORT','HOST','GOMEMLIMIT')
+  if (f.source === 'wordpress') result.push('WORDPRESS_KEY', 'APP_URL')
   if (f.type === 6 && fromFiles(f)) result.push(...programFor(f.type).managed, 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE')
   const keys = namedDatabase(f) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
   if (f.database && !keys.some((name) => names.has(name)))
@@ -108,24 +109,35 @@ export function setupRequest(f, given) {
     ...(f.private?{access:'private',address:f.previewAddress.split(':')[0]}:{access:'public',domain:f.domain}),
     dailyBackup:f.daily?'02:00':''
   }
+  const open = f.private ? { access: 'private', address: f.previewAddress.split(':')[0] } : { access: 'public', domain: f.domain }
+  if (f.type === 4) return {
+    type: 'proxy', ...open, upstream: f.upstream.trim(), healthPath: f.health, follow: !!f.follow,
+    ...(f.customPreserve && { keepHost: !!f.preserve }), dailyBackup: f.daily ? '02:00' : ''
+  }
   const laravel = isLaravel(f)
+  const newWordPress = f.source === 'wordpress'
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
   return {
     type: f.type === 5 ? 'node' : types[f.type][0].toLowerCase(),
-    ...(programFor(f.type) ? (fromFiles(f) ? { startCommand:f.startCommand.trim() } : {}) : {preset: f.preset.toLowerCase()}),
+    ...(programFor(f.type) && fromFiles(f) && { startCommand: f.startCommand.trim() }),
+    ...(f.type === 0 && { preset: f.preset.toLowerCase() }),
+    // Without a command the image starts with its own.
+    ...(f.type === 3 && { writableFolders: f.kept.map((path) => ({ path, kind: 'kept', leaveOut: [] })), ...(f.customStart && f.startCommand.trim() && { startCommand: f.startCommand.trim() }) }),
     ...(f.type === 6 && fromFiles(f) && { packageGroups: packageGroups(f.packageGroups), pythonVersion: f.version }),
-    ...(f.private
-      ? { access: 'private', address: f.previewAddress.split(':')[0] }
-      : { access: 'public', domain: f.domain }),
-    ...(fromFiles(f)
+    ...open,
+    ...(newWordPress ? { preparedId: given, wordpress: {
+      title: f.wpTitle.trim(), administrator: f.wpAdmin.trim(), email: f.wpEmail.trim(), password: '',
+      language: f.wpLanguage === english.value ? '' : f.wpLanguage, mode: f.wpMode.toLowerCase(), network: f.multi
+    } } : fromFiles(f)
       ? { preparedId: given, writableFolders: writableRows(f.folders) }
       : { [f.source]: sourceName(f), digest: given }),
     port: Number(f.port),
     healthPath: f.health,
-    folder: f.root,
+    folder: newWordPress ? '.' : f.root,
     memoryMiB: Number(f.memory),
     database: f.database,
+    ...(isWordPress(f) && f.database && { databaseEngine: 'mysql' }),
     ...(choosesDatabase(f) && {
       ...(f.databaseEngine === 'mysql' && { databaseEngine: 'mysql' }),
       ...(f.databaseName.trim() && { databaseName: f.databaseName.trim() })
@@ -267,6 +279,10 @@ export function validateDraft(f, checkDomain) {
   f = submissionDraft(f)
   if (!sourceName(f)) return 'Choose a source for your site.'
   if (f.source === 'proxy') return upstreamError(f.upstream)
+  if (f.source === 'wordpress') {
+    if (!f.wpTitle.trim()) return 'Enter a site title.'
+    if (!/^[A-Za-z0-9][A-Za-z0-9 _.@-]{0,59}$/.test(f.wpAdmin.trim())) return 'Use letters, digits, spaces and _ . @ - for the administrator, up to 60 characters.'
+  }
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'

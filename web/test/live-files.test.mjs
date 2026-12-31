@@ -432,7 +432,7 @@ test('every refusal has one understandable sentence with its parts', () => {
     assert.match(fileRefusal(checkError({ code: 'archive_refused', reason })), /cannot be used\. · [A-Z].*\.$/, reason)
   for (const code of ['some_new_code', 'constructor']) assert.equal(fileRefusal(checkError({ code })), 'The file check failed. Try again.')
   assert.equal(fileRefusal(checkError({ code: 'archive_refused', reason: 'new_reason' })), 'This file cannot be used.')
-  for (const [code, text] of Object.entries(fileMessages)) assert.match(text, /^[A-Z].*\.$/, code)
+  for (const [code, text] of Object.entries(fileMessages)) assert.match(text, /^([A-Z]|wordpress\.org).*\.$/, code)
 })
 test('names from a project stay text, and only known commands are shown', () => {
   const hidden = checkResult(ready({ migrations: ['a\u202egnp.php'], commit: { ...commit, message: '<b>x</b>\u0007' } }))

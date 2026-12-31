@@ -5,6 +5,7 @@ import { jobResult, waitReasons } from './presentation.ts'
 import { validID, type Failure, type Job } from './api.ts'
 import { notes } from './update.ts'
 import { privateName } from './preview.ts'
+import { imageMessages, upstreamMessages, wordpressMessages } from './appMessages.ts'
 // @ts-ignore The dashboard's own words, in plain JavaScript.
 import { startErrors, startErrorsFor } from '../dashboard/project.js'
 
@@ -17,9 +18,11 @@ export const nodeReady = (inventorySchema: number) => inventorySchema >= 36
 export const staticReady = (inventorySchema: number) => inventorySchema >= 37
 // Python sites, and Go sites from files.
 export const typesReady = (inventorySchema: number) => inventorySchema >= 38
+export const appsReady = (inventorySchema: number) => inventorySchema >= 39
 
 // What the server creates today. Every other choice stays a local draft.
 export const creates = (f: { type: number; preset: string; source: string }) =>
+  f.type === 3 ? f.source === 'image' : f.type === 4 ? f.source === 'proxy' : f.type === 0 && ['WordPress', 'WooCommerce'].includes(f.preset) ? ['wordpress', 'git', 'files'].includes(f.source) :
   [1, 5].includes(f.type) ? ['image', 'files'].includes(f.source) : f.type === 6 ? ['image', 'git', 'files'].includes(f.source) : f.type === 2 ? ['git', 'files'].includes(f.source) : f.type === 0 && ['Laravel', 'Generic PHP'].includes(f.preset) && ['image', 'git', 'files'].includes(f.source)
 
 const imageProblems: Record<string, string> = {
@@ -50,10 +53,18 @@ const problems: Record<string, string> = {
   stale_plan: 'The server reviewed something else than this form. Nothing was created. Try again.',
   folder_setting: 'A variable sets the same folder. Remove it or clear the folder.'
 }
+const wordpressFields: Record<string, string> = {
+  'wordpress.title': 'Check the site title. Use one line of up to 200 characters.',
+  'wordpress.administrator': 'Check the name of the administrator. Use letters, digits, spaces and _ . @ -',
+  'wordpress.email': 'Check the admin email.',
+  'wordpress.password': wordpressMessages.wordpress_password
+}
 // Text for a refusal, or '' when a general message fits better.
 // The type of the site gives the right example for a start command.
 export function setupProblem(e: Failure, type?: number) {
   const starts: Record<string, string> = type === undefined ? startErrors : startErrorsFor(type)
+  if (e.field && Object.hasOwn(wordpressFields, e.field)) return e.code === 'wordpress_password' ? wordpressMessages.wordpress_password : wordpressFields[e.field]
+  if (e.field === 'upstream' && Object.hasOwn(upstreamMessages, e.code)) return upstreamMessages[e.code]
   if (e.code === 'value_too_large') return (e.variable || 'A variable') + ' exceeds 16 KiB. Use the CLI for longer values.'
   if (e.variable && e.code === 'migration_target') return e.variable + ' connects the site to another database. Remove it, or turn off Run database migrations.'
   if (e.variable && e.code === 'managed_setting') return e.variable + ' is set by Keelstead. Remove it.'
@@ -66,7 +77,7 @@ export function setupProblem(e: Failure, type?: number) {
 
 const labels = {
   register: 'Registering the site', repository: 'Approving the source', database: 'Creating your database',
-  variables: 'Saving your variables', check: 'Checking the site', migrate: 'Running database migrations',
+  variables: 'Saving your variables', wordpress: 'Installing WordPress', check: 'Checking the site', migrate: 'Running database migrations',
   online: 'Putting the site online', workers: 'Starting workers and the scheduler', schedule: 'Setting the daily backup'
 }
 type SetupStage = { id: keyof typeof labels; state: string }
@@ -98,8 +109,13 @@ const imageHints = [
 
 // For a site from files. The image is Keelstead's own, so none of the others
 // can be the cause. Only the form for a repository has a Project folder.
-type Kind = boolean | 'static' | undefined
-const fileHints = (from: string, node: Kind) => node === 'static' ? ['To change the files or the public folder, retire this site and create it again.'] : node ? [
+type Kind = boolean | 'static' | 'docker' | 'proxy' | 'wordpress' | undefined
+const dockerHints = [
+  imageHints[0], imageHints[1],
+  'It must run without root. Every folder it writes to must be a kept folder, except /tmp.',
+  imageHints[3]
+]
+const fileHints = (from: string, node: Kind) => node === 'wordpress' ? [] : node === 'static' ? ['To change the files or the public folder, retire this site and create it again.'] : node ? [
   'The application must listen on the port and the address in PORT and HOST.',
   'The health path must answer without a sign-in or a redirect.',
   'To change the build or the start command, retire this site and create it again.'
@@ -123,8 +139,8 @@ export function setupView(job: SetupJob, name: string, node: Kind = false) {
   const all = validSetupStages(job.stages) ? job.stages : []
   const steps = all.map(s => ({ id: s.id, state: s.state, label: own && s.id === 'online' ? 'Opening your private preview' : labels[s.id], note: notes[s.state] }))
   const files = ['github', 'zip', 'ci'].includes(job.filesFrom!) ? job.filesFrom! : ''
-  const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = [], correct?: { port?: number; healthPath: string }) =>
-    ({ kind, title, text, actions, hints, correct, check: files ? 'Check the files' : 'Check the image', steps, done: steps.filter(s => s.state === 'done').length })
+  const view = (kind: string, title: string, text: string, actions: string[] = [], hints: string[] = [], correct?: { port?: number; healthPath?: string; folder?: string; keep?: boolean }) =>
+    ({ kind, title, text, actions, hints, correct, check: files ? 'Check the files' : node === 'proxy' ? 'Check the service' : 'Check the image', steps, done: steps.filter(s => s.state === 'done').length })
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
     return view('working', 'Creating ' + name, wait || 'You can return to Sites while we finish setting things up.')
@@ -132,16 +148,18 @@ export function setupView(job: SetupJob, name: string, node: Kind = false) {
   if (job.state === 'succeeded') return view('done', 'Ready ' + name, own ? 'Your private preview is ready.' : 'Your site is online.')
   if (!['failed', 'cancelled'].includes(job.state))
     return view('review', 'Keelstead could not confirm the result', 'Do not try again. Check the job and the site first.', ['job'])
-  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : (own && job.resultCode === 'switch_failed' ? 'The site passed its checks but the private preview could not be opened.' : (job.failure?.healthPath ? '' : setupResult(job.resultCode))) || jobResult(job.state, job.resultCode, job.operation, job)) +
+  const cause = (job.state === 'cancelled' ? 'It was cancelled.' : (own && job.resultCode === 'switch_failed' ? 'The site passed its checks but the private preview could not be opened.' : (job.failure?.healthPath || node === 'proxy' && job.resultCode === 'readiness_failed' ? '' : setupResult(job.resultCode))) || jobResult(job.state, job.resultCode, job.operation, job)) +
     (job.resultCode === 'migration_failed' && validID(job.safetyBackup!) ? ' The backup made before it is ' + job.safetyBackup + '.' : '')
   if (!job.siteActive) return view('stopped', 'The site wasn’t created', cause + ' Nothing was created.', ['change'])
   const actions = job.next === 'continue' ? ['continue', 'overview'] : ['overview']
   if (all.some(s => s.id === 'online' && s.state === 'done'))
     return view('stopped', (own ? 'Your private preview is ready' : 'Your site is online') + ', but setup isn’t finished', cause, actions)
   const at = all.find(s => s.state === 'failed')?.id
-  const f = job.resultCode === 'readiness_failed' ? job.failure : undefined
-  const checked = !!at && ['check', 'migrate', 'online'].includes(at) && ['readiness_failed', 'start_failed'].includes(job.resultCode)
-  const correct = checked && f?.healthPath && job.next === 'continue' ? { ...(!files && f.port && { port: f.port }), healthPath: f.healthPath } : undefined
+  const again = job.next === 'continue', needed = again && ['volume_missing', 'read_only_folder'].includes(job.resultCode) && job.failure?.folder
+  if (needed) return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions, [], { folder: needed, keep: true })
+  const f = ['readiness_failed', 'upstream_status'].includes(job.resultCode) ? job.failure : undefined
+  const checked = !!at && ['check', 'migrate', 'online'].includes(at) && ['readiness_failed', 'start_failed', 'upstream_status', 'container_stopped'].includes(job.resultCode)
+  const correct = checked && f?.healthPath && again ? { ...(!files && node !== 'proxy' && f.port && { port: f.port }), healthPath: f.healthPath } : undefined
   return view('stopped', own ? 'Your private preview isn’t ready' : 'The site didn’t go online', cause + (own ? '' : ' Nothing was put online.') + ' Finished steps are kept.', actions,
-    !checked ? [] : f?.status ? [answered(f.status)] : files ? fileHints(files, node) : imageHints, correct)
+    !checked || node === 'proxy' ? [] : f?.status ? [answered(f.status)] : files ? fileHints(files, node) : node === 'docker' ? dockerHints : imageHints, correct)
 }

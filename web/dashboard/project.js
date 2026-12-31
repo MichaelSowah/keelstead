@@ -1,3 +1,4 @@
+import { wordpressRefusal } from './wordpressRefusals.js'
 import { programFor } from './programs.js'
 
 export const wordpressFolders = () => [
@@ -186,6 +187,7 @@ function packageNames({ packages = [], total = 0 }) {
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
 export function fileRefusal(e = {}, type = e.type) {
+  if (e.code !== 'files_changing' && wordpressRefusal(e)) return wordpressRefusal(e)
   if (e.code === 'wrong_platform' && e.program) return e.program + ' was built for ' + e.platform + '. Build it for your server:'
   if (e.code === 'program_missing') return 'There is no program in the ZIP. Build it first.'
   if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'

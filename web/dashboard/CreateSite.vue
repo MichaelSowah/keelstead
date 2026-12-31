@@ -125,6 +125,8 @@ function switchSource(value){
  } else if (isWordPress(f.value) && ['git','files'].includes(value) && !f.value.customFolders) {
    f.value.folders=wordpressFolders()
  }
+ // An image brings its own application.
+ if(value==='image' && isWordPress(f.value)) selectPreset(f.value,'Generic PHP')
  if(value!==f.value.source&&flow.project){
    if(program.value||f.value.type===2)flow.project.cancelUpload()
    else flow.project.reset()
@@ -367,7 +369,7 @@ async function submit(event) {
           <template v-else-if="image">
             <p role="status">{{imageSummary(image)}}</p>
             <p class="banner" v-if="image.administrator">{{administrator}}</p>
-            <p class="banner" v-if="!image.port && !f.port">{{noPort}}</p>
+            <p class="banner" v-if="!image.unread && !image.port && !f.port">{{noPort}}</p>
           </template>
           <ImageAccess v-if="f.source==='image'" :connected="!!s.access" :info="s.access?.image(f.image)" @action="(...args)=>s.access.open(...args)"/>
         </section>
@@ -462,6 +464,11 @@ async function submit(event) {
             :disabled="unavailable || newWordPress"
             :label="'Create a private ' + (usingMysql ? 'MySQL' : 'PostgreSQL') + ' database'"
           />
+          <small v-if="wordpress && f.database && flow.mysql && !flow.mysql.available">
+            MySQL is {{ flow.mysql.reason.toLowerCase() }}.
+            <template v-if="flow.mysql.command">An administrator can install it once on the server. <code>{{ flow.mysql.command }}</code></template>
+            <template v-else>Start it in Services first.</template>
+          </small>
           <DatabaseEngine v-if="chooseDatabase && f.database" v-model="f.databaseEngine" :mysql="flow.mysql" />
           <p v-if="f.type===6 && f.database" class="taskHint">SQLAlchemy · <code>{{ usingMysql ? 'mysql+pymysql://' : 'postgresql+psycopg://' }}</code></p>
           <template v-if="laravel && f.database">
@@ -682,6 +689,7 @@ async function submit(event) {
           </div>
         </dl>
         <p v-if="flow.error" class="red" role="alert">{{ flow.error }}</p>
+        <p v-if="flow.note" role="status">{{ flow.note }}</p>
         <p v-if="flow.locked">
           Upgrade the saved data on the server to create a site here: <code>{{ flow.locked }}</code>
         </p>
