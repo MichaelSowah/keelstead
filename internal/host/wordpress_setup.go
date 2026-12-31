@@ -63,7 +63,7 @@ case "$code" in
 *) exit "$code" ;;
 esac
 # The login page of WordPress also compares the escaped password.
-printf '%s\n' "$password" | wp eval '
+printf '%s\n' "$password" | wp --skip-plugins --skip-themes eval '
 	$password = wp_slash(rtrim((string) fgets(STDIN), "\n"));
 	$user = get_user_by("login", getenv("ADMINISTRATOR"));
 	if (strlen($password) < 12 || !$user || !user_can($user, "manage_options")) exit(1);
@@ -80,12 +80,16 @@ wp rewrite structure '/%postname%/' || exit 14
 if [ "$7" = 1 ]; then
 	wp plugin activate woocommerce || exit 15
 fi
-# WP-CLI must see the site as visitors will. Only then the marker goes.
-wp eval '
+# WP-CLI must see the site as visitors will. Only then the marker goes. A plugin can
+# end the first program that loads it without an error, so there are two attempts.
+finish() { wp eval '
 	global $wpdb;
 	if (!is_blog_installed() || is_multisite() && !get_site()) exit(1);
 	update_option("keelstead_installed", hash_hmac("sha256", "installed", getenv("WORDPRESS_KEY")), false);
-	$wpdb->query("DROP TABLE keelstead_installing");' || exit 16
+	$wpdb->query("DROP TABLE keelstead_installing");' &&
+	wp --skip-plugins --skip-themes eval 'global $wpdb; exit($wpdb->get_var("SHOW TABLES LIKE \"keelstead_installing\"") ? 1 : 0);'
+}
+finish || finish || exit 16
 `
 
 // databaseInUse is the status for a database that already holds something.

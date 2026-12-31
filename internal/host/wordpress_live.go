@@ -93,20 +93,41 @@ exec wp --path=/app --skip-plugins --skip-themes eval '
 `
 
 // switchParts takes pairs of "off", "on" or "theme" and the name of a folder. A
-// plugin whose files are gone is only taken off the list.
+// plugin whose files are gone is only taken off the list. Some plugins end the
+// first program that loads them, and WP-CLI then reports a success for nothing. So
+// only what the database says afterwards counts, and there is a second attempt.
 const switchParts = wpHead + `
-while [ "$#" -gt 1 ]; do
-	case "$1" in
-	off) wp plugin deactivate "$2" $network || PART="$2" wp --skip-plugins --skip-themes eval '
+is() {
+	WANT="$1" PART="$2" wp --skip-plugins --skip-themes eval '
+		$part = (string) getenv("PART");
+		$want = getenv("WANT");
+		if ($want === "theme") exit(get_option("stylesheet") === $part ? 0 : 1);
+		$list = is_multisite() ? array_keys((array) get_site_option("active_sitewide_plugins", [])) : (array) get_option("active_plugins");
+		if (is_multisite() && $want === "off") $list = array_merge($list, (array) get_option("active_plugins"));
+		$found = (bool) array_filter($list, fn($file) => $file === $part || str_starts_with($file, "$part/"));
+		exit($found === ($want === "on") ? 0 : 1);'
+}
+forget() {
+	PART="$1" wp --skip-plugins --skip-themes eval '
 		$part = (string) getenv("PART");
 		$stays = fn($file) => $file !== $part && !str_starts_with($file, "$part/");
 		update_option("active_plugins", array_values(array_filter((array) get_option("active_plugins"), $stays)));
-		if (is_multisite()) update_site_option("active_sitewide_plugins", array_filter((array) get_site_option("active_sitewide_plugins", []), $stays, ARRAY_FILTER_USE_KEY));' || exit 20 ;;
-	on) wp plugin activate "$2" $network || exit 21 ;;
-	theme) if [ -n "$network" ]; then wp theme enable "$2" --network || exit 22; fi
-		wp theme activate "$2" || exit 22 ;;
+		if (is_multisite()) update_site_option("active_sitewide_plugins", array_filter((array) get_site_option("active_sitewide_plugins", []), $stays, ARRAY_FILTER_USE_KEY));'
+}
+change() {
+	case "$1" in
+	off) wp plugin deactivate "$2" $network ;;
+	on) wp plugin activate "$2" $network ;;
+	theme) [ -z "$network" ] || wp theme enable "$2" --network
+		wp theme activate "$2" ;;
 	*) exit 9 ;;
 	esac
+	is "$1" "$2"
+}
+while [ "$#" -gt 1 ]; do
+	is "$1" "$2" || change "$1" "$2" || change "$1" "$2" || {
+		[ "$1" = off ] && forget "$2" && is off "$2"
+	} || exit 21
 	shift 2
 done
 `
