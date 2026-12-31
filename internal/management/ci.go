@@ -75,6 +75,13 @@ const CIPackNames = "pack_names"
 // know the complete image that builds for its version of Node.js.
 const CINodeVersion = "node_version"
 
+// CIPythonVersion is the same for a Python site.
+const CIPythonVersion = "python_version"
+
+// CIOwnBuild is why a site from a Python image has no workflow file: Keelstead
+// has none that builds such an image.
+const CIOwnBuild = "own_build"
+
 // CINoLine is why an old key that deployed before cannot do it now: its line is
 // no longer in root's file. It works again if the line comes back.
 const CINoLine = "no_line"
@@ -139,7 +146,9 @@ func ParseCI(action string, raw []byte) (in CIInput, ok bool) {
 // Branch is the one that CI deploys. Empty is the default branch of the
 // repository. WorkflowReason says why there is no workflow: project_folder,
 // branch_name for this branch, or pack_names. Pack is what the workflow of a
-// Node.js site sends, as its lines for PACK. OutputFolder is the folder that the
+// Node.js site sends, as its lines for PACK. For a Go site from files, it is what
+// the workflow sends beside the program, and MainPackage is the package that it
+// builds. OutputFolder is the folder that the
 // workflow of a static site sends: the public folder of the newest version that
 // did not come from CI.
 type CIAccess struct {
@@ -155,6 +164,7 @@ type CIAccess struct {
 	Repository     *CIForm   `json:"repository,omitempty"`
 	Branch         string    `json:"branch"`
 	Pack           []string  `json:"pack,omitempty"`
+	MainPackage    *string   `json:"mainPackage,omitempty"`
 	OutputFolder   string    `json:"outputFolder,omitempty"`
 	Files          []CIFile  `json:"files,omitempty"`
 	RunCommands    bool      `json:"runCommands"`
@@ -190,6 +200,12 @@ type CIPush struct {
 	// without a backup, because the site is a staging copy.
 	NoBackup string `json:"noBackup,omitempty"`
 	SentAt   string `json:"sentAt"`
+}
+
+// Offer sets the workflow for the environment and for the whole repository.
+func (a *CIAccess) Offer(workflow, inRepository, path string) {
+	a.Workflow, a.WorkflowPath = workflow, path
+	a.Repository.Workflow, a.Repository.WorkflowPath = inRepository, path
 }
 
 // CIForm are the values and the workflow for the secrets and variables of a whole

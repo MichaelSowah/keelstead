@@ -679,6 +679,10 @@ def upgrade():
         saved_data(37)
         expect('before.test', (200, 'before web'))
         ok('schema 37 keeps the sites')
+    if (LAB / 'schema-38').exists():
+        saved_data(38)
+        expect('before.test', (200, 'before web'))
+        ok('schema 38 keeps the sites')
     return site
 
 
@@ -711,7 +715,7 @@ def archives():
 
 
 # A new installation starts with it.
-NEWEST = 37
+NEWEST = 38
 
 
 def first_inventory(recipient):
@@ -787,8 +791,9 @@ def install(storage='vfs', new=False):
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
     run('systemctl', 'start', 'docker', 'postgresql', 'caddy')
     run('install', '-m', '0755', str(LAB / 'keelstead'), '/usr/local/bin/keelstead')
-    if (LAB / 'composer.phar').exists():
-        run('install', '-D', '-m', '0644', str(LAB / 'composer.phar'), '/usr/local/lib/keelstead/composer.phar')
+    for name, mode in [('composer.phar', '0644'), ('uv', '0755')]:
+        if (LAB / name).exists():
+            run('install', '-D', '-m', mode, str(LAB / name), '/usr/local/lib/keelstead/' + name)
     old = os.umask(0o077)
     run('age-keygen', '-o', str(LAB / 'identity'))
     recipient = run('age-keygen', '-y', str(LAB / 'identity')).stdout.strip()

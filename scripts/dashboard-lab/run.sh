@@ -10,7 +10,7 @@ base=$(mktemp -d)
 base=$(cd "$base" && pwd -P)
 trap 'rm -rf "$base"' EXIT
 cp web/test/fixtures/deployment-reads.json "$base/"
-cp "$lab"/{browser.cjs,add-site.cjs,create-site.cjs,private-app.cjs,scheduler.cjs,backups.cjs,folders.cjs,updates.cjs,data.cjs,states.cjs,session.cjs,access.cjs,runtime.cjs,ops.cjs,files.cjs,ci.cjs,node.cjs,static.cjs,schedules.cjs,protection.cjs,disk.cjs,tabs.cjs,start.sh,server.txt,ops.txt,files.txt,static.txt,ci.txt,schedules.txt,protection.txt,disk.txt} "$base/"
+cp "$lab"/{browser.cjs,add-site.cjs,create-site.cjs,private-app.cjs,scheduler.cjs,backups.cjs,folders.cjs,updates.cjs,data.cjs,states.cjs,session.cjs,access.cjs,runtime.cjs,ops.cjs,files.cjs,ci.cjs,node.cjs,programs.cjs,static.cjs,schedules.cjs,protection.cjs,disk.cjs,tabs.cjs,start.sh,server.txt,ops.txt,files.txt,static.txt,ci.txt,schedules.txt,protection.txt,disk.txt} "$base/"
 sed -n 's/^const Version = "\(v[0-9.rcdev-]*\)"$/\1/p' internal/agent/types.go > "$base/version"
 grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+(-(dev|rc)\.[0-9]+)?' "$base/version"
 test -f cmd/keelstead-api/dist/manifest.json

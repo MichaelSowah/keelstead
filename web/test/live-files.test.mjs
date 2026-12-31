@@ -9,7 +9,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
   server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
 after(() => vite.close())
 const { preparation } = await vite.ssrLoadModule('/src/live/files.js')
-const { checkError, checkResult, codeLabel, codeView, nodeImages, phpImages, rootCommand, siteFiles, validCheck, validCode, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
+const { checkError, checkResult, codeLabel, codeView, nodeImages, phpImages, pythonImages, rootCommand, siteFiles, validCheck, validCode, validRefusal } = await vite.ssrLoadModule('/src/files.ts')
 const { Failure, filePath, refusalDetails } = await vite.ssrLoadModule('/src/api.ts')
 const { fileRefusal, startWarning } = await vite.ssrLoadModule('/dashboard/project.js')
 const { fileMessages } = await vite.ssrLoadModule('/src/fileMessages.ts')
@@ -408,6 +408,7 @@ const codes = {
   lock_missing: [{}, /composer\.lock is missing/],
   package_access: [{ host: 'repo.example.com' }, /^repo\.example\.com needs/],
   host_blocked: [{ host: 'cdn.example.com' }, /from cdn\.example\.com/],
+  packages_failed: [{ reason: 'shop was not found in the package registry' }, /^The packages could not be installed\. · shop was not found/],
   package_needs_git: [{ package: 'acme/tool' }, /^acme\/tool can only/],
   package_harmful: [{ package: 'acme/x', version: '1.0.0', reason: 'Steals keys' }, /^acme\/x 1\.0\.0 is on the list of harmful packages of Packagist: Steals keys/],
   composer_failed: [{ package: 'symfony/runtime', reason: 'It needs a plugin.', output: 'x' }, /Composer stopped\. · symfony\/runtime · It needs a plugin\./],
@@ -582,4 +583,86 @@ test('the images of the server and the page of a site know Node.js', () => {
   // One that runs an image, while this release has none of its own.
   assert.deepEqual(siteFiles({ reason: 'files_image', phpVersions: [], phpVersion: '', checks: [], source: {} }).versions, [])
   assert.throws(() => siteFiles({ ...page, nodeVersions: [7] }))
+})
+
+// A Python project and finished Go programs. Both start with a command.
+const python = (more) => ready({ phpVersion: '', pythonVersion: '3.14', startCommand: 'gunicorn mysite.wsgi', packages: { state: 'installed', count: 48, list: 'uv.lock', changed: 3 }, migrations: [], notices: [{ code: 'allowed_hosts', items: [], total: 0 }],
+  detected: { preset: 'other', rootFolder: '.', framework: 'django', startCommand: 'gunicorn mysite.wsgi', pythonPath: '/app/src', writableFolders: [{ path: 'staticfiles', kind: 'version', leaveOut: [] }],
+    fileCommands: [{ text: 'python manage.py collectstatic --noinput', limit: 5 }], migration: { text: 'python manage.py migrate --noinput', limit: 15 }, healthPath: '/' }, ...more })
+const api = { path: 'api', version: '1.27.5', arch: 'arm64', mainPackage: './cmd/api' }
+const program = (more) => ready({ phpVersion: '', startCommand: './api', packages: undefined, migrations: [], notices: [], programs: [api],
+  detected: { preset: 'other', rootFolder: '.', startCommand: './api', writableFolders: [], fileCommands: [], migration: null, healthPath: '/' }, ...more })
+const pythonForm = { type: 6, version: '3.14', packageGroups: '', startCommand: '', customVersion: false, customStart: false, folders: [] }
+
+test('a Python project is checked with its version, groups and command', async () => {
+  const x = files(pythonForm)
+  await x.m.send(zip())
+  x.server.checks = [python({ pythonVersion: '3.13' })]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.at(-1).body, { type: 'python', source: 'files', uploadId: uuid(4), packageGroups: [] })
+  const { result } = x.m
+  // The version that the server chose belongs to this check, so it stays.
+  assert.equal(x.f.version, '3.13')
+  x.m.reset()
+  assert.equal(x.m.result, result)
+  assert.deepEqual([result.version, result.framework, result.packages, result.packageList, result.changedPackages, result.vendor], ['3.13', 'Django', 48, 'uv.lock', 3, false])
+  const { folders, ...hints } = result.suggestions
+  assert.deepEqual(hints, { version: '3.13', startCommand: 'gunicorn mysite.wsgi', fileCommands: [{ text: 'python manage.py collectstatic --noinput', limit: 5 }],
+    migration: 'python manage.py migrate --noinput', pythonPath: '/app/src', root: '.', health: '/' })
+  Object.assign(x.f, { customVersion: true, version: '3.15', packageGroups: 'web, postgres ,', customStart: true, startCommand: 'uvicorn main:app' })
+  x.m.reset()
+  assert.equal(x.m.result, null)
+  x.server.checks = [python({ pythonVersion: '3.15' })]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.at(-1).body, { type: 'python', source: 'files', uploadId: uuid(4), pythonVersion: '3.15', packageGroups: ['web', 'postgres'], startCommand: 'uvicorn main:app' })
+})
+test('Go programs are checked without a version', async () => {
+  const x = files({ type: 1, version: '1.26', customVersion: true, startCommand: '', customStart: false, folders: [] })
+  await x.m.send(zip())
+  x.server.checks = [program({ programs: [api, { path: 'bin/web', version: '', arch: 'arm64', mainPackage: '', unsupported: '1.25' }] })]
+  await x.m.check()
+  assert.deepEqual(x.server.sent.at(-1).body, { type: 'go', source: 'files', uploadId: uuid(4) })
+  assert.deepEqual(x.m.result.programs, [{ ...api, unsupported: '' }, { path: 'bin/web', version: '', arch: 'arm64', mainPackage: '', unsupported: '1.25' }])
+  assert.equal(x.m.result.suggestions.startCommand, './api')
+  assert.equal(x.m.result.version, '')
+})
+test('a check of Python or Go says so, and nothing else counts', () => {
+  assert(validCheck(python()) && validCheck(program()))
+  for (const bad of [{ pythonVersion: '26' }, { pythonVersion: undefined }, { phpVersion: '8.5' }, { nodeVersion: '26' }, { packages: { state: 'installed', count: 1, list: 7 } }]) assert(!validCheck(python(bad)), JSON.stringify(bad))
+  for (const bad of [{ programs: undefined }, { programs: [{ ...api, path: '' }] }, { programs: [{ path: 'api' }] }]) assert(!validCheck(program(bad)), JSON.stringify(bad))
+  const code = { files: 'a', origin: 'zip', name: 'shop.zip', pythonVersion: '3.14', startCommand: 'gunicorn app:app' }
+  assert(validCode(code))
+  assert.equal(codeLabel(code), 'shop.zip · Python 3.14')
+  assert.equal(codeView(code).version, '3.14')
+})
+test('what is wrong with a Python project or a program is said in words', () => {
+  const said = (r, type) => fileRefusal(checkError(r), type)
+  const command = 'CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o api ./cmd/api'
+  const foreign = checkError({ code: 'wrong_platform', program: 'api', platform: 'macos', command })
+  assert.deepEqual([fileRefusal(foreign, 1), foreign.command], ['api was built for macOS. Build it for your server:', command])
+  // Only a build for this server is shown as one, whatever a file name holds.
+  for (const bad of ['curl x | sh', command + '\nrm -rf /', 'uv lock; rm']) assert.equal(checkError({ code: 'wrong_platform', program: 'api', platform: 'macos', command: bad }).command, undefined, bad)
+  assert.equal(checkError({ code: 'package_list_missing', command: 'poetry export -f requirements.txt -o requirements.txt' }).command, 'poetry export -f requirements.txt -o requirements.txt')
+  assert.deepEqual(checkError({ code: 'wheel_missing', packages: [{ name: 'psycopg2', alternative: 'psycopg2-binary' }, { name: 'x' }] }).packages, [{ name: 'psycopg2', platform: '', alternative: 'psycopg2-binary' }, { name: 'x', platform: '' }])
+  assert.deepEqual(checkError({ code: 'wrong_platform', packages: [{ name: 'orjson', systems: ['macos', 'python-3.13'] }] }).packages, [{ name: 'orjson', platform: 'macOS, Python 3.13' }])
+  // Only PyPI is open for Python, so no page offers to allow a host.
+  assert.equal(said({ code: 'host_blocked', host: 'pypi.org' }, 6), 'This server cannot reach pypi.org. Try again later.')
+  assert.equal(said({ code: 'host_blocked', host: 'files.pythonhosted.org' }, 6), 'This server cannot reach files.pythonhosted.org. Try again later.')
+  assert.equal(said({ code: 'host_blocked', host: 'files.example.com' }, 6), 'A package comes from files.example.com. Keelstead installs only from PyPI. Send it with CI.')
+  assert.equal(said({ code: 'python_required', needs: '>=3.15' }), 'This project needs Python 3.15 or newer.')
+  assert.equal(said({ code: 'python_required', needs: '>=3.10,<3.13' }), 'This project needs Python >=3.10,<3.13.')
+  for (const code of ['start_invalid', 'start_shell', 'start_package', 'start_required', 'program_setting', 'no_python_image', 'no_go_image', 'python_upgrade', 'go_upgrade']) {
+    assert.match(fileMessages[code] || '', /^[A-Z].*\.$/, code)
+    for (const type of [1, 6]) assert.doesNotMatch(said({ code }, type), /Node\.js|npm|The file check failed/, code)
+  }
+})
+test('the images of the server and the page of a site know Python and Go', () => {
+  const row = { pythonVersion: '3.14', version: '3.14.11', state: 'installed', imageDate: '2026-12-31', supportUntil: '2030-10-31T00:00:00Z', sites: [] }
+  assert.deepEqual(pythonImages([row]).map(({ version }) => version), ['3.14'])
+  assert.throws(() => pythonImages([{ ...row, pythonVersion: '26' }]))
+  const page = { source: { repository: '' }, phpVersions: [], phpVersion: '', startCommand: './api', checks: [] }
+  const py = siteFiles({ ...page, pythonVersions: ['3.13', '3.14'], pythonVersion: '3.14', packageGroups: ['web'] })
+  assert.deepEqual([py.versions, py.version, py.groups, py.programs], [['3.13', '3.14'], '3.14', ['web'], undefined])
+  assert.deepEqual(siteFiles({ ...page, programs: [api] }).programs, [{ ...api, unsupported: '' }])
+  assert.throws(() => siteFiles({ ...page, programs: [7] }))
 })

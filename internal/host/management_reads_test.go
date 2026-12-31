@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -805,6 +806,7 @@ func TestManagementServices(t *testing.T) {
 	runtimes := []management.RuntimeUse{
 		{Runtime: "php", Version: "8.5", Template: true}, {Runtime: "php", Version: "8.4", Sites: 1, Template: true},
 		{Runtime: "node", Version: "26", Template: true}, {Runtime: "node", Version: "24", Template: true},
+		{Runtime: "python", Version: "3.15", Template: true}, {Runtime: "python", Version: "3.14", Template: true}, {Runtime: "python", Version: "3.13", Template: true},
 	}
 	if !slices.Equal(got.Runtimes, runtimes) {
 		t.Fatal(got.Runtimes)
@@ -957,7 +959,7 @@ func TestManagementServerSettings(t *testing.T) {
 	l, o, _ := sandbox(t)
 	_, err := initFirst(l, o)
 	must(t, err)
-	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 {
+	if got := read(l); got.Recovery != "mounted" || got.InventorySchema < 1 || got.InventorySchema > inventory.PurgeSchemaVersion || got.Version != "" || got.QueueSchema != 0 || got.Arch != runtime.GOARCH {
 		t.Fatalf("%+v", got)
 	}
 	// A downloaded export, refused until its checksum is confirmed.

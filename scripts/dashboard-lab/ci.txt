@@ -119,6 +119,18 @@ func (h demoHost) ManagementCIAccess(_ context.Context, id string) (management.C
 		v.InRepository = true
 		out.Repository.Workflow, _ = v.Workflow()
 	}
+	if s := labFiles(id); s != nil && s.python != "" {
+		v := templates.Python{Domain: domain, Version: "3.14.11", Processor: "arm64", Folder: s.source.Folder}
+		out.Workflow, _ = v.Workflow()
+		v.InRepository = true
+		out.Repository.Workflow, _ = v.Workflow()
+	} else if s != nil && s.programs != nil {
+		v := templates.Go{Domain: domain, Main: "./cmd/api", Program: "api", Processor: "arm64"}
+		out.MainPackage, out.Pack = &v.Main, []string{}
+		out.Workflow, _ = v.Workflow()
+		v.InRepository = true
+		out.Repository.Workflow, _ = v.Workflow()
+	}
 	if kind == "image" {
 		out.Files = []management.CIFile{{Path: "Dockerfile", Text: "FROM scratch\n"}}
 	}

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -93,7 +94,15 @@ func filesFlags(args []string) (in management.CheckInput, file string, ok bool) 
 	flags.StringVar(&in.Commit, "commit", "", "full ID of a commit")
 	flags.StringVar(&in.PHP, "php", "", "PHP version")
 	flags.StringVar(&in.Node, "node", "", "Node.js version")
-	flags.StringVar(&in.Start, "start", "", "start command of a Node.js site")
+	flags.StringVar(&in.Python, "python", "", "Python version")
+	flags.Func("groups", "extras and groups of a Python project, separated by commas", func(names string) error {
+		in.Groups = []string{}
+		if names != "" {
+			in.Groups = strings.Split(names, ",")
+		}
+		return site.ValidGroups(in.Groups)
+	})
+	flags.StringVar(&in.Start, "start", "", "start command of a Node.js, Python or Go site")
 	online := flags.Bool("online", false, "the files that are online, for another image")
 	folder := func(kind string) func(string) error {
 		return func(path string) error {
@@ -126,7 +135,7 @@ func prepareFiles(ctx context.Context, domain string, in management.CheckInput, 
 			if s.State == "running" && s.ID != last {
 				last = s.ID
 				packages := "Installing packages"
-				if c.Node != "" {
+				if c.PHP+c.Python == "" {
 					packages = "Checking the build"
 				}
 				fmt.Fprintln(out, map[string]string{"get": "Getting the files", "unpack": "Unpacking and checking", "packages": packages}[s.ID])
@@ -192,12 +201,16 @@ func listChecks(out io.Writer, domain string, page management.SiteFiles) {
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	program := "PHP"
-	if page.Checks[0].Node != "" {
+	if c := page.Checks[0]; c.Node != "" {
 		program = "NODE.JS"
+	} else if c.Python != "" {
+		program = "PYTHON"
+	} else if c.PHP == "" {
+		program = "VERSION"
 	}
 	fmt.Fprintf(w, "ID\tSTATE\tFILES\t%s\tSTARTED\tENDS\n", program)
 	for _, c := range page.Checks {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, checkState(c), fromText(c), c.PHP+c.Node, c.StartedAt, c.ExpiresAt)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, checkState(c), fromText(c), cmp.Or(c.PHP+c.Node+c.Python, "—"), c.StartedAt, c.ExpiresAt)
 	}
 	w.Flush()
 }
@@ -240,9 +253,12 @@ func showCheck(out io.Writer, c management.FileCheck) {
 		}
 		for _, p := range r.Packages {
 			fmt.Fprintf(out, "  %s %s\n", p.Name, strings.Join(p.Systems, ", "))
+			if p.Use != "" {
+				fmt.Fprintln(out, "    use instead:", p.Use)
+			}
 		}
 		if r.Output != "" {
-			fmt.Fprintln(out, "Composer wrote:")
+			fmt.Fprintln(out, map[bool]string{true: "The installer wrote:", false: "Composer wrote:"}[c.Python != ""])
 			for line := range strings.Lines(r.Output) {
 				fmt.Fprintf(out, "  %q\n", strings.TrimRight(line, "\r\n"))
 			}
@@ -251,22 +267,41 @@ func showCheck(out io.Writer, c management.FileCheck) {
 			fmt.Fprintln(out, "Again at:", r.Until)
 		}
 		if r.Command != "" {
-			fmt.Fprintln(out, "Run once as root:", r.Command)
+			if r.Program != "" || r.Code == "package_list_missing" {
+				fmt.Fprintln(out, "Run in your project:", r.Command)
+			} else {
+				fmt.Fprintln(out, "Run once as root:", r.Command)
+			}
 		}
 	}
 	if c.State != "ready" {
 		return
 	}
 	version := "PHP: " + c.PHP
-	if c.Node != "" {
+	switch {
+	case c.Node != "":
 		version = "Node.js: " + c.Node
-		if c.Command != "" {
-			version += "\nStart command: " + c.Command
+	case c.Python != "":
+		version = "Python: " + c.Python
+	case len(c.Programs) > 0:
+		version = "Programs:"
+		for _, p := range c.Programs {
+			version += fmt.Sprintf("\n  %q, Go %s, %s", p.Path, cmp.Or(p.Go, "—"), p.Arch)
+			if p.Unsupported != "" {
+				version += ", which gets no more security fixes"
+			}
 		}
 	}
+	if c.Command != "" {
+		version += "\nStart command: " + c.Command
+	}
 	fmt.Fprintf(out, "%s\nFiles: %d, %d bytes\n", version, c.Files, c.Bytes)
-	if p := c.Packages; p != nil && c.Node == "" {
-		fmt.Fprintln(out, "PHP packages:", map[string]string{"sent": "sent with the files", "none": "none"}[p.State]+map[bool]string{true: fmt.Sprintf("installed by Composer: %d", p.Count)}[p.State == "installed"])
+	if p := c.Packages; p != nil && c.PHP+c.Python != "" {
+		name, by := "PHP packages:", "installed by Composer"
+		if c.Python != "" {
+			name, by = "Python packages:", "installed from "+p.List
+		}
+		fmt.Fprintln(out, name, map[string]string{"sent": "sent with the files", "none": "none"}[p.State]+map[bool]string{true: fmt.Sprintf("%s: %d", by, p.Count)}[p.State == "installed"])
 	}
 	for _, name := range c.Migrations {
 		fmt.Fprintf(out, "New migration: %q\n", name)

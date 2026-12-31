@@ -24,6 +24,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wheel"
 )
 
 // fileCost is about what an entry needs on the disk beside its bytes.
@@ -62,20 +63,26 @@ func (r *checkRun) unpack(ctx context.Context) error {
 		}
 	}()
 	packages := false
-	o := archive.Options{Format: archive.ZIP, Size: r.rec.Size, Folder: r.rec.From.Folder, Read: []string{".env.example", "package.json", "composer.json"}}
+	o := archive.Options{Format: archive.ZIP, Size: r.rec.Size, Folder: r.rec.From.Folder, Read: []string{".env.example", "package.json", "composer.json"}, Environments: r.python()}
 	if r.rec.Origin == "github" {
 		o.Format, o.Commit = archive.TarGz, r.rec.Revision
 	}
 	o.Writable, o.Modules = r.folders(), r.node()
 	o.Begin = func(p archive.Plan) (archive.Sink, error) {
 		sent := slices.ContainsFunc(p.Files, func(f archive.Item) bool { return strings.HasPrefix(f.Name, "vendor/") })
-		if r.node() || r.static() {
+		if r.python() {
+			if packages, err = r.wantsPackages(p); err != nil {
+				return nil, err
+			}
+		}
+		if r.site.Type != "php" {
 			sent = true // Composer is not for them, whatever else the build has.
 		} else if r.rec.Origin == "ci" && p.Has("composer.json") && !(p.Has("vendor/autoload.php") && p.Has("vendor/composer/installed.php")) {
 			return nil, errors.Join(agent.Refusal("vendor_missing"), errors.New("files from CI need the complete vendor folder"))
 		}
-		packages = p.Has("composer.json") && !sent
-		if packages && !p.Has("composer.lock") {
+		composer := p.Has("composer.json") && !sent
+		packages = packages || composer
+		if composer && !p.Has("composer.lock") {
 			return nil, errors.Join(agent.Refusal("lock_missing"), errors.New("composer.lock is missing; add it to the project, or send the vendor folder"))
 		}
 		need, copies := p.Bytes+int64(p.Entries())*fileCost, int64(1)
@@ -88,6 +95,9 @@ func (r *checkRun) unpack(ctx context.Context) error {
 		if draft, err = tree.Begin(r.m.host.treeRoot()); err != nil {
 			return nil, err
 		}
+		if r.golang() {
+			return runnable{draft}, nil
+		}
 		if !packages {
 			return draft, nil
 		}
@@ -99,8 +109,13 @@ func (r *checkRun) unpack(ctx context.Context) error {
 	if err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
-	if r.node() || r.static() {
+	if r.site.Type != "php" {
 		r.foundBuild(res)
+		if r.python() {
+			if err = r.bringPackages(ctx, res, draft, packages); err != nil {
+				return err
+			}
+		}
 		return r.publish(ctx, draft)
 	}
 	preset := r.found(res)
@@ -129,18 +144,25 @@ func (r *checkRun) unpack(ctx context.Context) error {
 }
 
 func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
-	if r.node() || r.static() {
+	if look := r.look(); look != nil {
 		root, err := draft.Open()
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		look := r.inspect
-		if r.static() {
-			look = r.findPublic
-		}
-		if err = look(ctx, root.FS(), draft.List()); err != nil {
+		list := draft.List()
+		if err = look(ctx, root.FS(), list); err != nil {
 			return err
+		}
+		if d := r.rec.View.Detected; r.python() && r.writable == nil {
+			// The form gets these folders filled in, so they have to be there.
+			for _, w := range d.Writable {
+				if !list.HasFolder(w.Path) {
+					if err = draft.Folder(w.Path); err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 	return r.keep(ctx, func(ctx context.Context) (string, error) {
@@ -155,8 +177,10 @@ func (r *checkRun) publish(ctx context.Context, draft *tree.Draft) error {
 }
 
 // reuse makes a new version of the files that are online. They stay as they are
-// unless Composer made their vendor folder, because its packages are for one PHP
-// version, or the site now needs a folder that they do not have.
+// unless Keelstead installed their packages, because these are for one version of
+// PHP or Python, or the site now needs a folder that they do not have. Packages
+// that still fit are never installed again: a list without exact versions could
+// bring others although only the start command changed.
 func (r *checkRun) reuse(ctx context.Context) error {
 	root := r.m.host.treeRoot()
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
@@ -178,8 +202,14 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		}
 	}
 	v.Files, v.Bytes, v.Packages = len(names), list.Bytes, &management.Packages{State: "none"}
-	if !list.Installed {
-		if slices.ContainsFunc(names, inVendor) {
+	keep := !list.Installed || r.python() && r.rec.Image == r.site.Active.Image && slices.Equal(r.rec.Groups, r.groups)
+	if keep {
+		if list.Installed {
+			v.Packages.State, v.Packages.Count = "installed", len(pythonPackages(list))
+			v.Packages.List, _ = wheel.List(func(name string) bool { return slices.Contains(names, name) })
+		} else if r.python() && list.HasFolder(site.PackagesFolder) {
+			v.Packages.State, v.Packages.Count = "sent", len(pythonPackages(list))
+		} else if slices.ContainsFunc(names, inVendor) {
 			v.Packages.State, v.Packages.Count = "sent", packagesIn(names)
 		}
 		if r.fits(list) {
@@ -211,7 +241,7 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		return err
 	}
 	defer project.root.Close()
-	if err = copyProject(limit, root, r.rec.Again, list, project); err != nil {
+	if err = copyProject(limit, root, r.rec.Again, list, r.python(), keep, project); err != nil {
 		return timed(limit, ctx, err, unpackTime)
 	}
 	for _, name := range r.folders() {
@@ -222,9 +252,12 @@ func (r *checkRun) reuse(ctx context.Context) error {
 			return err
 		}
 	}
-	if !list.Installed {
-		r.skip("packages")
-	} else if err = r.install(ctx, draft); err != nil {
+	if !keep {
+		err = r.install(ctx, draft)
+	} else if r.skip("packages"); list.Installed {
+		draft.Installed()
+	}
+	if err != nil {
 		return err
 	}
 	return r.publish(ctx, draft)
@@ -234,8 +267,13 @@ func inModules(name string) bool { return strings.Contains("/"+name+"/", "/node_
 
 func inVendor(name string) bool { return name == "vendor" || strings.HasPrefix(name, "vendor/") }
 
-// copyProject copies a verified tree without the packages that Composer made.
-func copyProject(ctx context.Context, root, name string, list tree.List, to *projectCopy) error {
+func inPackages(name string) bool {
+	return name == site.PackagesFolder || strings.HasPrefix(name, site.PackagesFolder+"/")
+}
+
+// copyProject copies a verified tree. The packages that Keelstead installed are
+// only in it if they stay.
+func copyProject(ctx context.Context, root, name string, list tree.List, python, keep bool, to *projectCopy) error {
 	app, err := tree.Dir(root, name)
 	if err != nil {
 		return err
@@ -250,7 +288,7 @@ func copyProject(ctx context.Context, root, name string, list tree.List, to *pro
 			return err
 		}
 		switch {
-		case list.Installed && inVendor(e.Path):
+		case !keep && (python && inPackages(e.Path) || !python && inVendor(e.Path)):
 		case e.Kind == tree.Folder:
 			err = to.Folder(e.Path)
 		case e.Kind == tree.Link:
@@ -288,10 +326,10 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 			clear(s)
 		}
 	}()
-	// Composer needs to know which site this is. The rest of it, variables too,
+	// The installer needs to know which site this is. The rest of it, variables too,
 	// is nobody's business there.
 	s := site.Site{ID: r.site.ID, ApplicationID: r.site.ApplicationID, EnvironmentName: r.site.EnvironmentName, ServerID: r.site.ServerID}
-	in := packageRequest{Site: s, Origin: r.rec.Origin, Project: r.project(), Image: r.image, Job: r.rec.View.ID,
+	in := packageRequest{Site: s, Origin: r.rec.Origin, Project: r.project(), Image: r.image, Groups: r.rec.Groups, Job: r.rec.View.ID,
 		Hosts: func(ctx context.Context, host string) (packageAccess, bool, error) {
 			a, user, token, err := r.m.savedAccess(ctx, inventory.AccessComposer, host)
 			if err != nil || a.ID == "" {
@@ -308,7 +346,10 @@ func (r *checkRun) install(ctx context.Context, draft *tree.Draft) error {
 		return err
 	}
 	draft.Installed()
-	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count}
+	r.rec.View.Packages = &management.Packages{State: "installed", Count: got.Count, List: got.List}
+	if got.Unpinned {
+		r.notice("unpinned", []string{got.List})
+	}
 	r.notice("plugins_skipped", append(slices.Clone(got.Plugins), got.Scripts...))
 	for _, code := range got.Notices {
 		r.rec.View.Notices = append(r.rec.View.Notices, management.CheckNotice{Code: code, Items: []string{}})
@@ -425,8 +466,11 @@ func packagesIn(names []string) int {
 }
 
 // migration reports a file such as database/migrations/2026_create_users.php.
-func migration(name string) bool {
-	if strings.HasPrefix(name, "vendor/") || inModules(name) || path.Ext(name) != ".php" && path.Ext(name) != ".sql" {
+// Python has it in shop/migrations/0002_price.py.
+func migration(name string, python bool) bool {
+	ext := path.Ext(name)
+	if strings.HasPrefix(name, "vendor/") || inModules(name) || python && (inPackages(name) || path.Base(name) == "__init__.py") ||
+		ext != ".sql" && !(ext == ".php" && !python) && !(ext == ".py" && python) {
 		return false
 	}
 	return slices.ContainsFunc(strings.Split(path.Dir(name), "/"), func(part string) bool { return strings.EqualFold(part, "migrations") })
@@ -440,15 +484,15 @@ func startFolders(list tree.List) *management.StartFolders {
 }
 
 // projectFolders names the folders in which a site could write.
-func projectFolders(list tree.List, node bool) *management.StartFolders {
+func projectFolders(list tree.List, start bool) *management.StartFolders {
 	all := []string{}
 	for _, e := range list.Entries {
-		if e.Kind == tree.Folder && e.Path != "vendor" && !strings.HasPrefix(e.Path, "vendor/") && !inModules(e.Path) {
+		if e.Kind == tree.Folder && e.Path != "vendor" && !strings.HasPrefix(e.Path, "vendor/") && !inModules(e.Path) && !(start && inPackages(e.Path)) {
 			all = append(all, e.Path)
 		}
 	}
 	all = slices.DeleteFunc(all, func(name string) bool {
-		return site.ValidFolder(name) != nil && (!node || site.FoldersFit([]site.Folder{{Path: name}}, "") != nil)
+		return site.ValidFolder(name) != nil && (!start || site.FoldersFit([]site.Folder{{Path: name}}, "") != nil)
 	})
 	slices.SortStableFunc(all, func(a, b string) int { return cmp.Compare(tree.FolderLevels(a), tree.FolderLevels(b)) })
 	return shortest(all, maxFolders)
@@ -471,25 +515,29 @@ func (r *checkRun) compare(list tree.List) {
 	}
 	online := map[string]bool{}
 	known := r.site.ID == "" || r.site.Active.ID == ""
+	v := &r.rec.View
 	if r.site.Active.FromFiles() {
 		if old, err := tree.Read(r.m.host.treeRoot(), r.site.Active.Tree.Files); err == nil {
 			known = true
 			for _, e := range old.Entries {
 				online[e.Path] = true
 			}
+			if r.python() && v.Packages != nil {
+				n := changedPackages(pythonPackages(old), pythonPackages(list))
+				v.Packages.Changed = &n
+			}
 		}
 	}
-	v := &r.rec.View
 	v.Migrations = []string{}
 	if known {
 		for _, e := range list.Entries {
-			if e.Kind == "" && migration(e.Path) && !online[e.Path] && len(v.Migrations) < noticeItems {
+			if e.Kind == "" && migration(e.Path, r.python()) && !online[e.Path] && len(v.Migrations) < noticeItems {
 				v.Migrations = append(v.Migrations, archive.Shown(e.Path))
 			}
 		}
 	}
 	if r.site.ID == "" {
-		if v.Folders = projectFolders(list, r.node()); !r.node() {
+		if v.Folders = projectFolders(list, r.site.OwnStart()); !r.site.OwnStart() {
 			v.Start = startFolders(list)
 		}
 	}

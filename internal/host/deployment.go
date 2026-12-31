@@ -120,9 +120,9 @@ func (m SiteManager) codeOf(c site.Candidate) *management.Code {
 		return nil
 	}
 	code := &management.Code{Files: c.Tree.Files, Origin: c.Tree.Origin, Revision: c.Tree.Revision, Name: c.Tree.Name, Start: c.Tree.StartLine()}
-	for _, p := range append(m.phpImages(), m.nodeImages()...) {
+	for _, p := range m.allImages() {
 		if p.Image == c.Image {
-			code.PHP, code.Node = p.PHP, p.Node
+			code.PHP, code.Node, code.Python = p.PHP, p.Node, p.Python
 		}
 	}
 	return code

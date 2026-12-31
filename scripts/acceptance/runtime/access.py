@@ -88,7 +88,7 @@ def login():
     assert status == 204, (status, body)
     assert web.call('GET', 'session')[1] == {**web.call('GET', 'session')[1], 'authenticated': True, 'twoFactor': True}
     assert other.call('GET', 'session')[1]['authenticated'] is False
-    assert query('pragma user_version')[0][0] == 37
+    assert query('pragma user_version')[0][0] == 38
     ok('two-factor login is on after the first right code, and the other session ended')
 
     status, body = other.enter()

@@ -154,6 +154,7 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{NodeFilesSchemaVersion, "release_start", "SELECT r.* FROM release_start r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{StaticFilesSchemaVersion, "release_static", "SELECT r.* FROM release_static r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{StaticFilesSchemaVersion, "removed_files", "SELECT * FROM removed_files WHERE site_id=? ORDER BY digest"},
+		{TypesSchemaVersion, "package_groups", "SELECT * FROM package_groups WHERE site_id=?"},
 		{ProtectionSchemaVersion, "visitor_names", "SELECT * FROM visitor_names WHERE site_id=? ORDER BY name"},
 		// The user number, the switch and the last use belong to this server.
 		{ProtectionSchemaVersion, "sftp_accounts", "SELECT site_id,name,label,public_key,home FROM sftp_accounts WHERE site_id=? ORDER BY name"},

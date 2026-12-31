@@ -9,7 +9,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"strings"
 )
 
 const NodeSchemaVersion = 26
@@ -24,13 +23,14 @@ const nodeColumns = `(
  health TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 , config INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL DEFAULT 'docker' CHECK(type IN ('php','go','docker','static','proxy','node')), port INTEGER CHECK(port BETWEEN 1 AND 65535), spa INTEGER NOT NULL DEFAULT 0 CHECK(spa IN (0,1))) STRICT`
 
-const nodeRebuild = `CREATE TABLE sites_next ` + nodeColumns + `;
-INSERT INTO sites_next(rowid,id,server_id,domain,health,created_at,config,type,port,spa)
+// siteRows moves every row to a table with the definition of another schema.
+const siteRows = `INSERT INTO sites_next(rowid,id,server_id,domain,health,created_at,config,type,port,spa)
  SELECT rowid,id,server_id,domain,health,created_at,config,type,port,spa FROM sites;
 DROP TABLE sites;
 ALTER TABLE sites_next RENAME TO sites;`
 
-func rebuildSites(tx *sql.Tx) error {
+// rebuildSites replaces the table sites by that of a schema, inside rebuilding.
+func rebuildSites(tx *sql.Tx, version int) error {
 	// SQLite removes the table's own indexes and triggers on DROP.
 	// Unique constraints recreate their implicit indexes automatically.
 	rows, err := tx.Query(`SELECT sql FROM sqlite_schema WHERE tbl_name='sites'
@@ -50,7 +50,7 @@ func rebuildSites(tx *sql.Tx) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(nodeRebuild); err != nil {
+	if _, err := tx.Exec("CREATE TABLE sites_next " + sitesColumns(version) + ";\n" + siteRows); err != nil {
 		return err
 	}
 	for _, ddl := range definitions {
@@ -58,8 +58,7 @@ func rebuildSites(tx *sql.Tx) error {
 			return err
 		}
 	}
-	_, err = tx.Exec("PRAGMA user_version=26")
-	return err
+	return nil
 }
 
 // Check the stored definition rather than trusting user_version alone.
@@ -69,9 +68,9 @@ func checkNodeLayout(q interface{ QueryRow(string, ...any) *sql.Row }, version i
 	if err := q.QueryRow("SELECT sql FROM sqlite_schema WHERE type='table' AND name='sites'").Scan(&ddl); err != nil {
 		return fmt.Errorf("inventory schema %d: reading sites definition: %w", version, err)
 	}
-	want := `CREATE TABLE "sites" ` + nodeColumns
+	want := `CREATE TABLE "sites" ` + sitesColumns(version)
 	if version == workerGroupVersion {
-		want = "CREATE TABLE sites " + strings.Replace(nodeColumns, ",'node'", "", 1)
+		want = "CREATE TABLE sites " + sitesColumns(version)
 	}
 	if ddl != want {
 		return fmt.Errorf("inventory schema %d does not match sites definition", version)
@@ -106,10 +105,11 @@ func (s *Store) UpgradeNodeSchema(ctx context.Context) error {
 	return prepareNodeSchema(ctx, s.db, nil)
 }
 
-// Pin both connection-local pragmas across BEGIN and COMMIT/ROLLBACK.
-// Legacy rename leaves existing views and child references to sites alone
-// during the gap between dropping sites and renaming its replacement.
-func prepareNodeSchema(ctx context.Context, db *sql.DB, beforeCommit func() error) (err error) {
+// rebuilding pins both connection-local pragmas across BEGIN and
+// COMMIT/ROLLBACK. Legacy rename leaves existing views and child references to
+// sites alone during the gap between dropping sites and renaming its replacement.
+// The caller itself checks the foreign keys before it commits.
+func rebuilding(ctx context.Context, db *sql.DB, change func(*sql.Conn) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -134,6 +134,14 @@ func prepareNodeSchema(ctx context.Context, db *sql.DB, beforeCommit func() erro
 	if _, err = conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF; PRAGMA legacy_alter_table=ON"); err != nil {
 		return err
 	}
+	return change(conn)
+}
+
+func prepareNodeSchema(ctx context.Context, db *sql.DB, beforeCommit func() error) error {
+	return rebuilding(ctx, db, func(conn *sql.Conn) error { return nodeSchema(ctx, conn, beforeCommit) })
+}
+
+func nodeSchema(ctx context.Context, conn *sql.Conn, beforeCommit func() error) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -164,7 +172,10 @@ func prepareNodeSchema(ctx context.Context, db *sql.DB, beforeCommit func() erro
 	if busy {
 		return errors.New("unfinished inventory work: inspect jobs and reconcile before upgrading")
 	}
-	if err = rebuildSites(tx); err != nil {
+	if err = rebuildSites(tx, NodeSchemaVersion); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("PRAGMA user_version=26"); err != nil {
 		return err
 	}
 	if err = checkNodeLayout(tx, NodeSchemaVersion); err != nil {

@@ -6,6 +6,7 @@ set -euo pipefail
 cd /root/lab
 if [[ -f nft.deb ]]; then dpkg -i nft.deb >/dev/null; fi
 docker load -q -i php.tar
+if [[ -f python.tar ]]; then docker load -q -i python.tar; fi
 
 # The internet: public, private and special addresses behind one cable.
 ip netns add world
@@ -17,7 +18,7 @@ ip -n world link set lo up
 ip -n world link set cable up
 ip -n world addr add 151.101.0.2/24 dev cable
 ip -n world -6 addr add 2606:4700:1::2/64 dev cable nodad
-for a in 93.184.215.{10..17} 140.82.121.3 169.254.169.254 10.9.9.9 192.168.77.7; do ip -n world addr add "$a/32" dev lo; done
+for a in 93.184.215.{10..19} 140.82.121.3 169.254.169.254 10.9.9.9 192.168.77.7; do ip -n world addr add "$a/32" dev lo; done
 ip -n world -6 addr add 2606:4700::50/128 dev lo nodad
 ip -n world -6 route add default via 2606:4700:1::1
 ip route add default via 151.101.0.2
@@ -31,6 +32,8 @@ cat >>/etc/hosts <<'H'
 93.184.215.14 slow.example.com
 93.184.215.15 other.example.com
 93.184.215.17 repo.packagist.org
+93.184.215.18 pypi.org
+93.184.215.19 files.pythonhosted.org
 140.82.121.3 github.com api.github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com release-assets.githubusercontent.com
 10.9.9.9 inside.example.com
 169.254.169.254 meta.example.com
@@ -46,12 +49,19 @@ cd /root
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=lab" -keyout ca.key -out ca.crt 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=world" -keyout world.key -out world.csr 2>/dev/null
 openssl x509 -req -in world.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -out world.crt \
-  -extfile <(echo "subjectAltName=DNS:*.example.com,DNS:*.example.net,DNS:github.com,DNS:*.github.com,DNS:*.githubusercontent.com,DNS:repo.packagist.org,IP:10.9.9.9") 2>/dev/null
-docker create --name trust --network none --user 0 --entrypoint /bin/sh "$1" -c 'cat /ca.crt >>/etc/ssl/certs/ca-certificates.crt && rm /ca.crt' >/dev/null
-docker cp -q ca.crt trust:/ca.crt
-docker start -a trust
-docker commit trust localhost/keelstead-composer:lab >/dev/null
-docker rm trust >/dev/null
+  -extfile <(echo "subjectAltName=DNS:*.example.com,DNS:*.example.net,DNS:github.com,DNS:*.github.com,DNS:*.githubusercontent.com,DNS:repo.packagist.org,DNS:pypi.org,DNS:files.pythonhosted.org,IP:10.9.9.9") 2>/dev/null
+trust(){
+  docker create --name trust --network none --user 0 --entrypoint /bin/sh "$1" -c 'cat /ca.crt >>/etc/ssl/certs/ca-certificates.crt && rm /ca.crt' >/dev/null
+  docker cp -q ca.crt trust:/ca.crt
+  docker start -a trust
+  docker commit trust "$2" >/dev/null
+  docker rm trust >/dev/null
+}
+trust "$1" localhost/keelstead-composer:lab
+if [[ -n ${2:-} ]]; then
+  trust "$2" localhost/keelstead-python:lab
+  install -D -m 0755 lab/uv /usr/local/lib/keelstead/uv
+fi
 echo evil >evil.zip
 : >world.log
 KEELSTEAD_TEST_WORLD=/root/world.log setsid ip netns exec world /root/lab/host.test -test.run '^TestPackageWorld$' -test.timeout 0 >world.out 2>&1 &

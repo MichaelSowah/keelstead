@@ -24,7 +24,8 @@ import (
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
-// packageRequest asks for the Composer packages of one project.
+// packageRequest asks for the packages of one project, from Composer or, with
+// an image of Python, from PyPI.
 type packageRequest struct {
 	Site site.Site
 	// Origin is as in FileSource.
@@ -32,8 +33,10 @@ type packageRequest struct {
 	// Project is the unpacked project, in a private folder of root. Composer
 	// gets a copy, never the folder itself.
 	Project string
-	// Image is the PHP image that the site will use.
+	// Image is the one that the site will use.
 	Image engine.OwnImage
+	// Groups are extras and groups of a Python project.
+	Groups []string
 	// Job is a new UUID.
 	Job string
 	// Hosts tells what the operator saved for a host as a secret of Composer. All
@@ -57,12 +60,16 @@ type packageReport struct {
 	Plugins, Scripts []string
 	// Notices are composer.MalwareUnchecked, or nothing.
 	Notices []string
+	// List is the file with the packages of a Python project, and Unpinned says
+	// that it leaves versions open.
+	List     string
+	Unpinned bool
 }
 
 // errCIPackages means that a check let files of CI through that need Composer.
 var errCIPackages = errors.New("Composer never runs for files that CI sent")
 
-// installPackages runs Composer for a project and adds the folder vendor to the
+// installPackages installs the packages of a project and adds their folder to the
 // draft, and nothing else. It waits until no other Composer runs on this server
 // and tells step where it is: wait, check, download, finish. Its refusals are a
 // composer.Refusal together with its code as an agent.Refusal. Whatever
@@ -74,6 +81,9 @@ func (m SiteManager) installPackages(ctx context.Context, d *tree.Draft, in pack
 	}
 	if install := m.tools.packages.install; install != nil {
 		return install(ctx, d, in, step)
+	}
+	if in.Image.Python != "" {
+		return m.pythonPackages(ctx, d, in, step)
 	}
 	return m.composerPackages(ctx, d, in, step)
 }

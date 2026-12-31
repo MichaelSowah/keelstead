@@ -34,7 +34,7 @@ function variables(a, names) {
     <TaskDialog
       v-if="p.versionDialog"
       ref="dialog"
-      :title="p.versionDialog.a.type===5?'Node.js version':'PHP version'"
+      :title="p.versionDialog.a.kind+' version'"
       :busy="check.applying"
       :disabled="!!check.locked || check.busy"
       :error="check.applyError"
@@ -43,9 +43,10 @@ function variables(a, names) {
       @close="p.versionDialog = null"
       @submit="apply(false)"
     >
-      <p>{{ p.versionDialog.a.name }} · Prepare the same files with this {{p.versionDialog.a.type===5?'Node.js':'PHP'}} image.</p>
+      <p>{{ p.versionDialog.a.name }} · Prepare the same files with this {{p.versionDialog.a.kind}} image.</p>
+      <p v-if="p.versionDialog.a.type===6">Keelstead installs the packages again for this version of Python.</p>
       <label class="taskField"
-        >{{p.versionDialog.a.type===5?'Node.js':'PHP'}} version<select
+        >{{p.versionDialog.a.kind}} version<select
           class="taskInput"
           v-model="p.versionDialog.form.version"
           :disabled="check.busy || check.applying || !!check.locked"

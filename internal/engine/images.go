@@ -9,20 +9,24 @@ import (
 )
 
 // OwnImage is one of Keelstead's own images, which run the code of versions
-// from files. It has PHP or Node.js, and never both.
+// from files. Each is for one type of site.
 type OwnImage struct {
 	PHP     string // Such as 8.5.
 	Node    string // Such as 26.
+	Python  string // Such as 3.14.
+	Go      bool   // For finished programs, which bring their own version of Go.
 	Image   string // Repository and digest.
-	Version string // The exact one, such as 8.5.10.
+	Version string // The exact one, such as 8.5.10. That of Go is Debian's.
 	Built   string // A date, such as 2026-12-20.
-	Support string // The day until which PHP or Node.js gets security fixes.
-	// ABI is process.versions.modules. Compiled packages can need exactly it.
+	Support string // The day until which the language gets security fixes.
+	// ABI is process.versions.modules of Node.js, or such as cp314 of Python.
+	// Compiled packages can need exactly it.
 	ABI string
 }
 
-// Release is the version that somebody chooses, such as 8.5 or 26.
-func (i OwnImage) Release() string { return i.PHP + i.Node }
+// Release is the version that somebody chooses, such as 8.5 or 26. It is empty
+// for Go, where nobody chooses one.
+func (i OwnImage) Release() string { return i.PHP + i.Node + i.Python }
 
 // Built, tested and published by .github/workflows/php-images.yml from
 // packaging/php (docs/CONTRIBUTING.md). Put a newer image in front of the older
@@ -39,6 +43,38 @@ var phpImages = []OwnImage{
 var nodeImages = []OwnImage{
 	{Node: "26", Image: "ghcr.io/keelstead/node@sha256:6d882d1b028f96588507a89913fdb7881a0c9f3bb3f027c137797e70c05435ca", Version: "26.15.1", Built: "2026-12-30", Support: "2029-04-30", ABI: "147"},
 	{Node: "24", Image: "ghcr.io/keelstead/node@sha256:3ca3d4ff26c72b40dcd3175bd0ea1f04efe775d8187187c0879ffc88ad7f4b62", Version: "24.24.0", Built: "2026-12-30", Support: "2028-04-30", ABI: "137"},
+}
+
+// Built by .github/workflows/python-images.yml from packaging/python, with the
+// same rules. The preferred version comes first.
+var pythonImages = []OwnImage{
+	{Python: "3.14", Image: "ghcr.io/keelstead/python@sha256:c8abfcb03406fede02a3f67b3caa4fe133f6d29edb28d14af5b90e976f4dc8a0", Version: "3.14.11", Built: "2026-12-31", Support: "2030-10-31", ABI: "cp314"},
+	{Python: "3.15", Image: "ghcr.io/keelstead/python@sha256:3184a507a5ec5e865ac0db4e92d776c6aa604ed8ea9578f094209ab981b3a9aa", Version: "3.15.3", Built: "2026-12-31", Support: "2031-10-31", ABI: "cp315"},
+	{Python: "3.13", Image: "ghcr.io/keelstead/python@sha256:60ab7ed3029b15d23983ca9c6f9e94ba7775b29719e41ad8117ae65323c418ac", Version: "3.13.18", Built: "2026-12-31", Support: "2029-10-31", ABI: "cp313"},
+}
+
+// Built by .github/workflows/go-image.yml from packaging/go. It has no Go: only
+// the C library, certificates and time zones of Debian.
+var goImages = []OwnImage{
+	{Go: true, Image: "ghcr.io/keelstead/go@sha256:564b7b9a3db807000daaf2fc9d6726f0c90ae198d137e76007b77099b56b4465", Version: "13.8", Built: "2026-12-31", Support: "2030-06-30"},
+}
+
+// Types are those whose versions from files run in an image of Keelstead.
+var Types = []string{"php", "node", "python", "go"}
+
+// Images lists the published images for one type of site, as PHPImages does.
+func Images(kind string) []OwnImage {
+	switch kind {
+	case "php":
+		return PHPImages()
+	case "node":
+		return NodeImages()
+	case "python":
+		return published(pythonImages)
+	case "go":
+		return published(goImages)
+	}
+	return nil
 }
 
 // PHPImages lists the published images of this release. The first one of a PHP
@@ -58,8 +94,8 @@ func ownPHP(image string) bool {
 	return oneOf(PHPImages(), image)
 }
 
-// ownNode is the same for Node.js. A tag or another digest is another image.
-func ownNode(image string) bool { return oneOf(NodeImages(), image) }
+// own is the same for any type. A tag or another digest is another image.
+func own(kind, image string) bool { return oneOf(Images(kind), image) }
 
 func oneOf(list []OwnImage, image string) bool {
 	return image != "" && slices.ContainsFunc(list, func(p OwnImage) bool { return p.Image == image })

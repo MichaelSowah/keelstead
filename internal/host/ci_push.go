@@ -60,11 +60,7 @@ func (r *CIReceived) tell(ctx context.Context, check management.FileCheck) {
 		}
 		next, err := r.m.image(s.Type, r.m.release(s))
 		if err == nil && s.Active.FromFiles() && next.Image != s.Active.Image {
-			if s.Type == "node" {
-				reportPush(ctx, "The new version gets another Node.js image than the one online: newer_node_image.")
-			} else {
-				reportPush(ctx, "The new version gets another PHP image than the one online: newer_php_image.")
-			}
+			reportPush(ctx, "The new version gets another "+languages[s.Type].name+" image than the one online: newer_"+s.Type+"_image.")
 		}
 		return err
 	})

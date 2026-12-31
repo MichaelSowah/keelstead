@@ -422,6 +422,9 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 				if s.Type == "node" && m.Schema < inventory.NodeSchemaVersion {
 					return m, fmt.Errorf("invalid backup site specification: %w", inventory.ErrNodeSchema)
 				}
+				if s.Type == "python" && m.Schema < inventory.TypesSchemaVersion {
+					return m, fmt.Errorf("invalid backup site specification: %w", site.PythonUpgrade)
+				}
 				if err := s.Spec.Validate(); err != nil {
 					return m, fmt.Errorf("invalid backup site specification: %w", err)
 				}
@@ -442,7 +445,7 @@ func Verify(src io.Reader, id string) (Manifest, error) {
 					return m, err
 				}
 				for i, r := range env.Revisions {
-					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") {
+					if s.Type != "node" && strings.HasPrefix(r.Release.Runtime, "Node.js ") || !s.ValidRuntime(r.Release.Runtime) && s.Type == "python" {
 						return m, errors.New("backup runtime and site type disagree")
 					}
 					digest := s.Bundle(r.Release)

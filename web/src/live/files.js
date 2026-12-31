@@ -3,8 +3,9 @@
 import { reactive, watch } from 'vue'
 import { Failure, request } from '../api'
 import { askedError, checkError, checkResult, checkStep, sendZip, validCheck } from '../files'
-import { nodeCommandError } from '../../dashboard/nodeBuild.js'
+import { packageGroups } from '../../dashboard/programs.js'
 import { fileIdentity, fileRefusal, insideProject, repositoryName, writableRows } from '../../dashboard/project.js'
+import { chosenVersion, goodStart } from './languages.js'
 import { leftCheck, keepCheck } from './leftChecks'
 import { sleep } from './updates.js'
 
@@ -14,8 +15,8 @@ const unread = 'Could not read this check. It continues on the server. Check the
 // What the check of a new site is asked. A site that exists has its source saved.
 export function checkInput(f, upload) {
   const own = f.customFolders || f.customPreset ? { writableFolders: writableRows(f.folders) } : {}
-  // A finished build. What nobody chose, the server suggests.
-  if (f.type === 5) return { type: 'node', source: 'files', uploadId: upload.id, ...(f.customVersion && { nodeVersion: f.version }), ...ownStart(f), ...own }
+  // A finished build or program. What nobody chose, the server suggests.
+  if ([1, 5].includes(f.type)) return { type: f.type === 5 ? 'node' : 'go', source: 'files', uploadId: upload.id, ...(f.customVersion && chosenVersion(f.type, f.version)), ...ownStart(f), ...own }
   const zip = f.source === 'files', still = f.type === 2
   // The form for a ZIP has no such field, but keeps what was typed for a repository.
   const folder = zip ? '' : insideProject(f.projectFolder)
@@ -23,10 +24,10 @@ export function checkInput(f, upload) {
     : { source: 'git', repository: repositoryName(f.repository), ...(f.branch && { branch: f.branch }) }
   // Without a list the server takes the one that it suggests.
   if (still) return { type: 'static', ...from, ...(folder && { projectFolder: folder }) }
+  if (f.type === 6) return { type: 'python', ...from, ...(folder && { projectFolder: folder }), ...(f.customVersion && chosenVersion(6, f.version)), packageGroups: packageGroups(f.packageGroups), ...ownStart(f), ...own }
   return { ...from, ...(folder && { projectFolder: folder }), phpVersion: f.version, ...own }
 }
-// The form says itself what is wrong with another one.
-const ownStart = (f) => f.customStart && !nodeCommandError(f.startCommand) ? { startCommand: f.startCommand.trim() } : {}
+const ownStart = (f) => f.customStart && goodStart(f.type, f.startCommand) ? { startCommand: f.startCommand.trim() } : {}
 
 // input names what to check. known lists the variables that the site has.
 // While a check runs or is ready, slot is where this tab remembers it with the
@@ -144,12 +145,14 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
     if (x.state === 'stopped') return (m.stopped = true)
     if (x.state === 'failed') return fail(checkError(x.refusal, x.repository ? x : form))
     if (x.changed) return fail({ code: 'prepared_changed' })
-    // A build is checked with one version. If the server chose it, the form takes it.
-    if (x.nodeVersion && form.version !== x.nodeVersion) {
-      form.version = x.nodeVersion
+    // The files are checked with one version. If the server chose it, the form takes it.
+    const version = x.nodeVersion || x.pythonVersion
+    if (version && form.version !== version) {
+      form.version = version
       about = fileIdentity(form)
     }
-    const result = checkResult(x), missing = result.notices.variables_missing
+    // The page compares it, so that this version does not end its own check.
+    const result = Object.assign(checkResult(x), x.pythonVersion && { identity: about }), missing = result.notices.variables_missing
     // The form can already have some of them.
     if (Array.isArray(missing)) Object.defineProperty(result.notices, 'variables_missing', { enumerable: true, get: () => missing.filter((name) => !known().includes(name)) })
     m.result = result

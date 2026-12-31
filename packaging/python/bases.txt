@@ -1,0 +1,10 @@
+# The official Python image for each version and processor, by digest:
+# docker.io/library/python@<digest>
+# Each digest is for one processor. All six are the slim images on Debian 13,
+# with Python 3.13.18, 3.14.11 and 3.15.3.
+3.13 arm64 sha256:fef1bf0551bb3484ded65b80d46c43ac63aad610c92c162baccf0350554ece72
+3.14 arm64 sha256:078a9749779e596fb8de1df43eec3501f730393f537766141fddf557b376d179
+3.15 arm64 sha256:51cb33aca369fafe021071cb6e9d6f0ca0c5d3aa2eb26bf67cf5a21e6a6d535b
+3.13 amd64 sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+3.14 amd64 sha256:8548aabd3961a19911cca28aabb3791b9301a018a99af27e5105b49db1b15b12
+3.15 amd64 sha256:82b100fe5a2c095d1a0fa420414f8a0aff2703543f886fa20938c1b75aceeb20

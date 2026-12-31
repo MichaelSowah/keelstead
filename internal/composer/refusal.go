@@ -6,111 +6,41 @@ package composer
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/keelstead/keelstead/internal/installer"
 )
 
 // The codes of a Refusal, as the dashboard knows them.
 const (
 	PHPUnsupported   = "php_unsupported"
 	ExtensionMissing = "extension_missing"
-	LockMissing      = "lock_missing"
+	LockMissing      = installer.LockMissing
 	PackageAccess    = "package_access"
-	PackageHarmful   = "package_harmful"
-	HostBlocked      = "host_blocked"
+	PackageHarmful   = installer.PackageHarmful
+	HostBlocked      = installer.HostBlocked
 	NeedsGit         = "package_needs_git"
 	Failed           = "composer_failed"
-	ArchiveRefused   = "archive_refused"
-	TooLarge         = "too_large"
-	DiskFull         = "disk_full"
-	TimeLimit        = "time_limit"
-	NetworkPolicy    = "network_policy"
+	ArchiveRefused   = installer.ArchiveRefused
+	TooLarge         = installer.TooLarge
+	DiskFull         = installer.DiskFull
+	TimeLimit        = installer.TimeLimit
+	NetworkPolicy    = installer.NetworkPolicy
 )
 
-// Refusal says why the packages of a project cannot be installed. Nothing of
-// the site has changed. Only fields that belong to the code are set.
-type Refusal struct {
-	Code string
-	// Host is without a scheme, and has its port if that is not 443.
-	Host, Package string
-	// Version is that of a harmful package. Reason is then what the list says.
-	Version string
-	// Extension has no ext- in front. Needs is the constraint of the project.
-	Extension, Needs string
-	// PHP is the version that was tried, Available all of this release.
-	PHP       string
-	Available []string
-	// What is limited: files, bytes, folder, memory, disk, seconds or image,
-	// which is the time for the PHP image. The two numbers have the same unit:
-	// bytes for all but files, and seconds for the two limits of time.
-	What            string
-	Limit, Measured int64
-	// Last are the last lines of the output and Output is all that is kept of
-	// it. Secrets are masked. Cut means that something before it is missing.
-	Last, Output string
-	Cut          bool
-	// Command must be run once as root.
-	Command string
-	Reason  string
-}
+// Refusal says why the packages of a project cannot be installed.
+type Refusal = installer.Refusal
 
-func (r *Refusal) Error() string {
-	text := r.Reason
-	switch r.Code {
-	case PHPUnsupported:
-		text = fmt.Sprintf("%s needs PHP %s, and this is PHP %s", r.Package, r.Needs, r.PHP)
-	case ExtensionMissing:
-		text = fmt.Sprintf("%s needs the PHP extension %s %s, which this PHP image does not have", r.Package, r.Extension, r.Needs)
-	case LockMissing:
-		text = "composer.lock is missing; add it to the project, or send the vendor folder"
-	case PackageAccess:
-		text = r.Host + " needs an access secret, or refuses the one it got"
-	case HostBlocked:
-		text = "a package is downloaded from " + r.Host
-		if r.Reason != "" {
-			text += ": " + r.Reason
-		}
-	case PackageHarmful:
-		text = fmt.Sprintf("%s %s is on the list of harmful packages of Packagist", r.Package, r.Version)
-		if r.Reason != "" {
-			text += ": " + r.Reason
-		}
-	case NeedsGit:
-		text = r.Package + " can only be installed with Git"
-	case TooLarge, DiskFull, TimeLimit:
-		text = fmt.Sprintf("Composer reached a limit: %s, %d of %d", r.What, r.Measured, r.Limit)
-		if r.What == "image" {
-			text = fmt.Sprintf("the PHP image did not arrive in %d seconds", r.Limit)
-		}
-	case NetworkPolicy:
-		if text == "" {
-			text = "Composer has no network rules on this server; run " + r.Command
-		}
-	case Failed:
-		if text == "" {
-			text = "Composer stopped"
-		}
-	}
-	return r.Code + ": " + text
-}
+func plain(text string) string { return installer.Plain(text) }
 
-// plain makes text of a project fit for a message.
-func plain(text string) string {
-	text = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) {
-			return -1
-		}
-		return r
-	}, text)
-	if len(text) > 200 {
-		text = strings.ToValidUTF8(text[:200], "") + "…"
-	}
-	return text
-}
+// ValidHost reports a full name of a host, in lower case.
+func ValidHost(name string) bool { return installer.ValidHost(name) }
+
+// Last returns the last lines that say something.
+func Last(out string, count int) string { return installer.Last(out, count) }
 
 // Platform reads the answer of composer check-platform-reqs --format=json. That
 // command looks at the real PHP and never at config.platform of the project.
@@ -221,16 +151,4 @@ func SecretHost(name string) string {
 		return "github.com"
 	}
 	return name
-}
-
-// Last returns the last lines that say something. After an error, Composer
-// repeats the options of its command.
-func Last(out string, count int) string {
-	var lines []string
-	for line := range strings.Lines(out) {
-		if line = strings.TrimRight(line, " \t\r\n"); line != "" && !strings.HasPrefix(line, "install [--") {
-			lines = append(lines, line)
-		}
-	}
-	return strings.Join(lines[max(0, len(lines)-count):], "\n")
 }

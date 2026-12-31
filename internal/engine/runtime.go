@@ -7,11 +7,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
+	"github.com/keelstead/keelstead/internal/program"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -56,7 +58,20 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 			return "", errors.New("require a stable Node.js 24 or 26 version")
 		}
 		return runtime, nil
+	case "python":
+		var err error
+		for _, program := range []string{"/usr/local/bin/python3", "/usr/bin/python3"} {
+			version, e := d.probe(ctx, r.Container.ID, program, "--version")
+			if runtime := string(version); e == nil && site.ValidPythonRuntime(runtime) {
+				return runtime, nil
+			}
+			err = errors.Join(err, e)
+		}
+		return "", errors.Join(errors.New("require Python 3 as /usr/local/bin/python3 or /usr/bin/python3"), err)
 	case "go":
+		if s.Candidate.FromFiles() {
+			return programRuntime(r.Container)
+		}
 		executable := r.Container.Path
 		if !path.IsAbs(executable) {
 			return "", errors.New("Go image needs an absolute executable entrypoint")
@@ -75,16 +90,11 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		if _, err = io.ReadFull(tr, data); err != nil {
 			return "", errRuntime
 		}
-		bi, err := buildinfo.Read(bytes.NewReader(data))
-		if err != nil || !goVersion.MatchString(bi.GoVersion) {
-			return "", errors.New("Go build information missing from entrypoint")
+		version, err := goProgram(bytes.NewReader(data))
+		if err == nil && version == "" {
+			err = errors.New("Go build information missing from entrypoint")
 		}
-		for _, v := range bi.Settings {
-			if v.Key == "GOOS" && v.Value != target.OS || v.Key == "GOARCH" && v.Value != target.Architecture {
-				return "", errRuntime
-			}
-		}
-		return bi.GoVersion, nil
+		return version, err
 	case "php":
 		info, err := d.probe(ctx, r.Container.ID, "frankenphp", "version")
 		if err != nil {
@@ -102,6 +112,56 @@ func (d *Docker) Runtime(ctx context.Context, s site.Site) (string, error) {
 		return phpRuntime(info, cli, web, s)
 	}
 	return "", errRuntime
+}
+
+// goProgram reads the version of Go that made a program. It is empty for any
+// other program.
+func goProgram(file io.ReaderAt) (string, error) {
+	bi := program.GoInfo(file)
+	if bi == nil || !goVersion.MatchString(bi.GoVersion) {
+		return "", nil
+	}
+	for _, v := range bi.Settings {
+		if v.Key == "GOOS" && v.Value != target.OS || v.Key == "GOARCH" && v.Value != target.Architecture {
+			return "", errRuntime
+		}
+	}
+	return bi.GoVersion, nil
+}
+
+// programRuntime reads the program that a version from files starts. It is in
+// the read-only project on this server, so nothing runs for it.
+func programRuntime(c container.InspectResponse) (string, error) {
+	name := c.Path
+	if !path.IsAbs(name) && c.Config != nil {
+		name = path.Join(c.Config.WorkingDir, name)
+	}
+	name = path.Clean(name)
+	missing := errors.New("the start command does not name a program of these files")
+	if i, _, ok := projectFile(c, name); !ok || i == nil {
+		return "", missing
+	}
+	at := slices.IndexFunc(c.Mounts, func(m container.MountPoint) bool { return m.Destination == site.ProjectFolder })
+	root, err := os.OpenRoot(c.Mounts[at].Source)
+	if err != nil {
+		return "", errRuntime
+	}
+	defer root.Close()
+	// It follows a link, but never out of the project.
+	name = strings.TrimPrefix(name, site.ProjectFolder+"/")
+	if i, err := root.Stat(name); err != nil || !i.Mode().IsRegular() {
+		return "", missing
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return "", errRuntime
+	}
+	defer f.Close()
+	version, err := goProgram(f)
+	if err == nil && version == "" {
+		version = site.OtherProgram
+	}
+	return version, err
 }
 
 func phpRuntime(info, cli, web []byte, s site.Site) (string, error) {

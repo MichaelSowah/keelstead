@@ -5,19 +5,24 @@ import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
 import { commandResult } from '../commandResults'
-import { commandsReady, filesReady, nodeReady, setupProblem, setupsReady, setupUpgrade, staticReady, setupView } from '../setup'
-import { filesStep, nextStep, nodeStep, staticStep, upgradeNote } from '../siteMessages'
+import { commandsReady, filesReady, nodeReady, setupProblem, setupsReady, setupUpgrade, staticReady, typesReady, setupView } from '../setup'
+import { filesStep, nextStep, nodeStep, staticStep, typesStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
+import { programFor } from '../../dashboard/programs.js'
 import { fromFiles, harmless, programNames, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
 import { followJob, lost } from './updates.js'
 import { preparation } from './files.js'
 import { imageLookup } from './image.js'
+import { startsItself } from './languages.js'
 import { errors } from './refusals.js'
 import { servingChoice, servingRefusal } from './runtimeSettings.js'
 
 const isSetup = (operation) => operation === 'setup' || operation === 'setup-continue'
 const rows = (list) => JSON.stringify((list || []).map((r) => [r.path, r.kind, [...(r.leaveOut || [])].sort()]).sort())
 const same = (a, b) => [...(a || [])].sort().join() === [...b].sort().join()
+
+// What the server gives the program itself. The review names only what is saved.
+const givenNames = (type) => [...(programFor(type)?.managed || []), ...programNames, 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE', 'GOMEMLIMIT']
 
 const notRead = 'Could not read this server. Reload the page to try again.'
 export function siteSetup({ s, c, go }) {
@@ -37,6 +42,10 @@ export function siteSetup({ s, c, go }) {
     // And for sites with Node.js.
     nodeReady: false, nodeNote: '',
     staticReady: false, staticNote: '',
+    // The type of the form that is being sent.
+    type: undefined,
+    // Python sites and Go sites came together. A Go program is built for arch.
+    pythonReady: false, pythonNote: '', goReady: false, goNote: '', arch: '',
     // The files of a form, checked before the site exists.
     project: (f) => {
       void s.projects.load()
@@ -50,7 +59,7 @@ export function siteSetup({ s, c, go }) {
   s.setup = flow
 
   const reason = (e) => e.uncertain ? lost
-    : servingRefusal(e) || setupProblem(e) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
+    : servingRefusal(e) || setupProblem(e, flow.type) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
   watch(() => [s.login, s.area], async ([login, area], _, cleanup) => {
     if (login) {
@@ -74,17 +83,21 @@ export function siteSetup({ s, c, go }) {
       flow.nodeNote = flow.nodeReady ? '' : upgradeNote(nextStep(x.inventorySchema), nodeStep)
       flow.staticReady = staticReady(x.inventorySchema)
       flow.staticNote = flow.staticReady ? '' : upgradeNote(nextStep(x.inventorySchema), staticStep)
+      flow.pythonReady = flow.goReady = typesReady(x.inventorySchema)
+      flow.pythonNote = flow.goNote = flow.goReady ? '' : upgradeNote(nextStep(x.inventorySchema), typesStep)
+      flow.arch = x.arch || ''
     } catch (e) {
       // The server still refuses what it cannot save.
       if (flight.signal.aborted) return
       if (!flow.nodeReady) flow.nodeNote = notRead
       if (!flow.staticReady) flow.staticNote = notRead
+      if (!flow.goReady) flow.pythonNote = flow.goNote = notRead
       c.lookupFailure(e)
     }
   }, { immediate: true })
 
   // The job names only its site.
-  const kindOf = (id) => { const site = (s.sites || []).find((a) => a.id === id); return site && (site.type === 2 ? 'static' : site.type === 5) }
+  const kindOf = (id) => { const site = (s.sites || []).find((a) => a.id === id); return site && (site.type === 2 ? 'static' : startsItself(site.type)) }
   // Leaving the page never cancels an accepted request, only this view of it.
   async function submit(work) {
     if (flow.busy) return
@@ -122,12 +135,13 @@ export function siteSetup({ s, c, go }) {
   // Prepared is the check of the files. Without it the image is looked up.
   function create(f, password = '', prepared = '') {
     if (flow.ready === false) return (flow.problem = setupProblem(new Failure(409, 'setup_upgrade')))
+    flow.type = startsItself(f.type) ? f.type : undefined
     return submit(async (signal) => {
       if (!flow.retry) {
         if (f.private && !f.previewAddress) await reserve(f, signal)
         const name = f.private ? f.previewAddress.split(':')[0] : f.domain
         const files = fromFiles(f), found = files ? { digest: prepared } : await flow.image.resolve(sourceName(f), signal)
-        const names = suppliedNames(f).filter((name) => f.type !== 5 || !programNames.includes(name))
+        const names = suppliedNames(f).filter((name) => !startsItself(f.type) || !givenNames(f.type).includes(name))
         const selection = setupRequest(f, found.digest), set = selection.commandSet
         const texts = set ? [...(set.fileCommands || []), set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
         asked = {
@@ -199,6 +213,7 @@ export function siteSetup({ s, c, go }) {
   // saved, and says whether it needs the password.
   function proceed(values) {
     const id = flow.site
+    flow.type = undefined
     const moved = servingChoice(Object.fromEntries(Object.entries(flow.correct || {}).filter(([k, v]) => String(v) !== String(flow.view.correct[k]))))
     if (moved.error && !flow.retry) return (flow.problem = moved.error)
     return submit(async (signal) => {

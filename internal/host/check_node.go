@@ -18,6 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/nodebuild"
+	"github.com/keelstead/keelstead/internal/pybuild"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
 )
@@ -30,8 +31,23 @@ const (
 
 func (o checkOrder) node() bool { return o.site.Type == "node" }
 
-// foundBuild describes a build of Node.js or of a static site. It is finished, so
-// nothing is added.
+// look returns what reads the files of a type without a server of their own. It
+// is nil for PHP.
+func (r *checkRun) look() func(context.Context, fs.FS, tree.List) error {
+	switch r.site.Type {
+	case "node":
+		return r.inspect
+	case "python":
+		return r.inspectPython
+	case "go":
+		return r.inspectPrograms
+	case "static":
+		return r.findPublic
+	}
+	return nil
+}
+
+// foundBuild describes a project of any type but PHP.
 func (r *checkRun) foundBuild(res archive.Result) {
 	v := &r.rec.View
 	v.Files, v.Bytes = len(res.Files), res.Bytes
@@ -40,7 +56,7 @@ func (r *checkRun) foundBuild(res archive.Result) {
 	if res.Pointers {
 		r.notice("lfs", []string{".gitattributes"})
 	}
-	if r.node() {
+	if r.site.OwnStart() {
 		r.rec.Example = exampleNames(res.Texts[".env.example"])
 	}
 }
@@ -54,7 +70,7 @@ func (r *checkRun) inspect(ctx context.Context, files fs.FS, list tree.List) err
 	}
 	limit, cancel := context.WithTimeout(ctx, unpackTime)
 	defer cancel()
-	images := r.m.nodeImages()
+	images := r.m.images("node")
 	var versions []string
 	for _, p := range images {
 		versions = append(versions, p.Version)
@@ -128,19 +144,10 @@ func startsFrom(b *nodebuild.Build, list tree.List, words []string, dir string, 
 			return &management.CheckRefusal{Code: string(site.StartMissing), Entry: archive.Shown(l.Name), Text: site.StartMissing.Error() + ": " + archive.Shown(l.Name)}
 		}
 	}
-	var writable []site.Folder
-	for _, f := range folders {
-		writable = append(writable, site.Folder{Path: f})
+	if err := startIsKept(list, words, dir, files, folders); err != nil {
+		return err
 	}
-	if err := site.ValidStartFolders(writable, words, path.Join(site.ProjectFolder, dir)); err != nil {
-		return folderRefusal(err)
-	}
-	resolve := list.Resolver()
 	for _, file := range files {
-		// The names were fine. Now where their links lead.
-		if at, err := resolve(file, folders); err != nil || at != file {
-			return folderRefusal(site.FoldersStart)
-		}
 		missing = append(missing, b.Missing(file)...)
 	}
 	slices.Sort(missing)
@@ -155,9 +162,29 @@ func startsFrom(b *nodebuild.Build, list tree.List, words []string, dir string, 
 	return refusal
 }
 
+// startIsKept refuses a start command whose files the site could change. Files
+// are the real paths of what it loads.
+func startIsKept(list tree.List, words []string, dir string, files, folders []string) error {
+	var writable []site.Folder
+	for _, f := range folders {
+		writable = append(writable, site.Folder{Path: f})
+	}
+	if err := site.ValidStartFolders(writable, words, path.Join(site.ProjectFolder, dir)); err != nil {
+		return folderRefusal(err)
+	}
+	resolve := list.Resolver()
+	for _, file := range files {
+		// The names were fine. Now where their links lead.
+		if at, err := resolve(file, folders); err != nil || at != file {
+			return folderRefusal(site.FoldersStart)
+		}
+	}
+	return nil
+}
+
 // startFits looks again at the start command of a version, right before it is
 // used: the command and the writable folders can be others than in the check.
-func (m SiteManager) startFits(files, start, dir string, folders []string) error {
+func (m SiteManager) startFits(kind, files, start, dir string, folders []string) error {
 	words, err := site.Tree{Start: start}.StartWords()
 	if err != nil {
 		return folderRefusal(err)
@@ -167,8 +194,19 @@ func (m SiteManager) startFits(files, start, dir string, folders []string) error
 		return errors.Join(agent.Refusal("prepared_changed"), err)
 	}
 	defer done()
+	switch kind {
+	case "python":
+		// The check knew the variables of the site, and refused what is missing.
+		project := pybuild.New(b.Files, list)
+		project.Anywhere, project.Writable = true, folders
+		err = pythonStarts(project, words, dir, folders)
+	case "go":
+		err = programStarts(b.View, words, dir, folders)
+	default:
+		err = startsFrom(b, list, words, dir, folders)
+	}
 	var refusal *management.CheckRefusal
-	if err = startsFrom(b, list, words, dir, folders); errors.As(err, &refusal) {
+	if errors.As(err, &refusal) {
 		return errors.Join(agent.Refusal(refusal.Code), err)
 	}
 	return err
@@ -176,7 +214,7 @@ func (m SiteManager) startFits(files, start, dir string, folders []string) error
 
 // variablesFit follows the links of the build that a variable names. The names
 // themselves were fine.
-func (m SiteManager) variablesFit(c site.Candidate, values, folders []string) error {
+func (m SiteManager) variablesFit(s site.Spec, c site.Candidate, values, folders []string) error {
 	if c.Tree.Start == "" || len(folders) == 0 {
 		return nil
 	}
@@ -188,13 +226,16 @@ func (m SiteManager) variablesFit(c site.Candidate, values, folders []string) er
 	resolve := list.Resolver()
 	for _, v := range values {
 		name, value, _ := strings.Cut(v, "=")
-		for _, l := range c.LoadedByVariables(name, value) {
+		for _, l := range s.LoadedByVariables(c, name, value) {
 			if l.Package != "" || path.IsAbs(l.Path) {
 				continue
 			}
 			for _, at := range b.Names(l) {
 				real, err := resolve(at, folders)
 				if err != nil || slices.ContainsFunc(folders, func(f string) bool { return real == f || strings.HasPrefix(real, f+"/") }) {
+					if s.Type != "node" {
+						return fmt.Errorf("%w: %s", site.ProgramSetting, name)
+					}
 					return fmt.Errorf("%w: %s", site.NodeSetting, name)
 				}
 			}
@@ -221,9 +262,10 @@ func (m SiteManager) openBuild(files string) (*nodebuild.Build, tree.List, func(
 
 // inspectTree is inspect for files that are published already.
 func (r *checkRun) inspectTree(ctx context.Context, name string, list tree.List) error {
-	if !r.node() {
+	if !r.site.OwnStart() {
 		return nil
 	}
+	look := r.look()
 	app, err := tree.Dir(r.m.host.treeRoot(), name)
 	if err != nil {
 		return err
@@ -233,13 +275,13 @@ func (r *checkRun) inspectTree(ctx context.Context, name string, list tree.List)
 		return err
 	}
 	defer root.Close()
-	return r.inspect(ctx, root.FS(), list)
+	return look(ctx, root.FS(), list)
 }
 
 // startWords is the command that a check looks at: the one of the form, or the
 // saved one of the site.
 func (o *checkOrder) startWords(line string) (err error) {
-	if !o.node() {
+	if !o.site.OwnStart() {
 		if line != "" {
 			return agent.Refusal("invalid")
 		}

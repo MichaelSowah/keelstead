@@ -259,6 +259,11 @@ async function run(engine) {
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
       return console.log(name,'node passed')
     }
+    if (process.env.KS_ONLY === 'programs') {
+      await require('./programs.cjs')({p,base,report,check,sizes})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'programs passed')
+    }
     if (process.env.KS_ONLY === 'static') {
       await require('./static.cjs')({p,base,report,check,sizes})
       assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
@@ -1149,9 +1154,10 @@ async function run(engine) {
     // Every PHP version that Keelstead brings, and the sites that run on it.
     const phpRow = version => p.locator('tr').filter({hasText:'PHP '+version})
     await phpRow('8.6').waitFor()
-    assert.equal(await p.locator('.taskTable tbody tr').count(),5)
+    assert.equal(await p.locator('.taskTable tbody tr').count(),8)
     for (const version of ['8.4','8.5','8.6']) assert.match(squash(await phpRow(version).innerText()),/Security fixes until December 2029/)
     for (const version of ['24','26']) assert.match(squash(await p.locator('tr').filter({hasText:'Node.js '+version}).innerText()),/Security fixes until April 2029.*Available/)
+    for (const version of ['3.13','3.14','3.15']) assert.match(squash(await p.locator('tr').filter({hasText:'Python '+version}).innerText()),/Security fixes until October 2030.*Available/)
     assert.equal(await p.getByText('Not connected yet').count(),0)
     await check('server-runtimes')
     // Storage & backups: measured disk, whole-server backups, schedule,
@@ -1256,7 +1262,7 @@ async function run(engine) {
     await p.locator('.records').getByText(version, { exact: true }).waitFor()
     assert.deepEqual(await tableRows(), [`Keelstead ${version} ${version.includes('-')?'Preview':'Stable'} Upgrade plan`])
     await p.locator('.records').getByRole('button', { name: 'Upgrade plan' }).click()
-    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+37\s+Queue\s+6/)
+    assert.match(await details(), /Dashboard upgrades are not connected yet\.\s+Inventory\s+38\s+Queue\s+6/)
     await check('server-updates')
     await click('Done')
     await click('Database servers', 'tab')
@@ -1400,6 +1406,7 @@ async function run(engine) {
     await require('./disk.cjs')({p,base,site,report,check,sizes,dialog,signIn})
     await require('./ci.cjs')({p,base,site,report,check,sizes})
     await require('./node.cjs')({p,base,report,check,sizes})
+    await require('./programs.cjs')({p,base,report,check,sizes})
     await require('./static.cjs')({p,base,report,check,sizes})
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
@@ -1420,8 +1427,7 @@ async function run(engine) {
       assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
       assert.equal(cards.filter(c=>c.selected).length,1)
       assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
-      assert(await card('Python').isDisabled())
-      assert.match(await card('Python').innerText(),/Not connected yet/)
+      assert.equal(await picker.getByText('Not connected yet').count(),0)
       assert.equal(await card('WordPress').count(),0)
     })
     const domain = dialog().getByLabel('Domain',{exact:true})
@@ -1452,7 +1458,7 @@ async function run(engine) {
     await click('Back')
     await domain.fill('fresh.test')
     await p.setViewportSize({width:1366,height:886})
-    for(const choice of ['Go','PHP','Docker','Static','Reverse proxy','Node.js']) {
+    for(const choice of ['Go','PHP','Docker','Static','Python','Reverse proxy','Node.js']) {
       await click('Change type')
       if(choice==='Go') assert.equal(await card('Docker').getAttribute('aria-pressed'),'true')
       await card(choice).click()

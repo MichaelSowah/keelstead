@@ -35,10 +35,23 @@ func (s Spec) FileRules() (FileRules, bool) {
 	case "node":
 		// A repository has the source and not the finished build.
 		return FileRules{Start: true, Origins: []string{"zip", "ci"}}, true
+	case "go":
+		// Nor is Go built on the server.
+		return FileRules{Start: true, Origins: []string{"zip", "ci"}}, true
+	case "python":
+		// What somebody writes is what runs. Only its packages are missing.
+		return FileRules{Start: true, Origins: []string{"zip", "github", "ci"}}, true
 	case "static":
 		return FileRules{Public: true, Origins: []string{"zip", "github", "ci"}}, true
 	}
 	return FileRules{}, false
+}
+
+// OwnStart reports a type whose versions from files have a start command of their
+// own. Their program answers visitors itself, so no folder of them is served.
+func (s Spec) OwnStart() bool {
+	rules, _ := s.FileRules()
+	return rules.Start
 }
 
 // TakesCI reports a site with versions that CI can send. A proxy has none.
@@ -51,7 +64,19 @@ func (s Spec) Reserves(c Candidate, name string) bool {
 	if s.Type == "php" && c.Folder == "" || s.Type != "php" && !c.FromFiles() {
 		return false
 	}
+	if s.Type == "go" || s.Type == "python" {
+		return slices.Contains(ownAddress(s.Type), name) || c.sets(name)
+	}
 	return c.Reserves(name)
+}
+
+// ownAddress are the variables that tell a program of Go or Python where it has
+// to answer. The usual server uvicorn has names of its own.
+func ownAddress(kind string) []string {
+	if kind == "python" {
+		return []string{"PORT", "HOST", "UVICORN_HOST", "UVICORN_PORT"}
+	}
+	return []string{"PORT", "HOST"}
 }
 
 // StartError is a refusal code for a start command.
@@ -71,17 +96,17 @@ const (
 func (e StartError) Error() string {
 	switch e {
 	case StartShell:
-		return "write the program itself, for example node dist/main.js; Keelstead starts it without a shell"
+		return "write the program itself, for example node dist/main.js, gunicorn shop.wsgi or ./api; Keelstead starts it without a shell"
 	case StartPackage:
-		return "npm, npx, yarn and pnpm are not on the server; write the command behind the script, for example node dist/main.js"
+		return "npm, npx, yarn, pnpm, uv, poetry and pip are not on the server; write the command behind them, for example node dist/main.js or uvicorn main:app"
 	case StartAddress:
 		return "write a file that Node.js loads first as a plain path, for example --import=./instrument.mjs; addresses such as file: or data: are not possible"
 	case StartMissing:
 		return "the start command names a file that is not in the build"
 	case StartRequired:
-		return "a Node.js site from files needs a start command, for example node server.js"
+		return "a site from files of this type needs a start command, for example node server.js, gunicorn shop.wsgi or ./api"
 	}
-	return "write the start command in one line, for example node server.js"
+	return "write the start command in one line, for example node server.js, gunicorn shop.wsgi or ./api"
 }
 
 func startCode(code string) bool {
@@ -112,7 +137,10 @@ func validStart(words []string) error {
 	switch path.Base(words[0]) {
 	case "sh", "bash", "rbash", "dash", "ash", "zsh", "ksh", "busybox", "env":
 		return StartShell
-	case "npm", "npx", "yarn", "yarnpkg", "pnpm", "pnpx", "corepack":
+	case "npm", "npx", "yarn", "yarnpkg", "pnpm", "pnpx", "corepack", "uv", "uvx", "poetry", "pipenv", "pdm", "hatch", "pip", "pip3":
+		return StartPackage
+	}
+	if isPython(words[0]) && len(words) > 2 && words[1] == "-m" && slices.Contains([]string{"uv", "poetry", "pipenv", "pdm", "hatch", "pip"}, words[2]) {
 		return StartPackage
 	}
 	if isNode(words[0]) {
@@ -301,6 +329,9 @@ type Loaded struct {
 	// its package.json.
 	Module   bool
 	Optional bool
+	// Dotted is a module of Python, such as shop.wsgi. Its Path is shop/wsgi,
+	// without an ending. Folder says that a server looks for modules in it.
+	Dotted, Folder bool
 }
 
 // StartFiles lists what a start command loads by name, the program itself last.
@@ -325,9 +356,13 @@ func StartFiles(words []string, dir string) (list []Loaded, err error) {
 		return nil, FoldersUnclear
 	}
 	if at := words[0]; strings.Contains(at, "/") && (!path.IsAbs(at) || strings.HasPrefix(path.Clean(at), ProjectFolder+"/")) {
-		if err = add(Loaded{Name: at}); err != nil || !isNode(at) {
+		if err = add(Loaded{Name: at}); err != nil || !isNode(at) && !isPython(at) && !isPythonServer(at) {
 			return list, err
 		}
+	}
+	if isPython(words[0]) || isPythonServer(words[0]) {
+		more, err := pythonFiles(words, dir)
+		return append(list, more...), err
 	}
 	if !isNode(words[0]) {
 		return nil, FoldersUnclear
@@ -392,7 +427,7 @@ func ValidStartFolders(list []Folder, words []string, dir string) error {
 	}
 	for _, f := range list {
 		name := strings.ToLower(f.Path)
-		if slices.Contains(strings.Split(name, "/"), "node_modules") {
+		if slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool { return part == "node_modules" || part == PackagesFolder }) {
 			return FoldersModules
 		}
 		for _, file := range files {
@@ -469,6 +504,33 @@ func NodeMemory(limit int64) string {
 // answers only inside its own container without the last one.
 func NodeAddition(port int) Addition {
 	return Addition{Values: []string{fmt.Sprintf("PORT=%d", port), "HOST=0.0.0.0", "HOSTNAME=0.0.0.0"}}
+}
+
+// StartAddition is the same for each type of site with a start command.
+func (s Spec) StartAddition() Addition {
+	at := fmt.Sprint(s.Port)
+	switch s.Type {
+	case "go":
+		return Addition{Values: []string{"PORT=" + at, "HOST=0.0.0.0"}}
+	case "python":
+		return Addition{Values: []string{"PORT=" + at, "HOST=0.0.0.0", "UVICORN_HOST=0.0.0.0", "UVICORN_PORT=" + at}}
+	}
+	return NodeAddition(s.Port)
+}
+
+// MemoryOption is what tells the program of a type how much memory its container
+// has, in MiB, as the name of a variable and its value. Python needs none.
+//
+// Go only ends short-lived data in time when it knows the limit. The rest is for
+// buffers of the system and of C.
+func (s Spec) MemoryOption(limit int64) (name, value string) {
+	switch s.Type {
+	case "node":
+		return "NODE_OPTIONS", NodeMemory(limit)
+	case "go":
+		return "GOMEMLIMIT", fmt.Sprintf("%dMiB", limit*90/100)
+	}
+	return "", ""
 }
 
 // optionWords splits NODE_OPTIONS as Node.js does: at spaces, with double quotes
@@ -566,6 +628,41 @@ func (c Candidate) TakesVariables(values []string) error {
 			if elsewhere(l.Path) && !((name == "NODE_COMPILE_CACHE" || name == "HOME") && inside(l.Path, "/tmp")) ||
 				slices.ContainsFunc(folders, func(f Folder) bool { return inside(strings.ToLower(l.Path), strings.ToLower(f.Path)) }) {
 				return fmt.Errorf("%w: %s", NodeSetting, name)
+			}
+		}
+	}
+	return nil
+}
+
+// LoadedByVariables does so for each type of site.
+func (s Spec) LoadedByVariables(c Candidate, name, value string) (list []Loaded) {
+	if s.Type != "go" && s.Type != "python" {
+		return c.LoadedByVariables(name, value)
+	}
+	switch name {
+	case "PATH", "GCONV_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "LD_AUDIT", "OPENSSL_CONF", "OPENSSL_MODULES", "OPENSSL_ENGINES":
+		return c.LoadedByVariables(name, value)
+	}
+	if s.Type != "python" {
+		return nil
+	}
+	return pythonLoads(name, value, c.WorkDir())
+}
+
+// TakesVariables does so for each type of site.
+func (s Spec) TakesVariables(c Candidate, values []string) error {
+	if s.Type != "go" && s.Type != "python" || c.Tree.Start == "" {
+		return c.TakesVariables(values)
+	}
+	folders, err := c.WritableFolders()
+	if err != nil {
+		return err
+	}
+	for _, v := range values {
+		name, value, _ := strings.Cut(v, "=")
+		for _, l := range s.LoadedByVariables(c, name, value) {
+			if elsewhere(l.Path) || slices.ContainsFunc(folders, func(f Folder) bool { return inside(strings.ToLower(l.Path), strings.ToLower(f.Path)) }) {
+				return fmt.Errorf("%w: %s", ProgramSetting, name)
 			}
 		}
 	}

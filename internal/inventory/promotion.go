@@ -56,6 +56,14 @@ func (s *Store) BeginPromotion(prod site.Site, target site.Candidate, p Promotio
 	if r.Tree.Files != stage.Active.Tree.Files {
 		return site.Candidate{}, errors.New("untested files")
 	}
+	if prod.Type == "python" {
+		// The packages of these files are those of staging.
+		groups, err := s.PackageGroups(stage.ID)
+		if err != nil {
+			return site.Candidate{}, err
+		}
+		r.Groups = append([]string{}, groups...)
+	}
 	return s.beginCandidate(prod, r, prod.Revision, "", "", "", &p)
 }
 

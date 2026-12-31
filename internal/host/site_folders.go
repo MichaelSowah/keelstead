@@ -371,7 +371,7 @@ func (m SiteManager) ManagementFolders(ctx context.Context, id string) (out mana
 				return e
 			}
 			out.Reason, e = string(code), nil
-			if code == site.FilesUpgrade || code == site.NodeUpgrade {
+			if code.Upgrade() {
 				out.Upgrade, e = db.NextStep()
 			}
 			return e

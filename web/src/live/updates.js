@@ -8,6 +8,7 @@ import { finished } from '../backups'
 import { readSources } from '../deployments'
 import { pending } from '../presentation'
 import { removedVersions } from '../files'
+import { selectedProgram } from '../../dashboard/programs.js'
 import { publicFolder, removingVersions } from '../../dashboard/staticSite.js'
 import { imageProblem, setupProblem, setupUpgrade, setupView } from '../setup'
 import { imageLookup } from './image.js'
@@ -346,14 +347,15 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
     plan.removes = { digest, rows: rows.map((r) => plan.a.releases.find((v) => v.rev === r.rev) || r) }
     return true
   }
-  // Try in staging, for an image or a build of Node.js. It sends nothing: the
+  // Try in staging, for an image or files with a start command. It sends nothing: the
   // review of the staging copy does. Other files come with their own check.
   async function stage() {
     const plan = flow.plan
     if (!plan || flow.busy) return
     if (plan.project) {
       if (!plan.project.result || plan.project.stale() && !await fits(plan)) return
-      const { id, commit, file, version } = plan.project.result, chosen = still(plan)
+      const { id, commit, file, startCommand } = plan.project.result, chosen = still(plan)
+      const { version } = plan.a.type === 1 ? selectedProgram(startCommand, plan.project.result) || {} : plan.project.result
       if (plan.a.type === 2 && !chosen) return
       return s.projects.tryInStaging(plan.a, { prepared: id, commit, file, version, type: plan.a.type, ...chosen }, plan.serving)
     }

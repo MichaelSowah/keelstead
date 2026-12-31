@@ -204,7 +204,7 @@ const serviceLabels = {
   api: ['Keelstead API', 'Management'],
   network: ['Network isolation', 'Container firewall']
 }
-const runtimeNames = { php: 'PHP', go: 'Go', node: 'Node.js' }
+const runtimeNames = { php: 'PHP', go: 'Go', node: 'Node.js', python: 'Python' }
 function megabytes(n) {
   if (n === null) return '—'
   return n < 2 ** 30 ? Math.max(1, Math.round(n / 2 ** 20)) + ' MB' : (n / 2 ** 30).toFixed(2) + ' GB'

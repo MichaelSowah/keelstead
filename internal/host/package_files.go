@@ -45,7 +45,11 @@ func (l layout) packageLock() string   { return filepath.Join(l.data, "packages.
 func (l layout) packageMemory() string { return filepath.Join(l.run, "packages") }
 func (l layout) packageHome() string   { return filepath.Join(filepath.Dir(l.sites), "packages") }
 func (l layout) packageWork() string   { return filepath.Join(l.packageHome(), "work") }
-func (l layout) packageImage() string  { return filepath.Join(l.packageHome(), "work.img") }
+
+// packageProgram holds a program that the kernel has to start. It does not do so
+// from the folder in memory.
+func (l layout) packageProgram() string { return filepath.Join(l.packageHome(), "program") }
+func (l layout) packageImage() string   { return filepath.Join(l.packageHome(), "work.img") }
 
 func closedFolder(dir string) error {
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -115,6 +119,11 @@ func (l layout) unmountWork(ctx context.Context) error {
 }
 
 func (l layout) makeWork(ctx context.Context, t packageTools) error {
+	return l.makeWorkFor(ctx, t, "vendor")
+}
+
+// makeWorkFor makes the work folder with an empty folder for the packages.
+func (l layout) makeWorkFor(ctx context.Context, t packageTools, result string) error {
 	if err := closedFolder(l.packageHome()); err != nil {
 		return err
 	}
@@ -132,27 +141,27 @@ func (l layout) makeWork(ctx context.Context, t packageTools) error {
 	if err = t.mount(ctx, l.packageImage(), work); err != nil {
 		return err
 	}
-	// Only the folder vendor of the project belongs to the container.
+	// Only the folder for the packages belongs to the container.
 	app, cache := filepath.Join(work, "app"), filepath.Join(work, "cache")
 	if err = errors.Join(os.Mkdir(app, 0755), os.Chmod(app, 0755), os.Mkdir(cache, 0700)); err != nil {
 		return err
 	}
-	return errors.Join(os.Lchown(cache, siteUser, siteGroup), l.emptyVendor())
+	return errors.Join(os.Lchown(cache, siteUser, siteGroup), l.emptyResult(result))
 }
 
 // vendorKeeper makes sure that vendor is never empty. After a failure Composer
 // removes empty folders, cannot remove this one, and would hide the cause.
 const vendorKeeper = ".keelstead"
 
-func (l layout) emptyVendor() error {
-	vendor := filepath.Join(l.packageWork(), "app", "vendor")
-	return errors.Join(os.RemoveAll(vendor), os.Mkdir(vendor, 0755), os.Chmod(vendor, 0755), os.Lchown(vendor, siteUser, siteGroup), os.WriteFile(filepath.Join(vendor, vendorKeeper), nil, 0600))
+func (l layout) emptyResult(name string) error {
+	dir := filepath.Join(l.packageWork(), "app", name)
+	return errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0755), os.Chmod(dir, 0755), os.Lchown(dir, siteUser, siteGroup), os.WriteFile(filepath.Join(dir, vendorKeeper), nil, 0600))
 }
 
 // clearPackages removes everything of a run. The file of the work folder goes
 // last, and only if all else is gone: it tells sweepPackages that there is work.
 func (l layout) clearPackages(ctx context.Context, t packageTools, docker packageEngine, server string) error {
-	err := errors.Join(docker.SweepPackages(ctx, server), os.RemoveAll(l.packageMemory()))
+	err := errors.Join(docker.SweepPackages(ctx, server), os.RemoveAll(l.packageMemory()), os.RemoveAll(l.packageProgram()))
 	if e := closePackages(ctx, t.nft); e != nil && t.ready(ctx, t.nft) == nil {
 		err = errors.Join(err, e)
 	}
@@ -215,6 +224,10 @@ func (m SiteManager) sweepPackagesAtStart(ctx context.Context) {
 // composerProgram reads the Composer of this server, if it is the one that
 // belongs to this release and only root can change it.
 func composerProgram(file string) ([]byte, error) {
+	return bundledProgram(file, programMaximum, composer.Program.SHA256, "Composer "+composer.Program.Version)
+}
+
+func bundledProgram(file string, limit int64, sum, name string) ([]byte, error) {
 	f, err := inspect.Open(file)
 	if err != nil {
 		return nil, err
@@ -227,14 +240,24 @@ func composerProgram(file string) ([]byte, error) {
 	if !i.Mode().IsRegular() || i.Mode().Perm()&0022 != 0 || int(i.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
 		return nil, fmt.Errorf("unexpected owner, type or permissions at %s", file)
 	}
-	data, err := inspect.ReadFile(f, programMaximum)
-	if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != composer.Program.SHA256 {
-		err = fmt.Errorf("%s is not Composer %s", file, composer.Program.Version)
+	data, err := inspect.ReadFile(f, limit)
+	if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != sum {
+		err = fmt.Errorf("%s is not %s", file, name)
 	}
 	return data, err
 }
 
 const programMissing = "the Composer program of this server is missing or was changed; install composer.phar of this Keelstead release again"
+
+// uvHealth looks at the program alone. Its network rules are those of Composer,
+// see composerHealth.
+func uvHealth(file string) Check {
+	_, err := pythonProgram(file)
+	if err != nil {
+		err = fmt.Errorf("%w; %s: %v", ErrPackageWarning, pythonMissing, err)
+	}
+	return Check{"uv for Python projects", err}
+}
 
 func composerHealth() Check {
 	_, err := composerProgram(programPath)
@@ -264,6 +287,10 @@ func (l layout) verifiedProgram(file string) error {
 // walkTree reads a folder that somebody else has written. It follows no link and
 // opens no special file. Each file is open while each looks at it.
 func walkTree(ctx context.Context, dir *os.File, at string, each func(tree.Entry, *os.File) error) error {
+	return walkWith(ctx, inspect.Child, dir, at, each)
+}
+
+func walkWith(ctx context.Context, open func(*os.File, string) (*os.File, error), dir *os.File, at string, each func(tree.Entry, *os.File) error) error {
 	// It may have been read before.
 	if _, err := dir.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -281,14 +308,14 @@ func walkTree(ctx context.Context, dir *os.File, at string, each func(tree.Entry
 		if err = tree.ValidName(e.Path); err != nil {
 			return err
 		}
-		if err = walkEntry(ctx, dir, entry.Name(), e, each); err != nil {
+		if err = walkEntry(ctx, open, dir, entry.Name(), e, each); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func walkEntry(ctx context.Context, dir *os.File, name string, e tree.Entry, each func(tree.Entry, *os.File) error) error {
+func walkEntry(ctx context.Context, open func(*os.File, string) (*os.File, error), dir *os.File, name string, e tree.Entry, each func(tree.Entry, *os.File) error) error {
 	var st unix.Stat_t
 	if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -302,7 +329,7 @@ func walkEntry(ctx context.Context, dir *os.File, name string, e tree.Entry, eac
 		e.Kind, e.Target = tree.Link, string(target[:n])
 		return each(e, nil)
 	}
-	f, err := inspect.Child(dir, name)
+	f, err := open(dir, name)
 	if err != nil {
 		return fmt.Errorf("%q: %w", e.Path, err)
 	}
@@ -316,7 +343,7 @@ func walkEntry(ctx context.Context, dir *os.File, name string, e tree.Entry, eac
 		if err = each(e, nil); err != nil {
 			return err
 		}
-		return walkTree(ctx, f, e.Path, each)
+		return walkWith(ctx, open, f, e.Path, each)
 	}
 	e.Bytes, e.Executable = i.Size(), i.Mode()&0111 != 0
 	return each(e, f)
@@ -340,7 +367,7 @@ func (c *packageCopy) path(source *os.File, name string) error {
 		first, rest, more := strings.Cut(name, "/")
 		at = path.Join(at, first)
 		if !more {
-			err := walkEntry(c.ctx, dir, first, tree.Entry{Path: at}, c.put)
+			err := walkEntry(c.ctx, inspect.Child, dir, first, tree.Entry{Path: at}, c.put)
 			if errors.Is(err, os.ErrNotExist) {
 				err = &composer.Refusal{Code: composer.Failed, Reason: at + " is not in the project, but composer.lock needs it"}
 			}
@@ -367,7 +394,7 @@ func (c *packageCopy) rest(source *os.File) error {
 		if slices.Contains(notForComposer, e.Name()) {
 			continue
 		}
-		if err = walkEntry(c.ctx, source, e.Name(), tree.Entry{Path: e.Name()}, c.put); err != nil {
+		if err = walkEntry(c.ctx, inspect.Child, source, e.Name(), tree.Entry{Path: e.Name()}, c.put); err != nil {
 			return err
 		}
 	}
@@ -484,7 +511,7 @@ func readKept(dir string) (l keptList) {
 
 // useKept gives the run copies of the kept downloads that it may use. Each is
 // checked while it is copied. Without them Composer only takes longer.
-func (j *packageJob) useKept(ctx context.Context, inputs string) error {
+func (j *composerJob) useKept(ctx context.Context, inputs string) error {
 	files := filepath.Join(j.host.packageWork(), "cache", "files")
 	made := func(dir string) error {
 		if err := os.Mkdir(dir, 0700); err != nil {
@@ -549,7 +576,7 @@ func sums(k keptFile, all, one hash.Hash) bool {
 
 // keep saves the downloads of a run that was good to the end, for this site
 // alone. They replace those before.
-func (j *packageJob) keep(ctx context.Context, inputs string) error {
+func (j *composerJob) keep(ctx context.Context, inputs string) error {
 	files, err := inspect.Open(filepath.Join(j.host.packageWork(), "cache", "files"))
 	if err != nil {
 		return err

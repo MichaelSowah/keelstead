@@ -564,3 +564,22 @@ func TestPHP86(t *testing.T) {
 		}
 	}
 }
+
+// The program of a Go site can also be a link to another file of the project.
+func TestProgramRuntime(t *testing.T) {
+	dir := t.TempDir()
+	for name, err := range map[string]error{
+		"program": errors.Join(os.Mkdir(filepath.Join(dir, "bin"), 0755), os.WriteFile(filepath.Join(dir, "bin/api"), []byte("a program"), 0755)),
+		"links":   errors.Join(os.Symlink("bin/api", filepath.Join(dir, "api")), os.Symlink("bin", filepath.Join(dir, "now")), os.Symlink("/etc/hosts", filepath.Join(dir, "out")), os.Symlink("gone", filepath.Join(dir, "lost"))),
+	} {
+		if err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	for name, good := range map[string]bool{"./bin/api": true, "./api": true, "now/api": true, "/app/api": true, "./out": false, "./lost": false, "./bin": false, "./now": false, "/etc/hosts": false} {
+		c := container.InspectResponse{Path: name, Config: &container.Config{WorkingDir: "/app"}, HostConfig: &container.HostConfig{}, Mounts: []container.MountPoint{{Type: mount.TypeBind, Source: dir, Destination: "/app"}}}
+		if got, err := programRuntime(c); (err == nil) != good || good && got != site.OtherProgram {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+}

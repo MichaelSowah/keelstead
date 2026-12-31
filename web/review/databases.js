@@ -108,7 +108,7 @@ export function databaseActions(s, flow, job) {
             owner: input.owner,
             engine: input.engine === 'mysql' ? 'mysql-8.0' : 'postgresql-16',
             main: continuing ? database.main : !site.db.length,
-            php: site.php || site.type===5,
+            php: site.php || [5,6].includes(site.type) || !!(site.type===1 && site.project),
             applied: false
           })
           if (item.variables.some((key) => site.vars.some((v) => v.name === key)))

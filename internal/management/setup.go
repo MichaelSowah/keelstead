@@ -59,8 +59,11 @@ type Setup struct {
 	// an image: its record says which PHP image they need and where they are from.
 	Prepared string           `json:"preparedId,omitempty"`
 	Writable []WritableFolder `json:"writableFolders,omitempty"`
-	// Start is the start command of a Node.js site.
-	Start string `json:"startCommand,omitempty"`
+	// Start is the start command of a site that needs one. Python and Groups are
+	// what its files were checked with.
+	Start  string   `json:"startCommand,omitempty"`
+	Python string   `json:"pythonVersion,omitempty"`
+	Groups []string `json:"packageGroups,omitempty"`
 	// SPA is the choice for a static site, whose Folder is the one to publish.
 	SPA *bool `json:"spa,omitempty"`
 }
@@ -88,7 +91,7 @@ func (s Setup) Spec() site.Spec {
 
 // ConnectionNames are the variables that the new site gets with its database.
 func (s Setup) ConnectionNames(set map[string]site.Setting) []string {
-	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node"}.ConnectionNames(s.DatabaseEngine, set)
+	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node", GoClients: s.Type == "go" && s.Prepared != ""}.ConnectionNames(s.DatabaseEngine, set)
 }
 
 // Serving is where the application answers.
@@ -133,7 +136,11 @@ const FieldStart = "startCommand"
 
 // validStart asks for a start command exactly where a site needs one.
 func (s Setup) validStart() SetupError {
-	if s.Type != "node" || s.Prepared == "" {
+	files := s.Type == "python" && s.Prepared != ""
+	if (s.Python != "") != files || s.Python != "" && !PythonVersion(s.Python) || !files && s.Groups != nil || site.ValidGroups(s.Groups) != nil {
+		return badSetup
+	}
+	if !s.Spec().OwnStart() || s.Prepared == "" {
 		if s.Start != "" {
 			return badSetup
 		}
@@ -157,7 +164,7 @@ func startCode(err error) string {
 }
 
 func (s Setup) validFolders(root string) SetupError {
-	return foldersError(WritableFolders(s.Writable, root, s.Type == "node"))
+	return foldersError(WritableFolders(s.Writable, root, s.Spec().OwnStart()))
 }
 
 func foldersError(_ []site.Folder, err error) SetupError {
@@ -178,7 +185,7 @@ func (s Setup) Valid() SetupError {
 	}
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php" && s.Type != "node", s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type == "node" && s.Preset != "",
+	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
 		s.Spec().Validate() != nil, !s.validAddress(),
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
@@ -315,7 +322,7 @@ func (s Setup) values() SetupError {
 			return SetupError{Code: "setting_conflict", Variable: v.Name}
 		case site.Reserved(v.Name):
 			return SetupError{Code: "managed_setting", Variable: v.Name}
-		case s.Start != "" && (site.Candidate{Tree: site.Tree{Files: "new", Start: s.Start}}).Reserves(v.Name):
+		case s.Start != "" && s.startSets(v.Name):
 			return SetupError{Code: string(site.FilesSetting), Variable: v.Name}
 		case s.Folder != nil && *s.Folder != "" && site.ServerVariable(v.Name):
 			return SetupError{Code: string(site.FolderSetting), Variable: v.Name}
@@ -332,6 +339,16 @@ func (s Setup) values() SetupError {
 		return SetupError{Code: "encryption_key_invalid"}
 	}
 	return SetupError{}
+}
+
+// startSets reports a variable that belongs to a version with a start command.
+// Continue does not name the type, and the host asks again for that one.
+func (s Setup) startSets(name string) bool {
+	spec := s.Spec()
+	if spec.Type == "" {
+		spec.Type = "go" // Its names are those of all types.
+	}
+	return spec.Reserves(site.Candidate{Tree: site.Tree{Files: "new", Start: s.Start}}, name)
 }
 
 // encryptionKey accepts what Laravel accepts: 32 bytes, or 16 for AES-128.
@@ -453,7 +470,10 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 			s.Commands = &set
 		}
 	}
-	if !files && !take("image", "digest") || s.Type != "node" && !take("preset") || !take("type", "access", name, "port", "healthPath", "folder", "memoryMiB",
+	if s.Type == "python" && files && !take("pythonVersion", "packageGroups") {
+		return nil, badSetup
+	}
+	if !files && !take("image", "digest") || s.Type == "php" && !take("preset") || !take("type", "access", name, "port", "healthPath", "folder", "memoryMiB",
 		"database", "migrate", "workers", "scheduler", "dailyBackup") || len(f) != 0 || wire.Variables == nil {
 		return nil, badSetup
 	}

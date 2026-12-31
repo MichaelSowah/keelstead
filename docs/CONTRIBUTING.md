@@ -56,7 +56,13 @@ Before step 5 Keelstead has no PHP image. The list of PHP versions on the server
 
 The images in [packaging/node](../packaging/node/Dockerfile) run finished Node.js builds. They are the official ones without npm, npx, yarn and corepack, and with OpenSSL. `packaging/node/build.sh 26` builds and tests one on your computer. Publish them in the same way, with the workflow **Node.js images**. They go to `ghcr.io/keelstead/node`, four images for two versions on two processors. Check them with `KIND=node python3 packaging/php/images.py check published.json`. An entry also needs `ABI`, the number after *modules* in the output of the build.
 
-Keelstead uses the images that [images.go](../internal/engine/images.go) names. A version without an entry there is refused with `no_node_image`.
+### The Python images and the image for Go
+
+The images in [packaging/python](../packaging/python/Dockerfile) run Python projects. They are the official small ones without pip, with the client libraries of PostgreSQL and MySQL. `packaging/python/build.sh 3.14` builds and tests one. Publish them with the workflow **Python images** to `ghcr.io/keelstead/python`, six images for three versions on two processors, and check them with `KIND=python`.
+
+The image in [packaging/go](../packaging/go/Dockerfile) runs finished programs, whatever Go version made them. It is Debian with certificates and time zones. `packaging/go/build.sh` builds and tests it. Publish it with the workflow **Image for Go** to `ghcr.io/keelstead/go`, and check it with `KIND=go`. Its version is that of Debian.
+
+Keelstead uses the images that [images.go](../internal/engine/images.go) names. A version without an entry there is refused with `no_node_image`, `no_python_image` or `no_go_image`.
 
 ## Licensing contributions
 

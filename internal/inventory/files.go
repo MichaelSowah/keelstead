@@ -63,11 +63,8 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
-	if v < FilesSchemaVersion {
-		return site.FilesUpgrade
-	}
-	if c.Tree.Start != "" && v < NodeFilesSchemaVersion {
-		return tooOld(v, site.NodeUpgrade)
+	if err := filesNeed(v, item); err != nil {
+		return err
 	}
 	if r.Saved {
 		if err := checkSavedFiles(tx, item.ID, c.Tree); err != nil {
@@ -76,6 +73,11 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 	}
 	if err := firstFolders(tx, item.ID, c, r.LeaveOut); err != nil {
 		return err
+	}
+	if r.Groups != nil {
+		if err := saveGroups(tx, v, item.ID, r.Groups); err != nil {
+			return err
+		}
 	}
 	if err := change(tx, "INSERT INTO release_files(job_id,files,folders,commands,origin,revision,name) VALUES(?,?,?,?,?,?,?)",
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil {

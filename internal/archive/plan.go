@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
 )
 
@@ -82,7 +83,7 @@ func plan(all []entry, o Options) (Plan, error) {
 		}
 	}
 	kept = slices.DeleteFunc(kept, func(n named) bool {
-		out := leftOut(n.name, composer, o.Modules)
+		out := leftOut(n.name, composer, o)
 		if out != "" && !gone[out] {
 			gone[out] = true
 			p.LeftOut = append(p.LeftOut, out)
@@ -170,13 +171,15 @@ func inFolder(all []named, folder string) ([]named, error) {
 
 // leftOut returns what of this name stays behind: the entry itself or a folder
 // above it.
-func leftOut(name string, composer map[string]bool, modules bool) string {
+func leftOut(name string, composer map[string]bool, o Options) string {
 	at := 0
+	packages := strings.HasPrefix(name, site.PackagesFolder+"/")
 	for part := range strings.SplitSeq(name, "/") {
 		end := at + len(part)
 		whole, small := name[:end], strings.ToLower(part)
 		switch {
-		case small == ".git", small == "node_modules" && !modules:
+		case small == ".git", small == "node_modules" && !o.Modules,
+			o.Environments && !packages && (small == ".venv" || small == "venv" || small == "__pycache__"):
 			return whole
 		case end == len(name) && secretName(whole, small, composer):
 			return whole

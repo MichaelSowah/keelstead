@@ -434,3 +434,19 @@ test('a static site shows its output folder in every form of the workflow', asyn
 test('only a proxy has no CI', async (t) => {
   assert.equal((await openConsole(t, { more: { type: 4, container: false } })).m.reason, 'proxy')
 })
+
+// The two lines of a Go workflow that the page can try: the package with
+// func main, and the other files, of which there can be none.
+const goFlow = "env:\n  APP_DIR: '.'\n  # The package.\n  MAIN_PACKAGE: './cmd/api'\n  PROGRAM: 'api'\n  PACK: |\n    \n\njobs: MAIN_PACKAGE: 'x'\n"
+test('the package and the other files of a Go workflow change only their own lines', async (t) => {
+  const { m } = await openConsole(t, { more: { type: 1 }, page: access({ kind: 'files', mainPackage: './cmd/api', pack: [], workflow: goFlow, repository: { ...form, workflow: goFlow } }) })
+  assert.deepEqual([m.mainPackage, m.python], ['./cmd/api', false])
+  for (const shown of [m, m.repository]) {
+    assert.equal(shown.previewWorkflow([], './cmd/api'), goFlow)
+    assert.equal(shown.previewWorkflow(['templates', 'a $& b'], './cmd/$1'), goFlow.replace("'./cmd/api'", () => "'./cmd/$1'").replace('PACK: |\n    \n', () => 'PACK: |\n    templates\n    a $& b\n'))
+  }
+})
+test('a Python site from files has a workflow without a list', async (t) => {
+  const { m } = await openConsole(t, { more: { type: 6 }, page: access({ kind: 'files', workflow: 'name: x\n', repository: { ...form, workflow: 'name: x\n' } }) })
+  assert.deepEqual([m.python, m.mainPackage, m.pack, m.previewWorkflow], [true, undefined, undefined, undefined])
+})

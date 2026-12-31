@@ -563,7 +563,7 @@ func (h demoHost) ManagementStorage(context.Context) (management.DiskUsage, erro
 func (h demoHost) ManagementServices(context.Context) (management.ServiceList, error) {
 	mb := func(n int64) *int64 { n <<= 20; return &n }
 	return management.ServiceList{
-		PHPVersions: labImages(), NodeVersions: labNodes(),
+		PHPVersions: labImages(), NodeVersions: labNodes(), PythonVersions: labPythons(),
 		Services: []management.Service{
 			{Name: "caddy", Version: "2.10.2", MemoryBytes: mb(96), State: "running"},
 			{Name: "postgresql", Version: "16.11", MemoryBytes: mb(622), State: "running"},
@@ -579,7 +579,7 @@ func (h demoHost) ManagementServices(context.Context) (management.ServiceList, e
 		},
 		Runtimes: []management.RuntimeUse{
 			{Runtime: "php", Version: "8.5", Template: true}, {Runtime: "php", Version: "8.4", Sites: 2, Template: true},
-			{Runtime: "go", Version: "1.26", Sites: 1}, {Runtime: "node", Version: "26", Template: true}, {Runtime: "node", Version: "24", Template: true},
+			{Runtime: "go", Version: "1.26", Sites: 1}, {Runtime: "node", Version: "26", Template: true}, {Runtime: "node", Version: "24", Template: true}, {Runtime: "python", Version: "3.14", Template: true},
 		},
 	}, nil
 }
@@ -622,7 +622,7 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 	return out, before, site.ErrMissing
 }
 func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 37, Recovery: "confirmed"}, nil
+	return management.ServerSettings{InventorySchema: 38, Recovery: "confirmed", Arch: "arm64"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -795,7 +795,7 @@ var logins = struct {
 	rows []management.SavedCredential
 }{rows: []management.SavedCredential{}}
 
-func (h demoHost) InventorySchema(context.Context) (int, error) { return 37, nil }
+func (h demoHost) InventorySchema(context.Context) (int, error) { return 38, nil }
 func (h demoHost) ManagementCredentials(context.Context) (management.CredentialList, error) {
 	logins.Lock()
 	defer logins.Unlock()

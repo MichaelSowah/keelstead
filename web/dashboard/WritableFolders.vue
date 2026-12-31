@@ -4,11 +4,12 @@ import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 import { submitted } from './access.js'
-import { fileSize, folderErrors, folderProblem } from './project.js'
+import { fileSize, folderErrors, folderProblem, folderRefusal } from './project.js'
 const props = defineProps({
   modelValue: Array,
   root: String,
-  start: String,
+  type: Number,
+  start: [String, Array],
   known: Object,
   settings: Boolean,
   model: Object,
@@ -18,7 +19,13 @@ const emit = defineEmits(['update:modelValue', 'save', 'deleteData', 'close'])
 const editing = ref(null),
   removing = ref(null)
 const rows = computed(() => editing.value || props.modelValue || [])
-const invalid = computed(() => rows.value.some((r) => folderProblem(r, rows.value, props.root, props.known, props.start)))
+const showPhpExamples = computed(() => ![1,6].includes(props.type))
+const problem = r => folderProblem(r, rows.value, props.root, props.known, props.start, props.type)
+const error = computed(() => {
+  const code = props.model?.error
+  return folderErrors[code] || folderRefusal(code, props.type) || code
+})
+const invalid = computed(() => rows.value.some(problem))
 function set(value) {
   if (props.settings) editing.value = value
   else emit('update:modelValue', value)
@@ -88,11 +95,11 @@ watch(
                     :aria-label="'Folder ' + (i + 1)"
                     class="taskInput"
                     :value="r.path"
-                    placeholder="storage"
+                    :placeholder="type===6?'media':'storage'"
                     @input="change(i, { path: $event.target.value })"
                   /><code v-else>{{ r.path }}</code>
-                  <p v-if="r.path && folderProblem(r, rows, root, known, start)" class="red" role="alert">
-                    {{ folderErrors[folderProblem(r, rows, root, known, start)] }}
+                  <p v-if="r.path && problem(r)" class="red" role="alert">
+                    {{ folderErrors[problem(r)] }}
                   </p>
                 </td>
                 <td data-label="Kind">
@@ -123,7 +130,7 @@ watch(
               <tr>
                 <td colspan="4">
                   <template v-if="r.kind === 'kept'">
-                    <small>Stays the same for all versions. In backups. Example: storage</small>
+                    <small>Stays the same for all versions. In backups.<template v-if="showPhpExamples"> Example: storage</template><template v-else-if="type===6"> Example: media</template></small>
                     <label class="taskField" v-if="editing || !settings"
                       >Leave out of backups<input
                         class="taskInput"
@@ -141,12 +148,11 @@ watch(
                     <small v-else-if="r.leaveOut?.length"
                       >Leave out of backups · {{ r.leaveOut.join(', ') }}</small
                     >
-                    <p v-if="r.public || root === '.' || r.path.startsWith(root + '/')" class="banner">
+                    <p v-if="showPhpExamples && (r.public || root === '.' || r.path.startsWith(root + '/'))" class="banner">
                       Visitors can see these files. PHP files in it never run.
                     </p> </template
                   ><small v-else
-                    >Starts fresh with each version and each change of variables. Not in backups. Example:
-                    bootstrap/cache</small
+                    >Starts fresh with each version and each change of variables. Not in backups.<template v-if="showPhpExamples"> Example: bootstrap/cache</template><template v-else-if="type===6"> Example: staticfiles</template></small
                   >
                 </td>
               </tr>
@@ -174,7 +180,7 @@ watch(
           ><UButton variant="link" class="btn" :disabled="model.busy" @click="close">Cancel</UButton>
         </div>
         <p v-if="model.error && !removing" role="alert" class="red">
-          {{ folderErrors[model.error] || model.error }}
+          {{ error }}
         </p>
         <p v-if="model.done && !removing && !editing" role="status">{{ model.done }}</p>
         <div v-for="r in model.unused" class="taskRow taskGap">
@@ -194,7 +200,7 @@ watch(
           submit="Delete data"
           :busy="model.busy"
           :disabled="!!model.locked" :done="model.done"
-          :error="folderErrors[model.error] || model.error"
+          :error="error"
           @close="close"
           @submit="remove"
         >

@@ -82,7 +82,6 @@ type Project struct {
 var (
 	packageName = regexp.MustCompile(`^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$`)
 	address     = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^/@?#\s]*@)?(\[[0-9A-Fa-f:.]*\]|[^/:?#\s\[\]]*)(?::([0-9]*))?(?:[/?#]|$)`)
-	hostName    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	sha1Sum     = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// events are all that Composer 2.11.4 dispatches when it checks or installs.
 	// Those of plugins count too: a project can put scripts on them.
@@ -91,9 +90,6 @@ var (
 		"pre-file-download", "pre-install-cmd", "pre-operations-exec", "pre-package-install", "pre-pool-create",
 	}
 )
-
-// ValidHost accepts a full name such as repo.example.com, and no address.
-func ValidHost(name string) bool { return len(name) <= 253 && hostName.MatchString(name) }
 
 type object map[string]json.RawMessage
 

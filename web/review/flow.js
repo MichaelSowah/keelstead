@@ -1,3 +1,4 @@
+import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
 import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
 // upload a file, retain a secret value or navigate to an operator-entered URL.
@@ -12,6 +13,7 @@ import {runtimeError} from '../dashboard/runtime.js'
 import { sampleDatabase, applySaved } from './databases.js'
 import { reactive, watch } from 'vue'
 import {
+  namedDatabase,
   isLaravel,
   isWordPress,
   previewAddress,
@@ -46,13 +48,19 @@ function buildSite(f) {
     a.domains = [{ Domain: a.name, Issuer: '—', Expires: '—', Status: 'Private preview' }]
   }
   a.sourceKind = f.source
-  if([0,2,5].includes(f.type)&&f.source!=='image'){
-    a.initialSource={type:f.type,...(f.type===5?{startCommand:f.startCommand,pack:f.checked.pack}:{}),source:f.source,repository:f.repository,branch:f.branch,projectFolder:f.projectFolder}
+  if(f.type===1) a.programRuntime=true
+  if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
+    a.initialSource = {
+      type:f.type, source:f.source, repository:f.repository, branch:f.branch, projectFolder:f.projectFolder,
+      ...(programFor(f.type) && {startCommand:f.startCommand, pack:f.checked.pack}),
+      ...(f.type===1 && {programs:f.checked.programs}),
+      ...(f.type===6 && {packageGroups:f.packageGroups, packageList:f.checked.packageList, modules:f.checked.modules, startFiles:f.checked.startFiles})
+    }
     a.initialFolders=f.folders
     a.initialCommit=f.checked?.commit
     a.initialFile=f.checked?.file
   }
-  a.version = a.releases[0].version = f.version
+  a.version = a.releases[0].version = f.type===1 && f.source==='files' ? selectedProgram(f.startCommand,f.checked)?.version || '' : f.version
   a.settings.Source = sourceName(f)
   a.repo.Repository = a.settings.Source
   a.repo.Branch = f.source === 'git' ? f.branch : '—'
@@ -82,15 +90,15 @@ function buildSite(f) {
     a.settings['Memory limit'] = f.memory + ' MB'
     if (f.database) {
       a.db.push(
-        sampleDatabase(([0,5].includes(f.type) && !isWordPress(f) && f.databaseName) || 'app_' + a.id, {
-          php: a.php || a.type===5,
-          engine: isWordPress(f) || ([0,5].includes(f.type) && f.databaseEngine === 'mysql') ? 'mysql-8.0' : 'postgresql-16'
+        sampleDatabase((namedDatabase(f) && !isWordPress(f) && f.databaseName) || 'app_' + a.id, {
+          php: namedDatabase(f),
+          engine: isWordPress(f) || (namedDatabase(f) && f.databaseEngine === 'mysql') ? 'mysql-8.0' : 'postgresql-16'
         })
       )
     }
     a.vars = [...suppliedNames(f), ...f.vars.map((v) => v.name)].map(secret)
-    if (f.type===5 && f.source==='files') for(const v of a.vars) {
-      if(['HOST','HOSTNAME','PORT'].includes(v.name)) v.managed=true
+    if (programFor(f.type) && f.source!=='image') for(const v of a.vars) {
+      if(reserved(f.type,v.name)) v.managed=true
     }
     if (isLaravel(f)) {
       if (f.keyMode === 'existing') a.vars.push(secret('APP_KEY'))
@@ -154,10 +162,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function choose(name, version) {
     const previous=flow.form.type
     if (!selectType(flow.form, name, version)) return show('new')
-    if(previous!==flow.form.type && (flow.form.type===5||previous===5)) {
+    if(previous!==flow.form.type && (programFor(flow.form.type)||programFor(previous))) {
       delete flow.form.commandSet
       delete flow.form.savedFileCommands
-      flow.form.memory=512
     }
     if(previous!==flow.form.type&&flow.project){
       flow.project.cancelUpload()
@@ -167,8 +174,8 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       delete flow.form.commandSet
       for(const key of ['customPreset','customVersion','customFolders','customCommands','customRoot'])flow.form[key]=false
     }
-    if([0,2,5].includes(flow.form.type)&&!flow.project){
-      Object.assign(flow.form,{version:flow.form.type===5?version||'26':flow.form.type===2?'Caddy':'8.5',repository:'',branch:'',projectFolder:'',folders:[]})
+    if([0,1,2,5,6].includes(flow.form.type)&&!flow.project){
+      Object.assign(flow.form,{version:programFor(flow.form.type)?flow.form.version:flow.form.type===2?'Caddy':'8.5',repository:'',branch:'',projectFolder:'',folders:[]})
       flow.project=preparation(s,flow.form)
     }
     flow.error = ''
@@ -184,7 +191,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
   function submit({password,prepared}={}) {
     if(password==='wrong')return flow.error='The password is not correct.'
     const f = flow.form
-    if([0,2,5].includes(f.type)&&f.source!=='image'){
+    if([0,1,2,5,6].includes(f.type)&&f.source!=='image'){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
     }
@@ -214,7 +221,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (f.source === 'files') steps.push(['Reading your files', f.file])
     if (f.source === 'image') steps.push(['Getting your image', f.image])
     if(f.type===2) steps.push(['Checking the public folder',f.root])
-    else if(f.type===5 && f.source==='files') steps.push(['Preparing the build',f.startCommand])
+    else if([1,5].includes(f.type) && f.source==='files') steps.push(['Preparing the build',f.startCommand])
     else if (['files', 'git'].includes(f.source)) steps.push(['Building your site', f.choice + ' · ' + f.version])
     if (a.db.length)
       steps.push([
@@ -297,7 +304,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       if(working)Object.assign(f,{source:'working',file:'Edited files'})
       else if(release?.file)f.source='files'
       else if(release?.commit)f.source='git'
-      if(a.type===5) flow.plan.approveStart=({password})=>{
+      if(programFor(a.type)) flow.plan.approveStart=({password})=>{
         if(!password || password==='wrong'){flow.plan.error='The password is not correct.';return false}
         return true
       }
@@ -315,7 +322,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
 
   function deploy({password,prepared}={}) {
     const p = flow.plan
-    if(p.a.type===5 && p.project && p.project.form.startCommand!==p.a.project.startCommand && !password)
+    if(programFor(p.a.type) && p.project && p.project.form.startCommand!==p.a.project.startCommand && !password)
       return p.error='Confirm your password to change the start command.'
     if(p.migrate&&p.a.retryMigration&&!password)return p.error='Confirm your password before retrying the migration.'
     if(password==='wrong')return p.error='The password is not correct.'
@@ -324,6 +331,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       const r=p.project.result
       if(!r)return p.error='Check the files first.'
       if(s.projects.stale||prepared!==r.id){s.projects.stale=false;p.project.result=null;p.project.error={code:'prepared_changed'};return}
+      if(p.a.type===1) p.version=selectedProgram(p.project.form.startCommand,r)?.version || ''
       p.title=r.file||r.commit.message
       p.source=r.file||p.project.form.repository
     }
@@ -434,7 +442,11 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
           a.staticConfig=staticVersion(r.project.form,r.project.result,a.staticConfig)
           for(const old of removingVersions(a.releases,a.staticConfig.digest)) old.kept=false
         }
-        if(a.type===5 && r.project) Object.assign(a.project,{startCommand:r.project.form.startCommand,pack:r.project.result.pack})
+        if(a.type===1 && r.project) a.project.programs=r.project.result.programs
+        if(a.type===6 && r.project) Object.assign(a.project,{
+          modules:r.project.result.modules, startFiles:r.project.result.startFiles, packageList:r.project.result.packageList
+        })
+        if(programFor(a.type) && r.project) Object.assign(a.project,{startCommand:r.project.form.startCommand,pack:r.project.result.pack})
         applyRuntime(a,r.serving)
         const edited=r.project?.form.source==='working'
         followWorking(a,()=>{if(edited)publishWorking(a)})
@@ -624,6 +636,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     show('visit', a.id)
   }
   const flow = reactive({
+    arch: 'arm64',
     driverMissing: false,
     mysqlMissing: false,
     get mysql() {

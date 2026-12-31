@@ -4,16 +4,12 @@
 package host
 
 import (
-	"archive/zip"
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -60,22 +56,6 @@ db.connect().then(() => db.query('SELECT count(*) FROM made')).then(() => db.end
 `
 )
 
-// zipOf packs a folder of this machine and more files.
-func zipOf(t *testing.T, dir string, more map[string]string) []byte {
-	t.Helper()
-	var b bytes.Buffer
-	w := zip.NewWriter(&b)
-	must(t, w.AddFS(os.DirFS(dir)))
-	for name, text := range more {
-		f, err := w.Create(name)
-		must(t, err)
-		_, err = io.WriteString(f, text)
-		must(t, err)
-	}
-	must(t, w.Close())
-	return b.Bytes()
-}
-
 // TestNodeDocker is opt-in and runs through scripts/acceptance/node/lab.sh in a
 // disposable guest: real Docker, a real PostgreSQL, our Node.js images, the
 // driver from npm and a real build of Next.js. Only Caddy, the registry and the
@@ -85,14 +65,7 @@ func TestNodeDocker(t *testing.T) {
 	if len(names) == 0 {
 		t.Skip("requires a disposable Docker guest")
 	}
-	docker := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("docker", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker %v: %s", args, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+	docker := dockerFor(t)
 	loaded := loadedDocker{images: map[string]string{}}
 	var images []engine.OwnImage
 	for i, name := range names {
@@ -103,49 +76,11 @@ func TestNodeDocker(t *testing.T) {
 		loaded.images[image] = id
 		images = append(images, engine.OwnImage{Node: facts[0], Version: facts[1], ABI: facts[2], Image: image})
 	}
-	x := &deployLab{sourceLab: newNodeCheckLab(t)}
-	x.tools = siteTools{}
-	x.connectFiles(t, &x.SiteManager)
+	x := newDockerLab(t, newNodeCheckLab(t), loaded)
 	x.tools.nodeImages = func() []engine.OwnImage { return images }
-	x.connect = func() (candidateEngine, error) {
-		d, err := engine.Local()
-		if err != nil {
-			return nil, err
-		}
-		return loadedDocker{d, loaded.images}, nil
-	}
-	check := func(id string, data []byte, in management.CheckInput) management.FileCheck {
-		t.Helper()
-		in.Source, in.Upload = "files", x.upload(t, data)
-		c := x.checked(t, id, in)
-		if c.State != "ready" {
-			t.Fatalf("%+v", c.Refusal)
-		}
-		return c
-	}
 	first := func(domain string, c func(id string) management.FileCheck, before func()) {
 		t.Helper()
-		x.domain = domain
-		_, err := x.Create(site.Spec{Domain: domain, Type: "node", Health: "/", Port: 3000})
-		must(t, err)
-		must(t, x.Authorize(domain, "ghcr.io/keelstead/node"))
-		must(t, x.SetMemory(domain, 512)) // As the form does.
-		before()
-		v, err := x.LaunchPrepared(t.Context(), domain, c(x.now().ID).ID, nil, 0)
-		must(t, err)
-		must(t, x.Activate(t.Context(), domain, v.ID, "local", 0))
-	}
-	get := func(address string) (int, string, error) {
-		r, err := http.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("http://127.0.0.1:%d%s", x.now().Active.Port, address), nil)
-		must(t, err)
-		r.Host = x.domain
-		res, err := http.DefaultClient.Do(r)
-		if err != nil {
-			return 0, "", err
-		}
-		defer res.Body.Close()
-		data, err := io.ReadAll(res.Body)
-		return res.StatusCode, string(data), err
+		x.begin(t, site.Spec{Domain: domain, Type: "node", Health: "/", Port: 3000}, "ghcr.io/keelstead/node", 512, c, before)
 	}
 	type answer struct {
 		Version, Node, User, First, Code, Cache, Kept, Prepared, Worker, Job, Port, Env string
@@ -155,7 +90,7 @@ func TestNodeDocker(t *testing.T) {
 	}
 	page := func(want string) (a answer) {
 		t.Helper()
-		_, text, err := get("/")
+		_, text, err := x.get(t, "/")
 		must(t, err)
 		if err := json.Unmarshal([]byte(text), &a); err != nil {
 			t.Fatal(err, text)
@@ -169,17 +104,6 @@ func TestNodeDocker(t *testing.T) {
 		}
 		return
 	}
-	within := func(limit time.Duration, what string, done func() bool) {
-		t.Helper()
-		begin := time.Now()
-		for !done() {
-			if time.Since(begin) > limit {
-				t.Fatal(what, "not after", limit)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Logf("%s after %v", what, time.Since(begin).Round(100*time.Millisecond))
-	}
 	modules := os.Getenv("KEELSTEAD_TEST_NODE_DRIVER") // A folder with node_modules/pg.
 	project := func(version string) []byte {
 		t.Helper()
@@ -189,7 +113,7 @@ func TestNodeDocker(t *testing.T) {
 
 	// The first version. Then the database has its table, made by a command.
 	first("api.test", func(id string) management.FileCheck {
-		return check(id, project("one"), management.CheckInput{Node: images[0].Node, Start: "node server.js", Writable: nextCache})
+		return x.ready(t, id, project("one"), management.CheckInput{Node: images[0].Node, Start: "node server.js", Writable: nextCache})
 	}, func() {
 		_, err := x.CreateDatabase(t.Context(), x.domain, site.DatabaseChoice{Name: "api"})
 		must(t, err)
@@ -199,7 +123,7 @@ func TestNodeDocker(t *testing.T) {
 	}
 	x.save(t, x.domain, site.CommandSet{Migration: &site.Command{Text: "node migrate.js", Limit: 1}, Files: []site.Command{{Text: "node prepare.js", Limit: 1}}})
 	applyDeployment(t, x.SiteManager, x.now(), management.SaveWorker, management.Selection{Group: "queue", Definition: management.OwnWorker, Command: "node worker.js", Replicas: 1, Drain: 5})
-	within(20*time.Second, "worker", func() bool { return page("one").Worker == "one" })
+	within(t, 20*time.Second, "worker", func() bool { return page("one").Worker == "one" })
 
 	// Somebody is connected during the next deployment, which changes the version
 	// of Node.js and the start command too.
@@ -228,7 +152,7 @@ func TestNodeDocker(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	begin := time.Now()
-	c := check(x.now().ID, project("two"), management.CheckInput{Node: images[len(images)-1].Node, Start: "node --enable-source-maps app/start.js"})
+	c := x.ready(t, x.now().ID, project("two"), management.CheckInput{Node: images[len(images)-1].Node, Start: "node --enable-source-maps app/start.js"})
 	if got, err := talk(); err != nil || got != "one hello" {
 		t.Fatal("the check ends connections", got, err)
 	}
@@ -243,7 +167,7 @@ func TestNodeDocker(t *testing.T) {
 	if a := page("two"); a.Node != images[len(images)-1].Version || !a.Made || a.Prepared != "production" || len(a.Args) != 1 || a.Args[0] != "--enable-source-maps" {
 		t.Fatalf("%+v", a)
 	}
-	within(20*time.Second, "worker of the new version", func() bool { return page("two").Worker == "two" })
+	within(t, 20*time.Second, "worker of the new version", func() bool { return page("two").Worker == "two" })
 
 	// A cron job has the Node.js, the database and the folders of the site.
 	applyDeployment(t, x.SiteManager, x.now(), management.SaveCron, cronForm("", "Nightly", "* * * * *", "node job.js"))
@@ -270,10 +194,10 @@ func TestNodeDocker(t *testing.T) {
 
 	// A program that uses too much memory ends alone, and starts again.
 	for _, address := range []string{"/heap", "/buffers"} {
-		if status, text, err := get(address); err == nil {
+		if status, text, err := x.get(t, address); err == nil {
 			t.Fatal(address, status, text)
 		}
-		within(40*time.Second, "back after "+address, func() bool { _, _, err := get("/"); return err == nil })
+		within(t, 40*time.Second, "back after "+address, func() bool { _, _, err := x.get(t, "/"); return err == nil })
 		page("two")
 	}
 	t.Log("restarts", docker("inspect", "--format", "{{.RestartCount}} {{.State.OOMKilled}}", x.now().Active.ContainerID))
@@ -299,7 +223,7 @@ func TestNodeDocker(t *testing.T) {
 
 	// A copy tries other files with another command, and production takes both.
 	x.staged(t)
-	c = check(x.now().ID, project("three"), management.CheckInput{Node: images[0].Node, Start: "node app/start.js"})
+	c = x.ready(t, x.now().ID, project("three"), management.CheckInput{Node: images[0].Node, Start: "node app/start.js"})
 	st := applyDeployment(t, x.SiteManager, x.stage(t), "stage-launch", management.Selection{Prepared: c.ID})
 	st = applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
 	if args := docker("inspect", "--format", "{{.Path}} {{join .Args \" \"}}", st.Active.ContainerID); args != "node app/start.js" {
@@ -312,7 +236,7 @@ func TestNodeDocker(t *testing.T) {
 	}
 
 	// A program that ends at once leaves the version online.
-	c = check(x.now().ID, zipOf(t, modules, map[string]string{"server.js": "process.exit(1)", ".next/BUILD_ID": "x"}), management.CheckInput{Start: "node server.js"})
+	c = x.ready(t, x.now().ID, zipOf(t, modules, map[string]string{"server.js": "process.exit(1)", ".next/BUILD_ID": "x"}), management.CheckInput{Start: "node server.js"})
 	online := x.now()
 	if out = x.update(t, management.Selection{Prepared: c.ID, Backup: true}); out.State != agent.Failed || x.now().Active != online.Active {
 		t.Fatal(out)
@@ -327,9 +251,9 @@ func TestNodeDocker(t *testing.T) {
 			t.Fatalf("%+v %+v", probe, probe.Refusal)
 		}
 		first("next"+i.Node+".test", func(id string) management.FileCheck {
-			return check(id, next, management.CheckInput{Node: i.Node, Start: probe.Detected.Start, Writable: probe.Detected.Writable})
+			return x.ready(t, id, next, management.CheckInput{Node: i.Node, Start: probe.Detected.Start, Writable: probe.Detected.Writable})
 		}, func() {})
-		if status, text, err := get("/"); err != nil || status != 200 || !strings.Contains(text, "<html") {
+		if status, text, err := x.get(t, "/"); err != nil || status != 200 || !strings.Contains(text, "<html") {
 			t.Fatal(status, text, err)
 		}
 		if log := docker("logs", x.now().Active.ContainerID); strings.Contains(log, "EROFS") || strings.Contains(log, "EACCES") {

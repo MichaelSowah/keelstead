@@ -4,6 +4,8 @@ Keelstead is a free, open-source, self-hosted platform for deploying, managing a
 
 Use Keelstead to rehearse a PHP upgrade. Clone a site into private staging, test a newer PHP version, promote the exact image that passed and roll back the code while keeping new orders and uploads. Go and Node.js services, static websites, prebuilt HTTP images and reverse proxies share the same release history and routing controls.
 
+**[v0.6.1 released and tagged](docs/milestones/v0.6.1.md#package-identity) · 31 December 2026.** Python and Go sites from files, without a Docker image. Send a Python project with Django, FastAPI or Flask as a ZIP or take it from GitHub, and Keelstead installs its packages in a locked container. Send a finished Go program as a ZIP, or let GitHub Actions build and deploy it. Both use databases, staging, cron jobs, workers and rollback as for PHP. Your server compiles nothing. Read the [upgrade guide](docs/UPGRADE-v0.6.1.md) first: the new inventory version is one-way.
+
 **[v0.5.2 released and tagged](docs/milestones/v0.5.2.md#package-identity) · 31 December 2026.** Static sites from finished files, single-page applications included. Send a ZIP, take the files from GitHub, or let GitHub Actions build and deploy them. Edit the files in a working copy, in the page or with SFTP, and publish them as a new version that you can roll back. Your server builds nothing. Read the [upgrade guide](docs/UPGRADE-v0.5.2.md) first: the new inventory version is one-way.
 
 **[v0.5.1 released and tagged](docs/milestones/v0.5.1.md#package-identity) · 31 December 2026.** Node.js sites from a finished build. Send a ZIP, or let GitHub Actions build and deploy it. Choose Node.js 24 or 26 and the start command, and use databases, staging, cron jobs, workers and rollback as for PHP. Your server builds nothing and never runs npm. Read the [upgrade guide](docs/UPGRADE-v0.5.1.md) first: the new inventory version is one-way.
@@ -154,6 +156,7 @@ Use [Static Website](docs/DEPLOYMENT.md#static-website) to publish a build direc
 | PHP | `php` | A prebuilt FrankenPHP image with verified PHP version, extensions, port and readiness path |
 | Go | `go` | A Go HTTP service compiled in CI and packaged in a container, with a configurable port and health check |
 | Static Website | `static` | HTML, CSS, JavaScript and assets served directly by Caddy from a versioned directory |
+| Python | `python` | A Django, FastAPI, Flask or other HTTP project on schema 38 |
 | Node.js | `node` | A digest-pinned HTTP service or server-rendered app on schema 26 |
 | Docker Image | `docker` | A prebuilt HTTP service image with a configured port and health check |
 | Reverse Proxy | `proxy` | A Caddy route to an existing upstream service |
@@ -199,6 +202,7 @@ Copyright © 2026 Michael Tawiah Sowah and Keelstead contributors. All rights re
 | Keelstead Core, API, CLI, Agent and Dashboard | [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`) |
 | Original documentation, including this README and the guides in `docs/` | [Creative Commons Attribution 4.0 International](LICENSE-DOCS) (`CC-BY-4.0`) |
 | [Composer](https://getcomposer.org), the unchanged file `composer.phar` in the release packages | [MIT](packaging/composer/LICENSE), © Nils Adermann, Jordi Boggiano. The libraries inside keep their own licenses. |
+| [uv](https://docs.astral.sh/uv/), the unchanged program `uv` in the release packages | [MIT](packaging/uv/LICENSE), © Astral Software Inc. and OpenAI, or Apache-2.0. The libraries inside keep their own licenses. |
 | Keelstead name, logo and official brand assets | All rights reserved. See the [trademark and branding policy](TRADEMARKS.md). |
 
 When sharing the documentation, credit Michael Tawiah Sowah and Keelstead contributors. See the [attribution example and contribution terms](docs/CONTRIBUTING.md#licensing-contributions).

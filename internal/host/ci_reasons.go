@@ -47,7 +47,7 @@ var ciSentences = map[CIReason]string{
 	CIBusy:           "Another change goes on, on this site or on the server. Nothing was changed. Run the workflow again later.",
 	CITooLarge:       "The project is too large. A site takes 100 MiB as a ZIP and 500 MiB unpacked, with 50,000 files.",
 	CIDiskFull:       "The disk of the server does not have enough room. Nothing was changed.",
-	CIVendorMissing:  "The project has a composer.json, but the folder vendor is missing or not complete. Run composer install before you send the files.",
+	CIVendorMissing:  "The packages of the project are missing or not complete: the folder vendor for PHP, or python_packages for Python. Install them before you send the files.",
 	CIArchiveRefused: "Keelstead cannot use this archive. The page Deployments shows the reason if the archive arrived complete.",
 	CICheckFailed:    "The check of the files failed. The page Deployments shows the reason.",
 	CINeedsOperator:  "Somebody has to look at this site in Keelstead before CI can deploy again. Nothing was changed.",
@@ -143,7 +143,9 @@ func ciCode(err error) CIReason {
 		// Somebody changed the project folder, the PHP version or the writable
 		// folders meanwhile. The files themselves are good.
 		return CIOldRevision
-	case "time_limit":
+	case "time_limit",
+		// What was sent is wrong, and other files can go online at once.
+		wrongPlatform, moduleMissing, noProgram, libcMissing, packagesMissing, string(site.StartMissing), string(site.StartShell):
 		return CICheckFailed
 	case "interrupted":
 		return CIInterrupted

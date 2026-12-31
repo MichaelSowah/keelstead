@@ -299,3 +299,86 @@ are UTC. Send operator passwords only with the action that needs them.
   one, and fm.working (text, changed, problem) that it has one.
   fm.startEditing(), fm.publishEdits() and fm.discardEdits() act on it.
   Publishing opens Deploy update with source 'working', which has no ZIP field.
+
+## Python · v0.6.1
+
+1. **Add site** uses type 6 and the shared project, database, commands and
+   access forms. Set flow.pythonReady when connected. Otherwise flow.pythonNote
+   explains why the choice is disabled, with “Not connected yet” as the fallback.
+   Sources are git, files or image. Files take version (default 3.14),
+   startCommand and packageGroups (comma-separated in the draft, an array
+   in the review). Setup passes
+   pythonVersion, startCommand and packageGroups only for files. The check
+   and create events use the existing check and prepared ID flow. PORT, HOST,
+   UVICORN_HOST and UVICORN_PORT are managed only for files.
+2. **Check files** uses the usual upload, cancel, stop and check events.
+   Results add framework, version, modules, startFiles and suggestions.
+   For installed packages return packageList and packages (count). When the
+   packages came with the files, return vendor=true and omit packageList.
+   Suggestions include version, startCommand, folders and pythonPath.
+   `suggestions.migration` is a string and `suggestions.fileCommands` is
+   a list of `{text, limit}`. If a check selects a version, return identity
+   from fileIdentity for that version. Changing the groups or version
+   requires a fresh check.
+   Notices are unpinned, allowed_hosts, debug and sqlite. Errors include
+   package_list_missing (optional command), wheel_missing and outside_pypi
+   (packages with name and optional alternative), python_required (version)
+   and module_missing. For wrong_platform return `packages: [{name, platform}]`.
+   Other refusals are no_python_image, python_upgrade and program_setting.
+   Pass type 6 to fileRefusal for Python start commands and writable_modules
+   (python_packages). Node.js keeps its node_modules message.
+3. **Settings, updates and Runtimes** use project.startCommand, ops.start
+   (reset and save with startCommand and password), newerImage, versionDialog,
+   ops.source and projects.pythonRuntimes (install and use) like Node.js or PHP.
+   If projects.pythonRuntimes is absent the Python controls stay disabled.
+   Keep project.modules (import names) and project.startFiles (relative script
+   paths) with the selected release for start command checks, including after
+   promotion or rollback. Build settings edits the repository under Settings.
+   In Deploy update, set `form.type` to 6 on `plan.project.form` and pass
+   `form.packageGroups` as a comma-separated string, as in Add site.
+   The result includes changedPackages as a count. A changed start command
+   needs confirmation.
+4. **CI** takes kind=files and python=true, plus workflow and workflowPath
+   for each key destination. The workflow packs python_packages. No pack
+   fields are sent. Key, command approval and download actions are unchanged.
+
+Review samples use the repository or ZIP name. Django is the default.
+Try fastapi315, flask313, debug-sqlite, unpinned, pylock, poetry, pipenv,
+compile, missing-start or outside-pypi. Upload vendor.zip for packages sent
+with the files or wrong-platform.zip for incompatible packages. These are
+simulated checks only.
+
+## Go · v0.6.1
+
+5. **Add site** uses type 1 and flow.goReady. While unavailable, show
+   flow.goNote or “Not connected yet”. The checked ZIP uses the
+   shared project and start command form. The server supplies flow.arch
+   (amd64 or arm64) for the commands. There is no version input. Files
+   submit preparedId and startCommand. PORT and HOST are managed for files
+   only. GOMEMLIMIT can be overridden. Image sites keep their database names.
+6. **Check files** receives programs with path, version, arch, mainPackage
+   and optional unsupported (the unsupported version series). Empty version
+   means the program was made with another language. Display — for its
+   version. Return suggestions.startCommand for one program. With several,
+   require a choice. ProgramStart emits
+   update:modelValue with the command. All program paths are protected from
+   writable folders. Errors include wrong_platform (program, platform, command),
+   program_missing and libc_missing (program). Other refusals are
+   no_go_image, go_upgrade and program_setting. Pass type 1 to fileRefusal
+   for Go examples.
+7. **Settings and updates** take project.programs, project.startCommand,
+   version and ops.start. ProgramRuntime emits reset and save with startCommand
+   and password. Version comes from the selected program. Deploy and staging
+   use the shared prepared result and review. Deploy update uses
+   `plan.project.form.type` (1) for files. Image sites always show the
+   disabled Runtime version row with “Set by the image”. Set programRuntime on new
+   image sites to show the two disabled rows. Existing image sites keep
+   their settings and CI views.
+8. **CI** for files takes mainPackage and previewWorkflow(paths, mainPackage)
+   on both destinations. Paths are the optional extra files, one per line.
+   Editing these fields changes only the displayed and downloadable workflow.
+   CI key and command events are unchanged.
+
+The review uses ARM64. A ZIP named multi.zip offers a choice. Try macos.zip,
+windows.zip, other-cpu.zip, empty.zip, libc.zip, rust.zip, old.zip or update.zip
+to exercise the other states. File contents stay on the computer.

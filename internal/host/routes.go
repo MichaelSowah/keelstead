@@ -393,7 +393,7 @@ func (m SiteManager) finishSwitch(ctx context.Context, db *inventory.Store, d ca
 	// On recovery a failed runtime check must prevent new process starts
 	// without leaving a committed switch blocking every other site.
 	var err error
-	if p.Step == "draining" && s.Type == "node" {
+	if p.Step == "draining" && s.SameRuntime() {
 		probe := s
 		probe.Candidate = s.Active
 		check, cancel := context.WithTimeout(ctx, 45*time.Second)

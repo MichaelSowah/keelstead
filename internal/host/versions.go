@@ -125,8 +125,8 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if err != nil {
 		return err
 	}
-	if err = c.TakesVariables(env.Values); err == nil {
-		err = m.variablesFit(*c, env.Values, writable)
+	if err = s.TakesVariables(*c, env.Values); err == nil {
+		err = m.variablesFit(s.Spec, *c, env.Values, writable)
 	}
 	if err != nil {
 		return err

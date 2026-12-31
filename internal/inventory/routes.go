@@ -87,8 +87,8 @@ func (s *Store) Deployment(item site.Site, revision int64) (site.Candidate, stri
 	if err = s.loadServing(item, &c); err != nil {
 		return c, "", err
 	}
-	if item.Type == "node" && !site.ValidNodeRuntime(c.Runtime) {
-		return c, "", errors.New("invalid Node.js deployment runtime")
+	if !item.ValidRuntime(c.Runtime) {
+		return c, "", errors.New("invalid deployment runtime of a " + item.Type + " site")
 	}
 	return c, mode, nil
 }

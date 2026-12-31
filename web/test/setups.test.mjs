@@ -34,7 +34,7 @@ function form() {
     vars: [{ name: 'MAIL_PASSWORD', value: 'typed-value' }] })
 }
 
-async function openConsole(t, { schema = 29, area = 'add-site' } = {}) {
+async function openConsole(t, { schema = 29, area = 'add-site', arch } = {}) {
   const f = form()
   const server = {
     jobs: {}, activity: [], sent: [], lookups: 0, image: { repository: 'ghcr.io/team/shop', digest, platform: 'linux/arm64', checkedAt: '2026-12-24T10:00:00Z' },
@@ -46,7 +46,7 @@ async function openConsole(t, { schema = 29, area = 'add-site' } = {}) {
     revision: 0, resultCode: 'pending', waitCode: 'none', scope: 'site', ...more }
   globalThis.fetch = async (url) => {
     const path = url.replace('/api/v1/', '')
-    const body = path === 'server/settings' ? { version: 'v0.4.1', inventorySchema: schema, queueSchema: 6, recovery: 'confirmed' }
+    const body = path === 'server/settings' ? { version: 'v0.4.1', inventorySchema: schema, queueSchema: 6, recovery: 'confirmed', arch }
       : path.startsWith('jobs/') ? server.jobs[path.slice(5)] : { items: server.activity }
     return new Response(JSON.stringify(body || { code: 'not_found' }), { status: body ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
   }
@@ -400,4 +400,33 @@ test('a static site is created from one folder of its files, without variables',
 test('static sites wait for their inventory', async (t) => {
   const x = await openConsole(t, { schema: 36 })
   assert.deepEqual([x.setup.nodeReady, x.setup.staticReady, x.setup.staticNote], [true, false, 'Run keelstead inventory upgrade --to=37 on the server to use this here.'])
+})
+
+test('Python and Go sites come with the same inventory, and the server names its processor', async (t) => {
+  const x = await openConsole(t, { schema: 38, arch: 'arm64' })
+  assert.deepEqual([x.setup.pythonReady, x.setup.goReady, x.setup.pythonNote, x.setup.arch], [true, true, '', 'arm64'])
+  const old = await openConsole(t, { schema: 37 })
+  assert.deepEqual([old.setup.staticReady, old.setup.pythonReady, old.setup.goReady], [true, false, false])
+  assert.equal(old.setup.goNote, 'Run keelstead inventory upgrade --to=38 on the server to use this here.')
+  assert.equal(old.setup.pythonNote, old.setup.goNote)
+})
+const names = ['DATABASE_URL', 'DB_URL', 'DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD']
+test('a Python and a Go site are created from their checked files', async (t) => {
+  for (const [kind, type, start, memory] of [['Python', 'python', 'gunicorn app:app', 512], ['Go', 'go', './api', 256]]) {
+    const x = await openConsole(t, { schema: 38 })
+    selectType(x.f, kind)
+    const prepared = uuid(6), { release, repository, ...plan } = x.server.plan
+    Object.assign(x.f, { source: 'files', file: 'api.zip', startCommand: start, customStart: true, folders: [], health: '/', vars: [], database: true })
+    x.server.plan = { ...plan, supplied: names, project: { id: prepared, startCommand: start }, writableFolders: [], startChange: { next: start } }
+    await x.setup.create(x.f, '', prepared)
+    assert.equal(x.setup.problem, '', kind)
+    const { body } = x.server.sent[0]
+    assert.deepEqual([body.type, body.preparedId, body.startCommand, body.memoryMiB], [type, prepared, start, memory])
+    for (const key of ['version', 'preset', 'image', 'digest', 'files', 'encryptionKey']) assert(!(key in body), key)
+    x.server.fail = () => new Failure(409, 'start_shell', 0, '', 'startCommand')
+    await x.setup.create(x.f, '', prepared)
+    assert.doesNotMatch(x.setup.problem, /Node\.js|npm/)
+    assert.match(x.setup.problem, /\.$/)
+    x.s.login = true
+  }
 })

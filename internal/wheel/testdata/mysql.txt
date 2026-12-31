@@ -1,0 +1,6 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because all versions of mysqlclient have no usable wheels and you require mysqlclient, we can conclude that your requirements are unsatisfiable.
+
+hint: Wheels are required for `mysqlclient` because building from source is disabled for all packages (i.e., with `--no-build`)
+exit 1

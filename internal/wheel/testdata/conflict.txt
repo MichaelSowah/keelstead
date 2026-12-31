@@ -1,0 +1,5 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+error: No solution found when resolving dependencies
+  cause: Because django==5.2 depends on asgiref>=3.8.1 and you require django==5.2, we can conclude that you require asgiref>=3.8.1.
+         And because you require asgiref==2.0, we can conclude that your requirements are unsatisfiable.
+exit 1

@@ -450,6 +450,16 @@ func TestNames(t *testing.T) {
 	l.must("groupadd", "-g", "70009", "ks-half")
 	l.apply(good, account("ks-half", siteA, 70009, l.public("key"), l.folder("a")))
 	l.works("key", "ks-half", "ls")
+	// Its number counts as used, so the next try has another one.
+	l.must("groupadd", "-g", "70010", "ks-again")
+	if err := l.s.Free(t.Context(), "ks-again", siteA); err != nil {
+		t.Fatal(err)
+	}
+	l.apply(good, account("ks-again", siteA, 70011, l.public("key"), l.folder("a")))
+	l.works("key", "ks-again", "ls")
+	if got := l.must("getent", "group", "ks-again"); got != "ks-again:x:70011:\n" {
+		t.Fatal(got)
+	}
 }
 
 // Another program at the port is named, and the accounts work once it is gone.

@@ -1,4 +1,5 @@
-// The version, the start command and the server's versions of a Node.js site,
+// The version, the start command and the server's versions of a site that
+// starts its own program, first of all Node.js,
 // run as the console runs them. Only the API is a stand-in.
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,18 +27,18 @@ const image = (nodeVersion, state, sites = []) => ({ nodeVersion, version: nodeV
 const check = (id, more = {}) => ({ id, source: 'online', state: 'ready', steps: [], startedAt: '2026-12-30T10:00:00Z', expiresAt: '2026-12-31T10:00:00Z', phpVersion: '', nodeVersion: '26', startCommand: 'node server.js',
   fileName: 'api.zip', files: 12, bytes: 4096, migrations: [], notices: [], writableFolders: [], ...more })
 
-async function openConsole(t, { files = {}, area = 'site' } = {}) {
+async function openConsole(t, { files = {}, area = 'site', type = 5 } = {}) {
   const x = { sent: [], asked: [], check: {}, refuse: {}, plan: {}, job: { state: 'succeeded', resultCode: 'complete' }, start: 'node server.js',
     commands: { set: 1, migration: null, commands: [{ text: 'node warm.js', limit: 1 }] }, images: [image('24', 'available'), image('26', 'installed', [{ id: api, domain: 'api.test' }])] }
   globalThis.fetch = async (url) => {
     const path = String(url).replace('/api/v1/', '').replace('environments/' + api + '/', '')
     const body = path.startsWith('jobs/') ? { id: job, operation: 'update', waitCode: 'none', environmentId: api, siteActive: true, domain: 'api.test', revision: 7, scope: 'site', ...x.job }
-      : path === 'server/services' ? { phpVersions: [], nodeVersions: x.images }
+      : path === 'server/services' ? { phpVersions: [], nodeVersions: x.images, pythonVersions: x.python || [] }
         : path === 'files' ? { source: { repository: '' }, phpVersions: [], phpVersion: '', nodeVersions: ['24', '26'], nodeVersion: '26', startCommand: x.start, checks: [], ...files }
           : path === 'commands' ? x.commands : path === 'folders' ? { root: '.', folders: [], unused: [] } : undefined
     return body ? Response.json(body) : Response.json({ code: 'unavailable' }, { status: 503 })
   }
-  const record = (rev = 7) => keepOps({ id: api, name: 'api.test', rev, type: 5, container: true, staging: false, detailLoaded: true, db: [], settings: {}, workers: [] })
+  const record = (rev = 7) => keepOps({ id: api, name: 'api.test', rev, type, container: true, staging: false, detailLoaded: true, db: [], settings: {}, workers: [] })
   const curr = ref(area === 'site' ? record() : null)
   const s = reactive({ login: false, sid: area === 'site' ? api : 0, area, page: area === 'site' ? 'Settings' : 'Services', projects: {}, sites: [{ id: api, name: 'api.test' }] })
   const c = {
@@ -172,4 +173,91 @@ test('a lost answer sends the same request again, with the same check', async (t
   const submitted = x.sent.filter(([action]) => action === 'update!')
   assert.deepEqual([x.asked.length, submitted.length], [1, 2])
   assert.deepEqual(submitted[0], submitted[1])
+})
+
+// Python has a version to choose. A Go program brings its own.
+const python = { nodeVersions: undefined, nodeVersion: undefined, pythonVersions: ['3.13', '3.14'], pythonVersion: '3.14', packageGroups: ['web'], startCommand: 'gunicorn app:app' }
+const programs = [{ path: 'api', version: '1.27.5', arch: 'arm64', mainPackage: './cmd/api' }, { path: 'bin/web', version: '1.26.12', arch: 'arm64', mainPackage: './cmd/web' }]
+const go = { nodeVersions: undefined, nodeVersion: undefined, startCommand: './bin/web --port 1', programs }
+test('Python and Go sites from files say what they run', async (t) => {
+  const first = await openConsole(t, { type: 6, files: python }), py = first.curr.value
+  assert.deepEqual([py.version, py.project.groups, py.ops.source.versions], ['3.14', ['web'], ['3.13', '3.14']])
+  assert.ok(py.ops.start && py.ops.folders)
+  first.s.login = true
+  const site = (await openConsole(t, { type: 1, files: go })).curr.value
+  // The version is that of the program that the site starts.
+  assert.deepEqual([site.version, site.project.programs.map((p) => p.path)], ['1.26.12', ['api', 'bin/web']])
+  assert.ok(site.ops.start && site.ops.folders)
+})
+test('another Python version checks the same files', async (t) => {
+  const x = await openConsole(t, { type: 6, files: python })
+  x.check = { nodeVersion: undefined, pythonVersion: '3.13', packages: { state: 'installed', count: 2, list: 'uv.lock' } }
+  x.p.version(x.curr.value, '3.13')
+  const { model } = x.p.versionDialog
+  model.check()
+  await until(() => model.result, 'no result')
+  assert.deepEqual(x.asked, [['check', api, { source: 'online', pythonVersion: '3.13' }]])
+  await x.p.apply(false, { prepared: one })
+  assert.equal(model.done, 'Python 3.13 is online.')
+  assert.equal(x.sent[0][1].label, 'Updated Python image')
+})
+test('another start command of Python and Go is checked and deployed', async (t) => {
+  for (const [type, files, next, more] of [[6, python, 'uvicorn app:app', { pythonVersion: '3.14' }], [1, go, './api', { programs }]]) {
+    const x = await openConsole(t, { type, files })
+    const { start } = x.curr.value.ops
+    x.check = { nodeVersion: undefined, ...more }
+    x.plan = { requires: ['password'], startChange: { current: files.startCommand, next } }
+    await start.save({ startCommand: next, password: 'typed' })
+    assert.deepEqual([start.error, start.done], ['', 'The new version is online.'])
+    assert.deepEqual(x.asked, [['check', api, { source: 'online', startCommand: next }]])
+    x.check = { ...x.check, state: 'failed', refusal: { code: type === 6 ? 'module_missing' : 'start_missing', entry: 'gone' } }
+    await start.save({ startCommand: next + '2', password: 'typed' })
+    assert.match(start.error, type === 6 ? /names a module/ : /names a file/)
+    x.s.login = true
+  }
+})
+test('an update of Python and Go sends new files with what stays', async (t) => {
+  const { updateFiles } = await vite.ssrLoadModule('/src/live/updateFiles.js')
+  const { files: _, ...upload } = { files: 0, id: two, name: 'api.zip', size: 3, sent: 3, state: 'done', pieceSize: 100, next: 1, expiresAt: '2026-12-31T10:00:00Z' }
+  for (const [type, project, more, expected] of [
+    [6, { source: 'files', version: '3.14', groups: ['web'], startCommand: 'gunicorn app:app' }, { pythonVersion: '3.14' }, { pythonVersion: '3.14' }],
+    [1, { source: 'files', version: '1.26.12', startCommand: './api', programs }, { programs }, {}]]) {
+    const asked = []
+    const c = { lookupFailure() {}, async filesRequest(action, id, signal, body) {
+      if (action !== 'check') return upload
+      asked.push(body)
+      return check(one, { nodeVersion: undefined, source: 'files', startCommand: project.startCommand, ...more })
+    } }
+    const m = updateFiles(c, { id: api, type, project }, { kept: () => ({}), secret: () => false })
+    assert.deepEqual([m.form.type, m.form.packageGroups], [type, type === 6 ? 'web' : undefined])
+    await m.send(new File(['abc'], 'api.zip'))
+    await m.check()
+    await until(() => m.result, 'no result: ' + JSON.stringify(m.error))
+    assert.deepEqual(asked, [{ source: 'files', uploadId: two, ...expected }])
+    assert.equal(m.stale(), false)
+  }
+})
+test('a commit of a Python site is checked with its version', async (t) => {
+  const { updateFiles } = await vite.ssrLoadModule('/src/live/updateFiles.js')
+  const id = 'a'.repeat(40), asked = []
+  const c = { lookupFailure() {}, async filesRequest(action, _, signal, body) {
+    if (action === 'commits') return { repository: 'team/shop', checkedAt: '2026-12-30T10:00:00Z', items: [{ id, shortId: 'aaaaaaa', online: false, message: 'm', author: 'a', at: '2026-12-30T10:00:00Z', url: '' }] }
+    asked.push(body)
+    return check(one, { nodeVersion: undefined, pythonVersion: '3.14', source: 'git' })
+  } }
+  const m = updateFiles(c, { id: api, type: 6, project: { source: 'git', repository: 'team/shop', branch: '', projectFolder: '', version: '3.14', groups: [], startCommand: 'gunicorn app:app' } }, { kept: () => ({}), secret: () => false })
+  await until(() => m.form.commit, 'no commit')
+  await m.check()
+  assert.deepEqual(asked, [{ source: 'git', commit: id, pythonVersion: '3.14' }])
+})
+test('the server lists its Python versions and downloads one', async (t) => {
+  const x = await openConsole(t, { area: 'server' })
+  const row = (state) => ({ pythonVersion: '3.13', version: '3.13.18', supportUntil: '2029-10-31T00:00:00Z', imageDate: '2026-12-31', state, sites: [] })
+  x.c.services.value = { phpVersions: [], nodeVersions: [], pythonVersions: [row('available')] }
+  await nextTick()
+  assert.deepEqual(x.p.pythonRuntimes.rows.map((r) => r.version), ['3.13'])
+  x.python = [row('installed')]
+  await x.p.pythonRuntimes.install('3.13')
+  assert.deepEqual(x.asked, [['php', '', { pythonVersion: '3.13' }]])
+  await until(() => x.p.pythonRuntimes.rows[0].state === 'installed', 'the download never ended')
 })

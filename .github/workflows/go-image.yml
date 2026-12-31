@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Builds and tests Keelstead's image for finished programs. It publishes them only when the
+# person who starts it says so, which needs the owner's yes
+# (docs/CONTRIBUTING.md). The jobs that run code of an image cannot publish, and
+# the job that publishes runs none.
+name: Image for Go
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the images after the tests (needs the owner's yes)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        processor: [amd64, arm64]
+    runs-on: ${{ matrix.processor == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    env:
+      KIND: go
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # The test program is built with it. Nothing of it gets into the image.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and test
+        run: packaging/go/build.sh
+      - name: Save the tested image
+        run: python3 -I packaging/php/images.py save 13 "$RUNNER_TEMP/image"
+      # Without the attempt in the name, so that a failed publish job can be run
+      # again alone.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: go-${{ matrix.processor }}
+          path: ${{ runner.temp }}/image/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
+
+  # The publish job has no right to read the repository.
+  publisher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: publisher
+          path: packaging/php/images.py
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    if: inputs.publish
+    needs: [image, publisher]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      packages: write
+    concurrency:
+      group: publish-go-image
+      cancel-in-progress: false
+    env:
+      KIND: go
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      REVISION: ${{ github.sha }}
+      REGISTRY_USER: ${{ github.actor }}
+      REGISTRY_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: publisher
+          path: publisher
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: go-*
+          path: images
+      - name: Publish
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: python3 -I publisher/images.py push "ghcr.io/${OWNER,,}/go" images/*/
+      - name: Compare the registry with the tested images
+        run: python3 -I publisher/images.py check published.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: published
+          path: published.json
+          if-no-files-found: error
+          overwrite: true

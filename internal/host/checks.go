@@ -39,9 +39,10 @@ const (
 	// maxChecks is how many can go on at once on the server, without the one of
 	// CI. That one starts only while the dashboard does not use both, and the
 	// dashboard never waits for it. So for a short time there can be three.
-	maxChecks   = 2
-	defaultPHP  = "8.5"
-	defaultNode = "26"
+	maxChecks     = 2
+	defaultPHP    = "8.5"
+	defaultNode   = "26"
+	defaultPython = "3.14"
 )
 
 // Limits of one step. The helper that reads an archive has 10 minutes of its
@@ -79,6 +80,8 @@ type checkRecord struct {
 	// Working says that these are the edited files of a static site. The inventory
 	// calls them a ZIP until they are a version.
 	Working bool `json:",omitempty"`
+	// Groups are the extras and groups of a Python project for its packages.
+	Groups []string `json:",omitempty"`
 	// Online is the digest of the version that was online at that check. Its
 	// review said whether the edited files replace a newer one.
 	Online string `json:",omitempty"`
@@ -110,7 +113,7 @@ type checkOrder struct {
 	image engine.OwnImage
 	// suggest says that nobody has chosen the version yet, so the project can.
 	suggest bool
-	// start is the start command of a Node.js site, or nil.
+	// start is the start command of a site that needs one, or nil.
 	start []string
 	// commit was chosen by hand. Otherwise it is the newest.
 	commit string
@@ -124,6 +127,8 @@ type checkOrder struct {
 	background bool
 	// report hears about every step.
 	report func(management.FileCheck)
+	// groups are the saved package groups of a Python site.
+	groups []string
 }
 
 type checkRun struct {
@@ -161,35 +166,33 @@ func (m SiteManager) work() *fileWork {
 	return v.(*fileWork)
 }
 
-func (m SiteManager) phpImages() []engine.OwnImage {
-	if m.tools.images != nil {
-		return m.tools.images()
-	}
-	return engine.PHPImages()
-}
-
-func (m SiteManager) nodeImages() []engine.OwnImage {
-	if m.tools.nodeImages != nil {
-		return m.tools.nodeImages()
-	}
-	return engine.NodeImages()
-}
-
 // images are those for the files of one type of site.
 func (m SiteManager) images(kind string) []engine.OwnImage {
-	if kind == "node" {
-		return m.nodeImages()
+	t := m.tools
+	if own := map[string]func() []engine.OwnImage{"php": t.images, "node": t.nodeImages, "python": t.pythonImages, "go": t.goImages}[kind]; own != nil {
+		return own()
 	}
-	return m.phpImages()
+	return engine.Images(kind)
 }
 
-// release is the version of PHP or Node.js that a site runs, or the one for new
+// allImages are those of every type.
+func (m SiteManager) allImages() (all []engine.OwnImage) {
+	for _, kind := range engine.Types {
+		all = append(all, m.images(kind)...)
+	}
+	return all
+}
+
+// languages has the name of each type with an image of Keelstead, and the
+// version for new sites. Go has only one image, so nobody chooses a version.
+var languages = map[string]struct{ name, usual string }{
+	"php": {"PHP", defaultPHP}, "node": {"Node.js", defaultNode}, "python": {"Python", defaultPython}, "go": {"Go", ""},
+}
+
+// release is the version of the language that a site runs, or the one for new
 // sites.
 func (m SiteManager) release(s site.Site) string {
-	all, usual := m.images(s.Type), defaultPHP
-	if s.Type == "node" {
-		usual = defaultNode
-	}
+	all, usual := m.images(s.Type), languages[s.Type].usual
 	if at := slices.IndexFunc(all, func(p engine.OwnImage) bool { return p.Image == s.Active.Image }); at >= 0 {
 		return all[at].Release()
 	}
@@ -202,17 +205,10 @@ func (m SiteManager) release(s site.Site) string {
 func (m SiteManager) image(kind, version string) (engine.OwnImage, error) {
 	all := m.images(kind)
 	at := slices.IndexFunc(all, func(p engine.OwnImage) bool { return p.Release() == version })
-	switch {
-	case at >= 0:
+	if at >= 0 {
 		return all[at], nil
-	case kind == "node":
-		return engine.OwnImage{}, errors.Join(agent.Refusal("no_node_image"), fmt.Errorf("this release has no Node.js image for %s", version))
 	}
-	return engine.OwnImage{}, errors.Join(agent.Refusal("no_php_image"), fmt.Errorf("this release has no PHP image for %s", version))
-}
-
-func (m SiteManager) phpImage(version string) (engine.OwnImage, error) {
-	return m.image("php", version)
+	return engine.OwnImage{}, errors.Join(agent.Refusal("no_"+kind+"_image"), errors.New(strings.TrimSuffix("this release has no "+languages[kind].name+" image for "+version, " for ")))
 }
 
 // order reads the facts about the site. The caller adds where the files come
@@ -243,6 +239,9 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 		if o.saved, e = listedFolders(db, o.site.ID); e != nil {
 			return e
 		}
+		if o.groups, e = db.PackageGroups(o.site.ID); e != nil {
+			return e
+		}
 		also := o.saved
 		if stage, _, ok, e := db.StagingCopy(ctx, o.site); e != nil {
 			return e
@@ -263,16 +262,22 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	}
 	o.rec.View.Site = o.site.ID
 	if o.static() {
-		if in.PHP+in.Node+in.Start != "" || len(in.Writable) > 0 {
+		if in.PHP+in.Node+in.Python+in.Start != "" || len(in.Writable)+len(in.Groups) > 0 {
 			return o, agent.Refusal("invalid") // Nothing runs there.
 		}
 		return o, nil
 	}
-	version, other := in.PHP, in.Node
-	if o.node() {
-		version, other = in.Node, in.PHP
+	if err = site.ValidGroups(in.Groups); err != nil {
+		return o, errors.Join(agent.Refusal("invalid"), err)
 	}
-	if other != "" {
+	if o.rec.Groups = o.groups; in.Groups != nil {
+		o.rec.Groups = in.Groups
+	}
+	if o.python() {
+		o.rec.View.Groups = append([]string{}, o.rec.Groups...)
+	}
+	version := map[string]string{"php": in.PHP, "node": in.Node, "python": in.Python}[o.site.Type]
+	if in.PHP+in.Node+in.Python != version || !o.python() && len(in.Groups) > 0 {
 		return o, agent.Refusal("invalid")
 	}
 	if err = o.startWords(in.Start); err != nil {
@@ -281,13 +286,17 @@ func (m SiteManager) order(ctx context.Context, find func(*inventory.Store) (sit
 	if version == "" {
 		version, o.suggest = m.release(o.site), find == nil
 	}
+	if o.golang() {
+		version = "" // There is one image, whatever made the program.
+	}
 	image, err := m.image(o.site.Type, version)
 	o.use(image)
 	return o, err
 }
 
 func (o *checkOrder) use(image engine.OwnImage) {
-	o.image, o.rec.Image, o.rec.View.PHP, o.rec.View.Node = image, image.Image, image.PHP, image.Node
+	v := &o.rec.View
+	o.image, o.rec.Image, v.PHP, v.Node, v.Python = image, image.Image, image.PHP, image.Node, image.Python
 }
 
 // choose takes the folders of the form, with the rules and codes of the settings
@@ -299,7 +308,7 @@ func (o *checkOrder) choose(rows []management.WritableFolder) (err error) {
 	if rows == nil {
 		return nil
 	}
-	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder, o.site.Type == "node"); err != nil {
+	if o.writable, err = management.WritableFolders(rows, o.site.Active.Folder, o.site.OwnStart()); err != nil {
 		return folderRefusal(err)
 	}
 	o.rec.View.Writable = []management.WritableFolder{}
@@ -781,7 +790,7 @@ func (r *checkRun) earlier(ctx context.Context) (checkRecord, tree.List, bool) {
 	}
 	for _, c := range all {
 		o := c.rec
-		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Again != r.rec.Again || o.Image != r.rec.Image || o.From.Folder != r.rec.From.Folder ||
+		if o.View.State != "ready" || o.View.Site != r.site.ID || o.Origin != r.rec.Origin || o.Revision != r.rec.Revision || o.Again != r.rec.Again || o.Image != r.rec.Image || !slices.Equal(o.Groups, r.rec.Groups) || o.From.Folder != r.rec.From.Folder ||
 			r.rec.Origin != "github" && o.SHA256 != r.rec.SHA256 {
 			continue
 		}
@@ -821,8 +830,11 @@ func (r *checkRun) again(ctx context.Context) (bool, error) {
 	v := &r.rec.View
 	v.Files, v.Bytes, v.Packages, v.Detected, v.Steps = old.View.Files, old.View.Bytes, old.View.Packages, old.View.Detected, old.View.Steps
 	v.Public = old.View.Public
+	if v.Packages != nil {
+		v.Packages.Changed = nil // The version online can be another one.
+	}
 	for _, n := range old.View.Notices {
-		if !slices.Contains([]string{"variables_missing", "styles_missing", "writable_code"}, n.Code) {
+		if !slices.Contains([]string{"variables_missing", "styles_missing", "writable_code", "allowed_hosts", "debug", "sqlite"}, n.Code) {
 			v.Notices = append(v.Notices, n)
 		}
 	}

@@ -8,7 +8,6 @@ package nodebuild
 
 import (
 	"encoding/json"
-	"io"
 	"io/fs"
 	"iter"
 	"path"
@@ -33,15 +32,8 @@ const maxText = 16 << 20
 // maxManifest is the largest package.json.
 const maxManifest = 1 << 20
 
-// Build is the project. Files are opened by their real path only, never through
-// a link, because List knows where the links lead.
-type Build struct {
-	files fs.FS
-	list  tree.List
-	// resolve follows links.
-	resolve func(name string, writable []string) (string, error)
-	kinds   map[string]string // "file", tree.Folder or tree.Link.
-}
+// Build is the project.
+type Build struct{ *tree.View }
 
 // Found is what the files suggest. Every field can be empty.
 type Found struct {
@@ -58,49 +50,9 @@ type Found struct {
 	NoStyles bool
 }
 
-func New(files fs.FS, list tree.List) *Build {
-	b := &Build{files: files, list: list, resolve: list.Resolver(), kinds: make(map[string]string, len(list.Entries))}
-	for _, e := range list.Entries {
-		b.kinds[e.Path] = e.Kind
-		if e.Kind == "" {
-			b.kinds[e.Path] = "file"
-		}
-	}
-	return b
-}
+func New(files fs.FS, list tree.List) *Build { return &Build{tree.NewView(files, list)} }
 
-// file returns the real path of a file, also through links.
-func (b *Build) file(name string) (string, bool) {
-	real, err := b.resolve(name, nil)
-	return real, err == nil && b.kinds[real] == "file"
-}
-
-func (b *Build) has(name string) bool { _, ok := b.file(name); return ok }
-
-func (b *Build) folder(name string) bool {
-	real, err := b.resolve(name, nil)
-	return err == nil && (real == "." || b.kinds[real] == tree.Folder)
-}
-
-func (b *Build) text(name string) []byte { return b.read(name, maxText) }
-
-// read returns a text that is no longer than this.
-func (b *Build) read(name string, most int64) []byte {
-	real, ok := b.file(name)
-	if !ok {
-		return nil
-	}
-	f, err := b.files.Open(real)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, most+1))
-	if err != nil || int64(len(data)) > most {
-		return nil
-	}
-	return data
-}
+func (b *Build) text(name string) []byte { return b.Read(name, maxText) }
 
 type manifest struct {
 	Main         string            `json:"main"`
@@ -116,7 +68,7 @@ type manifest struct {
 // manifest reads what it can: one field of a wrong type does not hide the rest.
 func (b *Build) manifest(name string) (m manifest) {
 	var all map[string]json.RawMessage
-	if json.Unmarshal(b.read(name, maxManifest), &all) != nil {
+	if json.Unmarshal(b.Read(name, maxManifest), &all) != nil {
 		return m
 	}
 	for key, to := range map[string]any{"main": &m.Main, "scripts": &m.Scripts, "dependencies": &m.Dependencies, "engines": &m.Engines, "os": &m.OS} {
@@ -134,16 +86,16 @@ func (b *Build) Look(versions []string) Found {
 	app, next := b.next()
 	switch {
 	case next:
-		f.Layout, f.NoStyles = Next, !b.folder(path.Join(app, ".next/static"))
+		f.Layout, f.NoStyles = Next, !b.HasFolder(path.Join(app, ".next/static"))
 		f.Folders = []string{path.Join(app, ".next/cache"), path.Join(app, ".next/server/route-cache")}
-		if b.has(path.Join(app, "server.js")) {
+		if b.Has(path.Join(app, "server.js")) {
 			f.Start = []string{"node", path.Join(app, "server.js")}
 			return f
 		}
-	case b.has("server/index.mjs") && b.has("nitro.json"):
+	case b.Has("server/index.mjs") && b.Has("nitro.json"):
 		f.Layout, f.Start = Nitro, []string{"node", "server/index.mjs"}
 		return f
-	case b.has(".output/server/index.mjs"):
+	case b.Has(".output/server/index.mjs"):
 		f.Layout, f.Start = Nitro, []string{"node", ".output/server/index.mjs"}
 		return f
 	}
@@ -177,7 +129,7 @@ func (b *Build) Look(versions []string) Found {
 // projects it is not at the top.
 func (b *Build) next() (string, bool) {
 	var found []string
-	for _, e := range b.list.Entries {
+	for _, e := range b.List.Entries {
 		if e.Kind == "" && strings.HasSuffix("/"+e.Path, "/.next/BUILD_ID") && !strings.Contains("/"+e.Path, "/node_modules/") {
 			found = append(found, path.Dir(path.Dir(e.Path)))
 		}
@@ -240,7 +192,7 @@ func (b *Build) Find(l site.Loaded) string {
 	if l.Module {
 		at, _ = b.Entry(at)
 	}
-	if real, ok := b.file(at); ok && at != "" {
+	if real, ok := b.File(at); ok && at != "" {
 		return real
 	}
 	return ""
@@ -262,7 +214,7 @@ func (b *Build) Names(l site.Loaded) []string {
 // Writes names files in writable folders that Node.js could load as code. Each
 // new version starts with them, and the site can change them.
 func (b *Build) Writes(folders []string) (names []string) {
-	for _, e := range b.list.Entries {
+	for _, e := range b.List.Entries {
 		if e.Kind != "" || !slices.ContainsFunc(folders, func(f string) bool { return strings.HasPrefix(e.Path, f+"/") }) {
 			continue
 		}
@@ -284,7 +236,7 @@ func (b *Build) bin(name string) string {
 	}
 	// npm makes a link. pnpm makes a script for a shell, which Node.js cannot
 	// read.
-	if real, ok := b.file("node_modules/.bin/" + name); ok && real != "node_modules/.bin/"+name && script(real) {
+	if real, ok := b.File("node_modules/.bin/" + name); ok && real != "node_modules/.bin/"+name && script(real) {
 		return real
 	}
 	dir := "node_modules/" + name
@@ -294,7 +246,7 @@ func (b *Build) bin(name string) string {
 	if json.Unmarshal(raw, &one) != nil && json.Unmarshal(raw, &all) == nil {
 		one = all[name]
 	}
-	if one = path.Join(dir, one); one != dir && strings.HasPrefix(one, dir+"/") && b.has(one) {
+	if one = path.Join(dir, one); one != dir && strings.HasPrefix(one, dir+"/") && b.Has(one) {
 		return one
 	}
 	return ""
@@ -319,7 +271,7 @@ func (b *Build) Entry(name string) (string, bool) {
 	if found, ok := b.withEnding(name); ok {
 		return found, true
 	}
-	if !b.folder(name) {
+	if !b.HasFolder(name) {
 		return "", false
 	}
 	if main := b.manifest(path.Join(name, "package.json")).Main; main != "" {
@@ -343,7 +295,7 @@ func (b *Build) Entry(name string) (string, bool) {
 
 func (b *Build) withEnding(name string) (string, bool) {
 	for _, ending := range []string{"", ".js", ".json", ".node"} {
-		if b.has(name + ending) {
+		if b.Has(name + ending) {
 			return name + ending, true
 		}
 	}
@@ -363,7 +315,7 @@ const maxPackages = 5000
 // the build does not have. A bundled program asks for none, and needs no
 // node_modules, whatever package.json says.
 func (b *Build) Missing(start string) (names []string) {
-	real, ok := b.file(start)
+	real, ok := b.File(start)
 	if !ok {
 		return nil
 	}
@@ -422,7 +374,7 @@ func (b *Build) Installed(dir, name string) bool {
 		return true
 	}
 	for ; ; dir = path.Dir(dir) {
-		if at := path.Join(dir, "node_modules", name); b.folder(at) || b.has(at) || b.has(at+".js") {
+		if at := path.Join(dir, "node_modules", name); b.HasFolder(at) || b.Has(at) || b.Has(at+".js") {
 			return true
 		}
 		if dir == "." {
@@ -439,10 +391,10 @@ func (b *Build) Pack() (list []string) {
 	skip := []string{}
 	add := func(name string) { list = append(list, path.Join(app, name)) }
 	switch {
-	case next && strings.Contains(string(b.read(path.Join(app, "server.js"), maxManifest)), "__NEXT_PRIVATE_STANDALONE_CONFIG"):
+	case next && strings.Contains(string(b.Read(path.Join(app, "server.js"), maxManifest)), "__NEXT_PRIVATE_STANDALONE_CONFIG"):
 		list = append(list, path.Join(app, ".next/standalone")+"/")
 		for _, name := range []string{".next/static", "public"} {
-			if b.folder(path.Join(app, name)) {
+			if b.HasFolder(path.Join(app, name)) {
 				add(name)
 			}
 		}
@@ -450,11 +402,11 @@ func (b *Build) Pack() (list []string) {
 			return list // Its other folders are those of the repository.
 		}
 		skip = []string{".next", "node_modules", "package.json", "public", "server.js"}
-	case b.has("server/index.mjs") && b.has("nitro.json"):
+	case b.Has("server/index.mjs") && b.Has("nitro.json"):
 		list, skip = []string{".output/"}, []string{"nitro.json", "public", "server"}
 	}
 	// An empty folder is one that Keelstead made for the data of the site.
-	for _, e := range b.list.Entries {
+	for _, e := range b.List.Entries {
 		if top, _, _ := strings.Cut(e.Path, "/"); e.Kind != tree.Folder && !slices.Contains(skip, top) {
 			skip, list = append(skip, top), append(list, top)
 		}

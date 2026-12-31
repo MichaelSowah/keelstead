@@ -55,6 +55,8 @@ type Site struct {
 	Chosen bool `json:",omitzero"`
 	// NodeClients is set for a site whose database address Node.js clients read.
 	NodeClients bool `json:",omitzero"`
+	// GoClients is the same for Go. A Python site always has its own.
+	GoClients bool `json:",omitzero"`
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.
@@ -213,8 +215,33 @@ func isASCII(s string) bool {
 func (s Spec) Direct() bool { return s.Type == "static" || s.Type == "proxy" }
 
 func (s Spec) Container() bool {
-	return s.Type == "php" || s.Type == "go" || s.Type == "docker" || s.Type == "node"
+	return s.Type == "php" || s.Type == "go" || s.Type == "docker" || s.Type == "node" || s.Type == "python"
 }
+
+var pythonVersion = regexp.MustCompile(`^Python 3\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+
+// OtherProgram is recorded for a version of a Go site whose program was not made
+// with Go. It runs the same way.
+const OtherProgram = "program"
+
+// ValidRuntime checks what the engine found for a type whose version matters
+// again at every later start. A type without a rule takes anything.
+func (s Spec) ValidRuntime(runtime string) bool {
+	switch s.Type {
+	case "node":
+		return ValidNodeRuntime(runtime)
+	case "python":
+		return ValidPythonRuntime(runtime)
+	}
+	return true
+}
+
+// SameRuntime reports a type that must run exactly the version that was tested.
+func (s Spec) SameRuntime() bool { return s.Type == "node" || s.Type == "python" }
+
+// ValidPythonRuntime is ValidNodeRuntime for Python. Your own image can have
+// any stable version of it.
+func ValidPythonRuntime(runtime string) bool { return pythonVersion.MatchString(runtime) }
 
 var nodeVersion = regexp.MustCompile(`^Node[.]js v(24|26)\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 
@@ -236,7 +263,7 @@ func (s Spec) Validate() error {
 		return validateHealth(s.Health)
 	}
 	if !s.Container() {
-		return errors.New("choose --type=php, go, node, docker, static or proxy")
+		return errors.New("choose --type=php, go, node, python, docker, static or proxy")
 	}
 	if s.Port < 1 || s.Port > 65535 {
 		return errors.New("--port must be between 1 and 65535")
@@ -299,13 +326,14 @@ func (s Site) MemoryLimit() int64 {
 	return s.MemoryMiB
 }
 
-// nodeFilesMemory is for a new Node.js site from files. Node.js itself takes a
-// good part of the default.
+// nodeFilesMemory is for a new Node.js or Python site from files. Node.js itself
+// takes a good part of the default, and each worker of a Python server has the
+// whole application.
 const nodeFilesMemory = 512
 
 // CopyMemory is what a new staging copy of this site gets.
 func (s Site) CopyMemory() int64 {
-	if s.Type == "node" && s.Active.FromFiles() {
+	if (s.Type == "node" || s.Type == "python") && s.Active.FromFiles() {
 		return nodeFilesMemory
 	}
 	return defaultMemory

@@ -1,0 +1,88 @@
+# Made by Keelstead for @DOMAIN@. Save it as
+# @PATH@. It contains no secret.
+name: Deploy to @DOMAIN@
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+# A second push waits for the first one, so an older version never wins.
+concurrency:
+  group: keelstead-@DOMAIN@-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The branch that deploys.
+  BRANCH_REF: @REF@
+  # The folder with go.mod in this repository.
+  APP_DIR: '.'
+  # The package with func main, seen from APP_DIR.
+  MAIN_PACKAGE: '@MAIN@'
+  # Where the program is for the site. Its start command names this file.
+  PROGRAM: '@PROGRAM@'
+  # Other files and folders that the site needs, one on each line, seen from
+  # APP_DIR. Files inside the program (go:embed) do not belong here.
+  PACK: |
+@PACK@
+
+jobs:
+  build:
+    if: github.ref == @BRANCH@
+    # Go builds for any processor, so this is not the one of your server.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # An if: of GitHub takes Main for main. The shell does not.
+      - name: Check the branch
+        run: |
+          [[ $GITHUB_REF == "$BRANCH_REF" ]] || { echo "::error::Only $BRANCH_REF deploys, and this run is for $GITHUB_REF."; exit 1; }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: ${{ env.APP_DIR }}/go.mod
+          cache: false
+      - name: Test and build
+        env:
+          # The processor of your server.
+          SERVER: @PROCESSOR@
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          work=$(mktemp -d)
+          mkdir "$work/release" "$work/files"
+          # Only committed files are built.
+          git archive HEAD | tar -xf - -C "$work/release"
+          # The tests run in a copy. What they write is not sent.
+          cp -a "$work/release" "$work/tests"
+          cd "$work/tests/$APP_DIR" || fail "The folder $APP_DIR is not in this repository."
+          [[ -f go.mod ]] || fail "The folder $APP_DIR has no go.mod."
+          go test ./...
+          cd "$work/release/$APP_DIR"
+          [[ $PROGRAM != /* && /$PROGRAM/ != */../* ]] || fail "PROGRAM names $PROGRAM. It stays inside the project."
+          mkdir -p "$work/files/$(dirname "./$PROGRAM")"
+          # Without C, the program needs nothing of the system it runs on.
+          CGO_ENABLED=0 GOOS=linux GOARCH=$SERVER go build -trimpath -o "$work/files/$PROGRAM" "$MAIN_PACKAGE" || fail "The program was not built. MAIN_PACKAGE at the top of this file names the package with func main."
+          # Go makes no program out of a package without func main.
+          [[ -f $work/files/$PROGRAM && $(head -c 4 "$work/files/$PROGRAM" | tr -d '\177') == ELF ]] || fail "$MAIN_PACKAGE is no program. MAIN_PACKAGE at the top of this file names the package with func main."
+          while IFS= read -r name; do
+            [[ ${name//[[:space:]]/} ]] || continue
+            [[ $name != /* && /$name/ != */../* ]] || fail "PACK names $name. Every path stays inside $APP_DIR."
+            [[ -e ./$name ]] || fail "The project has no $name. Correct PACK at the top of this file."
+            [[ $(realpath "./$name")/ == "$(pwd -P)"/* ]] || fail "PACK names $name, a link that leaves $APP_DIR."
+            mkdir -p "$work/files/$(dirname "./$name")"
+            cp -a "./$name" "$work/files/$(dirname "./$name")/"
+          done <<< "$PACK"
+          cd "$work/files"
+          # The same files always give the same archive, so Keelstead sees that
+          # they are online already.
+          find . -exec touch -h -d @315532800 {} +
+          find . -mindepth 1 -print | LC_ALL=C sort | TZ=UTC zip -q -X -y "$GITHUB_WORKSPACE/release.zip" -@
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-@DOMAIN@-${{ github.run_attempt }}
+          path: release.zip
+          retention-days: 1

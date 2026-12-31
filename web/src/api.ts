@@ -225,10 +225,11 @@ export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.it
   typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
   (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
 // The running release and the recovery state.
-export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted' }
+export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted'; arch?: string }
 export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
   /^v\d+\.\d+\.\d+(-[0-9a-z.]{1,32})?$/.test(x.version) && Number.isSafeInteger(x.inventorySchema) && x.inventorySchema > 0 &&
-  Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery)
+  Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery) &&
+  [undefined, 'amd64', 'arm64'].includes(x.arch)
 // The newest audit events: fixed codes, times and IDs only.
 export interface AuditEvent {
   time: string; event: string; actor: 'operator' | 'server' | 'anonymous' | 'ci'; target: string
@@ -392,7 +393,7 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
 // The services Keelstead installs and the runtimes its sites use.
 export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'network'
 export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
-export interface RuntimeUse { runtime: 'php' | 'go' | 'node'; version: string; sites: number; template: boolean }
+export interface RuntimeUse { runtime: 'php' | 'go' | 'node' | 'python'; version: string; sites: number; template: boolean }
 // A server that a new database can be on. Name is what a form sends.
 export interface DatabaseEngine {
   name: 'postgresql' | 'mysql'
@@ -417,7 +418,7 @@ export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services
     (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
     (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
     (v.name === 'network' ? ['active', 'missing'] : ['running', 'stopped', 'failed', 'unknown']).includes(v.state)) &&
-  x.runtimes.length <= 64 && x.runtimes.every((r) => !!r && ['php', 'go', 'node'].includes(r.runtime) &&
+  x.runtimes.length <= 64 && x.runtimes.every((r) => !!r && ['php', 'go', 'node', 'python'].includes(r.runtime) &&
     typeof r.version === 'string' && shownVersion.test(r.version) && Number.isSafeInteger(r.sites) && r.sites >= 0 &&
     typeof r.template === 'boolean' && (r.sites > 0 || r.template))
 // One chart range: 60 points, oldest first; null where nothing was recorded.
@@ -583,7 +584,7 @@ export function refusalDetails(data: any): Details {
   if (out.area && Number.isSafeInteger(data.row) && data.row >= 0 && data.row < 100) out.row = data.row
   return out
 }
-const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
+const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'pythonVersion', 'packageGroups', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
   'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
 

@@ -111,13 +111,21 @@ func (c Candidate) Reserves(name string) bool {
 	var list Contents
 	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
 	if c.FromFiles() && c.Tree.Start != "" {
-		// Its program must answer where Keelstead asks.
+		// Its program must answer where Keelstead asks. Spec.Reserves has the
+		// names for the types other than Node.js.
 		return name == "PORT" || name == "HOST" || name == "HOSTNAME" || list.Sets(name)
 	}
 	if ServerVariable(name) || !c.FromFiles() {
 		return ServerVariable(name)
 	}
 	return name == "PHP_INI_SCAN_DIR" || name == "PHPRC" || list.Sets(name)
+}
+
+// sets reports a variable that an Addition set when the version started.
+func (c Candidate) sets(name string) bool {
+	var list Contents
+	_ = json.Unmarshal([]byte(c.Tree.Contents), &list) // Every start checks it.
+	return list.Sets(name)
 }
 
 // SettingTaken refuses a variable that a version reserves, by its name.
@@ -442,6 +450,15 @@ func (c Candidate) SavedContents() (list Contents, err error) {
 // FilesError is a refusal code for a version from files.
 type FilesError string
 
+// Upgrade reports a code that goes away with a newer inventory.
+func (e FilesError) Upgrade() bool {
+	switch e {
+	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade:
+		return true
+	}
+	return false
+}
+
 const (
 	FilesUpgrade FilesError = "files_upgrade"
 	FilesOnly    FilesError = "files_only"
@@ -455,7 +472,13 @@ const (
 	PHPImage     FilesError = "php_image"
 	NodeUpgrade  FilesError = "node_upgrade"
 	NodeSetting  FilesError = "node_setting"
-	NodeUnclear  FilesError = "node_setting_unclear"
+	// PythonUpgrade is for any site of this type, also one from an image.
+	PythonUpgrade FilesError = "python_upgrade"
+	NodeUnclear   FilesError = "node_setting_unclear"
+	// ProgramSetting is NodeSetting for the other types with a start command.
+	ProgramSetting FilesError = "program_setting"
+	// GoUpgrade is for a Go site from files.
+	GoUpgrade FilesError = "go_upgrade"
 )
 
 func (e FilesError) Error() string {
@@ -467,15 +490,21 @@ func (e FilesError) Error() string {
 	case FilesImage:
 		return "this site runs finished images; create a new site for files"
 	case FilesType:
-		return "only PHP and Node.js sites can run files; a PHP site needs a root folder such as public, and a Node.js site takes a finished build"
+		return "this type of site cannot take files from there; a PHP site needs a root folder such as public, and Node.js and Go sites take a finished build"
 	case FilesMissing:
 		return "the files of this version are no longer on this server; deploy its commit again"
 	case PHPUpgrade:
 		return "PHP settings require inventory schema 34; run keelstead inventory upgrade --to=34 first"
 	case NodeUpgrade:
 		return "this Node.js site needs inventory schema 36"
+	case PythonUpgrade:
+		return "a Python site needs inventory schema 38"
 	case NodeSetting:
 		return "this variable makes Node.js load code from a folder that the site can write; choose another place or remove it"
+	case ProgramSetting:
+		return "this variable makes the program load code from a folder that the site can write; choose another place or remove it"
+	case GoUpgrade:
+		return "a Go site from files needs inventory schema 38"
 	case NodeUnclear:
 		return "write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs"
 	case PHPImage:

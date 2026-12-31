@@ -69,8 +69,8 @@ func deploymentArtifact(s site.Site, c site.Candidate) (management.Artifact, err
 		if v := goRelease.FindStringSubmatch(c.Runtime); v != nil {
 			a.Runtime = "Go " + v[1]
 		}
-	case "node":
-		if site.ValidNodeRuntime(c.Runtime) {
+	case "node", "python":
+		if s.ValidRuntime(c.Runtime) {
 			a.Runtime = c.Runtime
 		}
 	}

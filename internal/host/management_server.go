@@ -64,6 +64,7 @@ func (m SiteManager) ManagementServerSettings(ctx context.Context) (out manageme
 		if h.RecoveryDir != "" {
 			out.Recovery = "mounted"
 		}
+		out.Arch = runtime.GOARCH
 		out.InventorySchema, err = db.BackupSchema()
 		return err
 	})

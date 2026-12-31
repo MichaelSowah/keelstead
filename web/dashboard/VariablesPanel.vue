@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ListPager from '../src/ListPager.vue'
 import { useDashboard } from './context.js'
-import {nodeHint} from './nodeBuild.js'
+import {programFor} from './programs.js'
 import EnvImport from './EnvImport.vue'
 import OperatorFields from './OperatorFields.vue'
 import RecordTable from './RecordTable.vue'
@@ -44,7 +44,7 @@ const blocked = computed(() => !idle.value && flow.value.deploying(curr.value))
 const main = computed(() => curr.value.db?.find((d) => d.main && d.status !== 'incomplete'))
 const context = computed(() => ({
   saved: curr.value.vars,
-  managed: [...(curr.value.type===5 && curr.value.project?['PORT','HOST','HOSTNAME']:[]), ...(curr.value.stored?.managed || []), ...curr.value.vars.filter((v) => v.managed).map((v) => v.name)],
+  managed: [...(curr.value.project ? programFor(curr.value.type)?.managed || [] : []), ...(curr.value.stored?.managed || []), ...curr.value.vars.filter((v) => v.managed).map((v) => v.name)],
   // One of them set by hand turns the others off.
   supplied: main.value?.variables?.some((name) => curr.value.vars.some((v) => v.name === name)) ? [] : main.value?.variables || [],
   engine: main.value?.engine?.split('-')[0] || '',
@@ -101,7 +101,7 @@ function submit(restart, form) {
 <template>
   <div class="variablesPanel">
     <div v-if="!importing" class="variablesTools">
-      <p v-if="curr.type===5 && curr.project" class="taskHint">{{nodeHint}}</p>
+      <p v-if="programFor(curr.type) && curr.project" class="taskHint">{{programFor(curr.type).hint}}</p>
       <UInput v-if="records.rows.length" v-model="search" class="siteSearch" variant="none" type="search" icon="i-lucide-search" aria-label="Search variables" placeholder="Search variables" />
       <UButton ref="opener" variant="link" class="btn" v-bind="records.add.attrs" @click="!records.add.attrs?.disabled && start()">Import .env</UButton>
       <UButton variant="link" class="btn" v-bind="records.add.attrs" @click="!records.add.attrs?.disabled && records.add.fn()"><Icon name="plus" :size="15" /> Add variable</UButton>

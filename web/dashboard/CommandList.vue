@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue'
 import { line } from './commands.js'
 import CommandInput from './CommandInput.vue'
-const props = defineProps({ node: Boolean, rows: Array, files: Boolean, inspect: Function })
+const props = defineProps({ program: Object, rows: Array, files: Boolean, inspect: Function })
 const emit = defineEmits(['change'])
 const box = ref()
 function change(index, value, to) {
@@ -29,7 +29,7 @@ function change(index, value, to) {
     <p v-else class="taskHint">They run once for each deployment.</p>
     <p v-if="!rows.length" class="taskHint">{{ files ? 'No file commands.' : 'No deploy commands.' }}</p>
     <div v-for="(cmd, i) in rows" class="deployLine" :key="i">
-      <CommandInput :node="node"
+      <CommandInput :program="program"
         :model-value="cmd"
         :label="(files ? 'File command ' : 'Command ') + (i + 1)"
         :inspect="inspect"

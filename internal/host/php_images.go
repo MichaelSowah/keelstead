@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -37,7 +36,7 @@ func (m SiteManager) imageStore() (imageStore, error) {
 	return s, nil
 }
 
-// Images lists the versions of this release for one type of site, php or node,
+// Images lists the versions of this release for one type of site, such as php,
 // the sites that run them, and whether the newest image of each is on the
 // server.
 func (m SiteManager) Images(ctx context.Context, kind string) ([]management.PHPImage, error) {
@@ -45,7 +44,7 @@ func (m SiteManager) Images(ctx context.Context, kind string) ([]management.PHPI
 	all := m.images(kind)
 	rows := map[string]int{} // By image.
 	for _, p := range all {
-		at := slices.IndexFunc(out, func(o management.PHPImage) bool { return o.PHP+o.Node == p.Release() })
+		at := slices.IndexFunc(out, func(o management.PHPImage) bool { return o.Release() == p.Release() })
 		if at < 0 {
 			at = len(out)
 			out = append(out, imageView(p, "unknown"))
@@ -84,22 +83,20 @@ func (m SiteManager) Images(ctx context.Context, kind string) ([]management.PHPI
 }
 
 func imageView(p engine.OwnImage, state string) management.PHPImage {
-	return management.PHPImage{PHP: p.PHP, Node: p.Node, Version: p.Version, SupportUntil: p.Support, ImageDate: p.Built, State: state, Sites: []management.PHPSite{}}
+	return management.PHPImage{PHP: p.PHP, Node: p.Node, Python: p.Python, Version: p.Version, SupportUntil: p.Support, ImageDate: p.Built, State: state, Sites: []management.PHPSite{}}
 }
 
-// chosen is the newest image of a version. Only one of PHP has a dot.
+// chosen is the newest image of a version. No two languages have versions that
+// look the same.
 func (m SiteManager) chosen(version string) (engine.OwnImage, error) {
-	if strings.Contains(version, ".") {
-		return m.image("php", version)
-	}
-	return m.image("node", version)
+	return m.image(management.LanguageOf(version), version)
 }
 
 // installing adds what the agent does at the moment, or could not do.
 func (w *fileWork) installing(p *management.PHPImage) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	switch now := w.php[p.PHP+p.Node]; {
+	switch now := w.php[p.Release()]; {
 	case now == "installing":
 		p.State = now
 	case p.State == "available":

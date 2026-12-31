@@ -3,7 +3,9 @@
 # v0.4.5 Step C. Run Composer for hostile projects in a disposable ARM64 guest
 # with real Docker, nftables, systemd and file systems. The guest has no network:
 # the package hosts are in a network namespace inside it. Nothing is downloaded.
-# COMPOSER_PHAR is the pinned program, PHP_IMAGE an image of packaging/php.
+# COMPOSER_PHAR is the pinned program, PHP_IMAGE an image of packaging/php. With
+# PYTHON_IMAGE, an image of packaging/python, and UV, the pinned program for this
+# processor, the tests that begin with TestPythonLab run too.
 # Arguments choose the tests, such as TestPackageLabNetwork.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -33,15 +35,20 @@ export CGO_ENABLED=0 GOOS=linux GOARCH=$arch
 go test -c -vet=off -o "$g/lab/host.test" ./internal/host
 go build -trimpath -o "$g/lab/keelstead" ./cmd/keelstead
 podman save -q -o "$g/lab/php.tar" "$php"
+if [[ -n ${PYTHON_IMAGE:-} ]]; then
+  : "${UV:?Supply the pinned uv}"
+  podman save -q -o "$g/lab/python.tar" "$PYTHON_IMAGE"
+  cp "$UV" "$g/lab/uv"
+fi
 made=$(podman run -d --name "$name" -v /var/lib/docker -v /var/lib/containerd -v /srv --hostname lab --network=none --systemd=always --privileged --pull=never "$image")
 for _ in {1..60}; do
   case $(podman exec "$made" systemctl is-system-running 2>/dev/null || true) in running|degraded) break ;; esac
   sleep 1
 done
 podman cp "$g/lab" "$made:/root/lab"
-podman exec "$made" bash /root/lab/guest.sh "$php"
+podman exec "$made" bash /root/lab/guest.sh "$php" "${PYTHON_IMAGE:-}"
 if [[ $# = 0 ]]; then set -- TestPackageLab; fi
 for t; do
-  podman exec -e KEELSTEAD_TEST_COMPOSER=localhost/keelstead-composer:lab -e KEELSTEAD_TEST_PHP="$php" "$made" /root/lab/host.test -test.run "^$t" -test.v -test.timeout 30m
+  podman exec -e KEELSTEAD_TEST_COMPOSER=localhost/keelstead-composer:lab -e KEELSTEAD_TEST_PHP="$php" -e KEELSTEAD_TEST_PYTHON="${PYTHON_IMAGE:+localhost/keelstead-python:lab}" "$made" /root/lab/host.test -test.run "^$t" -test.v -test.timeout 30m
 done
 echo "PASS composer lab"

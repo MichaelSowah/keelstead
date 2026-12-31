@@ -423,6 +423,8 @@ type ServerSettings struct {
 	InventorySchema int    `json:"inventorySchema"`
 	QueueSchema     int    `json:"queueSchema"`
 	Recovery        string `json:"recovery"`
+	// Arch is what a program for this server is built for: amd64 or arm64.
+	Arch string `json:"arch,omitempty"`
 }
 
 // AuditList is the newest audit events, newest first: recorded events from
@@ -601,7 +603,7 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs, the runtimes its sites use and
-// the versions of PHP and Node.js for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
+// the versions of PHP, Node.js and Python for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
 // or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
@@ -610,6 +612,7 @@ type ServiceList struct {
 	Runtimes        []RuntimeUse     `json:"runtimes"`
 	PHPVersions     []PHPImage       `json:"phpVersions"`
 	NodeVersions    []PHPImage       `json:"nodeVersions"`
+	PythonVersions  []PHPImage       `json:"pythonVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
 }
 
@@ -634,7 +637,7 @@ type Service struct {
 
 // RuntimeUse is a runtime major.minor version from the sites' last checked
 // releases, or a version a CI template supports (Sites 0, Template true).
-// Runtime is php, go or node.
+// Runtime is php, go, node or python.
 type RuntimeUse struct {
 	Runtime  string `json:"runtime"`
 	Version  string `json:"version"`

@@ -238,8 +238,8 @@ func TestForeignReadsAPackageOnce(t *testing.T) {
 		files["node_modules/a/"+strconv.Itoa(i)+".node"] = "x"
 	}
 	b := project(files)
-	counted := &countingFS{FS: b.files}
-	b.files = counted
+	counted := &countingFS{FS: b.Files}
+	b.Files = counted
 	if _, err := b.Foreign(t.Context(), Server{Arch: "arm64", ABI: "147"}); err != nil || counted.manifests != 1 {
 		t.Fatal(counted.manifests, err)
 	}

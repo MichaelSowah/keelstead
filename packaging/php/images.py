@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-# Publishes Keelstead's PHP and Node.js images. The workflows php-images.yml and
-# node-images.yml in .github/workflows run all of it. Only the last command is
-# also for people:
+# Publishes Keelstead's own images. The workflows php-images.yml, node-images.yml,
+# python-images.yml and go-image.yml in .github/workflows run all of it. Only the
+# last command is also for people:
 #   images.py save VERSION FOLDER           puts the image that build.sh has just
 #                                           tested into a new folder
 #   images.py push REPOSITORY FOLDER...     publishes all of these folders. It
@@ -11,7 +11,7 @@
 #                                           registry. It changes nothing
 # SOURCE and REVISION name the repository and its commit. REGISTRY_USER and
 # REGISTRY_TOKEN are the login of the registry. check needs none for a public
-# image. KIND=node is for the Node.js images; without it they are for PHP.
+# image. KIND is node, python or go; without it the images are for PHP.
 import base64
 import gzip
 import hashlib
@@ -30,10 +30,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# What differs between the two. Ask prints the exact version inside an image.
+# What differs between them. Ask prints the exact version inside an image. That
+# of the image for Go is the version of Debian, because it has no Go.
 KINDS = {
     "php": {"name": "PHP", "versions": ["8.4", "8.5", "8.6"], "variable": "PHP_VERSION", "field": "PHP", "list": "phpImages", "ask": ["php", "-r", "echo PHP_VERSION;"]},
     "node": {"name": "Node.js", "versions": ["24", "26"], "variable": "NODE_VERSION", "field": "Node", "list": "nodeImages", "ask": ["node", "-p", "process.versions.node"]},
+    "python": {"name": "Python", "versions": ["3.13", "3.14", "3.15"], "variable": "PYTHON_VERSION", "field": "Python", "list": "pythonImages", "ask": ["python3", "-c", "import platform; print(platform.python_version())"]},
+    "go": {"name": "Debian", "versions": ["13"], "variable": "DEBIAN_VERSION", "field": "", "list": "goImages", "ask": ["cat", "/etc/debian_version"]},
 }
 KIND = os.environ.get("KIND") or "php"
 OWN = KINDS[KIND]
@@ -79,7 +82,7 @@ def facts(config):
     values = dict(v.split("=", 1) for v in settings.get("Env") or [])
     out = {"processor": config.get("architecture"), "version": values.get(OWN["variable"], ""), "built": config.get("created", "")[:10],
            "source": labels.get(LABEL + "source", ""), "revision": labels.get(LABEL + "revision", ""), "licenses": labels.get(LABEL + "licenses", "")}
-    for name, pattern in ("processor", "amd64|arm64"), ("version", r"\d+\.\d+\.\d+"), ("built", r"\d{4}-\d\d-\d\d"), \
+    for name, pattern in ("processor", "amd64|arm64"), ("version", r"\d+\.\d+" if KIND == "go" else r"\d+\.\d+\.\d+"), ("built", r"\d{4}-\d\d-\d\d"), \
             ("source", r"https://\S+"), ("revision", "[0-9a-f]{40}"), ("licenses", r"\S.*"):
         if not re.fullmatch(pattern, out[name] or ""):
             raise Refused("the image has a wrong %s: %r" % (name, out[name]))
@@ -393,8 +396,9 @@ def check(path):
         raise Refused("expected %s %s" % (NAME, ", ".join(VERSIONS)))
     for entry in entries:
         compare(Registry(entry["image"].partition("@")[0]), entry)
-    lines = ["Checked. For %s in internal/engine/images.go, each with the %s that is there:" % (OWN["list"], "Support" if KIND == "php" else "Support and ABI"), ""]
-    lines += ['\t{%s: "%s", Image: "%s", Version: "%s", Built: "%s", Support: %s},' % (OWN["field"], e[KIND], e["image"], e["version"], e["built"], "" if KIND == "php" else ", ABI: ") for e in entries]
+    abi = KIND in ("node", "python")
+    lines = ["Checked. For %s in internal/engine/images.go, each with the %s that is there:" % (OWN["list"], "Support and ABI" if abi else "Support"), ""]
+    lines += ['\t{%s, Image: "%s", Version: "%s", Built: "%s", Support: %s},' % ('%s: "%s"' % (OWN["field"], e[KIND]) if OWN["field"] else "Go: true", e["image"], e["version"], e["built"], ", ABI: " if abi else "") for e in entries]
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:

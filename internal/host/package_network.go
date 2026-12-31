@@ -129,8 +129,9 @@ func (f networkFiles) protectPackages(out io.Writer, run func(io.Writer, string,
 	return nil
 }
 
-// ErrPackageWarning is a server that can do everything but run Composer.
-var ErrPackageWarning = errors.New("Composer cannot run on this server")
+// ErrPackageWarning is a server that can do everything but install the packages
+// of projects.
+var ErrPackageWarning = errors.New("packages of projects cannot be installed on this server")
 
 var openAddresses = regexp.MustCompile(`elements = \{[^}]*\}`)
 

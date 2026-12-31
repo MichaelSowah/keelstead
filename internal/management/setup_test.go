@@ -6,6 +6,7 @@ package management
 import (
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -56,6 +57,49 @@ func setupVariables(n int, value string) []map[string]any {
 		out = append(out, map[string]any{"name": "V" + strconv.Itoa(i), "value": value, "secret": true})
 	}
 	return out
+}
+
+// TestSetupProgramForm has the forms of the other types with a start command.
+func TestSetupProgramForm(t *testing.T) {
+	id := "11111111-1111-4111-8111-111111111111"
+	gone := map[string]any{"preset": nil, "encryptionKey": nil, "migrate": false, "workers": 0, "scheduler": false, "dailyBackup": ""}
+	files := map[string]any{"image": nil, "digest": nil, "preparedId": id, "writableFolders": []any{}, "folder": "."}
+	python := map[string]any{"type": "python", "startCommand": "gunicorn app:app", "pythonVersion": "3.14", "packageGroups": []string{"web"}}
+	golang := map[string]any{"type": "go", "startCommand": "./api -v"}
+	variable := func(name string) map[string]any {
+		return map[string]any{"variables": []map[string]any{{"name": name, "value": "b", "secret": true}}}
+	}
+	for name, c := range map[string]struct {
+		ok   bool
+		with []map[string]any
+	}{
+		"Python":                    {true, []map[string]any{files, python}},
+		"Python without groups":     {true, []map[string]any{files, python, {"packageGroups": []string{}}}},
+		"Go":                        {true, []map[string]any{files, golang}},
+		"a Python image":            {true, []map[string]any{{"type": "python"}}},
+		"a Go image":                {true, []map[string]any{{"type": "go"}}},
+		"an image sets its port":    {true, []map[string]any{{"type": "go"}, variable("PORT")}},
+		"Python without a version":  {false, []map[string]any{files, python, {"pythonVersion": nil}}},
+		"another version":           {false, []map[string]any{files, python, {"pythonVersion": "2.7"}}},
+		"no list of groups":         {false, []map[string]any{files, python, {"packageGroups": nil}}},
+		"a group that is an option": {false, []map[string]any{files, python, {"packageGroups": []string{"--index"}}}},
+		"a version for Go":          {false, []map[string]any{files, golang, {"pythonVersion": "3.14", "packageGroups": []string{}}}},
+		"a version for an image":    {false, []map[string]any{{"type": "python", "pythonVersion": "3.14", "packageGroups": []string{}}}},
+		"no command":                {false, []map[string]any{files, golang, {"startCommand": nil}}},
+		"a shell":                   {false, []map[string]any{files, golang, {"startCommand": "sh run.sh"}}},
+		"a preset":                  {false, []map[string]any{files, golang, {"preset": "generic php"}}},
+		"the port of Go":            {false, []map[string]any{files, golang, variable("PORT")}},
+		"the address of uvicorn":    {false, []map[string]any{files, python, variable("UVICORN_HOST")}},
+		"a name that Go may have":   {true, []map[string]any{files, golang, variable("UVICORN_HOST")}},
+	} {
+		change := maps.Clone(gone)
+		for _, m := range c.with {
+			maps.Copy(change, m)
+		}
+		if _, ok := ParseDeployment("setup_preview", setupForm(change)); ok != c.ok {
+			t.Error(name, ok)
+		}
+	}
 }
 
 func TestSetupForm(t *testing.T) {

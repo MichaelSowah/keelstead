@@ -24,6 +24,10 @@ type PlannedChange struct {
 	Access []string
 	// Folders become its writable folders, unless they are nil.
 	Folders []SiteFolder
+	// Files says that a new site begins with files and not with an image, and
+	// Groups are the extras and groups of its packages.
+	Files  bool
+	Groups []string
 }
 
 // PlannedStage names the request that ran the stage, or will run it. For
@@ -109,6 +113,17 @@ func (s *Store) RegisterSetup(server string, spec site.Spec, c PlannedChange) er
 	if err = s.insertPlan(tx, c, "register"); err != nil {
 		return err
 	}
+	if c.Files && spec.Type == "go" {
+		if v < TypesSchemaVersion {
+			return tooOld(v, site.GoUpgrade)
+		}
+		if err = change(tx, "INSERT INTO go_clients(site_id) VALUES(?)", c.SiteID); err != nil {
+			return err
+		}
+	}
+	if err = saveGroups(tx, v, c.SiteID, c.Groups); err != nil {
+		return err
+	}
 	if c.Commands != nil {
 		if v < RoutingSchemaVersion {
 			return tooOld(v, site.CommandsUpgrade)
@@ -164,12 +179,12 @@ func (s *Store) SetupChange(siteID, request string) (PlannedChange, error) {
 
 // UsesNames reports whether the next release of a site gets the standard
 // database variables. A setup promised them before there was any release, and a
-// new Node.js site always gets them.
+// new site of Node.js, Python or Go from files always gets them.
 func (s *Store) UsesNames(item site.Site) (bool, error) {
 	if item.Active.Names || item.Revision > 0 {
 		return item.Active.Names, nil
 	}
-	if item.NodeAddress() {
+	if item.Clients() != site.UsualClients {
 		return true, nil
 	}
 	c, err := s.SetupChange(item.ID, "")

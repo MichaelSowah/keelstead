@@ -109,13 +109,15 @@ var usage = `Keelstead — single-server host management
   keelstead site commands set DOMAIN [--migration=LINE [--limit=MINUTES]] [--command=LINE [--limit=MINUTES]]... [--confirm=TOKEN]
   keelstead site commands set DOMAIN --none [--confirm=TOKEN]
   keelstead site commands set DOMAIN ... [--file-command=LINE [--limit=MINUTES]]... [--no-file-commands] [--confirm=TOKEN]
-  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION | --node=VERSION --start=COMMAND] [--writable=FOLDER | --keep=FOLDER]...
+  keelstead site files prepare DOMAIN [--zip=FILE | --commit=ID | --online] [--php=VERSION | --node=VERSION | --python=VERSION [--groups=NAMES]] [--start=COMMAND] [--writable=FOLDER | --keep=FOLDER]...
   keelstead site files list DOMAIN
   keelstead site files show DOMAIN ID
   keelstead php list
   keelstead php install VERSION
   keelstead node list
   keelstead node install VERSION
+  keelstead python list
+  keelstead python install VERSION
   keelstead site cron list DOMAIN
   keelstead site cron (run | pause | resume) DOMAIN JOB
   keelstead site delete DOMAIN [--confirm=TOKEN]
@@ -212,7 +214,7 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return operationError(errs, err)
 		}
 		return 0
-	case "php", "node":
+	case "php", "node", "python":
 		return imageCommand(args[0], args[1:], out, errs, host.Sites())
 	case "ci":
 		return ciCommand(args[1:], os.Stdin, out, errs, host.Sites())

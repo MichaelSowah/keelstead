@@ -63,7 +63,7 @@ func (s Spec) Bundle(c Candidate) string {
 // document root. Direct sites have no commands.
 func (s Spec) CommandFolder(c Candidate) string {
 	switch s.Type {
-	case "go", "node", "docker":
+	case "go", "node", "python", "docker":
 		return c.Folder
 	}
 	return ""

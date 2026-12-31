@@ -1,0 +1,5 @@
+error: Couldn't parse requirement in `requirements.txt` at position 0
+  cause: Expected one of `@`, `(`, `<`, `=`, `>`, `~`, `!`, `;`, found `i`
+         this is ! not a line
+              ^
+exit 2

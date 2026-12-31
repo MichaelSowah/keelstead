@@ -63,11 +63,10 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 	if v < FolderSchemaVersion {
 		return site.FolderUpgrade
 	}
-	if c.FromFiles() && v < FilesSchemaVersion {
-		return site.FilesUpgrade
-	}
-	if c.Tree.Start != "" && v < NodeFilesSchemaVersion {
-		return tooOld(v, site.NodeUpgrade)
+	if c.FromFiles() {
+		if err = filesNeed(v, item); err != nil {
+			return err
+		}
 	}
 	if item.Type == "php" && c.Folder != "" || c.FromFiles() {
 		vars, err := s.Settings(item, item.Config, nil)

@@ -1,0 +1,11 @@
+Using CPython 3.14.11 interpreter at: /usr/local/bin/python3
+Resolved 1 package in 2.67s
+error: Failed to download `six==1.17.0`
+  cause: Hash mismatch for `six==1.17.0`
+
+         Expected:
+           sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+         Computed:
+           sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+exit 1

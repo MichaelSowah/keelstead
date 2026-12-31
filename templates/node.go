@@ -59,10 +59,9 @@ func (v Node) Workflow() (string, bool) {
 			return "", false
 		}
 	}
-	_, deploy, _ := strings.Cut(files, "\n  deploy:")
 	branch, ref := branchOf(v.Branch)
 	return strings.NewReplacer("@DOMAIN@", v.Domain, "@BRANCH@", branch, "@REF@", ref, "@PACK@", "    "+strings.Join(v.Pack, "\n    "),
-		"@RUNNER@", runners[v.Processor], "@VERSION@", v.Version, "@DIGEST@", "@"+digest).Replace(place(node+"\n  deploy:"+deploy, v.Domain, v.InRepository)), true
+		"@RUNNER@", runners[v.Processor], "@VERSION@", v.Version, "@DIGEST@", "@"+digest).Replace(withDeploy(node, v.Domain, v.InRepository)), true
 }
 
 // branchOf is the branch that deploys in an expression of GitHub, and as a value.
