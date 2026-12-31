@@ -241,6 +241,12 @@ func TestImageLookupAccess(t *testing.T) {
 			t.Error("not counted", code)
 		}
 	}
+	// So do those of a finished image with kept folders.
+	for _, code := range []string{"stops_first", "volume_missing", "volume_inside"} {
+		if denialReason(code) != code {
+			t.Error("not counted", code)
+		}
+	}
 	fail = errors.New("registry text")
 	l.check(r, "unavailable")
 	fail = nil
