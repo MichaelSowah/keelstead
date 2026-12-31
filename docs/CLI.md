@@ -606,6 +606,10 @@ keelstead site deploy chat.example.com --image=ghcr.io/example/chat@sha256:DIGES
 - **`--overlap=yes`** allows two versions at once, without an interruption. Do this only if two versions of the application can use the same data at once. Otherwise the data can be damaged.
 - **The first start** may take up to five minutes, for example to create tables. Keelstead gives up at once if the container stops.
 
+- **The health page is asked as a visitor over HTTPS** (`X-Forwarded-Proto: https`), because an application that knows its address sends everybody else on.
+- **`HOME` is the working folder of the image,** if that is a kept folder and neither the image nor you set another one. Docker itself would use `/`, where nothing can be written.
+- **A new Docker site makes its own tables.** Its login `NAME_app` acts as the owner of the database, because a finished image has no separate migration. For every other site type, and for Docker sites from before, only a migration does.
+
 Docker sites from before keep their behaviour until you save one of these choices.
 
 ### Port, health path and grace period

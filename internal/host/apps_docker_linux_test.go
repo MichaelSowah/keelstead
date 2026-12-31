@@ -56,12 +56,12 @@ func (x *appLab) changed(t *testing.T, name, repository, tag string, lines ...st
 	return x.docker("image", "inspect", "--format", "{{.Id}}", repository+":"+tag)
 }
 
-// order reads from Docker when each container of the site ran.
-func (x *appLab) order(t *testing.T, since time.Time) (most int, list []string) {
+// order reads from Docker when each container of the site ran after this one.
+func (x *appLab) order(t *testing.T, before string, since time.Time) (_ int, list []string) {
 	t.Helper()
 	out := x.docker("events", "--since", since.Format(time.RFC3339Nano), "--until", time.Now().Format(time.RFC3339Nano),
 		"--filter", "label=dev.keelstead.site="+x.now().ID, "--filter", "event=start", "--filter", "event=die", "--format", "{{.Action}} {{.Actor.ID}}")
-	live := map[string]bool{x.now().Active.ContainerID: false}
+	live, most := map[string]bool{before: true}, 1
 	for line := range strings.Lines(out) {
 		what, id, _ := strings.Cut(strings.TrimSpace(line), " ")
 		list = append(list, what+" "+id[:min(12, len(id))])
@@ -70,7 +70,7 @@ func (x *appLab) order(t *testing.T, since time.Time) (most int, list []string) 
 		}
 		most = max(most, len(live))
 	}
-	return
+	return most, list
 }
 
 func (x *appLab) volumes(t *testing.T) {
@@ -141,9 +141,7 @@ func TestAppsDocker(t *testing.T) {
 			t.Log("first start with its setup took", time.Since(begin).Round(time.Second))
 			page := func() {
 				t.Helper()
-				if status, _, err := x.get(t, a.health); err != nil || status != 200 {
-					t.Fatal(status, err)
-				}
+				x.ready(t)
 			}
 			page()
 			x.volumes(t)
@@ -158,11 +156,12 @@ func TestAppsDocker(t *testing.T) {
 
 			// Another version stops this one first, and finds the data.
 			second := x.changed(t, name, repository, "second")
+			before := x.now().Active.ContainerID
 			begin = time.Now()
 			if out := x.update(t, management.Selection{Digest: second}); out.State != agent.Success {
 				t.Fatalf("%+v", out)
 			}
-			most, order := x.order(t, begin)
+			most, order := x.order(t, before, begin)
 			if stops := len(a.folders) > 0; stops != (most == 1) {
 				t.Fatal("versions at once:", most, order)
 			}
@@ -183,6 +182,9 @@ func TestAppsDocker(t *testing.T) {
 			page()
 			if a.name == "gitea" {
 				x.again(t, a.folders[1])
+			}
+			if a.database {
+				x.again(t, "")
 			}
 			x.volumes(t)
 			must(t, x.Lifecycle(t.Context(), x.domain, "stop", x.now().Revision))
@@ -219,12 +221,20 @@ func (x *appLab) failing(t *testing.T, name, repository, folder string) {
 		if now := x.now(); now.Active.ID != online.ID || now.Candidate.Open() || x.docker("inspect", "--format", "{{.State.Running}}", online.ContainerID) != "true" {
 			t.Fatalf("%s: %+v", c.tag, now)
 		}
-		if most, order := x.order(t, begin); most > 1 {
+		if most, order := x.order(t, online.ContainerID, begin); most > 1 {
 			t.Fatal(c.tag, most, order)
 		}
 		t.Log(c.tag, "took", time.Since(begin).Round(time.Second))
 	}
 	x.volumes(t)
+}
+
+// ready asks as Caddy does.
+func (x *appLab) ready(t *testing.T) {
+	t.Helper()
+	s := x.now()
+	s.Candidate = s.Active
+	must(t, s.CheckHTTP(t.Context(), s.Active.Port))
 }
 
 // again restores the site from its backup as another one.
@@ -236,14 +246,25 @@ func (x *appLab) again(t *testing.T, folder string) {
 	var plan ImportPlan
 	var err error
 	for range 2 {
-		plan, err = x.RestoreSite(t.Context(), one.ID, path, "copy.test", plan.Confirmation, bytes.NewReader(read(t, x.host.key())))
+		plan, err = x.RestoreSite(t.Context(), one.ID, path, "copy-"+x.domain, plan.Confirmation, bytes.NewReader(read(t, x.host.key())))
 		must(t, err)
 	}
 	was := x.domain
-	x.domain = "copy.test"
-	if raw := string(read(t, filepath.Join(x.kept(t, folder), "lab.txt"))); raw != "kept" {
-		t.Fatal(raw)
+	x.domain = "copy-" + x.domain
+	if folder != "" {
+		if raw := string(read(t, filepath.Join(x.kept(t, folder), "lab.txt"))); raw != "kept" {
+			t.Fatal(raw)
+		}
 	}
+	// It is stopped until its operator has looked at it.
+	if now := x.now(); now.Active.Image == "" {
+		t.Fatalf("%+v", now)
+	}
+	if s := x.now(); !s.Stopped {
+		must(t, x.Lifecycle(t.Context(), x.domain, "stop", s.Revision))
+	}
+	must(t, x.Lifecycle(t.Context(), x.domain, "start", x.now().Revision))
+	x.ready(t)
 	must(t, x.Lifecycle(t.Context(), x.domain, "stop", x.now().Revision))
 	x.domain = was
 }
