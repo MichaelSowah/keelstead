@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# v0.7.2: a reverse proxy with the installed programs, Caddy and Docker in one
+# v0.7.1: a reverse proxy with the installed programs, Caddy and Docker in one
 # disposable guest without a network. The services that it leads to live in a
 # second network inside the guest, with a DNS server and a certificate authority
 # of their own. It takes about 15 minutes, because the agent asks DNS every 5.

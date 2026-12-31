@@ -6,6 +6,7 @@ package engine
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"reflect"
 	"slices"
@@ -95,6 +96,26 @@ func TestDescribeTrustsNothing(t *testing.T) {
 	for at, want := range map[string]bool{"https://x.test/a": true, "http://x.test/a": false, "https://u:p@x.test/": false, "file:///etc/passwd": false, "/a": false} {
 		if u, _ := url.Parse(at); hub.allowed(u) != want {
 			t.Error(at)
+		}
+	}
+	// The first connection that works says where the registry is, not a try.
+	for _, c := range []struct {
+		first, next string
+		tried       []string
+		want        bool
+	}{
+		{"203.0.113.1", "203.0.113.2", nil, true}, {"203.0.113.1", "10.0.0.5", nil, false}, {"203.0.113.1", "100.100.100.200", nil, false}, {"203.0.113.1", "127.0.0.1", nil, false},
+		{"203.0.113.1", "127.0.0.1", []string{"10.0.0.5", "100.64.0.1"}, false}, {"10.0.0.5", "10.0.0.6", nil, true}, {"::ffff:10.0.0.5", "10.0.0.6", nil, true}, {"100.64.0.1", "10.0.0.6", nil, true},
+	} {
+		d := &registryDoor{}
+		for _, at := range append(c.tried, c.first) {
+			if err := d.allow(netip.MustParseAddr(at)); err != nil {
+				t.Fatal(at, err)
+			}
+		}
+		d.reached(netip.MustParseAddr(c.first))
+		if (d.allow(netip.MustParseAddr(c.next)) == nil) != c.want {
+			t.Errorf("%+v", c)
 		}
 	}
 	// Nor to an address inside this server.

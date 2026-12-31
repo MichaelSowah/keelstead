@@ -127,9 +127,35 @@ type registryReader struct {
 	login  Login
 	bearer string
 	basic  bool
+}
+
+// registryDoor decides which addresses a registry can send us to.
+type registryDoor struct {
 	// open says that the registry itself has a private address. Only then can it
 	// send us to another one.
-	open atomic.Bool
+	open, known atomic.Bool
+}
+
+// sharedNetwork is private for a provider and its customers.
+var sharedNetwork = netip.MustParsePrefix("100.64.0.0/10")
+
+func privateAddress(ip netip.Addr) bool { return ip.IsPrivate() || sharedNetwork.Contains(ip) }
+
+// allow is asked before every connection. The first one can go to any address
+// that DNS gives for the registry.
+func (d *registryDoor) allow(ip netip.Addr) error {
+	ip = ip.Unmap()
+	if d.open.Load() || ip.IsGlobalUnicast() && (!d.known.Load() || !privateAddress(ip)) {
+		return nil
+	}
+	return errors.New("a public registry names a private address")
+}
+
+// reached gets the address of a connection. The first says where the registry is.
+func (d *registryDoor) reached(ip netip.Addr) {
+	if d.known.CompareAndSwap(false, true) && privateAddress(ip.Unmap()) {
+		d.open.Store(true)
+	}
 }
 
 func newReader(repository string, l Login) *registryReader {
@@ -137,6 +163,7 @@ func newReader(repository string, l Login) *registryReader {
 	if host == DockerHub || host == "index.docker.io" {
 		host = "registry-1.docker.io"
 	}
+	door := &registryDoor{}
 	r := &registryReader{path: path, login: l, base: url.URL{Scheme: "https", Host: host}}
 	name := host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -145,31 +172,27 @@ func newReader(repository string, l Login) *registryReader {
 	// Docker does the same for a registry on this server.
 	if ip, err := netip.ParseAddr(strings.Trim(name, "[]")); name == "localhost" || err == nil && ip.IsLoopback() {
 		r.base.Scheme = "http"
-		r.open.Store(true)
+		door.open.Store(true)
 	}
-	var later atomic.Bool
 	dial := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		at, err := netip.ParseAddrPort(address)
 		if err != nil {
 			return err
 		}
-		ip := at.Addr().Unmap()
-		public := ip.IsGlobalUnicast() && !ip.IsPrivate()
-		if !later.Load() && ip.IsPrivate() {
-			r.open.Store(true)
-		}
-		if !public && !r.open.Load() {
-			return errors.New("a public registry names a private address")
-		}
-		return nil
+		return door.allow(at.Addr())
 	}}
 	r.client = &http.Client{Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		// No proxy from the environment, which could point elsewhere.
 		Transport: &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			c, err := dial.DialContext(ctx, network, address)
-			later.Store(true)
-			return c, err
+			if err != nil {
+				return nil, err
+			}
+			if at, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+				door.reached(at.AddrPort().Addr())
+			}
+			return c, nil
 		}, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 5 * time.Second, MaxResponseHeaderBytes: 64 << 10, MaxConnsPerHost: 1}}
 	return r
 }

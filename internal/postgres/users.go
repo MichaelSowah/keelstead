@@ -373,8 +373,15 @@ func SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, 
 }
 
 // SetOwnerPassword changes the password of the login that runs migrations.
+// Its own settings go as well: whoever knew the old password could make some.
 func SetOwnerPassword(ctx context.Context, d site.Database, password string) error {
-	return ownPassword(ctx, d, true, password)
+	if err := ownPassword(ctx, d, true, password); err != nil {
+		return err
+	}
+	if _, err := sql(ctx, "postgres", "postgres", "", fmt.Sprintf("BEGIN;\nALTER ROLE %[1]s RESET ALL;\nALTER ROLE %[1]s IN DATABASE %[2]s RESET ALL;\nCOMMIT;", quoted(d.Role(true)), quoted(d.Physical()))); err != nil {
+		return errors.Join(errors.New("cannot reset the owner's settings"), err)
+	}
+	return nil
 }
 
 // SetApplicationPassword changes the application's password. The site must

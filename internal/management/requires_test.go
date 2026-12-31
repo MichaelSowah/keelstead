@@ -34,7 +34,7 @@ var approvedRequirements = map[string]string{
 	"folders-save": "", "folder-delete": "password",
 	// v0.7.1: a way into wp-admin, and changes that nobody looks at.
 	"wordpress-password": "password", "wordpress-updates": "password",
-	// v0.7.2: only letting two versions run at once needs the password.
+	// v0.7.1: only letting two versions run at once needs the password.
 	"overlap-save": "",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
@@ -140,7 +140,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("publishing with %s asks for %q", op, got)
 		}
 	}
-	// v0.7.2: where a proxy sends visitors needs the password. To stop following
+	// v0.7.1: where a proxy sends visitors needs the password. To stop following
 	// new addresses does not.
 	target := ProxyTarget{Upstream: "https://a.test", Address: "93.184.216.34:443", Health: "/", Follow: true}
 	stops := target

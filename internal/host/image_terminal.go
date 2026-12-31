@@ -86,7 +86,7 @@ func (m SiteManager) ImageSettings(ctx context.Context, domain string, change Im
 			}
 		}
 		if v := change.Overlap; v != nil && *v != s.Overlap {
-			if err := db.SaveOverlap(s, *v); err != nil {
+			if err := changeOverlap(db, s, *v); err != nil {
 				return err
 			}
 			var err error

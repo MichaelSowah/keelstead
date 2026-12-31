@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# v0.7.2. Docker sites from one form, with finished images of real applications,
+# v0.7.1. Docker sites from one form, with finished images of real applications,
 # in a disposable guest without a network: real Docker and a real PostgreSQL,
 # driven by TestAppsDocker. Nothing is downloaded.
 #   APP_IMAGES     local images, the six below if not given. Any of them may be

@@ -182,6 +182,9 @@ func overlapPlan(s site.Site, b agent.Binding, p management.DeploymentPlan, in m
 	if *in.Overlap == s.Overlap {
 		return p, agent.Refusal("stale_plan")
 	}
+	if s.Candidate.Open() {
+		return p, agent.Refusal("candidate_pending")
+	}
 	p.Scope, p.Overlap = s.EnvironmentName, in.Overlap
 	p.Plan = planHash("overlap/v1", b.Server, b.Inventory, s.ID, s.Revision, s.Overlap)
 	return p, nil
@@ -189,8 +192,17 @@ func overlapPlan(s site.Site, b agent.Binding, p management.DeploymentPlan, in m
 
 func (m SiteManager) saveOverlap(ctx context.Context, r agent.Request) error {
 	return m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error {
-		return db.SaveOverlap(s, *r.Selection.Overlap)
+		return changeOverlap(db, s, *r.Selection.Overlap)
 	})
+}
+
+// changeOverlap waits for the end of a deployment. If one failed, the version
+// before comes back only because the site says that it was stopped.
+func changeOverlap(db *inventory.Store, s site.Site, overlap bool) error {
+	if s.Candidate.Open() {
+		return agent.Refusal("candidate_pending")
+	}
+	return db.SaveOverlap(s, overlap)
 }
 
 // ChangeStart puts the same version of a Docker site online again with another

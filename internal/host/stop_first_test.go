@@ -460,6 +460,28 @@ func TestStopFirstBothFail(t *testing.T) {
 	}
 }
 
+// The switch waits for the end of a deployment: a repair that no longer knows that
+// the old version was stopped would leave it like that.
+func TestOverlapWaits(t *testing.T) {
+	h := newBoxLab(t, "/data")
+	h.docker.starting = func() error { panic("killed") }
+	func() {
+		defer func() { _ = recover() }()
+		h.do(t, "update", management.Selection{Digest: secondDigest})
+	}()
+	h.docker.starting = nil
+	if !h.now(t).Candidate.Open() {
+		t.Fatal("no open version")
+	}
+	on := true
+	if _, _, err := h.ManagementDeployment(t.Context(), h.id, management.SaveOverlap, management.Selection{Overlap: &on}); !errors.Is(err, agent.Refusal("candidate_pending")) {
+		t.Fatal(err)
+	}
+	if err := h.updateSite(t.Context(), boxDomain, false, func(db *inventory.Store, s site.Site) error { return changeOverlap(db, s, true) }); !errors.Is(err, agent.Refusal("candidate_pending")) {
+		t.Fatal(err)
+	}
+}
+
 // Without kept folders, and with the switch, the old version answers until the
 // new one is online.
 func TestVersionsOverlap(t *testing.T) {

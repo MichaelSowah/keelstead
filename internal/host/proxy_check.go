@@ -17,7 +17,9 @@ import (
 
 // CheckUpstream says what an address is, and asks its service. Every rule comes
 // before the first connection, so nobody learns from it what listens at an
-// address that is forbidden. It holds no lock while it waits.
+// address that is forbidden. A service in the private network is only asked by
+// the job, after the password, unless this site uses it already. It holds no lock
+// while it waits.
 func (m SiteManager) CheckUpstream(ctx context.Context, in management.UpstreamInput) (out management.UpstreamCheck, err error) {
 	s := site.Site{Spec: site.Spec{Domain: in.Domain, Type: "proxy", Health: cmp.Or(in.Health, "/")}}
 	host := ""
@@ -82,6 +84,9 @@ func (m SiteManager) CheckUpstream(ctx context.Context, in management.UpstreamIn
 	}
 	c = c.Forwards(o, s.Health)
 	out = management.UpstreamCheck{ProxyTarget: management.TargetOf(c, s.Health, false), Host: o.Name()}
+	if o.Private() && o != s.Active.Origin {
+		return out, nil
+	}
 	err = m.tools.upstream.Ask(ctx, c, s)
 	var said *site.StatusError
 	var code site.OriginError

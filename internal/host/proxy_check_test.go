@@ -5,6 +5,8 @@ package host
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -16,11 +18,12 @@ func TestCheckUpstream(t *testing.T) {
 	l := newProxyLab(t)
 	yes := true
 	for in, want := range map[management.UpstreamInput]management.UpstreamCheck{
-		{Upstream: "https://EXAMPLE.com:443"}: {ProxyTarget: management.ProxyTarget{Upstream: "https://example.com", Address: "93.184.216.34:443", Health: "/", CanFollow: true}, Host: "example.com"},
-		{Upstream: "http://nas.home.arpa:3000", Health: "/missing"}: {ProxyTarget: management.ProxyTarget{Upstream: "http://nas.home.arpa:3000", Address: "10.0.0.5:3000", Health: "/missing", Private: true},
-			Host: "nas.home.arpa", Code: "upstream_status", Status: 404, Path: "/missing"},
+		{Upstream: "https://EXAMPLE.com:443"}:                       {ProxyTarget: management.ProxyTarget{Upstream: "https://example.com", Address: "93.184.216.34:443", Health: "/", CanFollow: true}, Host: "example.com"},
+		{Upstream: "http://nas.home.arpa:3000", Health: "/missing"}: {ProxyTarget: management.ProxyTarget{Upstream: "http://nas.home.arpa:3000", Address: "10.0.0.5:3000", Health: "/missing", Private: true}, Host: "nas.home.arpa"},
+		{Upstream: "https://example.com", Health: "/missing"}: {ProxyTarget: management.ProxyTarget{Upstream: "https://example.com", Address: "93.184.216.34:443", Health: "/missing", CanFollow: true},
+			Host: "example.com", Code: "upstream_status", Status: 404, Path: "/missing"},
 		{Upstream: "http://localhost:3000", Domain: "shop.test"}: {ProxyTarget: management.ProxyTarget{Upstream: "http://localhost:3000", Address: "127.0.0.1:3000", Health: "/", KeepHost: true, Local: true}, Host: "localhost"},
-		{Upstream: "https://10.0.0.5", KeepHost: &yes}:           {ProxyTarget: management.ProxyTarget{Upstream: "https://10.0.0.5", Address: "10.0.0.5:443", Health: "/", KeepHost: true, Private: true}, Host: "10.0.0.5", Code: "upstream_certificate"},
+		{Upstream: "https://10.0.0.5", KeepHost: &yes}:           {ProxyTarget: management.ProxyTarget{Upstream: "https://10.0.0.5", Address: "10.0.0.5:443", Health: "/", KeepHost: true, Private: true}, Host: "10.0.0.5"},
 	} {
 		got, err := l.CheckUpstream(t.Context(), in)
 		if err != nil || got != want {
@@ -31,7 +34,11 @@ func TestCheckUpstream(t *testing.T) {
 		t.Error(got, err, l.last.Host)
 	}
 
-	// No refusal connects to anything, so it says nothing about what is there.
+	// Neither a refusal nor a private address that nobody approved yet connects to
+	// anything, so they say nothing about what is there.
+	if slices.ContainsFunc(l.dialed, func(at string) bool { return strings.HasPrefix(at, "10.") }) {
+		t.Fatal("connected to", l.dialed)
+	}
 	dialed := len(l.dialed)
 	l.names["inside.test"] = []string{"93.184.216.34", "127.0.0.1"}
 	for url, code := range map[string]site.OriginError{

@@ -28,7 +28,7 @@ func (l layout) publicRoot() string {
 }
 
 // AuthorizeOrigin approves a destination on the internet, or a loopback port as
-// before v0.7.2. AuthorizePrivate also approves any other private one.
+// before v0.7.1. AuthorizePrivate also approves any other private one.
 func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, test bool) (site.Origin, error) {
 	return m.authorizeOrigin(ctx, domain, url, test, false)
 }
