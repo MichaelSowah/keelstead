@@ -1411,123 +1411,10 @@ async function run(engine) {
     await require('./scheduler.cjs')({p,base,report,check})
     await require('./create-site.cjs').privateSite({p,ctx,base,report,sizes,signIn})
     // Real API admission and replay. Only execution uses the simulated host.
+    // A site without a version is registered in the terminal, not here.
     await click('Add site')
-    await click('Register only')
-    const picker=dialog().getByRole('group',{name:'Application type'})
-    const card=name=>picker.getByRole('button').filter({has:p.getByText(name,{exact:true})})
-    await picker.waitFor()
-    await sizes('application-types',async width=>{
-      const cards=await picker.locator('button').evaluateAll(list=>list.map(el=>{
-        const r=el.getBoundingClientRect(), css=getComputedStyle(el)
-        return {w:r.width,h:r.height,pad:parseFloat(css.paddingLeft),selected:el.ariaPressed==='true',
-          icons:el.querySelectorAll('svg').length,description:el.querySelector('small')?.innerText,
-          bg:css.backgroundColor,border:css.borderColor}
-      }))
-      assert.equal(cards.length,7)
-      assert(cards.every(c=>c.w>=250 && c.h>=(width===390?60:78) && c.pad>=8 && c.description && c.icons===(c.selected?2:1)))
-      assert.equal(cards.filter(c=>c.selected).length,1)
-      assert(cards[0].selected && cards[0].bg!==cards[1].bg && cards[0].border!==cards[1].border)
-      assert.equal(await picker.getByText('Not connected yet').count(),0)
-      assert.equal(await card('WordPress').count(),0)
-    })
-    const domain = dialog().getByLabel('Domain',{exact:true})
-    assert.equal(await domain.count(),0)
-    await card('Docker').click()
-    const port=dialog().getByLabel('Container port')
-    const health=dialog().getByLabel('Health path')
-    await port.fill('8080')
-    await health.fill('/ready')
-    await domain.fill('northline.app')
-    await click('Review application')
-    await dialog().getByText(/already in use/).waitFor()
-    await click('Back')
-    await p.setViewportSize({width:390,height:844})
-    const longName = 'x'.repeat(62)+'.east.example.tes'
-    await domain.fill(longName.toUpperCase()+'.')
-    await click('Review application')
-    const reviewed = dialog().locator('.registrationDomain strong')
-    await reviewed.waitFor()
-    assert.equal(await reviewed.textContent(),longName)
-    assert(await reviewed.evaluate(el => el.scrollWidth <= el.clientWidth))
-    await check('registration-long-domain')
-    await click('Back')
-    await domain.fill('fresh.tes')
-    await click('Review application')
-    await reviewed.waitFor()
-    assert.equal(await reviewed.textContent(),'fresh.tes')
-    await click('Back')
-    await domain.fill('fresh.test')
-    await p.setViewportSize({width:1366,height:886})
-    for(const choice of ['Go','PHP','Docker','Static','Python','Reverse proxy','Node.js']) {
-      await click('Change type')
-      if(choice==='Go') assert.equal(await card('Docker').getAttribute('aria-pressed'),'true')
-      await card(choice).click()
-      assert.equal(await domain.inputValue(),'fresh.test')
-      if(choice==='Static') await sizes('spa-menu',()=>selectGap('SPA fallback'))
-      else assert.equal(await health.inputValue(),'/ready')
-      if(!['Static','Reverse proxy'].includes(choice)) assert.equal(await port.inputValue(),'8080')
-      await click('Review application')
-      await dialog().getByText(/Registration creates/).waitFor()
-      assert.equal(await reviewed.textContent(),'fresh.test')
-      assert((await details()).includes(choice))
-      if(choice!=='Node.js') await click('Back')
-    }
-    assert.equal(await dialog().locator('dl div').filter({hasText:'Container port'}).locator('dd').innerText(),'8080')
-    await check('registration-preview')
-    await p.setViewportSize({width:390,height:844})
-    await check('registration-phone')
-    await p.setViewportSize({width:1366,height:886})
-    const actionPath='/api/v1/environments'
-    await p.evaluate(url=>{
-      const original=window.fetch
-      window.fetch=async (...args)=>{
-        const response=await original(...args)
-        if(response.url===url && response.status===202){
-          window.fetch=original
-          window.labRegistrationID=(await response.json()).jobId
-          throw new TypeError('Simulated connection loss after commit')
-        }
-        return response
-      }
-    },base+actionPath)
-    const submission=()=>p.waitForResponse(r=>r.url()===base+actionPath && r.request().method()==='POST')
-    const accepted=submission()
-    await dialog().getByRole('button',{name:'Register application'}).evaluate(b=>{b.click();b.click()})
-    const first=await accepted
-    assert.equal(first.status(),202)
-    const registered=first.request().postDataJSON()
-    assert.equal(registered.port,8080)
-    assert.equal(registered.healthPath,'/ready')
-    await dialog().getByText(/server may have accepted/).waitFor()
-    const originalID=await p.evaluate(()=>window.labRegistrationID)
-    assert(originalID)
-    await check('registration-retry')
-    const replay=submission()
-    await click('Retry same request')
-    const repeated=await replay
-    assert.equal(repeated.status(),200)
-    await dialog().getByText(originalID).waitFor()
-    assert.equal(new URL(p.url()).pathname,'/environments')
-    assert.equal(report.writes.filter(path=>path===actionPath).length,2)
-    await dialog().getByText(/Registered, not yet deployed/).waitFor({timeout:12000})
-    await click('Open Overview')
-    await p.getByText('Not deployed yet',{exact:true}).first().waitFor()
-    await dialog().waitFor({state:'hidden'})
-    await p.getByRole('button',{name:'Open Deployments'}).waitFor()
-    assert.equal((await p.locator('.siteTitle .badge').innerText()).trim(),'Registered')
-    assert.equal(await p.locator('.stageLink').count(),0)
-    await check('registration-overview')
-    await click('Create a database')
-    await dialog().getByLabel('Database name').fill('Wrong!')
-    await click('Create database')
-    await dialog().locator('#db-name-error').waitFor()
-    await dialog().getByLabel('Database name').fill('orders')
-    await asks('',false)
-    await check('database-provision')
-    await click('Create database')
-    await dialog().getByRole('heading',{name:'Database created'}).waitFor({timeout:12000})
-    await click('Done')
-    assert.equal(report.writes.filter(path=>path.endsWith('/database-create')).length,1)
+    await wait('.flowPick')
+    assert.equal(await p.getByRole('button',{name:'Register only'}).count(),0)
     await p.goto(base+site)
     const rollbackURL=base+'/api/v1'+site+'/rollback'
     await p.route(rollbackURL+'/preview',r=>r.fulfill({status:200,json:{
@@ -1618,7 +1505,9 @@ async function run(engine) {
     await deployPage(3)
     await click('Settings','tab')
     // Site 3 still has the older saved data: its limit changes on Deployments.
-    assert(await p.locator('#runtime').getByRole('button',{name:'Edit'}).isDisabled())
+    // The second one is for the start command of a Docker site.
+    for(const edit of await p.locator('#runtime').getByRole('button',{name:'Edit',exact:true}).all()) assert(await edit.isDisabled())
+    assert.equal(await p.locator('#runtime').getByRole('button',{name:'Edit',exact:true}).count(),2)
     assert.match(squash(await p.locator('#runtime').innerText()),/Until then, use Change memory on Deployments\./)
     await click('Deployments','tab')
     await click('Change memory')
@@ -1915,7 +1804,7 @@ async function run(engine) {
     assert.deepEqual(report.errors,[])
     assert.deepEqual(report.external,[])
     assert.deepEqual(report.violations,[])
-    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-(un)?schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|protection-save|cache-save|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|sftp-(add|key|on)|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/(ci\/(add|discard|stop|address|commands-off)|cache\/purge|sftp\/(edit|off|remove)|disk\/([a-z-]+|pieces\/[a-f0-9-]{36}\/\d+)|logs\/(search|export(\/(page|stop))?))$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-schedule','/api/v1/server/host-schedule/preview','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout',actionPath,actionPath+'/preview', '/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|server\/cloudflare-accept(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
+    assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-(un)?schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|protection-save|cache-save|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|sftp-(add|key|on)|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/(ci\/(add|discard|stop|address|commands-off)|cache\/purge|sftp\/(edit|off|remove)|disk\/([a-z-]+|pieces\/[a-f0-9-]{36}\/\d+)|logs\/(search|export(\/(page|stop))?))$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-schedule','/api/v1/server/host-schedule/preview','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout','/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|server\/cloudflare-accept(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
     console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))
