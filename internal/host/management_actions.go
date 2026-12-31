@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -89,7 +88,7 @@ func (m SiteManager) ManagementRegistration(ctx context.Context, a management.Ap
 	return
 }
 
-func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Binding) (management.RollbackPlan, error) {
+func (m SiteManager) rollbackPlan(ctx context.Context, db *inventory.Store, s site.Site, b agent.Binding) (management.RollbackPlan, error) {
 	p := management.RollbackPlan{Domain: s.Domain, CurrentRevision: s.Revision, CurrentRelease: s.Active.ReleaseID, Workers: []management.RollbackGroup{}}
 	var e error
 	if s.Revision > 0 {
@@ -120,8 +119,23 @@ func (m SiteManager) rollbackPlan(db *inventory.Store, s site.Site, b agent.Bind
 		return p, e
 	}
 	if s.Type == "proxy" {
+		var code agent.Refusal
+		if previous, e = m.usableTarget(ctx, db, s, previous); errors.As(folderRefusal(e), &code) {
+			p.Refusal = string(code)
+			return p, nil
+		} else if e != nil {
+			return p, e
+		}
 		p.Origin, p.Address = previous.Origin.URL, previous.Origin.Address
-		p.Publish = s.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
+		p.Publish = exposes(s.Mode, previous.Origin)
+		if s.HasForwards() {
+			follows, e := db.WantsFollow(s)
+			if e != nil {
+				return p, e
+			}
+			now, next := management.TargetOf(s.Active, s.Health, s.Follows), management.TargetOf(previous, s.As(previous).Health, follows)
+			p.Proxy = &management.ProxyReview{Current: &now, Next: next, Version: true}
+		}
 	}
 	p.TargetRevision, p.TargetRelease = rev, previous.ReleaseID
 	p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(previous)
@@ -197,6 +211,7 @@ func (m SiteManager) ManagementRollback(ctx context.Context, id string) (managem
 }
 
 func (m SiteManager) managementRollback(ctx context.Context, id string) (p management.RollbackPlan, b agent.Binding, err error) {
+	ctx = rememberTarget(ctx)
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		s, e := db.ActiveEnvironment(ctx, id)
 		if e != nil {
@@ -210,7 +225,7 @@ func (m SiteManager) managementRollback(ctx context.Context, id string) (p manag
 			return e
 		}
 		b = agent.Binding{Server: h.ID, Inventory: identity, Environment: id, Config: s.Config}
-		if p, e = m.rollbackPlan(db, s, b); e != nil || !p.Eligible {
+		if p, e = m.rollbackPlan(ctx, db, s, b); e != nil || !p.Eligible {
 			return e
 		}
 		previous, _, e := previousRevision(db, s)

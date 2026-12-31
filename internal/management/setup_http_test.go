@@ -109,6 +109,13 @@ func TestSetupPaths(t *testing.T) {
 		{"images/lookup", "", `{"image":"ghcr.io/team/shop:1.0"}`, "image_lookup", ""},
 		{"images/lookup", setupKey, `{"image":"ghcr.io/team/shop:1.0"}`, "invalid_post", ""},
 		{"images/lookup", "", `{"image":"shop"}`, "invalid_post", ""},
+		{"upstream/check", "", `{"upstream":"http://10.0.0.5:3000"}`, "upstream_check", ""},
+		{"upstream/check", "", `{"upstream":"https://a.test","healthPath":"/up","keepHost":true,"domain":"b.test"}`, "upstream_check", ""},
+		{"upstream/check", "", `{"upstream":"https://a.test","environmentId":"` + site + `"}`, "upstream_check", ""},
+		{"upstream/check", setupKey, `{"upstream":"http://10.0.0.5:3000"}`, "invalid_post", ""},
+		{"upstream/check", "", `{"upstream":""}`, "invalid_post", ""},
+		{"upstream/check", "", `{"upstream":"https://a.test","environmentId":"1"}`, "invalid_post", ""},
+		{"upstream/check", "", `{"upstream":"https://a.test","address":"10.0.0.5"}`, "invalid_post", ""},
 		{"environments/" + site + "/env-set/preview", "", settingBody(strings.Repeat("<", MaxSetting)), "env-set_preview", site},
 		{"environments/" + site + "/env-set", setupKey, strings.Repeat(" ", 4096) + `{}`, "invalid_post", ""},
 		// Every other action keeps 4 KiB.

@@ -32,12 +32,17 @@ type plannedForm struct {
 	// Static has the choices of a static site, and Digest is then the one of its
 	// public folder.
 	Static *site.Static `json:"static,omitempty"`
+	// Origin is the approved destination of a reverse proxy.
+	Origin *site.Origin `json:"origin,omitempty"`
 }
 
 // candidate is the version that the form asks for.
 func (f plannedForm) candidate(image string) site.Candidate {
 	if f.Static != nil {
 		return site.Candidate{Digest: f.Digest, Static: *f.Static}
+	}
+	if f.Origin != nil {
+		return f.forward(*f.Origin)
 	}
 	c := site.Candidate{Image: image, Folder: f.Spec().PlainFolder(*f.Folder)}
 	if f.Tree != nil {

@@ -176,7 +176,15 @@ func folderRefusal(err error) error {
 	var files site.FilesError
 	var start site.StartError
 	var page site.StaticError
+	var origin site.OriginError
+	var said agent.Refusal
 	switch {
+	case errors.As(err, &said):
+		return err
+	case errors.Is(err, site.OriginStatus):
+		return errors.Join(agent.Refusal(site.OriginStatus), err)
+	case errors.As(err, &origin):
+		return errors.Join(agent.Refusal(origin), err)
 	case errors.As(err, &code):
 		return errors.Join(agent.Refusal(code), err)
 	case errors.As(err, &folders):

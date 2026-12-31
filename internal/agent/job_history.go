@@ -64,7 +64,7 @@ func (h historyRow) summary(active bool) management.JobSummary {
 		Source: "dashboard", Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
 		StartedAt: stamp(h.started), FinishedAt: stamp(h.finished)}
 	switch h.operation {
-	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard":
+	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard", FollowAddress:
 		s.Operation = h.operation
 	}
 	if management.DeploymentAction(h.operation) {
@@ -76,6 +76,9 @@ func (h historyRow) summary(active bool) management.JobSummary {
 	switch h.actor {
 	case localActor:
 		s.Source = "terminal"
+		if h.operation == FollowAddress {
+			s.Source = "keelstead"
+		}
 	case CIActor:
 		s.Source = "ci"
 	case OwnActor:

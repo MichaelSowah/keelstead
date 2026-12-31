@@ -161,7 +161,7 @@ func TestRestoreLeavesOneSiteStopped(t *testing.T) {
 	accepts := func() error {
 		return target.withInventory(false, func(db *inventory.Store, server inventory.Server) error {
 			s := here.now()
-			_, err := target.binding(db, server, agent.Request{Operation: "deploy", Domain: h.domain, Mode: "local", ExpectedRevision: s.Revision, Image: r.Image})
+			_, err := target.binding(t.Context(), db, server, agent.Request{Operation: "deploy", Domain: h.domain, Mode: "local", ExpectedRevision: s.Revision, Image: r.Image})
 			return err
 		})
 	}

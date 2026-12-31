@@ -18,6 +18,9 @@ import (
 func (s *testSites) AuthorizeOrigin(_ context.Context, domain, url string, test bool) (site.Origin, error) {
 	return site.Origin{URL: url}, nil
 }
+func (s *testSites) AuthorizePrivate(_ context.Context, domain, url string, test bool) (site.Origin, error) {
+	return site.Origin{URL: url, Address: "private"}, nil
+}
 func (s *testSites) PrepareRelease(_ context.Context, domain string, r host.DirectRelease) (p host.Prepared, err error) {
 	if r.Kind != s.item.Type || r.Input == "" {
 		return p, site.ErrConflict

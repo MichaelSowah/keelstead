@@ -57,6 +57,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	var rows []site.Site
 	procs := map[string][]site.Process{}
 	ends := map[string]string{}
+	found := map[string]*management.FoundAddress{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		page, e := db.ManagementPage(ctx, after, limit)
 		if e != nil {
@@ -82,6 +83,11 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 				first := slices.MinFunc(own, func(a, b inventory.SavedCertificate) int { return a.NotAfter.Compare(b.NotAfter) })
 				ends[s.ID] = first.NotAfter.UTC().Format(time.RFC3339)
 			}
+			if s.Type == "proxy" {
+				if found[s.ID], e = foundAddress(db, s); e != nil {
+					return e
+				}
+			}
 			rows = append(rows, s)
 		}
 		return nil
@@ -97,7 +103,7 @@ func (m SiteManager) ManagementList(ctx context.Context, after string, limit int
 	failing := m.failingCron(ctx)
 	items = make([]management.SiteItem, 0, len(rows))
 	for _, s := range rows {
-		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Restored: s.Recovery, Workers: health[s.ID], CronFailing: failing[s.ID], CertificateExpiresAt: ends[s.ID]}
+		item := management.SiteItem{PHPVersion: activePHP(s), Summary: summary(s), Environment: environmentOf(s), State: siteState(s), Restored: s.Recovery, Workers: health[s.ID], CronFailing: failing[s.ID], CertificateExpiresAt: ends[s.ID], NewAddress: found[s.ID]}
 		if at, ok := backups[[2]string{s.ServerID, s.ID}]; ok {
 			stamp := at.UTC().Format(time.RFC3339)
 			item.LastBackupAt = &stamp

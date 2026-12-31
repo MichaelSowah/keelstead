@@ -324,10 +324,10 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			if err != nil {
 				return err
 			}
-			if o != s.Active.Origin || !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
+			if o != s.Active.Origin || !o.Local() {
 				return errors.New("private restore requires the approved loopback test origin")
 			}
-			return o.Probe(ctx, s)
+			return m.probeRecovered(ctx, db, s)
 		}
 		return nil
 	}

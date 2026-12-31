@@ -12,7 +12,7 @@ Treat every static build file as public. Keep private data outside the build dir
 
 **Files before a proxied application are public too.** Caddy answers for them, so they skip the sign-in and every other check of the application. Reviews show their number and total size before you confirm. A [release folder](CLI.md#release-folders) limits what visitors receive, but it does not protect a secret inside that folder. For PHP, serve `public` or its equivalent. The project folder (`.`) can expose files such as `composer.json`.
 
-Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint.
+Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint. The [rules on addresses](#destinations-of-a-reverse-proxy) refuse the known ones.
 
 The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.
 
@@ -112,7 +112,8 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
 - **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
-- **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
+- **The password and the domain** are needed to retire a site, approve the address of a proxy that was only registered or publish a private service.
+- **The password alone** is needed from v0.7.2 to add a reverse proxy, to change its destination, health path or Host, and to let it follow DNS. The review names the exact address and says if it is on this server or in a private network. Turning the following off needs nothing.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
 ### Two-factor login
@@ -254,6 +255,22 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **Answers, jobs, the audit and errors** hold only names, issuer, dates and the SHA-256 fingerprint.
 - **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. The first two do so only after the new certificate answers. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
 - **The API process** sees the key while it passes it on, as it does with passwords.
+
+### Destinations of a reverse proxy
+
+**New in v0.7.2.** The operator types an address, this server connects to it, and visitors reach it. So the address is checked before anything connects, when it is saved, and again before each use.
+
+- **Allowed:** public names over HTTPS, private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10) and 127.0.0.1. The last two need a clear approval.
+- **Never allowed, also not with an approval:** link-local addresses with the metadata service of a cloud provider, other known addresses of that kind, multicast, reserved, documentation and test ranges, the networks of Docker and Keelstead, and other addresses in 127.0.0.0/8. On this server, by whichever of its addresses, also the ports of SSH, Caddy, Docker, databases, Keelstead and other containers, a port that a system service listens on, and ports that Linux gives to programs by itself. A name of a site on this server is refused too, because its requests would go in a circle.
+- **One way to write it.** Decimal, octal, hexadecimal and shortened IPv4 addresses are refused, as are passwords, paths, queries and fragments. IPv6 inside of which an IPv4 address hides is judged by that address. A service with only IPv6 is not supported yet.
+- **Every answer of DNS counts.** One that breaks a rule refuses the name, and so do public and private answers together.
+- **Caddy never asks DNS.** It connects to the address that was checked. With HTTPS it always checks the certificate against the approved name, never the name that the visitor sent. So DNS that answers differently a second later changes nothing.
+- **Redirects are not followed,** neither by a check nor by Caddy. The visitor gets the redirect.
+- **The check in the form is not a port scanner.** It needs a session. It refuses an address by the rules alone, before a connection, so a refusal does not tell if something listens there. It gives back only the status of the health path, never the content. It has 4 seconds, and 30 checks a minute for the whole server.
+- **Following DNS trusts the certificate.** Who controls DNS for the name and has a certificate for it can take over the traffic of a site that follows. Without the switch, a new address needs the operator. A public name that moves into a private network is neither asked nor taken.
+- **A restored site has no destination.** A single site from a backup comes back without its approval, because the same address can be another service on another server. Approve it again there.
+
+A service in a private network or on this server is not protected by Keelstead. Whoever can reach the site can reach it. Processes and containers with access to it reach it without the site too.
 
 ### Routing settings and access logs
 

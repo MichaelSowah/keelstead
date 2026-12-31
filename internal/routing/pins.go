@@ -12,11 +12,12 @@ import (
 // Split the address and Host across components to support 253-byte DNS names.
 // Only the validated, site-specific binding is materialized. Never select
 // a destination from the incoming request or re-resolve an approved name.
-type pin struct{ site, digest, scheme, address, host string }
+// Without sends it is a binding of the first form, see upstreams.go.
+type pin struct{ site, digest, scheme, address, host, sends string }
 
 func (c Caddy) checkPin(p pin, create bool) error {
 	dir := filepath.Dir(c.path)
-	parts := []string{"keelstead", ".pins", p.site, p.digest, p.scheme, p.address, p.host}
+	parts := p.parts()
 	for i, part := range parts {
 		if i >= 4 {
 			entries, err := os.ReadDir(dir)

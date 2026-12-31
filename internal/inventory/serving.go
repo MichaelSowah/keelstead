@@ -233,7 +233,7 @@ func (s *Store) MoveFirst(item site.Site, v site.Serving) error {
 
 func moveFirst(tx *sql.Tx, item site.Site, v site.Serving) error {
 	next := item.Serve(v)
-	return change(tx, `UPDATE sites SET port=?,health=? WHERE id=? AND EXISTS(SELECT 1 FROM site_policies WHERE site_id=sites.id AND active_revision=0)`, next.Port, next.Health, item.ID)
+	return change(tx, `UPDATE sites SET port=NULLIF(?,0),health=? WHERE id=? AND EXISTS(SELECT 1 FROM site_policies WHERE site_id=sites.id AND active_revision=0)`, next.Port, next.Health, item.ID)
 }
 
 // BeginRuntime repeats the running version with other values. Nothing is
@@ -249,7 +249,7 @@ func (s *Store) BeginRuntime(item site.Site, v site.Serving) (site.Candidate, er
 		c := item.Active
 		c.Serving = v
 		if item.Type == "proxy" {
-			c.Digest = c.Origin.Digest(item.As(c).Health)
+			c.Digest = c.ForwardDigest(item.As(c).Health)
 		}
 		return s.stageArtifact(item, c, RuntimeOp, nil)
 	}

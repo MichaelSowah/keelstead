@@ -41,8 +41,11 @@ func previousRelease(db *inventory.Store, s site.Site) (site.Candidate, error) {
 
 // rollbackTarget is the previous release, if the rules in use leave its health
 // path to the application.
-func rollbackTarget(db *inventory.Store, s site.Site) (site.Candidate, error) {
+func (m SiteManager) rollbackTarget(ctx context.Context, db *inventory.Store, s site.Site) (site.Candidate, error) {
 	c, err := previousRelease(db, s)
+	if err == nil {
+		c, err = m.usableTarget(ctx, db, s, c)
+	}
 	if err == nil {
 		err = checkHealthPath(s, s.As(c).Health)
 	}
@@ -79,7 +82,7 @@ func (m SiteManager) Rollback(ctx context.Context, domain string, expected int64
 			return err
 		}
 	}
-	ctx = m.rollbackWait(ctx, r, nil)
+	ctx = m.rollbackWait(rememberTarget(ctx), r, nil)
 	if err = m.switchSite(ctx, domain, "", "", expected, "site.rollback"); err != nil {
 		return err
 	}
@@ -148,7 +151,7 @@ func (m SiteManager) switchSite(ctx context.Context, domain, id, mode string, ex
 		limit := 7 * time.Minute
 		if starts {
 			if op == "site.rollback" {
-				prior, e := rollbackTarget(db, s)
+				prior, e := m.rollbackTarget(ctx, db, s)
 				if e != nil {
 					return e
 				}

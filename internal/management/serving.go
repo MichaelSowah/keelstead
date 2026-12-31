@@ -54,6 +54,8 @@ type RuntimeSettings struct {
 	PHP *PHPModel `json:"php,omitempty"`
 	// Static is there for a static site with a version online.
 	Static *StaticModel `json:"static,omitempty"`
+	// Proxy is there for a reverse proxy with a version online.
+	Proxy *ProxySettings `json:"proxy,omitempty"`
 }
 
 // Failure is why a new version did not go online: where it did not answer,

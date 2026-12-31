@@ -550,7 +550,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				out.PendingFollowUps = []string{"workers", "scheduler", "cleanup"}
 			}
 		}
-		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" || out.Cause == "readiness_failed" {
+		if out.ResultCode == "checks_failed" || out.ResultCode == "readiness_failed" || out.ResultCode == string(site.OriginStatus) || out.Cause == "readiness_failed" {
 			out.Failure = &tried
 		}
 	}

@@ -492,9 +492,11 @@ Run `keelstead ci history DOMAIN` on the host to inspect the last 25 accepted CI
 | `site deploy DOMAIN --dir=PATH --private` | Snapshot and verify the files. Retain the candidate ID for activation. |
 | `site create DOMAIN --type=proxy [--health=/]` | Register a reverse proxy. Readiness defaults to `/`. |
 | `site authorize DOMAIN --test-upstream=URL` | Approve a separate destination for a bound staging proxy. |
-| `site authorize DOMAIN --upstream=URL` | Approve an exact production destination and print the pinned address. Use only trusted application services. |
+| `site authorize DOMAIN --upstream=URL [--allow-private]` | Approve an exact production destination and print the pinned address. Use only trusted application services. `--allow-private` is needed for a private network or another port of this server, see [destinations](#destinations-of-a-reverse-proxy). |
 | `site deploy DOMAIN --upstream=URL --dry-run` | Check approval and preview the digest without calling the upstream. |
 | `site deploy DOMAIN --upstream=URL --private` | Require HTTP 200 from the approved destination without following redirects. |
+| `site deploy DOMAIN --upstream=URL [--health=PATH] [--keep-host=on\|off] --private` | Also choose the health path of this version, and which name the service gets. |
+| `site follow DOMAIN --on` or `--off` | Let the site take a new address of its service by itself, or keep the pinned one. |
 | `site deploy DOMAIN --upstream=URL --files=DIR [--root=FOLDER]` | Serve matching files before the application, optionally from one folder of the bundle. See [files before the application](DEPLOYMENT.md#files-before-the-application). |
 | `site deploy DOMAIN --upstream=URL --default-root` | Keep the files and serve the whole bundle again. |
 | `site deploy DOMAIN --upstream=URL --no-files` | Leave the files out of the next release. |
@@ -504,6 +506,26 @@ Combine the file options with `--dry-run` or `--private`. Both print the number 
 Use one deployment input and one mode. `--private` records a candidate without publishing a URL. `site discard DOMAIN --candidate=ID` clears that candidate and retains copied files. Use `site list` or `site status DOMAIN` to check active HTTPS readiness. The port and container columns show `-`. Neither type accepts a database, environment commands, one-off processes, container logs or container lifecycle commands.
 
 See the [static file limits](DEPLOYMENT.md#static-website) and [upstream policy](DEPLOYMENT.md#reverse-proxy).
+
+### Destinations of a reverse proxy
+
+**New in v0.7.2.** These need inventory schema 39. Before that upgrade a proxy leads to a public HTTPS name on port 443, or to `http://127.0.0.1` on a port from 10000 to 19999.
+
+| Destination | Example | Needs |
+|---|---|---|
+| A public name, also with a port | `https://app.example.com:8443` | A certificate that fits the name. HTTP is refused. |
+| A private network, as an address or a name | `http://10.0.0.5:3000` | `--allow-private` |
+| A service on this server | `http://127.0.0.1:3000` or `http://localhost:3000` | `--allow-private` outside 10000 to 19999. The port must be free for it: ports of Keelstead, Caddy, SSH, databases, containers and system services are refused. |
+
+- **Some addresses are always refused**, however they are written and whichever name leads to them. The [security page](SECURITY.md#destinations-of-a-reverse-proxy) lists them.
+- **Every answer of DNS has to obey the rules.** One bad answer refuses the name.
+- **`--keep-host=on`** sends the domain that the visitor asked for. `off` sends the name of the service. Without the option, a new proxy sends the visitor's domain to a service on this server and the name of the service to any other, and a later version keeps the choice of the one that is online. Visitors' domains are always in `X-Forwarded-Host`. The certificate is always checked against the name of the service.
+- **A rollback returns the destination, the health path and that choice.** If it leads to a private network or this server again, the dashboard asks for the password.
+- **Changing the destination does not reload Caddy.** Requests that run finish at the old address. The first version of an older proxy that uses one of these options reloads Caddy once.
+
+**When the service moves.** Every five minutes the agent asks DNS for the name of each proxy that is online, and sends one request to the health path of the address in use. If DNS no longer gives that address, or it stopped answering, the dashboard names the new one. Nothing changes until you approve it, for example with `site authorize` and `site deploy`.
+
+`site follow DOMAIN --on` takes it without you. This works only for a public HTTPS name, and only if all answers obey the rules, the certificate fits and the health path answers 200. While the old address still works, the new one has to be there in two checks, and a site changes three times a day at most. If the old one is dead it changes at once, up to twelve times a day. After that the site keeps its address and the dashboard says so. Each change is a version in the history. A name that moves from the internet into a private network is never taken. If DNS does not answer, or the queue is paused, nothing happens.
 
 ## Routing and rollback
 
@@ -607,7 +629,7 @@ keelstead site runtime orders.example.com --port=3000 --health=/up --restart
 - **Every version keeps its own port and health path.** A rollback brings them back with the version, but keeps the memory and grace period the site has now. A promotion takes port and health path from staging.
 - **A redirect or rewrite must not cover the health path.** If a [rule of the site](#routing-settings) covers the new path, or the one that a rollback brings back, the change is refused with `rule_health`. Change the rule first.
 - **Workers and the scheduler use the same memory limit.** A larger one is refused before the switch if they would not fit.
-- **A reverse proxy has only a health path.** A static site has none of these settings, because Keelstead serves its files itself.
+- **A reverse proxy has only a health path here.** For its other choices see [destinations](#destinations-of-a-reverse-proxy). A static site has none of these settings, because Keelstead serves its files itself.
 
 ### PHP settings
 
@@ -1262,7 +1284,7 @@ Use [single-site restore](BACKUP-RECOVERY.md#restore-a-site-without-overwriting-
 
 | Preview | Effect after replacing `--check` with `--confirm=TOKEN` |
 |---|---|
-| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. |
+| `keelstead backup restore ID --archive=/root/site.tar --to=recovered.test --check` | Import the saved active release, settings, databases, uploads and migration history under a new identity. The databases get new logins and passwords. Users you added are listed, so you can add them to the copy. From v0.7.2 a reverse proxy comes back without a version and without its approval: the command prints how to approve its destination on this server and how to put it online. If it served files before the application, only the archive has them: the command names their folder, so you can unpack and send them again. |
 | `keelstead backup cutover recovered.test --check` | Return a recovered production site to its original public hostname after verifying HTTPS. Its [further names and imported certificates](BACKUP-RECOVERY.md#names-and-certificates-after-a-restore) come back too. Background work remains disabled. |
 
 Reconcile writes since capture and follow the [cutover procedure](BACKUP-RECOVERY.md#public-cutover) before confirming. Confirming may start production integrations immediately.

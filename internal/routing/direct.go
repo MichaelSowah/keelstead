@@ -44,7 +44,7 @@ func literalBlock(s site.Site, address, options string) (string, error) {
 		return head + "    file_server\n}\n", nil
 	}
 	o := s.Active.Origin
-	if o.Validate(s.Domain) != nil || s.Active.Digest != o.Digest(s.Health) {
+	if s.ValidForward(s.Active, s.Health) != nil {
 		return "", errors.New("invalid proxy artifact")
 	}
 	u, _ := site.OriginURL(o.URL)
@@ -115,14 +115,29 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 		return head + folderBlock(root, s.ID, indent(files)) + tail, nil
 	}
 	if !s.Stopped {
-		u, err := site.OriginURL(s.Active.Origin.URL)
+		p, err := newPin(s)
 		if err != nil {
 			return "", err
 		}
-		cfg.pins[s.Domain] = pin{s.ID, s.Active.Digest, u.Scheme, s.Active.Origin.Address, u.Host}
+		cfg.pins[s.Domain] = p
 	}
 	// A pin is immutable even after the marker changes. A request that has
 	// already selected a release must be able to finish against that origin.
+	forward := pinnedBlocks(root, s.ID, more)
+	if s.HasForwards() {
+		forward = forwardBlocks(root, s.ID, more)
+	}
+	if !s.HasFolders() {
+		return head + forward + tail, nil
+	}
+	if !s.Stopped {
+		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder, false}
+	}
+	return head + filesBlock(root, s.ID, forward) + tail, nil
+}
+
+// pinnedBlocks is for proxies from before the choices.
+func pinnedBlocks(root, id, more string) string {
 	forward := ""
 	for _, scheme := range []string{"http", "https"} {
 		forward += fmt.Sprintf(`            @%[1]sOrigin file {
@@ -136,7 +151,7 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
                 reverse_proxy {dial} {
                     header_up Host {authority}
                     header_down X-Keelstead-Revision {vars.ks_revision}
-%[3]s`, scheme, filepath.Join(root, ".pins", s.ID), proxyLine(5, more))
+%[3]s`, scheme, filepath.Join(root, ".pins", id), proxyLine(5, more))
 		if scheme == "https" {
 			// Never reuse TLS connections across names sharing an IP.
 			forward += `                    transport http {
@@ -148,12 +163,5 @@ func (cfg *Config) directApplication(s site.Site, root, more string) (string, er
 		}
 		forward += "                }\n            }\n"
 	}
-	forward += "            respond 503\n"
-	if !s.HasFolders() {
-		return head + forward + tail, nil
-	}
-	if !s.Stopped {
-		cfg.roots[s.Domain] = folderRoot{s.ID, s.Domain, s.Revision, s.Active.Files, s.Active.Folder, false}
-	}
-	return head + filesBlock(root, s.ID, forward) + tail, nil
+	return forward + "            respond 503\n"
 }

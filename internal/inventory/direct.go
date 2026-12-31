@@ -86,7 +86,7 @@ func (s *Store) checkOrigin(item site.Site, o site.Origin, restoring bool) error
 		return err
 	}
 	if conflict {
-		return errors.New("staging requires a dedicated test upstream with a separate URL and pinned address")
+		return site.OriginStaging
 	}
 	return nil
 }
@@ -121,6 +121,20 @@ func (s *Store) Approved(item site.Site, url string) (site.Origin, error) {
 	return s.approved(item, url, false)
 }
 
+// Approves reports whether a version of this site may use its destination. What
+// is online was approved too, also after somebody approved another address for
+// a version that then did not go online.
+func (s *Store) Approves(item site.Site, c site.Candidate) error {
+	if c.Host != "" && item.Revision > 0 && item.Active.Origin == c.Origin {
+		return s.checkOrigin(item, c.Origin, false)
+	}
+	o, err := s.Approved(item, c.Origin.URL)
+	if err == nil && o != c.Origin {
+		err = errors.New("candidate differs from the approved upstream pin")
+	}
+	return err
+}
+
 // RecoveryOrigin checks only the previously committed endpoint. It cannot
 // authorize a different pin or publish a new route.
 func (s *Store) RecoveryOrigin(item site.Site) (site.Origin, error) {
@@ -150,9 +164,9 @@ func validArtifact(item site.Site, c site.Candidate) bool {
 	}
 	switch item.Type {
 	case "static":
-		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{}) && staticChoice(item, c) == nil
+		return sha.MatchString(c.IndexHash) && c.Origin == (site.Origin{}) && c.Host == "" && staticChoice(item, c) == nil
 	case "proxy":
-		return c.IndexHash == "" && !c.Static.Chosen() && c.Origin.Validate(item.Domain) == nil && c.Digest == c.Origin.Digest(item.As(c).Health)
+		return c.IndexHash == "" && !c.Static.Chosen() && item.ValidForward(c, item.As(c).Health) == nil
 	}
 	return false
 }
@@ -167,6 +181,9 @@ func (s *Store) loadArtifact(item site.Site, c *site.Candidate) error {
 	}
 	c.ReleaseID = c.Digest
 	if err = s.loadFolder(item, c); err != nil {
+		return err
+	}
+	if err = s.loadForward(item, c); err != nil {
 		return err
 	}
 	if err = s.loadStatic(item, c); err != nil {
@@ -220,12 +237,8 @@ func (s *Store) stagePushed(item site.Site, c site.Candidate, only string, promo
 		return c, err
 	}
 	if item.Type == "proxy" {
-		origin, err := s.Approved(item, c.Origin.URL)
-		if err != nil {
+		if err := s.Approves(item, c); err != nil {
 			return c, err
-		}
-		if origin != c.Origin {
-			return c, errors.New("candidate differs from the approved upstream pin")
 		}
 	}
 	if item.Candidate.Open() {
@@ -256,6 +269,9 @@ func (s *Store) stagePushed(item site.Site, c site.Candidate, only string, promo
 		return c, err
 	}
 	if err = saveStatic(tx, item, c.ID, c); err != nil {
+		return c, err
+	}
+	if err = saveForward(tx, c.ID, c); err != nil {
 		return c, err
 	}
 	if err = saveDetails(tx, c.ID, site.Release{Label: c.Label}); err != nil {

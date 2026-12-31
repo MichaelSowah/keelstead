@@ -44,8 +44,13 @@ type siteTools struct {
 	// lookup asks DNS, and cloudflare answers in place of Cloudflare.
 	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
 	cloudflare http.RoundTripper
-	ssh        func() sshkeys.Service
-	address    func() string
+	// upstream asks the service of a proxy, and reaches says what this server
+	// uses itself. clock replaces the time of its changes.
+	upstream site.Prober
+	reaches  ownPorts
+	clock    func() time.Time
+	ssh      func() sshkeys.Service
+	address  func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that
@@ -209,7 +214,7 @@ func setupStages(f management.Setup) (stages []string) {
 		name string
 		want bool
 	}{
-		{"register", true}, {"repository", f.Type != "static"}, {"database", f.Database},
+		{"register", true}, {"repository", f.Type != "static" && f.Type != "proxy"}, {"database", f.Database},
 		{"variables", f.Preset == management.Laravel || f.WordPress != nil || len(f.Variables) > 0}, {"wordpress", f.WordPress != nil}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
@@ -395,6 +400,11 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 		}
 		p.TargetCode = m.codeOf(form.candidate(files.image.Image))
 	}
+	if f.Type == "proxy" {
+		return p, b, m.reviewForward(ctx, db, site.Site{Spec: f.Spec(), ID: id, EnvironmentName: "production"}, form, &p, in.ReviewedPlan, func(p management.DeploymentPlan) string {
+			return planHash("setup/v1", b, p, f.WithoutValues())
+		})
+	}
 	if f.Commands != nil {
 		if ready, err = db.CommandsReady(); err != nil {
 			return p, b, err
@@ -429,7 +439,7 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 	if !w.Open() || s.Revision > 0 || w.SameRelease(f.candidate(c.Image)) {
 		return c, f, false, nil
 	}
-	if w.Step != "ready" || s.Type == "static" {
+	if w.Step != "ready" || s.Direct() {
 		// Nothing keeps the sent files of a waiting static version.
 		return c, f, false, agent.Refusal("candidate_pending")
 	}
@@ -622,6 +632,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		p.NoUndo = p.Migrate && s.Database.MySQL()
 	}
 	b.Action = ""
+	if s.Type == "proxy" {
+		return p, m.reviewForward(ctx, db, s, f, &p, in.ReviewedPlan, func(p management.DeploymentPlan) string {
+			return planHash("setup-continue/v1", b, p, c, s.Candidate)
+		})
+	}
 	p.Plan = planHash("setup-continue/v1", b, p, c, s.Repository, s.Active, s.Candidate, s.Database)
 	return p, nil
 }
@@ -648,7 +663,7 @@ type setupRun struct {
 	request  string
 }
 
-func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	guard := ctx.Value(captureKey{}).(*captureOwner).guard
 	h, err := db.Server()
 	if err != nil {
@@ -672,6 +687,8 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			}
 			form = form.publish(public)
 			c.Image, c.Source, c.Access = "", from, public.prepared.Access
+		} else if f.Type == "proxy" {
+			form.Origin, c.Image = &approved, ""
 		} else if f.Prepared != "" {
 			// The plan is the reviewed one, so these are the files it showed. From
 			// this record on, the site names them itself.
@@ -719,6 +736,10 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			return interrupted
 		}
 		next, form, replaced, e := adoptRelease(c, f, s)
+		if e == nil && s.Type == "proxy" {
+			form.Origin, replaced = &approved, true
+			next, e = replan(next, form, "")
+		}
 		if given := r.Selection.Setup; e == nil && given != nil && given.Prepared != "" && s.Type == "static" {
 			var files publicFiles
 			if next, _, files, e = m.otherPublic(ctx, db, s, next, form, given); e == nil {
@@ -932,7 +953,11 @@ func (x setupRun) stage(ctx context.Context, name, change string, s site.Site) e
 	case "wordpress":
 		return x.wordpress(ctx, s)
 	case "check":
-		_, e := x.release(ctx, s)
+		c, e := x.release(ctx, s)
+		if e == nil && s.Type == "proxy" && s.Revision == 0 {
+			s.Candidate = c
+			e = folderRefusal(x.db.Follow(s, x.form.Follow))
+		}
 		return e
 	case "migrate":
 		return x.migrate(ctx, s)
@@ -1026,6 +1051,9 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 	if s.Type == "static" {
 		out, err := x.m.PrepareRelease(ctx, s.Domain, x.form.planned().release(0))
 		return out.Candidate, err
+	}
+	if s.Type == "proxy" {
+		return x.forward(ctx, s)
 	}
 	image, _ := site.ParseImage(x.form.Image)
 	next := x.form.candidate(x.image)

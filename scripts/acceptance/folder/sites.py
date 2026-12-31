@@ -585,7 +585,13 @@ def proxy():
     expect(site.domain, (200, 'app GET /app.js'), '/app.js')
     site.rollback()
     expect(site.domain, (200, 'script'), '/app.js')
-    restored(site, 'copy-proxy.test', [('/app.js', (200, 'script'))])
+    # The copy has no destination until somebody approves one on this server.
+    restored(site, 'copy-proxy.test', [])
+    copy = Site('copy-proxy.test')
+    refused('authorize this exact upstream', 'site', 'deploy', copy.domain, '--upstream=' + live, '--private')
+    ks('site', 'authorize', copy.domain, '--upstream=' + live)
+    copy.deploy('--upstream=' + live, '--files=' + built, '--root=assets')
+    expect(copy.domain, (200, 'script'), '/app.js')
     ok('proxy: files, folder, promotion, rollback and private restore')
     retire('copy-proxy.test')
     # A tested release without files removes them from production.

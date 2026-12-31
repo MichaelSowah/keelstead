@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -326,13 +325,13 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 			}
 		}
 	} else if prod.Type == "proxy" {
-		for _, origin := range []site.Origin{st.Active.Origin, plan.Target.Origin} {
-			if e = m.checkLocalOrigin(ctx, db, origin); e != nil {
+		for _, c := range []site.Candidate{st.Active, plan.Target} {
+			if e = m.checkUse(ctx, db, c); e != nil {
 				return p, e
 			}
 		}
 		p.Origin, p.Address = plan.Target.Origin.URL, plan.Target.Origin.Address
-		p.Publish = prod.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
+		p.Publish = exposes(prod.Mode, plan.Target.Origin)
 	}
 	if m.checkPair(ctx, db, plan, d) != nil {
 		return p, agent.Refusal("checks_failed")

@@ -93,13 +93,12 @@ type publicationKey struct{}
 
 func (m SiteManager) checkPublication(ctx context.Context, db *inventory.Store, s site.Site, mode string) error {
 	r, ok := ctx.Value(publicationKey{}).(agent.Request)
-	if !ok || s.Type != "proxy" {
+	if s.Type != "proxy" || !ok && s.Candidate.Host == "" {
 		return nil
 	}
 	o := s.Candidate.Origin
-	approved, e := db.Approved(s, o.URL)
-	if e != nil || approved != o || r.Publish != (mode == "public" && strings.HasPrefix(o.URL, "http://")) {
+	if db.Approves(s, s.Candidate) != nil || ok && r.Publish != exposes(mode, o) {
 		return agent.Refusal("stale_plan")
 	}
-	return m.checkLocalOrigin(ctx, db, o)
+	return m.checkUse(ctx, db, s.Candidate)
 }

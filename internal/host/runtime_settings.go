@@ -230,7 +230,7 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 			return o, agent.Refusal("stale_plan")
 		}
 		if s.Type == "proxy" {
-			if o, err = db.Approved(s, s.Active.Origin.URL); err != nil || o != s.Active.Origin {
+			if o = s.Active.Origin; db.Approves(s, s.Active) != nil {
 				return o, agent.Refusal("stale_plan")
 			}
 		}
