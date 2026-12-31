@@ -11,11 +11,20 @@ async function run(b,width,colorScheme,screen) {
   p.on('requestfailed',r=>errors.push(r.url()))
   const nav=async path=>{await p.goto('http://localhost:9445/#/'+path);await p.waitForTimeout(160)}
   const button=(name,r=p)=>r.getByRole('button',{name,exact:true}).first()
-  const press=async(name,r)=>{const t=button(name,r);await t.press('Enter')}
+  const press=async(name,r)=>{const t=button(name,r);await t.and(p.locator(':enabled')).press('Enter')}
   const see=text=>p.getByText(text,{exact:typeof text==='string'}).first().waitFor()
   const field=(name,r=p)=>r.getByLabel(name,{exact:true}).first()
   const dialog=p.locator('form.taskDialog')
   const narrow=async()=>assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Overflow at '+p.url())
+  async function visibleSwitch(control){
+    const visible=await control.evaluate(el=>{
+      const thumb=el.querySelector('[data-slot="thumb"]')
+      return el.offsetWidth>=32 && el.offsetHeight>=18 && thumb?.offsetWidth>=12 &&
+        getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)' &&
+        getComputedStyle(thumb).backgroundColor!==getComputedStyle(el).backgroundColor
+    })
+    assert(visible,'Switch needs a visible track and thumb')
+  }
   const add=async kind=>{
     await nav('sites')
     await press('Add site')
@@ -28,6 +37,7 @@ async function run(b,width,colorScheme,screen) {
       await add('PHP')
       await press('New WordPress')
       await see('Keelstead gets the newest WordPress from wordpress.org.')
+      await see('At least 12 characters.')
       await press('Generate')
       const password=field('Administrator password')
       assert.equal((await password.inputValue()).length,24)
@@ -49,8 +59,10 @@ async function run(b,width,colorScheme,screen) {
       await nav('site/105/settings')
       const wp=p.locator('#wordpress')
       await wp.waitFor()
+      await visibleSwitch(wp.getByRole('switch'))
       await narrow()
       await press('Set a new password',wp)
+      await dialog.getByText('At least 12 characters.',{exact:true}).waitFor()
       await press('Generate',dialog)
       await auth()
       await press('Save changes',dialog)
@@ -67,7 +79,12 @@ async function run(b,width,colorScheme,screen) {
       await narrow()
       await press('Deploy')
       await wp.waitFor()
+      await press('Add',wp.getByRole('region',{name:'Themes'}))
+      await see('Add a theme')
+      await narrow()
+      await press('WordPress')
       await press('Add',wp.getByRole('region',{name:'Plugins'}))
+      await see('Add a plugin')
       await see(/It needs PHP 8.6/)
       await narrow()
       await press('Choose')
@@ -75,7 +92,11 @@ async function run(b,width,colorScheme,screen) {
       await see('Activate it')
       await press('Try in staging')
       await see(/Copies the whole database/)
-      await p.keyboard.press('Escape')
+      await see('Full copy')
+      await field('Operator password').fill('sample')
+      await press('Create private copy')
+      await see('Full copy')
+      await see(/Private staging/)
       await add('PHP')
       await press('Upload files')
       await p.locator('input[type=file]').first().setInputFiles({
@@ -83,10 +104,15 @@ async function run(b,width,colorScheme,screen) {
       })
       await see('Remove ZIP')
       await press('Check files')
-      await see(/wp-config.php:25/)
+      await see('A password is written in wp-config.php.')
+      const config=p.getByText('wp-config.php',{exact:true}).locator('..')
+      assert.deepEqual(await config.locator('code').allTextContents(),['DB_HOST','DB_DATABASE','DB_USERNAME'])
       await see(/Your project brings its own WordPress/)
       assert.equal(await field('Administrator password').count(),0)
       await narrow()
+      await privateSite()
+      await press('Create private preview')
+      await see('Your private preview is ready.')
     }
     if(screen==='docker'){
       await add('Docker')
@@ -119,6 +145,7 @@ async function run(b,width,colorScheme,screen) {
       await dialog.waitFor({state:'hidden'})
       await see(/.\/serve/)
       const stop=p.getByRole('switch',{name:/Stop the old version/})
+      await visibleSwitch(stop)
       await stop.press('Space')
       await see(/Do this only if two/)
       await auth()
@@ -142,6 +169,8 @@ async function run(b,width,colorScheme,screen) {
       await p.getByText('Advanced settings',{exact:true}).press('Enter')
       const host=p.getByRole('switch',{name:'Preserve original Host'})
       const follow=p.getByRole('switch',{name:'Follow DNS changes'})
+      await visibleSwitch(host)
+      await visibleSwitch(follow)
       await address.fill('http://localhost:3000')
       assert(await host.isChecked() && await follow.isDisabled())
       await address.fill('http://10.0.0.5:8080')
@@ -171,6 +200,7 @@ async function run(b,width,colorScheme,screen) {
       await field('Your password',dialog).fill('sample')
       await press('Use the new address',dialog)
       await dialog.waitFor({state:'hidden'})
+      await visibleSwitch(follow)
       await follow.press('Space')
       await see(/Keelstead then uses a new address/)
       await field('Your password',dialog).fill('sample')

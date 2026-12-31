@@ -1,4 +1,5 @@
 <script setup>
+import {variableNames} from './wordpress.js'
 import LockNotice from './LockNotice.vue'
 import { selectedProgram } from './programs.js'
 import { computed } from 'vue'
@@ -107,10 +108,8 @@ const e = computed(() => props.model.error)
         </p>
         <div v-if="r.wpConfig">
           <strong>wp-config.php</strong>
-          <p v-for="row in r.wpConfig.reads" :key="row.line"><code>{{row.line}} · {{row.name}}</code></p>
-          <p v-if="r.wpConfig.passwordLine" class="banner" role="alert">
-            <Icon name="triangle-alert"/> wp-config.php:{{r.wpConfig.passwordLine}} · DB_PASSWORD
-          </p>
+          <p v-for="name in variableNames(r.wpConfig.reads)" :key="name"><code>{{name}}</code></p>
+          <p v-if="r.wpConfig.hasPassword" class="banner" role="alert">A password is written in wp-config.php.</p>
         </div>
         <details v-if="r.migrations?.length > 3">
           <summary>New migration files · {{ r.migrations.length }}{{ r.migrations.length >= 100 ? ' or more' : '' }}</summary>

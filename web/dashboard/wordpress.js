@@ -15,3 +15,8 @@ export function changeText(change) {
   return action === 'Update' ? item.name + ' ' + item.version + ' → ' + item.next :
     action + ' · ' + item.name + ' ' + item.version
 }
+// Never render a source line, assignment or object from the project check.
+export function variableNames(reads) {
+  if (!Array.isArray(reads)) return []
+  return [...new Set(reads.filter(name=>typeof name==='string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)))]
+}

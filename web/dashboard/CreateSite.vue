@@ -570,8 +570,8 @@ async function submit(event) {
           </template>
           <template v-if="f.type===4">
             <label>Health path<UInput class="controlField" variant="none" v-model="f.health" required/></label>
-            <USwitch label="Preserve original Host" :model-value="f.preserve" @update:model-value="f.customPreserve=true;f.preserve=$event"/>
-            <USwitch label="Follow DNS changes" v-model="f.follow" :disabled="!upstream?.canFollow"/>
+            <USwitch class="rSwitch" label="Preserve original Host" :model-value="f.preserve" @update:model-value="f.customPreserve=true;f.preserve=$event"/>
+            <USwitch class="rSwitch" label="Follow DNS changes" v-model="f.follow" :disabled="!upstream?.canFollow"/>
           </template>
           <template v-if="f.type===3">
             <DockerFolders :paths="f.kept" :image="image || undefined" @change="f.customKept=true;f.kept=$event"/>

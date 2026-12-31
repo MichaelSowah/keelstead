@@ -460,7 +460,7 @@ export function reviewActions(ctx) {
       {
         'Staging domain': existing?.name || 'stage.' + a.name,
         'Runtime version': prepared?.version ?? existing?.version ?? a.version,
-        Database: a.wp ? 'Private copy' : a.db.length ? 'Masked copy' : 'None',
+        Database: a.wp ? 'Full copy' : a.db.length ? 'Masked copy' : 'None',
         Uploads: 'Private copy',
         Expiry: '7 days',
         'Separate upstream': 'https://sandbox.example'
@@ -496,7 +496,10 @@ export function reviewActions(ctx) {
         (a.wp ? fullCopy+' ' : '') +
         'Each database gets new credentials. Added users stay in production. External integrations, workers and schedules start disabled.'
     )
-    if(a.wp)modal.value.reviewPassword=()=>true
+    if(a.wp) {
+      modal.value.reviewPassword=()=>true
+      modal.value.facts=[['Database','Full copy']]
+    }
     modal.value.validate = (v) =>
       !validDomain(v['Staging domain']) || (v['Staging domain'] !== existing?.name && exists(v['Staging domain']))
         ? 'Choose an unused staging hostname.'

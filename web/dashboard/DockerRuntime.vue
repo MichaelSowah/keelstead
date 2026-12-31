@@ -45,7 +45,7 @@ watch(()=>props.model?.done,value=>{if(value)dialog.value=''})
   <div>
     <dt>{{stopLabel}}</dt>
     <dd>
-      <USwitch :aria-label="stopLabel" :model-value="!!model?.stopFirst" :disabled="locked || !model.paths.length"
+      <USwitch class="rSwitch" :aria-label="stopLabel" :model-value="!!model?.stopFirst" :disabled="locked || !model.paths.length"
         @update:model-value="on=>on?emit('save',{stopFirst:true}):open(stopLabel)"/>
       <small v-if="!model">Not connected yet</small>
       <small v-else-if="!dialog" role="status">{{model.error || model.done}}</small>

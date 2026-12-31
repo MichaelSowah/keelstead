@@ -38,7 +38,7 @@ function save(event){
       </dd>
     </div>
   </dl>
-  <USwitch :model-value="!!info.follow" :label="labels.follow" :disabled="disabled || !info.canFollow"
+  <USwitch class="rSwitch" :model-value="!!info.follow" :label="labels.follow" :disabled="disabled || !info.canFollow"
     @update:model-value="on=>on?open('follow'):emit('save',{follow:false})"/>
   <p v-if="info.changed" class="taskHint">{{info.previous}} → {{info.address}} · {{utcTime(info.changed)}}</p>
   <p v-if="!model">Not connected yet</p>

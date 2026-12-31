@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {generatePassword,changeText} from '../dashboard/wordpress.js'
+import {generatePassword,changeText,variableNames} from '../dashboard/wordpress.js'
 import {applyChanges,wordpressCode} from '../review/wordpress.js'
 
 test('Generated administrator passwords are 24 characters',()=>{
@@ -19,4 +19,12 @@ test('WordPress changes keep a separate version for rollback',()=>{
   assert.equal(wp.Plugins[1].active,false)
   assert.equal(previous.Plugins[0].version,'11.4.1')
   assert.equal(previous.Plugins.length,1)
+})
+
+test('The wp-config review displays variable names only',()=>{
+  assert.deepEqual(variableNames([
+    'DB_HOST','DB_HOST','DB_USERNAME',13, {name:'DB_PASSWORD',value:'example'},
+    "getenv('DB_HOST')", 'DB_PASSWORD=example'
+  ]),['DB_HOST','DB_USERNAME'])
+  assert.deepEqual(variableNames(null),[])
 })

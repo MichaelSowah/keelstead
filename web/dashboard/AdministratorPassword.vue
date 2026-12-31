@@ -36,6 +36,7 @@ defineExpose({clear})
       <UButton variant="link" class="link" :aria-pressed="visible" @click="visible=!visible">{{visible?'Hide':'Show'}}</UButton>
       <UButton variant="link" class="link" @click="copy">{{copied?'Copied':'Copy'}}</UButton>
     </div>
+    <small>At least 12 characters.</small>
     <small>Save it now. Keelstead does not show it again.</small>
   </fieldset>
 </template>

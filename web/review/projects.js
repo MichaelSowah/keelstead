@@ -188,8 +188,8 @@ export function preparation(s, form, site, same = false) {
         const vendor = form.source === 'files' && !!form.file?.includes('vendor')
         m.result = {
           ...(wp && {wpConfig:{
-            reads:[{line:22,name:'DB_HOST'}, {line:23,name:'DB_DATABASE'}, {line:24,name:'DB_USERNAME'}],
-            passwordLine:/password/i.test(source)?25:null
+            reads:['DB_HOST','DB_DATABASE','DB_USERNAME'],
+            hasPassword:/password/i.test(source)
           }}),
           directories: directories(plain),
           id: crypto.randomUUID(),

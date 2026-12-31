@@ -13,6 +13,7 @@ defineProps({ disabled:Boolean })
   </fieldset>
 </template>
 <style scoped>
-.modeList label {display:flex; flex-direction:row; align-items:baseline; gap:10px; margin-top:10px; cursor:pointer}
+.modeList input {flex:0 0 16px; width:16px; height:16px; margin-top:3px}
+.modeList label {display:flex; flex-direction:row; align-items:flex-start; gap:10px; margin-top:10px; cursor:pointer}
 .modeList small {display:block; color:var(--sub);font-weight:400;line-height:1.5}
 </style>

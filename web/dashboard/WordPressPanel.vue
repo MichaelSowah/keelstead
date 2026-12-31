@@ -51,7 +51,7 @@ function choose(group,item,action) {
     <template v-else>
       <p v-if="info.project" class="banner">Change plugins in your project. Otherwise the next deployment undoes it.</p>
       <div>
-        <USwitch :label="automatic" :model-value="info.automatic" :disabled="locked" @update:model-value="ask(automatic)"/>
+        <USwitch class="rSwitch" :label="automatic" :model-value="info.automatic" :disabled="locked" @update:model-value="ask(automatic)"/>
         <small>After a backup, and only if the site still answers.</small>
       </div>
       <dl><div v-for="key in ['Title','Administrator','Email','Multisite']" :key="key"><dt>{{key}}</dt><dd>{{info[key] || '—'}}</dd></div></dl>

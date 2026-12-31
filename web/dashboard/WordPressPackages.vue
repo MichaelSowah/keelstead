@@ -12,7 +12,7 @@ function upload(e) {
 <template>
   <div class="flowNarrow">
     <UButton variant="link" class="link backLink" @click="$emit('back')"><Icon name="arrow-left"/>WordPress</UButton>
-    <h1>{{group}} · Add</h1>
+    <h1>{{group==='Plugins'?'Add a plugin':'Add a theme'}}</h1>
     <p v-if="staging" class="banner">Keelstead gets the package. wp-admin on a copy has no connection to the internet.</p>
     <form class="card pad" @submit.prevent="$emit('search',query)">
       <label class="taskField">Name or address at wordpress.org
