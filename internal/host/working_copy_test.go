@@ -368,6 +368,13 @@ func TestWorkingCopyKeepsWhatIsLeftOut(t *testing.T) {
 	if got := x.state(management.WorkingSame); got.Revision != 3 || string(read(t, filepath.Join(x.copy, "index.html"))) != "three" {
 		t.Fatalf("%+v", got)
 	}
+	// Only files are such leftovers. A folder with one of these names can hold work.
+	x.write("css/.DS_Store/next.html", "work")
+	x.online("four")
+	x.followAll(t.Context())
+	if x.state(management.WorkingOutdated); string(read(t, filepath.Join(x.copy, "css/.DS_Store/next.html"))) != "work" {
+		t.Fatal("work is gone")
+	}
 }
 
 // The review says which version loses its place. So a check from before that
@@ -414,6 +421,34 @@ func TestWorkingCopyGoesOnAfterPublishing(t *testing.T) {
 	}
 }
 
+// Going back to a version that came from the copy is a change like any other: a
+// copy without changes follows, and one with changes says that it replaces it.
+func TestWorkingCopyAfterRollback(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	publish := func(text string) {
+		x.write("index.html", text)
+		applyDeployment(t, x.SiteManager, x.now(), "update", chosen(x.check()))
+		x.followAll(t.Context())
+		x.state(management.WorkingSame)
+	}
+	publish("first")
+	publish("second")
+	must(t, x.Rollback(t.Context(), "one.test", x.now().Revision))
+	x.followAll(t.Context())
+	if x.state(management.WorkingSame); string(read(t, filepath.Join(x.copy, "index.html"))) != "first" {
+		t.Fatal("the copy kept the version before the rollback")
+	}
+	publish("third")
+	x.write("index.html", "fourth")
+	must(t, x.Rollback(t.Context(), "one.test", x.now().Revision))
+	x.followAll(t.Context())
+	x.state(management.WorkingOutdated)
+	if c := x.check(); len(noticeOf(c, "replaces_newer")) != 1 || string(read(t, filepath.Join(x.copy, "index.html"))) != "fourth" {
+		t.Fatalf("%+v", c.Notices)
+	}
+}
+
 // A stop between two renames leaves no copy. It comes back by itself, because an
 // account may wait for it.
 func TestWorkingCopyComesBack(t *testing.T) {
@@ -425,6 +460,36 @@ func TestWorkingCopyComesBack(t *testing.T) {
 	must(t, os.Rename(filepath.Join(parent, "copy"), filepath.Join(parent, away+"old")))
 	x.followAll(t.Context())
 	x.state(management.WorkingSame)
+}
+
+// A first copy that could not be made is not one that a stop took away.
+func TestWorkingCopyThatNeverWas(t *testing.T) {
+	x := newWorkingLab(t)
+	release := filepath.Join(x.host.publicRoot(), x.id, x.now().Active.Digest)
+	must(t, os.Rename(release, release+"x"))
+	if err := x.ask(management.DiskEdit, management.DiskInput{}, nil); err == nil {
+		t.Fatal("made a copy of nothing")
+	}
+	must(t, os.Rename(release+"x", release))
+	x.followAll(t.Context())
+	x.state(management.WorkingNone)
+}
+
+// Reading a copy that takes too long is tried once for each version.
+func TestWorkingCopyTooSlow(t *testing.T) {
+	x := newWorkingLab(t)
+	must(t, x.ask(management.DiskEdit, management.DiskInput{}, nil))
+	x.online("two")
+	was := compareTime
+	t.Cleanup(func() { compareTime = was })
+	compareTime = 0
+	x.followAll(t.Context())
+	compareTime = was
+	x.followAll(t.Context())
+	if string(read(t, filepath.Join(x.copy, "index.html"))) != "one" {
+		t.Fatal("tried again")
+	}
+	x.state(management.WorkingSame) // Somebody who looks at the page still gets the answer.
 }
 
 func TestWorkingCopyTooLarge(t *testing.T) {

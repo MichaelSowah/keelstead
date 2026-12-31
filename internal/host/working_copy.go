@@ -46,11 +46,14 @@ const (
 	workingHome = "/site"
 	// editedName stands where a version shows the name of its ZIP.
 	editedName = "Edited files"
-	// compareTime is the longest that reading the whole copy may take.
-	compareTime = 5 * time.Minute
 	// checksKept is more than a site has checks that can still be deployed.
 	checksKept = 4
 )
+
+// compareTime is the longest that reading the whole copy may take.
+var compareTime = 5 * time.Minute
+
+var errSlowCopy = errors.New("comparing the working copy was stopped")
 
 // workingRecord says which version the copy began with. Start is the digest of
 // the copy before anybody changed it. It is empty if those files could not be
@@ -59,8 +62,9 @@ type workingRecord struct {
 	Release  string `json:"release"`
 	Revision int64  `json:"revision"`
 	Start    string `json:"start"`
-	// Checked are the digests of the last checks of this copy. A version online
-	// with one of them came from here, also if somebody has gone on since.
+	// Checked are the digests of the checks since then. A version online with one
+	// of them came from here, also if somebody has gone on since. That counts once:
+	// going back to it later is a change from elsewhere.
 	Checked []string `json:"checked,omitempty"`
 }
 
@@ -70,15 +74,15 @@ func (r workingRecord) from(s site.Site) (workingRecord, bool) {
 	if r.Release == s.Active.Digest || !slices.Contains(r.Checked, s.Active.Digest) {
 		return r, false
 	}
-	return workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: s.Active.Digest, Checked: r.Checked}, true
+	return workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: s.Active.Digest}, true
 }
 
 // leftWork reports files that publishing leaves out and that somebody may still
-// need. What file managers drop into every folder is not one of them.
+// need. The files that file managers drop everywhere are not among them.
 func leftWork(files static.Manifest) bool {
 	return slices.ContainsFunc(files.LeftOut(), func(path string) bool {
 		name := filepath.Base(path)
-		return name != ".DS_Store" && !strings.HasPrefix(name, "._") && !strings.EqualFold(name, "thumbs.db")
+		return files.LeftFolder(path) || name != ".DS_Store" && !strings.HasPrefix(name, "._") && !strings.EqualFold(name, "thumbs.db")
 	})
 }
 
@@ -150,7 +154,20 @@ func (m SiteManager) startWorking(ctx context.Context, s site.Site) error {
 	if there, err := m.host.hasWorking(s); err != nil || there {
 		return err
 	}
-	return m.newWorking(ctx, s)
+	// followOnce takes this folder for a sign that there was a copy.
+	f, err := m.host.siteHandle(s, workingFolder)
+	if err == nil {
+		f.Close()
+		return m.newWorking(ctx, s)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = m.newWorking(ctx, s); err != nil {
+		if parent, e := m.host.siteStore(s, workingFolder); e == nil {
+			_ = os.Remove(parent) // Only an empty one goes.
+		}
+	}
+	return err
 }
 
 // newWorking puts the files of the version online in place of the copy. The
@@ -283,7 +300,7 @@ func (m SiteManager) workingNow(ctx context.Context, s site.Site) (out managemen
 	var bad *static.Refused
 	switch {
 	case ctx.Err() != nil:
-		return out, ctx.Err()
+		return out, errors.Join(checkRefusal(ctx.Err()), errSlowCopy)
 	case errors.As(err, &bad):
 		out.Entry = shownName(bad.Path)
 	case err != nil: // Somebody writes right now.
@@ -291,7 +308,7 @@ func (m SiteManager) workingNow(ctx context.Context, s site.Site) (out managemen
 		out.State, out.Revision = management.WorkingSame, s.Revision
 		if r.Release != s.Active.Digest {
 			// The same files came from elsewhere. From here on the copy began with them.
-			next := workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: files.Digest(), Checked: r.Checked}
+			next := workingRecord{Release: s.Active.Digest, Revision: s.Revision, Start: files.Digest()}
 			return out, next.save(filepath.Dir(dir.Name()))
 		}
 		return out, nil
@@ -352,7 +369,7 @@ func (m SiteManager) followOnce(ctx context.Context, s site.Site) {
 	if err != nil || seen || r.Release == s.Active.Digest {
 		return
 	}
-	if _, err = m.followWorking(ctx, s); err != nil {
+	if _, err = m.followWorking(ctx, s); err != nil && (ctx.Err() != nil || !errors.Is(err, errSlowCopy)) {
 		return // The next round tries again.
 	}
 	d.mu.Lock()

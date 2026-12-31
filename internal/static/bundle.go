@@ -37,11 +37,16 @@ type Entry struct {
 type Manifest struct {
 	Files []Entry
 	Bytes int64
-	left  []string // Not a part of the version, so never encoded.
+	// Not a part of the version, so never encoded.
+	left        []string
+	leftFolders []string
 }
 
 // LeftOut names the files and folders of the source that are not published.
 func (m Manifest) LeftOut() []string { return m.left }
+
+// LeftFolder reports one of them that is not a file, so nobody read what it has.
+func (m Manifest) LeftFolder(path string) bool { return slices.Contains(m.leftFolders, path) }
 
 func (m Manifest) encode() []byte {
 	b, _ := json.Marshal(m)
@@ -195,6 +200,9 @@ func (m *Manifest) walk(ctx context.Context, root *os.File, verdict verdict, fil
 			}
 			if !keep {
 				m.left = append(m.left, child)
+				if !entry.Type().IsRegular() {
+					m.leftFolders = append(m.leftFolders, child)
+				}
 				continue
 			}
 			f, err := open(dir, name, 0)
