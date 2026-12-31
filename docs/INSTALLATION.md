@@ -93,11 +93,11 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.4.8.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.5.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.4.8-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.5.1-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
