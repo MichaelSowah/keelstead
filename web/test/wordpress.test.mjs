@@ -9,12 +9,12 @@ test('Generated administrator passwords are 24 characters',()=>{
   assert.notEqual(value,generatePassword())
 })
 test('WordPress changes keep a separate version for rollback',()=>{
-  const plugin={name:'WooCommerce',version:'11.4.1',next:'11.4.2',active:true}
+  const plugin={id:'woocommerce',name:'WooCommerce',version:'11.4.1',next:'11.4.2',active:true}
   const wp={Plugins:[plugin],Themes:[],version:'7.2'}
   const previous=wordpressCode(wp)
-  const update={action:'Update',group:'Plugins',item:{...plugin}}
+  const update={id:plugin.id,action:'Update',group:'Plugins',item:{...plugin}}
   assert.equal(changeText(update),'WooCommerce 11.4.1 → 11.4.2')
-  applyChanges(wp,[update,{action:'Add',group:'Plugins',item:{name:'Gallery'}}])
+  applyChanges(wp,[update,{action:'Add',group:'Plugins',id:'gallery',item:{id:'gallery',name:'Gallery'}}])
   assert.equal(wp.Plugins[0].version,'11.4.2')
   assert.equal(wp.Plugins[1].active,false)
   assert.equal(previous.Plugins[0].version,'11.4.1')
@@ -27,4 +27,16 @@ test('The wp-config review displays variable names only',()=>{
     "getenv('DB_HOST')", 'DB_PASSWORD=example'
   ]),['DB_HOST','DB_USERNAME'])
   assert.deepEqual(variableNames(null),[])
+})
+
+test('Identical titles never merge two plugin folders',()=>{
+  const first={id:'media',name:'Gallery',version:'1.0'}
+  const second={id:'showcase',name:'Gallery',version:'1.1',next:'2.0'}
+  const wp={Plugins:[first,second]}
+  const change=action=>({id:second.id,group:'Plugins',item:{...second},action})
+  applyChanges(wp,[change('Update'),change('Activate')])
+  assert.deepEqual(wp.Plugins.map(p=>p.version),['1.0','2.0'])
+  assert(!first.active && second.active)
+  applyChanges(wp,[change('Remove')])
+  assert.deepEqual(wp.Plugins,[first])
 })

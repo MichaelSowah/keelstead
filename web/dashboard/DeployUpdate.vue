@@ -1,8 +1,9 @@
 <script setup>
 import ProxyPassword from './ProxyPassword.vue'
-import {proxyProblem,privateWarning,upstreamHint} from './proxy.js'
+import ProxyCheck from './ProxyCheck.vue'
+import {proxyReady,upstreamHint} from './proxy.js'
 import DockerFolders from './DockerFolders.vue'
-import {missingFolders,administrator,interruption} from './docker.js'
+import {foldersInvalid,cleanPath,administrator,interruption,stopFirstNotice} from './docker.js'
 import { selectedProgram, programFor } from './programs.js'
 import { staticVersion, removingVersions } from './staticSite.js'
 import StaticFolder from './StaticFolder.vue'
@@ -28,7 +29,9 @@ const locked = computed(() => s.live && !flow.full)
 const a = plan.a
 const upstream=computed(()=>a.type===4 && flow.checkUpstream?.(plan.source,plan.serving?.healthPath || a.proxy?.health))
 const description=computed(()=>a.type===3 && flow.describeImage?.(plan.source))
-const missing=computed(()=>!!description.value && missingFolders(plan.kept,description.value).length>0)
+const missing=computed(()=>a.type===3 && (description.value?.checking || !!plan.kept && (!description.value || foldersInvalid(plan.kept,description.value))))
+const proxyBlocked=computed(()=>a.type===4 && !proxyReady(upstream.value))
+const stopFirst=computed(()=>a.type===3 && !!plan.kept?.length && (!a.ops?.docker?.paths?.length || a.ops.docker.stopFirst))
 const isStatic = a.type === 2
 const nextStatic = computed(()=>isStatic && plan.project && staticVersion(plan.project.form,plan.project.result,a.staticConfig))
 // The server's own list, once a review gave one for these files.
@@ -52,15 +55,15 @@ const main = computed(() => a.db.find((d) => d.main))
 const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
-  if(startInvalid.value)return
+  if(startInvalid.value || proxyBlocked.value || flow.busy)return
   if(missing.value || fileBlocked.value || plan.project && !plan.project.result)return
   const prepared=plan.project?.result?.id
-  if(prepared&&!plan.commands&&!startChanged.value)return flow.deploy({prepared})
-  if(!upstream.value&&!plan.commands&&!startChanged.value)return flow.deploy()
+  if(a.type===3 && plan.kept)plan.kept=plan.kept.map(cleanPath)
+  if(a.type!==4 && !plan.commands && !startChanged.value)return flow.deploy(prepared?{prepared}:undefined)
   const field=event.currentTarget.elements.password
   const password=field?.value
   if(field)field.value=''
-  flow.deploy({password,...(prepared?{prepared}:{})})
+  flow.deploy({password,...(a.type===4 && {approvedAddress:upstream.value.address}),...(prepared?{prepared}:{})})
 }
 function include(i,checked){
   plan.commands[i].include=checked
@@ -68,6 +71,7 @@ function include(i,checked){
   if(plan.migrate)plan.backup=true
 }
 function stage(event) {
+  if(missing.value)return
   // It also passes the folder of a static site on.
   // The console checks another command first. The review of the staging copy
   // then asks for the password.
@@ -106,6 +110,7 @@ function stage(event) {
     <h1>Deploy update</h1>
     <p v-if="s.live && a.stopped">This site is stopped. Start it before you deploy an update.</p>
     <p v-else-if="a.stopped">After private checks pass, the new release will start this site again.</p>
+    <p v-else-if="stopFirst">{{stopFirstNotice}}</p>
     <p v-else>
       We’ll test this version privately before switching
       {{ a.privatePreview ? 'the preview' : 'visitors' }} to it.
@@ -163,17 +168,18 @@ function stage(event) {
           <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
             :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
-        <template v-if="upstream">
+        <template v-if="a.type===4">
           <small>{{upstreamHint}}</small>
-          <p v-if="proxyProblem(upstream)" class="red" role="alert">{{proxyProblem(upstream)}}</p>
-          <p v-else-if="upstream.private" class="banner">{{privateWarning}}</p>
+          <ProxyCheck :result="upstream"/>
+          <small v-if="!flow.checkUpstream">Not connected yet</small>
         </template>
         <template v-if="a.type===3">
-          <p v-if="!plan.kept">Kept folders · Not connected yet</p>
+          <p v-if="description?.checking" role="status">Checking…</p>
+          <p v-else-if="!plan.kept">Kept folders · Not connected yet</p>
           <template v-else>
             <p v-if="description?.administrator" class="banner">{{administrator}}</p>
             <DockerFolders v-if="description" update :paths="plan.kept" :image="description" @change="plan.kept=$event"/>
-            <p v-if="plan.kept.length && (!a.ops.docker.paths.length || a.ops.docker.stopFirst)" class="banner">{{interruption}}</p>
+            <p v-if="stopFirst" class="banner">{{interruption}}</p>
           </template>
         </template>
         <ImageAccess v-if="plan.kind==='image'" :connected="!!s.access" :info="s.access?.image(plan.source)" @action="(...args)=>s.access.open(...args)"/>
@@ -233,9 +239,9 @@ function stage(event) {
        <p v-if="!startChanged" class="banner">The previous migration failed or its result is unknown. Check your database before trying again.</p>
        <OperatorFields v-if="!s.live || !plan.retry" :sample="!s.live"/>
       </template>
-      <ProxyPassword v-if="upstream"/>
+      <ProxyPassword v-if="a.type===4"/>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="!!proxyProblem(upstream) || missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="proxyBlocked || missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
         <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="missing || startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">

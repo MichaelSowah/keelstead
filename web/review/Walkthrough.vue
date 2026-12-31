@@ -143,7 +143,7 @@ function retry() {
         >
       </template>
     </div>
-    <WordPressPackages v-else-if="flow.page==='packages'" :model="wp" :group="wp.group" :version="a.wp.version" :php="a.version" :staging="!!a.stage"
+    <WordPressPackages v-else-if="flow.page==='packages'" :model="wp" :group="wp.group" :version="a.wp.version" :php="a.version" :staging="!!(a.staging || a.stagingOf)"
       @back="wp.back()" @search="wp.search($event)" @choose="wp.choose($event)" @upload="wp.upload($event)"/>
     <WordPressUpdate v-else-if="flow.page==='wp-update'" :model="wp" :site="a"
       @back="wp.back()" @apply="wp.action('apply')" @stage="wp.stage()" @remove="wp.remove($event)" @activate="(...args)=>wp.activate(...args)"/>

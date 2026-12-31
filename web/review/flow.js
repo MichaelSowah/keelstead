@@ -1,7 +1,7 @@
 import {checkUpstream,proxyInfo,changeProxy} from './proxy.js'
 import {proxyProblem} from '../dashboard/proxy.js'
 import {describeImage,dockerSettings,setPaths} from './docker.js'
-import {addressChange} from '../dashboard/wordpress.js'
+import {addressChange,english} from '../dashboard/wordpress.js'
 import { programFor, reserved, selectedProgram } from '../dashboard/programs.js'
 import { staticVersion,removingVersions } from '../dashboard/staticSite.js'
 // Everything in this walkthrough lives in this tab. Never contact a repository,
@@ -17,6 +17,7 @@ import {runtimeError} from '../dashboard/runtime.js'
 import { sampleDatabase, applySaved } from './databases.js'
 import { reactive, watch } from 'vue'
 import {
+  submissionDraft,
   namedDatabase,
   isLaravel,
   isWordPress,
@@ -188,9 +189,10 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       (name) => exists(name) || flow.runs.some((r) => r.creating && r.status === 'running' && r.a.name === name)
     )
   }
-  function submit({password,prepared}={}) {
+  function submit({password,adminPassword,prepared,approvedAddress}={}) {
+    if(flow.form.source==='wordpress' && !(adminPassword?.length>=12))return flow.error='At least 12 characters.'
     if(password==='wrong'||flow.form.type===4&&!password)return flow.error='The password is not correct.'
-    const f = flow.form
+    const f = submissionDraft(flow.form)
     if([0,1,2,5,6].includes(f.type)&&['git','files'].includes(f.source)){
       if(!flow.project?.result||prepared!==flow.project.result.id)return flow.error='Check the files first.'
       f.checked=flow.project.result
@@ -199,7 +201,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (flow.error) return
     if(f.source==='image' && !s.access.allowed(f.image))return
     if(f.type===4){
-      flow.error=proxyProblem(checkUpstream(f.upstream,f.health))
+      const answer=checkUpstream(f.upstream,f.health)
+      flow.error=proxyProblem(answer)
+      if(!flow.error && answer.address!==approvedAddress)flow.error='This site changed. Review your settings again.'
       if(flow.error)return
     }
     const a = buildSite(f)
@@ -253,6 +257,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       run({ a, steps, commands, daily, creating: true })
     }
     start()
+    return true
   }
   function pending(a) {
     return flow.runs.find((r) => r.a.id === a.id && r.status !== 'done')
@@ -329,7 +334,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     show('update', a.id)
   }
 
-  function deploy({password,prepared}={}) {
+  function deploy({password,prepared,approvedAddress}={}) {
     const p = flow.plan
     if(programFor(p.a.type) && p.project && p.project.form.startCommand!==p.a.project.startCommand && !password)
       return p.error='Confirm your password to change the start command.'
@@ -354,7 +359,9 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
     if (!p.title.trim()) return (p.error = 'Enter a release label.')
     if(kind==='proxy'){
       if(!password)return p.error='The password is not correct.'
-      p.error=proxyProblem(checkUpstream(source,p.serving.healthPath || a.proxy.health))
+      const answer=checkUpstream(source,p.serving.healthPath || a.proxy.health)
+      p.error=proxyProblem(answer)
+      if(!p.error && answer.address!==approvedAddress)p.error='This site changed. Review your settings again.'
       if(p.error)return
     }
     if (kind === 'files' && !/\.zip$/i.test(source)) return (p.error = 'Choose the new ZIP archive.')
@@ -661,7 +668,7 @@ export function walkthrough({ s, validDomain, exists, confirm, go, route, job, a
       return { available: true }
     },
     describeImage,checkUpstream,
-    wpLanguages:['English','Français','Deutsch','Español'],
+    wpLanguages:[english,{label:'Français',value:'fr_FR'},{label:'Deutsch',value:'de_DE'},{label:'Español',value:'es_ES'}],
     page: '',
     commands:{inspect},form: defaults(),
     expanded: {},

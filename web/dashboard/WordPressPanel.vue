@@ -14,7 +14,7 @@ const m=computed(()=>props.model)
 const mode=ref(props.info.mode)
 const prompt=ref('')
 const password=ref()
-const locked=computed(()=>!m.value || props.info.project || m.value.busy)
+const locked=computed(()=>!m.value || props.info.project || m.value.loading || !!m.value.readError || m.value.busy)
 const automatic='Install security releases automatically'
 const reset='Set a new password'
 function ask(title) {
@@ -22,12 +22,17 @@ function ask(title) {
   prompt.value=title
 }
 function save(event) {
-  password.value?.clear()
-  const action=prompt.value===reset?'password':prompt.value===automatic?'automatic':prompt.value==='Review'?'apply':'mode'
+  if(prompt.value===reset){
+    const operator=event.currentTarget.elements.password
+    emit('action','password',{password:operator.value,adminPassword:password.value.value()})
+    operator.value=''
+    return
+  }
+  const action=prompt.value===automatic?'automatic':prompt.value==='Review'?'apply':'mode'
   emit('action',action,{...submitted(event),mode:mode.value})
 }
 watch(()=>props.info.mode,value=>mode.value=value)
-watch(()=>m.value?.done,done=>{if(done)prompt.value=''})
+watch(()=>m.value?.done,done=>{if(done){password.value?.clear();prompt.value=''}})
 function review() {
   if(props.info.mode==='Managed') emit('review')
   else ask('Review')
@@ -73,7 +78,7 @@ function choose(group,item,action) {
           <UButton class="btn" variant="link" :disabled="locked || !info[group].some(x=>x.next && x.source)" @click="info[group].filter(x=>x.next && x.source).forEach(item=>choose(group,item,'Update'))">Update all</UButton>
         </div></div>
         <p v-if="!info[group].length" class="empty">—</p>
-        <div v-for="item in info[group]" :key="item.name" class="between wrap wpItem">
+        <div v-for="item in info[group]" :key="item.id" class="between wrap wpItem">
           <div><strong>{{item.name}}</strong> {{item.version}} <span v-if="item.next">→ {{item.next}}</span>
             <small>{{item.active?'Active':'Inactive'}}</small>
             <small v-if="!item.source">Send a new ZIP to update it.</small>

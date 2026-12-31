@@ -1,6 +1,6 @@
 <script setup>
 import {ref,watch,computed} from 'vue'
-import {stopLabel,missingFolders,folderInvalid} from './docker.js'
+import {stopLabel,foldersInvalid,cleanPath} from './docker.js'
 import {fileSize} from './project.js'
 import {submitted} from './access.js'
 import OperatorFields from './OperatorFields.vue'
@@ -13,7 +13,7 @@ const dialog=ref('')
 const command=ref('')
 const paths=ref([])
 const locked=computed(()=>!props.model || props.blocked || props.model.busy)
-const invalid=computed(()=>dialog.value==='Kept folders' && (missingFolders(paths.value,props.model.image).length>0 || paths.value.some(p=>folderInvalid(p,paths.value))))
+const invalid=computed(()=>dialog.value==='Kept folders' && foldersInvalid(paths.value,props.model.image))
 function open(title) {
   emit('reset')
   paths.value=[...props.model.paths]
@@ -22,7 +22,7 @@ function open(title) {
 }
 function save(event) {
   const field=dialog.value
-  if(field==='Kept folders')return emit('save',{paths:paths.value})
+  if(field==='Kept folders')return emit('save',{paths:paths.value.map(cleanPath)})
   const change=field==='Start command'?{startCommand:command.value.trim()}:field===stopLabel?{stopFirst:false}:{remove:removing.value.path}
   emit('save',{...change,...submitted(event)})
 }

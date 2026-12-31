@@ -1,8 +1,31 @@
 <script>
+import {fullCopy} from './wordpress.js'
+import OperatorFields from './OperatorFields.vue'
+import {submitted} from './access.js'
 import { stagingOnly, databaseBlock } from './database.js'
 import StagingPolicies from './StagingPolicies.vue'
 import { useDashboard } from './context.js'
-export default { components: { StagingPolicies }, setup: useDashboard, methods: {stagingOnly, databaseBlock}, data: () => ({ maskedFor: '' }) }
+export default {
+  components:{StagingPolicies,OperatorFields}, setup:useDashboard,
+  data:()=>({ selection:null, fullCopy }),
+  computed:{
+    copyMode(){
+      const site=this.curr
+      if(!site?.prepared || this.selection?.id!==site.prepared.id)return 'empty'
+      if(this.selection.mode==='full' && site.wp)return 'full'
+      return this.selection.mode==='masked' && site.prepared.policy?'masked':'empty'
+    }
+  },
+  methods:{
+    stagingOnly,databaseBlock,
+    createFullCopy(event){
+      const site=this.curr
+      if(this.copyMode!=='full' || !site.ops?.wordpress?.fullCopy || site.ops.wordpress.busy)return
+      const {password}=submitted(event)
+      site.ops.wordpress.fullCopy({stageDomain:site.prepared.domain,baselineId:site.prepared.id,password})
+    }
+  }
+}
 </script>
 <template>
   <div class="stack" v-if="s.page === 'Staging'">
@@ -161,11 +184,21 @@ export default { components: { StagingPolicies }, setup: useDashboard, methods: 
         <div class="row wrap gap stageAllocation">
           <label>Database
             <USelect class="ksSelect" aria-label="Staging database"
-              :items="[{ label: 'Start empty', value: 'empty' }, { label: curr.prepared.policy ? 'Masked copy' : 'Masked copy · Requires an approved policy', value: 'masked', disabled: !curr.prepared.policy }]"
-              :model-value="maskedFor === curr.prepared.id && curr.prepared.policy ? 'masked' : 'empty'"
-              @update:model-value="maskedFor = $event === 'masked' ? curr.prepared.id : ''" />
+              :items="[{ label: 'Start empty', value: 'empty' }, { label: curr.prepared.policy ? 'Masked copy' : 'Masked copy · Requires an approved policy', value: 'masked', disabled: !curr.prepared.policy },
+                ...(curr.wp?[{label:'Full copy',value:'full'}]:[])]"
+              :model-value="copyMode"
+              @update:model-value="selection={id:curr.prepared.id,mode:$event}" />
           </label>
-          <UButton v-if="curr.prepared.policy && maskedFor === curr.prepared.id" class="primary" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+          <form v-if="copyMode==='full'" :key="curr.prepared.id" @submit.prevent="createFullCopy">
+            <p class="banner">{{fullCopy}}</p>
+            <fieldset :disabled="!curr.ops?.wordpress?.fullCopy || curr.ops.wordpress.busy">
+              <OperatorFields/>
+              <UButton type="submit" class="primary">Create private copy</UButton>
+            </fieldset>
+            <p v-if="!curr.ops?.wordpress?.fullCopy">Not connected yet</p>
+            <p v-else-if="curr.ops.wordpress.error" class="red" role="alert">{{curr.ops.wordpress.error}}</p>
+          </form>
+          <UButton v-else-if="copyMode==='masked'" class="primary" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
           <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
         </div>
       </template>

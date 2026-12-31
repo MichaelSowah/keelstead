@@ -1,5 +1,8 @@
 import { programFor } from './programs.js'
 
+export const wordpressFolders = () => [
+  {path:'wp-content/uploads',kind:'kept',leaveOut:[],bytes:0,used:true,public:true}
+]
 export const laravelFolders = () => [
   {
     path: 'storage',

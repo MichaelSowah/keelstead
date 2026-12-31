@@ -1,3 +1,6 @@
+export const wordpressRollback = 'The code goes back, the database does not.'
+export const wordpressPromotion = 'Orders, customers and content of the live site stay as they are.'
+export const english = {label:'English',value:'en_US'}
 export const modes = {
   Standard: 'Install them in wp-admin or here. To undo a change, restore a backup.',
   Managed: 'Install them only here. Each change is a version, and Roll back returns the code. The database does not go back.'

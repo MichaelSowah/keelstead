@@ -69,7 +69,7 @@ const summary = computed(() => {
   return [
     a.name + ' · ' + (x.https ? 'HTTPS only' : 'HTTP + HTTPS'),
     n + ' ' + (n === 1 ? 'rule' : 'rules'),
-    (a.type === 2 ? 'Path proxies' : a.type === 4 ? 'Pinned origin' : 'Port ' + a.settings['HTTP port']) +
+    (a.type === 2 ? 'Path proxies' : a.type === 4 ? (a.proxy?.follow ? 'Follows DNS' : 'Pinned origin') : 'Port ' + a.settings['HTTP port']) +
       ' · ' +
       x.version,
     x.headers.length + ' custom · ' + (x.ip ? 'Real IP on' : 'Real IP off'),
@@ -320,7 +320,7 @@ function replace(doc) {
                 </div>
                 <div class="rNote" v-if="i === 2">
                   <Icon name="lock" :size="15" />
-                  Comes with proxy sites
+                  Not connected yet
                 </div>
                 <div class="rNote" v-if="i === 3">
                   <Icon name="info" :size="15" />

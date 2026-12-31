@@ -5,7 +5,7 @@ import {directories} from './directory.js'
 import { reactive } from 'vue'
 import { pending } from './pending.js'
 import { line } from '../dashboard/commands.js'
-import { laravelFolders, ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
+import { wordpressFolders, laravelFolders, ownerOf, fileIdentity, phpVersions, repositoryName } from '../dashboard/project.js'
 export const failures = [
   'php_unsupported',
   'extension_missing',
@@ -213,12 +213,12 @@ export function preparation(s, form, site, same = false) {
             )
           },
           suggestions: {
-            folders: plain ? [] : laravelFolders(),
+            folders: wp ? wordpressFolders() : plain ? [] : laravelFolders(),
             fileCommands: plain ? [] : [discover()],
             preset: wp ? 'WordPress' : plain ? 'Generic PHP' : 'Laravel',
             root: plain ? '.' : 'public',
             version: '8.5',
-            health: wp ? '/' : plain ? '/health' : '/up'
+            health: wp ? '/wp-login.php' : plain ? '/health' : '/up'
           }
         }
       }, 330)

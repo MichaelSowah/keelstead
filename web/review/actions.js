@@ -1,7 +1,8 @@
 import {proxyModel,changeProxy} from './proxy.js'
 import {describeImage,setPaths} from './docker.js'
 import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
-import {fullCopy} from '../dashboard/wordpress.js'
+import {dockerRollback} from '../dashboard/docker.js'
+import {wordpressRollback,wordpressPromotion,fullCopy} from '../dashboard/wordpress.js'
 import { programFor } from '../dashboard/programs.js'
 // Simulated actions for the design review. The installed console never imports this file.
 import {explorer} from './files.js'
@@ -628,7 +629,7 @@ export function reviewActions(ctx) {
     if (!st || a.rev !== st.baseline || !st.checks || st.migration === 'Incompatible migration') return
     confirm(
       'Promote to production',
-      (a.wp?'Orders, customers and content of the live site stay as they are. ':'')+
+      (a.wp?wordpressPromotion+' ':'')+
       'A safety backup runs first. The tested image replaces the live code. Production keeps its databases, users, passwords and uploads. Code rollback does not undo database changes.'+
         (stagingOnly(a).length?' Staging-only databases will not be promoted. Check that the new version works without them.':''),
       'Promote release',
@@ -706,8 +707,8 @@ export function reviewActions(ctx) {
     }
     confirm(
       'Roll back ' + a.name + '?',
-      (a.type===3?'The old image comes back. The data in its folders stays as it is now. ':'')+
-      (a.wp?'The code goes back, the database does not. ':'')+
+      (a.type===3?dockerRollback+' ':'')+
+      (a.wp?wordpressRollback+' ':'')+
       (a.type===2?'The previous files and page settings will go online.':a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+(a.type===2?'':' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.'),
       'Roll back',
       () => {

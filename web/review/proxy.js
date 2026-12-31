@@ -54,15 +54,18 @@ export function proxyModel(site,activate) {
     reset(){m.done=m.error=''},
     check(changes){
       const {upstream,health}=site.proxy
-      return checkUpstream(changes.upstream??upstream,changes.health??health,changes.address)
+      const address=changes.address || (changes.follow && site.proxy.next) || (!changes.upstream && site.proxy.address)
+      return checkUpstream(changes.upstream??upstream,changes.health??health,address || '')
     },
-    save({password,...changes}){
+    save({password,approvedAddress,...changes}){
       const refused=changes.follow!==false && (!password || password==='wrong')
       const revision=site.rev
       pending(m,()=>{
         if(refused){m.error='The password is not correct.';return}
         if(site.rev!==revision){m.error='This site changed. Review your settings again.';return}
-        m.error=proxyProblem(m.check(changes))
+        const answer=m.check(changes)
+        if(changes.follow!==false && answer.address!==approvedAddress){m.error='This site changed. Review your settings again.';return}
+        m.error=proxyProblem(answer)
         if(m.error)return
         if(changes.follow && site.proxy.next)changes.address=site.proxy.next
         changeProxy(site,changes)

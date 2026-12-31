@@ -13,3 +13,5 @@ export function proxyProblem(result) {
   return proxyErrors[result.code] || result.error || ''
 }
 export const newAddress = info => info.host+' now has another address'
+
+export const proxyReady = result => !!result?.address && !result.checking && !proxyProblem(result)

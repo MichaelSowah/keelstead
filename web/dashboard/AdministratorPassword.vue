@@ -23,7 +23,10 @@ async function copy() {
   }
 }
 onBeforeUnmount(clear)
-defineExpose({clear})
+function value() {
+  return field.value?.value || ''
+}
+defineExpose({value,clear})
 </script>
 <template>
   <fieldset class="taskField" :disabled="disabled">

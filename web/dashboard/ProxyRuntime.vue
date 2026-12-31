@@ -2,7 +2,8 @@
 import {computed,ref,watch} from 'vue'
 import {submitted} from './access.js'
 import {utcTime} from './project.js'
-import {followWarning,newAddress,privateWarning,proxyProblem,upstreamHint} from './proxy.js'
+import ProxyCheck from './ProxyCheck.vue'
+import {followWarning,newAddress,proxyReady,upstreamHint} from './proxy.js'
 import ProxyPassword from './ProxyPassword.vue'
 import TaskDialog from './TaskDialog.vue'
 const props=defineProps({model:Object,info:Object,blocked:Boolean})
@@ -12,7 +13,8 @@ const key=ref('')
 const value=ref('')
 const disabled=computed(()=>!props.model || props.blocked || props.model.busy)
 const changes=computed(()=>key.value==='use'?{address:props.info.next}:key.value==='follow'?{follow:true}:{[key.value]:value.value.trim()})
-const result=computed(()=>key.value && props.model?.check(changes.value))
+const result=computed(()=>key.value ? props.model?.check(changes.value) : undefined)
+const ready=computed(()=>proxyReady(result.value) && (key.value!=='use' || result.value.address===props.info.next))
 function open(field){
   emit('reset')
   value.value=props.info[field] || ''
@@ -20,7 +22,7 @@ function open(field){
 }
 watch(()=>props.model?.done,done=>{if(done)key.value=''})
 function save(event){
-  if(!proxyProblem(result.value))emit('save',{...changes.value,...submitted(event)})
+  if(ready.value)emit('save',{...changes.value,...submitted(event),approvedAddress:result.value.address})
 }
 </script>
 <template>
@@ -44,15 +46,14 @@ function save(event){
   <p v-if="!model">Not connected yet</p>
   <p v-else-if="!key" role="status">{{model.error || model.done}}</p>
   <TaskDialog v-if="key" :title="labels[key]" :busy="model.busy" :error="model.error"
-    :disabled="!!proxyProblem(result)" :submit="key==='use'?labels.use:'Save changes'" @close="key='';emit('reset')" @submit="save">
+    :disabled="!ready" :submit="key==='use'?labels.use:'Save changes'" @close="key='';emit('reset')" @submit="save">
     <p v-if="key==='follow'">{{followWarning}}</p>
     <p v-else-if="key==='use'">{{info.address}} → {{info.next}}</p>
     <label v-else class="taskField">{{labels[key]}}
       <input class="taskInput" v-model="value" required spellcheck="false" autocapitalize="none"/>
       <small v-if="key==='upstream'">{{upstreamHint}}</small>
     </label>
-    <p v-if="proxyProblem(result)" class="red" role="alert">{{proxyProblem(result)}}</p>
-    <p v-else-if="result?.private" class="banner">{{privateWarning}}</p>
+    <ProxyCheck :result="result"/>
     <ProxyPassword/>
   </TaskDialog>
 </template>
