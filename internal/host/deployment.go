@@ -142,7 +142,17 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	pushed := op == "update" && in.Pushed && isCopy(s)
+	// Beside CI only changes of WordPress go online in a copy with one request.
+	pushed := false
+	if op == "update" && isCopy(s) {
+		own, e := m.changesWordPress(ctx, db, s, in.Prepared)
+		if e != nil {
+			return p, e
+		}
+		if pushed = in.Pushed || own; own && in.Backup {
+			return p, invalid // Nobody makes a backup of a copy.
+		}
+	}
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
 	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op) || management.SFTPAction(op) || op == management.WordPressPassword) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
@@ -466,7 +476,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			}
 			if f.record.Mode != "" {
 				// Each of these can change the database as well.
-				if !in.Backup {
+				if !in.Backup && !isCopy(s) {
 					return p, invalid
 				}
 				if f.record.Mode != s.WordPress.Mode {

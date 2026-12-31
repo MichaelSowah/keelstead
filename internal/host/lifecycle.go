@@ -252,6 +252,10 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 	if unready {
 		limit += 5*time.Minute + s.Active.Tree.CommandTime()
 	}
+	moves := !stop && !recovering && s.Recovery && s.Stopped && s.WordPress.Mode != ""
+	if moves {
+		limit += 20 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	d, err := m.connect()
@@ -314,6 +318,11 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 			if !recovering && !s.Stopped {
 				return errors.Join(err, m.resumeProcesses(db, s, true))
 			}
+			return err
+		}
+	}
+	if moves {
+		if err = m.copyMoves(ctx, db, s, nil); err != nil {
 			return err
 		}
 	}

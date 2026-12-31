@@ -24,7 +24,7 @@ type CutoverPlan struct {
 // Recovery copies retain their site ID and data. Start a fresh web container
 // with the production policy only after the private one is stopped.
 func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan CutoverPlan, err error) {
-	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) (err error) {
 		if s.Candidate.Open() || s.Active.Config != s.Config {
 			return errors.New("resolve pending deployment or settings before cutover")
 		}
@@ -82,9 +82,13 @@ func (m SiteManager) Cutover(ctx context.Context, domain, confirm string) (plan 
 		if s.Direct() {
 			s.Candidate, e = db.StageArtifact(s, s.Active)
 		} else {
+			if e = m.addressBackup(ctx, db, s); e != nil {
+				return e
+			}
+			defer func() { err = m.endMove(ctx, db, s, err) }()
 			next.Candidate, e = db.BeginCutover(s)
 			if e == nil {
-				s.Candidate, e = m.launch(ctx, db, d, next, s.Active.Runtime)
+				s.Candidate, e = m.launchMoved(ctx, db, d, s, next)
 			}
 		}
 		if e != nil {

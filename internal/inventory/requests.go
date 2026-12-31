@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -164,6 +165,13 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		}
 		if op == "setup" || op == "setup-continue" {
 			return s.finishSetup(id, state, result)
+		}
+		if op == "wordpress-password" && state == "failed" && result == "wordpress_command_failed" {
+			if done, e := s.commandsEnded(id); e != nil {
+				return e
+			} else if done {
+				return s.finishRequest(id, state, result)
+			}
 		}
 		if op == "update" || op == "publish" || op == "runtime" || op == "stage-runtime" {
 			outcome := s.UpdateOutcome
@@ -393,6 +401,13 @@ func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 		entries = append(entries, j)
 	}
 	return entries, rows.Err()
+}
+
+// commandsEnded reports that a request did nothing but run commands, and that none
+// of them still runs.
+func (s *Store) commandsEnded(id string) (bool, error) {
+	jobs, err := s.RequestJobs(id)
+	return err == nil && !slices.ContainsFunc(jobs, func(j JournalEntry) bool { return j.Operation != "site.run" || j.Open() }), err
 }
 
 // A crash before BeginRequest has no linked steps, even on a pre-23 host.

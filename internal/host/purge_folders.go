@@ -33,7 +33,7 @@ var folderStores = map[string]string{
 	keptDownloads: "what Composer downloaded for it",
 	trashFolder:   "its trash, which no backup has",
 	workingFolder: "its working copy, which no backup has",
-	partsFolder:   "what a change of its plugins or themes left",
+	partsFolder:   "what a change of its plugins, themes or address left",
 }
 
 // purgeSlice is how long one step removes until others can use the server. Only

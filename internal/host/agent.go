@@ -748,7 +748,7 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
 		}
-		if r.Operation == "update" && errors.Is(err, errPartsOpen) {
+		if r.Operation == "update" && errors.Is(err, errPartsOpen) || errors.Is(err, errAddressOpen) {
 			return interrupted
 		}
 		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
@@ -1058,7 +1058,7 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
-	if jobs, e := db.RequestJobs(id); op == management.WordPressPassword && e == nil && len(jobs) == 0 {
+	if jobs, e := db.RequestJobs(id); op == management.WordPressPassword && e == nil && !slices.ContainsFunc(jobs, func(j inventory.JournalEntry) bool { return j.Operation != "site.run" }) {
 		// Nobody can tell which password counts now. Another one settles it.
 		return agent.Result{State: agent.Failed, Info: string(wordpressCommand)}, nil
 	}
@@ -1163,7 +1163,7 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.WordPressPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		out := m.recoverUpdate(j, 30*time.Second)
 		if j.Operation == "update" {
 			m.endPush(j.ID, out, "", true)

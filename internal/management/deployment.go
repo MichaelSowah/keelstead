@@ -50,6 +50,8 @@ type Selection struct {
 	StageDomain string        `json:"stageDomain,omitempty"`
 	Baseline    string        `json:"baselineId,omitempty"`
 	Policy      string        `json:"policyId,omitempty"`
+	// Full copies a WordPress site with all its data, instead of Policy.
+	Full bool `json:"full,omitempty"`
 
 	// Schedule has every setting of scheduled backups and is there instead of
 	// Daily.
@@ -896,7 +898,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			ok = ok && take("baselineId") && backup.ValidID(in.Baseline)
 		}
 		if op == "stage-seed" {
-			ok = ok && take("policyId") && backup.ValidID(in.Policy)
+			if take("full") {
+				ok = ok && in.Full
+			} else {
+				ok = ok && take("policyId") && backup.ValidID(in.Policy)
+			}
 		}
 	case "stop", "start", "restart":
 		ok = true

@@ -56,7 +56,10 @@ func TestWordPressPassword(t *testing.T) {
 	if w.password != newPassword+"\n" || !slices.Equal(w.calls, []string{"password ama"}) {
 		t.Fatalf("%q %q", w.password, w.calls)
 	}
-	if d := x.docker; slices.ContainsFunc(append(slices.Clone(d.args), d.command.Values...), func(v string) bool { return strings.Contains(v, "pass'word") }) {
+	if len(w.args) == 0 || len(w.env.Values) == 0 {
+		t.Fatal("nothing to look at")
+	}
+	if slices.ContainsFunc(append(slices.Clone(w.args), w.env.Values...), func(v string) bool { return strings.Contains(v, "pass'word") }) {
 		t.Fatal("the password is in the command")
 	}
 	// The agent was started again and has it no more.
@@ -292,4 +295,51 @@ func TestWordPressSecurityReleaseStays(t *testing.T) {
 			t.Fatal(q.out[0])
 		}
 	})
+}
+
+// The password of a copy is its own. A project has its accounts to itself.
+func TestWordPressPasswordOnCopy(t *testing.T) {
+	x, _, prod, _ := liveWordPress(t, wordpress.Managed)
+	st := x.copyOfSite(t, prod)
+	st = applyDeployment(t, x.SiteManager, st, "stage-launch", liveVersion(prod))
+	st = applyDeployment(t, x.SiteManager, st, "stage-activate", management.Selection{Candidate: st.Candidate.ID, Visibility: "local"})
+	x.docker.wp.calls = nil
+	applyDeployment(t, x.SiteManager, st, management.WordPressPassword, passwordChange())
+	if w := x.docker.wp; w.password != newPassword+"\n" || !slices.Equal(w.calls, []string{"password ama"}) || !slices.Contains(w.env.Values, "DB_DATABASE="+st.Database.Physical()) {
+		t.Fatalf("%q %q", w.password, w.calls)
+	}
+	must(t, x.withInventory(true, func(db *inventory.Store, _ inventory.Server) error {
+		project := prod
+		project.WordPress = site.WordPress{Mode: wordpress.Project}
+		if _, err := x.wordpressPlan(db, project, agent.Binding{}, management.DeploymentPlan{}, management.WordPressPassword, passwordChange()); planCode(err) != "invalid" {
+			t.Error(err)
+		}
+		return nil
+	}))
+}
+
+// Nobody knows whether WordPress took a password before the agent was killed. So
+// the job fails, and the same form can simply be sent again.
+func TestWordPressPasswordKilled(t *testing.T) {
+	x, _, s, _ := liveWordPress(t, wordpress.Standard)
+	in := passwordChange()
+	j, r := reviewDeployment(t, x.SiteManager, s, management.WordPressPassword, in)
+	x.docker.wp.hook = func(string) int { panic("killed") }
+	func() {
+		defer func() {
+			if recover() != "killed" {
+				t.Fatal("not killed")
+			}
+		}()
+		x.Execute(t.Context(), j, r, func() bool { return true })
+	}()
+	x.docker.wp.hook = nil
+	out := x.Recover(j)
+	if out.State != agent.Failed || x.Recover(j) != out {
+		t.Fatal(out)
+	}
+	applyDeployment(t, x.SiteManager, s, management.WordPressPassword, passwordChange())
+	if x.docker.wp.password != newPassword+"\n" {
+		t.Fatalf("%q", x.docker.wp.password)
+	}
 }

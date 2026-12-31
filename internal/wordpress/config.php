@@ -29,7 +29,8 @@ if ($keelstead('KEELSTEAD_WORDPRESS_NETWORK') === '1') {
     define('WP_ALLOW_MULTISITE', true);
     define('MULTISITE', true);
     define('SUBDOMAIN_INSTALL', false);
-    define('DOMAIN_CURRENT_SITE', (string) parse_url(WP_HOME, PHP_URL_HOST));
+    // With its port, because the address of a copy has one.
+    define('DOMAIN_CURRENT_SITE', (string) preg_replace('~^https?://~i', '', WP_HOME));
     define('PATH_CURRENT_SITE', '/');
     define('SITE_ID_CURRENT_SITE', 1);
     define('BLOG_ID_CURRENT_SITE', 1);

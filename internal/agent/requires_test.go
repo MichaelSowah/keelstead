@@ -84,6 +84,7 @@ func TestActionRequirements(t *testing.T) {
 		{op: "stage-prepare", body: M{"stageDomain": "copy.test"}},
 		{op: "stage-create", body: stage},
 		{op: "stage-seed", body: M{"stageDomain": "copy.test", "baselineId": id, "policyId": id}, want: []string{"password"}},
+		{op: "stage-seed", body: M{"stageDomain": "copy.test", "baselineId": id, "full": true}, want: []string{"password"}},
 		{op: "stage-launch", body: M{"digest": image}},
 		{op: "stage-activate", body: M{"candidateId": id, "visibility": "local"}},
 		{op: "stage-discard", body: M{"candidateId": id}},

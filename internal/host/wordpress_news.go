@@ -370,7 +370,7 @@ func (m SiteManager) wordpressFacts(db *inventory.Store, s site.Site) (func(cont
 	return func(ctx context.Context) (wordpress.Facts, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return server.WordPress(ctx, d, password, wordpress.TablePrefix(settings["WORDPRESS_PREFIX"].Value), s.WordPress.Administrator, s.WordPress.Network)
+		return server.WordPress(ctx, d, password, wordpress.TablePrefix(settings[wordpress.PrefixVariable].Value), s.WordPress.Administrator, s.WordPress.Network)
 	}, nil
 }
 

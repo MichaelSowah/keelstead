@@ -97,6 +97,22 @@ func TestCloneContract(t *testing.T) {
 			}
 		}
 	}
+	// A copy of the data is complete or follows rules, never both.
+	for extra, want := range map[string]bool{`,"full":true`: true, `,"full":false`: false, `,"full":null`: false, `,"full":"yes"`: false, ``: false, `,"full":true,"policyId":"33333333-2222-4333-8444-555555555555"`: false} {
+		in, ok := ParseDeployment("stage-seed_preview", []byte("{"+stage+","+baseline+extra+"}"))
+		if ok != want || ok && !in.Full {
+			t.Error(extra, ok)
+		}
+	}
+	for _, op := range []string{"stage-prepare", "stage-create"} {
+		body := stage
+		if op == "stage-create" {
+			body += "," + baseline
+		}
+		if _, ok := ParseDeployment(op+"_preview", []byte("{"+body+`,"full":true}`)); ok {
+			t.Error(op, "takes data")
+		}
+	}
 }
 
 func TestSettingEscapes(t *testing.T) {

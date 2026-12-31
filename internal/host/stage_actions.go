@@ -114,15 +114,21 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 	}
 	policy := ""
 	if p.Action == "stage-seed" {
-		id, raw, e := m.host.stagePolicy(s.ID)
-		if p.Database != "empty" || e != nil || id != in.Policy {
-			return p, stale
+		if in.Full {
+			if p.Database != "empty" || s.WordPress.Mode == "" {
+				return p, stale
+			}
+			p.Database = "full"
+		} else {
+			id, raw, e := m.host.stagePolicy(s.ID)
+			if p.Database != "empty" || e != nil || id != in.Policy {
+				return p, stale
+			}
+			p.Database, policy = "masked", planHash(raw)
 		}
-		if e = m.host.captureSpace(ctx); e != nil {
+		if e := m.host.captureSpace(ctx); e != nil {
 			return p, agent.Refusal("insufficient_storage")
 		}
-		p.Database = "masked"
-		policy = planHash(raw)
 	}
 	b.Action, b.Pair = "", nil
 	p.Plan = planHash("clone/v1", b, p, in, s, policy)
@@ -176,16 +182,22 @@ func cloneOutcome(db *inventory.Store, id string) agent.Result {
 func (m SiteManager) seedRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	s, e := db.Site(r.Domain)
 	if e == nil {
-		id, raw, err := m.host.stagePolicy(s.ID)
-		if err == nil && id == r.Selection.Policy {
-			if _, err = m.seed(ctx, r.Domain, r.Selection.StageDomain, r.Selection.Baseline, raw, "", true); err == nil {
+		var id string
+		var raw []byte
+		if !r.Selection.Full {
+			if id, raw, e = m.host.stagePolicy(s.ID); e == nil && id != r.Selection.Policy {
+				e = agent.Refusal("unavailable")
+			}
+		}
+		if e == nil {
+			if _, e = m.seed(ctx, r.Domain, r.Selection.StageDomain, r.Selection.Baseline, raw, "", true, r.Selection.Full); e == nil {
 				return agent.Result{State: agent.Success, Info: "complete"}
 			}
 		}
 	}
 	result := interrupted
 	if jobs, err := db.RequestJobs(r.ID); err == nil && len(jobs) == 0 {
-		result = agent.Result{State: agent.Failed, Info: "unavailable"}
+		result = agent.Result{State: agent.Failed, Info: copyRefused(e)}
 	}
 	if db.FinishRequest(result.State, result.Info) != nil {
 		return interrupted

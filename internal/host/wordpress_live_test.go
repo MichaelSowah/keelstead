@@ -41,10 +41,16 @@ type fakeWordPress struct {
 	renewed int
 	// password is all that the script for a new one got to read.
 	password string
+	// env and args are those of the last script.
+	env  site.Environment
+	args []string
+	// home is the address that the database calls its own.
+	home string
 }
 
 func (w *fakeWordPress) run(args []string, env site.Environment, out io.Writer) (int, error) {
-	name := map[string]string{readState: "read", writeState: "write", switchParts: "switch", settleVersion: "settle", setPassword: "password"}[args[2]]
+	name := map[string]string{readState: "read", writeState: "write", switchParts: "switch", settleVersion: "settle", setPassword: "password", moveAddress: "move"}[args[2]]
+	w.env, w.args = env, args
 	w.calls = append(w.calls, strings.TrimSpace(name+" "+strings.Join(args[4:], " ")))
 	if w.hook != nil {
 		if code := w.hook(name); code != 0 {
@@ -77,6 +83,14 @@ func (w *fakeWordPress) run(args []string, env site.Environment, out io.Writer) 
 		w.renewed++
 	case "password":
 		w.password = string(env.Input)
+	case "move":
+		if w.home = args[5]; w.home == "" {
+			for _, v := range env.Values {
+				if own, ok := strings.CutPrefix(v, "APP_URL="); ok {
+					w.home = own
+				}
+			}
+		}
 	default:
 		return 99, nil
 	}
@@ -550,4 +564,36 @@ func (x *sourceLab) savedMode(t *testing.T, id, mode string, folders int) {
 		}
 		return nil
 	}))
+}
+
+// Two changes that were prepared side by side cannot undo each other.
+func TestSecondPreparedChange(t *testing.T) {
+	for _, mode := range []string{wordpress.Standard, wordpress.Managed} {
+		x, w, s, _ := liveWordPress(t, mode)
+		first := fourChanges(t, x, w, s)
+		c := x.checked(t, s.ID, wordpressChanges(partChange("plugin", "woocommerce", "remove")))
+		if c.State != "ready" {
+			t.Fatalf("%+v", c.Refusal)
+		}
+		s = applyDeployment(t, x.SiteManager, s, "update", first)
+		before := s.Active.Tree.Files
+		var files map[string]string
+		if mode == wordpress.Standard {
+			files = x.filesOf(t, s)
+		}
+		code := map[string]string{wordpress.Standard: "wordpress_changed", wordpress.Managed: "prepared_changed"}[mode]
+		x.refusedAction(t, s, "update", management.Selection{Prepared: c.ID, Backup: true}, code)
+		if now := byID(t, x.SiteManager, s.ID); now.Active.Tree.Files != before || mode == wordpress.Standard && !sameFiles(files, x.filesOf(t, now)) {
+			t.Error(mode, "changed after all")
+		}
+		// A newer ZIP of the same plugin replaces it.
+		next := x.checked(t, s.ID, wordpressChanges(management.WordPressChange{Kind: "plugin", Upload: x.upload(t, testutil.PackageZip("own-plugin", map[string]string{"own.php": pluginFile("Our own", "0.2")})), Action: "add"}))
+		if next.State != "ready" {
+			t.Fatalf("%+v", next.Refusal)
+		}
+		s = applyDeployment(t, x.SiteManager, byID(t, x.SiteManager, s.ID), "update", management.Selection{Prepared: next.ID, Backup: true})
+		if mode == wordpress.Standard && x.filesOf(t, s)["wp-content/plugins/own-plugin/own.php"] != pluginFile("Our own", "0.2") {
+			t.Error("the ZIP did not replace it")
+		}
+	}
 }

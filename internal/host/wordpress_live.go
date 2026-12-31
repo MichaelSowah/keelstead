@@ -432,6 +432,23 @@ func (w *partsWork) clean() error {
 	return errors.Join(putAway(w.dir), syncFile(filepath.Dir(w.dir)))
 }
 
+// unchangedParts refuses a change whose plugins or themes have moved on since the
+// check, in wp-admin or by another change. It could bring an older version back.
+func (m SiteManager) unchangedParts(s site.Site, changes []management.WordPressChange) error {
+	now, err := m.presentWordPress(s)
+	if err != nil {
+		return err
+	}
+	for _, c := range changes {
+		have, there := part(now, c.Kind, c.ID)
+		// A ZIP can bring a new plugin or replace the one that is there.
+		if c.Upload == "" && there != (c.Action != management.AddPart) || have.Version != c.From {
+			return wordpressChanged
+		}
+	}
+	return nil
+}
+
 // changeParts makes the change that a check has prepared. The caller has made the
 // backup and holds the site.
 func (m SiteManager) changeParts(ctx context.Context, db *inventory.Store, s site.Site, id, files string, changes []management.WordPressChange) (err error) {
@@ -440,6 +457,9 @@ func (m SiteManager) changeParts(ctx context.Context, db *inventory.Store, s sit
 		return err
 	}
 	defer docker.Close()
+	if err = m.unchangedParts(s, changes); err != nil {
+		return err
+	}
 	w := &partsWork{m: m, db: db, site: s, id: id}
 	if err = w.prepare(ctx, files, changes); err != nil {
 		if w.dir != "" {
@@ -549,13 +569,28 @@ func (m SiteManager) preparedParts(ctx context.Context, db *inventory.Store, s s
 	return r, list[at].Files, true, nil
 }
 
+// changesWordPress says that a check made changes of plugins, themes or WordPress.
+func (m SiteManager) changesWordPress(ctx context.Context, db *inventory.Store, s site.Site, id string) (bool, error) {
+	if !ownWordPress(s) || id == "" {
+		return false, nil
+	}
+	list, err := db.PreparedFiles(ctx, s.ID)
+	at := slices.IndexFunc(list, func(p inventory.Prepared) bool { return p.ID == id })
+	if err != nil || at < 0 {
+		return false, err
+	}
+	var r checkRecord
+	err = json.Unmarshal([]byte(list[at].Report), &r)
+	return r.View.WordPress != nil, err
+}
+
 // reviewParts shows such a change. It has no new version, so little of an update
 // applies to it.
 func (m SiteManager) reviewParts(db *inventory.Store, s site.Site, in management.Selection, r checkRecord, p *management.DeploymentPlan) error {
 	if err := updateReview(s, s.Active.Image); err != nil {
 		return err
 	}
-	if !in.Backup || in.Migrate || in.Label != "" || in.Answers() != (site.Serving{}) || len(in.Omit) > 0 {
+	if in.Backup == isCopy(s) || in.Migrate || in.Label != "" || in.Answers() != (site.Serving{}) || len(in.Omit) > 0 {
 		return agent.Refusal("invalid")
 	}
 	if err := wholeDatabases(s); err != nil {

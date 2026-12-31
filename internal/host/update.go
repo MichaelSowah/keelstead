@@ -498,6 +498,10 @@ func (m SiteManager) recoverUpdate(j agent.Job, wait time.Duration) agent.Result
 			return e
 		} else if c.ID != "" || v.ID != "" {
 			m.resumeStageCommand(db, j.Domain)
+		} else if j.Operation == management.WordPressPassword {
+			if e = m.endCommand(ctx, db, site.Site{Spec: site.Spec{Domain: j.Domain}}); e != nil {
+				return e
+			}
 		}
 		if err = db.SkipRequest(j.ID); err != nil {
 			return err
@@ -571,7 +575,7 @@ func (m SiteManager) repairSite(db *inventory.Store, h inventory.Server, id stri
 	if reload {
 		err = m.reloadProtection(ctx)
 	}
-	err = errors.Join(err, m.reconcileCandidates(db, h, others), m.reconcileParts(ctx, db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
+	err = errors.Join(err, m.reconcileCandidates(db, h, others), m.reconcileMoves(ctx, db, h, others), m.reconcileParts(ctx, db, h, others), m.reconcileProcesses(ctx, db, h, others), m.sweepLeft(ctx, db, h, others), m.sweepPackages(ctx, h))
 	// An unfinished archive is only wasted space. The next backup retries.
 	_ = m.host.cleanCaptures()
 	return err

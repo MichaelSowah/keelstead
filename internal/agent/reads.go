@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +52,9 @@ type managementReader interface {
 	ManagementStorage(context.Context) (management.DiskUsage, error)
 	ManagementTarget(context.Context, string, string, string, string) error
 }
+
+// wordpressReason is what stopped a job that works in WordPress.
+var wordpressReason = regexp.MustCompile(`^wordpress_[a-z_]+$`)
 
 func (a *authenticator) cursor(actor, id string) string {
 	return id + "." + base64.RawURLEncoding.EncodeToString(a.s.mac("cursor/"+actor, []byte(id)))
@@ -491,6 +495,9 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			if code, path := folderResult(h.operation, reason); code != "" {
 				out.ResultCode, out.ResultPath = code, path
 			}
+			if wordpressReason.MatchString(reason) {
+				out.ResultCode = reason
+			}
 			if f := management.ParseCapacity(result); f != nil && runtimeAction(h.operation) {
 				out.ResultCode, out.Failure = "capacity", f
 			}
@@ -504,7 +511,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				}
 			case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "prepared_changed":
 				out.ResultCode = reason
-			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable",
+			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable", "files_changing",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",

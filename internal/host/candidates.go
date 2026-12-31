@@ -270,7 +270,14 @@ func (m SiteManager) launchPrivate(ctx context.Context, db *inventory.Store, s s
 	if err != nil {
 		return site.Candidate{}, savedRefusal(err)
 	}
-	return m.start(ctx, db, docker, s, tested, firstCheck)
+	return m.start(ctx, db, docker, s, tested, func(ctx context.Context, db *inventory.Store, docker candidateEngine, s site.Site) error {
+		if s.Revision == 0 {
+			if err := m.copyMoves(ctx, db, s, &s.Candidate); err != nil {
+				return err
+			}
+		}
+		return firstCheck(ctx, db, docker, s)
+	})
 }
 
 // firstCheck is the check of a private version. The first version of a site
@@ -409,7 +416,9 @@ func (m SiteManager) start(ctx context.Context, db *inventory.Store, docker cand
 	if err = db.AdvanceCandidate(c, "probing", "", ""); err != nil {
 		return failed("port recording failed", err)
 	}
-	if err = check(ctx, db, docker, s); err != nil {
+	if err = check(ctx, db, docker, s); errors.Is(err, wordpressAddress) {
+		return failed("database address failed", err)
+	} else if err != nil {
 		return failed(readinessFailed(err), errors.Join(agent.Refusal("readiness_failed"), err))
 	}
 	if s.Type != "docker" {

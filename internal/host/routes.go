@@ -511,7 +511,7 @@ func (m SiteManager) Reconcile(ctx context.Context) error {
 			if reload { // The files were lost or damaged. A change of a route loads them itself.
 				defer func() { err = errors.Join(err, m.reloadProtection(ctx)) }()
 			}
-			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileParts(ctx, db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
+			return errors.Join(m.reconcileCandidates(db, h, busy), m.reconcileMoves(ctx, db, h, busy), m.reconcileParts(ctx, db, h, busy), m.reconcileProcesses(ctx, db, h, busy), m.sweepLeft(ctx, db, h, busy), m.sweepPackages(ctx, h), m.host.cleanCaptures())
 		}
 		if busy.has(p.Domain) {
 			return errors.New("route reserved for capture")

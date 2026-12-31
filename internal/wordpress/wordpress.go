@@ -55,6 +55,7 @@ const (
 // Names of the variables that Config reads beside those of the database.
 const (
 	KeyVariable     = "WORDPRESS_KEY"
+	PrefixVariable  = "WORDPRESS_PREFIX"
 	ModeVariable    = "KEELSTEAD_WORDPRESS"
 	NetworkVariable = "KEELSTEAD_WORDPRESS_NETWORK"
 	// RulesVariable is read by the web server of our PHP images.

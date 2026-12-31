@@ -76,6 +76,9 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 					}
 				}
 			}
+			if e = m.copySettings(db, prod, &stage, key); e != nil {
+				return e
+			}
 			if prod.Uploads {
 				if e = m.ensureUploads(db, &stage, 65532); e != nil {
 					return fmt.Errorf("retry staging allocation after checking uploads: %w", e)
