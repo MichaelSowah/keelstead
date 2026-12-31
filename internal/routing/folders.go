@@ -215,12 +215,12 @@ func (c Caddy) staleRoot(dir string, depth int) error {
 }
 
 // markerStep returns the state between two configurations when a live site
-// gets its first folder or its first choices: the new rules with every current
+// gets its first folder or its first choices, also those of a proxy: the new rules with every current
 // target. Moving the marker first would let the old rules publish the whole new
 // bundle, or answer without the choices.
 func markerStep(from, to Config) (Config, bool) {
 	step := to
-	step.Targets, step.pins = from.Targets, from.pins
+	step.Targets, step.pins = from.Targets, maps.Clone(from.pins)
 	step.roots, step.choices = map[string]folderRoot{}, map[string]choiceMarker{}
 	maps.Copy(step.roots, from.roots)
 	maps.Copy(step.choices, from.choices)
@@ -249,6 +249,13 @@ func markerStep(from, to Config) (Config, bool) {
 		}
 		if revision, ok := moving(domain); ok {
 			step.choices[domain] = choiceMarker{m.site, domain, revision, m.before, m.before, true}
+			needed = true
+		}
+	}
+	for domain, p := range to.pins {
+		old, ok := from.pins[domain]
+		if _, moves := moving(domain); ok && moves && old.sends == "" && p.sends != "" {
+			step.pins[domain] = old.choices("")
 			needed = true
 		}
 	}
