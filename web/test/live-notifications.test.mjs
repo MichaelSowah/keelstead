@@ -174,5 +174,5 @@ test('every problem has a sentence, and the paths and the audit log know the act
   assert.equal(actionPath('check', shop), 'environments/' + shop + '/check')
   assert.equal(actionPath('messages/slack/test', shop), '')
   const event = { time: '2027-01-01T10:00:00Z', event: 'site.check', actor: 'operator', target: shop, revision: 0, job: '', outcome: 'accepted', count: 0 }
-  assert(validAudit({ items: [event, { ...event, event: 'messages.email_saved', target: '' }] }))
+  assert(validAudit({ items: [event, { ...event, event: 'messages.email_saved', target: '' }], people: [] }))
 })

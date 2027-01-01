@@ -27,12 +27,14 @@ type denialBuffer struct {
 }
 
 func denialReason(reason string) string {
-	if site.FolderCode(reason) || management.DiskRefusal(reason) || management.MessageRefusal(reason) || management.ImageResult(reason) {
+	if site.FolderCode(reason) || management.DiskRefusal(reason) || management.MessageRefusal(reason) || management.ToolRefusal(reason) || management.ImageResult(reason) {
 		return reason
 	}
 	switch reason {
 	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "not_ready", "prepared_changed",
 		"upload_limit", "piece_order", "wrong_size", "wrong_sum", "too_large", "disk_full", "check_limit", "check_running", "lock_missing", "helper_missing", "commit_not_on_branch":
+		return reason
+	case "setup_invalid", "setup_expired", "email_taken", "last_administrator", "account_incomplete":
 		return reason
 	case "credential_refused", "credential_exists", "backup_list_full":
 		return reason

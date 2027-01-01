@@ -86,10 +86,11 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || history
+	accounts := r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
+	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
+		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && r.Action != "audit" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -152,6 +153,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
 		if list.Items == nil {
 			list.Items = []management.Release{}
+		}
+		if err == nil {
+			err = a.s.nameReleases(ctx, pointers(list.Items, func(r *management.Release) *management.Release { return r }))
 		}
 		res.Releases = &list
 	case "staging":
@@ -270,8 +274,16 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.ServerSettings = &settings
 	case "audit":
 		var list management.AuditList
-		list.Items, err = a.queue.store.auditEvents(ctx, v, auditPage)
+		filter, valid := readAuditFilter(r.View)
+		if !valid {
+			return a.deny(ctx, "invalid"), nil
+		}
+		if list.Items, err = a.queue.store.auditEvents(ctx, v, filter, auditPage); err == nil {
+			list.People, err = a.queue.store.auditPeople(ctx, v)
+		}
 		res.Audit = &list
+	case management.AccountRead, management.TeamRead, management.TeamResources:
+		res, err = a.accountsRead(ctx, r, v)
 	case "server_backups":
 		var list management.ServerBackups
 		list, err = reader.ManagementServerBackups(ctx)
@@ -282,12 +294,16 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Storage = &usage
 	case "services":
 		var list management.ServiceList
-		list, err = reader.ManagementServices(ctx)
+		if list, err = reader.ManagementServices(ctx); err == nil {
+			err = a.restarting(&list)
+		}
 		res.Services = &list
 	case "server":
 		var facts management.ServerFacts
 		facts, err = reader.ManagementServer(ctx)
 		res.Server = &facts
+	case management.FirewallRead:
+		res, err = a.firewallRead(ctx)
 	case "recent_releases":
 		var list management.RecentReleases
 		if v.administrator() {
@@ -299,6 +315,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		}
 		if list.Items == nil {
 			list.Items = []management.SiteRelease{}
+		}
+		if err == nil {
+			err = a.s.nameReleases(ctx, pointers(list.Items, func(r *management.SiteRelease) *management.Release { return &r.Release }))
 		}
 		res.Recent = &list
 	case "jobs":
@@ -505,7 +524,11 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, v vi
 		}
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
-	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	who, err := q.store.people(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := management.JobStatus{JobSummary: h.summary(active, who), WaitCode: "none"}
 	if h.state == "queued" || h.state == "waiting" {
 		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND actor=? AND `+withdrawable+`)`, id, v.id).Scan(&out.CanCancel); e != nil {
 			return nil, e
@@ -763,7 +786,7 @@ func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Bindi
 		out.WaitCode = "writer"
 	case executor:
 		out.WaitCode = "backup_slot"
-	case q.stopping:
+	case q.stopping, q.resting && !q.paused:
 		out.WaitCode = "unknown"
 	case q.paused:
 		out.WaitCode = "paused"

@@ -124,7 +124,7 @@ func TestStaticFilesUpgradeCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), StaticFilesSchemaVersion, uuid.NewString(), func(_ *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_STATIC_FILES_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))

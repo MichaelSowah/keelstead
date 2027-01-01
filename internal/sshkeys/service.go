@@ -119,6 +119,21 @@ func (s Service) effective(ctx context.Context) (settings, int, error) {
 	return parseSettings(data), port, nil
 }
 
+// Ports are all ports in the settings of the service.
+func (s Service) Ports(ctx context.Context) ([]int, error) {
+	data, err := s.Ask(ctx, "-T")
+	if err != nil {
+		return nil, err
+	}
+	var out []int
+	for _, v := range parseSettings(data)["port"] {
+		if port, e := strconv.Atoi(v); e == nil && port > 0 && port <= 65535 {
+			out = append(out, port)
+		}
+	}
+	return out, nil
+}
+
 // Files returns the files in which the service looks for the keys of root, or
 // a refusal if a new key could not work or not safely.
 func (s Service) Files(ctx context.Context) ([]string, error) {

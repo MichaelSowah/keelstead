@@ -2,6 +2,7 @@
 // packages. A token lives only as long as the request that saves it.
 import { reactive, watch } from 'vue'
 import { request } from '../api'
+import { may } from '../rights'
 import { accessRows } from '../files'
 import { filesStep, upgradeNote } from '../siteMessages'
 import { secretDialog } from './secrets.js'
@@ -48,6 +49,7 @@ export function siteProjects({ s, c, go }) {
   watch(() => !s.login && s.area === 'server' && s.page === 'Settings' && s.tab === 'Integrations', (on) => { if (on) void load() }, { immediate: true })
 
   async function load() {
+    if (!may('server.manage')) return
     reading?.abort()
     const flight = reading = new AbortController()
     p.loading = !p.github.length && !p.composer.length

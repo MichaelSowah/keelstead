@@ -68,7 +68,7 @@ func TestSFTPNow(t *testing.T) {
 	}
 	f.err = errors.New("private text")
 	l.check(r, "unavailable")
-	events, err := l.queue.store.auditEvents(t.Context(), everything, 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 100)
 	must(t, err)
 	named := 0
 	for _, e := range events {

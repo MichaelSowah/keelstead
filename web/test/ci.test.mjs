@@ -41,8 +41,8 @@ test('the page of CI is checked, and a command for root can hold nothing else', 
 })
 test('the log knows every event of CI, its fingerprint and who did it', () => {
   const event = { time: '2026-12-28T10:00:00Z', event: 'ci.key_add', actor: 'operator', target: site, revision: 0, job: '', outcome: 'accepted', count: 0, fingerprint: print }
-  assert(validAudit({ items: [event, { ...event, event: 'ci-allow.accepted', job }, { ...event, event: 'update.transition', actor: 'ci', fingerprint: undefined }] }))
-  assert(!validAudit({ items: [{ ...event, fingerprint: 'x' }] }))
+  assert(validAudit({ people: [], items: [event, { ...event, event: 'ci-allow.accepted', job }, { ...event, event: 'update.transition', actor: 'ci', fingerprint: undefined }] }))
+  assert(!validAudit({ people: [], items: [{ ...event, fingerprint: 'x' }] }))
   for (const e of ['ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'ci-allow.accepted', 'ci-commands-on.transition']) {
     assert(auditEvents.includes(e), e)
     assert.match(auditAction({ event: e, outcome: 'accepted' }), /^[A-Z].*(CI|key|data commands)/, e)

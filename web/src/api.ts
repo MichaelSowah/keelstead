@@ -1,5 +1,7 @@
 import { rootCommand, validCode, validRefusal, type Code, type FileRefusal } from './files.ts'
 import { validPush, type CiPush } from './ci.ts'
+import { validPerson, type Account, type PersonRef } from './accounts.ts'
+import { may, readRight } from './rights.ts'
 import { validPhp, type PhpModel } from './phpSettings.ts'
 import { validFolder, validServed, validSiteFolder, type ServedFiles, type SiteFolder } from './folders.ts'
 export interface Session {
@@ -9,6 +11,11 @@ export interface Session {
   // Signing in and some changes also ask for a code.
   twoFactor?: boolean
   warning?: CodeWarning
+  // Without an account there is only the page for the first one.
+  setup?: boolean
+  // Signing in needs an email. The one account from before v0.8.1 has none yet.
+  emailLogin?: boolean
+  account?: Account
 }
 // Wrong codes that were entered together with the right password.
 export interface CodeWarning { code: 'wrong_codes'; count: number; lastAt: string }
@@ -83,13 +90,14 @@ export interface Worker { group: string; running: number; desired: number; drain
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0
 export const validWorker = (w: Worker) => typeof w.group === 'string' && /^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$/.test(w.group) &&
   count(w.running) && count(w.desired) && count(w.drainSeconds)
-// One published revision of a site, newest first. No image or actor.
+// One published revision of a site, newest first. No image.
 export interface Release {
   revision: number
   publishedAt: string
   action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'runtime' | 'other'
   visibility: 'public' | 'local'
-  source: 'ci' | 'operator' | 'keelstead'
+  source: 'ci' | 'operator' | 'keelstead' | 'terminal'
+  person?: PersonRef
   live: boolean
   folder: string
   // The operator's name for this version, or ''.
@@ -101,7 +109,7 @@ export interface Release {
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
-  ['public', 'local'].includes(r.visibility) && ['ci', 'operator', 'keelstead'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator', 'keelstead', 'terminal'].includes(r.source) && (r.person === undefined || validPerson(r.person)) && typeof r.live === 'boolean' && validFolder(r.folder) &&
   typeof r.label === 'string' && [...r.label].length <= 128 && (r.code === undefined || validCode(r.code)) && ['undefined', 'boolean'].includes(typeof r.kept)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
@@ -234,7 +242,9 @@ export const validServerSettings = (x: ServerSettings) => !!x && typeof x.versio
   [undefined, 'amd64', 'arm64'].includes(x.arch)
 // The newest audit events: fixed codes, times and IDs only.
 export interface AuditEvent {
-  time: string; event: string; actor: 'operator' | 'server' | 'anonymous' | 'ci'; target: string
+  time: string; event: string; actor: 'operator' | 'server' | 'keelstead' | 'anonymous' | 'ci'; target: string
+  // Who did it, and whose account it is about.
+  person?: PersonRef; about?: PersonRef
   revision: number; job: string; outcome: string; count: number
   // The key of CI that this is about.
   fingerprint?: string
@@ -243,7 +253,8 @@ export interface AuditEvent {
   // The SFTP account.
   account?: string
 }
-export interface AuditList { items: AuditEvent[] }
+// People are all who can be chosen in the filter.
+export interface AuditList { items: AuditEvent[]; people: PersonRef[] }
 export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on', 'overlap-save', 'wordpress-password', 'wordpress-updates']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
@@ -279,12 +290,15 @@ export function filePath(action: string, id: string, piece = 0) {
   return fileRequests[action](id, piece)
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
+const toolEvents = ['firewall.on', 'firewall.off', 'firewall.add', 'firewall.edit', 'firewall.remove', 'firewall.keep', 'firewall.undo', 'service.agent', 'service.api', 'service.sftp']
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', 'messages.email_saved', 'messages.email_removed', 'messages.slack_connected', 'messages.slack_removed', 'alerts.save', 'alerts.remove', 'alerts.events', 'site.check', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
-  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
-export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', 'messages.email_saved', 'messages.email_removed', 'messages.slack_connected', 'messages.slack_removed', 'alerts.save', 'alerts.remove', 'alerts.events', 'site.check', ...toolEvents, ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+  'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'operator.setup_code', 'account.first', 'account.add', 'account.edit', 'account.role',
+  'account.sites', 'account.enable', 'account.disable', 'account.password', 'account.remove', 'account.notify', 'sessions.end', 'denial']
+export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 && Array.isArray(x.people) && x.people.every(validPerson) &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
-    auditEvents.includes(e.event) && ['operator', 'server', 'anonymous', 'ci'].includes(e.actor) &&
+    auditEvents.includes(e.event) && ['operator', 'server', 'keelstead', 'anonymous', 'ci'].includes(e.actor) &&
+    (e.person === undefined || validPerson(e.person)) && (e.about === undefined || validPerson(e.about)) &&
     (e.backup === undefined || validID(e.backup)) && (e.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(e.fingerprint)) &&
     (e.account === undefined || /^[a-z][a-z0-9_-]{0,31}$/.test(e.account)) && (e.target === '' || validID(e.target)) && (e.job === '' || validID(e.job)) &&
     Number.isSafeInteger(e.revision) && e.revision >= 0 && typeof e.outcome === 'string' && /^[a-z_]{1,32}$/.test(e.outcome) &&
@@ -303,10 +317,10 @@ export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x
 // The data disk by category; null where a category was not measured in time.
 export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'mysql' | 'other'
 export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
-// MySQL has its own part once it is installed.
+// MySQL has its own part once it is installed, and file transfer once it is used.
 const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'mysql', 'other']
 const optional = <T extends { name: string }>(names: string[], items: T[]) => {
-  const expected = names.filter((name) => name !== 'mysql' || items.some((item) => item?.name === 'mysql'))
+  const expected = names.filter((name) => !['mysql', 'sftp'].includes(name) || items.some((item) => item?.name === name))
   return items.length === expected.length && items.every((item, i) => !!item && item.name === expected[i])
 }
 export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.totalBytes) && x.totalBytes > 0 &&
@@ -418,7 +432,7 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
   ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
   reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
 // The services Keelstead installs and the runtimes its sites use.
-export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'network'
+export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'sftp' | 'network'
 export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
 export interface RuntimeUse { runtime: 'php' | 'go' | 'node' | 'python'; version: string; sites: number; template: boolean }
 // A server that a new database can be on. Name is what a form sends.
@@ -431,16 +445,22 @@ export interface DatabaseEngine {
   // What an administrator runs on the server to install it.
   command?: string
 }
-export interface ServiceList { services: Service[]; runtimes: RuntimeUse[]; databaseEngines: DatabaseEngine[] }
+export interface ServiceList { services: Service[]; runtimes: RuntimeUse[]; databaseEngines: DatabaseEngine[]
+  // The service that restarts now, why the last restart did not happen, and the jobs that end first.
+  restarting?: string
+  restartFailed?: string
+  running?: { operation: string; domain: string }[] }
 const engineNames = [['postgresql', 'postgresql-16'], ['mysql', 'mysql-8.0']]
 export const validEngines = (x: DatabaseEngine[]) => Array.isArray(x) && x.length === engineNames.length && x.every((e, i) => !!e &&
   e.name === engineNames[i][0] && e.engine === engineNames[i][1] && typeof e.available === 'boolean' &&
   (e.version === '' || typeof e.version === 'string' && shownVersion.test(e.version)) &&
   (e.available ? e.reason === undefined : ['not_installed', 'stopped'].includes(e.reason!)) &&
   (e.command === undefined || !e.available && typeof e.command === 'string' && /^keelstead [a-z ]{1,80}$/.test(e.command)))
-const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'mysql', 'docker', 'agent', 'api', 'network']
+const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'mysql', 'docker', 'agent', 'api', 'sftp', 'network']
 const shownVersion = /^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.]{1,20})?$/
 export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services) && Array.isArray(x.runtimes) &&
+  [x.restarting, x.restartFailed].every((v) => v === undefined || typeof v === 'string' && /^[a-z_]{1,32}$/.test(v)) &&
+  (x.running === undefined || Array.isArray(x.running) && x.running.every((j) => !!j && typeof j.operation === 'string' && typeof j.domain === 'string')) &&
   validEngines(x.databaseEngines) && optional(serviceNames, x.services) && x.services.every((v) =>
     (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
     (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
@@ -535,6 +555,8 @@ export interface JobSummary {
   siteActive: boolean
   revision: number
   source: string
+  // Who asked for it. CI, the terminal and Keelstead itself have none.
+  person?: PersonRef
   state: string
   resultCode: string
   acknowledged: boolean
@@ -553,7 +575,8 @@ export interface JobPage { total: number; items: JobSummary[]; nextCursor: strin
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]
 export const validSummary = (job: JobSummary) => validID(job.id) &&
-  (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '')
+  (job.siteActive ? validID(job.environmentId) && typeof job.domain === 'string' && !!job.domain : job.environmentId === '' && job.domain === '') &&
+  (job.person === undefined || validPerson(job.person))
 export interface Job extends JobSummary {
   canCancel?: boolean
   waitCode: string
@@ -615,7 +638,7 @@ export function refusalDetails(data: any): Details {
 }
 const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'pythonVersion', 'packageGroups', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
-  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
+  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home', 'email', 'timezone', 'role', 'sites', 'password', 'newPassword']
 
 export class Failure {
   constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}
@@ -623,7 +646,7 @@ export class Failure {
     switch (this.status) {
       case 400: return 'Invalid request. Check the address or reload this page.'
       case 401: return this.code === 'login' ? 'Sign-in failed. Check your password.' : 'Your session ended. Sign in again.'
-      case 403: return 'Request denied. Check the session and try again.'
+      case 403: return this.code === 'forbidden' || this.code === 'role' ? 'Your role cannot do this.' : 'Request denied. Check the session and try again.'
       case 404: return 'This item is unavailable or you do not have access.'
       case 409: return this.code === 'stale_revision' ? 'The site revision changed. Refresh the site overview.' : 'This request conflicts with an earlier one. Check the original job.'
       case 421: return 'Wrong management address. Check the hostname and SSH tunnel.'
@@ -647,13 +670,15 @@ type Mutation = { proof: string; action: { body: object; key?: string }; passwor
   | { proof: string; piece: Blob; password?: never; backup?: never }
   // The answer is a part of a file.
   | { proof: string; action: { body: object; key?: never }; bytes: true; password?: never; backup?: never }
-  | { proof: string; password?: string; code?: string; backup?: never }
+  | { proof: string; password?: string; email?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
 // The server waits 30 seconds for a piece of a ZIP. Its answer needs a moment.
 const pieceTime = 38000
 // Keep request bodies and server diagnostics out of errors.
 export async function request<T>(path: string, signal: AbortSignal, auth?: Mutation): Promise<T> {
+  // The server would refuse it too. Asking would only fill its list of refusals.
+  if (!auth && !may(readRight(path))) throw new Failure(403, 'role')
   // Firefox otherwise redacts Origin on POST under the document's no-referrer
   // policy. Send only the origin to this same-origin, non-redirecting endpoint.
   const action = auth && 'action' in auth ? auth.action : undefined
@@ -667,9 +692,9 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(action?.key ? { 'Idempotency-Key': action.key } : {}),
       ...(auth.password !== undefined || auth.backup || action ? { 'Content-Type': 'application/json' } : {}),
       ...(piece ? { 'Content-Type': 'application/octet-stream' } : {}) } : {},
-    body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
+    body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('email' in auth && auth.email ? { email: auth.email } : {}), ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
-  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
+  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || /^(account|team)\//.test(path) || path === 'server/services/restart' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   if (auth && 'bytes' in auth && response.ok) {
     if (!response.headers.get('Content-Type')?.startsWith('application/octet-stream')) throw new Failure()
     return await response.arrayBuffer() as T

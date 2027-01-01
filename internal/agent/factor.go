@@ -208,7 +208,7 @@ func (a *authenticator) signedIn(ctx context.Context, r management.Request) (man
 // liveSession checks inside the transaction that the session did not end while
 // the password was hashed. It returns when the session began.
 func liveSession(ctx context.Context, tx *sql.Tx, d [32]byte, now time.Time) (issued int64, err error) {
-	err = tx.QueryRowContext(ctx, "SELECT issued FROM sessions WHERE digest=? AND issued>? AND seen>?", d[:], now.Add(-maxLife).Unix(), now.Add(-idleLife).Unix()).Scan(&issued)
+	err = tx.QueryRowContext(ctx, "SELECT issued FROM sessions WHERE digest=? AND "+goesOn, d[:], now.Unix(), now.Unix()).Scan(&issued)
 	return
 }
 

@@ -69,7 +69,7 @@ func (q *Queue) resumeTransfer() (bool, error) {
 func (q *Queue) dataCandidate(ctx context.Context, state blockers, lane string) (Job, Request, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if q.stopping || q.paused || q.reason != "" {
+	if q.halted() || q.reason != "" {
 		return Job{}, Request{}, sql.ErrNoRows
 	}
 	var id string
@@ -127,7 +127,7 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 	claim := func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if claimed || q.paused || q.stopping || q.reason != "" || wait.Err() != nil {
+		if claimed || q.halted() || q.reason != "" || wait.Err() != nil {
 			return false
 		}
 		// Recheck holds that a different lane may have created during
@@ -191,7 +191,7 @@ func (q *Queue) runLane(ctx context.Context, lane string) (bool, error) {
 		return false, claimErr
 	}
 	if !claimed {
-		if claimErr != nil || wait.Err() != nil || result.State == "waiting" || result.State == Blocked || q.paused || q.stopping || q.reason != "" {
+		if claimErr != nil || wait.Err() != nil || result.State == "waiting" || result.State == Blocked || q.halted() || q.reason != "" {
 			return false, nil
 		}
 		if result.State != Failed {

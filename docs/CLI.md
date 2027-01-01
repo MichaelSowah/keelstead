@@ -10,7 +10,8 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 
 | Local root command | Effect |
 |---|---|
-| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. |
+| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. From v0.8.1 you can also [create it in the browser](SECURITY.md#the-first-account). |
+| `keelstead operator setup-code` | **New in v0.8.1.** Print a new setup code for the first account and end the previous one. It works only while there is no account. |
 | `keelstead operator create EMAIL` | **New in v0.8.1.** Add one more account. It asks for the name, the [role](SECURITY.md#accounts-and-roles), whether the person gets all sites, and the password twice. Single sites are chosen in the dashboard. The first account needs a name and an email before this works. |
 | `keelstead operator list` | **New in v0.8.1.** List every account with its role, number of sites, status and two-factor login. |
 | `keelstead operator reset` | Replace the password and revoke all sessions of this account, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
@@ -18,13 +19,15 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | `keelstead operator revoke` | Revoke all sessions of this account and retain the current password. |
 | `… reset EMAIL`, `… revoke EMAIL`, `… two-factor --remove EMAIL` | **New in v0.8.1.** The same for the account with this email. With only one account the email can be left out. With several it is needed. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. From v0.8.1 it also works without an account. It then prints a setup code for the browser. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
 A successful change normally reloads Caddy once. Repeating the same setting requires no reload. An interrupted toggle returns to off on the next inventory write. `GET /api/v1/` returns `{"status":"inert"}`. The [session API](milestones/v0.3.4-step-b.md#session-contract) supports login and logout without a dashboard. [Environment and job reads](milestones/v0.3.4-step-c.md) require an operator session. CLI job IDs remain private. The [backup API](milestones/v0.3.4-step-d.md) queues one environment at its expected revision. Root revocation, reset and disable cancel unstarted API backups. Logout leaves them queued.
 
 Use 15 or more characters, up to 1,024 UTF-8 bytes. Use an interactive root terminal for create and reset. Keep the password out of flags, environment variables and shell history. First start the matching agent once to upgrade the queue. Leave `keelstead-password.socket` running for offline reset. To recover from a suspected compromise, disable management, revoke sessions, reset the password, inspect queued work, and export audit history before replacing the service and restoring access.
+
+The **firewall** and the **restart** of Keelstead's own services are in the dashboard only. In the terminal use `ufw` and `systemctl` as usual: the dashboard shows [rules from the terminal](SECURITY.md#the-firewall-of-the-server) too. `keelstead-agent firewall-undo` is the work of `keelstead-firewall-undo.service`. It takes back a change that nobody confirmed in time, and does nothing otherwise. **New in v0.8.1.**
 
 ## Local job controls
 

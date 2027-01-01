@@ -118,7 +118,7 @@ func (x *credentialLab) noToken(shown ...any) {
 	var audit bytes.Buffer
 	must(x.t, x.s.denied.flush(x.s.db))
 	must(x.t, x.admin.Export(x.t.Context(), &audit))
-	events, err := x.s.auditEvents(x.t.Context(), everything, auditPage)
+	events, err := x.s.auditEvents(x.t.Context(), everything, auditFilter{}, auditPage)
 	must(x.t, err)
 	data, err := json.Marshal(append(shown, events))
 	must(x.t, err)

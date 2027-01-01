@@ -19,6 +19,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/sftp"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -41,6 +42,9 @@ var serviceUnits = []watchedUnit{
 	{"api", "keelstead-api.service", []string{"/usr/local/bin/keelstead-api", "version"}, regexp.MustCompile(`^keelstead-api v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?) `)},
 	{"network", "keelstead-network.service", nil, nil},
 }
+
+// The second SSH service is there once somebody uses file transfer.
+var transferService = watchedUnit{"sftp", sftp.Unit, nil, nil}
 
 var shownVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,2}(-[0-9A-Za-z.]{1,20})?$`)
 
@@ -78,6 +82,9 @@ func (m SiteManager) ManagementServices(ctx context.Context) (out management.Ser
 	serviceUnits := serviceUnits
 	if mysqlInstalled() {
 		serviceUnits = slices.Insert(slices.Clone(serviceUnits), 2, mysqlService)
+	}
+	if m.transferUsed(ctx) {
+		serviceUnits = slices.Insert(slices.Clone(serviceUnits), len(serviceUnits)-1, transferService)
 	}
 	out.Services = make([]management.Service, len(serviceUnits))
 	units := make([]string, len(serviceUnits))

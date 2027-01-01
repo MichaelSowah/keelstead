@@ -28,6 +28,7 @@ var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator list
+  keelstead operator setup-code
   keelstead operator create|reset|revoke [EMAIL]
   keelstead operator two-factor --remove [EMAIL]
   keelstead audit export [--purge]
@@ -409,7 +410,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrFilesWarning), errors.Is(c.Err, host.ErrSFTPWarning), errors.Is(c.Err, host.ErrPackageWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
+			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrFilesWarning), errors.Is(c.Err, host.ErrSFTPWarning), errors.Is(c.Err, host.ErrFirewallWarning), errors.Is(c.Err, host.ErrPackageWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

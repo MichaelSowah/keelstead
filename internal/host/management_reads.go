@@ -515,6 +515,7 @@ func release(r inventory.Release, live int64) management.Release {
 		Live:        r.Revision == live,
 		Folder:      r.Folder,
 		Label:       r.Label,
+		Request:     r.Request,
 	}
 	if v.Action == "" {
 		v.Action = "other"

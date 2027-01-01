@@ -27,7 +27,7 @@ const reachable = computed(() => props.kind !== 'Job' ? pages.value : props.numb
         <USelect :model-value="size" :items="[25, 50, 100]" :aria-label="kind + 's per page'"
           :disabled="disabled" variant="none" size="sm" class="sizeSelect"
           :content="{ side: 'top', align: 'end' }" :ui="{ content: 'ksChoices' }"
-          @update:model-value="value => emit('resize', value)" />
+          @update:model-value="(value: number) => emit('resize', value)" />
       </span>
       <UPagination :aria-label="kind + ' pages'" :page="number" :total="reachable" :items-per-page="1"
         :sibling-count="1" :show-edges="false" :disabled="disabled" color="neutral" variant="ghost"

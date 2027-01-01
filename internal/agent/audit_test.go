@@ -130,7 +130,7 @@ func TestAuditDeletedBackup(t *testing.T) {
 	admin := &Admin{q.store.db}
 	target, gone := uuid.NewString(), uuid.NewString()
 	must(t, admin.Event(ctx, management.BackupDeleted, target, gone))
-	list, err := q.store.auditEvents(ctx, everything, auditPage)
+	list, err := q.store.auditEvents(ctx, everything, auditFilter{}, auditPage)
 	must(t, err)
 	if len(list) != 1 || list[0].Backup != gone || list[0].Target != target || list[0].Job != "" || list[0].Outcome != "success" {
 		t.Errorf("%+v", list)

@@ -647,7 +647,7 @@ func TestTwoFactorSecretsStayInside(t *testing.T) {
 	if out.Len() == 0 || strings.Contains(out.String(), key) || strings.Contains(out.String(), string(l.code(0))) {
 		t.Fatal(out.String())
 	}
-	events, err := l.s.auditEvents(t.Context(), everything, auditPage)
+	events, err := l.s.auditEvents(t.Context(), everything, auditFilter{}, auditPage)
 	must(t, err)
 	if !slices.ContainsFunc(events, func(e management.AuditEvent) bool { return e.Event == "two_factor.on" }) {
 		t.Fatal("the audit page hides it")

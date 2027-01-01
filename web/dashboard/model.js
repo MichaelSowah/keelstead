@@ -88,7 +88,7 @@ export function createModel(source) {
   const auditFilter=reactive({person:'',site:''})
   const auditRows=computed(()=>s.activity.filter(entry=>!s.rights || s.rights.server || s.rights.audit&&active.value.some(site=>site.name===entry.target||site.stage?.name===entry.target)))
   const who=entry=>actorLabel(entry,s.roles)
-  const auditPeople=computed(()=>[...new Set(auditRows.value.map(who))])
+  const auditPeople=computed(()=>s.auditPeople || [...new Set(auditRows.value.map(who))])
   const auditSites=computed(()=>[...new Set(active.value.flatMap(a=>[a.name,...(a.stage?[a.stage.name]:[])]))])
   const filteredAudit=computed(()=>auditRows.value.filter(x=>(!auditFilter.person||who(x)===auditFilter.person)&&(!auditFilter.site||x.target===auditFilter.site)))
   const curr = computed(() => active.value.find((a) => a.id === s.sid))
@@ -1050,7 +1050,7 @@ export function createModel(source) {
 
 
   function notConnected() {}
-  const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
+  const ctx = { act, active, add, auditFilter, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
   const { activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x

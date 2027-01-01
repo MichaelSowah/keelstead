@@ -67,7 +67,7 @@ func (a *authenticator) cancelJob(ctx context.Context, r management.Request) (ma
 		// Not with ctx, which can end after the change is saved. The rest of
 		// the withdrawal would then be missing.
 		changed, e := changed(q.store.db.Exec(`UPDATE requests SET state='cancelled',step='done',result='cancelled before execution',finished=?,payload=NULL
- WHERE id=? AND actor=? AND EXISTS(SELECT 1 FROM sessions WHERE digest=? AND issued>? AND seen>?) AND `+withdrawable, now(), j.ID, actor, d[:], t-int64(maxLife.Seconds()), t-int64(idleLife.Seconds())))
+ WHERE id=? AND actor=? AND EXISTS(SELECT 1 FROM sessions WHERE digest=? AND `+goesOn+`) AND `+withdrawable, now(), j.ID, actor, d[:], t, t))
 		if e != nil {
 			return e
 		}

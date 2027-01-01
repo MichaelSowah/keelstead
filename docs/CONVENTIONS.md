@@ -74,6 +74,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Settings of the SFTP service | `/etc/keelstead-sftp/` | Its own identity `host_key`, one file for the key of each active account in `keys/`, and the empty home of their users. Keelstead writes it, for `keelstead-sftp.service`. In no backup. From v0.4.7 |
 | What SFTP accounts see | `/run/keelstead-sftp/USERNAME/` | The folders of the site, shown with the number of the account. Gone after a restart of the server, until the agent runs. From v0.4.7 |
 | Users of SFTP accounts | `/etc/passwd`, `/etc/group` | Numbers 70000 to 79999, with the comment `Keelstead SFTP of site ID`. From v0.4.7 |
+| Firewall change that waits | `/var/lib/keelstead/firewall/` | What `keelstead-firewall-undo.service` takes back after two minutes. In no backup. From v0.8.1 |
 | Trash of a site | `/srv/keelstead/sites/APPLICATION_ID/ID/trash/` | Beside its uploads, only for root. In no backup. From v0.4.7 |
 | Management HTTP socket | `/run/keelstead-http/api.sock` | v0.3.4 Step A, Caddy to API |
 | Restricted agent socket | `/run/keelstead-control/api.sock` | v0.3.4 Step A, API to agent |

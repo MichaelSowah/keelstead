@@ -67,6 +67,7 @@ func Doctor() []Check {
 		checks = append(checks, Sites().archiveHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", archive.Unit))...)
 		checks = append(checks, Sites().filesHealth(probe("/usr/bin/systemctl", "is-active", "--quiet", sitefiles.Unit))...)
 		checks = append(checks, Sites().sftpHealth()...)
+		checks = append(checks, firewallHealth(probe("/usr/bin/systemctl", "cat", "keelstead-firewall-undo.service", "keelstead-firewall-undo.timer")))
 	}
 	checks = append(checks, Services()...)
 	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(), uvHealth(pythonProgramPath), wordpressHealth(wordpressProgramPath),

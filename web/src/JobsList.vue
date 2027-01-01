@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
 import { jobViews, type JobPage, type JobSummary, type JobView } from './api'
 import ListPager from './ListPager.vue'
-import { age, jobName, jobTarget, sourceName, statusKind, statusLabel, utc, viewNames } from './presentation'
+import { age, jobActor, jobName, jobTarget, statusKind, statusLabel, utc, viewNames } from './presentation'
 
 const props = defineProps<{ jobs: JobPage; number: number; size: number; view: JobView; disabled: boolean; now: number; embedded?: boolean }>()
 const emit = defineEmits<{ view: [view: JobView]; go: [page: number, size?: number]; details: [job: JobSummary] }>()
@@ -23,7 +23,7 @@ const columns: TableColumn<JobSummary>[] = [
 ]
 const shown = computed(() => {
   const term = search.value.trim().toLowerCase()
-  return term ? props.jobs.items.filter(item => [jobName(item), jobTarget(item), sourceName(item.source), item.id, statusLabel(item.state)]
+  return term ? props.jobs.items.filter(item => [jobName(item), jobTarget(item), jobActor(item), item.id, statusLabel(item.state)]
     .join(' ').toLowerCase().includes(term)) : props.jobs.items
 })
 const emptyText = computed(() => search.value && props.jobs.items.length ? 'No jobs on this page match your search.'
@@ -45,7 +45,7 @@ const emptyText = computed(() => search.value && props.jobs.items.length ? 'No j
     <UTable class="jobs" :data="shown" :columns="columns" :empty="emptyText">
       <template #operation-cell="{ row: { original: item } }">
         <span><strong><slot name="operation" :job="item">{{ jobName(item) }}</slot></strong>
-          <small>#{{ item.id.slice(0, 8) }} · {{ sourceName(item.source) }}<template v-if="item.revision"> · r{{ item.revision }}</template></small></span>
+          <small>#{{ item.id.slice(0, 8) }} · {{ jobActor(item) }}<template v-if="item.revision"> · r{{ item.revision }}</template></small></span>
       </template>
       <template #target-cell="{ row: { original: item } }"><span :class="{ faint: !item.siteActive }">{{ jobTarget(item) }}</span></template>
       <template #requested-cell="{ row: { original: item } }">

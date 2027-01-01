@@ -90,14 +90,15 @@ func OpenAdmin(path string) (*Admin, error) {
 }
 func (a *Admin) Close() error { return a.db.Close() }
 
-var errFirst = errors.New("run keelstead operator create first")
+// ErrNoAccount says that the dashboard waits for its first account.
+var ErrNoAccount = errors.New("there is no account yet: run keelstead operator setup-code")
 
 // Ready reports an error as long as nobody could sign in.
 func (a *Admin) Ready(ctx context.Context) error {
 	var any bool
 	err := a.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts)").Scan(&any)
 	if err == nil && !any {
-		err = errFirst
+		err = ErrNoAccount
 	}
 	return err
 }
@@ -122,7 +123,7 @@ func (a *Admin) begin(ctx context.Context, email string) (*sql.Tx, string, error
 		}
 		switch {
 		case count == 0:
-			return "", errFirst
+			return "", ErrNoAccount
 		case email == "" && count > 1:
 			return "", errors.New("there is more than one account: add the email, see keelstead operator list")
 		case email == "":
@@ -174,6 +175,10 @@ func (a *Admin) password(ctx context.Context, reset bool, password []byte, hash 
 	}
 	if !first {
 		return errors.New("there is an account already: reset its password, or add another one with keelstead operator create EMAIL")
+	}
+	// The page for the first account is no longer needed.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM setup_code"); err != nil {
+		return err
 	}
 	if err = accountEvent(ctx, tx, localActor, "operator.create", id, "success"); err != nil {
 		return err
@@ -262,7 +267,7 @@ func (a *Admin) Control(ctx context.Context, action string) error {
 	if _, err = tx.ExecContext(ctx, "UPDATE access SET enabled=?", on); err != nil {
 		return err
 	}
-	for _, step := range []string{"UPDATE accounts SET generation=generation+1", "DELETE FROM sessions", "DELETE FROM finishing"} {
+	for _, step := range []string{"UPDATE accounts SET generation=generation+1", "DELETE FROM sessions", "DELETE FROM finishing", "DELETE FROM setup_code"} {
 		if _, err = tx.ExecContext(ctx, step); err != nil {
 			return err
 		}

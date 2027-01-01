@@ -38,6 +38,17 @@ func main() {
 		return
 	}
 
+	// A unit of its own runs this, so that it also works without the agent.
+	if len(os.Args) == 2 && os.Args[1] == "firewall-undo" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+		defer stop()
+		if err := host.UndoFirewall(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println("keelstead-agent", agent.Version)
 		return

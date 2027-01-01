@@ -61,9 +61,9 @@ func stamp(v string) string {
 
 // summary projects a queue row onto fixed codes. The environment and domain
 // are disclosed only after the inventory confirms the site is still active.
-func (h historyRow) summary(active bool) management.JobSummary {
+func (h historyRow) summary(active bool, who people) management.JobSummary {
 	s := management.JobSummary{ID: h.id, Operation: "other", Scope: "site", Revision: h.revision,
-		Source: "dashboard", Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
+		Source: "dashboard", Person: who.ref(h.actor), Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
 		StartedAt: stamp(h.started), FinishedAt: stamp(h.finished)}
 	switch h.operation {
 	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard", FollowAddress:
@@ -180,7 +180,7 @@ func (q *Queue) jobHistory(ctx context.Context, reader managementReader, v visit
 	if err != nil {
 		return nil, err
 	}
-	if page.Items, err = projectJobs(ctx, reader, picked); err != nil {
+	if page.Items, err = q.projectJobs(ctx, reader, picked); err != nil {
 		return nil, err
 	}
 	if backup.ValidID(last) {
@@ -208,11 +208,11 @@ func (q *Queue) siteActivity(ctx context.Context, reader managementReader, envir
 		return nil, err
 	}
 	page := &management.JobPage{Total: len(picked)}
-	page.Items, err = projectJobs(ctx, reader, picked)
+	page.Items, err = q.projectJobs(ctx, reader, picked)
 	return page, err
 }
 
-func projectJobs(ctx context.Context, reader managementReader, picked []historyRow) ([]management.JobSummary, error) {
+func (q *Queue) projectJobs(ctx context.Context, reader managementReader, picked []historyRow) ([]management.JobSummary, error) {
 	batch, ok := reader.(siteBatchReader)
 	if !ok {
 		return nil, errors.New("inventory unavailable")
@@ -237,9 +237,13 @@ func projectJobs(ctx context.Context, reader managementReader, picked []historyR
 			active[index[i]] = ok
 		}
 	}
+	who, err := q.store.people(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]management.JobSummary, 0, len(picked))
 	for i, h := range picked {
-		items = append(items, h.summary(active[i]))
+		items = append(items, h.summary(active[i], who))
 	}
 	return items, nil
 }
