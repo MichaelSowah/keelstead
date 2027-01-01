@@ -39,7 +39,7 @@ module.exports = async ({p,base,check,asks,click,wait,details,dialog,squash,tran
   await dialog().getByText(/90 days of audit events/).waitFor()
   await dialog().locator('input[type=password]').waitFor()
   await check('server-audit')
-  await dialog().getByLabel('Operator password').fill('fixture long password')
+  await dialog().getByLabel('Your password').fill('fixture long password')
   const [download] = await Promise.all([
     p.waitForEvent('download'),
     dialog().getByRole('button',{name:'Download JSONL',exact:true}).click()

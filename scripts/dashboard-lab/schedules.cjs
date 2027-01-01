@@ -16,7 +16,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
     await form().getByLabel(label,{exact:true}).click()
     await p.getByRole('option',{name,exact:true}).click()
   }
-  const password = () => form().getByLabel('Operator password')
+  const password = () => form().getByLabel('Your password')
   const save = async () => { await button('Save changes').click(); await says('Schedule saved.') }
   const stats = async () => squash(await panel().innerText())
 
@@ -86,7 +86,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   assert.match(await stats(),/30 days · Disabled/)
   await button('Remove').click()
   await dialog().getByText(/Existing backups stay/).waitFor()
-  await dialog().getByLabel('Operator password').fill(words)
+  await dialog().getByLabel('Your password').fill(words)
   await check('schedule-remove')
   await button('Remove',dialog()).click()
   await dialog().getByText('Schedule removed.').waitFor({timeout:15000})
@@ -126,14 +126,14 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await check('server-schedule')
   await button('Edit',whole).click()
   await whole.getByLabel('Retention').selectOption('14')
-  await whole.getByLabel('Operator password').fill(words)
+  await whole.getByLabel('Your password').fill(words)
   await button('Save changes',whole).click()
   await says('Schedule saved.',whole)
   await says('Daily · 02:15 UTC · 02:15 your time · Off-site · 14 days · Enabled',whole)
   assert.equal(sent('host-schedule'),1)
   await button('Edit',whole).click()
   await whole.getByLabel('Retention').selectOption('0')
-  assert.equal(await whole.getByLabel('Operator password').count(),0)
+  assert.equal(await whole.getByLabel('Your password').count(),0)
   await button('Save changes',whole).click()
   await says('Daily · 02:15 UTC · 02:15 your time · Off-site · Manual · Enabled',whole)
 }

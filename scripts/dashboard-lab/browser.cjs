@@ -183,7 +183,7 @@ async function run(engine) {
   const asks = async (domain, secret, form = dialog()) => {
     await dialog().getByRole('button',{name:'Checking…',exact:true}).waitFor({state:'detached'})
     const name = form.getByLabel(/Type .* to confirm/)
-    const pass = form.getByLabel('Operator password')
+    const pass = form.getByLabel('Your password')
     assert.deepEqual([await name.count(),await pass.count()],[domain ? 1 : 0,secret ? 1 : 0])
     if (domain) await name.fill(domain)
     if (secret) await pass.fill('fixture long password')
@@ -1260,7 +1260,7 @@ async function run(engine) {
     await check('repository-locked')
     await dialog().getByLabel('Image repository').fill(repo)
     await actionButton('Review').click()
-    const reenter=dialog().getByLabel('Operator password')
+    const reenter=dialog().getByLabel('Your password')
     await actionButton('Approve repository').waitFor()
     await asks('',false)
     await p.setViewportSize({width:390,height:844})

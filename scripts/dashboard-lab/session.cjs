@@ -165,10 +165,10 @@ module.exports = async function session({ctx,base,site,report}) {
 }
 module.exports.centered = centered
 
-// After a wrong password the server names a wait, which grows with each one. The
-// long one for wrong codes does not hold for a password alone.
+// After a wrong password the server names a wait of up to 30 seconds. Longer ones
+// are about something else, such as wrong codes or the next manual backup.
 let until = 0
-module.exports.wait = ({code,retryAfterSeconds}) => { if (retryAfterSeconds && code !== 'code_throttled') until = Math.max(until,Date.now()+retryAfterSeconds*1000) }
+module.exports.wait = ({retryAfterSeconds}) => { if (retryAfterSeconds <= 30) until = Math.max(until,Date.now()+retryAfterSeconds*1000) }
 module.exports.rest = async () => {
   const pause = ms => new Promise(done => setTimeout(done,ms))
   await pause(200) // The answer reaches this listener after the page.

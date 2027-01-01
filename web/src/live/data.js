@@ -43,7 +43,7 @@ export function siteData({ s, c, curr, act }) {
     Object.assign(flow, { variable: null, database: null, password: '', retry: false, changes: {}, engines: null })
   }, { flush: 'sync' })
 
-  const reason = (e) => e.code === 'review_required' ? 'Enter your operator password.'
+  const reason = (e) => e.code === 'review_required' ? 'Enter your password.'
     : errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + (e.delay === 1 ? ' second' : ' seconds') + ' before trying again.' : e.message)
   function untilSignOut() {
     const flight = new AbortController()

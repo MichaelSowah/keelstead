@@ -929,7 +929,7 @@ test('one changed rule sends the whole list and nothing of the other screen', as
   // The server knows more reasons than the form.
   api.plans['protection-save'] = () => ({ draftId: draft, requires: ['password'], loosens: ['Allow added: 10.0.0.1'] })
   await m.save({ type: 'IP address', match: '10.0.0.1', action: 'Deny' })
-  assert.deepEqual([[...m.asks], m.error], [['Allow added: 10.0.0.1'], 'This change needs the operator password. Try again.'])
+  assert.deepEqual([[...m.asks], m.error], [['Allow added: 10.0.0.1'], 'This change needs your password. Try again.'])
   for (const [code, text] of [['password_missing', /needs a password/], ['https_required', /Force HTTPS/], ['draft_expired', /expired/]]) {
     api.refuse['protection-save'] = new Failure(409, code)
     await m.save({ type: 'Bot', match: 'x', action: 'Deny' })

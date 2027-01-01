@@ -177,7 +177,7 @@ function passwordEvent(t){
   return e
 }
 
-test('Full copy uses the selected WordPress baseline and clears the operator password',async t=>{
+test('Full copy uses the selected WordPress baseline and clears the password',async t=>{
   const {default:staging}=await vite.ssrLoadModule('/dashboard/SiteStaging.vue')
   let sent
   const wordpress={fullCopy:request=>{sent=request}}

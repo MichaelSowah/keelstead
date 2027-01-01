@@ -110,7 +110,7 @@ module.exports = async function folders({p,base,report,check,sizes,confirmation,
   await save.click()
   await dialog().getByText('Prepare the active staged release again with another folder.').waitFor()
   assert.match(await facts(),/Environment Staging · r23 .*Folder Set by the image → web/)
-  assert.equal(await dialog().getByLabel('Operator password').count(),0)
+  assert.equal(await dialog().getByLabel('Your password').count(),0)
   assert.equal(await dialog().locator('.folderNote').count(),0)
   assert(await button('Staging · Change folder').isEnabled())
   await confirmation('folder-review','Staging · Change folder',false)

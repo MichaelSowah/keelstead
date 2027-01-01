@@ -45,7 +45,7 @@ export function schedules(s, site) {
       const wrong = password === 'wrong'
       pending(this, () => {
         if (wrong) {
-          this.error = 'Check your operator password.'
+          this.error = 'Check your password.'
           return
         }
         s.schedules = s.schedules.filter((x) => x.Scope !== this.scope)

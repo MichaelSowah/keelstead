@@ -65,6 +65,6 @@ export const errors = {
   upgrade_required: 'Upgrade the server’s inventory first. Refresh to see the command.',
   code_required: 'Enter the code from your authenticator too.',
   code_used: 'This code was already used. Wait for the next one.',
-  reauth_denied: 'Password incorrect. Enter your operator password again.',
+  reauth_denied: 'Password incorrect. Enter your password again.',
   reauth_required: 'Confirm your password again to continue.'
 }

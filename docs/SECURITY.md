@@ -163,7 +163,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 ### What the dashboard asks for
 
-**New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
+**New in v0.4.1.** The server decides which actions need your password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
 - **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
 - **The password and the domain** are needed to retire a site, approve the address of a proxy that was only registered or publish a private service.
@@ -218,7 +218,7 @@ The account from v0.7.1 signs in with its password as before. The dashboard then
 
 Each account has its own two-factor login. The commands below take the email of the account when there is more than one.
 
-**New in v0.4.3.** With two-factor login on, signing in needs the operator password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
+**New in v0.4.3.** With two-factor login on, signing in needs your password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
 
 - **Turning it on** needs the password, then one code from the app. Nothing is active before that code. The key is shown once, for ten minutes at most, and only to that session. Every other session ends. There are no printed recovery codes: the way back in is the terminal.
 - **The codes** follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), with a new one every 30 seconds. One step early or late is accepted.
@@ -529,7 +529,7 @@ Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives
 **New in v0.8.1.** A [destination](BACKUP-RECOVERY.md#destinations) has an access key or a password at another provider.
 
 - It is encrypted in the inventory with the key of the server, like other secrets. It is never in a log, a job, the activity list or an answer of the dashboard.
-- Adding, changing and removing need the operator password, and the code while two-factor login is on. Only an administrator can do it. The answer never says which of the two was wrong.
+- Adding, changing and removing need your password, and the code while two-factor login is on. Only an administrator can do it. The answer never says which of the two was wrong.
 - The saved access is used again only for the same type, endpoint or address, server, port and user. For anything else it must be entered again.
 - HTTPS is required and certificates are checked. Redirects are refused, so the access never goes to another host.
 - An administrator may choose an address in the own network, such as a NAS. Keelstead connects to it as root's agent. So whoever is an administrator can learn whether something answers at such an address.

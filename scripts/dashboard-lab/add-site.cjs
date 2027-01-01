@@ -97,7 +97,7 @@ module.exports = async function addSiteDraft(page, check) {
       const key = draft.getByPlaceholder('base64:…')
       assert.equal(await key.getAttribute('type'), 'password')
       await key.fill('invalid-secret')
-      await draft.getByLabel('Operator password').fill('never-sent')
+      await draft.getByLabel('Your password').fill('never-sent')
       await click('Create private preview')
       assert.match(await draft.getByRole('alert').innerText(), /original Laravel key/)
       assert(!(await draft.innerText()).includes('invalid-secret'))

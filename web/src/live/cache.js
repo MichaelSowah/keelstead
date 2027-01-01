@@ -28,7 +28,7 @@ export function siteCache({ s, c, change, use, read }) {
           selection: { cache: { state: m.state, engine, lifetime, excluded, ...(engine === 'Application' && { command: { text: command.text, limit: command.limit } }) } },
           failed: (code, text, e) => {
             if (code === 'review_required') m.asks = !!e.plan?.requires?.includes('password')
-            return m.asks ? 'The command is new or changed. Enter the operator password.' : text
+            return m.asks ? 'The command is new or changed. Enter your password.' : text
           }
         })
         if (ok !== undefined) await load(site, m)

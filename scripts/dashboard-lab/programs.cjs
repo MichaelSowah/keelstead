@@ -90,7 +90,7 @@ async function createPython(lab) {
   assert(await button('Create site and put it online', draft).isDisabled())
   await field('Start command').fill('gunicorn mysite.wsgi --workers 2')
   await p.getByPlaceholder('shop.example.com').fill('python.example.test')
-  const words1 = draft.getByLabel('Operator password')
+  const words1 = draft.getByLabel('Your password')
   if (await words1.count()) await words1.fill(words)
   await sizes('python-ready', async () => {})
   asked = request('/environments/setup/preview')
@@ -120,7 +120,7 @@ async function startCommand(lab, site, now, next, gone) {
   assert.equal(await command.inputValue(), now)
   if (gone.startsWith('gunicorn')) {
     await command.fill(gone)
-    await dialog.getByLabel('Operator password').fill(words)
+    await dialog.getByLabel('Your password').fill(words)
     await button('Deploy', dialog).click()
     await dialog.getByRole('alert').filter({ hasText: 'names a module' }).waitFor()
   } else {
@@ -129,7 +129,7 @@ async function startCommand(lab, site, now, next, gone) {
     assert(await button('Deploy', dialog).isDisabled())
   }
   await command.fill(next)
-  await dialog.getByLabel('Operator password').fill(words)
+  await dialog.getByLabel('Your password').fill(words)
   const asked = request('/files/check')
   await button('Deploy', dialog).click()
   assert.deepEqual(await asked, { source: 'online', startCommand: next })
@@ -227,7 +227,7 @@ async function createGo(lab) {
   await draft.getByText('Go 1.25 gets no more security fixes.').waitFor()
   await p.getByPlaceholder('shop.example.com').fill('go.example.test')
   await sizes('go-ready', async () => {})
-  assert.equal(await draft.getByLabel('Operator password').count(), 0)
+  assert.equal(await draft.getByLabel('Your password').count(), 0)
   // The check knew no command, so the same files are checked with it.
   if (await create.isDisabled()) { await press('Check again'); await checked() }
   asked = request('/environments/setup/preview')
@@ -248,7 +248,7 @@ async function updateGo(lab, site) {
   await update.getByText('Go 1.25.1 → 1.27.5').waitFor()
   await update.getByText('./bin/web --port 1 → ./api').waitFor()
   await sizes('go-update', async () => {})
-  await update.getByLabel('Operator password').fill(words)
+  await update.getByLabel('Your password').fill(words)
   const asked = request('/files/check')
   await button('Deploy', update).click()
   assert.equal((await asked).startCommand, './api')

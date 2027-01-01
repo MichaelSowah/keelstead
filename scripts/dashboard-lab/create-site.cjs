@@ -14,7 +14,7 @@ function tools({ p, base, report }) {
   const sent = () => report.writes.filter((path) => /setup|images/.test(path)).map((path) => path.replace(/[a-f0-9-]{36}/, 'ID').slice(8))
   const create = draft.getByRole('button', { name: 'Create site and put it online', exact: true })
   // Laravel's migration is a saved command, so the password approves it once.
-  const approve = () => field('Operator password').fill('fixture long password')
+  const approve = () => field('Your password').fill('fixture long password')
   const steps = async () => (await draft.locator('.flowSteps li').allInnerTexts()).map(squash)
   const form = async (domain, image) => {
     await p.goto(base + '/environments')
@@ -97,17 +97,17 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   assert.equal(await draft.getByText('MySQL', { exact: false }).count(), 0)
   await sizes('create-continue', async () => {})
   await field('MAIL_TOKEN').fill('typed-again')
-  await field('Operator password').fill('wrong password here')
+  await field('Your password').fill('wrong password here')
   await click('Continue')
   const alert = draft.locator('form').getByRole('alert')
   await alert.filter({ hasText: /password/i }).waitFor()
   assert(await alert.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight), 'the reason must be in view')
-  assert.equal(await field('Operator password').inputValue(), '')
+  assert.equal(await field('Your password').inputValue(), '')
   assert.equal(await field('MAIL_TOKEN').inputValue(), 'typed-again')
   // The server asks for a short wait after a wrong password.
   const done = p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 40000 })
   for (let left = 3; left && new URL(p.url()).hash; left--) {
-    await field('Operator password').fill('fixture long password')
+    await field('Your password').fill('fixture long password')
     await click('Continue')
     const wait = await alert.filter({ hasText: /wait \d+ seconds/ }).innerText({ timeout: 2500 }).catch(() => '')
     if (!wait) break
@@ -210,7 +210,7 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await create.click()
   await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
   await click('Continue')
-  await field('Operator password').waitFor()
+  await field('Your password').waitFor()
   await draft.getByText('MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.', { exact: true }).waitFor()
   await sizes('create-mysql-continue', async () => {})
 }

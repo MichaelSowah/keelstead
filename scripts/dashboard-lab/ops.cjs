@@ -8,7 +8,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   const began = report.writes.length
   const sent = verb => report.writes.slice(began).filter(path => path.endsWith('/'+verb)).length
   const secret = 'fixture long password'
-  const operator = scope => scope.getByLabel('Operator password').fill(secret)
+  const operator = scope => scope.getByLabel('Your password').fill(secret)
   const open = async (i,hash) => {
     await p.goto('about:blank')
     await p.goto(base+page(i)+hash)
@@ -86,7 +86,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   assert.equal(sent('domain-edit'),1)
   await button('Make main www.northline.app',domains).click()
   await dialog().getByText('APP_URL changes to https://www.northline.app.').waitFor()
-  await dialog().getByLabel('Operator password').waitFor()
+  await dialog().getByLabel('Your password').waitFor()
   await dialog().getByText('CI deployment keys belong to the old name and need to be made again.').waitFor()
   await sizes('ops-domain-main',async () => {})
   await operator(dialog())
@@ -324,7 +324,7 @@ module.exports = async function siteOps({p,base,site,report,check,sizes,dialog,s
   await p.unroute(own)
   await form()
   await p.getByText('Database · app').waitFor()
-  assert.equal(await p.getByLabel('Operator password').count(),0)
+  assert.equal(await p.getByLabel('Your password').count(),0)
   assert(await p.getByRole('checkbox',{name:'Back up first'}).isDisabled())
   await sizes('ops-update',async () => {})
   await button('Deploy update').click()

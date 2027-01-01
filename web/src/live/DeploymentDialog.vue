@@ -476,7 +476,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
           :aria-invalid="domainMismatch || undefined" :aria-describedby="domainMismatch ? 'domain-mismatch' : undefined" />
       </label>
       <small v-if="domainMismatch" id="domain-mismatch" role="alert" class="red">The domain does not match. Type {{ review.domain }} exactly.</small>
-      <label v-if="asks.password && !checking && !uncertain">Operator password
+      <label v-if="asks.password && !checking && !uncertain">Your password
         <UInput v-model="password" type="password" variant="none" class="controlField" autocomplete="off" required />
       </label>
     </template>

@@ -147,7 +147,7 @@ onUnmounted(() => controller.abort())
         <strong>Public internet · {{ plan.origin }} · {{ plan.address }}</strong>
         <PublishWarning v-model="acknowledged" />
       </template>
-      <label v-if="asks.password && !uncertain">Operator password
+      <label v-if="asks.password && !uncertain">Your password
         <UInput v-model="password" type="password" class="controlField" variant="none" autocomplete="off" required />
       </label>
       <label v-if="asks.domain">Type {{ plan.domain }} to confirm

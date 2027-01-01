@@ -226,11 +226,11 @@ For site forms the model is on `curr.ops` unless noted. `loading` and
 until the read succeeds. `busy`, `error` and `done` describe the write.
 `locked` gives the reason for a version restriction and `lockCommand` is
 optional. Clear previous feedback when a new operation starts. All times
-are UTC. Send operator passwords only with the action that needs them.
+are UTC. Send passwords only with the action that needs them.
 
 | Screen | Component and data | Events or callbacks |
 | --- | --- | --- |
-| 1. Traffic restrictions | TrafficRestrictions reads `traffic.saved` with basic, names, paths, cloudflare, filter and exceptions. Also https, private, staging, domains (name, proxied) and bots. CloudflareReview reads `s.cloudflare` with changed, added and removed. | save sends settings, replace (names), passwords (name and password for each new or replaced login) and optional operator password. routing opens Routing. apply sends the operator password for added networks. Set changed to false after applying. |
+| 1. Traffic restrictions | TrafficRestrictions reads `traffic.saved` with basic, names, paths, cloudflare, filter and exceptions. Also https, private, staging, domains (name, proxied) and bots. CloudflareReview reads `s.cloudflare` with changed, added and removed. | save sends settings, replace (names), passwords (name and password for each new or replaced login) and optional operator password. routing opens Routing. apply sends your password for added networks. Set changed to false after applying. |
 | 2. IP and bot rules | TrafficRules reads `trafficRules.rows` with id, type, match and action. Also staging and private. | save and remove send the rule with an optional password. A new rule has no id. Check address families separately. |
 | 3. Files | FileManager reads fm and fsUI. Items carry id, parent, name, kind, mode, size, age, star and any trash metadata (oldPath, expiresAt). The view uses tree, list, more, truncated, busy, write, image, uploadsOff and transfers (id, name, bytes, progress in percent, state). | visit, sort, create, rename, changeMode, transfer, compress, extract, trash, erase, restore, upload, download, cancel and clearFinished. See the file dialog contract below. |
 | 4. Browse directory | DomainSettings uses directory.browseReason, browseAttrs and selected. CreateSite passes the current root and checked project result.directories to BrowseDirectory. PickerFolders displays immediate folders or search results and emits visit(id). | directory.browse() opens Release, finish(select) returns to Settings. BrowseDirectory emits select(path) for Add site. Neither saves a deployment. Use a dot for the root. |

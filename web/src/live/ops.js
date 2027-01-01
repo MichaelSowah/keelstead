@@ -107,7 +107,7 @@ export function siteOps({ s, c, curr }) {
       if (accepted) { fail('unread', 'Could not read this change. It may still be running. Check Recent activity.'); c.lookupFailure(e) }
       else if (ask.uncertain) fail('lost', lost)
       else {
-        fail(e.code, e.code === 'review_required' ? 'This change needs the operator password. Try again.' : refusal(e, action), e)
+        fail(e.code, e.code === 'review_required' ? 'This change needs your password. Try again.' : refusal(e, action), e)
         if (e.code === 'stale_plan' && here(site)) await c.refresh()
       }
       return false

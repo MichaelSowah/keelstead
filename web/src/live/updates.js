@@ -435,7 +435,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
         if (flight.signal.aborted) return
       }
       plan.error = plan.retry ? lost : e.code === 'same_release' ? nothingNew : e.code === 'stale_plan' ? checkAgain
-        : e.code === 'review_required' ? 'Enter your operator password.' : refusal(e, 'runtime')
+        : e.code === 'review_required' ? 'Enter your password.' : refusal(e, 'runtime')
     } finally {
       stop()
       flow.busy = false
@@ -461,7 +461,7 @@ export function siteUpdates({ s, c, curr, go, note, openDialog, confirm, checkDo
       if (!files && flow.full && !label) return (plan.error = 'Enter a release label.')
       if ([...label].length > 128) return (plan.error = 'Use up to 128 characters for the release label.')
       if (serving.error) return (plan.error = serving.error)
-      if (migrate && !plan.password) return (plan.error = 'Enter your operator password to run migrations.')
+      if (migrate && !plan.password) return (plan.error = 'Enter your password to run migrations.')
     }
     flow.busy = true
     plan.error = ''

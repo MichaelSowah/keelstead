@@ -137,7 +137,7 @@ export function siteRouting({ s, c, change, read }) {
         action: 'routing-apply', selection: { draft: number }, password, done: 'Routing changes applied.',
         accept: (plan) => plan.draft === number && JSON.stringify(plan.lines || []) === lines,
         failed: (code, text, e) => {
-          if (code === 'review_required' && e.plan?.loosens?.length) { r.loosens = e.plan.loosens; return { code: 'other', message: 'This opens the site to more visitors. Enter the operator password.' } }
+          if (code === 'review_required' && e.plan?.loosens?.length) { r.loosens = e.plan.loosens; return { code: 'other', message: 'This opens the site to more visitors. Enter your password.' } }
           return { code: Object.hasOwn(routeMessages, code) ? code : 'other', message: text }
         }
       })

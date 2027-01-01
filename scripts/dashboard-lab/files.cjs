@@ -157,7 +157,7 @@ async function zipSite({ p, base, report, check, sizes }) {
   for (const name of ['MAIL_HOST', 'APP_KEY']) assert.equal(await draft.getByText('not set for this site: ' + name).count(), 0)
   const review = p.waitForRequest((r) => r.url().endsWith('/environments/setup/preview'))
   from = sent().length
-  await field('Operator password').fill('fixture long password')
+  await field('Your password').fill('fixture long password')
   await create.click()
   const body = (await review).postDataJSON()
   assert.match(body.preparedId, /^[a-f0-9-]{36}$/)
@@ -226,7 +226,7 @@ async function noStart({ p, base, report, check, sizes }) {
   assert.deepEqual(sent().slice(from), [])
   // It is no obstacle. The page of the failed setup then says what to look at.
   await p.getByPlaceholder('shop.example.com').fill('stops.zip.test')
-  await field('Operator password').fill('fixture long password')
+  await field('Your password').fill('fixture long password')
   await button('Create site and put it online').click()
   await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 15000 })
   await draft.getByRole('heading', { name: 'Check the files', exact: true }).waitFor()
@@ -235,7 +235,7 @@ async function noStart({ p, base, report, check, sizes }) {
   await looks('files-setup-stopped', draft.locator('.setupHints'))
   await button('Continue').click()
   await field('MAIL_TOKEN').fill('only-for-test')
-  await field('Operator password').fill('fixture long password')
+  await field('Your password').fill('fixture long password')
   await button('Continue').click()
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 15000 })
   await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
@@ -263,7 +263,7 @@ async function gitSite({ p, base, report, check, sizes }) {
   await draft.getByText('Files checked', { exact: true }).waitFor()
   await draft.getByText(/Add gift cards · Sam Lee/).waitFor()
   await p.getByPlaceholder('shop.example.com').fill('git.example.test')
-  await field('Operator password').fill('fixture long password')
+  await field('Your password').fill('fixture long password')
   const from = sent().length
   await button('Create site and put it online').click()
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 15000 })
@@ -350,7 +350,7 @@ async function rollback(lab, site) {
   await dialog.getByText(/Rollback rebuilds missing folders with the old file commands. It runs no data commands./).waitFor()
   await dialog.getByText('team/shop · 9999999 · PHP 8.5').waitFor()
   await dialog.getByText('team/shop · aaaaaaa · PHP 8.5').waitFor()
-  assert.equal(await dialog.getByLabel('Operator password').count(), 0)
+  assert.equal(await dialog.getByLabel('Your password').count(), 0)
   await sizes('files-rollback', async () => {})
   await within('Confirm rollback').click()
   await dialog.getByText('Your site is unchanged. The old version could not make its files again.').waitFor({ timeout: 15000 })
@@ -421,7 +421,7 @@ async function sourceAndFolders(lab, site) {
   await source.getByLabel('Source').selectOption('git')
   await source.getByLabel(/^Repository/).fill('https://github.com/team/shop.git')
   await source.getByLabel(/^Branch/).fill('main')
-  await source.getByLabel('Operator password').fill('fixture long password')
+  await source.getByLabel('Your password').fill('fixture long password')
   await sizes('files-source', async () => {})
   const saved = p.waitForRequest((r) => r.url().endsWith('/source-save/preview'))
   await button('Save source', source).click()
@@ -431,7 +431,7 @@ async function sourceAndFolders(lab, site) {
 
   const commands = await card('commands')
   await commands.getByLabel('File command 1', { exact: true }).fill('php artisan config:cache')
-  await commands.getByLabel('Operator password').fill('fixture long password')
+  await commands.getByLabel('Your password').fill('fixture long password')
   const lines = p.waitForRequest((r) => r.url().endsWith('/commands-save/preview'))
   await button('Save commands', commands).click()
   assert.deepEqual((await lines).postDataJSON().commandSet.fileCommands, [{ text: 'php artisan config:cache', limit: 5 }])
@@ -455,11 +455,11 @@ async function sourceAndFolders(lab, site) {
   await sizes('files-folders', async () => {})
   await button('Delete data', folders).click()
   const dialog = p.getByRole('dialog')
-  await dialog.getByLabel('Operator password').fill('fixture long password')
+  await dialog.getByLabel('Your password').fill('fixture long password')
   await button('Delete data', dialog).click()
   await dialog.getByText('A version that can still start needs this folder.').waitFor()
   await check('files-folder-used')
-  await dialog.getByLabel('Operator password').fill('fixture long password')
+  await dialog.getByLabel('Your password').fill('fixture long password')
   await button('Delete data', dialog).click()
   await dialog.getByText('Folder data deleted.').waitFor()
   await p.keyboard.press('Escape')
@@ -478,7 +478,7 @@ async function finishedCommand(lab, site) {
     await inside('Add command').click()
     await commands.getByLabel('Command ' + (n + 1), { exact: true }).fill(text)
   }
-  await commands.getByLabel('Operator password').fill('fixture long password')
+  await commands.getByLabel('Your password').fill('fixture long password')
   await inside('Save commands').click()
   await commands.getByText('Commands saved. Nothing ran.').waitFor()
 
@@ -604,7 +604,7 @@ async function staging(lab, site) {
   }
   const confirm = async (name) => {
     await within(name).waitFor()
-    if (await dialog.getByLabel('Operator password').count()) await dialog.getByLabel('Operator password').fill('fixture long password')
+    if (await dialog.getByLabel('Your password').count()) await dialog.getByLabel('Your password').fill('fixture long password')
     await within(name).click()
     await dialog.getByText(/Succeeded/).first().waitFor({ timeout: 20000 })
   }
@@ -699,7 +699,7 @@ async function staging(lab, site) {
     await within('Review promotion').click()
     await dialog.getByText('team/shop · 9999999 · PHP 8.5').first().waitFor()
     await dialog.getByRole('checkbox', { name: /^I confirm/ }).check()
-    for (const [name, text] of [[/^Type .* to confirm/, 'git.example.test'], ['Operator password', 'fixture long password']])
+    for (const [name, text] of [[/^Type .* to confirm/, 'git.example.test'], ['Your password', 'fixture long password']])
       if (await dialog.getByLabel(name).count()) await dialog.getByLabel(name).fill(text)
     await within('Promote release').click()
   }

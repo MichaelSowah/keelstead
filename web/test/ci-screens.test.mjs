@@ -83,7 +83,7 @@ test('the switch of CI names what cannot be undone, and a copy without a backup'
   assert.doesNotMatch(copy, /MySQL|makes a backup first/)
   const dialog = (noBackup) => page('/dashboard/CiConfirm.vue', { dialog: { title: 'x', submit: 'Turn on', site: 'shop.test', text: 'y', password: true, noBackup } })
   const words = 'Keelstead makes no backup of a staging copy.'
-  assert.match(await dialog(words), /Keelstead makes no backup of a staging copy\..*Operator password/)
+  assert.match(await dialog(words), /Keelstead makes no backup of a staging copy\..*Your password/)
   assert.doesNotMatch(await dialog(''), /backup/)
 })
 test('a waiting key shows its command after a reload, and never a private key', async () => {

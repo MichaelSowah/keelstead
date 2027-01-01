@@ -45,7 +45,7 @@ async function exercise(browser, width) {
       assert(await dialog.isVisible())
     }
     await shot(deploying ? 'variable-during-update' : 'variable')
-    await dialog.getByLabel('Operator password', { exact: true }).fill('demo-password')
+    await dialog.getByLabel('Your password', { exact: true }).fill('demo-password')
     await click(save, dialog)
     await dialog.waitFor({ state: 'hidden' })
     assert(!(await page.locator('body').innerText()).includes('sample-secret-123'))
@@ -95,7 +95,7 @@ async function exercise(browser, width) {
     await click('Check files')
     await see('Files checked')
     const migrations = page.getByRole('checkbox', { name: /Migration · php artisan/ })
-    const password = page.getByLabel('Operator password', { exact: true })
+    const password = page.getByLabel('Your password', { exact: true })
     assert(await migrations.isChecked())
     assert.equal(await password.count(), 0)
     const backup=page.getByRole('checkbox',{name:'Back up first'})
