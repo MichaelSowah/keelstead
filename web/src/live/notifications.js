@@ -92,6 +92,12 @@ function ask(model, section, action, data) {
 
 export function siteNotifications({ s, c, curr, wait = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
   let flight
+  // Each refresh makes a new object of a site, so its interval is kept here.
+  const known = new Map()
+  const show = (id, value) => {
+    known.set(id, value)
+    if (curr.value?.id === id) curr.value.checkInterval = value
+  }
   const create = () => reactive({
     loading: true, readError: '', email: null, slack: false, test: null, events: {}, rules: [], now: {}, failure: null, section: '', busy: '', error: '', done: '',
     reset() { this.error = this.done = this.section = '' },
@@ -110,7 +116,7 @@ export function siteNotifications({ s, c, curr, wait = (ms) => new Promise((done
         if (s.login) return false
         if (site) {
           if (!minutes.includes(x?.minutes)) throw new Failure()
-          site.checkInterval = value
+          show(site.id, value)
           this.done = 'Saved.'
           return true
         }
@@ -169,19 +175,21 @@ export function siteNotifications({ s, c, curr, wait = (ms) => new Promise((done
       if (e.status === 401) c.lookupFailure(e)
     }
   }
-  async function interval(site) {
+  async function interval(id) {
+    const before = known.get(id)
     try {
-      const x = await request('environments/' + site.id + '/check', new AbortController().signal)
+      const x = await request('environments/' + id + '/check', new AbortController().signal)
       const at = minutes.indexOf(x?.minutes)
       if (at < 0) throw new Failure()
-      if (!s.login) site.checkInterval = intervals[at]
+      // A change that was saved meanwhile is newer.
+      if (!s.login && known.get(id) === before) show(id, intervals[at])
     } catch (e) {
       if (s.login) return
       if (e.status === 401) return c.lookupFailure(e)
       Object.assign(s.notifications, { section: 'Check that it is up', done: '', error: unread })
     }
   }
-  watch(() => s.login, (login) => { flight?.abort(); s.notifications = login ? undefined : create() }, { immediate: true, flush: 'sync' })
+  watch(() => s.login, (login) => { flight?.abort(); known.clear(); s.notifications = login ? undefined : create() }, { immediate: true, flush: 'sync' })
   // The overview says when alerts do not arrive.
   watch(() => !s.login && s.rights?.server !== false && s.area === 'server' && ['Overview', 'Settings'].includes(s.page) && s.page + '/' + s.tab, (open) => {
     if (!open) return
@@ -191,6 +199,7 @@ export function siteNotifications({ s, c, curr, wait = (ms) => new Promise((done
   watch(() => !s.login && s.area === 'site' && s.page === 'Settings' && curr.value && !curr.value.staging && !curr.value.privateRecovery && curr.value.id, (id) => {
     if (!id) return
     if (!s.notifications.busy) s.notifications.reset()
-    void interval(curr.value)
+    void interval(id)
   }, { immediate: true })
+  watch(() => curr.value, (site) => { if (site && known.has(site.id)) site.checkInterval = known.get(site.id) }, { flush: 'sync' })
 }

@@ -35,7 +35,7 @@ async function lab({ area = 'server', tab = 'Notifications', read = page(), send
     return next
   } } })
   await settle()
-  return { s, x, site, m: s.notifications, sends }
+  return { s, x, site, curr, m: s.notifications, sends }
 }
 
 test('the page shows what the server has, without a secret', async () => {
@@ -122,6 +122,37 @@ test('a site shows its own interval', async () => {
   s.page = 'Settings'
   await settle()
   assert.deepEqual([m.section, m.error], ['Check that it is up', 'Could not read this. Refresh to try again.'])
+})
+
+test('the interval stays when the site is read again', async () => {
+  const { x, site, curr, m, sends } = await lab({ area: 'site', read: () => ({ minutes: 15 }) })
+  // Every refresh of a site makes a new object of it.
+  curr.value = { id: shop, staging: false }
+  assert.equal(curr.value.checkInterval, 'Every 15 minutes')
+  // The site is read again while its change is on the way.
+  sends.push({ minutes: 0 })
+  const saved = m.save('Check that it is up', 'Save', { site: curr.value, value: 'Off' })
+  curr.value = { id: shop, staging: false }
+  assert.equal(await saved, true)
+  assert.equal(curr.value.checkInterval, 'Off')
+  assert.equal(x.reads.length, 1)
+  assert.equal(site.checkInterval, 'Every 15 minutes')
+})
+
+test('a read that was slower than a change does not undo it', async () => {
+  let answer
+  const { s, x, curr, m, sends } = await lab({ area: 'site', read: () => ({ minutes: 15 }) })
+  globalThis.fetch = () => new Promise((done) => { answer = () => done(new Response(JSON.stringify({ minutes: 15 }), { headers: { 'Content-Type': 'application/json' } })) })
+  s.page = 'Overview'
+  await nextTick()
+  s.page = 'Settings'
+  await settle()
+  sends.push({ minutes: 1 })
+  await m.save('Check that it is up', 'Save', { site: curr.value, value: 'Every minute' })
+  answer()
+  await settle()
+  assert.equal(curr.value.checkInterval, 'Every minute')
+  assert.equal(x.sent.length, 1)
 })
 
 test('signing out forgets the page, and a lost answer is read again', async () => {
