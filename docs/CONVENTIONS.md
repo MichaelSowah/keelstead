@@ -67,6 +67,7 @@ The installer, CLI and optional [local agent](JOBS.md) use these paths on Ubuntu
 | Metric history | `/var/lib/keelstead/metrics/history.bin` | Seven days of host CPU, memory, disk and load, fixed size, excluded from host backups |
 | Agent socket | `/run/keelstead/agent.sock` | Root-only Unix socket |
 | Management policy | `/etc/keelstead/api.state` | Local toggle state, excluded from host restore |
+| State of the public address | `/etc/keelstead/panel.state` | `off`, the domain, or `pending` and the domain while it changes. Without the file the address is off. Nothing in it can close the tunnel. In no backup. From v0.8.1 |
 | Management origin | `https://ks-<server-uuid>.localhost:9443` | Opt-in Caddy listener on loopback |
 | Password helper socket | `/run/keelstead-password.sock` | Root only, activates `keelstead-password@.service` |
 | Archive helper socket | `/run/keelstead-archive.sock` | Root only, activates `keelstead-archive@.service`. From v0.4.5 |
