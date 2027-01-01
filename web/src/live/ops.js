@@ -147,6 +147,8 @@ export function siteOps({ s, c, curr }) {
     const model = states[site.id][name]
     if (may(needs[name] || '')) return parts[name].load(site, model)
     model.loading = false
+    // Both are one read.
+    if (name === 'traffic' && states[site.id].trafficRules) states[site.id].trafficRules.loading = false
   }
 
   watch(() => s.login, (login) => {

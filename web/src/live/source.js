@@ -1,6 +1,7 @@
 // The installed console's data source: the management API through the console's
 // session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
 // returns. Actions it does not provide report that they are not connected yet.
+import { denied } from '../../dashboard/team.js'
 import { reactive, toRaw, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
@@ -599,7 +600,9 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       s.login = !c.session.value || s.completeAccount
       // A locked view need not have a challenge. Never mount a password
       // form until the server has explicitly returned one.
-      s.sessionView = s.completeAccount ? 'challenge' : c.session.value ? 'workspace' : c.canLogin.value ? 'challenge'
+      // The form stays while it is sent, so a refusal leaves the name and email in it.
+      const entering = s.sessionView === 'challenge' && c.busy.value
+      s.sessionView = s.completeAccount ? 'challenge' : c.session.value ? 'workspace' : c.canLogin.value || entering ? 'challenge'
         : c.busy.value || !c.notice.value ? 'checking' : 'locked'
       s.retrySeconds = c.cooldown.value
       s.authBusy = c.busy.value || c.cooldown.value > 0 || accounts.completing.value
@@ -1419,6 +1422,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       get type() { return typeOf(curr.value) },
       get control() {
         const a = curr.value
+        // The saved folder comes with the settings, which this role cannot read.
+        if (s.rights?.manage === false) return { editable: false, value: '', note: denied, next: '', command: '' }
         return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
           copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null,
           folder: a.stored?.folder || null, loading: c.busy.value })
@@ -1435,7 +1440,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       portError: '',
       portLocked: true,
       get browseReason() { return this.locked ? '' : disk.picker.reason },
-      get browseAttrs() { return disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
+      get browseAttrs() { return s.rights?.manage === false ? { disabled: true, title: denied } : disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
       get selected() { return this.at(disk.picker.folder, true) },
       get service() { return serviceSite(curr.value) },
       // Live sites leave php unset (no version to show); PHP is type 0.
