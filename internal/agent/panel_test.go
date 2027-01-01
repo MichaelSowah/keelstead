@@ -802,3 +802,55 @@ func TestTurnsGivenUp(t *testing.T) {
 		t.Fatal("the turn is lost")
 	}
 }
+
+// With two-factor login every change needs a code, and no answer says which of the
+// two was wrong. Turning the address off needs only the code.
+func TestPanelAsksForTheCode(t *testing.T) {
+	l := newPanel(t)
+	l.panel.on, l.panel.guard.Domain = "", ""
+	f := &factorLab{authLab: l.authLab}
+	l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)
+	token := l.check(l.inside(), "login_ok").Token
+	f.enroll(token)
+	f.confirm(token, f.code(0), "two_factor_saved")
+	next := func() { l.at = l.at.Add(2 * codePeriod * time.Second) }
+	for _, x := range []struct{ action, body string }{
+		{management.PanelOn, `{"domain":"panel.example.com"}`},
+		{management.PanelSave, `{"basic":false,"networks":[],"timeout":15}`},
+		{management.PanelOff, `{}`},
+	} {
+		next()
+		r := l.body(l.ask(token, x.action, ""), x.body)
+		if x.action != management.PanelOff {
+			r.Password = []byte(testPassword)
+		}
+		if got := l.handle(t.Context(), r).Code; got != "code_required" && got != "two_factor_denied" && got != "reauth_denied" {
+			t.Error(x.action, "without a code", got)
+		}
+		next()
+		r.Code = f.wrongCode()
+		wrong := l.handle(t.Context(), r).Code
+		if wrong == management.PanelRead {
+			t.Error(x.action, "takes a wrong code")
+		}
+		if x.action != management.PanelOff {
+			l.at = l.at.Add(5 * time.Minute)
+			r.Password, r.Code = []byte("wrong password"), f.code(0)
+			if got := l.handle(t.Context(), r).Code; got != wrong {
+				t.Error(x.action, "tells them apart", wrong, got)
+			}
+			r.Password = []byte(testPassword)
+		}
+		l.at = l.at.Add(5 * time.Minute)
+		r.Code = f.code(0)
+		l.check(r, management.PanelRead)
+		if x.action != management.PanelSave {
+			if work := l.finished(token); work.Problem != "" {
+				t.Errorf("%s: %+v", x.action, work)
+			}
+		}
+	}
+	if l.public() != "" {
+		t.Error("still on")
+	}
+}
