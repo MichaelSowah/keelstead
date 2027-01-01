@@ -104,6 +104,9 @@ func alertSentence(n agent.Notice, at func(time.Time) string) (what, where strin
 		}
 	case agent.EventCertificate:
 		where = "Domains of the site"
+		if n.Site == "" {
+			where = "Security → Panel access"
+		}
 		what = either("The certificate of "+of+" ends on "+at(time.Unix(int64(n.Value), 0))+".", "The certificate of "+of+" is renewed.")
 		if n.Code == "expired" && !over {
 			what = "The certificate of " + of + " has expired."

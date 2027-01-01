@@ -114,6 +114,8 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 - **File transfer** ends its open connections. Somebody who is sending a file has to send it again.
 - **The sites keep serving.** The page finds the server again by itself.
 
+**New in v0.8.1: turning the public address on or off** is no job either. The agent answers at once and goes on by itself, also when the page is closed. It is in the audit trail as *Public address turned on* or *turned off*. A restart of the agent in between takes the address away again, within a minute of the next start. One such change runs at a time. It waits for a job that changes sites, and the page says so if that takes too long.
+
 **Before a reboot**, pause dispatch and check the active request. Shutdown waits for it to drain, which can take longer than six hours across several databases. For a genuinely stalled standalone backup, request `keelstead job cancel ID` and check the result. If the socket is already closed during shutdown, use the [database helper recovery procedure](BACKUP-RECOVERY.md#stopping-a-stalled-database-helper). Avoid killing the agent or interrupting a promotion to speed up a reboot.
 
 | Job state | Operator action |

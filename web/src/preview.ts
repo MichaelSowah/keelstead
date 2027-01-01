@@ -9,6 +9,13 @@ import type { Send } from './update.ts'
 const name = /^site-[a-f0-9]{8}\.localhost$/
 export const privateName = (x: unknown) => typeof x === 'string' && name.test(x)
 
+// Undefined in the tunnel. At the public address of the dashboard the same sites
+// open below its own name, if that also leads to this server.
+let open: boolean | undefined
+export function setPublicPreviews(x: unknown) { open = typeof x === 'boolean' ? x : undefined }
+const shown = (name: string) => open === undefined ? name : name.replace(/localhost$/, location.hostname)
+const originOf = (name: string) => 'https://' + shown(name) + (open === undefined ? ':9443' : '')
+
 const id = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 // Where only this browser opens a site: a private one at its own name, and a
 // staging copy or a restored one at the name that its ID gives. Others: nowhere.
@@ -26,8 +33,10 @@ export async function reserveAddress(send: Send, signal: AbortSignal) {
 const refusals: Record<string, string> = {
   site_stopped: 'This site is stopped. Start it before you open its preview.',
   deployment_required: 'The private preview is not ready yet. Finish its setup or deploy it first.',
-  setup_pending: 'Finish the setup of this site first.'
+  setup_pending: 'Finish the setup of this site first.',
+  preview_tunnel_wordpress: 'WordPress knows only one address, so this private site opens only through the tunnel.'
 }
+const tunnelOnly = () => 'This private site opens only through the tunnel until *.' + location.hostname + ' points to this server too.'
 const noLogin = 'Could not log in to WordPress. Try again, or open wp-admin.'
 const failed = 'Could not open the private preview. Try again.'
 
@@ -80,9 +89,10 @@ export async function openLogin(send: Send, site: Site, administrator = '', page
 // this page before the site itself loads. Returns what went wrong.
 export async function openPreview(send: Send, site: { id: string; name: string }, page: Page = window, every = 500, admin: boolean | (() => Promise<string>) = false) {
   if (!privateName(site.name) && site.name !== previewName({ ...site, privatePreview: false, staging: true })) return failed
-  return handOver(page, 'https://' + site.name + ':9443', '/.well-known/keelstead-preview', every, typeof admin === 'function' ? noLogin : failed, async (challenge) => {
+  if (open === false) return tunnelOnly()
+  return handOver(page, originOf(site.name), '/.well-known/keelstead-preview', every, typeof admin === 'function' ? noLogin : failed, async (challenge) => {
     const { address } = await send('open', site.id, AbortSignal.timeout(15000), { challenge }) || {}
-    if (address !== site.name) throw new Failure()
+    if (address !== shown(site.name)) throw new Failure()
     return typeof admin === 'function' ? admin() : admin ? 'open wp-admin' : 'open'
   })
 }
@@ -101,6 +111,6 @@ async function handOver(page: Page, origin: string, path: string, every: number,
   } catch (e: any) {
     // The tab closes itself: not every browser lets this page do it any more.
     tab.postMessage('close', origin)
-    return Object.hasOwn(refusals, e.code || '') ? refusals[e.code] : failed
+    return e.code === 'preview_tunnel' ? tunnelOnly() : Object.hasOwn(refusals, e.code || '') ? refusals[e.code] : failed
   }
 }

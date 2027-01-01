@@ -57,7 +57,20 @@ func (m Management) withPrivate(c Config) Config {
 // page may keep its link to the dashboard tab that opened it. The browser cuts
 // the link for every other page, however the operator got there.
 func privateBlock(s privateSite) string {
-	policy, missing := "", ""
+	return guardedBlock(s, guardedAddress{site: s.name, port: ":" + site.PreviewPort, tls: "    bind 127.0.0.1\n    tls internal\n"})
+}
+
+// guardedAddress is one place where a browser finds a private site: the tunnel,
+// or a name below the public address of the dashboard.
+type guardedAddress struct {
+	site, port, tls string
+	// visitor tells the API from where the request came. The tunnel has nothing
+	// to tell.
+	visitor string
+}
+
+func guardedBlock(s privateSite, at guardedAddress) string {
+	policy, missing, entry, asked := "", "", "", ""
 	if s.copied {
 		policy = previewOptions
 	}
@@ -67,11 +80,13 @@ func privateBlock(s privateSite) string {
         respond @file "" {err.status_code}
 `
 	}
+	if at.visitor != "" {
+		entry = " {\n                " + at.visitor + "\n            }"
+		asked = "                " + at.visitor + "\n"
+	}
 	return fmt.Sprintf(`
-https://%[1]s:9443 {
-    bind 127.0.0.1
-    tls internal
-    header {
+https://%[1]s%[9]s {
+%[10]s    header {
         X-Keelstead-Access private
         Cache-Control no-store
         Referrer-Policy no-referrer
@@ -83,7 +98,7 @@ https://%[1]s:9443 {
         Cross-Origin-Opener-Policy same-origin-allow-popups
         defer
     }
-%[6]s    @site expression `+"\x60"+`{http.request.hostport} == "%[1]s:9443" && {http.request.tls.server_name} == "%[1]s"`+"\x60"+`
+%[6]s    @site expression `+"\x60"+`{http.request.hostport} == "%[1]s%[9]s" && {http.request.tls.server_name} == "%[1]s"`+"\x60"+`
     handle_errors {
         header X-Keelstead-Access private
         header Cache-Control no-store
@@ -94,18 +109,19 @@ https://%[1]s:9443 {
             @worker header Service-Worker *
             respond @worker 403
             @entry path %[3]s
-            reverse_proxy @entry unix/%[2]s
+            reverse_proxy @entry unix/%[2]s%[11]s
             forward_auth unix/%[2]s {
                 uri /check
                 header_up X-Keelstead-Site %[5]s
-            }
+%[12]s            }
             request_header Cookie "(^|;\s*)%[4]s=[^;]*" ""
             request_header Cookie "^;\s*" ""
 %[7]s        }
     }
     respond 421
 }
-`, s.name, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id, policy, indent(indent(s.application)), missing)
+`, at.site, management.HTTP, site.PreviewPath, management.PreviewCookie, s.id, policy, indent(indent(s.application)), missing,
+		at.port, at.tls, entry, asked)
 }
 
 // verifyPrivate checks the application and its guard on their own. There is

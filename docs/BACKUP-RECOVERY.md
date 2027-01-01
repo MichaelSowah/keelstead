@@ -401,6 +401,8 @@ Only a recovered production site with its original public name available is elig
 
 **New in v0.8.1.** No backup holds the firewall of the server. After a restore on another server, turn it on there and add your rules again.
 
+**New in v0.8.1.** After a restore of the whole server the [public address of the dashboard](SECURITY.md#the-public-address-of-the-dashboard) is **off**, and its name is free. Its basic authentication and its networks are kept. Connect through the tunnel, point the domain to the new server and turn the address on again under **Security → Panel access**.
+
 **New in v0.4.7.** Backups hold the SFTP accounts of a site with their public keys. After a restore all of them are **off**. Turn on the ones that you still want, which needs the password. Each gets a new user number then. A name that already exists on the new server is left out, and both the terminal and the panel **SSH & SFTP** name it. The SFTP service of a new server has a new identity, so programs like FileZilla ask once about the new fingerprint.
 
 **New in v0.4.4.** Backups hold the further names of a site and its imported certificates, with their keys encrypted. A restored site answers only under its private name. After the cutover Keelstead turns the others on again with a second reload.

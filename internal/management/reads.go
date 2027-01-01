@@ -598,7 +598,7 @@ var AuditEvents = map[string]bool{
 	"operator.setup_code": true, "account.first": true, "account.add": true, "account.edit": true, "account.role": true, "account.sites": true,
 	"account.enable": true, "account.disable": true, "account.password": true, "account.remove": true, "account.notify": true, "sessions.end": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
-	"api.enable": true, "api.disable": true, "denial": true,
+	"api.enable": true, "api.disable": true, "panel.on": true, "panel.off": true, "panel.save": true, "denial": true,
 }
 
 // ServerBackups are the whole-server recovery points and daily schedule,
@@ -959,6 +959,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/firewall" {
 		req.Action = FirewallRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/panel" {
+		req.Action = PanelRead
 		return
 	}
 	if r.URL.Path == "/api/v1/server/ci" {

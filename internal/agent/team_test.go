@@ -416,8 +416,12 @@ func TestOwnSessions(t *testing.T) {
 	v := l.join(RoleViewer, l.own)
 	in := func(browser, address string) string {
 		r := l.credentials()
-		r.Email, r.Browser, r.Address = l.email(v.id), browser, address
-		return l.check(r, "login_ok").Token
+		r.Email, r.Browser = l.email(v.id), browser
+		token := l.check(r, "login_ok").Token
+		d := digest(token)
+		_, err := l.s.db.Exec("UPDATE sessions SET address=? WHERE digest=?", shownAddress(address), d[:])
+		must(t, err)
+		return token
 	}
 	stranger := l.signIn(l.first.id)
 	here := in("Firefox on macOS", "::ffff:192.0.2.7")

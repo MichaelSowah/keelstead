@@ -39,8 +39,9 @@ const diskAlert = "'00000000-0000-4000-8000-000000000080','disk',80,1,1"
 // message_services is at most one email service and one Slack channel. Every
 // kind of event is reported unless it is in muted_events.
 //
-// panel_address is the public address of the dashboard. Without a row only the
-// tunnel leads there.
+// panel_address is the public address of the dashboard, and what protects it
+// beside the sign-in. Without a domain only the tunnel leads there. The protection
+// can be there before.
 const serverSchema = `
 CREATE TABLE restored_from(
  site_id TEXT PRIMARY KEY REFERENCES sites(id),
@@ -107,7 +108,7 @@ CREATE TABLE metric_alerts(
 INSERT INTO metric_alerts(id,metric,threshold,email,slack) VALUES(` + diskAlert + `);
 CREATE TABLE panel_address(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
- domain TEXT NOT NULL CHECK(length(domain) BETWEEN 1 AND 253 AND domain NOT GLOB '*[^a-z0-9.-]*'),
+ domain TEXT NOT NULL DEFAULT '' CHECK(length(domain)<=253 AND domain NOT GLOB '*[^a-z0-9.-]*'),
  username TEXT NOT NULL DEFAULT '' CHECK(length(username)<=64),
  networks TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(networks) AND length(CAST(networks AS BLOB))<=16384),
  changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

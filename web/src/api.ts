@@ -16,6 +16,8 @@ export interface Session {
   // Signing in needs an email. The one account from before v0.8.1 has none yet.
   emailLogin?: boolean
   account?: Account
+  // Only at the public address: whether private sites open there too.
+  previews?: boolean
 }
 // Wrong codes that were entered together with the right password.
 export interface CodeWarning { code: 'wrong_codes'; count: number; lastAt: string }
@@ -299,7 +301,7 @@ export function filePath(action: string, id: string, piece = 0) {
   return fileRequests[action](id, piece)
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
-const toolEvents = ['firewall.on', 'firewall.off', 'firewall.add', 'firewall.edit', 'firewall.remove', 'firewall.keep', 'firewall.undo', 'service.agent', 'service.api', 'service.sftp']
+const toolEvents = ['firewall.on', 'firewall.off', 'firewall.add', 'firewall.edit', 'firewall.remove', 'firewall.keep', 'firewall.undo', 'service.agent', 'service.api', 'service.sftp', 'panel.on', 'panel.off', 'panel.save']
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
 export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'destination.add', 'destination.replace', 'destination.remove', 'destination.test', 'disk.limit', 'server.details', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', 'messages.email_saved', 'messages.email_removed', 'messages.slack_connected', 'messages.slack_removed', 'alerts.save', 'alerts.remove', 'alerts.events', 'site.check', ...toolEvents, ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'operator.setup_code', 'account.first', 'account.add', 'account.edit', 'account.role',

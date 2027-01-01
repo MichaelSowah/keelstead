@@ -106,7 +106,7 @@ func (a *authenticator) siteLogs(ctx context.Context, r management.Request) (man
 		return res, nil
 	}
 	// The session may have ended while the logs were read.
-	if current, _, e := a.authenticated(ctx, d, false); e != nil || current != actor || a.authority() != r.Host {
+	if current, _, e := a.authenticated(ctx, d, false); e != nil || current != actor || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	return res, nil

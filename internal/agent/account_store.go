@@ -64,11 +64,13 @@ CREATE VIEW active_accounts AS
  SELECT id,generation,role,all_sites FROM accounts WHERE enabled=1 AND EXISTS(SELECT 1 FROM access WHERE enabled=1)`
 
 // browser and address are only for the list that a person sees of the own sessions.
-// Either can be empty.
+// Either can be empty. panel is the public address where the session began. It is
+// empty for the tunnel, and a session counts only where it began.
 const teamSessions = `CREATE TABLE sessions(
  digest BLOB PRIMARY KEY CHECK(length(digest)=32), account TEXT NOT NULL,
  issued INTEGER NOT NULL, seen INTEGER NOT NULL,
- browser TEXT NOT NULL DEFAULT '' CHECK(length(browser)<=64), address TEXT NOT NULL DEFAULT '' CHECK(length(address)<=45)
+ browser TEXT NOT NULL DEFAULT '' CHECK(length(browser)<=64), address TEXT NOT NULL DEFAULT '' CHECK(length(address)<=45),
+ panel TEXT NOT NULL DEFAULT '' CHECK(length(panel)<=253)
 ) STRICT`
 
 const teamFactor = `CREATE TABLE second_factor(
@@ -115,10 +117,11 @@ var teamSteps = []string{
 	`DROP TABLE operator`,
 	teamWithdraw,
 	alertTables,
+	waitTable,
 	`PRAGMA user_version=8`,
 }
 
-const teamHash = "7430af91678f09aad63e327e4100ea9af83a0c427ca5283930223091ea34d86b"
+const teamHash = "4c3d30190c7c88a6fb88b93c017f2b4c7e24650fc5bbc646951d835757cc5253"
 
 // moveToTeam takes queue 6 or 7 to 8. It checks the layout before and after, so a
 // queue that is not exactly what an earlier release left is not changed. Only

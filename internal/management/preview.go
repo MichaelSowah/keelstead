@@ -86,6 +86,7 @@ func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 			req.Host = r.Host
+			describeVisitor(r, &req)
 			return call(&req)
 		case <-wait.C:
 		case <-r.Context().Done():
@@ -101,6 +102,11 @@ func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
+		if !ok && fromPublic(r) {
+			// Below the public address. The agent compares the rest of the name.
+			label, _, below := strings.Cut(r.Host, ".")
+			name, ok = label+".localhost", below
+		}
 		if !ok || !site.GuardedHost(name) {
 			next.ServeHTTP(w, r)
 			return

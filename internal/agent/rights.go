@@ -115,7 +115,7 @@ func diskRule(reads bool) string {
 func init() {
 	// FirstAccount works only with the code from the terminal, and only until there is
 	// an account.
-	allow(rightEverybody, whole, false, "session", "login", "preview_check", management.FirstAccount)
+	allow(rightEverybody, whole, false, "session", "login", "preview_check", management.PanelCheck, management.FirstAccount)
 	allow(rightSignedIn, whole, false, "logout", "invalid_post", "two_factor_enroll", "two_factor_confirm", "two_factor_off")
 	allow(rightSignedIn, whole, false, management.AccountRead, management.AccountComplete, management.AccountProfile, management.AccountPassword,
 		management.AccountNotify, management.SessionEnd, management.SessionsEnd)
@@ -182,14 +182,15 @@ func init() {
 	allow(rightSource, whole, true, management.UpstreamCheckAction)
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "host_catalogue", "retention", "backup_capacity",
-		"credentials", "access", management.CloudflareRead, management.MessagesRead, management.FirewallRead)
+		"credentials", "access", management.CloudflareRead, management.MessagesRead, management.FirewallRead, management.PanelRead)
 	allow(rightServer, whole, false, management.TeamRead, management.TeamResources)
 	allow(rightServer, whole, true, management.TeamAdd, management.TeamChange, management.TeamPassword, management.TeamDisable, management.TeamEnable,
 		management.TeamFactorOff, management.TeamRemove, management.DestinationsRead, management.DiskLimitsRead)
 	allow(rightServer, whole, true, management.DestinationKey, management.DestinationSave, management.DestinationTest, management.DestinationRemove,
 		management.SetDiskLimit, management.SaveServerDetails)
 	// Every site shows the one address of CI and SFTP.
-	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress, management.FirewallChange, management.FirewallSettle, management.ServiceRestart)
+	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress, management.FirewallChange, management.FirewallSettle, management.ServiceRestart,
+		management.PanelOn, management.PanelOff, management.PanelSave)
 	// Where messages go, and what they are about.
 	allow(rightServer, whole, true, management.EmailTest, management.EmailSave, management.EmailRemove, management.SlackConnect, management.SlackRemove, management.SlackTest,
 		management.AlertSave, management.AlertRemove, management.EventSave)

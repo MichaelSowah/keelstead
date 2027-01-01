@@ -52,6 +52,42 @@ The file of `nftables.service` on Ubuntu removes every rule of the server when i
 
 If you are locked out after all, use the console of your provider and run `sudo ufw disable`.
 
+### The public address of the dashboard
+
+**New in v0.8.1.** The dashboard always answers through the SSH tunnel. Under **Security → Panel access** an administrator can also give it an address on the internet, such as `panel.example.com`. This is off at first. Turning it on needs the password and, with two-factor login, a code. It needs [inventory schema 40](CLI.md#inventory-schema-40).
+
+**What the password alone costs:** then only the password of an account keeps strangers out, and the sign-in page is open to everybody. Everything below is your choice and off at first.
+
+- **Basic authentication:** one name and password for the whole team, asked before the sign-in page. Keelstead keeps only a hash, sealed, and never shows the password again.
+- **Only these networks:** everybody else gets a refusal. If you leave out the address you are using, Keelstead saves it and says that you need the tunnel from now on.
+- **Two-factor login** belongs to each person, in the account settings.
+- **Session timeout:** 15, 30 or 60 minutes without activity, for the tunnel too. After 12 hours everybody signs in again.
+
+**Turning it on** takes three steps: the domain leads to this server and nothing else here uses it, Caddy gets a certificate, and the address answers when this server tries it. If one fails, everything is as before and the page names the step and the reason. Caddy renews the certificate. The [alert](JOBS.md#alerts) for certificates covers it.
+
+**The tunnel does not depend on it.** The address has its own state file and its own block in Caddy. Whatever is wrong with the domain, the certificate or the protection, the tunnel still works. `keelstead api public --off` also works without the agent and the dashboard. `keelstead api disable` stops the dashboard at both addresses. The public one then answers only with an error and keeps its name until you turn it off.
+
+What holds at the public address:
+
+- **Every path is guarded,** also static files: before anything answers, the agent checks host name, networks and basic authentication. If the agent does not answer, nothing does. Another host name gets an empty 421. HTTP only redirects.
+- **A session belongs to the address where it began.** The cookies have different names, and the agent refuses one of the other address. Turning the address off ends its sessions.
+- **The address of a visitor comes from Caddy.** What a visitor writes into that header is replaced. Only if the connection comes from a network of Cloudflare does Keelstead believe the address that Cloudflare reports. That list is the same as for sites.
+- **No site can take the name,** also not as a further name, a redirect or a wildcard, as long as the address is on.
+- **Browsers remember HTTPS** for 30 days and only for this one name (HSTS). Nothing is cached, and search engines are asked to stay away.
+- **The page for the first account** never answers there.
+
+**Wrong passwords at the public address** count for the address of the visitor. IPv6 counts by /64, and from 16 on also by /48. The wait doubles from one second to 15 minutes and is forgotten after an hour. They never touch the count of the tunnel, and a new address never waits for the mistakes of others. After 20 wrong passwords of strangers in an hour for one account, each address that was wrong waits longer. A browser that signed in before has a count of its own for 90 days. Its cookie opens nothing.
+
+**What remains:**
+
+- The passwords are checked one at a time. The tunnel and people who are signed in come first, then known browsers, then strangers. Somebody with very many addresses can still keep a browser that never signed in from getting a turn. Use a known browser, the tunnel, or limit the networks.
+- At most 64 requests are open at this address at once. A flood can fill it. The tunnel has places of its own.
+- People behind the same router or VPN share one count.
+- A long answer of a private preview that began before you signed out may run to its end.
+- Basic authentication is checked with every request, and a wrong one waits like a wrong password.
+
+**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Without that DNS record they open only through the tunnel, and so does every private WordPress site, because WordPress knows only one address.
+
 ### Files and signals of a site
 
 Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
@@ -325,7 +361,7 @@ From v0.7.1 a Docker site can have kept folders with complete paths, and its own
 
 ### Private previews
 
-**New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
+**New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard. From v0.8.1 it can also open at the [public address](#the-public-address-of-the-dashboard).
 
 - **Access belongs to one browser and one site.** The browser holds a random secret and the signed-in dashboard approves only its digest. The agent keeps the approvals in memory and checks every request. Signing out, an expired session, an agent restart, `keelstead api disable` and retiring the site all end access.
 - **The address is not a secret.** It only names the site. The audit records who opened which site, never the secret.
@@ -457,7 +493,7 @@ The agent buffers anonymous and denial counters by minute and reason, flushing o
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
-- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open.
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open. v0.8.1 adds an optional [public address](#the-public-address-of-the-dashboard).
 - Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
 - Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
 - A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.

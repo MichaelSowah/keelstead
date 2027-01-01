@@ -165,7 +165,7 @@ func TestEveryActionHasARule(t *testing.T) {
 		}
 	}
 	// What has its own way into handle.
-	for _, action := range []string{"preview_check", "env-set_lookup", "env-set_cancel"} {
+	for _, action := range []string{"preview_check", management.PanelCheck, "env-set_lookup", "env-set_cancel"} {
 		existing[action] = true
 	}
 	for action := range rules {
@@ -291,7 +291,7 @@ func (l *teamLab) ask(session, action, target string) management.Request {
 // The table of the plan once more, by hand: the lowest role that may use an action.
 // One with a preview stands here once.
 var plannedRoles = map[string]string{
-	"anybody": "session login preview_check first_account",
+	"anybody": "session login preview_check panel_check first_account",
 	"viewer": `logout invalid_post two_factor_enroll two_factor_confirm two_factor_off reauth
  account account_complete account_profile account_password account_notify session_end sessions_end
  environments recent_releases jobs environment releases release candidate ci activity job`,
@@ -316,7 +316,7 @@ var plannedRoles = map[string]string{
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
  server server_history services server_backups storage host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
- firewall firewall_change firewall_settle service_restart messages email_test email_save email_remove slack_connect slack_remove slack_test alert_save alert_remove alert_event
+ panel panel_on panel_off panel_save firewall firewall_change firewall_settle service_restart messages email_test email_save email_remove slack_connect slack_remove slack_test alert_save alert_remove alert_event
  team team_resources team_add team_change team_password team_disable team_enable team_factor_off team_remove
  destinations destination-key destination-save destination-test destination-remove disk-limits disk-limit server-details
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,

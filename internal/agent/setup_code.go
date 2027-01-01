@@ -146,7 +146,7 @@ func (a *authenticator) firstAccount(ctx context.Context, r management.Request, 
 		return empty, err
 	}
 	defer clear(verifier)
-	if a.authority() != r.Host {
+	if !a.serves(r.Host) {
 		return a.deny(ctx, "origin"), nil
 	}
 	now := a.now()

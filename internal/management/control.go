@@ -134,10 +134,13 @@ type Request struct {
 	Email string `json:",omitempty"`
 	// Browser is a short name like "Firefox on macOS", for the list of sessions.
 	Browser string `json:",omitempty"`
-	// Address is where the request came from. Nothing fills it in yet: today all
-	// requests come from this server. The waits for each address read it once the
-	// dashboard has a public address.
+	// Address is who connected to the public address of the dashboard. It is empty
+	// for the tunnel, whose requests all come from this server.
 	Address string `json:",omitempty"`
+	// Reported is the visitor behind Cloudflare, if Cloudflare connected. Basic is
+	// the name and password in front, as the browser sent them, and Known is the
+	// value of a browser that signed in before.
+	Reported, Basic, Known string `json:",omitempty"`
 }
 
 // Person is who is signed in. Rights are the rows of the table of roles that this
@@ -176,6 +179,11 @@ type Response struct {
 	// needs an email.
 	Person     *Person `json:",omitempty"`
 	EmailLogin bool    `json:",omitempty"`
+	// Known is for a browser that signed in at the public address. Previews says
+	// that private sites can be opened from there too.
+	Known    string `json:",omitempty"`
+	Previews bool   `json:",omitempty"`
+	Panel    *Panel `json:",omitempty"`
 	// Setup says that there is no account yet, and only the page for the first one.
 	Setup          bool            `json:",omitempty"`
 	Account        *OwnAccount     `json:",omitempty"`
@@ -364,8 +372,9 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 	defer stop()
 	var pending sync.WaitGroup
 	defer pending.Wait()
-	// Visits to private sites use slots of their own. See previewHTTP.
-	slots := make(chan struct{}, 8+previewChecks)
+	// Visits to private sites and the public address use slots of their own. See
+	// previewHTTP and panelHTTP.
+	slots := make(chan struct{}, 8+previewChecks+panelChecks+panelCalls)
 	for {
 		c, e := ln.AcceptUnix()
 		if e != nil {

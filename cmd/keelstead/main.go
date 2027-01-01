@@ -27,6 +27,7 @@ var version = agent.Version
 var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
+  keelstead api public --off
   keelstead operator list
   keelstead operator setup-code
   keelstead operator create|reset|revoke [EMAIL]
@@ -194,8 +195,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		}
 		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":
-		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {
-			fmt.Fprintln(errs, "usage: keelstead api enable|disable")
+		public := len(args) == 3 && args[1] == "public" && args[2] == "--off"
+		if !public && (len(args) != 2 || args[1] != "enable" && args[1] != "disable") {
+			fmt.Fprintln(errs, "usage: keelstead api enable|disable\n       keelstead api public --off")
 			return 2
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -203,7 +205,12 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		if args[1] == "disable" {
 			ctx = host.WithWaitReporter(ctx, waitReporter(errs, "API disable"))
 		}
-		msg, err := host.ToggleAPI(ctx, args[1] == "enable")
+		work := func() (string, error) { return host.ToggleAPI(ctx, args[1] == "enable") }
+		if public {
+			ctx = host.WithWaitReporter(ctx, waitReporter(errs, "Turning the public address off"))
+			work = func() (string, error) { return host.ClosePublicPanel(ctx) }
+		}
+		msg, err := work()
 		if err != nil {
 			return operationError(errs, err)
 		}

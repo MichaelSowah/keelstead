@@ -23,6 +23,7 @@ import { calendarDay, Icon, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { serverTools } from './firewall.js'
+import { panelAccess } from './panelAccess.js'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteNotifications } from './notifications.js'
@@ -478,18 +479,11 @@ const s = reactive({
   // Sites reach the local PostgreSQL 16 over a mounted Unix socket.
   dbServers: [],
   // The dashboard shows every time in UTC.
-  // Panel access is fixed by how Keelstead runs: loopback only, reached
-  // through an SSH tunnel, password sign-in, 30-minute idle and 12-hour
-  // session limits (internal/agent/auth.go).
   settings: {
     Hostname: 'Reading…',
     'Server region': 'Not recorded',
     'Display name': 'Operator',
-    'Time zone': 'UTC',
-    'Panel domain': location.hostname,
-    'Basic authentication': 'Not used',
-    'Tunnel only': 'Enabled',
-    'Session timeout': '30 minutes idle · 12 hours at most'
+    'Time zone': 'UTC'
   },
   quotas: {},
   tokens: [],
@@ -540,6 +534,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
   serverTools({ s, c })
+  panelAccess({ s, c })
   const accounts = siteAccounts({ s, c, auditFilter, logout: () => c.logout() })
   const access = siteAccess({ s, c, changePassword: () => accounts.open(go) })
   siteNotifications({ s, c, curr })
