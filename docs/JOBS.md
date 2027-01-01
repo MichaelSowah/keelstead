@@ -118,6 +118,8 @@ An operator pause persists across restarts. It accepts ordinary submissions whil
 | `review` | Inspect the journal and real effects. Uncertainty creates a hold tied to this request. |
 | `switched` | Traffic committed. Read the committed revision in `Result`. When the final worker check identifies missing or unhealthy slots, the result also names them. Check worker and scheduler health, cleanup and `site reconcile`. A second rollback could send traffic back to the release you just left. |
 
+**New in v0.8.1.** A backup whose copy did not reach its destination ends as `failed` with `copy_failed`. The local archive is complete and stays. `keelstead backup history` has [the reason](BACKUP-RECOVERY.md#a-copy-that-failed). Send it again with `keelstead backup push ID --to=NAME` or from the dashboard. Do not take a new backup for that.
+
 ### Which control to use
 
 - `Paused` means an operator stopped dispatch. Use `keelstead agent resume` when ready.

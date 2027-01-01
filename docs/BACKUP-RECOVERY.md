@@ -181,7 +181,7 @@ If the backup of the whole host fails, the fallback archives of the sites belong
 
 Every deleted backup is in the activity list as `backup.deleted`. A deletion that was cut off is finished by the next run, and each backup still has one entry. After a restore of the host all schedules are gone. Make them again and choose the period.
 
-**Off-site copies are never deleted.** Set an expiry rule at your provider, with a period at least as long as the one here.
+Copies at a [destination](#destinations) have a period of their own. Nothing is ever deleted at the one of `offsite.json`. Set an expiry rule at your provider there, with a period at least as long as the one here.
 
 Before you save, the dashboard compares the size of the last backup with the free space, without the reserve and without what the other schedules will still need. A schedule that cannot fit is refused. The size can grow later. A run without enough room fails before it writes and deletes nothing.
 
@@ -210,6 +210,65 @@ keelstead backup schedule orders.example.com --daily=03:30 --offsite
 The CLI checks the local ciphertext, writes `ID.tar.age` and reads it back to compare its size and SHA-256. Only then does it publish and verify `ID.json`. This unencrypted receipt contains UUIDs, scope, time, size and checksum. The manifest and application data stay encrypted. Allow bandwidth for a full read-back. Only count a pair with a matching receipt as complete.
 
 On failure the command exits unsuccessfully and keeps the local set. Inspect the service journal and retry `keelstead backup push "$ID"`. An identical remote object is reused. A conflicting object stops the transfer. Investigate storage errors before creating a new set. A later scheduled run creates a new ID and does not retry earlier failures. Retrieving an archive uses your storage provider's tools. Compare it against an independently retained checksum and [verify it off-host](#check-a-downloaded-archive).
+
+## Destinations
+
+**New in v0.8.1.** An administrator adds destinations under **Storage & backups → Destinations**. It needs inventory schema 40. Nothing leaves the server before somebody chooses a destination for a schedule or for one backup. Backups are encrypted before they leave, as always, and you need your recovery key to open them.
+
+| Type | What it needs |
+|---|---|
+| S3 | Endpoint, region, bucket, access key and secret key. Any provider with this interface works, also one in your own network. Keelstead writes addresses as `https://ENDPOINT/BUCKET/NAME`. |
+| SFTP | Server, port, user, and a password or the public key that the form shows |
+| WebDAV | The address of a collection that exists, user and password. The rules for the receiver are those of [off-site storage](#off-site-storage). |
+
+**Test and save** writes a small file, reads it back, compares it and removes it. Nothing is saved if a step fails, and the page names the step and the reason. With **Always** no right to delete is needed. Then the small test file may stay, and the page says so. With a period the access must be able to delete.
+
+For a new SFTP server the first click only asks for its host key. Compare the fingerprint with the one of the server, confirm it and save. From then on Keelstead accepts only this key. If the server gets another one, every copy fails with `copy_host_key` and no password is sent. Edit the destination, enter the server again and confirm the new fingerprint.
+
+Keelstead reads every copy back in full and compares it. Some providers charge for that traffic. A file larger than 256 MiB goes to S3 in parts of 64 MiB or more. If that is cut off, Keelstead ends the upload at the provider, so that no hidden parts stay.
+
+### What is deleted at a destination
+
+After each run of a schedule, its copies older than the period of the destination are deleted there, also if the new copy failed. The rules are strict:
+
+- Only copies that this schedule made and that Keelstead has in its own list. Any other file stays, also one with a similar name.
+- The newest two copies of the schedule always stay, even if newer ones have failed for weeks.
+- Copies sent by hand, of a schedule that was removed, and at a destination that the schedule used before stay. Delete them at the provider.
+- A bucket that keeps old versions still has the deleted files, and they cost space. Set a rule for that at the provider.
+
+A deletion that was cut off goes on with the next run. A destination that a schedule uses cannot be removed. Removing one deletes no copy there.
+
+### A copy that failed
+
+The local backup stays. The job ends with `copy_failed`, and the list of destinations and `keelstead backup history` say why:
+
+| Code | Meaning |
+|---|---|
+| `copy_unreachable` | No answer from this address |
+| `copy_certificate` | The certificate is not valid for the address |
+| `copy_denied` | The access was refused or lacks a right |
+| `copy_full` | No space left |
+| `copy_changed` | What came back is not what was sent |
+| `copy_interrupted` | The connection was cut off |
+| `copy_host_key` | The SFTP server showed another key |
+| `copy_region` | The bucket is in another region or at another endpoint |
+| `copy_folder` | The folder or bucket does not exist |
+| `copy_clock` | The clock of this server is wrong |
+| `copy_failing` | The provider has a problem |
+| `copy_stopped` | The change was no longer allowed |
+| `copy_refused` | Any other refusal |
+
+### Together with offsite.json
+
+`/etc/keelstead/offsite.json` keeps working unchanged, also for its schedules. It is in the list as **Off-site**. You can test it and send a backup there. Only root can change or remove it, in the file. Keelstead never copies its token into the inventory. To replace it, add a destination, choose it in the schedules and then remove the file.
+
+## Disk limits
+
+**New in v0.8.1.** **Storage & backups → Disk usage** shows the space of each site: its versions, its files, its database, its local backups and the images that no other site uses. A limit counts the total of that row.
+
+At the limit Keelstead refuses a new upload in the dashboard, a new version, also from CI, and a new staging copy. The refusal names the limit. An upload that reaches it on the way ends, and its files are removed. Running sites, backups, rollback, deleting, SFTP and commands in the terminal go on. A limit does not stop an application that writes by itself.
+
+The numbers come from a measurement in the background. It looks again after 10 minutes while the page is open, and every hour if a site has a limit. Before an upload or a new version Keelstead also looks at the files of that one site again, for two seconds at most. Packages that are installed during a deployment can still go over the limit.
 
 ## Persistent uploads
 

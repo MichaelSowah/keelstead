@@ -1332,6 +1332,16 @@ keelstead backup schedule --weekly=Sun@02:00 --keep=90 --offsite
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
 
+**New in v0.8.1.** `--offsite=NAME` and `keelstead backup push ID --to=NAME` use a [destination of the dashboard](BACKUP-RECOVERY.md#destinations). Without a name they use `/etc/keelstead/offsite.json`, as before.
+
+```bash
+keelstead backup create --offsite=Hetzner
+keelstead backup schedule orders.example.com --daily=03:30 --keep=30 --offsite=Hetzner
+keelstead backup push "$ID" --to=Hetzner
+```
+
+Destinations are added, changed and removed only in the dashboard. A [disk limit](BACKUP-RECOVERY.md#disk-limits) counts for the dashboard and CI, and never for a command in the terminal.
+
 Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. It counts all kinds together: backups by hand, before an update or promotion, and from every schedule. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
 
 ## Private host restore
