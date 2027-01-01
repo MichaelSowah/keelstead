@@ -11,7 +11,11 @@ function legacyRuntimes(event) {
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
-    <details v-if="s.area==='server'&&s.tab==='Runtimes'" class="reviewScenarios">
+    <details v-if="s.area==='server'&&s.tab==='Notifications'" class="reviewScenarios">
+      <summary>Design review</summary>
+      <label><input type="checkbox" :checked="!!s.notifications.failure" @change="s.notifications.failure=$event.target.checked?{reason:'Slack did not accept the message.',time:Date.now()}:null"/> Alerts are not arriving</label>
+    </details>
+    <details v-else-if="s.area==='server'&&s.tab==='Runtimes'" class="reviewScenarios">
       <summary>Runtime scenarios</summary>
       <label><input type="checkbox" :checked="!s.projects" @change="legacyRuntimes"/> Original runtime list</label>
     </details>

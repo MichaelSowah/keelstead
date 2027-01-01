@@ -1,3 +1,4 @@
+import {localTime} from './team.js'
 import {newAddress} from './proxy.js'
 import { computed, reactive, nextTick, watch } from 'vue'
 import { failingJobs } from './cron.js'
@@ -149,7 +150,10 @@ export function workspace({
     return running + ' of ' + total + ' workers'
   }
   const issues = computed(() =>
-    active.value.flatMap((a) => [
+    (s.rights?.server!==false && s.notifications?.failure?[{
+      a:{name:'Alerts are not arriving'},message:s.notifications.failure.reason+' · '+localTime(s.notifications.failure.time),
+      page:'Settings',tab:'Notifications',icon:'bell'
+    }]:[]).concat(active.value.flatMap((a) => [
       ...(a.proxy?.next?[{a,message:newAddress(a.proxy)+' · '+a.proxy.address+' → '+a.proxy.next,page:'Settings',icon:'network'}]:[]),
       ...certificateIssues(a).map(message=>({a,message,page:'Domains',icon:'shield-check'})),
       ...failingJobs(a).map(name=>({a,message:name+' · Three consecutive failures',page:'Workers & Cron',icon:'clock'})),
@@ -158,7 +162,7 @@ export function workspace({
         ? [{ a, message: statusText(a) + (a.workerHealth ? '' : ' running'), page: 'Workers & Cron', icon: 'cpu' }]
         : []),
       ...(a.age === null ? [{ a, message: 'No backup recorded', page: 'Backups', icon: 'cloud-off' }] : [])
-    ])
+    ]))
   )
   const groupedServer = computed(() => [
     ['Server', serverNav.slice(0, 3)],

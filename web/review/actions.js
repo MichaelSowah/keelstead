@@ -1,3 +1,4 @@
+import {notifications} from './notifications.js'
 import {sampleAccounts} from './team.js'
 import {proxyModel,changeProxy} from './proxy.js'
 import {describeImage,setPaths} from './docker.js'
@@ -32,6 +33,7 @@ export function reviewActions(ctx) {
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
   s.access=sampleAccess(s)
+  s.notifications=notifications(s)
   s.accounts=sampleAccounts(s,{logout,record,go})
   s.legacyAccount=location.hash.startsWith('#/sign-in/legacy')
   s.runtime=reviewRuntime(s,activate)

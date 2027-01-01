@@ -619,18 +619,7 @@ export function createModel(source) {
         null,
         'No retired applications. Retiring an application retains its data.'
       )
-    if (p === 'Monitoring' && t === 'Alerts')
-      return collection(
-        'alert',
-        s.alertsConfig,
-        [
-          ['Metric', ['CPU', 'Memory', 'Disk usage', 'Load average']],
-          'Threshold',
-          ['Destination', ['Email', 'Slack']],
-          ['Status', enabled]
-        ],
-        { Metric: 'CPU', Threshold: '90%', Destination: 'Email', Status: 'Enabled' }
-      )
+    if (p === 'Monitoring' && t === 'Alerts') return {}
     if (p === 'Security' && !a && t === 'Firewall')
       return collection(
         'rule',
@@ -699,7 +688,7 @@ export function createModel(source) {
         )
       return table(
         'Service|Purpose|Connection',
-        s.partners.filter(v=>v.Name!=='GitHub').map((v) =>
+        s.partners.filter(v=>!['GitHub','Slack'].includes(v.Name)).map((v) =>
           row(
             [v.Name, v.Use, pill(v.Status)],
             act(v.Status === 'Connected' ? 'Disconnect' : 'Connect', () =>
@@ -718,12 +707,7 @@ export function createModel(source) {
       )
     }
     if (p === 'Settings' && !a) {
-      if (t === 'Notifications')
-        return conf('Notification settings', s.settings, [
-          'Alert email',
-          ['Email notifications', enabled],
-          'Disk warning'
-        ])
+      if (t === 'Notifications') return {}
       if (t === 'Recovery')
         return table('Item|State', [
           row(
@@ -1027,7 +1011,7 @@ export function createModel(source) {
   const ready = computed(() => {
     if (!plan || s.login) return true
     if (s.area === 'site') return plan.site.includes(s.page)
-    if (s.area==='server' && ['Users & roles','Audit trail'].includes(s.tab))return true
+    if (s.area==='server' && ['Users & roles','Audit trail','Notifications','Alerts'].includes(s.tab))return true
     if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
     return true
   })
@@ -1037,7 +1021,7 @@ export function createModel(source) {
       : s.area === 'server'
         ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
         : panels.value
-    ).map((panel) => ({ ...panel, off: !!plan && panel.title!=='Audit trail' && !plan.panels.includes(panel.title) }))
+    ).map((panel) => ({ ...panel, off: !!plan && !['Audit trail','Notifications','Alerts','Users & roles'].includes(panel.title) && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)

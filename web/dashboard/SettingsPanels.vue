@@ -1,4 +1,7 @@
 <script>
+import MetricAlerts from './MetricAlerts.vue'
+import NotificationSettings from './NotificationSettings.vue'
+import SiteChecks from './SiteChecks.vue'
 import TeamUsers from './TeamUsers.vue'
 import AuditFilters from './AuditFilters.vue'
 import WordPressPanel from './WordPressPanel.vue'
@@ -36,7 +39,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { SiteChecks,MetricAlerts,NotificationSettings,TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -66,6 +69,7 @@ export default {
   </div>
   <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
+  <SiteChecks v-if="curr && s.area==='site' && s.page==='Settings' && !curr.staging" :key="curr.id" :site="curr" :model="s.notifications" :denied="s.rights?.server===false"/>
   <WordPressPanel v-if="s.area==='site' && curr?.wp && s.page==='Settings'" id="wordpress" :key="curr.id"
     :model="curr.ops?.wordpress" :denied="s.rights?.manage===false" :info="curr.wp" :sample="!s.live"
     @action="(...args)=>curr.ops.wordpress.action(...args)" @queue="curr.ops.wordpress.queue($event)"
@@ -295,6 +299,8 @@ export default {
     <!-- What the variables wait for. Above the list, which can be long. -->
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
+    <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
+    <MetricAlerts v-if="title==='Alerts'" :model="s.notifications" :code="s.access?.enabled" @notifications="go('Settings',null,'Notifications')"/>
     <TeamUsers v-if="title==='Users & roles'" :model="s.accounts" :rows="s.roles" :sites="active" :keys="s.ci?.keys" :code="s.access?.enabled"
       @open="r=>r.label==='CI keys'?s.ci.open(r.a,true):go(r.page,r.a,r.part)"/>
     <AuditFilters v-if="title==='Audit trail'" :people="auditPeople" :sites="auditSites" :filter="auditFilter"/>

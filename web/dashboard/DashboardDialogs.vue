@@ -112,7 +112,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <UButton variant="link" color="neutral" class="guideLink" @click="go('Storage & backups')">
+          <UButton v-if="s.rights?.server!==false" variant="link" color="neutral" class="guideLink" @click="go('Storage & backups')">
             <Icon name="hard-drive" />
             <span>
               Storage &amp; backups
@@ -120,7 +120,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <UButton variant="link" color="neutral" class="guideLink" @click="go('Activity')">
+          <UButton v-if="s.rights?.audit!==false" variant="link" color="neutral" class="guideLink" @click="go('Activity')">
             <Icon name="activity" />
             <span>
               Activity
@@ -140,7 +140,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             @click="
               () => {
                 dismiss()
-                go(issue.page, issue.a)
+                go(issue.page, issue.tab?null:issue.a, issue.tab)
               }
             "
           >

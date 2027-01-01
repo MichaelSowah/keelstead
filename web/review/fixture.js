@@ -329,7 +329,6 @@ const state = reactive({
     { Name: 'GitHub', Use: 'Repository builds', Status: 'Connected' },
     { Name: 'Hetzner', Use: 'Scheduled snapshots', Status: 'Disconnected' },
     { Name: 'Cloudflare', Use: 'DNS integration', Status: 'Disconnected' },
-    { Name: 'Slack', Use: 'Incident notifications', Status: 'Disconnected' }
   ],
   activity: jobs.map((j) => ({
     action: j.name,
@@ -347,17 +346,13 @@ const state = reactive({
     'Basic authentication': 'Disabled',
     'Panel domain': 'ks-prod-01.localhost',
     'Tunnel only': 'Enabled',
-    'Alert email': 'operator@example.test',
-    'Disk warning': '85%',
     'Two-factor login': 'Disabled',
     'Session timeout': '30 minutes',
     'Display name': 'Michael Sowah',
     'Server region': 'Frankfurt · DE',
-    'Email notifications': 'Enabled'
   },
   quotas: { Memory: '8 GB', 'Reserved memory': '1 GB', 'Minimum free disk': '5 GB' },
   tokens: [],
-  alertsConfig: [{ Metric: 'Disk usage', Threshold: '85%', Destination: 'Email', Status: 'Enabled' }]
 })
 const s = state
 Object.assign(s, {
