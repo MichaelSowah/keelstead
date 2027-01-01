@@ -34,6 +34,15 @@ type MetricAlert struct {
 	Email, Slack, Enabled bool
 }
 
+// Goes says where an alert arrives with these services. One that leads only to a
+// service that is gone uses the other.
+func (a MetricAlert) Goes(email, slack bool) (toEmail, toSlack bool) {
+	if toEmail, toSlack = a.Email && email, a.Slack && slack; toEmail || toSlack {
+		return
+	}
+	return email, slack
+}
+
 // DefaultCheckMinutes is how often a site without a choice is asked. 0 is never.
 const DefaultCheckMinutes = 5
 
@@ -202,4 +211,24 @@ func (s *Store) SetSiteCheck(ctx context.Context, siteID string, minutes int) er
  ON CONFLICT(site_id) DO UPDATE SET minutes=excluded.minutes`, siteID, minutes)
 		return oneCredential(r, err)
 	})
+}
+
+// Changing lists the sites that are deployed, started, stopped or moved right
+// now. A change that was cut off does not count for longer than an hour.
+func (s *Store) Changing(ctx context.Context) (map[string]bool, error) {
+	list := map[string]bool{}
+	err := s.serverTable(ctx, `SELECT DISTINCT target FROM jobs WHERE finished_at IS NULL AND operation GLOB 'site.*'
+ AND operation NOT IN ('site.run','site.command') AND started_at>datetime('now','-1 hour')`, func(r *sql.Rows) error {
+		var id string
+		err := r.Scan(&id)
+		list[id] = true
+		return err
+	})
+	return list, err
+}
+
+// ShownName is the name that somebody gave this server, or empty.
+func (s *Store) ShownName(ctx context.Context) (name string, err error) {
+	err = s.serverTable(ctx, "SELECT display FROM server_details", func(r *sql.Rows) error { return r.Scan(&name) })
+	return
 }

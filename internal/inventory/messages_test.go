@@ -129,3 +129,30 @@ func TestSiteChecks(t *testing.T) {
 		t.Fatal("took two minutes")
 	}
 }
+
+func TestWhereAlertsGo(t *testing.T) {
+	both, email, slack := MetricAlert{Email: true, Slack: true}, MetricAlert{Email: true}, MetricAlert{Slack: true}
+	for _, c := range []struct {
+		MetricAlert
+		email, slack, toEmail, toSlack bool
+	}{{both, true, true, true, true}, {both, false, true, false, true}, {email, true, true, true, false}, {email, false, true, false, true},
+		{slack, true, false, true, false}, {slack, true, true, false, true}, {both, false, false, false, false}} {
+		if toEmail, toSlack := c.Goes(c.email, c.slack); toEmail != c.toEmail || toSlack != c.toSlack {
+			t.Error(c, toEmail, toSlack)
+		}
+	}
+}
+
+func TestShownName(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := serverFixture(t)
+	if name, err := s.ShownName(ctx); err != nil || name != "" {
+		t.Fatal(name, err)
+	}
+	workerCheck(t, s.UpgradeServerSchema(ctx, uuid.NewString()))
+	_, err := s.db.Exec("INSERT INTO server_details VALUES(1,'Shop server','','')")
+	workerCheck(t, err)
+	if name, err := s.ShownName(ctx); err != nil || name != "Shop server" {
+		t.Fatal(name, err)
+	}
+}

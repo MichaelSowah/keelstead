@@ -67,15 +67,19 @@ func (m SiteManager) describe(s *management.BackupSchedule, row scheduleRow, t t
 		s.Health = management.ScheduleDisabled
 		return
 	}
-	// A new schedule, or one that changed, is not late yet.
-	var since time.Time
+	s.Health, s.HealthText = r.health(set, r.since(t), time.Now(), s.LastFailed)
+}
+
+// since is when the time for the next backup began. A new schedule, or one that
+// changed, is not late yet.
+func (r scheduleRecord) since(t timerTarget) (since time.Time) {
 	if info, e := os.Stat(t.path(".timer")); e == nil {
 		since = info.ModTime()
 	}
 	if r.last != nil && r.last.State == "complete" && r.last.Finished.After(since) {
 		since = r.last.Finished
 	}
-	s.Health, s.HealthText = r.health(set, since, time.Now(), s.LastFailed)
+	return since
 }
 
 // scheduleFacts reads the row and what the form needs for its estimate. What

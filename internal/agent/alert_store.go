@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"time"
 )
 
@@ -94,6 +95,11 @@ type Finding struct {
 	State                            FindingState
 	// NoEmail and NoSlack are for an alert about a value with its own choice.
 	NoEmail, NoSlack, Muted bool
+}
+
+// RuleSubject begins with the ID of the alert. A changed one begins anew.
+func RuleSubject(id, metric string, threshold float64) string {
+	return fmt.Sprint(id, "/", metric, "/", threshold)
 }
 
 // Seen is one look at the server. Events has the kinds that could be read: an
@@ -276,7 +282,8 @@ func (w *alertWriter) tell(phase string, f Finding, began int64) error {
 		}
 	}
 	if f.Event == EventMetric && phase != "over" {
-		return w.mark("rule:"+f.Subject, w.now)
+		id, _, _ := strings.Cut(f.Subject, "/")
+		return w.mark("rule:"+id, w.now)
 	}
 	return nil
 }
