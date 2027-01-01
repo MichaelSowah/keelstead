@@ -350,6 +350,12 @@ func (d siteDisk) beginUpload(ctx context.Context, in management.DiskInput) (non
 	} else if room < in.Size {
 		return none, &sitefiles.Refusal{Code: sitefiles.DiskFull, Limit: room, Found: in.Size}
 	}
+	if in.How != management.HowEdit {
+		// Saving a text goes on, because that can be what makes room.
+		if err = d.siteRoom(ctx, d.site.ID, in.Size); err != nil {
+			return none, err
+		}
+	}
 	u := &diskUpload{place: p, folder: folder, name: name, how: in.How, version: in.Version}
 	u.pieces = (in.Size + management.PieceSize - 1) / management.PieceSize
 	t := &diskTask{site: d.site, upload: u, view: management.DiskTask{ID: uuid.NewString(), Kind: "upload", Name: shownName(name), State: "running", Bytes: in.Size, Folder: p.id(folder)}}
@@ -444,6 +450,14 @@ func (m SiteManager) ManagementDiskPiece(ctx context.Context, id, task string, n
 	}
 	if int64(len(data)) != min(management.PieceSize, t.view.Bytes-at) {
 		return out, agent.Refusal("wrong_size")
+	}
+	if u.how != management.HowEdit {
+		// Something else may have filled the site since this upload began.
+		if err = m.siteRoom(ctx, id, t.view.Bytes); err != nil {
+			t.endLocked("failed", nil, err)
+			t.dropUpload(m.host)
+			return out, err
+		}
 	}
 	if err = t.writePiece(ctx, m, at, data); err != nil {
 		if sitefiles.CodeOf(err) == sitefiles.DiskFull {

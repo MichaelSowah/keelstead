@@ -286,7 +286,7 @@ func TestBackupAlerts(t *testing.T) {
 	w.told("The backup of shop.test works again")
 
 	// The copy has nowhere to go.
-	if w.PushBackup(t.Context(), r.ID) == nil {
+	if w.PushBackup(t.Context(), r.ID, "") == nil {
 		t.Fatal("sent")
 	}
 	w.pass(2)
@@ -301,6 +301,32 @@ func TestBackupAlerts(t *testing.T) {
 	}
 	w.pass(1)
 	w.told("The backup of the whole server failed")
+}
+
+// A copy that arrived at one destination says nothing about the others.
+func TestCopyAlertsForEachDestination(t *testing.T) {
+	of := func(archive string) string { return archive }
+	copied := func(to, state string) Attempt {
+		return Attempt{Kind: "offsite", Scope: "a", Destination: to, State: state}
+	}
+	known := map[string]bool{"": true, "one": true, "two": true}
+	for name, tc := range map[string]struct {
+		history []Attempt // The newest first.
+		want    agent.FindingState
+	}{
+		"nothing":                      {nil, agent.Unsure},
+		"one is fine":                  {[]Attempt{copied("one", "complete")}, agent.Fine},
+		"the other failed before":      {[]Attempt{copied("one", "complete"), copied("two", "failed")}, agent.Bad},
+		"the other works again":        {[]Attempt{copied("two", "complete"), copied("one", "complete"), copied("two", "failed")}, agent.Fine},
+		"it failed at a removed place": {[]Attempt{copied("one", "complete"), copied("gone", "failed")}, agent.Fine},
+		"only at a removed place":      {[]Attempt{copied("gone", "failed")}, agent.Unsure},
+		"another site":                 {[]Attempt{{Kind: "offsite", Scope: "b", State: "failed"}}, agent.Unsure},
+		"one that is still on its way": {[]Attempt{copied("one", "running"), copied("one", "failed")}, agent.Bad},
+	} {
+		if got := newestCopy(tc.history, "a", known, of).State; got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 func TestMissedBackup(t *testing.T) {

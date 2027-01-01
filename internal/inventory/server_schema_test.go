@@ -26,7 +26,7 @@ func serverFixture(t *testing.T) (*Store, string, site.Site) {
 	t.Helper()
 	s, path, old := appsFixture(t)
 	workerCheck(t, s.UpgradeAppsSchema(t.Context(), uuid.NewString()))
-	_, err := s.SaveBackupSchedule(old.ID, "daily", 30)
+	_, err := s.SaveBackupSchedule(old.ID, "daily", 30, "")
 	workerCheck(t, err)
 	return s, path, old
 }

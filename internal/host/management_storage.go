@@ -31,6 +31,9 @@ func (m SiteManager) ManagementServerBackups(ctx context.Context) (out managemen
 		if row, out.ScheduleFacts, err = m.scheduleFacts(ctx, db, h, ""); err != nil {
 			return err
 		}
+		if out.Destinations, err = m.destinationNames(db); err != nil {
+			return err
+		}
 		kept, err = db.RetiredKept()
 		return err
 	})

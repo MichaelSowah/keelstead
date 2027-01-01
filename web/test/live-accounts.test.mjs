@@ -196,7 +196,7 @@ test('the team is shown by name, and changes name people and sites by ID', async
   const proof = { password: 'mine', code: '123 456' }, sent = { password: 'mine', code: '123456' }
   const kofi = { Name: 'Kofi', Email: 'kofi@example.com', newPassword: 'a long password for kofi', Role: 'User', Sites: ['blog.test'], id: undefined, ...proof }
   const cases = {
-    'Add user': [kofi, 'team/add', { name: 'Kofi', email: 'kofi@example.com', newPassword: 'a long password for kofi', role: 'user', allSites: false, sites: [blog] }],
+    'Add user': [kofi, 'team/add', { name: 'Kofi', email: 'kofi@example.com', timezone: 'UTC', newPassword: 'a long password for kofi', role: 'user', allSites: false, sites: [blog] }],
     Edit: [{ Name: 'Ama', Email: 'ama@example.com', Role: 'Administrator', Sites: 'All sites', id: ama, ...proof }, 'team/change', { id: ama, name: 'Ama', email: 'ama@example.com', role: 'administrator', allSites: true, sites: [] }],
     'Set a new password': [{ id: ama, newPassword: 'another long password', ...proof }, 'team/password', { id: ama, newPassword: 'another long password' }],
     Disable: [{ id: ama, ...proof }, 'team/disable', { id: ama }], Enable: [{ id: ama, ...proof }, 'team/enable', { id: ama }],

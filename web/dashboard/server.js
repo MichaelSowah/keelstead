@@ -16,5 +16,6 @@ export const localOnly='Only on this server'
 export const siteDiskColumns=['Versions','Files','Database','Backups','Images']
 export const overLimit=site=>!!site?.diskLimit && site.diskUsed>=site.diskLimit
 export const limitMessage=site=>'This site has reached its limit of '+site.diskLimit+' GB.'
-export const size=value=>Number(value.toFixed(2))+' GB'
+// Nobody could measure a part without a value yet.
+export const size=value=>value==null?'—':Number(value.toFixed(2))+' GB'
 export const restartable=name=>['Keelstead agent','Keelstead API','File transfer'].includes(name)

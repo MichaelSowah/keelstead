@@ -235,6 +235,7 @@ var inspectionSlots = make(chan struct{}, 2)
 func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out management.Environment, err error) {
 	var s site.Site
 	var ps []site.Process
+	var limits map[string]int64
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		s, e = db.ActiveEnvironment(ctx, id)
@@ -250,6 +251,9 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if out.CISkipped, e = db.CISkipped(s.Active.ID); e != nil {
 			return e
 		}
+		if limits, e = db.DiskLimits(); e != nil {
+			return e
+		}
 		out.Recovery, e = recoveryState(ctx, db, s)
 		return e
 	})
@@ -257,6 +261,7 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		return out, err
 	}
 	out.Summary = summary(s)
+	out.Disk = m.diskLimit(s.ID, limits[s.ID])
 	out.PHPVersion, out.Environment = activePHP(s), environmentOf(s)
 	out.State = siteState(s)
 	out.SchedulerState = "disabled"

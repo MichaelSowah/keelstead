@@ -845,14 +845,14 @@ test('a schedule shows what the server saved and sends only the fields of its fr
   keepOps(curr.value)
   await nextTick()
   assert.deepEqual([m.loading, m.scope, m.state, m.note, m.last, m.locked], [false, 'shop.test', 'Needs attention', 'The last backup is late.', '2026-12-27 02:00 UTC', ''])
-  assert.deepEqual({ ...m.saved }, { frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, destination: 'Local + off-site', status: 'Enabled' })
+  assert.deepEqual({ ...m.saved }, { frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, destination: 'Off-site', status: 'Enabled' })
   api.plans['site-schedule'] = () => ({ requires: ['password'] })
   await m.save(form({ password: 'test' }))
   assert.deepEqual(api.sent[0], ['site-schedule', { schedule: { frequency: 'Hourly', minute: 5, retention: 7, enabled: true }, mode: 'local' }, shop])
   assert.deepEqual(api.sent[1].slice(0, 1).concat(api.sent[1][2], api.sent[1][1].password), ['reauth!', shop, 'test'])
   assert.equal(api.sent[2][0], 'site-schedule!')
   assert.equal(m.done, 'Schedule saved.')
-  assert.deepEqual(scheduleChoice(form({ frequency: 'Weekly', destination: 'Local + off-site', status: 'Disabled', retention: 0 })),
+  assert.deepEqual(scheduleChoice(form({ frequency: 'Weekly', destination: 'Off-site', status: 'Disabled', retention: 0 }), [{ id: 'offsite.json', name: 'Off-site' }]),
     { schedule: { frequency: 'Weekly', time: '02:00', weekday: 'Sunday', retention: 0, enabled: false }, mode: 'offsite' })
   assert.deepEqual(scheduleChoice(form({ frequency: 'Daily' })).schedule, { frequency: 'Daily', time: '02:00', retention: 7, enabled: true })
 })

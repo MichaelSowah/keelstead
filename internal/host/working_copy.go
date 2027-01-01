@@ -434,6 +434,9 @@ func (r *checkRun) takeWorking(ctx context.Context) error {
 	if err = roomFor(ctx, filepath.Dir(r.dir), first.Bytes+int64(len(first.Files))*fileCost); err != nil {
 		return err
 	}
+	if err = r.room(ctx, first.Bytes); err != nil {
+		return err
+	}
 	draft, err := tree.Begin(r.m.host.treeRoot())
 	if err != nil {
 		return err

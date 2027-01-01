@@ -51,7 +51,7 @@ func (q *Queue) resumeTransfer() (bool, error) {
 	}
 	q.transfers = q.transfers[1:]
 	q.mu.Unlock()
-	result := Result{Failed, "transfer_failed"}
+	result := Result{Failed, CopyFailed}
 	if ok {
 		result = q.runArchive(t)
 	} else {
@@ -220,3 +220,7 @@ func (q *Queue) dataLoop(ctx context.Context, lane string) error {
 	}
 	return nil
 }
+
+// CopyFailed is the result of a copy that did not reach its destination. The
+// attempt of the backup has the reason.
+const CopyFailed = "copy_failed"

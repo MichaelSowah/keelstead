@@ -278,6 +278,7 @@ export function fileRefusal(e = {}, type = e.type) {
     interrupted: 'The server stopped during this check. Check the files again.',
     too_large: counted || 'Size limit',
     disk_full: 'Free disk space',
+    site_limit: 'Disk limit of this site',
     time_limit: counted || 'Time limit'
   }
   const folder = folderRefusal(code, type)

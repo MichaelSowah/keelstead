@@ -186,6 +186,9 @@ func (m SiteManager) DeployCI(ctx context.Context, g Grant, image string, expect
 	if e := m.withInventory(false, func(db *inventory.Store, _ inventory.Server) error { return g.allowed(db) }); errors.Is(e, inventory.CIStoppedKey) {
 		return result, e
 	}
+	if e := m.siteRoom(ctx, g.SiteID, 0); e != nil {
+		return result, e
+	}
 	if job, e := m.pushesImage(ctx, g, image, expected); e != nil || job {
 		if e != nil {
 			return result, e

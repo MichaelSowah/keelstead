@@ -39,7 +39,9 @@ type alertFacts struct {
 	changing map[string]bool
 	sites    []site.Site
 	plans    map[string]inventory.BackupSchedule
-	server   string
+	// places are the destinations of copies. The empty one is that of offsite.json.
+	places map[string]bool
+	server string
 }
 
 func (m SiteManager) alertFacts(ctx context.Context) (f alertFacts, err error) {
@@ -67,6 +69,14 @@ func (m SiteManager) alertFacts(ctx context.Context) (f alertFacts, err error) {
 		}
 		if f.plans, err = db.BackupSchedules(); err != nil {
 			return err
+		}
+		places, err := db.Destinations()
+		if err != nil {
+			return err
+		}
+		f.places = map[string]bool{"": true}
+		for _, d := range places {
+			f.places[d.ID] = true
 		}
 		f.sites, err = db.Sites()
 		return err
@@ -221,7 +231,7 @@ func (m SiteManager) backupFindings(f alertFacts, now time.Time) ([]agent.Findin
 		}
 		saved := newestBackup(history, same, scope)
 		saved.Event, saved.Subject, saved.Site, saved.Name = agent.EventBackup, about.Subject, about.Site, about.Name
-		sent := newestCopy(history, scope, func(archive string) string {
+		sent := newestCopy(history, scope, f.places, func(archive string) string {
 			if of, known := made[archive]; known {
 				return of
 			}
@@ -271,16 +281,20 @@ func newestBackup(history []Attempt, same map[string]string, scope string) (x ag
 	return
 }
 
-func newestCopy(history []Attempt, scope string, of func(string) string) (x agent.Finding) {
+// newestCopy is about the last copy at each destination that is still there. One
+// that failed at any of them counts, also when another one has a newer copy.
+func newestCopy(history []Attempt, scope string, known map[string]bool, of func(string) string) (x agent.Finding) {
+	seen := map[string]bool{}
 	for _, a := range history {
-		if a.Kind != "offsite" || a.State != "failed" && a.State != "complete" || of(a.Scope) != scope {
+		if a.Kind != "offsite" || a.State != "failed" && a.State != "complete" || !known[a.Destination] || seen[a.Destination] || of(a.Scope) != scope {
 			continue
 		}
-		x.State = agent.Fine
+		seen[a.Destination] = true
 		if a.State == "failed" {
 			x.State = agent.Bad
+			return
 		}
-		return
+		x.State = agent.Fine
 	}
 	return
 }

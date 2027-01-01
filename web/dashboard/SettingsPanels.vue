@@ -297,8 +297,8 @@ export default {
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
     <SystemServices v-if="title==='System services'" :model="tools('System services')" :rows="s.services" :code="s.access?.enabled"/>
-    <ServerSettings v-if="title==='General'" :model="tools('General')" :settings="s.settings" :facts="s.live?s.serverCard?.facts||[]:serverCard.facts"/>
-    <BackupDestinations v-if="title==='Destinations'" :model="tools('Destinations')" :rows="s.destinations" :code="s.access?.enabled"/>
+    <ServerSettings v-if="title==='General'" :model="s.storage?.server||tools('General')" :settings="s.storage?s.storage.server.settings:s.settings" :facts="s.storage?s.storage.server.facts:s.live?s.serverCard?.facts||[]:serverCard.facts"/>
+    <BackupDestinations v-if="title==='Destinations'" :model="s.storage?.places||tools('Destinations')" :rows="s.destinations" :code="s.access?.enabled"/>
     <FirewallRules v-if="title==='Firewall'" :model="tools('Firewall')" :code="s.access?.enabled"/>
     <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
@@ -362,13 +362,13 @@ export default {
         </div>
       </form>
     </RecordTable>
-    <SiteDiskUsage v-if="title==='Disk usage'" :model="tools('Disk usage')" :code="s.access?.enabled"/>
-    <div v-if="s.live && !tools('Destinations') && t==='Recovery points' && !curr?.privateRecovery" class="pad">
+    <SiteDiskUsage v-if="title==='Disk usage'" :model="s.storage?.disks||tools('Disk usage')" :code="s.access?.enabled"/>
+    <div v-if="s.live && !s.storage && !tools('Destinations') && t==='Recovery points' && !curr?.privateRecovery" class="pad">
       <label class="taskField">Destination<select disabled class="taskInput"><option>Only on this server</option></select></label>
       <small>Not connected yet</small>
     </div>
     <CataloguePanel v-if="s.live && !curr?.privateRecovery && (t==='Recovery points' || t==='Disk usage')"
-      :site="curr" :disk="t==='Disk usage'"
+      :site="curr" :disk="t==='Disk usage'" :places="s.backupPlaces?.(curr)"
       @retention="go('Storage & backups', null, 'Server recovery points')" />
     <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
       :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"

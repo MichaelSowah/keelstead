@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
@@ -23,6 +24,7 @@ type archiveReview struct {
 	plan                       management.DeploymentPlan
 	binding                    agent.Binding
 	domain, scope, destination string
+	to                         place
 	receipt                    Receipt
 }
 
@@ -84,10 +86,10 @@ func (m SiteManager) archivePlan(ctx context.Context, db *inventory.Store, h inv
 		return v, e
 	}
 	if op == "host-push" || op == "site-push" || op == "site-backup-offsite" || in.Mode == "offsite" {
-		_, v.destination, e = m.host.reviewedRemote()
-		if e != nil {
-			return v, agent.Refusal("unavailable")
+		if v.to, e = m.placeIn(db, in.To); e != nil {
+			return v, placeRefusal(e)
 		}
+		v.destination = v.to.digest
 	}
 	v.plan.Plan = planHash("archive/v1", v.plan, v.binding, in, v.receipt, v.destination)
 	return v, nil
@@ -105,6 +107,7 @@ func (m SiteManager) wholeScope(db *inventory.Store, id string) error {
 type archiveBatch struct {
 	host                 SiteManager
 	request, destination string
+	to                   place
 	pins                 []*os.File
 	archives             []Receipt
 	partial              bool
@@ -130,7 +133,8 @@ func (x *archiveBatch) process(ctx context.Context, r Receipt, allow func() bool
 	if x.destination != "" {
 		kind = "offsite"
 	}
-	_, err := x.host.trackRequest(x.request, kind, r.ID, func() (Receipt, error) {
+	a := Attempt{RequestID: x.request, ID: uuid.NewString(), Kind: kind, Scope: r.ID, Destination: x.to.ID}
+	_, err := x.host.trackAttempt(a, func() (Receipt, error) {
 		receipt, e := x.host.readReceipt(r.ID)
 		if e != nil || !reflect.DeepEqual(receipt, r) {
 			return r, errors.New("archive receipt changed")
@@ -141,14 +145,7 @@ func (x *archiveBatch) process(ctx context.Context, r Receipt, allow func() bool
 		if ctx.Err() != nil || kind == "verify" {
 			return r, ctx.Err()
 		}
-		remote, d, e := x.host.host.reviewedRemote()
-		if e != nil || d != x.destination {
-			return r, errors.New("destination changed")
-		}
-		return r, x.host.sendChecked(backup.WithSendGuard(ctx, func() bool {
-			_, now, e := x.host.host.reviewedRemote()
-			return e == nil && now == d && allow()
-		}), remote, r)
+		return r, x.host.sendTo(backup.WithSendGuard(ctx, allow), x.to, r)
 	})
 	return err
 }
@@ -160,7 +157,7 @@ func (x *archiveBatch) Run(ctx context.Context, allow func() bool) agent.Result 
 				return interrupted
 			}
 			if x.destination != "" {
-				return agent.Result{State: agent.Failed, Info: "transfer_failed"}
+				return agent.Result{State: agent.Failed, Info: agent.CopyFailed}
 			}
 			return agent.Result{State: agent.Failed, Info: "verification_failed"}
 		}
@@ -194,7 +191,7 @@ func (m SiteManager) ArchiveAction(wait context.Context, j agent.Job, r agent.Re
 			result = deploymentRefusal(e)
 			return nil
 		}
-		x.destination = v.destination
+		x.destination, x.to = v.destination, v.to
 		if !capture {
 			if e = x.pin(v.receipt); e != nil {
 				return e
@@ -254,7 +251,7 @@ func (m SiteManager) ArchiveAction(wait context.Context, j agent.Job, r agent.Re
 			for _, set := range sets {
 				current, e := m.readReceipt(set.ID)
 				if e != nil || current.ServerID != h.ID || current.SHA256 != set.SHA256 || x.pin(current) != nil {
-					result = agent.Result{State: agent.Failed, Info: "transfer_failed"}
+					result = agent.Result{State: agent.Failed, Info: agent.CopyFailed}
 					return nil
 				}
 			}

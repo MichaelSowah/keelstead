@@ -3,6 +3,7 @@ export const engineMissing = (mysql: { reason: string; command?: string }) =>
   'WordPress needs MySQL, which is ' + mysql.reason.toLowerCase() + ' on this server. ' + (mysql.command ? 'An administrator can install it once with ' + mysql.command + '.' : 'Start it in Services first.')
 // Shared by the action review, the terminal job result and the design review.
 export const dataMessages = {
+  site_limit: 'This site has reached its disk limit. Nothing was changed.',
   name_taken: 'This database or user name is already used on this server. Choose another name.',
   name_reserved: 'This name is reserved by the server. Choose another name.',
   database_limit: 'This site already has the maximum of 10 databases.',

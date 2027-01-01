@@ -3,6 +3,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -209,7 +210,7 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 	if e != nil {
 		return p, b, e
 	}
-	old.Schedule, old.Kind, old.Keep = row.ID, row.Kind, row.Keep
+	old.Schedule, old.Kind, old.Keep, old.To = row.ID, row.Kind, row.Keep, row.Destination
 	saved := old.timer && !row.removed(old.Enabled)
 	if in.Calendar() == "" && !saved {
 		return p, b, agent.Refusal("not_found")
@@ -238,10 +239,11 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 		}
 	}
 	if in.Mode == "offsite" {
-		_, old.Destination, e = m.host.reviewedRemote()
+		to, e := m.placeIn(db, in.To)
 		if e != nil {
-			return p, b, agent.Refusal("unavailable")
+			return p, b, placeRefusal(e)
 		}
+		old.Destination = to.digest
 	}
 	p.Timer = &old.TimerIntent
 	if saved {
@@ -251,7 +253,7 @@ func (m SiteManager) scheduleReview(ctx context.Context, db *inventory.Store, h 
 		}
 		p.EndsOffsite = old.endsOffsite(in.Mode)
 	}
-	p.Plan = planHash("timer/v2", b, p, old.TimerIntent, in.Calendar(), in.Settings(), in.Mode)
+	p.Plan = planHash("timer/v3", b, p, old.TimerIntent, in.Calendar(), in.Settings(), in.Mode, in.To)
 	// The free space differs with every look, so it is no part of the plan.
 	p.Backups = &review
 	return p, b, nil
@@ -276,7 +278,7 @@ func (t timerTarget) apply(ctx context.Context, in management.Selection, prior t
 	done := agent.Result{State: agent.Success, Info: "complete"}
 	unchanged := prior.TimerIntent
 	unchanged.Destination = old.Destination
-	unchanged.Schedule, unchanged.Kind, unchanged.Keep = old.Schedule, old.Kind, old.Keep
+	unchanged.Schedule, unchanged.Kind, unchanged.Keep, unchanged.To = old.Schedule, old.Kind, old.Keep, old.To
 	same := unchanged == *old && !prior.stale && prior.timer == prior.service
 	// Before touching a unit, a different run invalidates the preview but
 	// creates no ambiguous edit. During recovery first recognize a verified
@@ -428,11 +430,11 @@ func timerComplete(old *management.TimerIntent, in management.Selection, end tim
 		end.Invocation != "" && end.Invocation != old.Invocation
 }
 
-// change leaves the timer alone if only the retention is new. Nothing starts a
-// missed run then.
+// change leaves the timer alone if only the retention or the destination is new.
+// Nothing starts a missed run then.
 func (t timerTarget) change(ctx context.Context, in management.Selection, settings management.ScheduleSettings, observed timerState, recovering bool) agent.Result {
 	old := in.Timer
-	if in.Daily != "" && settings.Retention != old.Keep && in.Daily == old.Daily && (in.Mode == "offsite") == old.Offsite && settings.Enabled == old.Enabled {
+	if in.Daily != "" && (settings.Retention != old.Keep || savedPlace(in) != old.To) && in.Daily == old.Daily && (in.Mode == "offsite") == old.Offsite && settings.Enabled == old.Enabled {
 		facts := observed.TimerIntent
 		if observed.stale || !observed.service || !observed.timer || facts.Daily != old.Daily || facts.Offsite != old.Offsite || facts.Enabled != old.Enabled || facts.Active != old.Active {
 			return agent.Result{State: agent.Failed, Info: "stale_plan"}
@@ -446,14 +448,14 @@ func (t timerTarget) change(ctx context.Context, in management.Selection, settin
 }
 
 // saveScheduleRow does nothing before schema 35, where the timer is all there is.
-func saveScheduleRow(db *inventory.Store, id, calendar string, s management.ScheduleSettings) error {
+func saveScheduleRow(db *inventory.Store, id, calendar string, s management.ScheduleSettings, destination string) error {
 	if ready, e := db.ProtectionReady(); e != nil || !ready {
 		return e
 	}
 	if calendar == "" {
 		return db.RemoveBackupSchedule(id)
 	}
-	_, e := db.SaveBackupSchedule(id, strings.ToLower(s.Frequency), s.Retention)
+	_, e := db.SaveBackupSchedule(id, strings.ToLower(s.Frequency), s.Retention, destination)
 	return e
 }
 
@@ -506,8 +508,8 @@ func (m SiteManager) TimerAction(wait context.Context, j agent.Job, r agent.Requ
 			return e
 		}
 		if in.Mode == "offsite" {
-			_, d, e := m.host.reviewedRemote()
-			if e != nil || d != in.Timer.Destination {
+			to, e := m.placeIn(db, in.To)
+			if e != nil || to.digest != in.Timer.Destination {
 				if !recovering {
 					result = agent.Result{State: agent.Failed, Info: "stale_plan"}
 				}
@@ -518,22 +520,48 @@ func (m SiteManager) TimerAction(wait context.Context, j agent.Job, r agent.Requ
 		if e != nil {
 			return e
 		}
-		reviewed := inventory.BackupSchedule{ID: in.Timer.Schedule, Kind: in.Timer.Kind, Keep: in.Timer.Keep}
-		wanted := row.Kind == strings.ToLower(settings.Frequency) && row.Keep == settings.Retention
+		reviewed := inventory.BackupSchedule{ID: in.Timer.Schedule, Kind: in.Timer.Kind, Keep: in.Timer.Keep, Destination: in.Timer.To}
+		wanted := row.Kind == strings.ToLower(settings.Frequency) && row.Keep == settings.Retention && row.Destination == savedPlace(in)
 		if in.Daily == "" {
 			wanted = row.ID == ""
 		}
-		if row != reviewed && !(recovering && wanted) {
+		// A crash can leave only the destination of the next schedule. See below.
+		begun := row.Kind == reviewed.Kind && row.Keep == reviewed.Keep && row.ID == reviewed.ID && row.Destination == savedPlace(in)
+		if row != reviewed && !(recovering && (wanted || begun)) {
 			if !recovering {
 				result = agent.Result{State: agent.Failed, Info: "stale_plan"}
 			}
 			return nil
 		}
+		// A saved destination comes first. A run that starts meanwhile, because it
+		// was missed, must not send its copy to another place.
+		if savedPlace(in) != "" && row.Destination != savedPlace(in) {
+			kind, keep := cmp.Or(row.Kind, strings.ToLower(settings.Frequency)), row.Keep
+			if row.ID == "" {
+				keep = settings.Retention
+			}
+			if _, e = db.SaveBackupSchedule(id, kind, keep, savedPlace(in)); e != nil {
+				return e
+			}
+		}
 		// The row comes last. A run that starts meanwhile, because it was
 		// missed, has the ID already, and nothing is deleted while the two differ.
 		result = t.change(ctx, in, settings, observed, recovering)
-		if result.State == agent.Success && saveScheduleRow(db, id, in.Daily, settings) != nil {
-			result = interrupted
+		switch {
+		case result.State == agent.Success:
+			if saveScheduleRow(db, id, in.Daily, settings, savedPlace(in)) != nil {
+				result = interrupted
+			}
+		case result.State == agent.Failed && savedPlace(in) != "":
+			// The timer did not change, so the row does not either.
+			if reviewed.ID == "" {
+				e = db.RemoveBackupSchedule(id)
+			} else {
+				_, e = db.SaveBackupSchedule(id, reviewed.Kind, reviewed.Keep, reviewed.Destination)
+			}
+			if e != nil {
+				result = interrupted
+			}
 		}
 		return nil
 	})

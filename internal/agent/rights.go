@@ -185,7 +185,9 @@ func init() {
 		"credentials", "access", management.CloudflareRead, management.MessagesRead, management.FirewallRead)
 	allow(rightServer, whole, false, management.TeamRead, management.TeamResources)
 	allow(rightServer, whole, true, management.TeamAdd, management.TeamChange, management.TeamPassword, management.TeamDisable, management.TeamEnable,
-		management.TeamFactorOff, management.TeamRemove)
+		management.TeamFactorOff, management.TeamRemove, management.DestinationsRead, management.DiskLimitsRead)
+	allow(rightServer, whole, true, management.DestinationKey, management.DestinationSave, management.DestinationTest, management.DestinationRemove,
+		management.SetDiskLimit, management.SaveServerDetails)
 	// Every site shows the one address of CI and SFTP.
 	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress, management.FirewallChange, management.FirewallSettle, management.ServiceRestart)
 	// Where messages go, and what they are about.

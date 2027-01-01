@@ -211,6 +211,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if preview {
 		res := a.deny(ctx, refusal)
 		res.Field, res.Problem = field, management.ProblemOf(err)
+		if refusal == management.SiteLimit {
+			errors.As(err, &res.Refusal) // It names the limit.
+		}
 		return res, nil
 	}
 	if management.ScheduleAction(op) {

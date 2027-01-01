@@ -31,7 +31,9 @@ export function siteAccounts({ s, c, auditFilter, logout }) {
     const known = new Map([...(team.value || []).flatMap((m) => m.sites).map((id) => [nameOf(id), id]), ...production().map((a) => [a.name, a.id])])
     return names.map((name) => known.get(name)).filter(Boolean)
   }
-  const row = (x, more) => ({ id: x.id, Name: x.name || personName(x), Email: x.email, Zone: x.timezone, Role: roleNames[x.role], ...more })
+  // Somebody without an own time zone sees the one of the server.
+  const zone = () => c.serverSettings.value?.timeZone || 'UTC'
+  const row = (x, more) => ({ id: x.id, Name: x.name || personName(x), Email: x.email, Zone: x.timezone || zone(), Role: roleNames[x.role], ...more })
 
   const m = reactive({
     busy: '', done: '', error: '', section: '', readError: '',
@@ -70,7 +72,7 @@ export function siteAccounts({ s, c, auditFilter, logout }) {
       case 'Notifications': return ['account/notifications', { notify: d.notify }]
       case 'End': return ['account/sessions/end', { id: d.id }]
       case 'End all others': return ['account/sessions/end-others', {}]
-      case 'Add user': return ['team/add', { ...person, newPassword: d.newPassword, ...access(), ...proof }]
+      case 'Add user': return ['team/add', { ...person, timezone: zone(), newPassword: d.newPassword, ...access(), ...proof }]
       case 'Edit': return ['team/change', { id: d.id, ...person, ...access(), ...proof }]
       case 'Set a new password': return ['team/password', { id: d.id, newPassword: d.newPassword, ...proof }]
       default: return ['team/' + steps[action], { id: d.id, ...proof }]
