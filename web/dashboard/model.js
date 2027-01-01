@@ -502,7 +502,14 @@ export function createModel(source) {
       )
     }
     if (p === 'Jobs') return null
-    if (p === 'Services') return {}
+    if (p === 'Services')
+      return {
+        add: act(
+          'Reboot server',
+          () => cli('Server reboot', host, 'Administrator console', 'Schedule downtime before restarting a host.'),
+          'power'
+        )
+      }
     if (p === 'Runtimes')
       return table(
         'Runtime|Version|Delivery|Availability',
