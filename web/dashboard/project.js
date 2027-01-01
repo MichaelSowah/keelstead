@@ -1,3 +1,4 @@
+import {localTime} from './team.js'
 import { wordpressRefusal } from './wordpressRefusals.js'
 import { programFor } from './programs.js'
 
@@ -128,7 +129,7 @@ export const checkSteps = ['Get the files', 'Unpack and check', 'Install package
 export function utcTime(value) {
   if (!value) return ''
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+  return Number.isNaN(date.getTime()) ? value : localTime(date)
 }
 export function checkedTime(value) {
   if (!value) return ''

@@ -1,3 +1,4 @@
+import {actorLabel,zone,localTime,denied} from './team.js'
 import {ciLabel} from './ci.js'
 import { filesGone } from './project.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
@@ -62,7 +63,7 @@ const stamp = (m) =>
     ? 'Never'
     : m === undefined
       ? 'Unknown'
-      : new Date(Date.now() - m * 60000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+      : localTime(Date.now() - m * 60000)
 
 export { Icon, Mark, Lucide, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp }
 
@@ -82,7 +83,14 @@ export function createModel(source) {
     ['Activity', 'activity'],
     ['Settings', 'settings-2']
   ]
-  const active = computed(() => s.sites.filter((a) => !a.retired))
+  watch(()=>s.accounts?.me?.Zone,value=>zone.value=value||'UTC',{immediate:true})
+  const active = computed(() => s.sites.filter(a=>!a.retired && (!Array.isArray(s.rights?.sites)||s.rights.sites.includes(a.stagingOf?.name||a.name))))
+  const auditFilter=reactive({person:'',site:''})
+  const auditRows=computed(()=>s.activity.filter(entry=>!s.rights || s.rights.server || s.rights.audit&&active.value.some(site=>site.name===entry.target||site.stage?.name===entry.target)))
+  const who=entry=>actorLabel(entry,s.roles)
+  const auditPeople=computed(()=>[...new Set(auditRows.value.map(who))])
+  const auditSites=computed(()=>[...new Set(active.value.flatMap(a=>[a.name,...(a.stage?[a.stage.name]:[])]))])
+  const filteredAudit=computed(()=>auditRows.value.filter(x=>(!auditFilter.person||who(x)===auditFilter.person)&&(!auditFilter.site||x.target===auditFilter.site)))
   const curr = computed(() => active.value.find((a) => a.id === s.sid))
   // The list of sites knows only a summary. Its empty fields say nothing about
   // the site, so its page waits for the details.
@@ -227,7 +235,7 @@ export function createModel(source) {
   const serverCard = computed(
     () =>
       s.serverCard ?? {
-        name: s.settings.Hostname,
+        name: s.settings['Display name']||s.settings.Hostname,
         status: 'Online',
         facts: [
           ['System', 'Ubuntu 24.04 LTS'],
@@ -373,7 +381,7 @@ export function createModel(source) {
       )
     if (p === 'Deployments')
       return table(
-        'Release|Application|Deployed|Status',
+        'Release|Application|Actor|Deployed|Status',
         // A source may supply the server-wide history apart from the sites list.
         (!a && s.releaseSites ? s.releaseSites : ls)
           .flatMap((site) => site.releases.map((r, i) => ({ r, i, site })))
@@ -383,6 +391,7 @@ export function createModel(source) {
               [
                 label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.edited?' · '+r.edited:r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?(site.type===2?' · Files removed':' · Files no longer kept.'):'')).trim()),
                 site.name,
+                who(r),
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
               ],
@@ -402,7 +411,7 @@ export function createModel(source) {
                     ['Build', site.container ? 'Pinned digest · ' + site.id + '-' + r.rev : 'Revision ' + r.rev],
                     ...(r.port?[['HTTP port',r.port]]:[]),
                     ...(r.healthPath?[['Health path',r.healthPath]]:[]),
-                    ['Actor', r.by],
+                    ['Actor', who(r)],
                     ['Revision', r.rev],
                     ['Version', r.version],
                     ['State', live ? 'Live' : 'Previous']
@@ -434,29 +443,7 @@ export function createModel(source) {
       })
     }
     if (p === 'Backups') {
-      // A source that cannot edit destinations here gives its own setup steps.
-      if (t === 'Destinations' && 'setupDestination' in provided)
-        return table(
-          'Name|Provider|Region|Status',
-          s.destinations.map((d) =>
-            row([d.Name, d.Provider, d.Region, pill(d.Status)], act('Edit', () => x.setupDestination(d)))
-          ),
-          s.destinations.some((d) => d.Status !== 'Not configured')
-            ? null
-            : act('Add destination', () => x.setupDestination(), 'plus')
-        )
-      if (t === 'Destinations')
-        return collection(
-          'destination',
-          s.destinations,
-          [
-            'Name',
-            ['Provider', ['S3', 'Wasabi', 'DigitalOcean Spaces', 'Dropbox', 'Google Drive', 'SFTP', 'Custom rclone']],
-            'Region',
-            ['Status', ['Connected', 'Disconnected']]
-          ],
-          { Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }
-        )
+      if (t === 'Destinations') return {}
       // BackupSchedules shows it. The number belongs to the panel.
       if (t === 'Schedules') {
         const m = a ? a.ops?.schedule : s.schedule
@@ -515,22 +502,7 @@ export function createModel(source) {
       )
     }
     if (p === 'Jobs') return null
-    if (p === 'Services')
-      return table(
-        'Service|Version|Memory|State',
-        s.services.filter(v=>!(v.name==='MySQL' && s.flow?.mysqlMissing)).map((v) =>
-          row(
-            [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
-            !['Redis','Varnish'].includes(v.name) && v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
-            ['Redis','Varnish'].includes(v.name)?act('Not connected yet',null,'','externalCache'):act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
-          )
-        ),
-        act(
-          'Reboot server',
-          () => cli('Server reboot', host, 'Administrator console', 'Schedule downtime before restarting a host.'),
-          'power'
-        )
-      )
+    if (p === 'Services') return {}
     if (p === 'Runtimes')
       return table(
         'Runtime|Version|Delivery|Availability',
@@ -562,15 +534,7 @@ export function createModel(source) {
     if (p === 'Storage' && t === 'Disk usage')
       return table(
         'Category|Size|Share',
-        (
-          s.disk ?? [
-            ['Release images', '19.2 GB', '39.5%'],
-            ['Backups', '13.8 GB', '28.4%'],
-            ['PostgreSQL', '8.1 GB', '16.7%'],
-            ['Uploads', '5.4 GB', '11.1%'],
-            ['System', '2.1 GB', '4.3%']
-          ]
-        ).map(([n, size, share]) =>
+        (s.disk ?? []).map(([n, size, share]) =>
           row(
             [n, size, share],
             act('Inspect', () =>
@@ -580,12 +544,12 @@ export function createModel(source) {
                   ['Stored', size],
                   ['Share of usage', share]
                 ],
-                s.diskNote ?? 'Sample accounting includes retained data. Shared images and current releases are protected.'
+                s.diskNote ?? ''
               )
             )
           )
         ),
-        act('Disk limits', () => edit('Capacity', s.quotas, Object.keys(s.quotas)), 'settings-2', 'edit'),
+        null,
         'Measuring disk usage…'
       )
     if (p === 'Storage' || (p === 'Applications' && t === 'Retired'))
@@ -610,79 +574,16 @@ export function createModel(source) {
         null,
         'No retired applications. Retiring an application retains its data.'
       )
-    if (p === 'Monitoring' && t === 'Alerts')
-      return collection(
-        'alert',
-        s.alertsConfig,
-        [
-          ['Metric', ['CPU', 'Memory', 'Disk usage', 'Load average']],
-          'Threshold',
-          ['Destination', ['Email', 'Slack']],
-          ['Status', enabled]
-        ],
-        { Metric: 'CPU', Threshold: '90%', Destination: 'Email', Status: 'Enabled' }
-      )
-    if (p === 'Security' && !a && t === 'Firewall')
-      return collection(
-        'rule',
-        s.firewall,
-        [
-          'Rule',
-          ['Preset', ['Custom', 'HTTP', 'HTTPS', 'SSH']],
-          'Port',
-          ['Family', ['IPv4', 'IPv6', 'Both']],
-          ['Protocol', ['TCP', 'UDP']],
-          'Source',
-          ['Action', ['Allow', 'Deny']]
-        ],
-        { Rule: 'Custom', Family: 'IPv4', Preset: 'Custom', Protocol: 'TCP', Action: 'Allow', Source: '192.0.2.0/24' }
-      )
-    if (p === 'Security' && t === 'Panel access')
-      return conf(
-        'Management access',
-        s.settings,
-        [
-          'Panel domain',
-          ['Basic authentication', enabled],
-          ['Tunnel only', ['Enabled']],
-          ['Session timeout', ['15 minutes', '30 minutes', '60 minutes']]
-        ],
-        'Private SSH tunnel only. No public listener is opened.'
-      )
-    // A source with one built-in account gives its own Edit; adding and
-    // removing users stay off until it provides them.
-    if (p === 'Users & roles' && 'manageOperator' in provided)
-      return table(
-        'Name|Email|Zone|Role|Sites|Status',
-        s.roles.map((u) =>
-          row(
-            [u.Name, u.Email, u.Zone, u.Role, u.Sites, pill(u.Status)],
-            act('Edit', () => x.manageOperator(u)),
-            del('user', s.roles, u)
-          )
-        ),
-        act('Add user', () => x.addUser(), 'plus', 'addUser')
-      )
-    if (p === 'Users & roles')
-      return collection(
-        'user',
-        s.roles,
-        [
-          'Name',
-          'Email',
-          ['Zone', ['UTC', 'Africa/Accra', 'Europe/London']],
-          ['Role', ['Administrator', 'Site manager', 'User', 'Viewer']],
-          ['Sites', ['All sites', ...active.value.map((x) => x.name)]],
-          ['Status', ['Active', 'Invited', 'Disabled']]
-        ],
-        { Zone: 'Africa/Accra', Role: 'Site manager', Sites: 'All sites', Status: 'Invited' }
-      )
+    if (p === 'Monitoring' && t === 'Alerts') return {}
+    if (p === 'Security' && !a && t === 'Firewall')return {}
+    if (p === 'Security' && t === 'Panel access')return {}
+    if(p==='Users & roles')return {}
     if (p === 'Activity log' || (p === 'Security' && t === 'Audit'))
       return table(
-        'Action|Target|Actor|Time (UTC)',
-        s.activity.map((x) =>
+        'Action|Target|Actor|Time',
+        filteredAudit.value.map((x) =>
           row(
-            [x.action, x.target, x.actor, x.time ?? clock(x.age)],
+            [x.action, x.target, who(x), x.time ?? stamp(x.age)],
             act('Details', () =>
               info(
                 'Activity details',
@@ -690,8 +591,8 @@ export function createModel(source) {
                   Object.entries(x)
                     .slice(0, 2)
                     .concat([
-                      ['Actor', x.actor],
-                      ['Time (UTC)', clock(x.age)]
+                      ['Actor', who(x)],
+                      ['Time', stamp(x.age)]
                     ])
               )
             )
@@ -700,48 +601,17 @@ export function createModel(source) {
         // A source that keeps the log elsewhere gives its own export.
         'exportAudit' in provided
           ? act('Export', () => x.exportAudit(), 'download')
-          : act('Export sample', () => download('activity.json', JSON.stringify(s.activity, null, 2)), 'download')
+          : act('Export sample', () => download('activity.json', JSON.stringify(filteredAudit.value, null, 2)), 'download')
       )
     if (p === 'Integrations') {
       if (t === 'CI access') return {}
-      if (t === 'Snapshots')
-        return collection(
-          'snapshot policy',
-          s.snapshots,
-          [
-            ['Provider', ['Hetzner', 'Custom']],
-            ['Frequency', ['Hourly', 'Every 6 hours', 'Daily']],
-            ['Retention', ['1 day', '7 days', '14 days', '30 days']]
-          ],
-          { Provider: 'Hetzner', Frequency: 'Daily', Retention: '7 days' }
-        )
-      return table(
-        'Service|Purpose|Connection',
-        s.partners.filter(v=>v.Name!=='GitHub').map((v) =>
-          row(
-            [v.Name, v.Use, pill(v.Status)],
-            act(v.Status === 'Connected' ? 'Disconnect' : 'Connect', () =>
-              confirm(
-                v.Name,
-                v.Use + '. The demo uses a sample connection and requests no API token.',
-                'Confirm',
-                () => {
-                  v.Status = v.Status === 'Connected' ? 'Disconnected' : 'Connected'
-                  record('Connection updated', v.Name)
-                }
-              )
-            )
-          )
-        )
-      )
+      if (t === 'Snapshots') return {}
+      return table('Service|Purpose|Connection',
+        [['Hetzner','Scheduled snapshots'],['Cloudflare DNS','DNS integration']].map(([name,use])=>
+          row([name,use,'Not connected yet'], {name:'Connect',attrs:{disabled:true,title:'Not connected yet'},fn:notConnected})))
     }
     if (p === 'Settings' && !a) {
-      if (t === 'Notifications')
-        return conf('Notification settings', s.settings, [
-          'Alert email',
-          ['Email notifications', enabled],
-          'Disk warning'
-        ])
+      if (t === 'Notifications') return {}
       if (t === 'Recovery')
         return table('Item|State', [
           row(
@@ -777,12 +647,7 @@ export function createModel(source) {
             )
           )
         ])
-      return conf('Server settings', s.settings, [
-        'Hostname',
-        ['Time zone', ['UTC', 'Africa/Accra', 'Europe/London', 'America/New_York']],
-        'Panel domain',
-        'Server region'
-      ])
+      return {}
     }
     if (!a) return null
     if (p === 'Settings') {
@@ -1011,7 +876,8 @@ export function createModel(source) {
           ],
           Security: [
             ['Firewall', 'Security', 'Firewall'],
-            ['Panel access', 'Security', 'Panel access']
+            ['Panel access', 'Security', 'Panel access'],
+            ['Audit trail', 'Security', 'Audit']
           ],
           Users: [['Users & roles', 'Users & roles', '']],
           Activity: [
@@ -1030,7 +896,7 @@ export function createModel(source) {
             ['CI access', 'Integrations', 'CI access']
           ]
         }
-    return (lists[s.page] || []).map(([title, p, t = '']) => ({ title, p, t, recs: recordsFor(p, t) }))
+    return (lists[s.page] || []).filter(([title])=>a || s.rights?.server!==false || (title==='Audit trail' && s.rights.audit)).map(([title, p, t = '']) => ({ title, p, t, recs: recordsFor(p, t) }))
   })
   const serverTabs = computed(() => {
     if (s.area !== 'server') return []
@@ -1041,9 +907,12 @@ export function createModel(source) {
   // A source may list the pages, server tabs and panels it connects; the rest show
   // "Not connected yet". The review source lists nothing: it simulates them all.
   const plan = source.connected
+  const localPanels=['Users & roles','Audit trail','Notifications','Alerts','Panel access','Firewall',
+    'System services','Destinations','Disk usage','General','Snapshots','Integrations']
   const ready = computed(() => {
     if (!plan || s.login) return true
     if (s.area === 'site') return plan.site.includes(s.page)
+    if (s.area==='server' && localPanels.includes(s.tab))return true
     if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
     return true
   })
@@ -1053,7 +922,7 @@ export function createModel(source) {
       : s.area === 'server'
         ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
         : panels.value
-    ).map((panel) => ({ ...panel, off: !!plan && !plan.panels.includes(panel.title) }))
+    ).map((panel) => ({ ...panel, off: !!plan && !localPanels.includes(panel.title) && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)
@@ -1159,6 +1028,7 @@ export function createModel(source) {
       controls.unshift(item('Restart', 'refresh-cw', () => provided.restartSite(a), { disabled: !a.container || a.staging || !a.rev || a.stopped }))
     else if (s.flow && a.container && !a.stopped)
       controls.unshift(item('Restart', 'refresh-cw', () => s.flow.restart(a), { disabled: s.flow.deploying(a) }))
+    if(s.rights?.readOnly)for(const entry of [...changes,...controls])Object.assign(entry,{disabled:true,title:denied})
     return [access, changes, pages, controls]
   }
   watch(
@@ -1183,8 +1053,16 @@ export function createModel(source) {
   const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  function accountEdit(){
+    if(provided.accountEdit)return provided.accountEdit()
+    go()
+    s.accountOpen=true
+  }
+  watch(()=>[s.area,s.sid,s.page,s.login],()=>{if(!provided.accountEdit)s.accountOpen=false},{flush:'sync'})
+  watch(()=>s.accessChanged,changed=>{if(changed)setTimeout(()=>location.reload(),1200)})
   const off = (name) => {
+    if(s.rights && ((!s.rights.server&&name==='retire')||(!s.rights.manage&&['promote','changeStage','dropStage'].includes(name))||s.rights.readOnly&&['deploy','stopSite'].includes(name)))return {disabled:true,title:denied}
     if(name==='deploy' && s.live && staticClosed(curr.value))
       return {disabled:true,title:staticClosed(curr.value)}
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
@@ -1215,7 +1093,7 @@ export function createModel(source) {
     saveFile,
     serverTabs,
     selectServerTab,
-    shownPanels,
+    shownPanels, auditFilter,auditPeople,auditSites,
     newDB,
     dbAction: provided.dbAction,
     dbBlocked: provided.dbBlocked,

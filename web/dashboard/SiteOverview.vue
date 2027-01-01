@@ -9,7 +9,7 @@ export default { setup: useDashboard }
       <p>Registered at revision 0. Review your source, deploy privately, then activate the verified candidate.</p>
       <UButton v-if="s.live && !curr.staging && !curr.privateRecovery" variant="link" color="neutral" class="btn" @click="go('Deployments', curr)">Open Deployments</UButton>
       <UButton v-if="s.live && curr.container && curr.detailLoaded && !curr.staging && !curr.privateRecovery && !curr.db.length"
-        variant="link" color="neutral" class="btn" @click="newDB(curr)">Create a database</UButton>
+        variant="link" color="neutral" class="btn" :disabled="s.rights?.manage===false" :title="s.rights?.manage===false?'Your role cannot do this.':undefined" @click="newDB(curr)">Create a database</UButton>
       <details><summary>Command-line alternative</summary>
       <template v-if="curr.container">
         <p>Authorize the repository and use a digest-pinned application image. To create a database first, run the optional database command.</p>

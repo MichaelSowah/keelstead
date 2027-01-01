@@ -25,6 +25,7 @@ export default {
     // Why a backup cannot start now.
     waits() {
       const { curr, s } = this
+      if(s.rights?.readOnly)return 'Your role cannot do this.'
       return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
     }
   },
@@ -68,7 +69,7 @@ export default {
     </div>
     <slot v-if="!unread" name="actions">
       <div class="row">
-        <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
+        <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" :disabled="s.rights?.readOnly" :title="s.rights?.readOnly?'Your role cannot do this.':undefined" @click="rollback(curr)">Roll back</UButton>
         <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')"  @click="deploy(curr)">
           <Icon name="rocket" />
           Deploy{{s.live ? staticShort(curr) : ''}}

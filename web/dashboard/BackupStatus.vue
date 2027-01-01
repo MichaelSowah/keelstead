@@ -19,7 +19,7 @@ export default { setup: useDashboard }
       <UButton v-if="s.live && ['retry','issue'].includes(s.error.key)" variant="link" class="btn" @click="checkConnection()">
         {{ s.error.key === 'retry' ? 'Reconnect' : 'Check connection' }}
       </UButton>
-      <UButton variant="link" color="neutral" v-if="s.error.key !== '429'" class="btn gap" @click="resolveError">
+      <UButton variant="link" color="neutral" v-if="s.error.key !== '429'" class="btn gap" :disabled="s.rights?.readOnly" :title="s.rights?.readOnly?'Your role cannot do this.':undefined" @click="resolveError">
         {{ s.error.copy[2] }}
       </UButton>
     </div>

@@ -1,4 +1,7 @@
 <script>
+import './admin.css'
+import FirewallBar from './FirewallBar.vue'
+import AccountSettings from './AccountSettings.vue'
 import { provideDashboard } from './context.js'
 import DashboardHeader from './DashboardHeader.vue'
 import ServerRail from './ServerRail.vue'
@@ -26,7 +29,7 @@ import NotConnected from './NotConnected.vue'
 const windows = { modal: { content: { 'aria-modal': 'true' } }, slideover: { content: { 'aria-modal': 'true' } } }
 export default {
   components: {
-    NotConnected,
+    FirewallBar, AccountSettings, NotConnected,
     DashboardHeader,
     ServerRail,
     SitesView,
@@ -54,14 +57,15 @@ export default {
     <div
       class="root refined"
       :class="{
-        adminArea: !s.login && s.area === 'server',
+        adminArea: !s.login && !s.accountOpen && s.rights?.server!==false && s.area === 'server',
         compactRail: compactRail && s.area === 'server',
         signedOut: s.login,
         dark: s.mode
       }"
     >
       <DashboardHeader v-if="!s.login" />
-      <ServerRail v-if="!s.login" />
+      <FirewallBar v-if="!s.login" :model="s.tools"/>
+      <ServerRail v-if="!s.login && !s.accountOpen && s.rights?.server!==false" />
       <main v-if="s.live && s.login && s.sessionView !== 'challenge'" class="sessionGate">
         <div class="authPanel">
           <div class="brand"><KeelsteadLogo /></div>
@@ -80,7 +84,9 @@ export default {
       </main>
       <AuthPage
         v-else-if="s.login"
-        :key="s.register"
+        :key="s.completeAccount ? 'complete' : s.register"
+        :complete="s.completeAccount"
+        :legacy="s.legacyAccount ?? (s.live && !s.accounts)"
         :register="s.register"
         :expired="s.expired"
         :can-create-admin="s.canCreateAdmin"
@@ -93,11 +99,17 @@ export default {
         @back="signInBack"
         @switch="switchAuth"
       />
+      <div v-else-if="s.accountOpen" class="workSpace">
+        <main class="frame">
+          <AccountSettings :model="s.accounts" :access="s.access" @save="(...args)=>s.accounts.save(...args)" @two-factor="s.access.open($event)"/>
+        </main>
+      </div>
       <div v-else class="workSpace" :inert="s.mobile">
         <main class="frame">
+          <div v-if="s.accessChanged" class="banner" role="alert">Your access has changed.</div>
           <div class="banner taskRow bottom" v-if="s.access?.warning" role="status">
             Someone entered your password with a wrong code.
-            <UButton class="link" variant="link" @click="s.access.open('password')">Change password</UButton>
+            <UButton class="link" variant="link" @click="accountEdit()">Change password</UButton>
             <UButton class="ic" variant="link" aria-label="Dismiss warning" @click="s.access.warning=false"><Icon name="x"/></UButton>
           </div>
           <slot name="walkthrough" :area="s.area" />
@@ -107,12 +119,14 @@ export default {
               <template v-if="$slots.siteActions" #actions><slot name="siteActions" /></template>
             </SiteHeader>
             <NotConnected v-if="!unread && !ready"/>
+            <p v-else-if="s.rights?.hiddenTabs?.includes(s.page)" class="card empty">Your role cannot do this.</p>
             <template v-else-if="!unread">
             <CiDeployment v-if="s.page==='Deployments'"/>
             <template v-if="!s.ci?.page">
-            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName||curr.lastCommands.push)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
-            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="!!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
-            <DomainSettings />
+            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName||curr.lastCommands.push)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" :denied="s.rights?.manage===false" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="s.rights?.server===false || !!curr.project?.locked" :title="s.rights?.server===false?'Your role cannot do this.':undefined" @click="s.projects.version(curr)">Update</UButton></div>
+            <fieldset v-if="s.rights?.manage===false" disabled style="display:contents" title="Your role cannot do this."><DomainSettings/></fieldset>
+            <DomainSettings v-else/>
             <DeploymentPanel
               v-if="s.live && (s.page === 'Deployments' || s.page === 'Overview')"
               :key="curr.id + s.page" :site="curr" :overview="s.page === 'Overview'"
@@ -122,7 +136,8 @@ export default {
             <slot v-if="s.page === 'Overview'" name="activity" />
             <BackupStatus />
 
-            <SiteStaging />
+            <fieldset v-if="s.rights?.readOnly" disabled style="display:contents"><SiteStaging/></fieldset>
+            <SiteStaging v-else/>
             <SiteLogs />
 
             <FileManager />
@@ -138,7 +153,7 @@ export default {
             </template>
             <h2 v-else>Loading site…</h2>
           </div>
-          <div v-if="s.area !== 'site' || !unread" :class="{ serverArea: s.area === 'server' }">
+          <div v-if="s.area !== 'site' || (!unread && !s.rights?.hiddenTabs?.includes(s.page))" :class="{ serverArea: s.area === 'server' }">
             <div class="content">
               <ServerView />
               <slot
@@ -152,6 +167,7 @@ export default {
                   {{ curr.ops.routing.unread || 'Reading the routing settings…' }}
                   <UButton v-if="curr.ops.routing.unread" class="link" variant="link" @click="curr.ops.routing.load()">Try again</UButton>
                 </div>
+                <p v-else-if="s.rights?.manage===false" class="pad">Your role cannot do this.</p>
                 <Routing
                   v-else
                   :model="curr.ops.routing"

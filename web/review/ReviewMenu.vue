@@ -11,7 +11,11 @@ function legacyRuntimes(event) {
 </script>
 <template>
   <div v-if="!s.login" class="review-mark">
-    <details v-if="s.area==='server'&&s.tab==='Runtimes'" class="reviewScenarios">
+    <details v-if="s.area==='server'&&s.tab==='Notifications'" class="reviewScenarios">
+      <summary>Design review</summary>
+      <label><input type="checkbox" :checked="!!s.notifications.failure" @change="s.notifications.failure=$event.target.checked?{reason:'Slack did not accept the message.',time:Date.now()}:null"/> Alerts are not arriving</label>
+    </details>
+    <details v-else-if="s.area==='server'&&s.tab==='Runtimes'" class="reviewScenarios">
       <summary>Runtime scenarios</summary>
       <label><input type="checkbox" :checked="!s.projects" @change="legacyRuntimes"/> Original runtime list</label>
     </details>
@@ -39,7 +43,19 @@ function legacyRuntimes(event) {
        <label><input type="checkbox" v-model="curr.ops.routing.conflict"/> Change the draft elsewhere</label>
       </fieldset>
     </details>
-    <details v-else-if="s.area==='server' && ['Panel access','Integrations'].includes(s.tab)" class="reviewScenarios">
+    <details v-else-if="s.area==='server' && s.tab==='Destinations'" class="reviewScenarios">
+      <summary>Design review</summary>
+      <select class="taskInput" aria-label="Failed" v-model="s.tools.failure">
+        <option value="">Successful</option><option>Write</option><option>Read back</option><option>Compare</option>
+      </select>
+    </details>
+    <details v-else-if="s.area==='server' && s.tab==='Panel access'" class="reviewScenarios">
+      <summary>Design review</summary>
+      <select class="taskInput" aria-label="Failed" v-model="s.panelAccess.failure">
+        <option value="">Successful</option><option>Domain points here</option><option>Certificate</option><option>Address answers</option>
+      </select>
+    </details>
+    <details v-else-if="s.area==='server' && s.tab==='Integrations'" class="reviewScenarios">
       <summary>Design review</summary>
       <fieldset>
         <legend>Registry access</legend>

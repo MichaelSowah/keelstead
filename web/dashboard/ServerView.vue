@@ -110,7 +110,7 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
           color="neutral"
           v-for="issue in issues"
           class="guideLink"
-          @click="go(issue.page, issue.a)"
+          @click="go(issue.page, issue.tab?null:issue.a, issue.tab)"
         >
           <Icon :name="issue.icon" />
           <strong>{{ issue.a.name }}</strong>

@@ -34,7 +34,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         @click="flow.visit(curr)"
         >Open preview</UButton
       >
-      <UButton v-else class="btn" variant="link" @click="deploy(curr)"
+      <UButton v-else class="btn" variant="link" :disabled="s.rights.readOnly" :title="s.rights.readOnly?'Your role cannot do this.':undefined" @click="deploy(curr)"
         >Review update <Icon name="arrow-right"
       /></UButton>
     </div>
@@ -45,8 +45,8 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         v-if="s.page === 'Overview' && curr.releases.length > 1"
         variant="link"
         class="btn"
-        :disabled="!!rollbackReason"
-        :title="rollbackReason || undefined"
+        :disabled="s.rights.readOnly || !!rollbackReason"
+        :title="s.rights.readOnly?'Your role cannot do this.':rollbackReason || undefined"
         :aria-description="rollbackReason || undefined"
         @click="rollback(curr)"
         >Roll back</UButton
@@ -55,7 +55,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         v-if="s.page === 'Overview'"
         variant="link"
         class="btn"
-        :disabled="!!pending"
+        :disabled="s.rights.readOnly || !!pending" :title="s.rights.readOnly?'Your role cannot do this.':undefined"
         @click="deploy(curr)"
         ><Icon name="rocket" /> Deploy</UButton
       >
@@ -63,6 +63,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         v-if="s.page === 'Overview' && !curr.stopped"
         variant="link"
         class="primary"
+        :disabled="curr.privatePreview&&!s.rights.manage"
         @click="curr.privatePreview ? flow.publish(curr) : flow.visit(curr)"
       >
         <Icon :name="curr.privatePreview ? 'globe' : 'arrow-up-right'" />{{
@@ -70,8 +71,8 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         }}
       </UButton>
       <template v-if="s.page==='Overview' && curr.wp && !curr.wp.project && !curr.stopped">
-        <UButton variant="link" class="btn" @click="flow.visit(curr,true)">Open wp-admin</UButton>
-        <UButton variant="link" class="btn" @click="flow.visit(curr,true)">Log in to WordPress</UButton>
+        <UButton variant="link" class="btn" :disabled="!s.rights.manage" @click="flow.visit(curr,true)">Open wp-admin</UButton>
+        <UButton variant="link" class="btn" :disabled="!s.rights.manage" @click="flow.visit(curr,true)">Log in to WordPress</UButton>
       </template>
     </div>
     <ActionResults />

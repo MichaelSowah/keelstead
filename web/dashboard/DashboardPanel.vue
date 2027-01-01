@@ -1,5 +1,5 @@
 <script setup>
-defineProps({ title: String, count: Number, collapsible: Boolean, initial: Boolean, showHeader: Boolean })
+defineProps({ denied:Boolean, title: String, count: Number, collapsible: Boolean, initial: Boolean, showHeader: Boolean })
 </script>
 <template>
   <div v-if="!collapsible" class="card block">
@@ -17,8 +17,14 @@ defineProps({ title: String, count: Number, collapsible: Boolean, initial: Boole
         {{ title }}
         <span v-if="count != null" class="count">{{ count }}</span>
       </UButton>
-      <template #content><slot /></template>
+      <template #content>
+        <template v-if="denied">
+          <p class="pad">Your role cannot do this.</p>
+          <fieldset disabled style="display:contents"><slot /></fieldset>
+        </template>
+        <slot v-else/>
+      </template>
     </UCollapsible>
-    <div v-if="$slots.action" class="panel-action"><slot name="action" /></div>
+    <div v-if="$slots.action" class="panel-action"><fieldset v-if="denied" disabled title="Your role cannot do this." style="display:contents"><slot name="action" /></fieldset><slot v-else name="action" /></div>
   </div>
 </template>

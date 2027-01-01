@@ -5,7 +5,7 @@ import { databaseBlock, unfinishedDatabase } from './database.js'
 import { useDashboard } from './context.js'
 const { curr, s, go, dbAction, dbBlocked } = useDashboard()
 const unfinished = computed(() => unfinishedDatabase(curr.value))
-const blocked = computed(() => dbBlocked?.(curr.value, 'database-create') || '')
+const blocked = computed(() => s.rights?.manage===false ? 'Your role cannot do this.' : dbBlocked?.(curr.value, 'database-create') || '')
 </script>
 <template>
   <div v-if="unfinished" class="flowBanner card databaseNotice" role="status">
@@ -20,7 +20,7 @@ const blocked = computed(() => dbBlocked?.(curr.value, 'database-create') || '')
         Choose Connect on {{ unfinished.name }} to copy the command.
       </p>
     </div>
-    <UButton v-if="s.page !== 'Database'" variant="link" class="link" @click="go('Database', curr)"
+    <UButton v-if="s.page !== 'Database'" variant="link" class="link" :disabled="s.rights?.manage===false" :title="s.rights?.manage===false?blocked:undefined" @click="go('Database', curr)"
       >Open Database</UButton
     >
     <UButton
