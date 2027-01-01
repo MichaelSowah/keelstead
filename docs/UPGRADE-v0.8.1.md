@@ -21,13 +21,14 @@ Keelstead's agent restarts once. Sites, Docker, databases, SSH and SFTP keep run
 1. Settle every private release, and let running and waiting jobs finish. **Let no workflow deploy** until step 7.
 2. Record whether dispatch is running and whether management is on, as in the [v0.4.7 guide](UPGRADE-v0.4.7.md#1-install-the-programs).
 3. Run `keelstead agent pause`, and `keelstead api disable` if management is on. Take a full backup and [verify it off the server](BACKUP-RECOVERY.md#check-a-downloaded-archive). Keep the package of v0.7.1 with it.
-4. As root in the unpacked package of v0.8.1, check the files, keep a copy of the queue and install the programs. **The two units for the firewall are new.** They take back a change of the firewall that would lock you out.
+4. As root in the unpacked package of v0.8.1, check the files, keep a copy of the queue and install the programs. **The two units for the firewall are new.** They take back a change of the firewall that would lock you out. The two for the dashboard let it answer more requests at once, which a page with many files needs.
 
    ```bash
    sha256sum --strict -c SHA256SUMS
    systemctl stop keelstead-password.socket keelstead-agent.service
    install -m 0600 /var/lib/keelstead/queue.db /root/queue-v0.7.1.db
    install -m 0755 keelstead keelstead-agent keelstead-api /usr/local/bin/
+   install -m 0644 keelstead-api.service keelstead-api.socket /etc/systemd/system/
    install -m 0644 keelstead-firewall-undo.service keelstead-firewall-undo.timer /etc/systemd/system/
    systemctl daemon-reload
    systemctl start keelstead-password.socket keelstead-agent.service
@@ -89,4 +90,4 @@ Everything here is off until you set it up.
    systemctl start keelstead-password.socket keelstead-agent.service
    ```
 
-4. Check the three versions, the sites and `keelstead doctor`. Then put dispatch and management back as they were. The units for the firewall can stay. v0.7.1 does not use them.
+4. Check the three versions, the sites and `keelstead doctor`. Then put dispatch and management back as they were. The new units can stay. v0.7.1 works with those for the dashboard and does not use those for the firewall.

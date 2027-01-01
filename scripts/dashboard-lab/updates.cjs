@@ -108,7 +108,10 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   // One click: a review and one submission. Progress stays on this page.
   let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
   await image.fill(repo+'@'+digest)
-  await p.getByRole('button',{name:'Deploy update',exact:true}).evaluate(b => { b.click(); b.click() })
+  // The page reads the saved commands first.
+  const deploy = p.getByRole('button',{name:'Deploy update',exact:true})
+  await deploy.click({trial:true})
+  await deploy.evaluate(b => { b.click(); b.click() })
   await p.getByRole('heading',{name:'Updating northline.app'}).waitFor()
   assert.match(p.url(),/#deploy-update\/[a-f0-9-]{36}$/)
   assert.equal(await dialog().count(),0)

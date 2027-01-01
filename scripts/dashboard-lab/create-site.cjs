@@ -50,6 +50,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   const saved = p.waitForRequest((r) => r.url().endsWith('/setup/preview'))
   writeFileSync('/tmp/hold', '')
   await approve()
+  await create.click({ trial: true })
   await create.evaluate((b) => { b.click(); b.click() })
   await draft.getByRole('heading', { name: 'Creating new.example.test' }).waitFor()
   assert.match(p.url(), /#add-site\/progress\/[a-f0-9-]{36}$/)

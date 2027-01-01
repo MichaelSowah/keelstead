@@ -58,6 +58,7 @@ module.exports = async function runtimeSettings({p,base,site,report,check,sizes,
   const watch = r => { if (r.method()==='POST' && r.url().endsWith('/runtime')) keys.push(r.headers()['idempotency-key']) }
   p.on('request',watch)
   await lose('/runtime')
+  await button('Save and restart',panel).click({trial:true})
   await button('Save and restart',panel).evaluate(b => { b.click(); b.click() })
   await alert('may have accepted')
   assert.equal(keys.length,1)

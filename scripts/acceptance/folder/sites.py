@@ -729,7 +729,7 @@ def archives():
 
 
 # A new installation starts with it.
-NEWEST = 39
+NEWEST = 40
 
 
 def first_inventory(recipient):

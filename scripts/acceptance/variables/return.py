@@ -1,16 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of ../folder/sites.sh only, which
 # return.sh starts. A server on inventory 30 goes from the released v0.4.2 to
-# the current programs and back. The released programs must read everything.
-#   return.py plain       a saved variable and a separate restart
-#   return.py changes     Save and restart: done, failed, 16 KiB, for later, removed
-#   return.py rollback    a rollback across a change, another one still waiting
-#   return.py waiting     a save that waits for a deployment refuses the return
-#   return.py kill N AT [save|restart]
-#                         kill the agent at every 6th write from N on, and go
-#                         back after the first kill in phase AT: save, saved,
-#                         start, switch or cleanup. The last word replaces
-#                         Save and restart by a plain save or a plain restart.
+# the current programs. Their first start moves the queue, so the way back needs
+# the copy of it that docs/UPGRADE-v0.8.1.md keeps, before anything changes. The
+# released programs must read everything then.
+#   return.py changes     there, back, and there again. Then Save and restart:
+#                         done, failed, 16 KiB, for later, removed
 import string
 import sys
 
@@ -25,6 +20,11 @@ OLD, NEW = LAB / 'programs/released', LAB / 'programs/current'
 # The layouts of docs/REHEARSAL-v0.4.2.md. A return needs both unchanged.
 LAYOUT = {'keelstead': (30, 'b50ebd96f104c95b05ecd41da92bf72e55d2a07d0126aec9917ee9ca71db04e3'),
           'queue': (6, 'bd5520f3b4c6f24c3cd1d48d6656207ceb32e420a076823926c05661eeaa18a8')}
+# The queue of the current programs, and the tables that its move changes. All
+# others keep every row.
+TEAM = (8, '4c3d30190c7c88a6fb88b93c017f2b4c7e24650fc5bbc646951d835757cc5253')
+PEOPLE = {'queue.' + t for t in ['operator', 'access', 'accounts', 'account_sites', 'former_accounts', 'unknown_logins',
+                                 'finishing', 'expiry_owners', 'sessions', 'second_factor']}
 # What v0.4.2 shows about a job in every list. It has one word for a failure
 # that it does not know, so resultCode is compared by itself.
 SHOWN = ['id', 'operation', 'scope', 'environmentId', 'domain', 'siteActive', 'revision', 'source', 'state', 'acknowledged',
@@ -108,20 +108,43 @@ class Copy:
         return found
 
 
-def unsettled():
+class Kept:
+    """The queue from before the current programs, as the upgrade guide keeps it."""
+
+    def __init__(self, rows):
+        self.file = (STATE / 'queue.db').read_bytes()
+        self.rows = {k: v for k, v in rows.items() if k.startswith('queue.')}
+
+    def put_back(self, rows):
+        """Returns what the released programs have to find."""
+        (STATE / 'queue.db').write_bytes(self.file)
+        return {**{k: v for k, v in rows.items() if not k.startswith('queue.')}, **self.rows}
+
+
+def started(rows, now, kept):
+    """What a start leaves alone: everything, or all but the people. What the
+    current programs add is empty."""
+    if kept == NEW:
+        rows, now = ({k: v for k, v in x.items() if k not in PEOPLE} for x in (rows, now))
+        now = {k: v for k, v in now.items() if k in rows or v[0]}
+    assert now == rows, ('rows changed by the start', [k for k in {**rows, **now} if rows.get(k) != now.get(k)])
+
+
+def unsettled(kept=None):
     """Why the programs must not be replaced now. This is the swap check of
     internal/agent/return_test.go and of the rehearsal guide. It changes
-    nothing, and says so."""
+    nothing, and says so. kept are the programs that will come."""
+    layout = {**LAYOUT, 'queue': TEAM} if kept == OLD else LAYOUT
     before, why = files_now(), []
     with Copy() as c:
         if c.left:
             why.append('unfinished write')
-        for name, want in LAYOUT.items():
+        for name, want in layout.items():
             if c.layout(name) != want or c.ask(name, 'pragma integrity_check') != [('ok',)] or c.ask(name, 'pragma foreign_key_check'):
                 why.append('damaged or unknown layout: ' + name)
         for reason, name, sql in [
                 ('dispatch runs', 'queue', 'select 1 from control where not paused'),
-                ('management is on', 'queue', 'select 1 from operator where enabled'),
+                ('management is on', 'queue', 'select 1 from %s where enabled' % ('access' if kept == OLD else 'operator')),
                 ('unfinished request', 'queue', "select 1 from requests where finished='' or payload is not null or state not in ('succeeded','failed','cancelled','review','switched')"),
                 ('review hold', 'queue', 'select 1 from review_holds'),
                 ('blocked dispatch', 'queue', 'select 1 from dispatch_block'),
@@ -137,16 +160,13 @@ def unsettled():
     return why
 
 
-def exported(refuses=''):
+def exported():
     """The released programs have a strict check of their own: the copy for an
     earlier queue proves every request, its signature and that all is settled."""
     before, out = files_now(), pathlib.Path('/root/export')
     out.mkdir(mode=0o700, exist_ok=True)
     r = run(str(OLD / 'keelstead'), 'queue', 'export', '--to=5', '--output=' + str(out / uuid.uuid4().hex), ok=False)
-    if refuses:
-        assert r.returncode and refuses in r.stdout, (refuses, r.returncode, r.stdout)
-    else:
-        assert r.returncode == 0, r.stdout
+    assert r.returncode == 0, r.stdout
     assert files_now() == before, 'the export changed something'
 
 
@@ -188,6 +208,9 @@ def facts(web):
             assert status in (200, 404, 409), (page, status, body)
             if page == 'settings' and status == 200:
                 body = {k: body.get(k) for k in ('variables', 'pending', 'savedConfig', 'activeConfig', 'uploads', 'port', 'healthPath')}
+            if page == 'releases' and status == 200:
+                # The current programs also say who did it.
+                body = [{k: r[k] for k in r if k != 'person'} for r in body['items']]
             if page == 'databases' and status == 200:
                 body = [[d['name'], d['engine'], d['status']] for d in body['items']]
             if page == 'activity' and status == 200:
@@ -231,7 +254,7 @@ class Lab:
         self.env = self.site.id()
         self.live, self.saved, self.secrets = {'LAB_BEAT': '1'}, {'LAB_BEAT': '1'}, []
         self.pending = False
-        self.swaps, self.visitors = 0, [Crowd('before.test', '/', KINDS[3:4]), Crowd(self.site.domain, '/', KINDS[3:4])]
+        self.visitors = [Crowd('before.test', '/', KINDS[3:4]), Crowd(self.site.domain, '/', KINDS[3:4])]
         installed(OLD)
         self.check()
         # Something from v0.4.2 to keep.
@@ -331,23 +354,8 @@ class Lab:
         self.applied()
         self.check()
 
-    def refuse(self, reason, export=''):
-        """The check finds that open work and changes nothing."""
-        run('systemctl', 'stop', *UNITS)
-        before = files_now()
-        why = unsettled()
-        assert reason in why, (reason, why)
-        if export:
-            exported(export)
-        assert files_now() == before
-        expect(self.site.domain, (200, '%d|/app|public' % self.release))
-        expect('before.test', (200, 'before web'))
-        run('systemctl', 'start', *UNITS)
-        self.web.ready()
-        return why
-
     def swap(self, kept):
-        """The procedure of docs/UPGRADE-v0.4.2.md, then compare all records."""
+        """The procedure of docs/UPGRADE-v0.8.1.md, then compare all records."""
         into = {OLD: 'released', NEW: 'current'}[kept]
         self.check()
         before = facts(self.web)
@@ -355,22 +363,16 @@ class Lab:
         assert not opened(), opened()
         ks('api', 'disable')
         run('systemctl', 'stop', *UNITS)
-        why = unsettled()
-        if why == ['unfinished write']:
-            # A kill can leave an inactive journal that no read clears. The
-            # guide has one command for it, and the check starts over.
-            print('     cleared a leftover journal: ' + ks('inventory', 'recover').strip().replace('\n', '; '), flush=True)
-            why = unsettled()
+        why = unsettled(kept)
         assert not why, why
-        exported()
+        if kept == NEW:
+            exported()
         with Copy() as c:
             rows = c.rows()
-        self.swaps += 1
-        spare = pathlib.Path('/root/spare-%d' % self.swaps)
-        spare.mkdir(mode=0o700)
-        for f in files_now():
-            shutil.copy2(STATE / f, spare)
-        assert {f.name: digest(f) for f in spare.iterdir()} == files_now()
+        if kept == NEW:
+            self.queue = Kept(rows)
+        else:
+            rows = self.queue.put_back(rows)
         for name in PROGRAMS:
             run('install', '-m', '0755', str(kept / name), '/usr/local/bin/' + name)
         for unit in (kept / 'packaging/systemd').iterdir():
@@ -382,7 +384,7 @@ class Lab:
         assert not opened(), opened()
         with Copy() as c:
             now = c.rows()
-        assert now == rows, ('rows changed by the start', [k for k in rows if rows[k] != now.get(k)])
+        started(rows, now, kept)
         if kept is NEW:
             ks('network', 'protect', '--apply')
         assert 'WARN' not in ks('doctor')
@@ -408,13 +410,6 @@ class Lab:
         assert 'Verified' in ks('backup', 'verify', bid), bid
         assert 'WARN' not in ks('doctor')
 
-    def back(self, what):
-        begun = time.time()
-        self.swap(OLD)
-        self.used()
-        self.swap(NEW)
-        ok('%s: returned to v0.4.2, every record reads the same, restart, variable, deploy and backup work, then forward again (%.0f s)' % (what, time.time() - begun))
-
     def close(self):
         """No value in a job, a journal, a log or a database."""
         jobs = json.dumps([self.web.call('GET', 'jobs/' + j)[1] for j in facts(self.web)['jobs']])
@@ -434,31 +429,13 @@ class Lab:
         ok('no visitor of the site or of its neighbor noticed anything')
 
 
-def plain():
+def changes():
     lab = Lab()
     lab.swap(NEW)
     ok('the current programs read what the released v0.4.2 wrote')
-    lab.save('LAB_NOTE', lab.fresh())
-    lab.restart()
-    lab.save('LAB_LATER', lab.fresh(2048))
-    # An unfinished job of root keeps the released programs away as well.
-    ks('agent', 'pause')
-    job = str(uuid.uuid4())
-    ks('job', 'submit', input=json.dumps({'ID': job, 'Operation': 'backup'}))
-    assert opened().get('Queued') == 1, opened()
-    ks('api', 'disable')
-    why = lab.refuse('unfinished request', 'settle all work')
-    assert why == ['unfinished request'], why
-    ks('job', 'cancel', job)
-    ks('agent', 'resume')
-    enter(lab.web)
-    ok('a waiting job refuses the return and nothing changes')
-    lab.back('a saved variable, a restart and a value for later')
-    lab.close()
-
-
-def changes():
-    lab = Lab()
+    lab.swap(OLD)
+    lab.used()
+    ok('returned to v0.4.2 with its queue: every record reads the same, restart, variable, deploy and backup work')
     lab.swap(NEW)
     lab.joined('LAB_NOTE', lab.fresh())
     ok('Save and restart: the site runs with the new value')
@@ -469,308 +446,10 @@ def changes():
     lab.joined('LAB_LARGE', lab.fresh(16384))
     lab.save('LAB_LATER', lab.fresh())
     ok('a value of 16 KiB runs, another one is saved for later')
-    lab.back('Save and restart')
-    lab.joined('LAB_LARGE', lab.fresh(16384))
     lab.joined('LAB_LATER')
-    # Return once more in the state that the failed restart leaves.
-    lab.joined('LAB_BROKEN', lab.fresh(), works=False)
-    lab.swap(OLD)
-    lab.save('LAB_BROKEN')
-    lab.restart()
-    lab.swap(NEW)
-    ok('returned with a failed restart: v0.4.2 removes the bad value and restarts')
     lab.close()
-
-
-def rollback():
-    lab = Lab()
-    lab.swap(NEW)
-    lab.deploy(2)
-    lab.joined('LAB_NOTE', lab.fresh())
-    lab.save('LAB_LATER', lab.fresh())
-    status, plan = lab.web.call('GET', 'environments/%s/rollback/preview' % lab.env)
-    assert status == 200 and plan['eligible'] and plan['changedVariables'] == ['LAB_NOTE'], plan
-    lab.act('rollback', None)
-    lab.release = 1
-    lab.check()
-    ok('rolled back across a change: the earlier image with the values of now, the later one still pending')
-    lab.back('a rollback across a change')
-    lab.joined('LAB_NOTE')
-    status, plan = lab.web.call('GET', 'environments/%s/rollback/preview' % lab.env)
-    assert status == 200 and plan['eligible'], plan
-    lab.act('rollback', None)
-    lab.release = 3 - lab.release
-    lab.check()
-    lab.back('a rollback across a removed variable')
-    lab.close()
-
-
-def waiting():
-    lab = Lab()
-    lab.swap(NEW)
-
-    def candidate():
-        out = ks('site', 'deploy', lab.site.domain, '--image=' + lab.images[2 - lab.release], '--private', '--expected-revision=%d' % record(lab.site)[1])
-        return field(out, 'Candidate')
-
-    def held():
-        """A private release is open and a save waits for it."""
-        found, value = candidate(), lab.fresh()
-        job = lab.send('env-set', 'LAB_NOTE', value, True)
-        time.sleep(1)
-        status, got = lab.web.call('GET', 'jobs/' + job)
-        assert status == 200 and (got['state'], got['waitCode'], got.get('canCancel')) == ('queued', 'deployment', True), got
-        assert all(s['state'] == 'pending' for s in got['stages']), got
-        # The next one is refused at its review or when it is sent.
-        asked = lab.ask('env-set', 'LAB_OTHER', lab.fresh())
-        if len(asked) == 3:
-            asked = lab.web.call('POST', *asked)
-        assert asked[0] == 409 and asked[1]['code'] == 'change_pending', asked
-        lab.check()
-        ks('agent', 'pause')
-        assert opened(), 'the operator sees no open work'
-        why = lab.refuse('unfinished request')
-        ks('agent', 'resume')
-        status, again = lab.web.call('GET', 'jobs/' + job)
-        assert status == 200 and again['state'] == 'queued', again
-        lab.check()
-        print('     refused: ' + ', '.join(why), flush=True)
-        return found, job, value
-
-    def ran(job, value):
-        got = ended(lab.web, job)
-        assert got['state'] == 'succeeded' and all(s['state'] == 'done' for s in got['stages']), got
-        lab.note('LAB_NOTE', value)
-        lab.applied()
-        lab.check()
-
-    found, job, value = held()
-    status, reply = lab.web.call('POST', 'jobs/%s/cancel' % job, {})
-    assert status in (200, 202, 204), (status, reply)
-    assert ended(lab.web, job)['state'] == 'cancelled'
-    lab.act('discard', {'candidateId': found})
-    lab.check()
-    lab.back('a waiting save, cancelled')
-    found, job, value = held()
-    lab.act('activate', {'candidateId': found, 'visibility': 'local'})
-    lab.release = 3 - lab.release
-    ran(job, value)
-    ok('the waiting save ran after the new release went online')
-    found, job, value = held()
-    lab.act('discard', {'candidateId': found})
-    ran(job, value)
-    ok('the waiting save ran after the new release was discarded')
-
-    def updating(during):
-        """Review a save while an update runs. Send it then, or afterwards."""
-        wanted, value, rev = 3 - lab.release, lab.fresh(), record(lab.site)[1]
-        choice = {'digest': lab.images[wanted - 1].split('@')[1], 'backup': True}
-        key = str(uuid.uuid4())
-        path = 'environments/%s/update' % lab.env
-        status, reply = lab.web.call('POST', path, lab.web.review('update', lab.env, choice, {}, key), key)
-        assert status == 202, (status, reply)
-        update = reply['jobId']
-        while lab.web.call('GET', 'jobs/' + update)[1]['state'] in ('queued', 'waiting'):
-            time.sleep(.02)
-        asked = lab.ask('env-set', 'LAB_NOTE', value, True)
-        assert len(asked) == 3 and asked[1]['expectedRevision'] == rev, asked
-        if during:
-            status, reply = lab.web.call('POST', *asked)
-            assert status == 202, (status, reply)
-            status, got = lab.web.call('GET', 'jobs/' + reply['jobId'])
-            assert status == 200 and (got['state'], got['waitCode'], got.get('canCancel')) == ('queued', 'deployment', True), got
-        still = lab.web.call('GET', 'jobs/' + update)[1]
-        assert still['state'] == 'running', ('the update ended too early to show anything', still)
-        first = ended(lab.web, update)
-        assert first['state'] == 'succeeded' and first['committedRevision'] == rev + 1, first
-        lab.release = wanted
-        if not during:
-            lab.applied()
-            lab.check()
-            status, reply = lab.web.call('POST', *asked)
-            assert status == 202, (status, reply)
-        ran(reply['jobId'], value)
-        assert record(lab.site)[1] == rev + 2, (rev, record(lab.site))
-
-    updating(True)
-    ok('a save that was sent while an update ran waited for it, then ran on the new release')
-    updating(False)
-    ok('a save that was reviewed during an update and sent after it ran on the new release')
-    lab.back('saves that waited')
-    lab.close()
-
-
-def requests():
-    with Copy() as c:
-        return c.ask('queue', 'select id from requests')
-
-
-def phase(job):
-    """How far the request was when the agent died."""
-    with Copy() as c:
-        request = c.ask('queue', 'select state,finished from requests where id=?', job) if job else []
-        if not request:
-            return 'not accepted', 'not accepted'
-        if request[0][1]:
-            return 'finished', 'finished'
-        journal = c.ask('keelstead', 'select state from request_journal where id=?', job)
-        steps = c.ask('keelstead', 'select operation,step,finished_at from jobs where request_id=? order by rowid', job)
-    if journal and journal[0][0] != 'started':
-        return 'cleanup', 'all steps recorded'
-    if not steps:
-        return 'save', 'started' if journal else request[0][0]
-    op, step, done = steps[-1]
-    exact = '%s %s%s' % (op, step, '' if done else ' unfinished')
-    if op.startswith('site.env'):
-        return 'saved' if done else 'save', exact
-    if op == 'site.private':
-        return 'start', exact
-    return 'cleanup' if done else 'switch', exact
-
-
-def kills(first, wanted, how='joined'):
-    lab = Lab()
-    lab.swap(NEW)
-    # The agent stays away after a kill until the check has looked at it.
-    pathlib.Path('/etc/systemd/system/keelstead-agent.service.d/lab.conf').write_text('[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestart=no\n')
-    run('systemctl', 'daemon-reload')
-    counts, returned, start = {}, False, first
-    at = start + 1
-    while True:
-        killed = turn(lab, how, at, counts)
-        if killed == wanted and not returned:
-            lab.back('killed in phase ' + wanted)
-            returned = True
-        at += 6
-        if killed:
-            continue
-        # The sweep reached the end. A narrow phase can need other writes.
-        start += 1
-        if returned:
-            break
-        assert start < first + 6, ('no kill in phase ' + wanted, counts)
-        at = start + 1
-    assert sum(n for (group, _), n in counts.items() if group not in ('not accepted', 'finished')) >= 2, counts
-    ok('killed: ' + ', '.join('%s (%s) %d' % (*k, n) for k, n in sorted(counts.items())))
-    lab.close()
-
-
-def turn(lab, how, at, counts):
-    web, site = lab.web, lab.site
-    _, rev, _, waiting = record(site)
-    assert not waiting and not lab.pending
-    value, name = lab.fresh(), 'LAB_NOTE'
-    if how == 'restart':
-        lab.save(name, value)
-        path, plan = 'environments/%s/restart' % lab.env, web.review('restart', lab.env, {}, {}, None)
-        key = str(uuid.uuid4())
-    else:
-        path, plan, key = lab.ask('env-set', name, value, how == 'joined')
-    known = {i for i, in requests()}
-    killer, job, status, reply = Killer(at), None, 0, None
-    try:
-        status, reply = web.call('POST', path, plan, key)
-    except (OSError, http.client.HTTPException, ValueError):
-        pass
-    if status in (200, 202):
-        job = reply['jobId']
-    end = time.time() + 90
-    while killer.process.poll() is None and time.time() < end:
-        try:
-            if job and web.call('GET', 'jobs/' + job)[1].get('finishedAt'):
-                break
-        except (OSError, http.client.HTTPException, ValueError):
-            pass
-        time.sleep(.02)
-    killed = killer.stop()
-    if not killed:
-        assert job, (status, reply)
-        got = ended(web, job)
-        assert got['state'] == 'succeeded', got
-        group = ''
-    else:
-        for _ in range(100):
-            if run('systemctl', 'is-active', 'keelstead-agent', ok=False).stdout.strip() not in ('active', 'deactivating'):
-                break
-            time.sleep(.05)
-        if not job:
-            new = {i for i, in requests()} - known
-            assert len(new) < 2, new
-            job = new.pop() if new else None
-        group, exact = phase(job)
-        counts[(group, exact)] = counts.get((group, exact), 0) + 1
-        # Nobody may install other programs now, and the check says why.
-        before, why = files_now(), unsettled()
-        if group not in ('not accepted', 'finished'):
-            assert 'unfinished request' in why, (exact, why)
-        assert files_now() == before
-        expect(site.domain, (200, '%d|/app|public' % lab.release))
-        expect('before.test', (200, 'before web'))
-        run('systemctl', 'start', 'keelstead-agent')
-        web.ready()
-        if not job:
-            # A lost request is sent again with the same key. The new agent
-            # does not know the review, so it must refuse.
-            status, reply = web.call('POST', path, plan, key)
-            if how == 'restart' and status == 202:
-                job = reply['jobId']
-            else:
-                assert status in (403, 409) and reply['code'] in ('draft_expired', 'reauth_required', 'reauth_denied'), (status, reply)
-        got = ended(web, job) if job else None
-    settled(lab, how, at, got, rev, name, value)
-    return group
-
-
-def settled(lab, how, at, job, rev, name, value):
-    """Every record tells the same story, then the operator tidies up."""
-    web, site = lab.web, lab.site
-    if how == 'joined':
-        # Save and restart never leaves a private release for the operator.
-        assert not record(site)[3], (at, job, record(site))
-    if job and (job.get('blocksLaterChanges') or job['state'] in ('review', 'switched')):
-        assert job['state'] in ('review', 'switched'), job
-        assert 'review hold' in unsettled(), 'a job that waits for its review allows the return'
-        ks('site', 'reconcile')
-        ks('job', 'ack', job['id'])
-    else:
-        ks('site', 'reconcile')
-    ks('site', 'reconcile')
-    _, now, _, waiting = record(site)
-    if waiting:
-        ks('site', 'discard', site.domain, '--candidate=' + waiting[1])
-    saved = how != 'restart' and bool(job) and bool(query("select 1 from jobs where request_id=? and operation='site.env' and finished_at is not null", job['id']))
-    if how != 'restart':
-        if saved:
-            lab.note(name, value)
-        elif job:
-            assert job['state'] in ('failed', 'review'), (at, job)
-    if how == 'save':
-        assert now == rev and bool(job and job['state'] == 'succeeded') == saved, (at, job, rev, now)
-    else:
-        switched = now != rev
-        assert now in (rev, rev + 1), (at, rev, now)
-        if switched:
-            lab.applied()
-        if job:
-            assert (job['state'] in ('succeeded', 'switched')) == switched, (at, job, rev, now)
-        if how == 'joined' and job:
-            stages = {s['id']: s['state'] for s in web.call('GET', 'jobs/' + job['id'])[1].get('stages', [])}
-            if stages:
-                assert (stages['save'] == 'done') == saved and (stages['restart'] == 'done') == switched, (at, stages, saved, switched)
-            else:
-                # Its choices are erased and the journal never got any, so
-                # nothing tells that a restart was wanted.
-                assert not saved and job['state'] == 'failed', (at, job)
-    print('     write %3d: %s' % (at, '%s/%s%s' % (job['state'], job['resultCode'], '' if how != 'joined' or stages else ', no stages') if job else 'not accepted'), flush=True)
-    lab.check()
-    agree(site, 'php', ('/', {'': '%d|/app|public' % lab.release}))
-    if lab.pending:
-        lab.restart()
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'kill':
-        kills(int(sys.argv[2]), *sys.argv[3:])
-    else:
-        {'plain': plain, 'changes': changes, 'rollback': rollback, 'waiting': waiting}[sys.argv[1]]()
+    {'changes': changes}[sys.argv[1]]()
     print('RETURN-OK')

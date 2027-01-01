@@ -56,6 +56,7 @@ module.exports = async function backups({p,name,base,site,click,wait,report,chec
   }, url)
   const accepted = p.waitForResponse(r=>r.url()===url && r.status()===202)
   await click('Back up')
+  await button('Start backup').click({trial:true})
   await button('Start backup').evaluate(b=>{ b.click(); b.click() })
   await accepted
   await button('Retry same request').waitFor()

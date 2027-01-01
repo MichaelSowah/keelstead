@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# A server on inventory 30 must be able to go back from the current programs
-# to the released v0.4.2 at any settled moment. The released programs do the
-# reading, never a build of their source.
+# A server on inventory 30 must be able to go back from the current programs to
+# the released v0.4.2 with the queue from before, as long as nothing changed. The
+# released programs do the reading, never a build of their source.
 #   V042         the released package of v0.4.2 for ARCH
 #   LAB_CADDY    the Caddy of a real installation
 #   NFT_DEB      as in ../folder/sites.sh
@@ -28,7 +28,7 @@ if [[ ${1:-} = older ]]; then
   exit
 fi
 if [[ $# = 0 ]]; then
-  set -- plain changes rollback waiting 'kill 0 save' 'kill 1 saved' 'kill 2 start' 'kill 3 switch' 'kill 4 cleanup' 'kill 5 start'
+  set -- changes
 fi
 # Four guests at a time.
 while [[ $# -gt 0 ]]; do
