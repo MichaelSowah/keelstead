@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,6 +44,15 @@ func panelAPI(t *testing.T) *http.Server {
 func TestCaddyPanel(t *testing.T) {
 	if os.Getenv("KEELSTEAD_TEST_CADDY") != "1" {
 		t.Skip("requires isolated loopback and Caddy")
+	}
+	// A process reads the public roots only once, so this one needs its own.
+	if os.Getenv("KEELSTEAD_TEST_CADDY_CHILD") == "" {
+		cmd := exec.Command(os.Args[0], "-test.v", "-test.run", "^TestCaddyPanel$")
+		cmd.Env = append(os.Environ(), "KEELSTEAD_TEST_CADDY_CHILD=1")
+		output, err := cmd.CombinedOutput()
+		t.Log(string(output))
+		require(t, err)
+		return
 	}
 	l := newCaddyLab(t)
 	l.policy = filepath.Join(t.TempDir(), "api.state")
